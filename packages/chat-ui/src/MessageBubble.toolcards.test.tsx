@@ -147,12 +147,30 @@ test("shell transcript exposes stable tool-call markers while hiding attached re
     },
   ], "tool-call-failed-latest");
   try {
-    assert(host.querySelectorAll('[data-testid="chat-tool-call"]').length === 3, "expected one stable marker per shell tool_call");
-    assert(host.querySelectorAll('[data-testid="chat-tool-call"]').length === 3, "shell tools render as command cards");
+    const run = host.querySelector('[data-testid="chat-tool-run"]');
+    assert(run !== null, "consecutive shell tool_calls collapse into a chat-tool-run card");
+    assert(host.querySelectorAll('[data-testid="chat-tool-run"]').length === 1, "expected one folded run for consecutive shell tool_calls");
+    assertIncludes(host, "command", "folded shell tool run title");
+    assertIncludes(host, "2 failed", "folded run surfaces failed call count");
+    assert(host.querySelectorAll('[data-testid="chat-tool-run-error-member"]').length === 2, "collapsed run surfaces both failed shell calls");
     assertIncludes(host, "run a command", "user message");
-    assertIncludes(host, "ok", "attached tool result preview");
+    assertIncludes(host, "exit 1", "older failed command summary");
     assertIncludes(host, "exit 2", "latest failed command summary");
     assert(!host.querySelector('[data-message-role="tool_result"]'), "attached tool_result should not render as a separate row");
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="chat-tool-run-toggle"]');
+    assert(toggle !== null, "folded run exposes expand toggle");
+    await act(async () => {
+      toggle.click();
+    });
+    const members = host.querySelectorAll('[data-testid="chat-tool-run-member"]');
+    assert(members.length === 3, "expanding the folded run exposes all three shell tool calls");
+    const firstMemberToggle = members[0].querySelector<HTMLButtonElement>("button");
+    assert(firstMemberToggle !== null, "folded shell member exposes drill-down toggle");
+    await act(async () => {
+      firstMemberToggle.click();
+    });
+    assertIncludes(host, "ok", "attached tool result preview");
+    assert(!host.querySelector('[data-message-role="tool_result"]'), "attached tool_result stays hidden after expanding run");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -409,20 +427,19 @@ test("codex sparse tool_call rows between exec commands do not render ghost butt
     },
   ]);
   try {
+    const runs = Array.from(host.querySelectorAll('[data-testid="chat-tool-run"]'));
+    assert(runs.length === 1, `only the two real codex exec rows should fold into one command run (${runs.length})`);
+    assertIncludes(host, "command", "folded codex exec run label");
     assertIncludes(host, "npm test", "first codex exec command");
     assertIncludes(host, "npm run build", "second codex exec command");
-    const toolButtons = Array.from(host.querySelectorAll('[data-testid="chat-tool-call"]'));
+    const members = Array.from(host.querySelectorAll('[data-testid="chat-tool-run-member"]'));
     assert(
-      toolButtons.length === 2,
-      `only real codex exec rows should render shell cards (${toolButtons.length}: ${toolButtons.map((button) => button.textContent ?? "").join(" | ")})`,
+      members.length === 2,
+      `only real codex exec rows should appear in the folded run (${members.length}: ${members.map((row) => row.textContent ?? "").join(" | ")})`,
     );
     assert(
-      toolButtons.every((button) => (button.textContent ?? "").trim()),
+      members.every((row) => (row.textContent ?? "").trim()),
       "sparse codex rows should not render chevron-only buttons",
-    );
-    assert(
-      toolButtons.every((button) => (button.textContent ?? "").includes("command")),
-      "codex exec_command rows should render as command cards",
     );
     assert(
       !textOf(host).includes("exec_command"),
