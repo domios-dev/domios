@@ -43,6 +43,7 @@ impl MeshManager {
         if state.signed_in_account() != self.account.signed_in_account() {
             self.signed_registry = None;
             self.endpoint_records.records.clear();
+            self.cloud_relay_ok_at.clear();
         }
         self.account = state;
         self.account_ready = true;
@@ -51,6 +52,10 @@ impl MeshManager {
 
     pub fn account_state(&self) -> &AccountMeshState {
         &self.account
+    }
+
+    pub fn is_account_ready(&self) -> bool {
+        self.account_ready
     }
 
     pub fn remote_access_epoch(&self) -> Option<u64> {
@@ -289,14 +294,7 @@ impl MeshManager {
                     instance_id: peer.instance_id.clone(),
                     installation_id: record.installation_id().map(str::to_string),
                     admission: record.admission.label().to_string(),
-                    online: peer.online
-                        && !self.peer_auth_refused(&peer.instance_id)
-                        && self.traffic_open(&peer.instance_id)
-                        && !record.installation_id().is_some_and(|installation| {
-                            self.account
-                                .unavailable_installations
-                                .contains(installation)
-                        }),
+                    online: self.effective_peer_online(peer),
                     name: peer.instance_name.clone(),
                 })
             })
@@ -309,6 +307,11 @@ impl MeshManager {
     pub fn insert_account_peer_for_test(&mut self, peer: crate::types::PairedPeer) {
         let installation_id = peer.instance_id.clone();
         self.insert_account_peer_with_installation_for_test(installation_id, peer);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_inbound_only_for_test(&mut self, inbound_only: bool) {
+        self.inbound_only = inbound_only;
     }
 
     #[cfg(any(test, feature = "test-support"))]

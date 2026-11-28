@@ -28,6 +28,7 @@ export interface MachineRowView {
   controls: MachineControls;
   pairInstanceId: string | null;
   lastSeenAt: number | null;
+  admittedAt?: number | null;
 }
 export interface SelfRowView {
   readOnly?: boolean;
@@ -98,7 +99,7 @@ function machineRow(row: AccountMachineRow, pair: LocalPairFact | null, now: num
   const name = label ?? cleanMachineName(row.display_name) ?? "Unnamed machine";
   const target: MeshTarget = { installation_id: row.installation_id, key_id: row.key_id, key_generation: row.key_generation, slot_revision: row.slot_revision };
   const base = { key: row.installation_id, name, displayName: row.display_name, transport: row.endpoint?.transport, online: pair?.online ?? null,
-    target: usable ? target : null, pairInstanceId: pair?.instance_id ?? null, lastSeenAt: row.authenticated_at,
+    target: usable ? target : null, pairInstanceId: pair?.instance_id ?? null, lastSeenAt: row.authenticated_at, admittedAt: row.admitted_at,
     canSignOut: usable && row.presence !== "signed_out", controls: { revoke: usable && row.active ? target : null } };
   if (!row.active || row.eligibility === "revoked") return { ...base, status: "revoked", detail: "Removed from your mesh", online: false };
   if (row.presence === "signed_out") return { ...base, status: "signed_out", detail: `Sign in on ${name}`, online: false };
@@ -163,6 +164,25 @@ export function failureMessage(failure: AccountMeshFailure, devBuild = DEV_BUILD
     case "invalid": return "The request was rejected as invalid.";
     case "authority-unavailable":
     case "unavailable": return "The account service is unavailable. Try again later.";
+    case "replay":
+    case "nonce_reused": return "This request was already used. Try again.";
+    case "apply_too_large": return "This account's machine list is too large to add another machine. Remove a machine and try again.";
+    case "cloud.machines": return `Your plan allows ${failure.limit} cloud ${failure.limit === 1 ? "machine" : "machines"}.`;
+    case "lease_required": return "Cloud hours are needed to start this machine.";
+    case "credits_exhausted": return "Out of cloud hours. Top up to continue.";
+    case "machine_busy": return "This cloud machine is busy with active work. Wait until it is idle and try again.";
+    case "invalid_code": return "That code is not valid.";
+    case "expired": return "That code has expired.";
+    case "disabled": return "That code is no longer active.";
+    case "exhausted": return "That code has already been used up.";
+    case "spend_cap_exceeded": return "This would go over your monthly spending limit.";
+    case "below_min": return "That amount is below the minimum top-up.";
+    case "above_max": return "That amount is above the maximum top-up.";
+    case "territory": return "Cloud hours can't be purchased from your region yet.";
+    case "not_found": return "That cloud machine no longer exists.";
+    case "provider_refused": return "The cloud provider refused the request.";
+    case "provider_unavailable": return "The cloud provider is unavailable. Try again later.";
+    case "provider_unconfirmed": return "The cloud provider did not confirm the request yet. Domios checks again before retrying.";
   }
 }
 

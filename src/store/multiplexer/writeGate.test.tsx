@@ -301,7 +301,9 @@ test("paired General cache restores rows before reconciliation without enabling 
 
   const mainWorkspace = { id: "local-general", name: "General", protected: true, tabs: [], active_tab_id: null, cwd: null };
   const actualMain = { ...saved, title: "Live General", workspace_id: "peer-general" };
-  const firstRun = { ...actualMain, id: "not-started", description: FIRST_RUN_GA_TAB_MARKER };
+  const firstRunMain = { ...actualMain, id: "not-started", title: "Main", tab_type: "Choice" as const,
+    role: undefined, role_profile: undefined, description: FIRST_RUN_GA_TAB_MARKER, protected: true };
+  const unprotectedPicker = { ...firstRunMain, id: "unprotected-picker", title: "Picker", protected: false };
   let publishLive!: (state: MultiplexerState) => void;
   const livePeer = new Promise<MultiplexerState>(resolve => { publishLive = resolve; });
   const focusCalls: string[] = [];
@@ -341,12 +343,18 @@ test("paired General cache restores rows before reconciliation without enabling 
 
     await act(async () => publishLive({
       ...sampleCachedState("peer-general"),
-      workspaces: [{ ...mainWorkspace, id: "peer-general", tabs: ["main", "not-started"], active_tab_id: "main" }],
-      tabs: { main: actualMain, "not-started": firstRun },
+      workspaces: [{ ...mainWorkspace, id: "peer-general", tabs: ["main", "not-started", "unprotected-picker"], active_tab_id: "main" }],
+      tabs: { main: actualMain, "not-started": firstRunMain, "unprotected-picker": unprotectedPicker },
       tab_statuses: { main: "Idle" },
     }));
     const live = inventory.generals[0];
-    assert(live?.sessions.length === 1 && live.sessions[0].viewerId === viewerId, "reconciliation preserves the viewer and omits uninitialized General");
+    const firstRunViewerId = `mesh:${peerId}/not-started`;
+    assert(
+      live?.sessions.length === 2
+        && live.sessions[0].viewerId === viewerId
+        && live.sessions[1].viewerId === firstRunViewerId,
+      "reconciliation preserves the viewer and protected first-run Main while omitting unprotected picker",
+    );
     assert(!live.cached && live.sessions[0].status === "Idle", "live status replaces the retained status");
     await act(async () => actions.setActiveTab(mainWorkspace.id, viewerId));
     assert(state.tabs[viewerId]?.id === viewerId && focusCalls.includes(viewerId), "the authoritative inventory enables activation");

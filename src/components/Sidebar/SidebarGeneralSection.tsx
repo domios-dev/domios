@@ -73,8 +73,17 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
     uiFontScale: data.uiFontScale,
   }), [data, appearingTabIds]);
 
-  if (typeof machineFilter === "object" && !viewers.some(({ peer }) => peer.peerId === machineFilter.peerId)
+  const selectedPeer = typeof machineFilter === "object"
+    ? pairedGenerals.find((peer) => peer.peerId === machineFilter.peerId)
+    : undefined;
+  const selectedPeerReachable = selectedPeer?.availability === "online";
+
+  if (typeof machineFilter === "object"
+    && !selectedPeerReachable
+    && !viewers.some(({ peer }) => peer.peerId === machineFilter.peerId)
     && !sessionTabs.some(tab => tab.remote_peer_id === machineFilter.peerId && isSidebarTabVisible(tab))) return null;
+
+  const closeObserved = actions.closeObservedTab ?? actions.closeTab;
 
   return (
     <section data-testid="general-section" className="sidebar-general-section" role="region" aria-label={`${workspace.name} workspace contents`}>
@@ -95,8 +104,13 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
             index={index}
             isActive={isWorkspaceTabActive(isActiveVisual, data.workspaceCanvasActive, session.viewerId, data.activeTabIds[workspaceId])}
             onClick={() => activateTab(session.viewerId)}
-            onClose={() => closeTab(session.viewerId)}
-            onRename={attached ? title => renameTab(session.viewerId, title) : undefined}
+            onClose={() => (attached ? actions.closeTab : closeObserved)(
+              workspaceId,
+              session.viewerId,
+              session.tab.title,
+              attached?.remote_workspace_id ?? session.tab.workspace_id ?? undefined,
+            )}
+            onRename={!session.tab.protected ? title => renameTab(session.viewerId, title) : undefined}
             canClose={!session.tab.protected}
             readOnly={!attached}
             workspaceId={workspaceId}

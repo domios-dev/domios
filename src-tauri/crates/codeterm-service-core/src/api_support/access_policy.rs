@@ -174,6 +174,16 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
         }
         (&Method::PATCH, "/api/config") => PeerScope::new(FullAccess, Host),
         (&Method::POST, "/api/mesh/rpc") => PeerScope::new(FullAccess, Host),
+        (&Method::POST, "/api/secure-input/deliver") => PeerScope::new(FullAccess, Host),
+        (&Method::GET, "/api/mesh/cloud/peer/idle" | "/api/mesh/cloud/peer/provider-readiness")
+        | (
+            &Method::POST,
+            "/api/mesh/cloud/peer/drain"
+            | "/api/mesh/cloud/peer/reopen"
+            | "/api/mesh/cloud/peer/hours-exhausted"
+            | "/api/mesh/cloud/peer/warm-bootstrap"
+            | "/api/mesh/cloud/peer/provider-signin/prepare",
+        ) => PeerScope::new(FullAccess, Host),
         (&Method::POST, "/api/mesh/announce") => PeerScope::new(Announce, Host),
         (&Method::POST, "/api/mesh/sync") => PeerScope::new(Sync, Host),
         (&Method::GET, "/api/mesh/inventory") => PeerScope::new(Inventory, Host),
@@ -332,7 +342,7 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                 }
                 PeerScope::new(ReadOutput, Service(id))
             } else if *method == Method::POST
-                && scoped_path(path, "/api/workspaces/").is_some_and(|(_, action)| {
+                && (scoped_path(path, "/api/workspaces/").is_some_and(|(_, action)| {
                     matches!(
                         action,
                         "focus"
@@ -344,11 +354,8 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                             | "tabs/reorder"
                             | "tabs/display-order"
                     )
-                })
-            {
-                PeerScope::new(ManageWorkspace, Host)
-            } else if *method == Method::POST
-                && scoped_path(path, "/api/teams/").is_some_and(|(_, action)| action == "close")
+                }) || scoped_path(path, "/api/teams/")
+                    .is_some_and(|(_, action)| action == "close"))
             {
                 PeerScope::new(ManageWorkspace, Host)
             } else {
@@ -428,6 +435,7 @@ pub fn is_local_only_path(path: &str) -> bool {
     path.starts_with("/api/analytics/")
         || path.starts_with("/api/dictation/")
         || path.starts_with("/api/secrets/")
+        || path.starts_with("/api/secure-input/requests")
         || path.starts_with("/api/account/")
         || path == "/api/mesh/debug/sign"
         || path == SUPPORTER_TOKEN_PATH
@@ -445,6 +453,7 @@ pub fn is_local_only_path(path: &str) -> bool {
         )
         || path.starts_with("/api/mesh/peers/disconnect/")
         || path.starts_with("/api/mesh/peers/") && path.ends_with("/access")
+        || (path.starts_with("/api/mesh/cloud/") && !path.starts_with("/api/mesh/cloud/peer/"))
         // Canvas write-back belongs to the owner on this machine; peers only read previews.
         || (path.starts_with("/api/tabs/") && path.contains("/preview/canvas/"))
         || (path.starts_with("/api/blueprints/") && path.ends_with("/webhook/configure"))

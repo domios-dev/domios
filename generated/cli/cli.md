@@ -421,6 +421,7 @@ Spawn a new agent; roleless unless --role is provided.
 - `--can-spawn` — Override whether an explicit Orchestrator may spawn children
 - `--charter` — Watcher charter text
 - `--charter-file` — Read watcher charter text from a file
+- `--cloud` — Target an existing Domios cloud machine by ID, name, or auto (reuse awake or wake sleeping)
 - `--cwd` — Working directory: an existing directory, refused otherwise. A relative path resolves against your current directory. With --mesh it must be absolute on the peer; from Git Bash set MSYS_NO_PATHCONV=1 for POSIX paths
 - `--description` — Short tab description (max 200 chars)
 - `--environment` — Remote environment ID or unambiguous label; never inferred
@@ -1996,6 +1997,73 @@ Push our current address list to paired peers without re-detecting locally. Use 
 
 - `--to` — Optional target peer (instance_id or name). Omit for all peers
 
+#### `domios mesh cloud`
+
+Manage existing cloud machines on this controller. Local-only
+
+#### `domios mesh cloud archive`
+
+Archive an asleep or idle cloud machine's disk now (keeps sessions, settings, memory, and repo state free of charge)
+
+- `<machine>` — Cloud machine ID, name, or peer ID
+
+#### `domios mesh cloud delete`
+
+Delete a cloud machine (permanent by default; pass --recoverable to retain verified archive)
+
+- `--archive-id` — Verified archive ID for recoverable deletion
+- `--confirm` — Confirm deletion of the machine
+- `<machine>` — Cloud machine ID, name, or peer ID
+- `--recoverable` — Retain the verified encrypted essentials archive for recreate within the purge window
+
+#### `domios mesh cloud list`
+
+List cloud machines with state, hourly rate, and uptime
+
+#### `domios mesh cloud recreate`
+
+Recreate a cold or recoverably deleted cloud machine onto a fresh volume from its archive
+
+- `--archive-id` — Optional archive ID override
+- `<machine>` — Cloud machine ID, name, or peer ID
+
+#### `domios mesh cloud redeem`
+
+Redeem a cloud credit promo code into your account balance
+
+- `<code>` — Promo code to redeem
+
+#### `domios mesh cloud resize-volume`
+
+Increase a cloud machine's hot volume capacity (grow-only, requires owner --confirm)
+
+- `--confirm` — Confirm volume expansion and increased hot storage billing
+- `<machine>` — Cloud machine ID, name, or peer ID
+- `--size-gb` — Target volume size in GB (must exceed current allocation, max 500)
+
+#### `domios mesh cloud sleep`
+
+Drain an idle cloud machine and put it to sleep (refuses while work runs)
+
+- `<machine>` — Cloud machine ID, name, or peer ID
+
+#### `domios mesh cloud topup`
+
+Create a checkout link to top up managed cloud credits
+
+- `--amount` — Custom top-up amount in USD
+- `--pack` — Credit pack ID from `domios mesh cloud usage`
+
+#### `domios mesh cloud usage`
+
+Show managed cloud credit usage, allowance, remaining balance, cap, and burn per size
+
+#### `domios mesh cloud wake`
+
+Wake a sleeping cloud machine (concurrent wakes join one wake)
+
+- `<machine>` — Cloud machine ID, name, or peer ID
+
 #### `domios mesh identity`
 
 Manage the kind icon of an installation
@@ -2036,9 +2104,12 @@ Re-detect local addresses (Tailscale + LAN) and announce them to all paired peer
 
 #### `domios mesh remove`
 
-Remove another machine from the account mesh. Signs out an online machine first. Refuses to remove the current machine. Local-only
+Remove another machine from the account mesh, or batch-remove stale machines. Single removal signs out an online machine first. Never removes the current machine. Local-only
 
+- `--dry-run` — Preview which stale machines would be removed without removing them (with --stale)
 - `<machine>` — Target machine (installation ID, display name, or disambiguated label)
+- `--older-than` — Only include stale machines inactive for at least this many days (with --stale)
+- `--stale` — Batch-remove expired, signed-out, and long-unreachable machines
 
 #### `domios mesh status`
 
@@ -3210,6 +3281,7 @@ Spawn a worker, assign the task, and deliver its brief in one atomic call
 - `--agent` — Agent provider to spawn (e.g. claude, codex, opencode)
 - `--authorized-gate` — Gate token the worker may claim as executed; repeatable
 - `--canonical-writer` — Opt this mutating Worker into the canonical checkout as its one exclusive writer; never inferred; needs a git repository with a commit
+- `--cloud` — Target an existing Domios cloud machine by ID, name, or auto (reuse awake or wake sleeping)
 - `--cwd`
 - `--description` — Worker tab description (defaults to a short summary of the task name)
 - `--execution-intent` — Explicit task intent; mutating work reports the advisory provider allowance
@@ -3663,6 +3735,41 @@ Preview a shipped manager's instructions or ask the owner to approve their sync
 - `--replacement-hash`
 - `<role>`
 - `--team`
+
+#### `domios secret`
+
+Request owner-submitted masked secrets for local or Full-access mesh machines
+
+#### `domios secret cancel`
+
+Cancel a pending secure input request
+
+- `--reason` — Optional cancellation reason
+- `<request_id>` — Request id returned by `domios secret request`
+
+#### `domios secret request`
+
+Create a masked owner input request for a closed consumer (never accepts a value)
+
+- `--epoch` — Optional runtime epoch binding (provider-login:<tab>)
+- `--kind` — Kind of secret requested from the owner
+- `--login-id` — Optional active login flow id (provider-login:<tab>)
+- `--machine` — Target machine name or installation id (defaults to local machine)
+- `--method` — Optional declared login method id (provider-login or provider-key)
+- `--nonce` — Optional runtime binding nonce (provider-login:<tab>)
+- `--overwrite` — Allow overwriting an existing vault slot (vault:<NAME> only)
+- `--provider` — Optional provider id binding (provider-login:<tab>)
+- `--reason` — Short human-readable reason shown on the owner's masked card
+- `--session-id` — Optional agent session id binding (provider-login:<tab>)
+- `--tab` — Optional target tab id (provider-key:<provider>)
+- `--target` — Explicit consumer: vault:<NAME>, provider-login:<tab>, or provider-key:<provider>
+- `--ttl-secs` — Request lifetime in seconds (30..=900, default 300)
+
+#### `domios secret status`
+
+Inspect typed status of a secure input request (never returns the secret value)
+
+- `<request_id>` — Request id returned by `domios secret request`
 
 #### `domios send`
 

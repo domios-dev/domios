@@ -12,7 +12,7 @@ mod neighbor;
 pub use neighbor::NeighborAuthority;
 mod restorable_launch;
 pub use managed_tab::ManagedTab;
-pub use restorable_launch::ExitedChatBinding;
+pub use restorable_launch::{ExitedChatBinding, RuntimePromptSource};
 mod turn_resume;
 pub use model_identity::{
     LaunchModelReport, ModelFallbackNotice, ModelIdentityMismatch, PendingModelSwitchObservation,
@@ -958,6 +958,19 @@ impl Tab {
             && self.agent_type.is_none()
             && self.role.is_none()
             && !self.roleless_tracked
+    }
+
+    /// A foreign Team utility is locally owned by its creating member.
+    pub fn is_remote_team_utility_of(&self, owner: &str) -> bool {
+        self.is_utility_shell()
+            && self.team_id.is_none()
+            && self.parent_tab_id.as_deref() == Some(owner)
+            && self.spawned_by_tab_id.as_deref() == Some(owner)
+            && self
+                .close_restore
+                .as_ref()
+                .and_then(|state| state.utility_owner_tab_id.as_deref())
+                == Some(owner)
     }
 
     pub fn prompt_identity(&self) -> Option<codeterm_types::pty::PromptIdentity> {

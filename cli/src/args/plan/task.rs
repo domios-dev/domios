@@ -458,6 +458,14 @@ pub enum PlanTaskAction {
             help = "Advisory provider allowance reserve for mutating work: below it, or when exhausted, the receipt carries a provider_allowance_low warning; never blocks (0 = warn only when exhausted)"
         )]
         provider_reserve_pct: f32,
+        #[arg(
+            long,
+            value_name = "TARGET",
+            num_args = 0..=1,
+            default_missing_value = "auto",
+            help = "Target an existing Domios cloud machine by ID, name, or auto (reuse awake or wake sleeping)"
+        )]
+        cloud: Option<String>,
     },
     /// Acknowledge a remote Worker attempt on the origin plan
     RemoteAck {

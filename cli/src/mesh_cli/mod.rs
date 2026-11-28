@@ -6,6 +6,7 @@ use clap::Subcommand;
 use super::{Commands, TabAction, UpdateAction};
 
 pub(crate) mod api_map;
+pub(crate) mod cloud;
 mod parse;
 mod relay;
 mod rpc;
@@ -17,6 +18,7 @@ mod workspace_topology;
 #[cfg(test)]
 mod tests;
 
+pub use cloud::MeshCloudAction;
 pub use parse::parse_ip_port;
 pub use relay::mesh_relay_cmd;
 pub(crate) use relay::{mesh_relay_fetch_json, mesh_relay_invoke_result};
@@ -73,11 +75,31 @@ pub enum MeshAction {
     Offline,
     /// Come back online — resume mesh activity. Local-only.
     Online,
-    /// Remove another machine from the account mesh. Signs out an online
-    /// machine first. Refuses to remove the current machine. Local-only.
+    /// Remove another machine from the account mesh, or batch-remove stale machines.
+    /// Single removal signs out an online machine first. Never removes the current machine. Local-only.
     Remove {
         /// Target machine (installation ID, display name, or disambiguated label)
-        machine: String,
+        #[arg(required_unless_present = "stale", conflicts_with = "stale")]
+        machine: Option<String>,
+        /// Batch-remove expired, signed-out, and long-unreachable machines
+        #[arg(long)]
+        stale: bool,
+        /// Only include stale machines inactive for at least this many days (with --stale)
+        #[arg(
+            long = "older-than",
+            value_name = "DAYS",
+            requires = "stale",
+            conflicts_with = "machine"
+        )]
+        older_than: Option<u64>,
+        /// Preview which stale machines would be removed without removing them (with --stale)
+        #[arg(long = "dry-run", requires = "stale", conflicts_with = "machine")]
+        dry_run: bool,
+    },
+    /// Manage existing cloud machines on this controller. Local-only.
+    Cloud {
+        #[command(subcommand)]
+        action: MeshCloudAction,
     },
 }
 
@@ -171,7 +193,8 @@ pub fn run_via_mesh(cli: super::Cli, target: &str) {
             MeshAction::Peer { .. }
             | MeshAction::Offline
             | MeshAction::Online
-            | MeshAction::Remove { .. },
+            | MeshAction::Remove { .. }
+            | MeshAction::Cloud { .. },
     } = &cli.command
     {
         crate::cmd::print::fail_refused(
@@ -294,11 +317,9 @@ pub fn run_via_mesh(cli: super::Cli, target: &str) {
 
     let (method, path, body) = api_map::cli_command_to_api(&cli.command);
     if method == api_map::UNSUPPORTED_OVER_MESH {
-        crate::cmd::print::fail_refused(
-            2,
-            path,
-            Some("run this command on the target machine without --mesh"),
-        );
+        let hint = (path != crate::transport::MESH_PAD_ATTACHMENT_REFUSAL)
+            .then_some("run this command on the target machine without --mesh");
+        crate::cmd::print::fail_refused(2, path, hint);
     }
     if !cli.json
         && matches!(
