@@ -33,12 +33,16 @@ export interface PairedGeneral {
   cached?: boolean;
 }
 
-export function pairedPeerIdentity(peer: Pick<PairedPeer, "instance_id" | "instance_name">,
-  installations: MeshPeersResponse["installations"], displayName?: string) {
+export function pairedPeerIdentity(
+  peer: Pick<PairedPeer, "instance_id" | "instance_name"> & { kind?: string; cloud?: { name?: string } | null },
+  installations: MeshPeersResponse["installations"],
+  displayName?: string,
+) {
+  const cloudName = peer.kind === "cloud" ? cleanMachineName(peer.cloud?.name, peer.instance_id) : undefined;
   return {
     peerId: peer.instance_id,
     instanceName: peer.instance_name,
-    name: displayName ?? cleanMachineName(peer.instance_name, peer.instance_id) ?? "Machine",
+    name: cloudName ?? displayName ?? cleanMachineName(peer.instance_name, peer.instance_id) ?? "Machine",
     installation: installations?.find(row => row.active && row.instance_id === peer.instance_id),
   };
 }
@@ -70,8 +74,9 @@ export function observedGeneralViewers(
   }));
   const byPeerId = new Map(peers.map(peer => [peer.peerId, peer]));
   for (const tab of Object.values(tabs)) {
-    if (seen.has(tab.id) || tab.workspace_id !== generalWorkspaceId || !isGeneralAgent(tab)
-      || isFirstRunGeneralTab(tab) || tab.hidden || tab.show_in_tabbar === false) continue;
+    const isPairedMain = isGeneralAgent(tab) || (isFirstRunGeneralTab(tab) && tab.protected === true);
+    if (seen.has(tab.id) || tab.workspace_id !== generalWorkspaceId || !isPairedMain
+      || tab.hidden || tab.show_in_tabbar === false) continue;
     const identity = remoteViewerIdentity(tab);
     const peer = identity && byPeerId.get(identity.peerId);
     if (peer) observed.push({ peer, session: { viewerId: tab.id, tab }, attached: tab });
@@ -98,7 +103,11 @@ function localSessions(peerId: string, snapshot: MultiplexerState, workspace: Wo
 
 export function projectPairedGeneral(peerId: string, snapshot: MultiplexerState): ObservedPeerTab[] {
   const general = snapshot.workspaces.find(workspace => workspace.protected);
-  return general ? localSessions(peerId, snapshot, general).filter(({ tab }) => isGeneralAgent(tab) && !isFirstRunGeneralTab(tab)) : [];
+  // A fresh remote machine may still have a protected first-run Main tab; keep it visible as Main.
+  return general
+    ? localSessions(peerId, snapshot, general).filter(({ tab }) =>
+      isGeneralAgent(tab) || (isFirstRunGeneralTab(tab) && tab.protected === true))
+    : [];
 }
 
 export function deskWorkspaceMembership(
@@ -144,7 +153,8 @@ export function projectBrowsedWorkspaces(
       const route = remoteViewerIdentity(tab);
       const viewerId = route ? tab.id : `mesh:${peerId}/${tab.id}`;
       if ((!route && (tab.id.startsWith("mesh:") || tab.remote_peer_id || tab.remote_tab_id)) || !parseCompositeTabId(viewerId)) return [];
-      return [{ viewerId, tab, peerId: route?.peerId, status: snapshot.tab_statuses?.[tab.id] }];
+      const ownedTab = !route && !tab.workspace_id ? { ...tab, workspace_id: workspace.id } : tab;
+      return [{ viewerId, tab: ownedTab, peerId: route?.peerId, status: snapshot.tab_statuses?.[tab.id] }];
     });
     return {
       peerId,

@@ -25,11 +25,13 @@ pub mod authority;
 pub mod presence;
 pub mod reconcile;
 pub mod remove;
+pub mod stale;
 pub mod tailnet;
 pub use authority::{mesh_state, AccountAuthority};
 pub use remove::{
     AccountMeshRemoveOutcome, AmbiguousMachineMatch, RemoveTargetError, RemovedResultView,
 };
+pub use stale::{RemoveStaleResultView, RemoveStaleRowStatus, RemoveStaleRowView, StaleReason};
 
 #[cfg(test)]
 pub mod tests;
@@ -168,10 +170,13 @@ impl MeshTransport for TransportBridge {
         let Some(mesh) = service.try_ext::<crate::MeshStateHandle>().cloned() else {
             return false;
         };
-        let endpoint = endpoint.map(|endpoint| codeterm_mesh::endpoint_gossip::EndpointAddress {
-            tailnet_ip: endpoint.ip().to_string(),
-            api_port: endpoint.port(),
-        });
+        let endpoint =
+            endpoint.map(
+                |endpoint| codeterm_mesh::endpoint_gossip::EndpointAddress::Tailnet {
+                    tailnet_ip: endpoint.ip().to_string(),
+                    api_port: endpoint.port(),
+                },
+            );
         let record = mesh
             .lock()
             .sign_endpoint_record(endpoint, sequence, membership);
@@ -341,6 +346,13 @@ pub trait NeighborsExt {
         &self,
         machine: String,
     ) -> impl std::future::Future<Output = Result<AccountMeshRemoveOutcome, String>> + Send;
+    fn account_mesh_remove_stale(
+        &self,
+        installation_ids: Option<Vec<String>>,
+        older_than_days: Option<u64>,
+        dry_run: bool,
+    ) -> impl std::future::Future<Output = Result<AccountMeshOutcome<RemoveStaleResultView>, String>>
+           + Send;
     fn account_mesh_session_revoke(
         &self,
         installation_id: Option<String>,
@@ -560,7 +572,10 @@ impl NeighborsExt for ServiceContext {
                 log::error!("[account-mesh] no Mesh state; Mesh traffic stays blocked");
                 return;
             };
-            crate::async_runtime::spawn(tailnet::run(service.clone(), mesh.clone()));
+            let cloud = service.try_ext::<super::cloud_installation::CloudInstallation>();
+            if cloud.is_none() {
+                crate::async_runtime::spawn(tailnet::run(service.clone(), mesh.clone()));
+            }
             let account_mesh = match service.account_mesh().await {
                 Ok(account_mesh) => account_mesh,
                 Err(error) => {
@@ -576,6 +591,14 @@ impl NeighborsExt for ServiceContext {
                 }
             };
             mesh.lock().bind_account_authority(account_mesh.authority());
+            if let Some(cloud) = cloud {
+                if let Err(error) = cloud.bind_lifecycle(account_mesh.mesh.clone()).await {
+                    log::warn!(
+                        "[account-mesh] persisted delegated admission unavailable: {error:?}"
+                    );
+                }
+                return;
+            }
             crate::async_runtime::spawn(push_account_mesh_listener(service.clone(), mesh.clone()));
             crate::async_runtime::spawn(reconcile::run(
                 service.clone(),
@@ -748,6 +771,232 @@ impl NeighborsExt for ServiceContext {
         Ok(AccountMeshRemoveOutcome::Outcome(AccountMeshOutcome::of(
             result, None,
         )))
+    }
+
+    async fn account_mesh_remove_stale(
+        &self,
+        installation_ids: Option<Vec<String>>,
+        older_than_days: Option<u64>,
+        dry_run: bool,
+    ) -> Result<AccountMeshOutcome<RemoveStaleResultView>, String> {
+        let service = self.account_mesh().await?;
+        let local_installation_id = service.installation_id.clone();
+
+        if let Err(failure) = service.mesh.list_fresh().await {
+            return Ok(AccountMeshOutcome::of(Err(failure), None));
+        }
+
+        let rows = service
+            .mesh
+            .state()
+            .registry
+            .as_ref()
+            .map(|registry| registry.rows.clone())
+            .unwrap_or_default();
+        let (connected_live_ids, pair_bindings) = self
+            .try_ext::<crate::MeshStateHandle>()
+            .map(|mesh| {
+                let manager = mesh.lock();
+                let live: std::collections::HashSet<String> = rows
+                    .iter()
+                    .filter(|row| manager.has_healthy_connection(&row.installation_id))
+                    .map(|row| row.installation_id.clone())
+                    .collect();
+                let mut bindings = manager.installation_instance_bindings();
+                for pair in manager.account_mesh_pairs() {
+                    if let Some(inst) = pair.installation_id {
+                        bindings.push((inst, pair.instance_id));
+                    }
+                }
+                (live, bindings)
+            })
+            .unwrap_or_default();
+        let cloud_records = self.cloud_machines().list_records();
+        let protected_cloud_ids =
+            stale::protected_cloud_installation_ids(&cloud_records, &pair_bindings);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let labels = remove::disambiguated_labels(&rows);
+        let row_map: std::collections::HashMap<
+            &str,
+            &codeterm_account::account_mesh::wire::MeshManagementRow,
+        > = rows
+            .iter()
+            .map(|r| (r.installation_id.as_str(), r))
+            .collect();
+
+        let mut refused_cloud_rows: Vec<RemoveStaleRowView> = Vec::new();
+        let mut excluded_cloud_count = 0usize;
+
+        let candidates: Vec<(String, Option<String>, Option<StaleReason>, Option<u64>)> =
+            if let Some(explicit_ids) = installation_ids {
+                let mut deduped = Vec::with_capacity(explicit_ids.len());
+                let mut seen = std::collections::HashSet::with_capacity(explicit_ids.len());
+                for id in explicit_ids {
+                    if id == local_installation_id {
+                        return Ok(AccountMeshOutcome::of(
+                            Err(AccountMeshRefusal::Forbidden),
+                            None,
+                        ));
+                    }
+                    if seen.insert(id.clone()) {
+                        let row = row_map.get(id.as_str()).copied();
+                        let display_name = labels
+                            .get(&id)
+                            .cloned()
+                            .or_else(|| row.and_then(|r| r.display_name.clone()));
+                        if protected_cloud_ids.contains(&id) {
+                            excluded_cloud_count += 1;
+                            refused_cloud_rows.push(RemoveStaleRowView {
+                                installation_id: id,
+                                display_name,
+                                reason: None,
+                                status: RemoveStaleRowStatus::RefusedCloud,
+                                slot_revision: row.map(|r| r.slot_revision),
+                            });
+                            continue;
+                        }
+                        let reason = row.and_then(|r| {
+                            stale::classify_stale_reason(
+                                r,
+                                &local_installation_id,
+                                connected_live_ids.contains(&id),
+                                now,
+                            )
+                        });
+                        deduped.push((id, display_name, reason, row.map(|r| r.slot_revision)));
+                    }
+                }
+                if seen.is_empty() {
+                    return Ok(AccountMeshOutcome::of(
+                        Err(AccountMeshRefusal::Invalid),
+                        None,
+                    ));
+                }
+                deduped
+            } else {
+                let selection = stale::select_stale_installations_with_cloud_exclusions(
+                    &rows,
+                    &local_installation_id,
+                    &connected_live_ids,
+                    &protected_cloud_ids,
+                    now,
+                    older_than_days,
+                );
+                excluded_cloud_count = selection.excluded_cloud_ids.len();
+                selection
+                    .candidates
+                    .into_iter()
+                    .map(|c| {
+                        (
+                            c.row.installation_id,
+                            Some(c.label),
+                            Some(c.reason),
+                            Some(c.row.slot_revision),
+                        )
+                    })
+                    .collect()
+            };
+
+        if dry_run || candidates.is_empty() {
+            let skipped = refused_cloud_rows.len();
+            let matched = candidates.len() + skipped;
+            let mut preview_rows: Vec<RemoveStaleRowView> = candidates
+                .into_iter()
+                .map(
+                    |(installation_id, display_name, reason, slot_revision)| RemoveStaleRowView {
+                        installation_id,
+                        display_name,
+                        reason,
+                        status: RemoveStaleRowStatus::WouldRemove,
+                        slot_revision,
+                    },
+                )
+                .collect();
+            preview_rows.extend(refused_cloud_rows);
+            return Ok(AccountMeshOutcome::of(
+                Ok(RemoveStaleResultView {
+                    dry_run,
+                    matched,
+                    removed: 0,
+                    already_removed: 0,
+                    skipped,
+                    excluded_cloud_count,
+                    rows: preview_rows,
+                }),
+                None,
+            ));
+        }
+
+        let meta_by_id: std::collections::HashMap<String, (Option<String>, Option<StaleReason>)> =
+            candidates
+                .iter()
+                .map(|(id, name, reason, _)| (id.clone(), (name.clone(), *reason)))
+                .collect();
+        let all_ids: Vec<String> = candidates.into_iter().map(|(id, ..)| id).collect();
+        let matched = all_ids.len() + refused_cloud_rows.len();
+        let mut out_rows = Vec::with_capacity(matched);
+        let mut removed = 0usize;
+        let mut already_removed = 0usize;
+        let mut skipped = refused_cloud_rows.len();
+
+        for chunk in all_ids.chunks(codeterm_account::account_mesh::wire::BATCH_REMOVE_MAX_ITEMS) {
+            let batch = match service.mesh.remove_stale(chunk.to_vec()).await {
+                Ok(batch) => batch,
+                Err(failure) => return Ok(AccountMeshOutcome::of(Err(failure), None)),
+            };
+            removed += batch.removed_count as usize;
+            already_removed += batch.already_removed_count as usize;
+            skipped += batch.skipped_count as usize;
+            for row in batch.results {
+                if matches!(
+                    row.status,
+                    codeterm_account::account_mesh::wire::BatchRemoveRowStatus::Removed
+                        | codeterm_account::account_mesh::wire::BatchRemoveRowStatus::AlreadyRemoved
+                ) {
+                    if let Some(mesh) = self.try_ext::<crate::MeshStateHandle>() {
+                        mesh.lock()
+                            .remove_account_installation(&row.installation_id);
+                    }
+                }
+                let status =
+                    RemoveStaleRowStatus::from_batch_row(row.status, row.reason.as_deref());
+                if status == RemoveStaleRowStatus::RefusedCloud {
+                    excluded_cloud_count += 1;
+                }
+                let (display_name, reason) = meta_by_id
+                    .get(&row.installation_id)
+                    .cloned()
+                    .unwrap_or((None, None));
+                out_rows.push(RemoveStaleRowView {
+                    installation_id: row.installation_id,
+                    display_name,
+                    reason: if status == RemoveStaleRowStatus::RefusedCloud {
+                        None
+                    } else {
+                        reason
+                    },
+                    status,
+                    slot_revision: row.slot_revision,
+                });
+            }
+        }
+        out_rows.extend(refused_cloud_rows);
+
+        Ok(AccountMeshOutcome::of(
+            Ok(RemoveStaleResultView {
+                dry_run: false,
+                matched,
+                removed,
+                already_removed,
+                skipped,
+                excluded_cloud_count,
+                rows: out_rows,
+            }),
+            None,
+        ))
     }
 
     async fn account_mesh_session_revoke(

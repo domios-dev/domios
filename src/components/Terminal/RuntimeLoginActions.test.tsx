@@ -1,8 +1,9 @@
-import {act} from "react";
+import {act, useState} from "react";
 import {createRoot} from "react-dom/client";
 import {expect,it,vi} from "vitest";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
 import {RuntimeLoginActions} from "./RuntimeLoginActions";
+import {mergeRemoteRuntimeLoginReply} from "../../lib/cloudBootstrap/model";
 import {runtimeStateFromSnapshot} from "../../lib/agentRuntimeState";
 import type {AgentRuntimeState} from "../../lib/agentRuntimeState";
 const bridge=vi.hoisted(()=>({invoke:vi.fn(),openUrl:vi.fn()}));
@@ -247,4 +248,219 @@ it("remembers only the API-key method and asks for a fresh masked key on retry",
     expect(input?.type).toBe("password");expect(input?.value).toBe("");
     expect(bridge.invoke).not.toHaveBeenCalled();
   }finally{await act(async()=>root.unmount());}
+});
+
+it("renders remote sign-in card, opens link in owner browser, and submits masked code once with exact flow binding", async () => {
+  bridge.invoke.mockReset();
+  bridge.openUrl.mockReset();
+  bridge.openUrl.mockResolvedValue(undefined);
+  let resolveSubmit!: (value: unknown) => void;
+  bridge.invoke.mockImplementationOnce(() => new Promise(resolve => { resolveSubmit = resolve; }));
+  const remoteTabId = "mesh:4974b28eec1a4248bc44693b2d8c4afb/004c7c5c";
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const state: AgentRuntimeState = {
+    state: "loginPending",
+    epoch: 4,
+    auth: "signedOut",
+    loginProviderName: "Claude Code",
+    loginCodeInput: true,
+    loginChoices: [
+      { id: "subscription", label: "Subscription" },
+      { id: "console", label: "Console" },
+      { id: "sso", label: "SSO" },
+    ],
+    loginBinding: {
+      installationId: "4974b28eec1a4248bc44693b2d8c4afb",
+      tabId: "004c7c5c",
+      providerId: "claude",
+      sessionId: "sess-remote",
+      nonce: "remote-nonce",
+      epoch: 4,
+    },
+    login: {
+      status: "pending",
+      loginId: "remote-flow-9",
+      method: "browser",
+      url: "https://claude.ai/oauth/authorize?state=remote-flow-9",
+    },
+  };
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId={remoteTabId} providerId="claude" state={state} />));
+    expect(host.querySelector('output[aria-label="Sign-in status"]')?.getAttribute("data-login-status")).toBe("pending");
+    const link = host.querySelector<HTMLAnchorElement>('a[aria-label="Open sign-in page"]')!;
+    await act(async () => { link.click(); });
+    expect(bridge.openUrl).toHaveBeenCalledExactlyOnceWith("https://claude.ai/oauth/authorize?state=remote-flow-9");
+
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
+    expect(input.type).toBe("password");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "remote-pkce-secret");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const form = host.querySelector('form[aria-label="Sign-in code"]')!;
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(input.value).toBe("");
+    expect(host.querySelector('output[aria-label="Sign-in status"]')?.getAttribute("data-login-status")).toBe("submitted");
+    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login", {
+      tabId: remoteTabId,
+      request: {
+        action: "code",
+        code: "remote-pkce-secret",
+        providerId: "claude",
+        loginId: "remote-flow-9",
+        binding: {
+          installationId: "4974b28eec1a4248bc44693b2d8c4afb",
+          tabId: "004c7c5c",
+          providerId: "claude",
+          sessionId: "sess-remote",
+          nonce: "remote-nonce",
+          epoch: 4,
+        },
+      },
+    });
+    await act(async () => resolveSubmit({ outcome: "accepted", login: state.login }));
+    expect(host.querySelector('output[aria-label="Sign-in status"]')?.getAttribute("data-login-status")).toBe("accepted");
+    expect(host.querySelector('form[aria-label="Sign-in code"]')).toBeNull();
+    expect(host.textContent).not.toContain("remote-pkce-secret");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("shows uncertain status on remote code submission uncertainty and prevents replay", async () => {
+  bridge.invoke.mockReset();
+  bridge.invoke.mockResolvedValue({ outcome: "uncertain", reason: "Flush unconfirmed" });
+  const remoteTabId = "mesh:4974b28eec1a4248bc44693b2d8c4afb/004c7c5c";
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const state: AgentRuntimeState = {
+    state: "loginPending",
+    epoch: 5,
+    auth: "signedOut",
+    loginCodeInput: true,
+    loginBinding: {
+      installationId: "4974b28eec1a4248bc44693b2d8c4afb",
+      tabId: "004c7c5c",
+      providerId: "claude",
+      nonce: "remote-nonce",
+      epoch: 5,
+    },
+    login: {
+      status: "pending",
+      loginId: "remote-flow-10",
+      method: "browser",
+      url: "https://claude.ai/oauth/authorize?state=remote-flow-10",
+    },
+  };
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId={remoteTabId} providerId="claude" state={state} />));
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "secret-uncertain-code");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector('form[aria-label="Sign-in code"]')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    const status = host.querySelector('output[aria-label="Sign-in status"]');
+    expect(status?.getAttribute("data-login-status")).toBe("uncertain");
+    expect(host.querySelector('form[aria-label="Sign-in code"]')).toBeNull();
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    expect(host.textContent).not.toContain("secret-uncertain-code");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("preserves uncertain and refused code reasons when a remote card merges updated loginBinding and epoch", async () => {
+  const remoteTabId = "mesh:opaque-peer/tab-remote-code";
+  function StatefulRemoteCard({ initial }: { initial: AgentRuntimeState }) {
+    const [state, setState] = useState(initial);
+    return (
+      <RuntimeLoginActions
+        tabId={remoteTabId}
+        providerId="opaque-provider"
+        state={state}
+        onLoginReply={(reply) => setState((prev) => mergeRemoteRuntimeLoginReply(prev, reply))}
+      />
+    );
+  }
+  const baseState: AgentRuntimeState = {
+    state: "loginPending",
+    epoch: 1,
+    auth: "signedOut",
+    loginCodeInput: true,
+    loginProviderName: "Opaque Provider",
+    loginBinding: {
+      installationId: "opaque-peer",
+      tabId: "tab-remote-code",
+      providerId: "opaque-provider",
+      nonce: "nonce-1",
+      epoch: 1,
+    },
+    login: {
+      status: "pending",
+      loginId: "opaque-flow-20",
+      method: "browser",
+      url: "https://example.invalid/opaque-login",
+    },
+  };
+
+  // 1. Uncertain outcome with changed nonce/epoch keeps uncertain status + reason and locks replay.
+  bridge.invoke.mockReset();
+  bridge.invoke.mockResolvedValue({
+    outcome: "uncertain",
+    reason: "Flush unconfirmed",
+    login: baseState.login,
+    loginBinding: { ...baseState.loginBinding, nonce: "nonce-2", epoch: 2 },
+  });
+  let host = document.createElement("div");
+  let root = createRoot(host);
+  try {
+    await act(async () => root.render(<StatefulRemoteCard initial={baseState} />));
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "opaque-secret-1");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      host.querySelector('form[aria-label="Sign-in code"]')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    const status = host.querySelector('output[aria-label="Sign-in status"]');
+    expect(status?.getAttribute("data-login-status")).toBe("uncertain");
+    expect(status?.textContent).toContain("Flush unconfirmed");
+    expect(host.querySelector('form[aria-label="Sign-in code"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+
+  // 2. Refused outcome with changed nonce/epoch keeps refused reason visible.
+  bridge.invoke.mockReset();
+  bridge.invoke.mockResolvedValue({
+    outcome: "refused",
+    reason: "Invalid verification code",
+    login: baseState.login,
+    loginBinding: { ...baseState.loginBinding, nonce: "nonce-3", epoch: 3 },
+  });
+  host = document.createElement("div");
+  root = createRoot(host);
+  try {
+    await act(async () => root.render(<StatefulRemoteCard initial={baseState} />));
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "opaque-secret-2");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      host.querySelector('form[aria-label="Sign-in code"]')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    const status = host.querySelector('output[aria-label="Sign-in status"]');
+    expect(status?.getAttribute("data-login-status")).toBe("pending");
+    expect(host.textContent).toContain("Invalid verification code");
+    expect(host.querySelector('form[aria-label="Sign-in code"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

@@ -164,6 +164,7 @@ pub fn build_service_context(
     extensions.insert(crate::ports::orchestration::InstalledOrchestration::default());
     crate::ports::lifecycle::register_extensions(&mut extensions);
     extensions.insert(crate::ports::lifecycle::InstalledLifecycle::default());
+    crate::ports::rest::register_extensions(&mut extensions);
     extensions.insert::<crate::ShellCapabilityState>(Arc::new(parking_lot::Mutex::new(
         Default::default(),
     )));
@@ -366,5 +367,6 @@ pub fn build_service_context(
     service.restore_remote_team_closures();
     let service = Arc::new(service);
     assert!(service.set_ext(Arc::downgrade(&service)).is_ok());
+    service.replay_cloud_hours_warnings();
     service
 }

@@ -16,10 +16,12 @@ pub const PROOF_SCHEMA_VERSION: u8 = 1;
 pub const MESH_SCHEMA_VERSION: u8 = 1;
 pub const MACHINE_LIMIT_REASON: &str = "mesh.machines";
 
-/// Server callable names (`ACCOUNT_MESH_ROUTES`).
+/// Server callable names (`ACCOUNT_MESH_ROUTES` plus batch cleanup).
 pub const ROUTE_CHALLENGE: &str = "accountMeshChallenge";
 pub const ROUTE_ENROLL_KEY: &str = "accountMeshEnrollKey";
 pub const ROUTE_ADMISSION: &str = "accountMeshAdmission";
+pub const ROUTE_BATCH_REMOVE: &str = "removeStaleAccountInstallations";
+pub const BATCH_REMOVE_MAX_ITEMS: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum ProofEndpoint {
@@ -290,6 +292,48 @@ pub struct RevokedResult {
     pub registry_revision: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BatchRemoveRequest {
+    pub schema_version: u8,
+    pub installation_id: String,
+    pub request_id: String,
+    pub installation_ids: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchRemoveRowStatus {
+    Removed,
+    AlreadyRemoved,
+    RefusedSelf,
+    RefusedOnline,
+    Skipped,
+    NotFound,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchRemoveRowResult {
+    pub installation_id: String,
+    pub status: BatchRemoveRowStatus,
+    pub slot_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchRemoveResult {
+    pub schema_version: u8,
+    pub registry_revision: u64,
+    pub removed_count: u32,
+    pub already_removed_count: u32,
+    pub skipped_count: u32,
+    pub results: Vec<BatchRemoveRowResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_registry: Option<DetachedGrant>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecoveredResult {
@@ -534,6 +578,8 @@ pub enum RegistryRefusal {
     Forbidden,
     #[serde(rename = "conflict")]
     Conflict,
+    #[serde(rename = "machine_busy")]
+    MachineBusy,
     #[serde(rename = "key_conflict")]
     KeyConflict,
     #[serde(rename = "generation_mismatch")]
@@ -549,6 +595,46 @@ pub enum RegistryRefusal {
     ProofInvalid,
     #[serde(rename = "rate-limited")]
     RateLimited { retry_after_seconds: u64 },
+    #[serde(rename = "replay")]
+    Replay,
+    #[serde(rename = "nonce_reused")]
+    NonceReused,
+    #[serde(rename = "apply_too_large")]
+    ApplyTooLarge,
+    #[serde(rename = "cloud.machines")]
+    CloudMachineLimit { limit: u32, active_count: u32 },
+    #[serde(rename = "lease_required")]
+    LeaseRequired,
+    #[serde(rename = "credits_exhausted")]
+    CreditsExhausted,
+    #[serde(rename = "invalid_code")]
+    PromoInvalidCode,
+    #[serde(rename = "expired")]
+    PromoExpired,
+    #[serde(rename = "disabled")]
+    PromoDisabled,
+    #[serde(rename = "exhausted")]
+    PromoExhausted,
+    #[serde(rename = "spend_cap_exceeded")]
+    PromoSpendCapExceeded,
+    #[serde(rename = "below_min")]
+    CheckoutBelowMin,
+    #[serde(rename = "above_max")]
+    CheckoutAboveMax,
+    #[serde(rename = "territory")]
+    CheckoutTerritory,
+    #[serde(rename = "not_found")]
+    NotFound,
+    #[serde(rename = "endpoint_kind_unsupported")]
+    EndpointKindUnsupported,
+    #[serde(rename = "provider_refused")]
+    ProviderRefused,
+    #[serde(rename = "provider_unavailable")]
+    ProviderUnavailable,
+    #[serde(rename = "provider_unconfirmed")]
+    ProviderUnconfirmed,
+    #[serde(rename = "provider_starting")]
+    ProviderStarting,
     #[serde(rename = "mesh.machines")]
     MachineLimit { limit: u32, active_count: u32 },
     #[serde(rename = "authority-unavailable")]
@@ -562,6 +648,43 @@ pub enum RegistryRefusal {
 impl RegistryRefusal {
     /// Unknown or malformed details are an outage, never a plan-limit refusal.
     pub fn from_details(details: &serde_json::Value) -> Self {
+        if details.get("reason").and_then(serde_json::Value::as_str) == Some("provider_refused") {
+            return Self::ProviderRefused;
+        }
+        if details.get("reason").and_then(serde_json::Value::as_str) == Some("provider_unconfirmed")
+        {
+            return Self::ProviderUnconfirmed;
+        }
+        if details.get("reason").and_then(serde_json::Value::as_str) == Some("provider_starting") {
+            return Self::ProviderStarting;
+        }
+        if details.get("reason").and_then(serde_json::Value::as_str) == Some("spend_cap_exceeded") {
+            return match serde_json::from_value::<super::cloud_provisioning::CloudCheckoutRefusal>(
+                details.clone(),
+            ) {
+                Ok(super::cloud_provisioning::CloudCheckoutRefusal::SpendCapExceeded {
+                    ..
+                }) => Self::PromoSpendCapExceeded,
+                _ => Self::Unavailable,
+            };
+        }
+        if details.get("reason").and_then(serde_json::Value::as_str) == Some("rate_limited") {
+            let seconds = details
+                .get("retry_after_seconds")
+                .and_then(|value| {
+                    value
+                        .as_f64()
+                        .or_else(|| value.as_str()?.trim().parse::<f64>().ok())
+                })
+                .filter(|seconds| {
+                    seconds.is_finite() && *seconds > 0.0 && *seconds <= u64::MAX as f64
+                })
+                .map(|seconds| seconds.ceil() as u64)
+                .unwrap_or(1);
+            return Self::RateLimited {
+                retry_after_seconds: seconds,
+            };
+        }
         if details.get("reason").and_then(serde_json::Value::as_str) == Some("enrollment_budget") {
             let seconds = details
                 .get("retry_after_seconds")

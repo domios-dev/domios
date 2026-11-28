@@ -155,6 +155,7 @@ export {
   type TranscriptAuthority,
   type TranscriptBatch,
   type TranscriptBatchKind,
+  type TranscriptOrder,
   type TranscriptOutcome,
   type TranscriptProjection,
   type TranscriptRange,
@@ -174,6 +175,15 @@ export {
   type TimelineItem,
   type ToolEvent,
 } from "./toolEvents";
+export {
+  groupToolRuns,
+  hasPendingToolPrompt,
+  normalizedToolIdentity,
+  toolCallSummaryLine,
+  type GroupToolRunsOptions,
+  type ToolRunGroup,
+  type ToolRunIdentity,
+} from "./toolRuns";
 export {
   assignedCommand,
   commandArgvStart,

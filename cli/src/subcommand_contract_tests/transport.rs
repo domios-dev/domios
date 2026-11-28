@@ -16,6 +16,7 @@ const FROZEN: &[(&str, &[&str], Local, MeshRelay, ApiVerdict)] = &[
     ("mcp", &["codeterm", "mcp", "serve", "--tab", "own", "--binding-nonce", "nonce"], Local::PreSocket, MeshRelay::Fallthrough, ApiVerdict::Unsupported("MCP stdio is local-only")),
     ("app", &["codeterm", "app", "quit", "--exact"], Local::PreSocket, MeshRelay::Fallthrough, ApiVerdict::Unsupported("app lifecycle is local-only; run on the owning machine")),
     ("account", &["codeterm", "account", "plan"], Local::PreSocket, MeshRelay::Fallthrough, ApiVerdict::Unsupported("account is local-only; run on the owning machine")),
+    ("secret", &["codeterm", "secret", "status", "sir_abc123"], Local::PreSocket, MeshRelay::Fallthrough, ApiVerdict::Unsupported("secret requests are created on the owner's local daemon; pass --machine <peer> instead of --mesh")),
     ("analytics", &["codeterm", "analytics", "status"], Local::PreSocket, MeshRelay::Fallthrough, ApiVerdict::Unsupported("analytics is local-only; run on the owning machine")),
     ("rest-api", &["codeterm", "rest-api", "status"], Local::Socket, MeshRelay::Fallthrough, ApiVerdict::Unsupported("REST listener recovery is local-only; run it on the target machine")),
     (
@@ -478,7 +479,7 @@ fn mesh_unsupported_reasons_are_preserved() {
         assert!(body.is_none(), "`{name}` refusal must carry no body");
         checked += 1;
     }
-    assert_eq!(checked, 31, "unsupported command count changed");
+    assert_eq!(checked, 32, "unsupported command count changed");
 }
 
 #[test]

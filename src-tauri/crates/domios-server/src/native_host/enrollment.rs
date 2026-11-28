@@ -378,12 +378,30 @@ pub(crate) fn verify_component(
             "Server resource root differs from the verified ready record",
         ));
     }
+    if ready.api_version != manifest.api_version || ready.protocol != manifest.bootstrap_protocol {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Native host component record does not match the running server",
+        ));
+    }
+    verify_process_component(
+        manifest,
+        &ready.build,
+        &ready.process.executable,
+        &resource_root,
+    )
+}
+
+pub(crate) fn verify_process_component(
+    manifest: &ServerComponentManifest,
+    build: &str,
+    process_executable: &Path,
+    resource_root: &Path,
+) -> io::Result<()> {
     if manifest.schema != SERVER_COMPONENT_SCHEMA
         || manifest.api_version != API_VERSION
         || manifest.bootstrap_protocol != BOOTSTRAP_PROTOCOL
-        || manifest.server_build != ready.build
-        || ready.api_version != manifest.api_version
-        || ready.protocol != manifest.bootstrap_protocol
+        || manifest.server_build != build
         || !valid_digest(&manifest.server_sha256)
         || (!matches!(
             manifest.client_identity,
@@ -399,11 +417,11 @@ pub(crate) fn verify_component(
         ));
     }
     let executable = codeterm_process_identity::client_identity::resolve_server_executable(
-        &resource_root,
+        resource_root,
         &manifest.server_executable,
         &manifest.client_identity,
     )?;
-    let ready_executable = ready.process.executable.canonicalize()?;
+    let ready_executable = process_executable.canonicalize()?;
     if executable != ready_executable {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -503,12 +521,15 @@ fn valid_digest(digest: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-fn sha256_file(path: &Path) -> io::Result<String> {
+pub(super) const INTEGRITY_HASH_BUFFER_BYTES: usize = 1024 * 1024;
+
+pub(super) fn sha256_file(path: &Path) -> io::Result<String> {
     let started = std::time::Instant::now();
     let mut bytes = 0u64;
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
-    let mut buffer = [0u8; 16 * 1024];
+    // Heap-allocate the 1 MiB read buffer to avoid overflowing 1 MiB thread stacks on Windows.
+    let mut buffer = vec![0u8; INTEGRITY_HASH_BUFFER_BYTES];
     loop {
         let count = file.read(&mut buffer)?;
         if count == 0 {

@@ -106,16 +106,22 @@ impl MeshManager {
 
     pub fn has_healthy_connection(&self, installation_id: &str) -> bool {
         self.paired_peers.values().any(|peer| {
+            let link_matches = self
+                .links
+                .get(&peer.instance_id)
+                .is_some_and(|record| record.installation_id() == Some(installation_id));
+            if !link_matches {
+                return false;
+            }
+            if let Some(liveness) = self.inbound_cloud_liveness(&peer.instance_id) {
+                return liveness == super::InboundCloudLiveness::Online;
+            }
             peer.online
                 && !self
                     .account
                     .unavailable_installations
                     .contains(installation_id)
                 && self.traffic_open(&peer.instance_id)
-                && self
-                    .links
-                    .get(&peer.instance_id)
-                    .is_some_and(|record| record.installation_id() == Some(installation_id))
         })
     }
 

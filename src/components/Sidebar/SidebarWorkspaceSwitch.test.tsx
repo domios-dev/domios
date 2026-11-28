@@ -43,6 +43,10 @@ vi.mock("../../store/multiplexer/hooks", async () => {
   const subscribe = (listener: () => void) => { mux.listeners.add(listener); return () => { mux.listeners.delete(listener); }; };
   return {
     useMultiplexer: () => ({
+      setActiveWorkspace: (workspaceId: string) => {
+        mux.state = { ...mux.state, active_workspace_id: workspaceId };
+        for (const listener of [...mux.listeners]) listener();
+      },
       setActiveTab: (workspaceId: string, tabId: string) => {
         mux.state = { ...mux.state, active_workspace_id: workspaceId, activeTabIds: { ...mux.state.activeTabIds as Record<string, string>, [workspaceId]: tabId } };
         for (const listener of [...mux.listeners]) listener();
@@ -581,6 +585,11 @@ it("keeps one workspace switcher and falls back to one visible workspace when fi
   expect(selectionCue(host)).not.toBeNull();
 
   await act(async () => setSidebarMachineFilter("all"));
+  expect(cards()).toHaveLength(1);
+  const blackstarToggle = host.querySelector<HTMLButtonElement>('[data-testid="workspace-machine-section"][data-peer-id="blackstar"] [data-testid="workspace-machine-toggle"]')!;
+  expect(blackstarToggle.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => blackstarToggle.click());
+  expect(blackstarToggle.getAttribute("aria-expanded")).toBe("true");
   expect(cards()).toHaveLength(2);
   expect(detail()).toHaveLength(1);
   const peerWorkspace = host.querySelector<HTMLButtonElement>('button[aria-label="Select workspace Peer home"]')!;
@@ -603,11 +612,15 @@ it("keeps one workspace switcher and falls back to one visible workspace when fi
   await act(async () => actions.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   const menu = document.getElementById(actions.getAttribute("aria-controls")!)!;
   const rename = menu.querySelector<HTMLButtonElement>('[data-testid="tab-menu-rename"]')!;
+  const restart = menu.querySelector<HTMLButtonElement>('[data-testid="tab-menu-restart-session"]')!;
+  const reconnect = menu.querySelector<HTMLButtonElement>('[data-testid="chat-reconnect"]')!;
   const close = menu.querySelector<HTMLButtonElement>('[data-testid="tab-menu-close"]')!;
-  expect(rename.getAttribute("aria-disabled")).toBe("true");
+  expect(rename.getAttribute("aria-disabled")).toBeNull();
+  expect(restart.getAttribute("aria-disabled")).toBeNull();
   expect(close.getAttribute("aria-disabled")).toBeNull();
-  expect(document.getElementById(rename.getAttribute("aria-describedby")!)?.textContent).toBeTruthy();
-  await act(async () => rename.click());
+  expect(reconnect.getAttribute("aria-disabled")).toBe("true");
+  expect(document.getElementById(reconnect.getAttribute("aria-describedby")!)?.textContent).toBeTruthy();
+  await act(async () => reconnect.click());
   expect(actions.getAttribute("aria-expanded")).toBe("true");
 
   expect(row(host, "local-worker")).toBeNull();
@@ -861,8 +874,8 @@ it("closes the selected online remote workspace from its accessible read-only he
     await act(async () => trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     const menu = document.getElementById(trigger.getAttribute("aria-controls")!)!;
     const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-    expect(items.map(item => item.textContent?.trim())).toEqual(["Close Workspace"]);
-    await act(async () => items[0].click());
+    expect(items.map(item => item.textContent?.trim())).toEqual(["New session", "New Terminal", "Rename", "Close Workspace"]);
+    await act(async () => items.find(item => item.textContent?.trim() === "Close Workspace")!.click());
   };
 
   await closeFromHeader();
@@ -930,6 +943,9 @@ it("creates a remote workspace, closes a remote Team without Save as template, a
   await act(async () => teamTrigger.click());
   const teamMenuButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="team-menu"] [role="menuitem"]')];
   expect(teamMenuButtons.some(button => button.textContent?.includes("Save as template"))).toBe(false);
+  const renameTeamButton = document.querySelector<HTMLButtonElement>('[data-testid="team-menu-rename"]')!;
+  expect(renameTeamButton).toBeTruthy();
+  expect(renameTeamButton.getAttribute("aria-disabled")).toBeNull();
   const closeTeamButton = teamMenuButtons.find(button => button.textContent?.includes("Close Team"))!;
   expect(closeTeamButton).toBeTruthy();
   expect(closeTeamButton.getAttribute("aria-disabled")).toBeNull();
@@ -996,15 +1012,26 @@ it.each([
   const wsTrigger = host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Peer home"]')!;
   await act(async () => wsTrigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   const wsMenu = document.getElementById(wsTrigger.getAttribute("aria-controls")!)!;
-  const closeWs = [...wsMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')][0]!;
+  const wsItems = [...wsMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+  const closeWs = wsItems.find(item => item.textContent?.includes("Close Workspace"))!;
+  expect(closeWs).toBeTruthy();
   expect(closeWs.textContent).toContain("Close Workspace");
   expect(closeWs.textContent).toContain(label);
   expect(closeWs.getAttribute("aria-disabled")).toBe("true");
   await act(async () => closeWs.click());
   expect(remoteCloseCalls.requested).toEqual([]);
+  const newSessionItem = wsItems.find(item => item.textContent?.includes("New session"))!;
+  expect(newSessionItem.getAttribute("aria-disabled")).toBe("true");
+  expect(newSessionItem.textContent).toContain(label);
+  const workspaceNewSessionButton = host.querySelector<HTMLButtonElement>('[data-testid="workspace-detail"] [data-testid="sidebar-new-session"]');
+  expect(workspaceNewSessionButton?.disabled).toBe(true);
 
   const teamTrigger = host.querySelector<HTMLButtonElement>('[data-testid="team-menu-trigger"]')!;
   await act(async () => teamTrigger.click());
+  const renameTeam = document.querySelector<HTMLButtonElement>('[data-testid="team-menu-rename"]')!;
+  expect(renameTeam.textContent).toContain("Rename");
+  expect(renameTeam.textContent).toContain(label);
+  expect(renameTeam.getAttribute("aria-disabled")).toBe("true");
   const closeTeam = document.querySelector<HTMLButtonElement>('[data-testid="team-menu-close"]')!;
   expect(closeTeam.textContent).toContain("Close Team");
   expect(closeTeam.textContent).toContain(label);
@@ -1021,4 +1048,113 @@ it.each([
   expect(closeWorker.textContent).toContain(label);
   await act(async () => closeWorker.click());
   expect(mux.closeTab).not.toHaveBeenCalled();
+});
+
+it("collapses non-local machine groups by default with 6 machines, persists chevron toggles, and never scrolls to top on clicks", async () => {
+  vi.stubGlobal("__CODETERM_DEV__", false);
+  vi.stubGlobal("__APP_VERSION__", "test");
+  const localOne = workspaceOf("local-one", [worker("l1", "local-one")]);
+  const localTwo = workspaceOf("local-two", [worker("l2", "local-two")]);
+  setMux([localOne, localTwo], [worker("l1", "local-one"), worker("l2", "local-two")], "local-one");
+
+  const peers = [
+    { peerId: "peer-rog", name: "ROG", ws: "rog-ws", title: "Rogue App" },
+    { peerId: "peer-ubunta", name: "ubunta", ws: "ubunta-ws", title: "Ubuntu Box" },
+    { peerId: "peer-eight", name: "eight", ws: "eight-ws", title: "Eight Core" },
+    { peerId: "peer-rollacodebot", name: "rollacodebot", ws: "bot-ws", title: "Bot Ops" },
+    { peerId: "peer-air", name: "air", ws: "air-ws", title: "Air Notes" },
+  ];
+  const inventory = {
+    browse: null,
+    generals: peers.map(({ peerId, name }) => ({ peerId, name, availability: "online" as const, sessions: [] })),
+    peerWorkspaces: peers.map(({ peerId, ws, title }) => {
+      const tab = worker(`${peerId}-w`, ws);
+      return {
+        peerId,
+        workspace: { ...workspaceOf(ws, [tab]), name: title },
+        teams: [team(ws)],
+        planTitles: new Map<string, string>(),
+        tabs: [{ viewerId: `mesh:${peerId}/${tab.id}`, tab }],
+      };
+    }),
+  };
+
+  const renderSidebar = () => (
+    <PairedWorkspaceInventoryContext.Provider value={inventory}>
+      <Sidebar config={config} />
+    </PairedWorkspaceInventoryContext.Provider>
+  );
+
+  const { host, root } = mountHost();
+  await act(async () => root.render(renderSidebar()));
+  await act(async () => setSidebarMachineFilter("all"));
+
+  const sections = () => [...host.querySelectorAll<HTMLElement>('[data-testid="workspace-machine-section"]')];
+  expect(sections()).toHaveLength(6);
+
+  const localToggle = sections()[0].querySelector<HTMLButtonElement>('[data-testid="workspace-machine-toggle"]')!;
+  expect(localToggle.getAttribute("aria-expanded")).toBe("true");
+  expect(localToggle.getAttribute("aria-label")).toContain("this machine");
+
+  for (const peer of peers) {
+    const toggle = host.querySelector<HTMLButtonElement>(
+      `[data-testid="workspace-machine-section"][data-peer-id="${peer.peerId}"] [data-testid="workspace-machine-toggle"]`,
+    )!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toContain(peer.name);
+    expect(toggle.getAttribute("aria-label")).toContain("online");
+  }
+  expect(host.querySelectorAll('[data-testid="workspace-card"]')).toHaveLength(2);
+
+  const viewport = host.querySelector<HTMLElement>(".ct-sidebar-content")!;
+  viewport.getBoundingClientRect = () => new DOMRect(0, 0, 260, 420);
+  viewport.scrollTop = 280;
+
+  const rogToggle = host.querySelector<HTMLButtonElement>(
+    '[data-testid="workspace-machine-section"][data-peer-id="peer-rog"] [data-testid="workspace-machine-toggle"]',
+  )!;
+  await act(async () => rogToggle.click());
+  expect(rogToggle.getAttribute("aria-expanded")).toBe("true");
+  expect(viewport.scrollTop).toBe(280);
+
+  const rogTile = host.querySelector<HTMLButtonElement>('button[aria-label="Select workspace Rogue App"]')!;
+  expect(rogTile).toBeTruthy();
+  const rogCard = rogTile.closest<HTMLElement>('[data-testid="workspace-card"]')!;
+  rogCard.getBoundingClientRect = () => new DOMRect(0, 180, 42, 40);
+  await act(async () => rogTile.click());
+  expect(rogTile.getAttribute("aria-pressed")).toBe("true");
+  expect(viewport.scrollTop).toBe(280);
+
+  const localTwoTile = host.querySelector<HTMLButtonElement>('button[aria-label="Select workspace local-two"]')!;
+  const localTwoCard = localTwoTile.closest<HTMLElement>('[data-testid="workspace-card"]')!;
+  localTwoCard.getBoundingClientRect = () => new DOMRect(0, 120, 42, 40);
+  await act(async () => localTwoTile.click());
+  expect(viewport.scrollTop).toBe(280);
+
+  await act(async () => localToggle.click());
+  expect(localToggle.getAttribute("aria-expanded")).toBe("false");
+  expect(viewport.scrollTop).toBe(280);
+
+  const workspacesSectionToggle = host.querySelector<HTMLButtonElement>('[data-testid="workspaces-section-toggle"]')!;
+  await act(async () => workspacesSectionToggle.click());
+  expect(workspacesSectionToggle.getAttribute("aria-expanded")).toBe("false");
+  expect(sections()).toHaveLength(0);
+  await act(async () => workspacesSectionToggle.click());
+  expect(workspacesSectionToggle.getAttribute("aria-expanded")).toBe("true");
+  expect(sections()).toHaveLength(6);
+  expect(host.querySelector<HTMLButtonElement>(
+    '[data-testid="workspace-machine-section"][data-peer-id="peer-rog"] [data-testid="workspace-machine-toggle"]',
+  )?.getAttribute("aria-expanded")).toBe("true");
+
+  await act(async () => setSidebarMachineFilter({ id: "peer-ubunta", name: "ubunta" }));
+  expect(host.querySelector('button[aria-label="Select workspace Ubuntu Box"]')).not.toBeNull();
+
+  const second = mountHost();
+  await act(async () => setSidebarMachineFilter("all"));
+  await act(async () => second.root.render(renderSidebar()));
+  expect(second.host.querySelector<HTMLButtonElement>(
+    '[data-testid="workspace-machine-section"][data-peer-id="peer-rog"] [data-testid="workspace-machine-toggle"]',
+  )?.getAttribute("aria-expanded")).toBe("true");
+  expect(second.host.querySelectorAll<HTMLButtonElement>('[data-testid="workspace-machine-toggle"]')[0]
+    .getAttribute("aria-expanded")).toBe("false");
 });
