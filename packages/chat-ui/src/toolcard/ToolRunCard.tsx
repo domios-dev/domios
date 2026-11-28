@@ -63,8 +63,9 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
   };
 
   const count = toolRun.members.length;
-  const heading = `${toolRun.toolName} × ${count}`;
   const visual = toolEventVisual(toolRun.members[0]);
+  const displayName = toolRun.kind === "command" ? visual.label : toolRun.toolName;
+  const heading = `${displayName} × ${count}`;
   const Glyph = visual.glyph;
   const quietIcon = toolRun.kind === "read" || toolRun.kind === "search" || toolRun.kind === "generic" || toolRun.kind === "fetch";
   const iconColor = event.status === "error" || quietIcon ? "var(--ct-muted-fg)" : visual.color;
@@ -137,7 +138,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
             </span>
             <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden font-mono text-[12.5px]">
               <span data-testid="chat-tool-run-title" className="flex min-w-0 items-baseline font-medium" style={{ color: "var(--ct-fg)" }}>
-                <span className="min-w-0 truncate">{toolRun.toolName}</span>
+                <span className="min-w-0 truncate">{displayName}</span>
                 <span className="shrink-0 whitespace-pre" style={{ color: "var(--ct-muted-fg)" }}>{` × ${count}`}</span>
               </span>
               {toolRun.runningCount > 0 && (
@@ -177,7 +178,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
         {!expanded && toolRun.errors.length > 0 && (
           <ul
             data-testid="chat-tool-run-errors"
-            aria-label={`Failed calls in ${toolRun.toolName}`}
+            aria-label={`Failed calls in ${displayName}`}
             className="m-0 flex list-none flex-col gap-0.5 pb-1.5 pl-6 pr-2 pt-0.5"
           >
             {toolRun.errors.map((member) => renderMemberRow(member, "chat-tool-run-error-member"))}
@@ -186,7 +187,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
         <div
           id={regionId}
           role="region"
-          aria-label={`${toolRun.toolName} calls`}
+          aria-label={`${displayName} calls`}
           hidden={!expanded}
           className="pb-1.5 pl-6 pr-2 pt-0.5"
         >

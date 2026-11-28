@@ -397,6 +397,7 @@ pub struct DirectIngressStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct MeshPeersResponse {
+    #[serde(default)]
     pub direct_ingress: std::collections::BTreeMap<String, DirectIngressStatus>,
     pub local_machine_identity: crate::machine_identity::MachineIdentity,
     pub machine_identities:

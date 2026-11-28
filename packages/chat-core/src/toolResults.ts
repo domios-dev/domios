@@ -47,7 +47,9 @@ export function attachToolResults<T extends NormalizedChatMessage>(messages: T[]
       ? { ...message, toolDetail: message.toolResult || message.content }
       : message,
   );
-  return reduceToolEvents(compatibilityMessages.filter(isRenderableChatMessage)).map((item) =>
-    item.kind === "message" ? item.message : item.event.message,
-  ) as T[];
+  return reduceToolEvents(compatibilityMessages.filter(isRenderableChatMessage)).flatMap((item) => {
+    if (item.kind === "message") return [item.message];
+    if (item.event.toolRun) return item.event.toolRun.members.map((member) => member.message);
+    return [item.event.message];
+  }) as T[];
 }

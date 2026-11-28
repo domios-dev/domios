@@ -1,3 +1,4 @@
+import { __setListenForTest } from "../../lib/bridge";
 import { baseDaemonTransport } from "../../lib/daemonBootstrap";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -25,6 +26,7 @@ function setupDom() {
   // apiBaseOf() runs its IS_WEB branch under happy-dom (window is defined,
   // no __TAURI_INTERNALS__) and reads a token via localStorage.
   Object.defineProperty(globalThis, "localStorage", { value: window.localStorage, configurable: true });
+  return window;
 }
 
 // Mock only the polling timer so React's own scheduler continues to use real timing.
@@ -90,8 +92,10 @@ function entry(): CatalogEntry {
 }
 
 async function main() {
-  setupDom();
+  const domWindow = setupDom();
   const timer = installDelayTimerFake(STATUS_REFRESH_DELAY_MS);
+  __setListenForTest(async () => () => {});
+  try {
 
   // An object, not three `let`s: assert() is an `asserts` predicate, so it narrows a bare binding to the literal it just checked and the next count check becomes a type error instead of a test.
   const calls = { status: 0, orgs: 0, colls: 0 };
@@ -232,8 +236,12 @@ async function main() {
   assert((host.querySelector('[data-testid="extensions-secret-backend-toggle"]') as HTMLInputElement | null)?.checked === true, "toggle must reflect live activation without restart");
 
   await act(async () => fallbackRoot.unmount());
-  timer.restore();
   console.log("SecretBackendDetail polling & fallback tests: all assertions passed");
+  } finally {
+    __setListenForTest(null);
+    timer.restore();
+    await domWindow.happyDOM.close();
+  }
 }
 
 void main();
