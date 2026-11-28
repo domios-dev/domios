@@ -88,7 +88,7 @@ jobs:
           run_install: false
           dest: ${{ runner.tool_cache }}/setup-pnpm
       - name: Install pinned nextest prerequisite
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519
+        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e
         with:
           tool: cargo-nextest@0.9.148
       - name: Install pinned Python test dependencies
