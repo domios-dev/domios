@@ -101,6 +101,17 @@ pub(crate) fn build_detached_app_url(
 }
 
 pub(crate) fn webview_url_for_detached(target: &Url) -> WebviewUrl {
+    if matches!(target.scheme(), "http" | "https") && target.host_str() == Some("tauri.localhost") {
+        let mut relative = target.path().trim_start_matches('/').to_owned();
+        if relative.is_empty() {
+            relative.push_str("index.html");
+        }
+        if let Some(query) = target.query() {
+            relative.push('?');
+            relative.push_str(query);
+        }
+        return WebviewUrl::App(relative.into());
+    }
     match target.scheme() {
         "http" | "https" => WebviewUrl::External(target.clone()),
         _ => WebviewUrl::CustomProtocol(target.clone()),
@@ -485,6 +496,13 @@ pub(crate) async fn open_workspace_app_window(
 
     if let Some(script) = detached_bootstrap_script(&app, &target_url) {
         builder = builder.initialization_script(&script);
+    }
+
+    // WebView2 rejects secondary windows in the same profile if browser args differ from main.
+    if let Some(browser_args) =
+        crate::startup::frontend_shell::resolved_window_browser_arguments(&app)
+    {
+        builder = builder.additional_browser_args(&browser_args);
     }
 
     let created = builder

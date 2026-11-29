@@ -135,7 +135,12 @@ export function DetachedAppWindow({ appId, workspaceId }: DetachedAppWindowProps
   }, [effectiveWorkspaceId, muxSnapshot]);
 
   const handleRedockInDomios = useCallback(async () => {
-    await emitWorkspaceAppRedock(appId, effectiveWorkspaceId);
+    await emitWorkspaceAppRedock(appId, effectiveWorkspaceId, "full");
+    await closeOwnWindow();
+  }, [appId, effectiveWorkspaceId, closeOwnWindow]);
+
+  const handleRedockRightInDomios = useCallback(async () => {
+    await emitWorkspaceAppRedock(appId, effectiveWorkspaceId, "docked");
     await closeOwnWindow();
   }, [appId, effectiveWorkspaceId, closeOwnWindow]);
 
@@ -161,6 +166,7 @@ export function DetachedAppWindow({ appId, workspaceId }: DetachedAppWindowProps
           mode="detached"
           canPopOut={false}
           onRedockInDomios={() => void handleRedockInDomios()}
+          onRedockRightInDomios={() => void handleRedockRightInDomios()}
           onStop={handleStop}
           onAppUpdated={(next) => setAppOverride(next)}
         />

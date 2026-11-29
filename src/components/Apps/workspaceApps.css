@@ -576,6 +576,44 @@
   background: var(--ct-bg);
 }
 
+.workspace-app-dock-stack-handle {
+  position: absolute;
+  z-index: 28;
+  pointer-events: auto;
+  background: var(--ct-bg);
+  border-top: 1px solid color-mix(in srgb, var(--ct-fg) 9%, transparent);
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.workspace-app-dock-stack-handle::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 1px;
+  transform: translateX(-50%);
+  width: 28px;
+  height: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ct-fg) 10%, transparent);
+  transition: background-color 120ms ease;
+}
+
+.workspace-app-dock-stack-handle:hover,
+.workspace-app-dock-stack-handle.is-dragging,
+.workspace-app-dock-stack-handle:focus-visible {
+  border-top-color: color-mix(in srgb, var(--ct-accent) 55%, transparent);
+  outline: none;
+}
+
+.workspace-app-dock-stack-handle:hover::after,
+.workspace-app-dock-stack-handle.is-dragging::after,
+.workspace-app-dock-stack-handle:focus-visible::after {
+  background: var(--ct-accent);
+}
+
 .workspace-app-snap-zone {
   position: fixed;
   top: 48px;
@@ -658,6 +696,12 @@
   cursor: grab;
   user-select: none;
   touch-action: none;
+}
+
+.workspace-app-header.is-compact-dock {
+  height: 34px;
+  padding: 0 8px 0 10px;
+  gap: 6px;
 }
 
 .workspace-app-header.is-compact[data-dragging="true"] {

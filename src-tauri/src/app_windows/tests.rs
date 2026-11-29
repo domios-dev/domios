@@ -60,6 +60,13 @@ fn build_detached_app_url_preserves_dev_and_prod_paths_and_clears_prior_query_an
         WebviewUrl::CustomProtocol(_)
     ));
 
+    let win_fallback_base = Url::parse("http://tauri.localhost/index.html?old=1").unwrap();
+    let win_fallback_built = build_detached_app_url(&win_fallback_base, "app_win", "ws-1").unwrap();
+    assert_eq!(
+        webview_url_for_detached(&win_fallback_built),
+        WebviewUrl::App("index.html?appWindow=app_win&ws=ws-1".into())
+    );
+
     assert!(build_detached_app_url(&dev_base, "bad/id", "ws-1").is_err());
 }
 

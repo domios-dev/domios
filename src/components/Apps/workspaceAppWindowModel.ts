@@ -1,4 +1,6 @@
 export type WorkspaceAppWindowMode = "full" | "docked" | "floating" | "detached";
+export type DockRightPosition = "top" | "bottom";
+export type DockMoveDirection = "up" | "down";
 
 export interface DetachedAppBounds {
   x?: number;
@@ -30,13 +32,23 @@ export interface ViewportSize {
   height: number;
 }
 
+export interface PersistedDockedStack {
+  order: Array<{ appId: string; workspaceId: string }>;
+  ratios?: number[];
+}
+
 export interface WorkspaceAppWindowState {
   entries: Record<string, WorkspaceAppWindowEntry>;
-  dockedAppId: string | null;
+  dockedRightOrder: string[];
+  dockedRightRatios: number[];
   detachedBounds: Record<string, DetachedAppBounds>;
   splitWidth: number;
   nextZIndex: number;
 }
+
+export const MAX_DOCKED_RIGHT_APPS = 3;
+export const MIN_DOCKED_PANE_HEIGHT = 140;
+export const DOCKED_STACK_DIVIDER_HEIGHT = 5;
 
 export const MIN_FLOATING_WIDTH = 320;
 export const MIN_FLOATING_HEIGHT = 240;
@@ -58,6 +70,144 @@ export const DEFAULT_VIEWPORT: ViewportSize = { width: 1280, height: 800 };
 
 function finiteOr(value: number, fallback: number): number {
   return Number.isFinite(value) ? value : fallback;
+}
+
+export function equalDockedRatios(count: number): number[] {
+  if (count <= 0) return [];
+  if (count === 1) return [1];
+  const share = 1 / count;
+  const result = Array.from({ length: count }, () => share);
+  const prefixSum = share * (count - 1);
+  result[count - 1] = Math.max(0, 1 - prefixSum);
+  return result;
+}
+
+export function minDockedRatioForHeight(count: number, stackHeight: number): number {
+  if (count <= 1) return 1;
+  const safeHeight = Math.max(1, finiteOr(stackHeight, DEFAULT_VIEWPORT.height));
+  const usableHeight = Math.max(1, safeHeight - (count - 1) * DOCKED_STACK_DIVIDER_HEIGHT);
+  return Math.min(1 / count, MIN_DOCKED_PANE_HEIGHT / usableHeight);
+}
+
+export function normalizeDockedRatios(
+  ratios: readonly number[],
+  count: number,
+  stackHeight = DEFAULT_VIEWPORT.height,
+): number[] {
+  if (count <= 0) return [];
+  if (count === 1) return [1];
+
+  const valid =
+    ratios.length === count &&
+    ratios.every((value) => typeof value === "number" && Number.isFinite(value) && value > 0);
+  const raw = valid ? [...ratios] : equalDockedRatios(count);
+  const sum = raw.reduce((acc, value) => acc + value, 0);
+  const normalized = sum > 0 ? raw.map((value) => value / sum) : equalDockedRatios(count);
+
+  const minRatio = minDockedRatioForHeight(count, stackHeight);
+  const locked = new Array<boolean>(count).fill(false);
+  const result = [...normalized];
+
+  for (let pass = 0; pass < count; pass += 1) {
+    let lockedTotal = 0;
+    let newlyLocked = false;
+    for (let i = 0; i < count; i += 1) {
+      if (locked[i]) {
+        lockedTotal += result[i];
+      } else if (result[i] < minRatio) {
+        result[i] = minRatio;
+        locked[i] = true;
+        lockedTotal += minRatio;
+        newlyLocked = true;
+      }
+    }
+    const remainingBudget = Math.max(0, 1 - lockedTotal);
+    let freeSum = 0;
+    for (let i = 0; i < count; i += 1) {
+      if (!locked[i]) freeSum += result[i];
+    }
+    if (freeSum > 0) {
+      const scale = remainingBudget / freeSum;
+      for (let i = 0; i < count; i += 1) {
+        if (!locked[i]) result[i] *= scale;
+      }
+    }
+    if (!newlyLocked) break;
+  }
+
+  const total = result.reduce((acc, value) => acc + value, 0);
+  if (total > 0 && Math.abs(total - 1) > 1e-9) {
+    return result.map((value) => value / total);
+  }
+  return result;
+}
+
+export function resizeDockedStackRatios(
+  ratios: readonly number[],
+  dividerIndex: number,
+  deltaPx: number,
+  stackHeight: number,
+): number[] {
+  const count = ratios.length;
+  if (count < 2 || dividerIndex < 0 || dividerIndex >= count - 1) {
+    return normalizeDockedRatios(ratios, count, stackHeight);
+  }
+  const base = normalizeDockedRatios(ratios, count, stackHeight);
+  const safeHeight = Math.max(1, finiteOr(stackHeight, DEFAULT_VIEWPORT.height));
+  const usableHeight = Math.max(1, safeHeight - (count - 1) * DOCKED_STACK_DIVIDER_HEIGHT);
+  const minRatio = minDockedRatioForHeight(count, safeHeight);
+  const deltaRatio = finiteOr(deltaPx, 0) / usableHeight;
+
+  const pairTotal = base[dividerIndex] + base[dividerIndex + 1];
+  const minFirst = Math.min(pairTotal / 2, minRatio);
+  const maxFirst = Math.max(minFirst, pairTotal - minRatio);
+  const nextFirst = Math.max(minFirst, Math.min(maxFirst, base[dividerIndex] + deltaRatio));
+  const nextSecond = pairTotal - nextFirst;
+
+  const next = [...base];
+  next[dividerIndex] = nextFirst;
+  next[dividerIndex + 1] = nextSecond;
+  return next;
+}
+
+function removeRatioAt(
+  ratios: readonly number[],
+  removedIndex: number,
+  nextCount: number,
+  stackHeight = DEFAULT_VIEWPORT.height,
+): number[] {
+  if (nextCount <= 0) return [];
+  if (nextCount === 1) return [1];
+  if (ratios.length === nextCount + 1 && removedIndex >= 0 && removedIndex < ratios.length) {
+    const kept = ratios.filter((_, idx) => idx !== removedIndex);
+    return normalizeDockedRatios(kept, nextCount, stackHeight);
+  }
+  return equalDockedRatios(nextCount);
+}
+
+function removeDockedIds(
+  order: readonly string[],
+  ratios: readonly number[],
+  removedIds: ReadonlySet<string>,
+  stackHeight = DEFAULT_VIEWPORT.height,
+): { order: string[]; ratios: number[] } {
+  const nextOrder: string[] = [];
+  const nextRatios: number[] = [];
+  const aligned = ratios.length === order.length;
+  for (let i = 0; i < order.length; i += 1) {
+    const id = order[i];
+    if (removedIds.has(id)) continue;
+    nextOrder.push(id);
+    if (aligned) nextRatios.push(ratios[i]);
+  }
+  return {
+    order: nextOrder,
+    ratios: normalizeDockedRatios(
+      aligned ? nextRatios : equalDockedRatios(nextOrder.length),
+      nextOrder.length,
+      stackHeight,
+    ),
+  };
 }
 
 export function clampFloatingRect(
@@ -120,12 +270,43 @@ export function defaultFloatingRect(
 
 export function createInitialWindowState(
   splitWidth = DEFAULT_SPLIT_WIDTH,
+  persistedDocked?: PersistedDockedStack | null,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
 ): WorkspaceAppWindowState {
+  const entries: Record<string, WorkspaceAppWindowEntry> = {};
+  const dockedRightOrder: string[] = [];
+
+  if (persistedDocked?.order) {
+    const seen = new Set<string>();
+    for (const item of persistedDocked.order) {
+      if (!item || typeof item.appId !== "string" || !item.appId || seen.has(item.appId)) continue;
+      if (dockedRightOrder.length >= MAX_DOCKED_RIGHT_APPS) break;
+      seen.add(item.appId);
+      dockedRightOrder.push(item.appId);
+      entries[item.appId] = {
+        appId: item.appId,
+        workspaceId: typeof item.workspaceId === "string" ? item.workspaceId : "",
+        mode: "docked",
+        floating: {
+          ...defaultFloatingRect(viewport, 0),
+          zIndex: FLOATING_BASE_Z_INDEX,
+        },
+      };
+    }
+  }
+
+  const dockedRightRatios = normalizeDockedRatios(
+    persistedDocked?.ratios ?? [],
+    dockedRightOrder.length,
+    viewport.height,
+  );
+
   return {
-    entries: {},
-    dockedAppId: null,
+    entries,
+    dockedRightOrder,
+    dockedRightRatios,
     detachedBounds: {},
-    splitWidth: clampSplitWidth(splitWidth, DEFAULT_VIEWPORT.width),
+    splitWidth: clampSplitWidth(splitWidth, viewport.width),
     nextZIndex: FLOATING_BASE_Z_INDEX,
   };
 }
@@ -160,6 +341,140 @@ function countFloating(entries: Record<string, WorkspaceAppWindowEntry>, exclude
   return count;
 }
 
+export function dockAppRight(
+  state: WorkspaceAppWindowState,
+  appId: string,
+  workspaceId: string,
+  position?: DockRightPosition,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+): WorkspaceAppWindowState {
+  const existing = state.entries[appId];
+  const nextEntries: Record<string, WorkspaceAppWindowEntry> = { ...state.entries };
+  const baseFloating = existing
+    ? clampFloatingRect(existing.floating, viewport)
+    : defaultFloatingRect(viewport, countFloating(nextEntries, appId));
+  nextEntries[appId] = {
+    appId,
+    workspaceId,
+    mode: "docked",
+    floating: {
+      ...baseFloating,
+      zIndex: existing?.floating.zIndex ?? FLOATING_BASE_Z_INDEX,
+    },
+  };
+
+  const currentOrder = [...state.dockedRightOrder];
+  const currentRatios = normalizeDockedRatios(
+    state.dockedRightRatios,
+    currentOrder.length,
+    viewport.height,
+  );
+  const existingIndex = currentOrder.indexOf(appId);
+
+  let nextOrder: string[];
+  let nextRatios: number[];
+
+  if (existingIndex >= 0) {
+    if (position === "top" && existingIndex !== 0) {
+      const movedRatio = currentRatios[existingIndex];
+      nextOrder = [appId, ...currentOrder.filter((id) => id !== appId)];
+      nextRatios = [movedRatio, ...currentRatios.filter((_, idx) => idx !== existingIndex)];
+    } else if (position === "bottom" && existingIndex !== currentOrder.length - 1) {
+      const movedRatio = currentRatios[existingIndex];
+      nextOrder = [...currentOrder.filter((id) => id !== appId), appId];
+      nextRatios = [...currentRatios.filter((_, idx) => idx !== existingIndex), movedRatio];
+    } else {
+      nextOrder = currentOrder;
+      nextRatios = currentRatios;
+    }
+  } else {
+    const placement: DockRightPosition = position ?? "bottom";
+    if (currentOrder.length < MAX_DOCKED_RIGHT_APPS) {
+      nextOrder = placement === "top" ? [appId, ...currentOrder] : [...currentOrder, appId];
+      nextRatios = equalDockedRatios(nextOrder.length);
+    } else {
+      const evictedId = currentOrder[currentOrder.length - 1];
+      if (evictedId && nextEntries[evictedId]) {
+        nextEntries[evictedId] = {
+          ...nextEntries[evictedId],
+          mode: "full",
+        };
+      }
+      const kept = currentOrder.slice(0, MAX_DOCKED_RIGHT_APPS - 1);
+      nextOrder = placement === "top" ? [appId, ...kept] : [...kept, appId];
+      nextRatios = normalizeDockedRatios(currentRatios, MAX_DOCKED_RIGHT_APPS, viewport.height);
+    }
+  }
+
+  return {
+    ...state,
+    entries: nextEntries,
+    dockedRightOrder: nextOrder,
+    dockedRightRatios: normalizeDockedRatios(nextRatios, nextOrder.length, viewport.height),
+  };
+}
+
+export function moveDockedAppRight(
+  state: WorkspaceAppWindowState,
+  appId: string,
+  direction: DockMoveDirection,
+): WorkspaceAppWindowState {
+  const index = state.dockedRightOrder.indexOf(appId);
+  if (index < 0) return state;
+  const targetIndex = direction === "up" ? index - 1 : index + 1;
+  if (targetIndex < 0 || targetIndex >= state.dockedRightOrder.length) return state;
+
+  const nextOrder = [...state.dockedRightOrder];
+  [nextOrder[index], nextOrder[targetIndex]] = [nextOrder[targetIndex], nextOrder[index]];
+
+  const alignedRatios = normalizeDockedRatios(state.dockedRightRatios, nextOrder.length);
+  [alignedRatios[index], alignedRatios[targetIndex]] = [
+    alignedRatios[targetIndex],
+    alignedRatios[index],
+  ];
+
+  return {
+    ...state,
+    dockedRightOrder: nextOrder,
+    dockedRightRatios: alignedRatios,
+  };
+}
+
+export function setDockedRightRatios(
+  state: WorkspaceAppWindowState,
+  ratios: readonly number[],
+  stackHeight = DEFAULT_VIEWPORT.height,
+): WorkspaceAppWindowState {
+  const count = state.dockedRightOrder.length;
+  const normalized = normalizeDockedRatios(ratios, count, stackHeight);
+  if (
+    normalized.length === state.dockedRightRatios.length &&
+    normalized.every((value, idx) => Math.abs(value - state.dockedRightRatios[idx]) < 1e-6)
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    dockedRightRatios: normalized,
+  };
+}
+
+export function resizeDockedStackDivider(
+  state: WorkspaceAppWindowState,
+  dividerIndex: number,
+  deltaPx: number,
+  stackHeight = DEFAULT_VIEWPORT.height,
+): WorkspaceAppWindowState {
+  if (state.dockedRightOrder.length < 2) return state;
+  const nextRatios = resizeDockedStackRatios(
+    state.dockedRightRatios,
+    dividerIndex,
+    deltaPx,
+    stackHeight,
+  );
+  return setDockedRightRatios(state, nextRatios, stackHeight);
+}
+
 export function setAppWindowMode(
   state: WorkspaceAppWindowState,
   appId: string,
@@ -167,45 +482,29 @@ export function setAppWindowMode(
   mode: WorkspaceAppWindowMode,
   viewport: ViewportSize = DEFAULT_VIEWPORT,
 ): WorkspaceAppWindowState {
+  if (mode === "docked") {
+    return dockAppRight(state, appId, workspaceId, undefined, viewport);
+  }
+
   const existing = state.entries[appId];
-  let nextEntries: Record<string, WorkspaceAppWindowEntry> = { ...state.entries };
-  let dockedAppId = state.dockedAppId;
+  const nextEntries: Record<string, WorkspaceAppWindowEntry> = { ...state.entries };
   let nextZIndex = state.nextZIndex;
 
-  if (mode === "docked") {
-    if (dockedAppId && dockedAppId !== appId) {
-      const prevDocked = nextEntries[dockedAppId];
-      if (prevDocked) {
-        const swappedRect = clampFloatingRect(prevDocked.floating, viewport);
-        nextEntries[dockedAppId] = {
-          ...prevDocked,
-          mode: "floating",
-          floating: {
-            ...swappedRect,
-            zIndex: nextZIndex,
-          },
-        };
-        nextZIndex += 1;
-      }
-    }
-    const baseFloating = existing
-      ? clampFloatingRect(existing.floating, viewport)
-      : defaultFloatingRect(viewport, countFloating(nextEntries, appId));
-    nextEntries[appId] = {
-      appId,
-      workspaceId,
-      mode: "docked",
-      floating: {
-        ...baseFloating,
-        zIndex: existing?.floating.zIndex ?? FLOATING_BASE_Z_INDEX,
-      },
-    };
-    dockedAppId = appId;
-  } else if (mode === "floating") {
-    if (dockedAppId === appId) dockedAppId = null;
-    const baseRect = existing
-      ? clampFloatingRect(existing.floating, viewport)
-      : defaultFloatingRect(viewport, countFloating(nextEntries, appId));
+  const dockedIdx = state.dockedRightOrder.indexOf(appId);
+  const nextDockedOrder =
+    dockedIdx >= 0
+      ? state.dockedRightOrder.filter((id) => id !== appId)
+      : state.dockedRightOrder;
+  const nextDockedRatios =
+    dockedIdx >= 0
+      ? removeRatioAt(state.dockedRightRatios, dockedIdx, nextDockedOrder.length, viewport.height)
+      : state.dockedRightRatios;
+
+  const baseRect = existing
+    ? clampFloatingRect(existing.floating, viewport)
+    : defaultFloatingRect(viewport, countFloating(nextEntries, appId));
+
+  if (mode === "floating") {
     nextEntries[appId] = {
       appId,
       workspaceId,
@@ -216,29 +515,11 @@ export function setAppWindowMode(
       },
     };
     nextZIndex += 1;
-  } else if (mode === "detached") {
-    if (dockedAppId === appId) dockedAppId = null;
-    const baseRect = existing
-      ? clampFloatingRect(existing.floating, viewport)
-      : defaultFloatingRect(viewport, countFloating(nextEntries, appId));
-    nextEntries[appId] = {
-      appId,
-      workspaceId,
-      mode: "detached",
-      floating: {
-        ...baseRect,
-        zIndex: existing?.floating.zIndex ?? FLOATING_BASE_Z_INDEX,
-      },
-    };
   } else {
-    if (dockedAppId === appId) dockedAppId = null;
-    const baseRect = existing
-      ? clampFloatingRect(existing.floating, viewport)
-      : defaultFloatingRect(viewport, countFloating(nextEntries, appId));
     nextEntries[appId] = {
       appId,
       workspaceId,
-      mode: "full",
+      mode,
       floating: {
         ...baseRect,
         zIndex: existing?.floating.zIndex ?? FLOATING_BASE_Z_INDEX,
@@ -250,9 +531,30 @@ export function setAppWindowMode(
   return {
     ...state,
     entries: compacted.entries,
-    dockedAppId,
+    dockedRightOrder: nextDockedOrder,
+    dockedRightRatios: nextDockedRatios,
     nextZIndex: compacted.nextZIndex,
   };
+}
+
+export function undockAppToTab(
+  state: WorkspaceAppWindowState,
+  appId: string,
+  workspaceId?: string,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+): WorkspaceAppWindowState {
+  const wsId = workspaceId ?? state.entries[appId]?.workspaceId ?? "";
+  return setAppWindowMode(state, appId, wsId, "full", viewport);
+}
+
+export function detachAppToOsWindow(
+  state: WorkspaceAppWindowState,
+  appId: string,
+  workspaceId?: string,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+): WorkspaceAppWindowState {
+  const wsId = workspaceId ?? state.entries[appId]?.workspaceId ?? "";
+  return setAppWindowMode(state, appId, wsId, "detached", viewport);
 }
 
 export function updateFloatingRect(
@@ -293,14 +595,11 @@ export function bringFloatingToFront(
 ): WorkspaceAppWindowState {
   const existing = state.entries[appId];
   if (!existing || existing.mode !== "floating") return state;
-  let maxZ = existing.floating.zIndex;
-  for (const entry of Object.values(state.entries)) {
-    if (entry.mode === "floating" && entry.appId !== appId && entry.floating.zIndex >= maxZ) {
-      maxZ = entry.floating.zIndex;
-    }
-  }
   const hasHigherOrEqualPeer = Object.values(state.entries).some(
-    (entry) => entry.mode === "floating" && entry.appId !== appId && entry.floating.zIndex >= existing.floating.zIndex,
+    (entry) =>
+      entry.mode === "floating" &&
+      entry.appId !== appId &&
+      entry.floating.zIndex >= existing.floating.zIndex,
   );
   if (!hasHigherOrEqualPeer) return state;
   const nextEntries: Record<string, WorkspaceAppWindowEntry> = {
@@ -374,13 +673,23 @@ export function removeAppWindow(
   state: WorkspaceAppWindowState,
   appId: string,
 ): WorkspaceAppWindowState {
-  if (!(appId in state.entries) && state.dockedAppId !== appId) return state;
+  const dockedIdx = state.dockedRightOrder.indexOf(appId);
+  if (!(appId in state.entries) && dockedIdx < 0) return state;
   const nextEntries = { ...state.entries };
   delete nextEntries[appId];
+  const nextDockedOrder =
+    dockedIdx >= 0
+      ? state.dockedRightOrder.filter((id) => id !== appId)
+      : state.dockedRightOrder;
+  const nextDockedRatios =
+    dockedIdx >= 0
+      ? removeRatioAt(state.dockedRightRatios, dockedIdx, nextDockedOrder.length)
+      : state.dockedRightRatios;
   return {
     ...state,
     entries: nextEntries,
-    dockedAppId: state.dockedAppId === appId ? null : state.dockedAppId,
+    dockedRightOrder: nextDockedOrder,
+    dockedRightRatios: nextDockedRatios,
   };
 }
 
@@ -390,21 +699,22 @@ export function pruneClosedAppWindows(
   activeAppIds: ReadonlySet<string> | readonly string[],
 ): WorkspaceAppWindowState {
   const activeSet = activeAppIds instanceof Set ? activeAppIds : new Set(activeAppIds);
-  let changed = false;
+  const removed = new Set<string>();
   const nextEntries: Record<string, WorkspaceAppWindowEntry> = {};
   for (const [appId, entry] of Object.entries(state.entries)) {
     if (entry.workspaceId === workspaceId && !activeSet.has(appId)) {
-      changed = true;
+      removed.add(appId);
       continue;
     }
     nextEntries[appId] = entry;
   }
-  if (!changed) return state;
-  const dockedStillPresent = state.dockedAppId !== null && state.dockedAppId in nextEntries;
+  if (removed.size === 0) return state;
+  const nextDocked = removeDockedIds(state.dockedRightOrder, state.dockedRightRatios, removed);
   return {
     ...state,
     entries: nextEntries,
-    dockedAppId: dockedStillPresent ? state.dockedAppId : null,
+    dockedRightOrder: nextDocked.order,
+    dockedRightRatios: nextDocked.ratios,
   };
 }
 
@@ -413,7 +723,15 @@ export function clampAllWindowGeometry(
   viewport: ViewportSize,
 ): WorkspaceAppWindowState {
   const nextSplit = clampSplitWidth(state.splitWidth, viewport.width);
-  let changed = nextSplit !== state.splitWidth;
+  const nextRatios = normalizeDockedRatios(
+    state.dockedRightRatios,
+    state.dockedRightOrder.length,
+    viewport.height,
+  );
+  const ratiosChanged =
+    nextRatios.length !== state.dockedRightRatios.length ||
+    nextRatios.some((value, idx) => Math.abs(value - state.dockedRightRatios[idx]) > 1e-6);
+  let changed = nextSplit !== state.splitWidth || ratiosChanged;
   const nextEntries: Record<string, WorkspaceAppWindowEntry> = {};
   for (const [appId, entry] of Object.entries(state.entries)) {
     const clamped = clampFloatingRect(entry.floating, viewport);
@@ -436,6 +754,7 @@ export function clampAllWindowGeometry(
   return {
     ...state,
     splitWidth: nextSplit,
+    dockedRightRatios: nextRatios,
     entries: nextEntries,
   };
 }

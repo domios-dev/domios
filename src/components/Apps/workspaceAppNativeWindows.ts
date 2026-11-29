@@ -40,9 +40,12 @@ export interface DetachedAppWindowClosedEvent {
   app_id: string;
 }
 
+export type DetachedAppRedockTarget = "full" | "docked";
+
 export interface DetachedAppRedockEvent {
   app_id: string;
   workspace_id: string;
+  target_mode?: DetachedAppRedockTarget;
 }
 
 export interface OpenWorkspaceAppWindowParams {
@@ -361,8 +364,13 @@ export async function listWorkspaceAppWindows(): Promise<DetachedAppWindowInfo[]
 export async function emitWorkspaceAppRedock(
   appId: string,
   workspaceId: string,
+  targetMode: DetachedAppRedockTarget = "full",
 ): Promise<void> {
-  const payload: DetachedAppRedockEvent = { app_id: appId, workspace_id: workspaceId };
+  const payload: DetachedAppRedockEvent = {
+    app_id: appId,
+    workspace_id: workspaceId,
+    target_mode: targetMode,
+  };
   if (typeof localStorage !== "undefined") {
     try {
       localStorage.setItem(
@@ -430,6 +438,7 @@ export async function subscribeWorkspaceAppRedock(
         dispatch({
           app_id: parsed.app_id,
           workspace_id: typeof parsed.workspace_id === "string" ? parsed.workspace_id : "",
+          target_mode: parsed.target_mode === "docked" ? "docked" : "full",
         });
       }
     } catch {

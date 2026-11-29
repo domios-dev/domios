@@ -6,20 +6,31 @@ import {
   createInitialWindowState,
   DEFAULT_SPLIT_WIDTH,
   DEFAULT_VIEWPORT,
+  detachAppToOsWindow,
+  dockAppRight,
+  MAX_DOCKED_RIGHT_APPS,
+  moveDockedAppRight,
   pruneClosedAppWindows,
   removeAppWindow,
+  resizeDockedStackDivider,
   setAppWindowMode,
   setDetachedWindowBounds,
+  setDockedRightRatios,
   setSplitWidth,
+  undockAppToTab,
   updateFloatingRect,
   type DetachedAppBounds,
+  type DockMoveDirection,
+  type DockRightPosition,
   type FloatingAppRect,
+  type PersistedDockedStack,
   type ViewportSize,
   type WorkspaceAppWindowMode,
   type WorkspaceAppWindowState,
 } from "./workspaceAppWindowModel";
 
 export const SPLIT_WIDTH_STORAGE_KEY = "codeterm.workspaceAppSplitWidth.v1";
+export const DOCKED_RIGHT_STACK_STORAGE_KEY = "codeterm.workspaceAppDockedStack.v1";
 
 function currentViewport(): ViewportSize {
   if (typeof window === "undefined") return DEFAULT_VIEWPORT;
@@ -51,7 +62,60 @@ function persistSplitWidth(width: number): void {
   }
 }
 
-let state: WorkspaceAppWindowState = createInitialWindowState(readPersistedSplitWidth());
+function readPersistedDockedStack(): PersistedDockedStack | null {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(DOCKED_RIGHT_STACK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const obj = parsed as Record<string, unknown>;
+    if (!Array.isArray(obj.order)) return null;
+    const order: Array<{ appId: string; workspaceId: string }> = [];
+    for (const item of obj.order) {
+      if (!item || typeof item !== "object") continue;
+      const candidate = item as Record<string, unknown>;
+      if (typeof candidate.appId !== "string" || !candidate.appId) continue;
+      order.push({
+        appId: candidate.appId,
+        workspaceId: typeof candidate.workspaceId === "string" ? candidate.workspaceId : "",
+      });
+      if (order.length >= MAX_DOCKED_RIGHT_APPS) break;
+    }
+    const ratios = Array.isArray(obj.ratios)
+      ? obj.ratios.filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0)
+      : undefined;
+    return { order, ratios };
+  } catch {
+    return null;
+  }
+}
+
+function persistDockedStack(next: WorkspaceAppWindowState): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (next.dockedRightOrder.length === 0) {
+      localStorage.removeItem(DOCKED_RIGHT_STACK_STORAGE_KEY);
+      return;
+    }
+    const payload: PersistedDockedStack = {
+      order: next.dockedRightOrder.map((appId) => ({
+        appId,
+        workspaceId: next.entries[appId]?.workspaceId ?? "",
+      })),
+      ratios: next.dockedRightRatios.map((value) => Number(value.toFixed(4))),
+    };
+    localStorage.setItem(DOCKED_RIGHT_STACK_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or privacy-mode failures.
+  }
+}
+
+let state: WorkspaceAppWindowState = createInitialWindowState(
+  readPersistedSplitWidth(),
+  readPersistedDockedStack(),
+  currentViewport(),
+);
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -61,8 +125,12 @@ function emit(): void {
 function commit(next: WorkspaceAppWindowState): void {
   if (next === state) return;
   const splitChanged = next.splitWidth !== state.splitWidth;
+  const stackChanged =
+    next.dockedRightOrder !== state.dockedRightOrder ||
+    next.dockedRightRatios !== state.dockedRightRatios;
   state = next;
   if (splitChanged) persistSplitWidth(next.splitWidth);
+  if (stackChanged) persistDockedStack(next);
   emit();
 }
 
@@ -83,6 +151,41 @@ export const workspaceAppWindowStore = {
     viewport = currentViewport(),
   ): void {
     commit(setAppWindowMode(state, appId, workspaceId, mode, viewport));
+  },
+  dockRight(
+    appId: string,
+    workspaceId: string,
+    position?: DockRightPosition,
+    viewport = currentViewport(),
+  ): void {
+    commit(dockAppRight(state, appId, workspaceId, position, viewport));
+  },
+  moveDockedRight(appId: string, direction: DockMoveDirection): void {
+    commit(moveDockedAppRight(state, appId, direction));
+  },
+  undockToTab(
+    appId: string,
+    workspaceId?: string,
+    viewport = currentViewport(),
+  ): void {
+    commit(undockAppToTab(state, appId, workspaceId, viewport));
+  },
+  detachToOsWindow(
+    appId: string,
+    workspaceId?: string,
+    viewport = currentViewport(),
+  ): void {
+    commit(detachAppToOsWindow(state, appId, workspaceId, viewport));
+  },
+  setDockedRightRatios(ratios: readonly number[], stackHeight = currentViewport().height): void {
+    commit(setDockedRightRatios(state, ratios, stackHeight));
+  },
+  resizeDockedStackDivider(
+    dividerIndex: number,
+    deltaPx: number,
+    stackHeight = currentViewport().height,
+  ): void {
+    commit(resizeDockedStackDivider(state, dividerIndex, deltaPx, stackHeight));
   },
   updateFloatingRect(
     appId: string,
@@ -124,6 +227,7 @@ export const workspaceAppWindowStore = {
     if (typeof localStorage !== "undefined") {
       try {
         localStorage.removeItem(SPLIT_WIDTH_STORAGE_KEY);
+        localStorage.removeItem(DOCKED_RIGHT_STACK_STORAGE_KEY);
       } catch {
         // Ignore storage errors in tests.
       }
