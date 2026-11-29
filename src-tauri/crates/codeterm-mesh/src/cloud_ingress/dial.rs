@@ -126,12 +126,18 @@ async fn open_provider_proxy(
             break;
         }
     }
-    let tcp = tcp.ok_or(IngressError::Unavailable)?;
+    let tcp = tcp.ok_or_else(|| {
+        log::debug!("[cloud-ingress] tcp_connect failed for {host}{path}");
+        IngressError::Unavailable
+    })?;
 
     let tls = TlsConnector::from(tls_config)
         .connect(server_name, tcp)
         .await
-        .map_err(|_| IngressError::TlsFailed)?;
+        .map_err(|error| {
+            log::debug!("[cloud-ingress] tls_connect failed for {host}{path}: {error}");
+            IngressError::TlsFailed
+        })?;
 
     client_async_with_config(
         format!("wss://{host}{path}"),
@@ -140,7 +146,10 @@ async fn open_provider_proxy(
     )
     .await
     .map(|(socket, _)| socket)
-    .map_err(|_| IngressError::Unavailable)
+    .map_err(|error| {
+        log::debug!("[cloud-ingress] ws_upgrade failed for {host}{path}: {error}");
+        IngressError::Unavailable
+    })
 }
 
 pub(super) async fn open(route: &CloudRoute, path: &str) -> Result<ClientSocket, IngressError> {
