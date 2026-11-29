@@ -354,7 +354,7 @@ export function WorkspaceAppView({
             src={resolvedUrls.iframeUrl}
             title={app.title}
             className="workspace-app-iframe"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox"
             allow="autoplay; fullscreen; pointer-lock"
             onLoad={handleIframeLoad}
           />
