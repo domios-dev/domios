@@ -135,6 +135,7 @@ pub(crate) fn resolve_candidate(
 #[derive(Default)]
 pub(crate) struct LocalRecordingHotplug {
     state: Mutex<HotplugState>,
+    pub(crate) status_refresh: super::receiver_status::ReceiverStatusTracker,
 }
 
 #[derive(Default)]
@@ -436,10 +437,8 @@ impl ServiceContext {
         };
         if !status.granted {
             self.cancel_local_recording_arrival_watch(plugin_id);
-            self.ui.emit(
-                "local-recording-status",
-                serde_json::to_value(status).unwrap_or_default(),
-            );
+            self.stop_receiver_status_watch_for_plugin(plugin_id);
+            self.emit_local_recording_status_event(&status);
             return None;
         }
         let store = self.ext::<Arc<RecordingSelectionStore>>();
@@ -451,10 +450,7 @@ impl ServiceContext {
         else {
             return None;
         };
-        self.ui.emit(
-            "local-recording-status",
-            serde_json::to_value(&restored).unwrap_or_default(),
-        );
+        self.emit_local_recording_status_event(&restored);
         (restored.granted && restored.enabled && restored.devices_selected && !restored.available)
             .then(|| {
                 self.schedule_local_recording_reconcile(
@@ -655,6 +651,9 @@ impl ServiceContext {
         let result = self
             .local_recording_subscribe(plugin_id, adapter.clone())
             .await;
+        if result.is_ok() {
+            self.rearm_receiver_status_watch_if_known(plugin_id);
+        }
         self.emit_local_recording_status(plugin_id);
         if let Err(error) = result {
             log::debug!("[local-recording] subscription setup refused: {error}");
@@ -866,10 +865,7 @@ impl ServiceContext {
 
     fn emit_local_recording_status(&self, plugin_id: &str) {
         if let Ok(status) = self.local_recording_status(plugin_id) {
-            self.ui.emit(
-                "local-recording-status",
-                serde_json::to_value(status).unwrap_or_default(),
-            );
+            self.emit_local_recording_status_event(&status);
         }
     }
 }

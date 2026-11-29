@@ -39,6 +39,9 @@ impl ServiceContext {
                     .local_recordings
                     .invalidate_generation(&invalidation.plugin_id, invalidation.generation);
                 service.cancel_local_recording_arrival_watch(&invalidation.plugin_id);
+                service
+                    .stop_receiver_status_watch(&invalidation.plugin_id, invalidation.generation);
+                service.notify_receiver_status_bubble_invalidated(&invalidation.plugin_id);
                 service.ui.emit_native(
                     "local-recording-capture-invalidated",
                     serde_json::to_value(&invalidation).unwrap_or_default(),
@@ -100,7 +103,11 @@ impl ServiceContext {
     ) -> Result<(), String> {
         match event {
             platform::SelectedInputEvent::Press { generation } => {
-                self.local_recording_signal(plugin_id, generation)
+                let result = self.local_recording_signal(plugin_id, generation);
+                if result.is_ok() {
+                    self.maybe_refresh_receiver_status_on_press(plugin_id);
+                }
+                result
             }
             platform::SelectedInputEvent::Unavailable { generation, reason } => {
                 let removed = matches!(reason, platform::InputUnavailable::Removed);
@@ -121,12 +128,10 @@ impl ServiceContext {
                 {
                     return Err("subscription_stale".into());
                 }
+                self.stop_receiver_status_watch(plugin_id, generation);
                 log::debug!("[local-recording] selected input unavailable: {reason:?}");
                 let status = self.local_recording_status(plugin_id)?;
-                self.ui.emit(
-                    "local-recording-status",
-                    serde_json::to_value(&status).unwrap_or_default(),
-                );
+                self.emit_local_recording_status_event(&status);
                 if removed
                     && status.granted
                     && status.enabled
@@ -243,12 +248,10 @@ impl ServiceContext {
                     Ok(())
                 })?;
             self.cancel_local_recording_arrival_watch(plugin_id);
+            self.stop_receiver_status_watch_for_plugin(plugin_id);
             status
         };
-        self.ui.emit(
-            "local-recording-status",
-            serde_json::to_value(&status).unwrap_or_default(),
-        );
+        self.emit_local_recording_status_event(&status);
         let completion =
             (enabled && status.granted && status.devices_selected && !status.available).then(
                 || {

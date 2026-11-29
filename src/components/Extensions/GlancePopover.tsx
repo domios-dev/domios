@@ -94,13 +94,19 @@ export function GlancePopover({
   useEffect(() => {
     if (!localDesktop || recording?.pluginId !== pluginId) return;
     let active = true;
-    const subscription = listen<RecordingStatus>("local-recording-status", ({ payload }) => {
+    const statusSub = listen<RecordingStatus>("local-recording-status", ({ payload }) => {
       if (active && payload?.pluginId === pluginId && (!connectPending.current || payload.available)) void load();
     });
-    void subscription.catch(() => {});
+    const invalidateKind = `status_bubble:invalidate:${pluginId}`;
+    const contributionSub = listen<{ kind: string }>("contributions-changed", ({ payload }) => {
+      if (active && payload?.kind === invalidateKind && !connectPending.current) void load();
+    });
+    void statusSub.catch(() => {});
+    void contributionSub.catch(() => {});
     return () => {
       active = false;
-      void subscription.then((unlisten) => unlisten(), () => {});
+      void statusSub.then((unlisten) => unlisten(), () => {});
+      void contributionSub.then((unlisten) => unlisten(), () => {});
     };
   }, [localDesktop, load, pluginId, recording?.pluginId]);
 
