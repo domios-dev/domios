@@ -110,15 +110,30 @@ impl Member {
         Ok(())
     }
     pub(super) fn wait(&self, deadline: Instant) -> Result<(), String> {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let millis = remaining
-            .as_millis()
-            .saturating_add(1)
-            .min(u32::MAX as u128 - 1) as u32;
-        if unsafe { WaitForSingleObject(self.handle as HANDLE, millis) } == WAIT_OBJECT_0 {
+        if self.wait_for_exit(deadline)? {
             Ok(())
         } else {
-            Err(format!("WaitForSingleObject pid={}: owned process exit wait failed or reached its deadline", unsafe { GetProcessId(self.handle as HANDLE) }))
+            Err(format!(
+                "WaitForSingleObject pid={}: owned process exit deadline",
+                unsafe { GetProcessId(self.handle as HANDLE) }
+            ))
+        }
+    }
+
+    pub(super) fn wait_for_exit(&self, deadline: Instant) -> Result<bool, String> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let millis = remaining
+            .as_nanos()
+            .div_ceil(1_000_000)
+            .min(u32::MAX as u128 - 1) as u32;
+        match unsafe { WaitForSingleObject(self.handle as HANDLE, millis) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            _ => {
+                let error = std::io::Error::last_os_error();
+                let pid = unsafe { GetProcessId(self.handle as HANDLE) };
+                Err(format!("WaitForSingleObject pid={pid}: {error}"))
+            }
         }
     }
 }

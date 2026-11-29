@@ -74,6 +74,11 @@ pub async fn stop_agent_turn(
 ) -> Result<serde_json::Value, String> {
     log::info!("[tab-stop] attempt tab={}", tab_id);
     if let Some(runtime_tab) = super::agent_runtime::controls::routed_tab(&svc, &tab_id) {
+        if super::agent_runtime::engine::cancel_recovery_for_stop(&runtime_tab) {
+            return Ok(
+                serde_json::json!({"ok": true, "stopped": false, "reason": "recovery_cancelled", "route": "runtime"}),
+            );
+        }
         let stop: tokio::task::JoinHandle<Result<serde_json::Value, String>> =
             tokio::task::spawn_blocking(move || match svc.stop_decision(&runtime_tab) {
                 StopDecision::NoAgent => Ok(serde_json::json!({"ok": true, "stopped": false})),

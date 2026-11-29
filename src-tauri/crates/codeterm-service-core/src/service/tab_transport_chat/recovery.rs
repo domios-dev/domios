@@ -113,14 +113,16 @@ impl ServiceContext {
 
     /// True until automatic recovery knows its outcome, so a transient degrade settles no held send.
     pub(crate) fn runtime_recovery_owns_sends(&self, tab_id: &str) -> bool {
-        self.try_ext::<Arc<TabReopenGuards>>()
-            .is_some_and(|guards| {
-                guards
-                    .recoveries
-                    .lock()
-                    .get(tab_id)
-                    .is_some_and(|recovery| recovery.in_flight || recovery.exit_pending)
-            })
+        super::super::agent_runtime::engine::recovering(tab_id)
+            || self
+                .try_ext::<Arc<TabReopenGuards>>()
+                .is_some_and(|guards| {
+                    guards
+                        .recoveries
+                        .lock()
+                        .get(tab_id)
+                        .is_some_and(|recovery| recovery.in_flight || recovery.exit_pending)
+                })
     }
 
     pub(crate) fn record_runtime_interruption_for_tab(

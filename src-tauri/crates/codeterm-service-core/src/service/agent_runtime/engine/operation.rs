@@ -678,6 +678,14 @@ async fn run_inner(
                     super::super::declared_controls::require_authentication(svc, session);
                     return Err(RuntimeFailure::SignInRequired);
                 }
+                if reason.code == RuntimeFailureCode::Deadline
+                    && matches!(
+                        operation,
+                        RuntimeOperation::Initialize | RuntimeOperation::ResumeThread { .. }
+                    )
+                {
+                    return Err(RuntimeFailure::Deadline);
+                }
                 if reason.code == RuntimeFailureCode::SessionLoadRefused
                     && matches!(operation, RuntimeOperation::ResumeThread { .. })
                 {

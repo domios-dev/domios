@@ -623,6 +623,7 @@ fn disk_transcript_survives_restart_without_replay_and_with_resume_refusal() {
                 instructions: String::new(),
                 settings: Default::default(),
             },
+            false,
         ));
         if refuse_resume {
             let failure = result.unwrap_err();
