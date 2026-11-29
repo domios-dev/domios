@@ -176,4 +176,22 @@ describe("switched-account binding projection", () => {
       target: null,
     });
   });
+
+  it("uses recent past membership expiry instead of month-old sign-in time for expired lastSeenAt", () => {
+    const expiredRow = {
+      ...macRow,
+      installation_id: "inst-green",
+      display_name: "green",
+      authenticated_at: NOW - 30 * 86_400,
+      admitted_at: NOW - 30 * 86_400,
+      membership_expires_at: NOW - 31 * 3600,
+      endpoint: { ...macRow.endpoint!, expires_at: NOW - 31 * 3600 },
+    };
+    const state = snapshot({ registry: { observed_at: NOW, rows: [selfRow, expiredRow] } });
+    const view = account(state);
+    expect(view.machines[0]).toMatchObject({
+      status: "expired",
+      lastSeenAt: NOW - 31 * 3600,
+    });
+  });
 });
