@@ -729,10 +729,58 @@ fn selected_range_clamps_falls_back_and_rejects_already_sent_speech() {
     assert!(invalid.source_range.is_none());
 }
 
+fn mock_trigger_decision(server: &mut Server, body: &str) -> Mock {
+    server
+        .mock("POST", "/chat/completions")
+        .match_body(Matcher::PartialJson(json!({
+            "model": "first-chat", "temperature": 0.0, "max_tokens": 512,
+            "response_format": {"type": "json_schema", "json_schema": {
+                "strict": true,
+                "schema": {"required": ["rationale", "action", "targetTabId", "sourceRange", "message"]}
+            }}
+        })))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({"choices": [{"message": {"content": body}}]}).to_string())
+        .expect(1)
+        .create()
+}
+
+#[test]
+fn trigger_transcript_format_excludes_sent_rows_and_marks_unsent_context() {
+    let input: RoutingInput = serde_json::from_value(json!({
+        "ownerTab": {"id": "tab_owner", "title": "Main", "recentContext": "Active task"},
+        "openTabs": [
+            {"id": "tab_owner", "title": "Main"},
+            {"id": "tab_other", "title": "Other"}
+        ],
+        "contextRows": [
+            {"seq": 10, "dtMs": -4000, "text": "already-sent-token", "sentTo": "tab_owner"},
+            {"seq": 11, "dtMs": -2000, "text": "unsent-context-token"}
+        ],
+        "unreadRows": [
+            {"seq": 12, "dtMs": -1000, "text": "first-unread-token"},
+            {"seq": 13, "dtMs": 0, "text": "second-unread-token"}
+        ],
+        "forwardedRanges": [
+            {"fromSeq": 10, "toSeq": 10, "targetTabId": "tab_owner", "targetTitle": "Main"}
+        ]
+    }))
+    .unwrap();
+    let formatted = input.format_trigger_transcript();
+    assert!(formatted.contains("Main (id: tab_owner)"));
+    assert!(formatted.contains("Other=tab_other"));
+    assert!(formatted.contains("Active task"));
+    assert!(!formatted.contains("already-sent-token"));
+    assert!(formatted.contains("[11] (earlier unsent) unsent-context-token"));
+    assert!(formatted.contains("[12] first-unread-token"));
+    assert!(formatted.contains("[13] second-unread-token"));
+}
+
 #[test]
 fn explicit_trigger_extracts_unread_speech_and_coerces_wait() {
     let mut server = Server::new();
-    let first = mock_decision(
+    let first = mock_trigger_decision(
         &mut server,
         &json!({
             "rationale": "Extracted actionable request after chatter",
@@ -772,7 +820,7 @@ fn explicit_trigger_extracts_unread_speech_and_coerces_wait() {
     assert!(!empty.forwarded);
     assert_eq!(empty.reason.as_deref(), Some("no_unread_speech"));
 
-    let wait_mock = mock_decision(
+    let wait_mock = mock_trigger_decision(
         &mut server,
         &json!({
             "rationale": "Still thinking",
