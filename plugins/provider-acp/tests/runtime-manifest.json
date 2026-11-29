@@ -136,13 +136,6 @@
           "kind": "account",
           "provider": "codex"
         }
-      },
-      "gemini": {
-        "fullAccessMode": "yolo",
-        "limitsSource": {
-          "kind": "quota",
-          "reader": "gemini-code-assist"
-        }
       }
     },
     "requestMethods": {

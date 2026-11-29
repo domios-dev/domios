@@ -151,13 +151,6 @@
             "kind": "account",
             "provider": "codex"
           }
-        },
-        "gemini": {
-          "fullAccessMode": "yolo",
-          "limitsSource": {
-            "kind": "quota",
-            "reader": "gemini-code-assist"
-          }
         }
       },
       "requestMethods": {
@@ -230,33 +223,6 @@
       "agentTasks": false
     }
   },
-  "credentials": [
-    {
-      "id": "geminiSettings",
-      "file": "~/.gemini/settings.json",
-      "public": {
-        "selectedType": "security.auth.selectedType"
-      },
-      "fileEnvironment": {
-        "variable": "GEMINI_CLI_HOME",
-        "subdir": ".gemini/settings.json"
-      }
-    },
-    {
-      "id": "geminiOauth",
-      "file": "~/.gemini/oauth_creds.json",
-      "public": {
-        "expiresAt": "expiry_date"
-      },
-      "secret": {
-        "accessToken": "access_token"
-      },
-      "fileEnvironment": {
-        "variable": "GEMINI_CLI_HOME",
-        "subdir": ".gemini/oauth_creds.json"
-      }
-    }
-  ],
   "permissions": {
     "subprocess": {
       "allow": [
@@ -271,8 +237,7 @@
     "network": {
       "allow": [
         "cdn.agentclientprotocol.com",
-        "api.deepseek.com",
-        "cloudcode-pa.googleapis.com"
+        "api.deepseek.com"
       ]
     }
   },

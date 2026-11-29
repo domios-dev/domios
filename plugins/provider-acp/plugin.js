@@ -583,61 +583,6 @@ function readJson(fetch, opts, subject, parse) {
     }
   });
 }
-var CODE_ASSIST = "https://cloudcode-pa.googleapis.com/v1internal";
-var GEMINI_QUOTA = "Gemini quota";
-var modelId = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-function codeAssistRequest(method, body2) {
-  return {
-    url: `${CODE_ASSIST}:${method}`,
-    method: "POST",
-    timeoutMs: 15e3,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body2),
-    credential: { id: "geminiOauth", headers: { Authorization: "Bearer {accessToken}" } }
-  };
-}
-function codeAssistLimits(body2) {
-  const buckets = JSON.parse(body2).buckets;
-  if (!Array.isArray(buckets) || buckets.length > 128) return null;
-  const lowest = /* @__PURE__ */ new Map();
-  for (const bucket of buckets) {
-    if (bucket?.modelId == null || bucket.remainingFraction == null) continue;
-    const fraction = bucket.remainingFraction;
-    if (typeof bucket.modelId !== "string" || !modelId.test(bucket.modelId) || typeof fraction !== "number" || !(fraction >= 0 && fraction <= 1)) return null;
-    const known = lowest.get(bucket.modelId);
-    if (!known || fraction < known.fraction) lowest.set(bucket.modelId, { fraction, resetTime: bucket.resetTime });
-  }
-  return [...lowest].map(([label2, { fraction, resetTime }]) => {
-    const resets = typeof resetTime === "string" ? Date.parse(resetTime) : NaN;
-    return { label: label2, used_percent: Math.round((1 - fraction) * 1e3) / 10, resets_at: Number.isFinite(resets) ? resets : null };
-  }).sort((a, b) => b.used_percent - a.used_percent || a.label.localeCompare(b.label));
-}
-function noGoogleQuotaReason(mode) {
-  if (mode === "gemini-api-key") return "Gemini API-key quota has no public endpoint; check usage in Google AI Studio";
-  if (mode === "vertex-ai") return "Vertex AI quota is not readable here; check usage in the Google Cloud console";
-  if (mode === void 0) return "Gemini has no readable sign-in yet, so no quota can be read";
-  return "This Gemini sign-in mode reports no quota";
-}
-function geminiCodeAssistQuota({ fetch, credentialPublic }, nowMs) {
-  return credentialPublic("geminiSettings", (settings) => {
-    if (settings?.selectedType !== "oauth-personal") return { error: noGoogleQuotaReason(settings?.selectedType) };
-    return credentialPublic("geminiOauth", (login) => {
-      if (!login) return { error: "Gemini's Google sign-in is not in a file Domios can read, so no quota can be read" };
-      if (!(Number(login.expiresAt) > nowMs)) return { error: "Gemini's sign-in token has expired; quota reads again once Gemini renews it" };
-      const metadata = { ideType: "IDE_UNSPECIFIED", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" };
-      return readJson(fetch, codeAssistRequest("loadCodeAssist", { metadata }), GEMINI_QUOTA, (body2) => {
-        const project = JSON.parse(body2).cloudaicompanionProject;
-        if (typeof project !== "string" || !project) return { error: "This Google account uses its own GOOGLE_CLOUD_PROJECT, which Domios cannot read, so no quota can be read" };
-        return readJson(fetch, codeAssistRequest("retrieveUserQuota", { project }), GEMINI_QUOTA, (quotaBody) => {
-          const limits = codeAssistLimits(quotaBody);
-          if (!limits) return { error: `${GEMINI_QUOTA} response has an unexpected format` };
-          if (!limits.length) return { error: "Gemini reported no model quota for this account" };
-          return snapshot("subscription", { quota: { title: "Gemini model quota", limits } }, nowMs);
-        });
-      });
-    });
-  });
-}
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -742,7 +687,6 @@ function statusLinePushQuota() {
   return { error: "Status line quota updates arrive from the agent hook" };
 }
 var quotaReaders = {
-  "gemini-code-assist": geminiCodeAssistQuota,
   "statusline-quota": statusLinePushQuota
 };
 var own = (table, key) => Object.prototype.hasOwnProperty.call(table, key) ? table[key] : void 0;
