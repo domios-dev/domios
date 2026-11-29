@@ -18,6 +18,7 @@ import { HubDetailSheet, type SheetAction } from "./HubDetailSheet";
 import {
   appIconAccent,
   buildStoreAppItems,
+  disambiguateInstanceOwnerNames,
   filterFlatStoreApps,
   formatInstanceStartTime,
   type AppOwnerKind,
@@ -480,10 +481,11 @@ export function StoreAppsTab({
                   : item.status === "stopped"
                     ? "stopped"
                     : undefined;
+            const ownerLabels = runningCount >= 1 ? disambiguateInstanceOwnerNames(item.instances) : [];
             const tooltipItems =
               runningCount >= 1
-                ? item.instances.map((inst) => ({
-                    label: inst.ownerName,
+                ? item.instances.map((inst, index) => ({
+                    label: ownerLabels[index] ?? inst.ownerName,
                     icon: <OwnerGlyph kind={inst.ownerKind} agentType={inst.agentType} size={13} />,
                   }))
                 : undefined;
@@ -587,7 +589,7 @@ export function StoreAppsTab({
         overviewExtra={
           selected ? (
             <>
-              {selected.instances.length > 0 && (
+              {selected.instances.length >= 2 && (
                 <section
                   className="store-sheet-sec"
                   aria-label="Running instances"
@@ -595,69 +597,75 @@ export function StoreAppsTab({
                 >
                   <h4 className="store-sheet-sec-title">Running instances</h4>
                   <div className="store-instance-list">
-                    {selected.instances.map((inst) => {
-                      const stopping = busyKey === `stop:${inst.appId}`;
-                      const startedText = formatInstanceStartTime(inst.createdAt);
-                      return (
-                        <div
-                          key={inst.appId}
-                          className="store-instance-row"
-                          data-testid="store-sheet-instance-row"
-                          data-instance-id={inst.appId}
-                        >
-                          <span className="store-sheet-row-icon" aria-hidden="true">
-                            <OwnerGlyph kind={inst.ownerKind} agentType={inst.agentType} size={15} />
-                          </span>
-                          <div className="store-instance-info">
-                            <span className="store-instance-owner">{inst.ownerName}</span>
-                            {startedText && <span className="store-instance-time">{startedText}</span>}
+                    {(() => {
+                      const instanceLabels = disambiguateInstanceOwnerNames(selected.instances);
+                      return selected.instances.map((inst, index) => {
+                        const displayOwner = instanceLabels[index] ?? inst.ownerName;
+                        const stopping = busyKey === `stop:${inst.appId}`;
+                        const startedText = formatInstanceStartTime(inst.createdAt);
+                        return (
+                          <div
+                            key={inst.appId}
+                            className="store-instance-row"
+                            data-testid="store-sheet-instance-row"
+                            data-instance-id={inst.appId}
+                          >
+                            <span className="store-sheet-row-icon" aria-hidden="true">
+                              <OwnerGlyph kind={inst.ownerKind} agentType={inst.agentType} size={15} />
+                            </span>
+                            <div className="store-instance-info">
+                              <span className="store-instance-owner">{displayOwner}</span>
+                              {startedText && <span className="store-instance-time">{startedText}</span>}
+                            </div>
+                            <div className="store-card-actions">
+                              <StopAppButton
+                                testId="store-sheet-instance-stop"
+                                ariaLabel={`Stop ${selected.title} in ${displayOwner}`}
+                                title="Stop app"
+                                busy={stopping}
+                                disabled={busyKey !== null}
+                                onClick={() => void stopInstance(selected, inst, false)}
+                              />
+                              <button
+                                type="button"
+                                className="store-btn-sec"
+                                data-testid="store-sheet-instance-open"
+                                disabled={stopping}
+                                onClick={() => openInstance(inst.workspaceId, inst.appId)}
+                              >
+                                Open
+                              </button>
+                            </div>
                           </div>
-                          <div className="store-card-actions">
-                            <StopAppButton
-                              testId="store-sheet-instance-stop"
-                              ariaLabel={`Stop ${selected.title} in ${inst.ownerName}`}
-                              title="Stop app"
-                              busy={stopping}
-                              disabled={busyKey !== null}
-                              onClick={() => void stopInstance(selected, inst, false)}
-                            />
-                            <button
-                              type="button"
-                              className="store-btn-sec"
-                              data-testid="store-sheet-instance-open"
-                              disabled={stopping}
-                              onClick={() => openInstance(inst.workspaceId, inst.appId)}
-                            >
-                              Open
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      });
+                    })()}
                   </div>
                 </section>
               )}
 
               {installTargets.length > 0 && (
-                <section className="store-sheet-sec" aria-label="Install in another team">
+                <section className="store-sheet-sec" aria-label="Add to team">
                   <div className="store-sheet-inline-action-row">
-                    <span className="store-inspector-label">Install in another team</span>
-                    <DropdownSelect
-                      data-testid="store-app-install-other"
-                      aria-label="Install in another team"
-                      placeholder="Add to team…"
-                      value=""
-                      disabled={busyKey !== null}
-                      className="store-sheet-inline-select"
-                      options={installTargets.map((target) => ({
-                        value: target.key,
-                        label: target.label,
-                      }))}
-                      onChange={(targetKey) => {
-                        const target = installTargets.find((candidate) => candidate.key === targetKey);
-                        if (target) void installInTarget(selected, target);
-                      }}
-                    />
+                    <span className="store-inspector-label">Add to team</span>
+                    <div className="store-inspector-select-wrap">
+                      <DropdownSelect
+                        data-testid="store-app-install-other"
+                        aria-label="Add to team"
+                        placeholder="Choose team…"
+                        value=""
+                        disabled={busyKey !== null}
+                        className="store-inspector-select"
+                        options={installTargets.map((target) => ({
+                          value: target.key,
+                          label: target.label,
+                        }))}
+                        onChange={(targetKey) => {
+                          const target = installTargets.find((candidate) => candidate.key === targetKey);
+                          if (target) void installInTarget(selected, target);
+                        }}
+                      />
+                    </div>
                   </div>
                 </section>
               )}

@@ -147,24 +147,21 @@ export function TeamMemberStack({
   members: readonly LiveTeamMember[];
   surface?: "card" | "sheet";
 }) {
-  if (members.length === 0) return null;
-  const shown = members.slice(0, 4);
-  const overflow = members.length - shown.length;
+  const harnessMembers = members.filter(
+    (member): member is LiveTeamMember & { agentType: string } => Boolean(member.agentType?.trim()),
+  );
+  if (harnessMembers.length === 0) return null;
+  const shown = harnessMembers.slice(0, 4);
+  const overflow = harnessMembers.length - shown.length;
   return (
     <span
       className={`store-member-stack${surface === "sheet" ? " is-sheet" : ""}`}
       data-testid="store-team-member-stack"
-      aria-label={`${members.length} team ${members.length === 1 ? "member" : "members"}`}
+      aria-label={`${harnessMembers.length} team ${harnessMembers.length === 1 ? "agent" : "agents"}`}
     >
       {shown.map((member) => (
         <span key={member.tabId} className="store-member-avatar" title={`${member.title} (${member.role})`}>
-          {member.agentType ? (
-            <AgentIcon providerId={member.agentType} title={member.title} style={{ fontSize: 12 }} />
-          ) : (
-            <span className="store-member-monogram" aria-hidden="true">
-              {monogramFor(member.title)}
-            </span>
-          )}
+          <AgentIcon providerId={member.agentType} title={member.title} style={{ fontSize: 12 }} />
         </span>
       ))}
       {overflow > 0 && <span className="store-member-overflow">+{overflow}</span>}

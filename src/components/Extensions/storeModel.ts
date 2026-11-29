@@ -346,10 +346,14 @@ export function templateSummaryText(template: Pick<TemplateSummary, "name" | "de
 }
 
 export function pluginOverviewDescription(entry: CatalogEntry): string {
+  const idKey = entry.id.toLowerCase();
+  if (PLUGIN_SUMMARY_OVERRIDES[idKey]) {
+    return PLUGIN_SUMMARY_OVERRIDES[idKey];
+  }
   const raw = entry.description?.trim() || entry.pitch?.trim() || "";
   const sanitized = sanitizeStoreCopy(raw);
   if (sanitized) return sanitized;
-  return PLUGIN_SUMMARY_FALLBACKS[entry.id.toLowerCase()] ?? capabilitySummaryFallback(entry);
+  return PLUGIN_SUMMARY_FALLBACKS[idKey] ?? capabilitySummaryFallback(entry);
 }
 
 export function selectFeaturedPlugins(
@@ -900,6 +904,28 @@ export function formatInstanceStartTime(createdAt: number): string {
   return `started ${hh}:${mm}`;
 }
 
+export function disambiguateInstanceOwnerNames(
+  instances: readonly Pick<StoreAppInstance, "ownerName">[],
+): string[] {
+  const seen = new Map<string, number>();
+  return instances.map((inst) => {
+    const count = (seen.get(inst.ownerName) ?? 0) + 1;
+    seen.set(inst.ownerName, count);
+    return count === 1 ? inst.ownerName : `${inst.ownerName} · ${count}`;
+  });
+}
+
+export function formatTeamRoleLabel(raw: string | null | undefined): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return "";
+  return trimmed
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .split(" ")
+    .map((word) => (word.length > 0 ? word[0].toUpperCase() + word.slice(1) : ""))
+    .join(" ");
+}
+
 export function filterAndGroupStoreApps(
   items: readonly StoreAppItem[],
   filter: AppsFilter,
@@ -982,7 +1008,7 @@ export function buildLiveTeamModels(
     const workers = teamTabs.filter((tab) => tab.role != null && tab.role !== "Manager");
     const roleParts: string[] = [];
     for (const mgr of managers.slice(0, 3)) {
-      const label = mgr.role_profile?.trim() || mgr.title.trim();
+      const label = formatTeamRoleLabel(mgr.role_profile) || mgr.title.trim();
       if (label && !roleParts.includes(label)) roleParts.push(label);
     }
     if (workers.length > 0) {
@@ -1003,7 +1029,7 @@ export function buildLiveTeamModels(
     const members: LiveTeamMember[] = teamTabs.map((tab) => ({
       tabId: tab.id,
       title: tab.title.trim() || tab.id,
-      role: tab.role_profile?.trim() || tab.role || "Agent",
+      role: formatTeamRoleLabel(tab.role_profile || tab.role) || "Agent",
       agentType: tab.agent_type ?? null,
     }));
 

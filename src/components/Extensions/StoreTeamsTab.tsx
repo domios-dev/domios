@@ -306,7 +306,7 @@ export function StoreTeamsTab({
           ) : null
         }
         headerExtra={
-          selection?.kind === "live" && selection.team.members.length > 0 ? (
+          selection?.kind === "live" && selection.team.members.some((member) => Boolean(member.agentType?.trim())) ? (
             <TeamMemberStack members={selection.team.members} surface="sheet" />
           ) : null
         }

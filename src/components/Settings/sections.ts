@@ -48,7 +48,7 @@ export const SECTION_ICONS: Record<SectionId, LucideIcon> = {
 // The curated, user-facing nav list — order is the order shown in the menu and panel.
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "account", label: "Account", desc: "Sign in and manage your identity", icon: SECTION_ICONS.account },
-  { id: "general", label: "General", desc: "Theme, fonts, messengers, keybindings", icon: SECTION_ICONS.general },
+  { id: "general", label: "General", desc: "Theme, fonts and shortcuts", icon: SECTION_ICONS.general },
   { id: "mesh", label: "Mesh", desc: "Manage your machines", icon: SECTION_ICONS.mesh },
   { id: "notifications", label: "Notifications", desc: "Alerts, sound and routing", icon: SECTION_ICONS.notifications },
   { id: "agents", label: "Agents", desc: "Defaults and access per agent", icon: SECTION_ICONS.agents },
