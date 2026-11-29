@@ -448,7 +448,7 @@ function ChatComposerImpl({
     composing: composing || compositionGate.active,
     voiceActive: dictation.phase !== "idle" || voiceComposerHidden || liveLocked,
     isActive,
-  });
+  }, Boolean(tabProvider));
   const prevDraftContentRef = useRef({ tabId, hasDraftContent });
   useEffect(() => {
     const prev = prevDraftContentRef.current;

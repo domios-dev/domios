@@ -60,6 +60,7 @@ interface UsePromptSuggestionResult {
 export function usePromptSuggestion(
   tabId: string,
   blockers: PromptSuggestionBlockers,
+  enabled = true,
 ): UsePromptSuggestionResult {
   const [state, dispatch] = useReducer(
     promptSuggestionReducer,
@@ -67,14 +68,14 @@ export function usePromptSuggestion(
     (id) => createPromptSuggestionState(id, readConsumedTurnKeys(id)),
   );
 
-  const offered = resolveOfferedPromptSuggestion(state, tabId, blockers);
+  const offered = enabled ? resolveOfferedPromptSuggestion(state, tabId, blockers) : null;
   const firstLine = offered ? formatPromptSuggestionFirstLine(offered.text) : "";
 
   const latestRef = useRef({ tabId, state, offered });
   latestRef.current = { tabId, state, offered };
 
   useEffect(() => {
-    if (!tabId) return;
+    if (!tabId || !enabled) return;
     dispatch({ type: "reset", tabId, consumedTurnKeys: readConsumedTurnKeys(tabId) });
 
     const client = clientForTest ?? defaultClient;
@@ -114,7 +115,7 @@ export function usePromptSuggestion(
       requestController?.abort();
       unlisten?.();
     };
-  }, [tabId]);
+  }, [tabId, enabled]);
 
   const consumeTurn = useCallback((turnKey: string) => {
     recordConsumedTurnKey(latestRef.current.tabId, turnKey);
