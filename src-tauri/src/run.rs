@@ -348,6 +348,7 @@ pub(crate) fn request_client_quit_exact(
             || crash::exit::confirm_client_exit(ticket),
             |resolution| match resolution {
                 QuitResolution::ExitClient => {
+                    crate::app_windows::close_all_app_windows(&app);
                     crate::host_ports::native_client::record_client_quit("server_exit_confirmed");
                     app.exit(0);
                 }
@@ -361,6 +362,7 @@ pub(crate) fn request_client_quit_exact(
 
 fn close_client_only(app: &codeterm_client_shell::app_runtime::AppHandle) {
     if crash::exit::confirm_client_only_exit() {
+        crate::app_windows::close_all_app_windows(app);
         crate::host_ports::native_client::record_client_only_quit();
         app.exit(0);
     }

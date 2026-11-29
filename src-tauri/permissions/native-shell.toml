@@ -3,6 +3,10 @@ identifier = "allow-native-shell"
 description = "Allows the registered native shell commands in the main window."
 commands.allow = [
   "frontend_view_root_ready",
+  "open_workspace_app_window",
+  "focus_workspace_app_window",
+  "close_workspace_app_window",
+  "list_workspace_app_windows",
   "native_webview_diagnostics_snapshot",
   "notify_permission_state",
   "establish_notify_permission",

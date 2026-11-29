@@ -10,9 +10,11 @@ import {
   type ReactNode,
 } from "react";
 import { PanelRight } from "lucide-react";
+import { nativeBridge } from "../../lib/nativeBridge";
 import type { Tab, Workspace } from "../../lib/types";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
 import {
+  resolveAppScope,
   useAllApps,
   useWorkspaceApps,
   useWorkspaceAppsSelection,
@@ -23,9 +25,23 @@ import { Loader } from "../shared/Loader";
 import { WorkspaceAppsPanel } from "./WorkspaceAppsPanel";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import {
+  closeWorkspaceAppWindow,
+  focusWorkspaceAppWindow,
+  getRememberedDetachedApp,
+  isNativeDesktopAppWindowsSupported,
+  markRememberedDetachedState,
+  openWorkspaceAppWindow,
+  restoreRememberedDetachedApps,
+  subscribeWorkspaceAppRedock,
+  subscribeWorkspaceAppWindowBounds,
+  subscribeWorkspaceAppWindowClosed,
+  updateRememberedDetachedBounds,
+  upsertRememberedDetachedApp,
+  type DetachedAppWindowInfo,
+} from "./workspaceAppNativeWindows";
+import {
   clampSplitWidth,
   DEFAULT_VIEWPORT,
-  FLOATING_HEADER_HEIGHT,
   MAX_SPLIT_VIEWPORT_RATIO,
   MAX_SPLIT_WIDTH,
   MIN_SPLIT_WIDTH,
@@ -88,10 +104,12 @@ export interface WorkspaceAppSurfaceProps {
   splitWidth: number;
   pointerShieldActive: boolean;
   onModeChange: (app: ActiveAppInstance, nextMode: WorkspaceAppWindowMode) => void;
+  onPopOut: (app: ActiveAppInstance) => void;
   onBringToFront: (appId: string) => void;
   onSnapPreviewChange: (visible: boolean) => void;
   onInteractionChange: (active: boolean) => void;
   onClose: (appId: string) => void;
+  onStop: (appId: string) => void;
 }
 
 export function WorkspaceAppSurface({
@@ -105,10 +123,12 @@ export function WorkspaceAppSurface({
   splitWidth,
   pointerShieldActive,
   onModeChange,
+  onPopOut,
   onBringToFront,
   onSnapPreviewChange,
   onInteractionChange,
   onClose,
+  onStop,
 }: WorkspaceAppSurfaceProps) {
   const [dragging, setDragging] = useState(false);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -272,8 +292,8 @@ export function WorkspaceAppSurface({
         position: "fixed",
         left: `${floating.x}px`,
         top: `${floating.y}px`,
-        width: floating.collapsed ? "auto" : `${floating.width}px`,
-        height: floating.collapsed ? `${FLOATING_HEADER_HEIGHT}px` : `${floating.height}px`,
+        width: `${floating.width}px`,
+        height: `${floating.height}px`,
         zIndex: floating.zIndex,
       };
     }
@@ -297,7 +317,7 @@ export function WorkspaceAppSurface({
       right: hasVisibleDockedApp ? `${splitWidth + SPLIT_DIVIDER_WIDTH}px` : 0,
       zIndex: 26,
     };
-  }, [floating.collapsed, floating.height, floating.width, floating.x, floating.y, floating.zIndex, hasVisibleDockedApp, mode, splitWidth, visible]);
+  }, [floating.height, floating.width, floating.x, floating.y, floating.zIndex, hasVisibleDockedApp, mode, splitWidth, visible]);
 
   return (
     <div
@@ -305,8 +325,7 @@ export function WorkspaceAppSurface({
       data-app-surface="true"
       data-app-id={app.app_id}
       data-window-mode={mode}
-      data-collapsed={mode === "floating" && floating.collapsed ? "true" : undefined}
-      className={`workspace-app-surface is-${mode}${mode === "floating" && floating.collapsed ? " is-collapsed" : ""}`}
+      className={`workspace-app-surface is-${mode}`}
       style={surfaceStyle}
       onPointerDown={mode === "floating" ? () => onBringToFront(app.app_id) : undefined}
     >
@@ -315,17 +334,15 @@ export function WorkspaceAppSurface({
         workspaceName={workspaceName}
         agentTabs={agentTabs}
         mode={mode}
-        collapsed={mode === "floating" && floating.collapsed}
         isDragging={dragging}
         pointerShieldActive={pointerShieldActive}
         onModeChange={(nextMode) => onModeChange(app, nextMode)}
-        onCollapsedChange={(nextCollapsed) =>
-          workspaceAppWindowStore.setFloatingCollapsed(app.app_id, nextCollapsed)
-        }
+        onPopOut={() => onPopOut(app)}
         onHeaderPointerDown={handleHeaderPointerDown}
         onResizePointerDown={handleResizePointerDown}
         onResizeKeyDown={handleResizeKeyDown}
         onClose={() => onClose(app.app_id)}
+        onStop={() => onStop(app.app_id)}
       />
     </div>
   );
@@ -359,6 +376,11 @@ export function WorkspaceAppHostLayer({
   const lastSelectionKeyRef = useRef<string | null>(null);
   const lastKnownAppsRef = useRef<Map<string, ActiveAppInstance>>(new Map());
   const splitCleanupRef = useRef<(() => void) | null>(null);
+  const didAutoRestoreRef = useRef(false);
+  const mountedRef = useRef(true);
+  const pendingRestoreAppIdsRef = useRef<Set<string>>(new Set());
+  const boundsSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const pendingBoundsRef = useRef<Map<string, DetachedAppWindowInfo>>(new Map());
 
   const [shellWidth, setShellWidth] = useState<number>(() => currentViewport().width);
   const [extraFeeds, setExtraFeeds] = useState<Record<string, ExtraWorkspaceSnapshot>>({});
@@ -369,6 +391,8 @@ export function WorkspaceAppHostLayer({
   const primaryWorkspaceId = selection.activeAppWorkspaceId ?? activeWorkspaceId ?? null;
   const primaryFeed = useWorkspaceApps(primaryWorkspaceId, Boolean(primaryWorkspaceId));
   const allAppsFeed = useAllApps(true);
+  const allAppsFeedRef = useRef(allAppsFeed);
+  allAppsFeedRef.current = allAppsFeed;
   const prevMainViewRef = useRef(mainView);
 
   const extraWorkspaceIds = useMemo(() => {
@@ -399,13 +423,70 @@ export function WorkspaceAppHostLayer({
     });
   }, []);
 
+  const flushDetachedBounds = useCallback((appId?: string) => {
+    if (appId) {
+      const timer = boundsSaveTimersRef.current.get(appId);
+      if (timer) {
+        clearTimeout(timer);
+        boundsSaveTimersRef.current.delete(appId);
+      }
+      const pending = pendingBoundsRef.current.get(appId);
+      if (pending) {
+        pendingBoundsRef.current.delete(appId);
+        updateRememberedDetachedBounds(appId, pending);
+      }
+      return;
+    }
+    for (const timer of boundsSaveTimersRef.current.values()) clearTimeout(timer);
+    boundsSaveTimersRef.current.clear();
+    for (const [id, pending] of pendingBoundsRef.current.entries()) {
+      updateRememberedDetachedBounds(id, pending);
+    }
+    pendingBoundsRef.current.clear();
+  }, []);
+
   useEffect(() => {
     if (!primaryWorkspaceId || !primaryFeed.loaded || primaryFeed.loading) return;
+    const activeIds = new Set(primaryFeed.active.map((item) => item.app_id));
+    for (const id of activeIds) pendingRestoreAppIdsRef.current.delete(id);
+    const currentEntries = workspaceAppWindowStore.get().entries;
+    for (const entry of Object.values(currentEntries)) {
+      if (
+        entry.mode === "detached" &&
+        entry.workspaceId === primaryWorkspaceId &&
+        !activeIds.has(entry.appId) &&
+        !allAppsFeedRef.current.active.some((app) => app.app_id === entry.appId) &&
+        !pendingRestoreAppIdsRef.current.has(entry.appId)
+      ) {
+        flushDetachedBounds(entry.appId);
+        markRememberedDetachedState(entry.appId, false);
+        void closeWorkspaceAppWindow(entry.appId);
+      }
+    }
+    const preservePending = Array.from(pendingRestoreAppIdsRef.current);
     workspaceAppWindowStore.pruneWorkspaceApps(
       primaryWorkspaceId,
-      primaryFeed.active.map((item) => item.app_id),
+      preservePending.length > 0 ? [...activeIds, ...preservePending] : Array.from(activeIds),
     );
-  }, [primaryWorkspaceId, primaryFeed.active, primaryFeed.loaded, primaryFeed.loading]);
+  }, [primaryWorkspaceId, primaryFeed.active, primaryFeed.loaded, primaryFeed.loading, flushDetachedBounds]);
+
+  useEffect(() => {
+    if (!allAppsFeed.loaded || allAppsFeed.loading) return;
+    const allLiveIds = new Set(allAppsFeed.active.map((item) => item.app_id));
+    for (const id of allLiveIds) pendingRestoreAppIdsRef.current.delete(id);
+    const primaryLiveIds = new Set(primaryFeed.active.map((item) => item.app_id));
+    const currentEntries = workspaceAppWindowStore.get().entries;
+    for (const entry of Object.values(currentEntries)) {
+      if (entry.mode !== "detached") continue;
+      if (pendingRestoreAppIdsRef.current.has(entry.appId)) continue;
+      if (allLiveIds.has(entry.appId)) continue;
+      if (entry.workspaceId === primaryWorkspaceId && primaryLiveIds.has(entry.appId)) continue;
+      flushDetachedBounds(entry.appId);
+      markRememberedDetachedState(entry.appId, false);
+      workspaceAppWindowStore.removeApp(entry.appId);
+      void closeWorkspaceAppWindow(entry.appId);
+    }
+  }, [allAppsFeed.active, allAppsFeed.loaded, allAppsFeed.loading, primaryFeed.active, primaryWorkspaceId, flushDetachedBounds]);
 
   useEffect(() => {
     for (const wsId of extraWorkspaceIds) {
@@ -419,6 +500,98 @@ export function WorkspaceAppHostLayer({
     }
   }, [extraWorkspaceIds, extraFeeds]);
 
+  // Native detached OS window lifecycle events: bounds tracking, close-returns-to-tab, and redock handoff.
+  useEffect(() => {
+    let cancelled = false;
+    const unsubs: Array<() => void> = [];
+
+    void subscribeWorkspaceAppWindowBounds((info) => {
+      if (cancelled) return;
+      workspaceAppWindowStore.setDetachedBounds(info.app_id, info);
+      pendingBoundsRef.current.set(info.app_id, info);
+      const existingTimer = boundsSaveTimersRef.current.get(info.app_id);
+      if (existingTimer) clearTimeout(existingTimer);
+      boundsSaveTimersRef.current.set(
+        info.app_id,
+        setTimeout(() => {
+          boundsSaveTimersRef.current.delete(info.app_id);
+          const latest = pendingBoundsRef.current.get(info.app_id);
+          if (latest) {
+            pendingBoundsRef.current.delete(info.app_id);
+            updateRememberedDetachedBounds(info.app_id, latest);
+          }
+        }, 250),
+      );
+    }).then((unsub) => {
+      if (cancelled) unsub();
+      else unsubs.push(unsub);
+    });
+
+    void subscribeWorkspaceAppWindowClosed(({ app_id }) => {
+      if (cancelled) return;
+      flushDetachedBounds(app_id);
+      markRememberedDetachedState(app_id, false);
+      if (workspaceAppWindowStore.get().entries[app_id]?.mode === "detached") {
+        workspaceAppWindowStore.removeApp(app_id);
+      }
+    }).then((unsub) => {
+      if (cancelled) unsub();
+      else unsubs.push(unsub);
+    });
+
+    void subscribeWorkspaceAppRedock(({ app_id, workspace_id }) => {
+      if (cancelled) return;
+      flushDetachedBounds(app_id);
+      markRememberedDetachedState(app_id, false);
+      const known =
+        allAppsFeedRef.current.active.find((item) => item.app_id === app_id) ??
+        lastKnownAppsRef.current.get(app_id);
+      const wsId = known?.workspace_id ?? workspace_id ?? "";
+      workspaceAppWindowStore.setMode(app_id, wsId, "full", currentViewport());
+      workspaceAppsSelectionStore.openApp(wsId, app_id);
+      void nativeBridge.window?.show().catch(() => {});
+      void nativeBridge.window?.focus().catch(() => {});
+    }).then((unsub) => {
+      if (cancelled) unsub();
+      else unsubs.push(unsub);
+    });
+
+    return () => {
+      cancelled = true;
+      flushDetachedBounds();
+      for (const unsub of unsubs) unsub();
+    };
+  }, [flushDetachedBounds]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Startup auto-restore for remembered detached workspace apps (once per desktop session).
+  useEffect(() => {
+    if (!isNativeDesktopAppWindowsSupported()) return;
+    if (!allAppsFeed.loaded || allAppsFeed.loading || didAutoRestoreRef.current) return;
+    didAutoRestoreRef.current = true;
+
+    void restoreRememberedDetachedApps(allAppsFeedRef.current.active, {
+      isCancelled: () => !mountedRef.current,
+      onSyncDetached: (appId, workspaceId, info) => {
+        workspaceAppWindowStore.setMode(appId, workspaceId, "detached", currentViewport());
+        if (info) workspaceAppWindowStore.setDetachedBounds(appId, info);
+      },
+      onLaunched: (launched) => {
+        pendingRestoreAppIdsRef.current.add(launched.app_id);
+        lastKnownAppsRef.current.set(launched.app_id, launched);
+      },
+      onPendingAppId: (appId) => {
+        pendingRestoreAppIdsRef.current.add(appId);
+      },
+    });
+  }, [allAppsFeed.loaded, allAppsFeed.loading]);
+
   const targetWorkspaceId = selection.appsPanelWorkspaceId ?? selection.activeAppWorkspaceId;
 
   useEffect(() => {
@@ -428,21 +601,51 @@ export function WorkspaceAppHostLayer({
         ? `panel:${selection.appsPanelWorkspaceId}`
         : null;
     if (key && key !== lastSelectionKeyRef.current) {
-      if (targetWorkspaceId && workspaces.some((workspace) => workspace.id === targetWorkspaceId)) {
-        onActivateWorkspace(targetWorkspaceId);
-      }
-      onClearOverlays();
       if (selection.activeAppId) {
-        const currentMode = workspaceAppWindowStore.get().entries[selection.activeAppId]?.mode;
+        const selectedAppId = selection.activeAppId;
+        const selectedWorkspaceId = selection.activeAppWorkspaceId ?? "";
+        const currentMode = workspaceAppWindowStore.get().entries[selectedAppId]?.mode;
+        if (currentMode === "detached") {
+          lastSelectionKeyRef.current = null;
+          workspaceAppsSelectionStore.closeApp(selectedAppId);
+          void focusWorkspaceAppWindow(selectedAppId)
+            .then((focused) => {
+              if (!focused) {
+                markRememberedDetachedState(selectedAppId, false);
+                workspaceAppWindowStore.setMode(
+                  selectedAppId,
+                  selectedWorkspaceId,
+                  "full",
+                  currentViewport(),
+                );
+                workspaceAppsSelectionStore.openApp(selectedWorkspaceId, selectedAppId);
+              }
+            })
+            .catch(() => {
+              markRememberedDetachedState(selectedAppId, false);
+              workspaceAppWindowStore.setMode(
+                selectedAppId,
+                selectedWorkspaceId,
+                "full",
+                currentViewport(),
+              );
+              workspaceAppsSelectionStore.openApp(selectedWorkspaceId, selectedAppId);
+            });
+          return;
+        }
         if (currentMode === "docked" || currentMode === "floating") {
           workspaceAppWindowStore.setMode(
-            selection.activeAppId,
-            selection.activeAppWorkspaceId ?? "",
+            selectedAppId,
+            selectedWorkspaceId,
             "full",
             currentViewport(),
           );
         }
       }
+      if (targetWorkspaceId && workspaces.some((workspace) => workspace.id === targetWorkspaceId)) {
+        onActivateWorkspace(targetWorkspaceId);
+      }
+      onClearOverlays();
     }
     lastSelectionKeyRef.current = key;
   }, [
@@ -605,6 +808,7 @@ export function WorkspaceAppHostLayer({
   );
 
   // Build one stably ordered list of mounted app surfaces so React never reparents iframes.
+  // Detached apps live in their own OS window, so they are excluded here to prevent duplicate iframes.
   const mountedSurfaces = useMemo(() => {
     const ids = new Set<string>();
     for (const entry of Object.values(windowState.entries)) {
@@ -612,7 +816,12 @@ export function WorkspaceAppHostLayer({
         ids.add(entry.appId);
       }
     }
-    if (navigationReady && mainView === "workspace" && fullSelectedApp) {
+    if (
+      navigationReady &&
+      mainView === "workspace" &&
+      fullSelectedApp &&
+      windowState.entries[fullSelectedApp.app_id]?.mode !== "detached"
+    ) {
       ids.add(fullSelectedApp.app_id);
     }
 
@@ -628,12 +837,12 @@ export function WorkspaceAppHostLayer({
       if (!app) continue;
       const entry = windowState.entries[appId];
       const mode: WorkspaceAppWindowMode = entry?.mode ?? "full";
+      if (mode === "detached") continue;
       const floating: FloatingWindowState = entry?.floating ?? {
         x: 64,
         y: 56,
         width: 460,
         height: 400,
-        collapsed: false,
         zIndex: 45,
       };
       const visible =
@@ -656,6 +865,67 @@ export function WorkspaceAppHostLayer({
     }
   }, []);
 
+  const handlePopOut = useCallback(
+    (app: ActiveAppInstance) => {
+      if (!isNativeDesktopAppWindowsSupported()) {
+        handleModeChange(app, "floating");
+        return;
+      }
+      const remembered = getRememberedDetachedApp(app);
+      const cachedBounds = workspaceAppWindowStore.getDetachedBounds(app.app_id);
+      const x = cachedBounds?.x ?? remembered?.x;
+      const y = cachedBounds?.y ?? remembered?.y;
+      const width = cachedBounds?.width ?? remembered?.width;
+      const height = cachedBounds?.height ?? remembered?.height;
+
+      workspaceAppWindowStore.setMode(app.app_id, app.workspace_id, "detached", currentViewport());
+      workspaceAppsSelectionStore.closeApp(app.app_id);
+      upsertRememberedDetachedApp({
+        appId: app.app_id,
+        slug: app.slug ?? null,
+        scope: resolveAppScope(app),
+        workspaceId: app.workspace_id,
+        title: app.title,
+        detached: true,
+        x,
+        y,
+        width,
+        height,
+      });
+
+      void openWorkspaceAppWindow({
+        appId: app.app_id,
+        workspaceId: app.workspace_id,
+        title: app.title,
+        x,
+        y,
+        width,
+        height,
+      })
+        .then((opened) => {
+          if (!opened) return;
+          workspaceAppWindowStore.setDetachedBounds(app.app_id, opened);
+          upsertRememberedDetachedApp({
+            appId: app.app_id,
+            slug: app.slug ?? null,
+            scope: resolveAppScope(app),
+            workspaceId: app.workspace_id,
+            title: app.title,
+            detached: true,
+            x: opened.x,
+            y: opened.y,
+            width: opened.width,
+            height: opened.height,
+          });
+        })
+        .catch(() => {
+          markRememberedDetachedState(app.app_id, false);
+          workspaceAppWindowStore.setMode(app.app_id, app.workspace_id, "floating", currentViewport());
+        });
+    },
+    [handleModeChange],
+  );
+
   const handleBringToFront = useCallback((appId: string) => {
     workspaceAppWindowStore.bringToFront(appId);
   }, []);
@@ -664,10 +934,22 @@ export function WorkspaceAppHostLayer({
     setFloatingInteractingCount((count) => Math.max(0, count + (active ? 1 : -1)));
   }, []);
 
-  const handleCloseApp = useCallback((appId: string) => {
+  // Returning to tab dismisses the in-window app surface without stopping the running app.
+  const handleDismissAppView = useCallback((appId: string) => {
     workspaceAppWindowStore.removeApp(appId);
     workspaceAppsSelectionStore.closeApp(appId);
   }, []);
+
+  const handleStopApp = useCallback(
+    (appId: string) => {
+      flushDetachedBounds(appId);
+      markRememberedDetachedState(appId, false);
+      workspaceAppWindowStore.removeApp(appId);
+      workspaceAppsSelectionStore.closeApp(appId);
+      void closeWorkspaceAppWindow(appId);
+    },
+    [flushDetachedBounds],
+  );
 
   const handleSplitPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -743,6 +1025,7 @@ export function WorkspaceAppHostLayer({
             mainView === "workspace" &&
             selection.activeAppId &&
             selection.activeAppWorkspaceId &&
+            windowState.entries[selection.activeAppId]?.mode !== "detached" &&
             !fullSelectedApp && (
               <div className="absolute inset-0" style={{ zIndex: 26 }}>
                 <Loader variant="region" label="Loading app" />
@@ -801,10 +1084,12 @@ export function WorkspaceAppHostLayer({
             splitWidth={clampedSplitWidth}
             pointerShieldActive={pointerShieldActive}
             onModeChange={handleModeChange}
+            onPopOut={handlePopOut}
             onBringToFront={handleBringToFront}
             onSnapPreviewChange={setSnapPreviewVisible}
             onInteractionChange={handleFloatingInteractionChange}
-            onClose={handleCloseApp}
+            onClose={handleDismissAppView}
+            onStop={handleStopApp}
           />
         ))}
       </div>

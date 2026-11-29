@@ -5,13 +5,28 @@ import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import type { Tab, Workspace } from "../../lib/types";
 import {
   __resetWorkspaceAppsStoreForTest,
+  __seedAllAppsForTest,
   __seedWorkspaceAppsForTest,
   __setWorkspaceAppsClientForTest,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
+import { DetachedAppWindow } from "./DetachedAppWindow";
 import { WorkspaceAppHostLayer } from "./WorkspaceAppHostLayer";
 import { WorkspaceAppView } from "./WorkspaceAppView";
+import {
+  __setNativeAppWindowsAdapterForTest,
+  DETACHED_APPS_STORAGE_KEY,
+  detachedAppMemoryKey,
+  MAX_REMEMBERED_DETACHED_APPS,
+  readRememberedDetachedApps,
+  upsertRememberedDetachedApp,
+  type DetachedAppRedockEvent,
+  type DetachedAppWindowClosedEvent,
+  type DetachedAppWindowInfo,
+  type NativeAppWindowsAdapter,
+  type OpenWorkspaceAppWindowParams,
+} from "./workspaceAppNativeWindows";
 import {
   bringFloatingToFront,
   clampFloatingRect,
@@ -23,7 +38,6 @@ import {
   pruneClosedAppWindows,
   removeAppWindow,
   setAppWindowMode,
-  setFloatingCollapsed,
   shouldSnapToRightDock,
 } from "./workspaceAppWindowModel";
 import {
@@ -110,9 +124,88 @@ function dispatchPointer(
   );
 }
 
+function createMockNativeAdapter(supported = true) {
+  const boundsHandlers = new Set<(info: DetachedAppWindowInfo) => void>();
+  const closedHandlers = new Set<(event: DetachedAppWindowClosedEvent) => void>();
+  const redockHandlers = new Set<(event: DetachedAppRedockEvent) => void>();
+  const openWindows = new Map<string, DetachedAppWindowInfo>();
+
+  const openWindow = vi.fn(async (params: OpenWorkspaceAppWindowParams): Promise<DetachedAppWindowInfo | null> => {
+    if (!supported) return null;
+    const info: DetachedAppWindowInfo = {
+      app_id: params.appId,
+      x: params.x ?? 120,
+      y: params.y ?? 80,
+      width: params.width ?? 960,
+      height: params.height ?? 700,
+    };
+    openWindows.set(params.appId, info);
+    return info;
+  });
+  const focusWindow = vi.fn(async (appId: string) => supported && openWindows.has(appId));
+  const closeWindow = vi.fn(async (appId: string) => {
+    if (!supported) return false;
+    return openWindows.delete(appId);
+  });
+  const listWindows = vi.fn(async () => (supported ? Array.from(openWindows.values()) : []));
+  const emitRedock = vi.fn(async (payload: DetachedAppRedockEvent) => {
+    for (const handler of redockHandlers) handler(payload);
+  });
+
+  const adapter: NativeAppWindowsAdapter = {
+    supported,
+    openWindow,
+    focusWindow,
+    closeWindow,
+    listWindows,
+    emitRedock,
+    listenBounds: async (handler) => {
+      boundsHandlers.add(handler);
+      return () => {
+        boundsHandlers.delete(handler);
+      };
+    },
+    listenClosed: async (handler) => {
+      closedHandlers.add(handler);
+      return () => {
+        closedHandlers.delete(handler);
+      };
+    },
+    listenRedock: async (handler) => {
+      redockHandlers.add(handler);
+      return () => {
+        redockHandlers.delete(handler);
+      };
+    },
+  };
+
+  return {
+    adapter,
+    openWindows,
+    openWindow,
+    focusWindow,
+    closeWindow,
+    listWindows,
+    emitRedock,
+    fireBounds: (info: DetachedAppWindowInfo) => {
+      openWindows.set(info.app_id, info);
+      for (const handler of boundsHandlers) handler(info);
+    },
+    fireClosed: (appId: string) => {
+      openWindows.delete(appId);
+      for (const handler of closedHandlers) handler({ app_id: appId });
+    },
+    fireRedock: (appId: string, workspaceId: string) => {
+      for (const handler of redockHandlers) handler({ app_id: appId, workspace_id: workspaceId });
+    },
+  };
+}
+
 beforeEach(() => {
   __resetWorkspaceAppsStoreForTest();
   workspaceAppWindowStore.reset();
+  localStorage.removeItem(DETACHED_APPS_STORAGE_KEY);
+  __setNativeAppWindowsAdapterForTest(null);
   __setListenForTest(async () => () => {});
   __setInvokeForTest(async () => ({ ok: true }) as never);
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
@@ -120,9 +213,12 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await unmountNode();
   __resetWorkspaceAppsStoreForTest();
   workspaceAppWindowStore.reset();
+  localStorage.removeItem(DETACHED_APPS_STORAGE_KEY);
+  __setNativeAppWindowsAdapterForTest(null);
   __setInvokeForTest(null);
   __setListenForTest(null);
 });
@@ -183,12 +279,6 @@ describe("workspaceAppWindowModel pure unit tests", () => {
 
     state = bringFloatingToFront(state, "app-1");
     expect(state.entries["app-1"].floating.zIndex).toBeGreaterThan(state.entries["app-3"].floating.zIndex);
-
-    // Collapsing and expanding floating window preserves mode.
-    state = setFloatingCollapsed(state, "app-1", true);
-    expect(state.entries["app-1"].floating.collapsed).toBe(true);
-    state = setFloatingCollapsed(state, "app-1", false);
-    expect(state.entries["app-1"].floating.collapsed).toBe(false);
   });
 
   it("removes window state on close and prunes closed workspace apps", () => {
@@ -230,7 +320,7 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
     const floatBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Float window"]');
     const reloadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Reload app"]');
     const moreBtn = host.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
-    const closeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Close app"]');
+    const closeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Return to tab"]');
 
     expect(dockBtn).not.toBeNull();
     expect(floatBtn).not.toBeNull();
@@ -245,13 +335,14 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
       expect(btn?.textContent?.trim()).toBe("");
     }
 
-    // More menu opens with Copy URL and Open handles.
+    // More menu opens with Copy URL, Open handles, and explicit destructive Stop app.
     await act(async () => {
       moreBtn?.click();
     });
     const menuItems = Array.from(host.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
     expect(menuItems.some((text) => text?.includes("Copy URL"))).toBe(true);
     expect(menuItems.some((text) => text?.includes("Open handles"))).toBe(true);
+    expect(menuItems.some((text) => text?.includes("Stop app"))).toBe(true);
   });
 
   it("preserves the exact same HTMLIFrameElement DOM node across full -> floating -> docked -> full (zero reload)", async () => {
@@ -357,7 +448,7 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
     expect(iframeBefore?.style.pointerEvents).toBe("");
   });
 
-  it("keeps the exact iframe mounted when collapsing to floating pill and expanding back", async () => {
+  it("does not render collapse-to-floating-pill controls on floating Workspace Apps", async () => {
     const app = makeActiveApp({ title: "Agent Office 3D" });
     __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
     workspaceAppWindowStore.setMode(app.app_id, "ws-1", "floating", { width: 1280, height: 800 });
@@ -376,28 +467,8 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
       </WorkspaceAppHostLayer>,
     );
 
-    const iframeBefore = host.querySelector<HTMLIFrameElement>("iframe");
-    expect(iframeBefore).not.toBeNull();
-
-    // Collapse to floating pill.
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-collapse-btn"]')?.click();
-    });
-    const pill = host.querySelector('[data-testid="workspace-app-float-pill"]');
-    expect(pill).not.toBeNull();
-    expect(pill?.textContent).toContain("Agent Office 3D");
-    const iframeWhileCollapsed = host.querySelector<HTMLIFrameElement>("iframe");
-    expect(iframeWhileCollapsed).toBe(iframeBefore);
-    expect(iframeWhileCollapsed?.parentElement?.classList.contains("is-collapsed-hidden")).toBe(true);
-
-    // Expand back to full floating window.
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-expand-btn"]')?.click();
-    });
+    expect(host.querySelector('[data-testid="workspace-app-collapse-btn"]')).toBeNull();
     expect(host.querySelector('[data-testid="workspace-app-float-pill"]')).toBeNull();
-    const iframeAfterExpand = host.querySelector<HTMLIFrameElement>("iframe");
-    expect(iframeAfterExpand).toBe(iframeBefore);
-    expect(iframeAfterExpand?.parentElement?.classList.contains("is-collapsed-hidden")).toBe(false);
   });
 
   it("resizes docked split divider with pointer shield, persists split width, and cleans up state on close", async () => {
@@ -443,12 +514,429 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
     expect(localStorage.getItem(SPLIT_WIDTH_STORAGE_KEY)).toBe("520");
     expect(iframe?.style.pointerEvents).toBe("");
 
-    // Closing the app cleans up its window state cleanly.
+    // Clicking X returns the docked app to tab state WITHOUT stopping the running backend app.
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-close-btn"]')?.click();
     });
-    expect(closeSpy).toHaveBeenCalledWith(app.app_id);
+    expect(closeSpy).not.toHaveBeenCalled();
     expect(workspaceAppWindowStore.get().entries[app.app_id]).toBeUndefined();
     expect(workspaceAppWindowStore.get().dockedAppId).toBeNull();
+
+    // Explicit More > Stop app sends DELETE /api/apps/{id}.
+    await act(async () => {
+      workspaceAppsSelectionStore.openApp("ws-1", app.app_id);
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')?.click();
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-stop-item"]')?.click();
+    });
+    expect(closeSpy).toHaveBeenCalledWith(app.app_id);
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+  });
+});
+
+describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence & startup auto-restore", () => {
+  it("pops out to a native OS window, hides in-window iframe, focuses on sidebar click, and restores on close without stopping backend app", async () => {
+    vi.useFakeTimers();
+    const mockNative = createMockNativeAdapter(true);
+    __setNativeAppWindowsAdapterForTest(mockNative.adapter);
+    const stopSpy = vi.fn(async () => undefined);
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [], saved: [] })),
+      close: stopSpy,
+    });
+
+    const app = makeActiveApp();
+    __seedAllAppsForTest({ active: [app], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
+    workspaceAppsSelectionStore.openApp("ws-1", app.app_id);
+
+    const host = await renderNode(
+      <WorkspaceAppHostLayer
+        mainView="workspace"
+        navigationReady
+        workspaces={[makeWorkspace()]}
+        activeWorkspaceId="ws-1"
+        tabs={{ "tab-dante": makeAgentTab() }}
+        onActivateWorkspace={vi.fn()}
+        onClearOverlays={vi.fn()}
+      >
+        <div data-testid="chat-pane">Chat</div>
+      </WorkspaceAppHostLayer>,
+    );
+
+    const popOutBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-popout-btn"]');
+    expect(popOutBtn).not.toBeNull();
+    expect(host.querySelector("iframe")).not.toBeNull();
+
+    // Pop out to native OS window -> unmounts in-window iframe (zero duplicate iframe) & persists detached: true.
+    await act(async () => {
+      popOutBtn?.click();
+      await Promise.resolve();
+    });
+    expect(mockNative.openWindow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appId: app.app_id,
+        workspaceId: "ws-1",
+        title: "PC Monitor",
+      }),
+    );
+    expect(workspaceAppWindowStore.isDetached(app.app_id)).toBe(true);
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+    expect(host.querySelector("iframe")).toBeNull();
+
+    const storedAfterPopOut = readRememberedDetachedApps();
+    expect(storedAfterPopOut).toHaveLength(1);
+    expect(storedAfterPopOut[0]).toMatchObject({
+      key: detachedAppMemoryKey({ appId: app.app_id, slug: "pc-monitor", scope: { kind: "tab", tab_id: "tab-dante" } }),
+      detached: true,
+    });
+
+    // Bounds event updates store & debounces write to localStorage.
+    await act(async () => {
+      mockNative.fireBounds({ app_id: app.app_id, x: 420, y: 160, width: 1080, height: 740 });
+      vi.advanceTimersByTime(300);
+    });
+    expect(workspaceAppWindowStore.getDetachedBounds(app.app_id)).toEqual({
+      x: 420,
+      y: 160,
+      width: 1080,
+      height: 740,
+    });
+    expect(readRememberedDetachedApps()[0]).toMatchObject({
+      x: 420,
+      y: 160,
+      width: 1080,
+      height: 740,
+      detached: true,
+    });
+
+    // Clicking the detached app in the sidebar raises & focuses its OS window instead of mounting a duplicate tab.
+    await act(async () => {
+      workspaceAppsSelectionStore.openApp("ws-1", app.app_id);
+      await Promise.resolve();
+    });
+    expect(mockNative.focusWindow).toHaveBeenCalledWith(app.app_id);
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+    expect(host.querySelector("iframe")).toBeNull();
+
+    // Closing the OS window emits workspace-app-window-closed: returns to tab state, keeps remembered bounds, NEVER stops app!
+    await act(async () => {
+      mockNative.fireClosed(app.app_id);
+    });
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(workspaceAppWindowStore.isDetached(app.app_id)).toBe(false);
+    expect(readRememberedDetachedApps()[0]).toMatchObject({
+      detached: false,
+      x: 420,
+      y: 160,
+      width: 1080,
+      height: 740,
+    });
+
+    // Popping out the same app again re-uses its remembered bounds!
+    mockNative.openWindow.mockClear();
+    await act(async () => {
+      workspaceAppsSelectionStore.openApp("ws-1", app.app_id);
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-popout-btn"]')?.click();
+      await Promise.resolve();
+    });
+    expect(mockNative.openWindow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appId: app.app_id,
+        x: 420,
+        y: 160,
+        width: 1080,
+        height: 740,
+      }),
+    );
+
+    // If OS window vanished externally and user clicks sidebar row, focus returns false -> falls back cleanly to full tab inside Domios.
+    mockNative.openWindows.delete(app.app_id);
+    await act(async () => {
+      workspaceAppsSelectionStore.openApp("ws-1", app.app_id);
+      await Promise.resolve();
+    });
+    expect(workspaceAppWindowStore.isDetached(app.app_id)).toBe(false);
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe(app.app_id);
+    expect(host.querySelector("iframe")).not.toBeNull();
+  });
+
+  it("hides pop-out button in non-Tauri web browser and closes detached OS window when app stops externally", async () => {
+    const webAdapter = createMockNativeAdapter(false);
+    __setNativeAppWindowsAdapterForTest(webAdapter.adapter);
+
+    const app = makeActiveApp();
+    __seedAllAppsForTest({ active: [app], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
+    workspaceAppsSelectionStore.openApp("ws-1", app.app_id);
+
+    const host = await renderNode(
+      <WorkspaceAppHostLayer
+        mainView="workspace"
+        navigationReady
+        workspaces={[makeWorkspace()]}
+        activeWorkspaceId="ws-1"
+        tabs={{ "tab-dante": makeAgentTab() }}
+        onActivateWorkspace={vi.fn()}
+        onClearOverlays={vi.fn()}
+      >
+        <div>Chat</div>
+      </WorkspaceAppHostLayer>,
+    );
+    expect(host.querySelector('[data-testid="workspace-app-popout-btn"]')).toBeNull();
+    await unmountNode();
+
+    // Desktop external stop test.
+    const desktopAdapter = createMockNativeAdapter(true);
+    __setNativeAppWindowsAdapterForTest(desktopAdapter.adapter);
+    desktopAdapter.openWindows.set(app.app_id, {
+      app_id: app.app_id,
+      x: 100,
+      y: 100,
+      width: 960,
+      height: 700,
+    });
+    workspaceAppWindowStore.setMode(app.app_id, "ws-1", "detached");
+    upsertRememberedDetachedApp({
+      appId: app.app_id,
+      slug: "pc-monitor",
+      scope: { kind: "tab", tab_id: "tab-dante" },
+      workspaceId: "ws-1",
+      title: "PC Monitor",
+      detached: true,
+      x: 100,
+      y: 100,
+      width: 960,
+      height: 700,
+    });
+
+    await renderNode(
+      <WorkspaceAppHostLayer
+        mainView="workspace"
+        navigationReady
+        workspaces={[makeWorkspace()]}
+        activeWorkspaceId="ws-1"
+        tabs={{ "tab-dante": makeAgentTab() }}
+        onActivateWorkspace={vi.fn()}
+        onClearOverlays={vi.fn()}
+      >
+        <div>Chat</div>
+      </WorkspaceAppHostLayer>,
+    );
+
+    // App disappears from active list (stopped externally via CLI / Apps panel).
+    await act(async () => {
+      __seedAllAppsForTest({ active: [], saved: [] });
+      __seedWorkspaceAppsForTest("ws-1", { active: [], saved: [] });
+      await Promise.resolve();
+    });
+    expect(desktopAdapter.closeWindow).toHaveBeenCalledWith(app.app_id);
+    expect(workspaceAppWindowStore.isDetached(app.app_id)).toBe(false);
+    expect(readRememberedDetachedApps()[0]?.detached).toBe(false);
+  });
+
+  it("auto-restores remembered detached apps on startup without duplicating already-open OS windows and launches saved apps", async () => {
+    const mockNative = createMockNativeAdapter(true);
+    __setNativeAppWindowsAdapterForTest(mockNative.adapter);
+
+    const alreadyOpenApp = makeActiveApp({
+      app_id: "app-already-open",
+      slug: "already-open",
+      title: "Already Open",
+      scope: { kind: "general" },
+      controller_tab_id: null,
+    });
+    const runningNeedsWindow = makeActiveApp({
+      app_id: "app-running-restore",
+      slug: "running-restore",
+      title: "Running Restore",
+      scope: { kind: "general" },
+      controller_tab_id: null,
+    });
+    const launchedSavedApp = makeActiveApp({
+      app_id: "app-newly-launched",
+      slug: "saved-dashboard",
+      title: "Saved Dashboard",
+      scope: { kind: "general" },
+      controller_tab_id: null,
+    });
+
+    mockNative.openWindows.set(alreadyOpenApp.app_id, {
+      app_id: alreadyOpenApp.app_id,
+      x: 50,
+      y: 60,
+      width: 900,
+      height: 650,
+    });
+
+    upsertRememberedDetachedApp({
+      appId: alreadyOpenApp.app_id,
+      slug: "already-open",
+      scope: { kind: "general" },
+      workspaceId: "ws-1",
+      title: "Already Open",
+      detached: true,
+      x: 50,
+      y: 60,
+      width: 900,
+      height: 650,
+    });
+    upsertRememberedDetachedApp({
+      appId: runningNeedsWindow.app_id,
+      slug: "running-restore",
+      scope: { kind: "general" },
+      workspaceId: "ws-1",
+      title: "Running Restore",
+      detached: true,
+      x: 300,
+      y: 120,
+      width: 1020,
+      height: 720,
+    });
+    upsertRememberedDetachedApp({
+      appId: "old-id-before-restart",
+      slug: "saved-dashboard",
+      scope: { kind: "general" },
+      workspaceId: "ws-1",
+      title: "Saved Dashboard",
+      detached: true,
+      x: 500,
+      y: 200,
+      width: 880,
+      height: 640,
+    });
+
+    const launchSpy = vi.fn(async () => launchedSavedApp);
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [alreadyOpenApp, runningNeedsWindow], saved: [] })),
+      launch: launchSpy,
+    });
+    __seedAllAppsForTest({ active: [alreadyOpenApp, runningNeedsWindow], saved: [] });
+
+    await renderNode(
+      <WorkspaceAppHostLayer
+        mainView="workspace"
+        navigationReady
+        workspaces={[makeWorkspace()]}
+        activeWorkspaceId="ws-1"
+        tabs={{ "tab-dante": makeAgentTab() }}
+        onActivateWorkspace={vi.fn()}
+        onClearOverlays={vi.fn()}
+      >
+        <div>Chat</div>
+      </WorkspaceAppHostLayer>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockNative.listWindows).toHaveBeenCalledTimes(1);
+    expect(launchSpy).toHaveBeenCalledWith("saved-dashboard", { kind: "general" }, "ws-1");
+    // Already-open window must NOT be duplicated.
+    expect(mockNative.openWindow).not.toHaveBeenCalledWith(
+      expect.objectContaining({ appId: alreadyOpenApp.app_id }),
+    );
+    expect(mockNative.openWindow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appId: runningNeedsWindow.app_id,
+        x: 300,
+        y: 120,
+        width: 1020,
+        height: 720,
+      }),
+    );
+    expect(mockNative.openWindow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appId: launchedSavedApp.app_id,
+        x: 500,
+        y: 200,
+        width: 880,
+        height: 640,
+      }),
+    );
+    expect(workspaceAppWindowStore.isDetached(alreadyOpenApp.app_id)).toBe(true);
+    expect(workspaceAppWindowStore.isDetached(runningNeedsWindow.app_id)).toBe(true);
+    expect(workspaceAppWindowStore.isDetached(launchedSavedApp.app_id)).toBe(true);
+  });
+
+  it("renders DetachedAppWindow standalone shell with Return to Domios redock handoff and closes when app disappears", async () => {
+    const mockNative = createMockNativeAdapter(true);
+    __setNativeAppWindowsAdapterForTest(mockNative.adapter);
+    const app = makeActiveApp();
+    mockNative.openWindows.set(app.app_id, {
+      app_id: app.app_id,
+      x: 100,
+      y: 100,
+      width: 960,
+      height: 700,
+    });
+    __seedAllAppsForTest({ active: [app], saved: [] });
+
+    const host = await renderNode(<DetachedAppWindow appId={app.app_id} workspaceId="ws-1" />);
+
+    expect(host.querySelector('[data-testid="detached-app-window"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="workspace-app-view"]')?.getAttribute("data-window-mode")).toBe("detached");
+    expect(host.querySelector('[data-testid="workspace-app-close-btn"]')).toBeNull();
+    expect(host.querySelector('[data-testid="workspace-app-popout-btn"]')).toBeNull();
+    const redockBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-redock-btn"]');
+    expect(redockBtn?.getAttribute("aria-label")).toBe("Return to Domios");
+
+    await act(async () => {
+      redockBtn?.click();
+      await Promise.resolve();
+    });
+    expect(mockNative.emitRedock).toHaveBeenCalledWith({
+      app_id: app.app_id,
+      workspace_id: "ws-1",
+    });
+    expect(mockNative.closeWindow).toHaveBeenCalledWith(app.app_id);
+
+    // Remount and simulate remote stop -> automatically closes own window.
+    await unmountNode();
+    mockNative.closeWindow.mockClear();
+    mockNative.openWindows.set(app.app_id, {
+      app_id: app.app_id,
+      x: 100,
+      y: 100,
+      width: 960,
+      height: 700,
+    });
+    __seedAllAppsForTest({ active: [app], saved: [] });
+    await renderNode(<DetachedAppWindow appId={app.app_id} workspaceId="ws-1" />);
+
+    await act(async () => {
+      __seedAllAppsForTest({ active: [], saved: [] });
+      await Promise.resolve();
+    });
+    expect(mockNative.closeWindow).toHaveBeenCalledWith(app.app_id);
+  });
+
+  it("caps persisted detached app entries to 32 most recent records", () => {
+    for (let i = 0; i < 40; i += 1) {
+      upsertRememberedDetachedApp({
+        appId: `app-${i}`,
+        slug: `slug-${i}`,
+        scope: { kind: "general" },
+        workspaceId: "ws-1",
+        title: `App ${i}`,
+        detached: true,
+        x: i * 10,
+        y: i * 10,
+        width: 960,
+        height: 700,
+        updatedAt: 1000 + i,
+      });
+    }
+    const stored = readRememberedDetachedApps();
+    expect(stored).toHaveLength(MAX_REMEMBERED_DETACHED_APPS);
+    expect(stored[0].appId).toBe("app-39");
+    expect(stored[stored.length - 1].appId).toBe("app-8");
   });
 });

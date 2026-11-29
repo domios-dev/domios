@@ -2,6 +2,10 @@ use codeterm_client_shell::app_runtime::Runtime;
 
 pub(crate) fn register_commands(builder: tauri::Builder<Runtime>) -> tauri::Builder<Runtime> {
     builder.invoke_handler(tauri::generate_handler![
+        crate::app_windows::open_workspace_app_window,
+        crate::app_windows::focus_workspace_app_window,
+        crate::app_windows::close_workspace_app_window,
+        crate::app_windows::list_workspace_app_windows,
         crate::host_ports::frontend_view_root_ready,
         crate::host_ports::native_terminal_output_flow,
         crate::host_ports::native_webview_diagnostics_snapshot,
