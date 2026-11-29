@@ -70,8 +70,12 @@ fn map_storage_summary(s: WireCloudStorageUsageSummary) -> CloudStorageUsageSumm
                 machine_id: m.machine_id,
                 create_request_id: m.create_request_id,
                 name: m.name,
+                state: m.state,
+                provider: m.provider,
+                size: m.size,
+                installation_id: m.installation_id,
                 created_at_ms: m.created_at.map(|ts| {
-                    if ts < 100_000_000_000 {
+                    if ts < 1_000_000_000_000 {
                         ts.saturating_mul(1_000)
                     } else {
                         ts

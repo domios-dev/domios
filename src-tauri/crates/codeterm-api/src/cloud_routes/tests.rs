@@ -1097,3 +1097,76 @@ async fn cloud_usage_route_forwards_custom_bounds_and_full_catalog_fields() {
     assert_eq!(body["allowance_hours"]["max"], 40.0);
     assert_eq!(body["allowance_hours"]["sponsor"], 120.0);
 }
+
+#[tokio::test]
+async fn cloud_list_and_mesh_peers_hydrate_cold_machines_and_refresh_on_demand() {
+    crate::register_api_extensions();
+    let fixture = ServiceFixture::new(MultiplexerState::new().0);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-secret".into());
+    let controller = Arc::new(CloudMachineController::new(
+        CloudMachineStore::new(fixture.temp.path().join("cloud_machines.json")),
+        "test-controller".into(),
+        Arc::new(SystemClock),
+    ));
+    state
+        .svc
+        .install_cloud_machines_for_test(controller.clone());
+    let provisioning = FakeCheckoutProvisioning::new(
+        vec![],
+        CloudUsageSummary {
+            storage: Some(
+                serde_json::from_value(json!({
+                    "hot_gb_month_rate_cents": 15,
+                    "hot_days": 1.0,
+                    "purge_days": 90.0,
+                    "purge_warning_days": [14.0, 3.0],
+                    "cold_archive_included": true,
+                    "total_allocated_gb": 0,
+                    "total_used_bytes": 0,
+                    "total_hot_monthly_cost_cents": 0,
+                    "machines": [{
+                        "machine_id": "remote-cold",
+                        "state": "asleep",
+                        "tier": "cold",
+                        "allocated_gb": 0,
+                        "hot_monthly_cost_cents": 0,
+                        "hot_accrued_cents": 0.0,
+                        "cold_included": true,
+                        "archive_id": "remote-archive",
+                        "archive_generation": 1,
+                        "disk_full": false,
+                        "volume_upgrade_max_gb": 500
+                    }]
+                }))
+                .unwrap(),
+            ),
+            ..Default::default()
+        },
+    );
+    assert!(state
+        .svc
+        .set_ext(CloudProvisioningOverride(provisioning.clone()))
+        .is_ok());
+    let app = routes::create_router_with_frontend(state, None);
+
+    let (status, peers) = request_json(app.clone(), "GET", "/api/mesh/peers", "owner-secret").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(peers["cloud_machines"][0]["machine_id"], "remote-cold");
+    assert!(!controller.needs_backend_sync());
+
+    controller
+        .delete("remote-cold", true, provisioning.as_ref())
+        .await
+        .unwrap();
+    let (status, list) =
+        request_json(app.clone(), "GET", "/api/mesh/cloud/list", "owner-secret").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["machines"], json!([]));
+
+    let (status, list) =
+        request_json(app, "GET", "/api/mesh/cloud/list?refresh=1", "owner-secret").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["machines"][0]["machine_id"], "remote-cold");
+    assert_eq!(list["machines"][0]["storage_tier"], "cold");
+}
