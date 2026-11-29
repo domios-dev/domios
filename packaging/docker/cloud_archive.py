@@ -207,7 +207,8 @@ def _is_regenerable_dir(dir_path: Path) -> bool:
 
 
 def _run_git(repo_dir: Path, args: list[str], *, check: bool = True, binary: bool = False) -> subprocess.CompletedProcess:
-    proc = subprocess.run(["git", *args], cwd=str(repo_dir), capture_output=True, check=False)
+    # Fly exec runs as root while /var/lib/domios-cloud is owned by node; trust repo_dir explicitly.
+    proc = subprocess.run(["git", "-c", f"safe.directory={repo_dir}", *args], cwd=str(repo_dir), capture_output=True, check=False)
     if check and proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip()
         raise ArchiveError("git_failed", f"git {' '.join(args)} failed in {repo_dir.name}: {err}")
@@ -374,6 +375,9 @@ def _collect_essential_files(home_dir: Path, repo_paths: set[Path]) -> tuple[lis
                 continue
             try:
                 st = fpath.lstat()
+            except FileNotFoundError:
+                # Transient runtime file vanished while scanning a live home directory.
+                continue
             except OSError as exc:
                 raise ArchiveError("unreadable_path", f"Cannot stat {rel_posix}: {exc}") from exc
             if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
@@ -475,7 +479,11 @@ def export_essentials_archive(
                 for fpath, rel_posix, _ in essential_files:
                     if is_excluded_secret_path(rel_posix):
                         raise ArchiveError("secret_leak_guard", f"Secret file reached pack stage: {rel_posix}")
-                    tf.add(fpath, arcname=f"files/{rel_posix}", recursive=False)
+                    try:
+                        tf.add(fpath, arcname=f"files/{rel_posix}", recursive=False)
+                    except FileNotFoundError:
+                        # Skip transient runtime files deleted by a live process between scan and pack.
+                        continue
                 for p in sorted(repos_stage.rglob("*")):
                     if p.is_file():
                         tf.add(p, arcname="repos/" + p.relative_to(repos_stage).as_posix(), recursive=False)
