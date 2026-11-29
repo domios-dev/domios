@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Shield, X } from "lucide-react";
+import { Check, ChevronRight, Shield, X } from "lucide-react";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { iconTileStyle, StatusInline } from "./HubCard";
 import type { CardStatusKind } from "./storeModel";
@@ -307,7 +307,10 @@ export function HubDetailSheet({
             {versionSummary && (
               <section className="store-sheet-sec">
                 <details className="store-sheet-details" data-testid="store-sheet-version">
-                  <summary>Version and changes</summary>
+                  <summary>
+                    <ChevronRight size={12} strokeWidth={2} className="store-sheet-details-chevron" aria-hidden="true" />
+                    <span>Version and changes</span>
+                  </summary>
                   <div className="store-sheet-details-body">{versionSummary}</div>
                 </details>
               </section>

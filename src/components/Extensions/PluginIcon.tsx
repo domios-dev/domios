@@ -11,7 +11,7 @@ import {
   Send,
   Sparkles,
 } from "lucide-react";
-import { monogramFor } from "./storeModel";
+import { isMonochromePluginMark, monogramFor } from "./storeModel";
 
 export interface PluginIconData {
   id?: string | null;
@@ -20,9 +20,14 @@ export interface PluginIconData {
   icon_color?: string | null;
 }
 
-export function sizeSvg(svg: string, size: number): string {
+const LIGHT_ONLY_FILL = /\b(fill|stroke)\s*=\s*["'](#fff(?:fff)?|white|#e5e7eb|#f3f4f6|#f9fafb)["']/gi;
+
+export function sizeSvg(svg: string, size: number, monochrome = false): string {
   let s = svg.replace(/<svg/, `<svg aria-hidden="true" width="${size}" height="${size}"`);
   if (!/viewBox=/.test(s)) s = s.replace(/<svg/, '<svg viewBox="0 0 24 24"');
+  if (monochrome) {
+    s = s.replace(LIGHT_ONLY_FILL, '$1="currentColor"');
+  }
   return s;
 }
 
@@ -60,11 +65,14 @@ function knownPluginMark(id: string | null | undefined, size: number) {
 
 export function PluginIcon({ plugin, size = 18 }: { plugin: PluginIconData; size?: number }) {
   if (plugin.icon_svg) {
+    const monochrome = isMonochromePluginMark(plugin.id);
+    const color = monochrome ? "var(--ct-fg)" : (plugin.icon_color ?? "currentColor");
     return (
       <span
         aria-hidden="true"
-        style={{ width: size, height: size, color: plugin.icon_color ?? "currentColor", display: "inline-flex" }}
-        dangerouslySetInnerHTML={{ __html: sizeSvg(plugin.icon_svg, size) }}
+        data-monochrome-mark={monochrome ? "true" : undefined}
+        style={{ width: size, height: size, color, display: "inline-flex" }}
+        dangerouslySetInnerHTML={{ __html: sizeSvg(plugin.icon_svg, size, monochrome) }}
       />
     );
   }

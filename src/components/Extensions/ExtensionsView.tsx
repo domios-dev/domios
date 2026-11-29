@@ -118,6 +118,24 @@ export function ExtensionsView({
   const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [teamsRefreshNonce, setTeamsRefreshNonce] = useState(0);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const root = scrollContainerRef.current;
+    const sentinel = scrollSentinelRef.current;
+    if (!root || !sentinel || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setScrolled(!entry.isIntersecting);
+      },
+      { root, threshold: 0 },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [visible]);
 
   const appsData = useGlobalStoreApps(visible && (section === "apps" || section === "teams"));
 
@@ -331,16 +349,30 @@ export function ExtensionsView({
       ? busy === "refresh-channel" || snapshotState.refreshing
       : appsData.loading;
 
+  const hasOpenSheet = Boolean(
+    (section === "plugins" && (selectedPluginId || selectedChannel)) ||
+      (section === "apps" && selectedAppId) ||
+      (section === "teams" && selectedTeamId),
+  );
+
   return (
-    <div className="store-pane" data-testid="extensions-view" data-store-section={section}>
+    <div
+      className="store-pane"
+      data-testid="extensions-view"
+      data-store-section={section}
+      data-sheet-open={hasOpenSheet ? "true" : undefined}
+    >
       <StoreSheetHostContext.Provider value={sheetHost}>
         <div
+          ref={scrollContainerRef}
           className="store-scroll"
+          data-sheet-open={hasOpenSheet ? "true" : undefined}
           onScroll={(event) => {
             const next = event.currentTarget.scrollTop > 0;
             if (next !== scrolled) setScrolled(next);
           }}
         >
+          <div ref={scrollSentinelRef} className="store-scroll-sentinel" aria-hidden="true" />
           <div className="store-sticky-header" data-scrolled={scrolled ? "true" : undefined}>
             <div className="store-inner">
               <div className="store-top">

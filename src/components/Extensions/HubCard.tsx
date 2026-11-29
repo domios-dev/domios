@@ -36,18 +36,55 @@ export function iconTileStyle(accent?: string | null): CSSProperties | undefined
   return { "--tile-accent": accent } as CSSProperties;
 }
 
+export interface StatusTooltipItem {
+  label: string;
+  icon?: ReactNode;
+}
+
+export function StopAppButton({
+  onClick,
+  busy = false,
+  disabled = false,
+  ariaLabel,
+  title = "Stop app",
+  testId = "store-app-stop-btn",
+}: CardStopAction) {
+  return (
+    <button
+      type="button"
+      className="store-stop-btn"
+      data-testid={testId}
+      aria-label={ariaLabel}
+      title={title}
+      disabled={disabled || busy}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick();
+      }}
+    >
+      {busy ? (
+        <BusyState inline hideLabel phase="work" aria-hidden="true" />
+      ) : (
+        <Square size={10} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
 export function StatusInline({
   status,
   label,
   testId,
   title,
   tooltipLines,
+  tooltipItems,
 }: {
   status: CardStatusKind | null | undefined;
   label?: string;
   testId?: string;
   title?: string;
   tooltipLines?: readonly string[];
+  tooltipItems?: readonly StatusTooltipItem[];
 }) {
   if (!status) return null;
   const text = label ?? DEFAULT_STATUS_LABELS[status];
@@ -59,7 +96,13 @@ export function StatusInline({
         : status === "needs_setup"
           ? "store-status-dot is-warn"
           : "store-status-dot";
-  const hasInstantTip = Boolean(tooltipLines && tooltipLines.length > 0);
+  const resolvedTipItems: readonly StatusTooltipItem[] =
+    tooltipItems && tooltipItems.length > 0
+      ? tooltipItems
+      : tooltipLines && tooltipLines.length > 0
+        ? tooltipLines.map((line) => ({ label: line }))
+        : [];
+  const hasInstantTip = resolvedTipItems.length > 0;
   const inlineClass = [
     "store-status-inline",
     status === "needs_setup" ? "is-warn" : "",
@@ -67,7 +110,8 @@ export function StatusInline({
   ]
     .filter(Boolean)
     .join(" ");
-  const accessibleLabel = title ?? (hasInstantTip ? `${text}: ${tooltipLines!.join(", ")}` : text);
+  const accessibleLabel =
+    title ?? (hasInstantTip ? `${text}: ${resolvedTipItems.map((i) => i.label).join(", ")}` : text);
   return (
     <span
       className={inlineClass}
@@ -80,9 +124,14 @@ export function StatusInline({
       <span>{text}</span>
       {hasInstantTip && (
         <span className="store-status-tooltip" role="tooltip" data-testid="store-status-tooltip">
-          {tooltipLines!.map((line, idx) => (
-            <span key={`${line}-${idx}`} className="store-status-tooltip-line">
-              {line}
+          {resolvedTipItems.map((item, idx) => (
+            <span key={`${item.label}-${idx}`} className="store-status-tooltip-line">
+              {item.icon && (
+                <span className="store-status-tooltip-glyph" aria-hidden="true">
+                  {item.icon}
+                </span>
+              )}
+              <span className="store-status-tooltip-text">{item.label}</span>
             </span>
           ))}
         </span>
@@ -132,6 +181,7 @@ export function HubCard({
   statusLabel,
   statusTitle,
   statusTooltipLines,
+  statusTooltipItems,
   statusTestId,
   meta,
   action,
@@ -148,6 +198,7 @@ export function HubCard({
   statusLabel?: string;
   statusTitle?: string;
   statusTooltipLines?: readonly string[];
+  statusTooltipItems?: readonly StatusTooltipItem[];
   statusTestId?: string;
   meta?: ReactNode;
   action?: CardAction | null;
@@ -168,10 +219,7 @@ export function HubCard({
     action?.onClick();
   };
 
-  const handleStopClick = (event: MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
-    stopAction?.onClick();
-  };
+  const trimmedDescription = description.trim();
 
   return (
     <div
@@ -200,36 +248,23 @@ export function HubCard({
             label={statusLabel}
             title={statusTitle}
             tooltipLines={statusTooltipLines}
+            tooltipItems={statusTooltipItems}
             testId={statusTestId}
           />
         </div>
       </div>
 
-      <p className="store-card-desc" title={description}>
-        {description}
-      </p>
+      {trimmedDescription && (
+        <p className="store-card-desc" title={trimmedDescription}>
+          {trimmedDescription}
+        </p>
+      )}
 
       <div className="store-card-r3">
         <span className="store-meta-line">{meta}</span>
         {(stopAction || action) && (
           <div className="store-card-actions">
-            {stopAction && (
-              <button
-                type="button"
-                className="store-stop-btn"
-                data-testid={stopAction.testId ?? "store-app-stop-btn"}
-                aria-label={stopAction.ariaLabel}
-                title={stopAction.title ?? "Stop app"}
-                disabled={stopAction.disabled || stopAction.busy}
-                onClick={handleStopClick}
-              >
-                {stopAction.busy ? (
-                  <BusyState inline hideLabel phase="work" aria-hidden="true" />
-                ) : (
-                  <Square size={13} strokeWidth={2} aria-hidden="true" />
-                )}
-              </button>
-            )}
+            {stopAction && <StopAppButton {...stopAction} />}
             {action && (
               <button
                 type="button"

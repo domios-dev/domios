@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AppWindow, Square } from "lucide-react";
+import { AppWindow, Folder } from "lucide-react";
 import {
   parseAppAlreadyRunningError,
   useTeamApps,
@@ -8,7 +8,11 @@ import {
   type SavedWorkspaceApp,
 } from "../../../lib/workspaceApps";
 import { AppIcon } from "../../Apps/appIcons";
-import { BusyState } from "../../shared/BusyState";
+import { HubCard } from "../../Extensions/HubCard";
+import { HubDetailSheet, StoreSheetHostContext, type SheetAction } from "../../Extensions/HubDetailSheet";
+import { appIconAccent } from "../../Extensions/storeModel";
+import "../../Extensions/storeView.css";
+import "../../Extensions/storeSheet.css";
 import { Loader } from "../../shared/Loader";
 import "./teamAppsView.css";
 
@@ -75,9 +79,12 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [stoppedSnapshots, setStoppedSnapshots] = useState<ReadonlyMap<string, TeamAppCardModel>>(() => new Map());
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setStoppedSnapshots(new Map());
+    setSelectedKey(null);
   }, [teamId]);
 
   const baseCards = useMemo(
@@ -103,6 +110,11 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
     }
     return merged;
   }, [baseCards, stoppedSnapshots]);
+
+  const selectedCard = useMemo(
+    () => (selectedKey ? cards.find((card) => card.key === selectedKey) ?? null : null),
+    [cards, selectedKey],
+  );
 
   const openInstance = (instanceWorkspaceId: string, appId: string) => {
     const targetWorkspaceId = instanceWorkspaceId || workspaceId;
@@ -158,138 +170,174 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
 
   const visibleError = actionError ?? error;
 
+  const sheetSecondaryActions: SheetAction[] = useMemo(() => {
+    if (!selectedCard) return [];
+    const actions: SheetAction[] = [];
+    if (selectedCard.runningInstance) {
+      actions.push({
+        label: "Stop",
+        testId: "team-app-sheet-stop",
+        disabled: busyKey !== null,
+        onClick: () => void handleStop(selectedCard),
+      });
+    }
+    if (selectedCard.slug && selectedCard.runningInstance) {
+      actions.push({
+        label: "New instance",
+        testId: "team-app-new-instance",
+        disabled: busyKey !== null,
+        onClick: () => void handleLaunch(selectedCard.slug!, selectedCard.key),
+      });
+    }
+    return actions;
+  }, [busyKey, selectedCard]);
+
   return (
     <section
       data-testid="team-apps-view"
       aria-label="Team apps"
       className="team-apps-view"
+      data-sheet-open={selectedCard ? "true" : undefined}
     >
-      {visibleError && (
-        <div role="alert" className="team-apps-error">
-          <span>{visibleError}</span>
-          {actionError && (
-            <button
-              type="button"
-              className="team-app-card__btn"
-              onClick={() => setActionError(null)}
-            >
-              Dismiss
-            </button>
+      <StoreSheetHostContext.Provider value={sheetHost}>
+        <div className="team-apps-scroll" data-sheet-open={selectedCard ? "true" : undefined}>
+          {visibleError && (
+            <div role="alert" className="team-apps-error">
+              <span>{visibleError}</span>
+              {actionError && (
+                <button
+                  type="button"
+                  className="store-btn-sec"
+                  onClick={() => setActionError(null)}
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
+
+          {loading && !loaded ? (
+            <Loader variant="region" label="Loading team apps" />
+          ) : cards.length === 0 ? (
+            <div data-testid="team-apps-empty" className="team-apps-empty">
+              <AppWindow size={28} strokeWidth={1.5} aria-hidden="true" />
+              <p className="team-apps-empty__title">No apps in this team yet</p>
+              <p className="team-apps-empty__copy">
+                Apps bundled with or saved to this team appear here so anyone on the team can launch or open them.
+              </p>
+            </div>
+          ) : (
+            <div data-testid="team-apps-grid" className="store-card-grid">
+              {cards.map((card) => {
+                const isRunning = card.runningInstance !== null;
+                const isStopped = !isRunning && card.stopped === true;
+                const isLaunchBusy = Boolean(card.slug && busyKey === card.slug);
+                const isStopBusy = busyKey === `stop:${card.key}`;
+                return (
+                  <HubCard
+                    key={card.key}
+                    title={card.title}
+                    description={card.description ?? ""}
+                    icon={<AppIcon icon={card.icon} size={22} />}
+                    iconAccent={appIconAccent(card.icon)}
+                    status={isRunning ? "running" : isStopped ? "stopped" : null}
+                    statusTestId={isRunning ? "team-app-running" : isStopped ? "team-app-stopped" : undefined}
+                    selected={selectedKey === card.key}
+                    onSelect={() => setSelectedKey(selectedKey === card.key ? null : card.key)}
+                    dataAttributes={{
+                      "data-testid": "team-app-card",
+                      "data-app-slug": card.slug ?? undefined,
+                      "data-running": isRunning ? "true" : "false",
+                    }}
+                    meta={
+                      <span className="store-meta-text" data-testid="team-app-meta">
+                        {card.bundled ? "Bundled with team" : "Saved by team"}
+                      </span>
+                    }
+                    stopAction={
+                      isRunning && card.runningInstance
+                        ? {
+                            ariaLabel: `Stop ${card.title}`,
+                            title: "Stop app",
+                            testId: "team-app-stop",
+                            busy: isStopBusy,
+                            disabled: busyKey !== null,
+                            onClick: () => void handleStop(card),
+                          }
+                        : null
+                    }
+                    action={
+                      isRunning && card.runningInstance
+                        ? {
+                            label: "Open",
+                            testId: "team-app-open",
+                            disabled: isStopBusy,
+                            onClick: () => openInstance(card.runningInstance!.workspace_id, card.runningInstance!.app_id),
+                          }
+                        : card.slug
+                          ? {
+                              label: "Launch",
+                              testId: "team-app-launch",
+                              disabled: isLaunchBusy,
+                              onClick: () => void handleLaunch(card.slug!, card.key),
+                            }
+                          : null
+                    }
+                  />
+                );
+              })}
+            </div>
           )}
         </div>
-      )}
 
-      {loading && !loaded ? (
-        <Loader variant="region" label="Loading team apps" />
-      ) : cards.length === 0 ? (
-        <div data-testid="team-apps-empty" className="team-apps-empty">
-          <AppWindow size={28} strokeWidth={1.5} aria-hidden="true" />
-          <p className="team-apps-empty__title">No apps in this team yet</p>
-          <p className="team-apps-empty__copy">
-            Apps bundled with or saved to this team appear here so anyone on the team can launch or open them.
-          </p>
-        </div>
-      ) : (
-        <div data-testid="team-apps-grid" className="team-apps-grid">
-          {cards.map((card) => {
-            const isRunning = card.runningInstance !== null;
-            const isStopped = !isRunning && card.stopped === true;
-            const isLaunchBusy = Boolean(card.slug && busyKey === card.slug);
-            const isStopBusy = busyKey === `stop:${card.key}`;
-            return (
-              <article
-                key={card.key}
-                data-testid="team-app-card"
-                data-app-slug={card.slug ?? undefined}
-                data-running={isRunning ? "true" : "false"}
-                className="team-app-card"
-              >
-                <div className="team-app-card__head">
-                  <span className="team-app-card__icon" aria-hidden="true">
-                    <AppIcon icon={card.icon} size={18} />
-                  </span>
-                  <div className="team-app-card__title-wrap">
-                    <div className="team-app-card__title-row">
-                      <h3 className="team-app-card__title" title={card.title}>
-                        {card.title}
-                      </h3>
-                      {isRunning ? (
-                        <span className="team-app-card__status" data-testid="team-app-running">
-                          <span className="team-app-card__status-dot" aria-hidden="true" />
-                          <span>running</span>
-                        </span>
-                      ) : isStopped ? (
-                        <span className="team-app-card__status" data-testid="team-app-stopped">
-                          <span className="team-app-card__status-dot team-app-card__status-dot--stopped" aria-hidden="true" />
-                          <span>stopped</span>
-                        </span>
-                      ) : null}
-                    </div>
-                    {card.description && (
-                      <p className="team-app-card__description">{card.description}</p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="team-app-card__footer">
-                  <span className="team-app-card__meta" data-testid="team-app-meta">
-                    {card.bundled ? "Bundled with team" : "Saved by team"}
-                  </span>
-                  <div className="team-app-card__actions">
-                    {isRunning && card.runningInstance ? (
-                      <>
-                        <button
-                          type="button"
-                          className="team-app-card__stop-btn"
-                          data-testid="team-app-stop"
-                          aria-label={`Stop ${card.title}`}
-                          title="Stop app"
-                          disabled={busyKey !== null}
-                          onClick={() => void handleStop(card)}
-                        >
-                          {isStopBusy ? (
-                            <BusyState inline hideLabel phase="work" aria-hidden="true" />
-                          ) : (
-                            <Square size={13} strokeWidth={2} aria-hidden="true" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          className="team-app-card__btn"
-                          data-testid="team-app-open"
-                          disabled={isStopBusy}
-                          onClick={() => openInstance(card.runningInstance!.workspace_id, card.runningInstance!.app_id)}
-                        >
-                          Open
-                        </button>
-                        {card.slug && (
-                          <button
-                            type="button"
-                            className="team-app-card__btn"
-                            disabled={isLaunchBusy || isStopBusy}
-                            onClick={() => void handleLaunch(card.slug!, card.key)}
-                          >
-                            New instance
-                          </button>
-                        )}
-                      </>
-                    ) : card.slug ? (
-                      <button
-                        type="button"
-                        className="team-app-card__btn"
-                        disabled={isLaunchBusy}
-                        onClick={() => void handleLaunch(card.slug!, card.key)}
-                      >
-                        Launch
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
+        <HubDetailSheet
+          open={selectedCard !== null}
+          title={selectedCard?.title ?? ""}
+          icon={selectedCard ? <AppIcon icon={selectedCard.icon} size={28} /> : undefined}
+          iconAccent={selectedCard ? appIconAccent(selectedCard.icon) : null}
+          subtitle={
+            selectedCard ? (
+              <span className="store-meta-line">
+                {selectedCard.bundled ? "Bundled with team" : "Saved by team"}
+              </span>
+            ) : null
+          }
+          status={selectedCard?.runningInstance ? "running" : selectedCard?.stopped ? "stopped" : null}
+          onClose={() => setSelectedKey(null)}
+          primaryAction={
+            selectedCard?.runningInstance
+              ? {
+                  label: "Open",
+                  testId: "team-app-sheet-open",
+                  disabled: busyKey !== null,
+                  onClick: () => openInstance(selectedCard.runningInstance!.workspace_id, selectedCard.runningInstance!.app_id),
+                }
+              : selectedCard?.slug
+                ? {
+                    label: "Launch",
+                    testId: "team-app-sheet-launch",
+                    disabled: busyKey !== null,
+                    onClick: () => void handleLaunch(selectedCard.slug!, selectedCard.key),
+                  }
+                : null
+          }
+          secondaryActions={sheetSecondaryActions}
+          description={selectedCard?.description}
+          accessRows={
+            selectedCard
+              ? [
+                  {
+                    key: "files",
+                    label: "Uses its own files and the folder you share with it",
+                    icon: <Folder size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
+                  },
+                ]
+              : []
+          }
+          versionSummary={selectedCard?.slug ? `Slug: ${selectedCard.slug}` : null}
+        />
+      </StoreSheetHostContext.Provider>
+      <div ref={setSheetHost} />
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Activity,
   BadgeCheck,
@@ -37,8 +37,8 @@ import {
   StatusInline,
   type CardAction,
 } from "./HubCard";
+import { GlancePopover } from "./GlancePopover";
 import { HubDetailSheet, type DetailSheetTab, type SheetAction, type SheetRowItem } from "./HubDetailSheet";
-import { MarkdownDescription } from "./MarkdownDescription";
 import {
   canUninstall,
   capabilityKeys,
@@ -291,10 +291,13 @@ export function StorePluginsTab({
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [systemExpanded, setSystemExpanded] = useState(false);
   const [sheetTab, setSheetTab] = useState<DetailSheetTab>("overview");
+  const [glanceOpenId, setGlanceOpenId] = useState<string | null>(null);
+  const glanceAnchorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setConfirmRemoveId(null);
     setSheetTab("overview");
+    setGlanceOpenId(null);
   }, [selectedId]);
 
   const descriptorById = useMemo(
@@ -566,6 +569,16 @@ export function StorePluginsTab({
               detail: { panel: `view:${selectedEntry.id}` },
             }),
           );
+        },
+      };
+    }
+    if (selectedEntry.capabilities?.glance_view && !selectedEntry.pendingReload) {
+      return {
+        label: "Open",
+        testId: "store-plugin-open-glance",
+        pluginId: selectedEntry.id,
+        onClick: () => {
+          setGlanceOpenId((cur) => (cur === selectedEntry.id ? null : selectedEntry.id));
         },
       };
     }
@@ -937,23 +950,32 @@ export function StorePluginsTab({
                   onOpenSettings={() => setSheetTab("settings")}
                 />
               )}
-              {selectedEntry.readmeMarkdown && (
-                <section aria-label="Documentation" className="store-sheet-sec">
-                  <h4 className="store-sheet-sec-title">Documentation</h4>
-                  <MarkdownDescription markdown={selectedEntry.readmeMarkdown} />
-                </section>
-              )}
-              {selectedEntry.homepage && (
+              {(selectedEntry.readmeMarkdown || selectedEntry.homepage) && (
                 <section className="store-sheet-sec">
-                  <a
-                    data-testid="extensions-homepage-link"
-                    href={selectedEntry.homepage}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="store-sheet-link"
-                  >
-                    {selectedEntry.homepage}
-                  </a>
+                  {selectedEntry.homepage ? (
+                    <a
+                      data-testid="extensions-homepage-link"
+                      href={selectedEntry.homepage}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="store-sheet-link"
+                    >
+                      Learn more
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="extensions-learn-more-link"
+                      className="store-sheet-link-btn"
+                      onClick={() => {
+                        window.dispatchEvent(
+                          new CustomEvent("codeterm:open-panel", { detail: { panel: "settings:guide" } }),
+                        );
+                      }}
+                    >
+                      Learn more
+                    </button>
+                  )}
                 </section>
               )}
               {confirmRemoveId === selectedEntry.id && (
@@ -1014,6 +1036,19 @@ export function StorePluginsTab({
           </div>
         </HubDetailSheet>
       ) : null}
+      <div ref={glanceAnchorRef} className="store-glance-anchor" aria-hidden="true" />
+      {selectedEntry && glanceOpenId === selectedEntry.id && (
+        <GlancePopover
+          pluginId={selectedEntry.id}
+          displayName={selectedEntry.displayName}
+          anchor={glanceAnchorRef}
+          onClose={() => setGlanceOpenId(null)}
+          onOpenSettings={() => {
+            setGlanceOpenId(null);
+            setSheetTab("settings");
+          }}
+        />
+      )}
     </div>
   );
 }

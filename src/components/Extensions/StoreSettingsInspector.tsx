@@ -1,10 +1,11 @@
 import { useId, useState, type ReactNode } from "react";
 import { ArrowRight, Info, Plus, X } from "lucide-react";
 import type { SettingField } from "../../lib/types";
+import { DropdownSelect } from "../shared/DropdownMenu";
 import { LiquidToggle } from "../shared/LiquidToggle";
 import { NumericInput } from "../shared/NumericInput";
 import type { CatalogEntry } from "./pluginCatalog";
-import { sanitizeStoreCopy } from "./storeModel";
+import { sanitizeStoreCopy, splitSentences } from "./storeModel";
 
 type ArrayField = Extract<SettingField, { kind: "array" }>;
 type ArrayItemField = ArrayField["item"]["fields"][number];
@@ -50,13 +51,76 @@ function humanizeSelectOption(fieldKey: string, id: string, rawLabel: string): s
   return sanitizeStoreCopy(rawLabel) || id;
 }
 
+function isTranscriberPlugin(entry: CatalogEntry): boolean {
+  return entry.capabilities?.transcriber === true || entry.id.toLowerCase() === "transcriber";
+}
+
+function sectionDisplayCopy(entry: CatalogEntry, title: string, rawDescription: string | undefined): { title: string; description: string } {
+  const cleanTitle = sanitizeStoreCopy(title);
+  if (isTranscriberPlugin(entry)) {
+    const key = cleanTitle.toLowerCase();
+    if (key === "custom dictionary") {
+      return {
+        title: cleanTitle,
+        description: "Fix words that are often misheard. Applies to dictation and voice notes.",
+      };
+    }
+    if (key === "voice-note transcription") {
+      return {
+        title: cleanTitle,
+        description: "Choose the model used for voice notes.",
+      };
+    }
+  }
+  return { title: cleanTitle, description: sanitizeStoreCopy(rawDescription) };
+}
+
+function fieldDisplayCopy(
+  entry: CatalogEntry,
+  fieldKey: string,
+  rawLabel: string,
+  rawDescription: string | undefined,
+  rawPlaceholder?: string,
+): { label: string; shortHelper: string | null; longRule: string | null; placeholder?: string } {
+  if (isTranscriberPlugin(entry)) {
+    const key = fieldKey.toLowerCase();
+    if (key === "model") {
+      return { label: "Model", shortHelper: null, longRule: null, placeholder: rawPlaceholder };
+    }
+    if (key === "language") {
+      return { label: "Language", shortHelper: null, longRule: null, placeholder: rawPlaceholder };
+    }
+    if (key === "endpoint" || key === "remote_endpoint" || key === "remote_url") {
+      return {
+        label: "Remote endpoint",
+        shortHelper: "Optional. Send transcription to a faster machine.",
+        longRule: null,
+        placeholder: "http://host:8080",
+      };
+    }
+  }
+  const { shortHelper, longRule } = splitHelperAndRule(rawDescription);
+  return {
+    label: sanitizeStoreCopy(rawLabel),
+    shortHelper,
+    longRule,
+    placeholder: rawPlaceholder ? sanitizeStoreCopy(rawPlaceholder) : undefined,
+  };
+}
+
+function pluralizeNoun(noun: string): string {
+  if (noun.endsWith("s")) return noun;
+  if (/[^aeiou]y$/i.test(noun)) return `${noun.slice(0, -1)}ies`;
+  return `${noun}s`;
+}
+
 function splitHelperAndRule(raw: string | undefined): { shortHelper: string | null; longRule: string | null } {
   const cleaned = sanitizeStoreCopy(raw);
   if (!cleaned) return { shortHelper: null, longRule: null };
   if (cleaned.length <= 78 && !/case-insensitive|longest phrase/i.test(cleaned)) {
     return { shortHelper: cleaned, longRule: null };
   }
-  const sentences = cleaned.match(/[^.!?]+[.!?]+|[^.!?]+$/g)?.map((s) => s.trim()).filter(Boolean) ?? [cleaned];
+  const sentences = splitSentences(cleaned);
   if (sentences.length > 1 && sentences[0].length <= 78) {
     return { shortHelper: sentences[0], longRule: sentences.slice(1).join(" ") };
   }
@@ -194,7 +258,7 @@ function InspectorFields({
         if (field.kind === "section") {
           const isFirst = !consumedFirstAction && Boolean(firstSectionAction);
           if (isFirst) consumedFirstAction = true;
-          const desc = sanitizeStoreCopy(field.description);
+          const { title: secTitle, description: desc } = sectionDisplayCopy(entry, field.title, field.description);
           const bodyFields = field.fields.filter((sub) => sub.kind !== "badge" && sub.kind !== "path_link");
           return (
             <section
@@ -203,7 +267,7 @@ function InspectorFields({
               data-testid="settings-schema-section"
             >
               <div className="store-inspector-group-head">
-                <h4 className="store-inspector-group-title">{sanitizeStoreCopy(field.title)}</h4>
+                <h4 className="store-inspector-group-title">{secTitle}</h4>
                 {isFirst ? firstSectionAction : null}
               </div>
               {desc && <p className="store-inspector-group-desc">{desc}</p>}
@@ -286,67 +350,60 @@ function InspectorField({
 
     case "select": {
       const current = (values[field.key] as string | undefined) ?? field.default ?? "";
-      const { shortHelper, longRule } = splitHelperAndRule(field.description);
-      const options = field.options.map(([id, label]) => [id, humanizeSelectOption(field.key, id, label)] as const);
+      const { label, shortHelper, longRule } = fieldDisplayCopy(entry, field.key, field.label, field.description);
+      const options = field.options.map(([id, rawOpt]) => ({
+        value: id,
+        label: humanizeSelectOption(field.key, id, rawOpt),
+      }));
       return (
         <div className="store-inspector-inline-row" data-testid="settings-schema-field" data-settings-field={field.key}>
           <div className="store-inspector-inline-label-col">
             <div className="store-inspector-label-line">
-              <label htmlFor={fieldId} className="store-inspector-label">
-                {sanitizeStoreCopy(field.label)}
-              </label>
-              {longRule && <InfoTooltip text={longRule} label={field.label} />}
+              <span className="store-inspector-label">{label}</span>
+              {longRule && <InfoTooltip text={longRule} label={label} />}
             </div>
             {shortHelper && <span className="store-inspector-helper">{shortHelper}</span>}
           </div>
-          <select
-            id={fieldId}
+          <DropdownSelect
             data-testid="settings-schema-select"
-            data-settings-field={field.key}
+            aria-label={label}
             value={current}
-            onChange={(event) => onCommit({ [field.key]: event.target.value })}
+            options={options}
+            onChange={(next) => onCommit({ [field.key]: next })}
             className="store-inspector-select"
-          >
-            {options.map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </select>
+          />
         </div>
       );
     }
 
     case "text": {
       const current = (values[field.key] as string | undefined) ?? field.default ?? "";
-      const { shortHelper, longRule } = splitHelperAndRule(field.description);
+      const { label, shortHelper, longRule, placeholder } = fieldDisplayCopy(
+        entry,
+        field.key,
+        field.label,
+        field.description,
+        field.placeholder,
+      );
       const enumOptions = knownEnumOptionsForText(entry, field.key, current);
       if (enumOptions) {
         return (
           <div className="store-inspector-inline-row" data-testid="settings-schema-field" data-settings-field={field.key}>
             <div className="store-inspector-inline-label-col">
               <div className="store-inspector-label-line">
-                <label htmlFor={fieldId} className="store-inspector-label">
-                  {sanitizeStoreCopy(field.label)}
-                </label>
-                {longRule && <InfoTooltip text={longRule} label={field.label} />}
+                <span className="store-inspector-label">{label}</span>
+                {longRule && <InfoTooltip text={longRule} label={label} />}
               </div>
               {shortHelper && <span className="store-inspector-helper">{shortHelper}</span>}
             </div>
-            <select
-              id={fieldId}
+            <DropdownSelect
               data-testid="settings-schema-select"
-              data-settings-field={field.key}
+              aria-label={label}
               value={current || enumOptions[0][0]}
-              onChange={(event) => onCommit({ [field.key]: event.target.value })}
+              options={enumOptions.map(([id, optLabel]) => ({ value: id, label: optLabel }))}
+              onChange={(next) => onCommit({ [field.key]: next })}
               className="store-inspector-select"
-            >
-              {enumOptions.map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            />
           </div>
         );
       }
@@ -354,9 +411,9 @@ function InspectorField({
         <div className="store-inspector-stack-row" data-testid="settings-schema-field" data-settings-field={field.key}>
           <div className="store-inspector-label-line">
             <label htmlFor={fieldId} className="store-inspector-label">
-              {sanitizeStoreCopy(field.label)}
+              {label}
             </label>
-            {longRule && <InfoTooltip text={longRule} label={field.label} />}
+            {longRule && <InfoTooltip text={longRule} label={label} />}
           </div>
           <input
             id={fieldId}
@@ -364,7 +421,7 @@ function InspectorField({
             data-testid="settings-schema-text"
             data-settings-field={field.key}
             value={current}
-            placeholder={sanitizeStoreCopy(field.placeholder)}
+            placeholder={placeholder}
             onChange={(event) => onCommit({ [field.key]: event.target.value })}
             className="store-inspector-input"
           />
@@ -404,6 +461,7 @@ function InspectorField({
       const list = Array.isArray(stored) ? (stored as Record<string, unknown>[]) : field.default ?? [];
       return (
         <FlatArrayField
+          entry={entry}
           field={field}
           value={list}
           onChange={(next) => onCommit({ [field.key]: next })}
@@ -453,17 +511,20 @@ function fieldPlaceholder(field: ArrayItemField): string | undefined {
 }
 
 function FlatArrayField({
+  entry,
   field,
   value,
   onChange,
 }: {
+  entry: CatalogEntry;
   field: ArrayField;
   value: Record<string, unknown>[];
   onChange: (next: Record<string, unknown>[]) => void;
 }) {
-  const itemLabel = field.item_label ?? "replacement";
+  const isTranscriberDict = isTranscriberPlugin(entry) && field.key.toLowerCase() === "dictionary";
+  const itemLabel = isTranscriberDict ? "replacement" : (field.item_label ?? "replacement");
   const noun = itemLabel.toLowerCase();
-  const pluralNoun = noun.endsWith("s") ? noun : `${noun}s`;
+  const pluralNoun = pluralizeNoun(noun);
   const pairFields = isPairFields(field.item.fields) ? field.item.fields : null;
   const { shortHelper, longRule } = splitHelperAndRule(field.description);
 

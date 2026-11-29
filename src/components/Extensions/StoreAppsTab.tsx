@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bot, Folder, Globe, Link2, Radio, Shield, Square, Users } from "lucide-react";
+import { Bot, Folder, Link2, Shield, Users } from "lucide-react";
 import { listen } from "../../lib/bridge";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
 import {
@@ -10,10 +10,10 @@ import {
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { AppIcon } from "../Apps/appIcons";
 import { ProviderGlyph } from "../ProviderGlyph";
-import { BusyState } from "../shared/BusyState";
+import { DropdownSelect } from "../shared/DropdownMenu";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { HubCard } from "./HubCard";
+import { HubCard, StopAppButton } from "./HubCard";
 import { HubDetailSheet, type SheetAction } from "./HubDetailSheet";
 import {
   appIconAccent,
@@ -166,7 +166,6 @@ export function StoreAppsTab({
   const muxActions = useOptionalMuxActions();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [installPickerOpen, setInstallPickerOpen] = useState(false);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
   const [confirmRemoveApp, setConfirmRemoveApp] = useState<StoreAppItem | null>(null);
   const [stoppedSnapshots, setStoppedSnapshots] = useState<ReadonlyMap<string, StoreAppItem>>(() => new Map());
@@ -222,7 +221,6 @@ export function StoreAppsTab({
   );
 
   useEffect(() => {
-    setInstallPickerOpen(false);
     setInstallNotice(null);
     setActionError(null);
     setConfirmRemoveApp(null);
@@ -365,7 +363,6 @@ export function StoreAppsTab({
           target_team_id: target.teamId ?? null,
           target_scope: target.kind,
         });
-        setInstallPickerOpen(false);
         setInstallNotice(`Installed in ${target.label}.`);
         await data.refresh();
       } catch (err) {
@@ -483,9 +480,12 @@ export function StoreAppsTab({
                   : item.status === "stopped"
                     ? "stopped"
                     : undefined;
-            const tooltipLines =
+            const tooltipItems =
               runningCount >= 1
-                ? item.instances.map((inst) => inst.ownerName)
+                ? item.instances.map((inst) => ({
+                    label: inst.ownerName,
+                    icon: <OwnerGlyph kind={inst.ownerKind} agentType={inst.agentType} size={13} />,
+                  }))
                 : undefined;
 
             return (
@@ -497,7 +497,7 @@ export function StoreAppsTab({
                 iconAccent={appIconAccent(item.icon)}
                 status={item.status}
                 statusLabel={statusLabel}
-                statusTooltipLines={tooltipLines}
+                statusTooltipItems={tooltipItems}
                 selected={selectedId === item.id}
                 onSelect={() => onSelectId(selectedId === item.id ? null : item.id)}
                 dataAttributes={{
@@ -551,7 +551,7 @@ export function StoreAppsTab({
         statusLabel={selectedStatusLabel}
         onClose={() => onSelectId(null)}
         primaryAction={
-          selected && (selected.instances.length > 0 || selected.slug)
+          selected && selected.instances.length < 2 && (selected.instances.length > 0 || selected.slug)
             ? {
                 label: "Open",
                 testId: "store-sheet-app-open",
@@ -563,44 +563,24 @@ export function StoreAppsTab({
         secondaryActions={sheetSecondaryActions}
         note={installNotice}
         description={selected?.description}
-        capabilities={
-          selected
-            ? [
-                {
-                  key: "runtime",
-                  label:
-                    selected.source.kind === "dir"
-                      ? "Runs on an isolated loopback origin inside Domios"
-                      : "Proxies its declared local app server inside Domios",
-                  icon: <Globe size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
-                },
-                {
-                  key: "handles",
-                  label:
-                    selected.openHandles.length > 0
-                      ? `Exposes Open Handles: ${selected.openHandles.join(", ")}`
-                      : "Streams seamlessly across paired Mesh machines",
-                  icon: <Radio size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
-                },
-              ]
-            : []
-        }
+        capabilities={[]}
         accessRows={
           selected
             ? [
                 {
-                  key: "bundle",
-                  label: "Own app bundle and explicitly granted data folder",
+                  key: "files",
+                  label: "Uses its own files and the folder you share with it",
                   icon: <Folder size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
                 },
-                {
-                  key: "scope",
-                  label:
-                    selected.openHandles.length > 0
-                      ? `Declared Open Handles: ${selected.openHandles.join(", ")}`
-                      : "Isolated per-instance runtime scope",
-                  icon: <Link2 size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
-                },
+                ...(selected.openHandles.length > 0
+                  ? [
+                      {
+                        key: "handles",
+                        label: `Exposes handles: ${selected.openHandles.join(", ")}`,
+                        icon: <Link2 size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
+                      },
+                    ]
+                  : []),
               ]
             : []
         }
@@ -633,21 +613,14 @@ export function StoreAppsTab({
                             {startedText && <span className="store-instance-time">{startedText}</span>}
                           </div>
                           <div className="store-card-actions">
-                            <button
-                              type="button"
-                              className="store-stop-btn"
-                              data-testid="store-sheet-instance-stop"
-                              aria-label={`Stop ${selected.title} in ${inst.ownerName}`}
-                              title="Stop instance"
+                            <StopAppButton
+                              testId="store-sheet-instance-stop"
+                              ariaLabel={`Stop ${selected.title} in ${inst.ownerName}`}
+                              title="Stop app"
+                              busy={stopping}
                               disabled={busyKey !== null}
                               onClick={() => void stopInstance(selected, inst, false)}
-                            >
-                              {stopping ? (
-                                <BusyState inline hideLabel phase="work" aria-hidden="true" />
-                              ) : (
-                                <Square size={13} strokeWidth={2} aria-hidden="true" />
-                              )}
-                            </button>
+                            />
                             <button
                               type="button"
                               className="store-btn-sec"
@@ -667,39 +640,25 @@ export function StoreAppsTab({
 
               {installTargets.length > 0 && (
                 <section className="store-sheet-sec" aria-label="Install in another team">
-                  <div className="store-sheet-sec-head-row">
-                    <h4 className="store-sheet-sec-title">Install in another team</h4>
-                    <button
-                      type="button"
-                      className="store-btn-ghost"
+                  <div className="store-sheet-inline-action-row">
+                    <span className="store-inspector-label">Install in another team</span>
+                    <DropdownSelect
                       data-testid="store-app-install-other"
+                      aria-label="Install in another team"
+                      placeholder="Add to team…"
+                      value=""
                       disabled={busyKey !== null}
-                      onClick={() => setInstallPickerOpen((open) => !open)}
-                    >
-                      {installPickerOpen ? "Hide" : "Choose team"}
-                    </button>
+                      className="store-sheet-inline-select"
+                      options={installTargets.map((target) => ({
+                        value: target.key,
+                        label: target.label,
+                      }))}
+                      onChange={(targetKey) => {
+                        const target = installTargets.find((candidate) => candidate.key === targetKey);
+                        if (target) void installInTarget(selected, target);
+                      }}
+                    />
                   </div>
-                  {installPickerOpen && (
-                    <div className="store-flat-picker-list" data-testid="store-install-team-picker">
-                      {installTargets.map((target) => (
-                        <button
-                          key={target.key}
-                          type="button"
-                          className="store-flat-picker-row"
-                          data-testid="store-install-target-option"
-                          data-target-id={target.teamId ?? target.workspaceId}
-                          disabled={busyKey !== null}
-                          onClick={() => void installInTarget(selected, target)}
-                        >
-                          <span className="store-meta-line">
-                            <OwnerGlyph kind={target.kind} />
-                            <span className="store-flat-picker-label">{target.label}</span>
-                          </span>
-                          <span className="store-sec-count">Install</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
                 </section>
               )}
             </>

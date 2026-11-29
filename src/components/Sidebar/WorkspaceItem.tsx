@@ -10,7 +10,7 @@ import { describeError } from "../../lib/describeError";
 import { publishNotice } from "../../lib/notices";
 import { useShellProfiles } from "../../hooks/useShellProfiles";
 import { useConfig } from "../../hooks/useConfig";
-import { DropdownMenu, type DropdownMenuItem } from "../shared/DropdownMenu";
+import { DropdownMenu, type DropdownMenuEntry, type DropdownMenuItem } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { FolderIcon, ShieldCheckIcon } from "../Icons";
 import { AgentIcon } from "../AgentIcon";
@@ -116,7 +116,7 @@ function WorkspaceItemInner({
   const canCloseObservedWorkspace = readOnly && allowReadOnlyClose && canClose && !workspace.protected;
   const canRenameObservedWorkspace = Boolean(readOnly && observedPeerId && !workspace.protected && observedAvailability === "online");
 
-  const menuItems: DropdownMenuItem[] = useMemo(() => {
+  const menuItems: DropdownMenuEntry[] = useMemo(() => {
     if (readOnly) {
       if (observedPeerId) {
         const remote = remoteWorkspaceMenuActions({
@@ -244,7 +244,7 @@ function WorkspaceItemInner({
         "data-testid": `workspace-quick-spawn-${id}`,
       } satisfies DropdownMenuItem;
     });
-    const items: DropdownMenuItem[] = [
+    const items: DropdownMenuEntry[] = [
       {
         label: "New session",
         icon: <SquarePlus size={11} strokeWidth={1.6} />,
@@ -266,10 +266,10 @@ function WorkspaceItemInner({
         "data-testid": "workspace-quick-spawn",
       },
       {
-        label: "New Terminal",
+        label: "New terminal",
         icon: <TerminalSquare size={11} strokeWidth={1.5} />,
         submenu: {
-          label: "New Terminal",
+          label: "New terminal",
           items: [
             { label: "Default shell", onClick: () => onNewTerminal() },
             ...profiles.map((profile) => ({ label: profile.name, onClick: () => onNewTerminal(profile.id) })),
@@ -278,6 +278,9 @@ function WorkspaceItemInner({
         },
       },
     ];
+    if (onOpenMap || onOpenAutomation) {
+      items.push({ separator: true, key: "workspace-nav-sep" });
+    }
     if (onOpenMap) {
       items.push({
         label: "Map",
@@ -300,6 +303,9 @@ function WorkspaceItemInner({
         const description = describeError(error, { operation: "choosing a workspace account" });
         publishNotice({ kind: "toast", title: description.title, detail: description.cause, severity: "Warning", workspaceId: workspace.id });
       }); });
+    if (accountMenu || workspace.cwd) {
+      items.push({ separator: true, key: "workspace-folder-sep" });
+    }
     if (accountMenu) items.push(accountMenu);
     if (workspace.cwd) {
       const reveal = webCapability("open_folder");
@@ -314,14 +320,15 @@ function WorkspaceItemInner({
       });
     }
     if (canClose && !workspace.protected) {
+      items.push({ separator: true, key: "workspace-danger-sep" });
       items.push({
-        label: "Close Workspace",
+        label: "Close workspace",
         icon: <X size={11} strokeWidth={2} />,
         onClick: onClose,
         danger: true,
       });
     }
-    return workspace.cwd_missing ? items.filter((item) => !["New session", "Quick spawn", "New Terminal"].includes(item.label ?? "")) : items;
+    return workspace.cwd_missing ? items.filter((item) => "separator" in item || !["New session", "Quick spawn", "New terminal"].includes(item.label ?? "")) : items;
   }, [readOnly, observedPeerId, observedAvailability, canCloseObservedWorkspace, readOnlyCloseDisabledReason, canClose, onNewTerminal, onNewSession, newSessionDisabled, onNewAgent, onOpenMap, onOpenAutomation, onClose, workspace.id, workspace.name, workspace.protected, workspace.cwd, workspace.cwd_missing, agentsConfig, providers, profiles, refreshShells, shellsLoading, shellsError, accounts.providers, accounts.choose]);
 
   return <>
@@ -417,7 +424,7 @@ function WorkspaceItemInner({
             type="button"
             data-testid="workspace-header-map"
             aria-label="Map"
-            title={`Open essence map for ${workspace.name}`}
+            title="Map"
             onClick={(e) => {
               e.stopPropagation();
               onOpenMap();

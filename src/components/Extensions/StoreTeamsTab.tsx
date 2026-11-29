@@ -14,6 +14,7 @@ import {
   buildStoreAppItems,
   sanitizeStoreCopy,
   templateCardMeta,
+  templateSummaryText,
   type LiveTeamAppRef,
   type LiveTeamCardModel,
   type TeamsFilter,
@@ -254,7 +255,7 @@ export function StoreTeamsTab({
                     <HubCard
                       key={key}
                       title={templateTitle(template)}
-                      description={sanitizeStoreCopy(template.description)}
+                      description={templateSummaryText(template, templateTitle(template))}
                       icon={<TemplateIcon icon={template.icon} size={28} />}
                       iconAccent="#a78bfa"
                       selected={selectedId === key}

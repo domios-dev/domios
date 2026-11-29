@@ -650,6 +650,12 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
     assert(instanceRows.length === 2, `expected 2 running instance rows, got ${instanceRows.length}`);
     assert(instanceRows[0].textContent?.includes("Domios Media") && instanceRows[0].textContent?.includes("started "), "instance row shows owner and start time");
 
+    // With 2 running instances, header omits ambiguous primary Open; Instances rows carry Open.
+    assert(
+      view.host.querySelector('[data-testid="store-sheet-app-open"]') === null,
+      "multi-instance sheet header must omit primary Open when 2+ instances are running",
+    );
+
     // Stop one instance from the Detail Sheet -> leaves list immediately with no confirmation dialog.
     const rowStopBtn = instanceRows[0].querySelector<HTMLButtonElement>('[data-testid="store-sheet-instance-stop"]')!;
     await act(async () => rowStopBtn.click());
@@ -672,13 +678,14 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
     );
 
     const installOtherBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-app-install-other"]');
-    assert(installOtherBtn, "Install in another team button should render");
-    await act(async () => installOtherBtn.click());
+    assert(installOtherBtn, "Install in another team DropdownSelect trigger should render");
+    await act(async () => {
+      installOtherBtn.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+    });
+    await flush();
 
-    const picker = view.host.querySelector('[data-testid="store-install-team-picker"]');
-    assert(picker, "inline target picker should open");
-    const mediaTarget = picker.querySelector<HTMLButtonElement>('[data-target-id="team_media"]');
-    assert(mediaTarget, "other live team should appear in install picker");
+    const mediaTarget = document.querySelector<HTMLButtonElement>('[data-testid="store-app-install-other-option-team:team_media"]');
+    assert(mediaTarget, "other live team should appear in install DropdownSelect menu");
     await act(async () => mediaTarget.click());
     await flush();
 
@@ -761,6 +768,70 @@ test("Teams tab renders Your teams with member stack, Templates, and flat detail
     assert(sheet?.textContent?.includes("Feature Delivery Squad"), "clicking template opens its detail sheet");
   } finally {
     await view.unmount();
+  }
+});
+
+test("copy normalizer preserves dotted tokens, abbreviations, versions, and monochrome brand marks", async () => {
+  const [{ sanitizeStoreCopy, splitSentences, summarizeStoreText, pluginBrandAccent }, { PluginIcon, sizeSvg }] = await Promise.all([
+    import("./storeModel"),
+    import("./PluginIcon"),
+  ]);
+  const { createRoot } = await import("react-dom/client");
+
+  assert(
+    sanitizeStoreCopy("Live 3D Three.js office showing agents.") === "Live 3D Three.js office showing agents.",
+    "Three.js must never be split into Three. js",
+  );
+  assert(
+    sanitizeStoreCopy("BCP-47 code (e.g. en, ru). Auto detects.") === "BCP-47 code (e.g. en, ru). Auto detects.",
+    "e.g. must never be split into e. g.",
+  );
+  const urlParts = splitSentences("Optional GPU offload URL (e.g. http://host:8080/transcribe). Second sentence.");
+  assert(
+    urlParts.length === 2 && urlParts[0] === "Optional GPU offload URL (e.g. http://host:8080/transcribe).",
+    `splitSentences broke URL/abbreviation: ${JSON.stringify(urlParts)}`,
+  );
+  assert(
+    summarizeStoreText("Ships v1.2.3 runtime with Three.js support.", 90) === "Ships v1.2.3 runtime with Three.js support.",
+    "v1.2.3 and Three.js must survive summarizeStoreText intact",
+  );
+
+  // Light-theme monochrome brand mark check: Grok, Cursor, OpenCode, Codex use --ct-fg and rewrite white fills.
+  for (const id of ["grok", "cursor", "opencode", "codex"]) {
+    assert(
+      pluginBrandAccent({ id, iconColor: "#ffffff" }) === null,
+      `${id} monochrome brand mark must not use a fixed accent`,
+    );
+    const rewritten = sizeSvg('<svg viewBox="0 0 24 24"><path fill="#ffffff" d="M0 0h24v24H0z"/></svg>', 28, true);
+    assert(
+      rewritten.includes('fill="currentColor"') && !rewritten.includes("#ffffff"),
+      `${id} monochrome SVG must rewrite white fills to currentColor`,
+    );
+  }
+
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(
+        <PluginIcon
+          plugin={{
+            id: "grok",
+            displayName: "Grok",
+            icon_color: "#ffffff",
+            icon_svg: '<svg viewBox="0 0 24 24"><path fill="white" d="M0 0h24v24H0z"/></svg>',
+          }}
+          size={28}
+        />,
+      );
+    });
+    const span = host.querySelector<HTMLElement>('[data-monochrome-mark="true"]');
+    assert(span && span.style.color === "var(--ct-fg)", "Grok icon must render with var(--ct-fg) for light/dark contrast");
+    assert(span.innerHTML.includes('fill="currentColor"'), "Grok SVG path must use currentColor");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });
 

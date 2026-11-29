@@ -46,7 +46,7 @@ export function SettingsMenu({ onOpenSection, onOpenStore, onToggleAnalytics, af
   if (onToggleAnalytics) {
     quickTools.push({
       label: "Analytics",
-      description: "Token usage, activity, and machine telemetry",
+      description: "Usage, activity, and telemetry",
       icon: <BarChart3 size={14} />,
       onClick: onToggleAnalytics,
       "data-testid": "settings-menu-analytics",

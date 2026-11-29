@@ -74,7 +74,7 @@ const PLUGIN_SUMMARY_FALLBACKS: Readonly<Record<string, string>> = {
   browser: "Agent-driven Chromium tab you can watch and steer live.",
   analytics: "Token totals, trends, and tab counts across your workspace.",
   "chat-preprocessor": "Send-time prompt presets that enrich messages before dispatch.",
-  transcriber: "Transcribe voice notes and live dictation locally.",
+  transcriber: "Dictate into the composer and transcribe voice notes on this machine.",
   bitwarden: "Use your Bitwarden vault as Domios's default secret store.",
   git: "Live branch status, diffs, and worktree checks.",
   lark: "Voice input and local dictation trigger for agent tabs.",
@@ -84,11 +84,35 @@ const PLUGIN_SUMMARY_FALLBACKS: Readonly<Record<string, string>> = {
   linear: "Sync team issues and PR links directly into plans.",
 };
 
+const PLUGIN_SUMMARY_OVERRIDES: Readonly<Record<string, string>> = {
+  transcriber: "Dictate into the composer and transcribe voice notes on this machine.",
+};
+
+const TEMPLATE_SUMMARY_OVERRIDES: Readonly<Record<string, string>> = {
+  default: "Orchestrator and Planner, with built-in workers ready on demand.",
+  "default team": "Orchestrator and Planner, with built-in workers ready on demand.",
+  "design-studio": "Designs a screen, flow, or launch asset set on your own design system.",
+  "design studio": "Designs a screen, flow, or launch asset set on your own design system.",
+  "marketing-studio": "Launches and grows a developer product with positioning and a dated plan.",
+  "marketing studio": "Launches and grows a developer product with positioning and a dated plan.",
+  "video-studio": "Builds an HTML product video frame by frame from the real app.",
+  "video studio": "Builds an HTML product video frame by frame from the real app.",
+};
+
+export const MONOCHROME_BRAND_PLUGIN_IDS = new Set([
+  "grok",
+  "cursor",
+  "opencode",
+  "codex",
+]);
+
+export function isMonochromePluginMark(id: string | null | undefined): boolean {
+  if (!id) return false;
+  return MONOCHROME_BRAND_PLUGIN_IDS.has(id.trim().toLowerCase());
+}
+
 const PLUGIN_BRAND_ACCENTS: Readonly<Record<string, string>> = {
   claude: "#d97757",
-  codex: "#10a37f",
-  cursor: "#7c8cf8",
-  opencode: "#60a5fa",
   browser: "#38bdf8",
   git: "#f97316",
   transcriber: "#a78bfa",
@@ -100,7 +124,6 @@ const PLUGIN_BRAND_ACCENTS: Readonly<Record<string, string>> = {
   "telegram-client": "#38bdf8",
   linear: "#818cf8",
   aider: "#22c55e",
-  grok: "#e5e7eb",
   "chat-preprocessor": "#a78bfa",
   acp: "#94a3b8",
 };
@@ -137,6 +160,7 @@ const APP_ICON_ACCENTS: Readonly<Record<string, string>> = {
 };
 
 export function pluginBrandAccent(entry: Pick<CatalogEntry, "id" | "iconColor">): string | null {
+  if (isMonochromePluginMark(entry.id)) return null;
   const explicit = entry.iconColor?.trim();
   if (explicit && explicit !== "currentColor") return explicit;
   return PLUGIN_BRAND_ACCENTS[entry.id.toLowerCase()] ?? null;
@@ -148,24 +172,86 @@ export function appIconAccent(icon: string | null | undefined): string | null {
 }
 
 const JARGON_PATTERN = /whisper\.cpp|ggml-[^\s,.;)]*\.bin|\bparakeet\b|`\s*(?:domios|codeterm)\s+[^`]+`/i;
+const ABBREVIATION_END = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|dr|mr|mrs|ms|st|sr|jr|no|fig|approx|incl|excl)\.$/i;
+
+/**
+ * Split prose into sentences without breaking dotted identifiers (Three.js, v1.2.3, URLs),
+ * known abbreviations (e.g., i.e., etc., vs.), or text inside open parentheses.
+ */
+export function splitSentences(text: string): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const parts: string[] = [];
+  let start = 0;
+  let parenDepth = 0;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === "(") {
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth > 0) parenDepth -= 1;
+      continue;
+    }
+    if (parenDepth > 0) continue;
+    if (ch !== "." && ch !== "!" && ch !== "?") continue;
+
+    // Require whitespace + uppercase/opening-quote/digit start, or end-of-string.
+    const next = trimmed[i + 1];
+    if (next !== undefined && !/\s/.test(next)) continue;
+
+    // Look ahead past whitespace for the start of the next sentence.
+    let lookahead = i + 1;
+    while (lookahead < trimmed.length && /\s/.test(trimmed[lookahead])) lookahead += 1;
+    const isEnd = lookahead >= trimmed.length;
+    if (!isEnd) {
+      const nextChar = trimmed[lookahead];
+      // Sentence end only when followed by an uppercase letter (or opening quote before uppercase).
+      if (!/[A-ZА-ЯЁ"'(]/.test(nextChar)) continue;
+      const prefix = trimmed.slice(start, i + 1);
+      if (ch === "." && ABBREVIATION_END.test(prefix)) continue;
+    }
+
+    const sentence = trimmed.slice(start, i + 1).trim();
+    if (sentence) parts.push(sentence);
+    start = lookahead;
+    i = lookahead - 1;
+  }
+
+  if (start < trimmed.length) {
+    const tail = trimmed.slice(start).trim();
+    if (tail) parts.push(tail);
+  }
+  return parts;
+}
 
 export function sanitizeStoreCopy(raw: string | null | undefined): string {
   if (!raw) return "";
-  let text = raw
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  const text = trimmed
     .replace(/\bCodeTerm\b/g, "Domios")
     .replace(/\bcodeterm(?=\s)/g, "domios")
-    .replace(/\s*See\s+`?(?:domios|codeterm)\s+docs\b[^.]*\.?/gi, "")
-    .replace(/\s*Run\s+`?(?:domios|codeterm)\s+plugin\b[^.]*\.?/gi, "")
+    .replace(/\s*See\s+`?(?:domios|codeterm)\s+docs\b[^.!?\n]*[.!?]?/gi, "")
+    .replace(/\s*Run\s+`?(?:domios|codeterm)\s+plugin\b[^.!?\n]*[.!?]?/gi, "")
     .replace(/`(?:domios|codeterm)\s+[^`]+`/gi, "")
     .replace(/\s*\([^)]*(?:whisper\.cpp|ggml-|parakeet)[^)]*\)/gi, "")
-    .replace(/`([^`]*)`/g, "$1");
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  if (!JARGON_PATTERN.test(text)) {
+    return text;
+  }
 
   const sentences = splitSentences(text);
   const cleaned = sentences
     .filter((sentence) => !JARGON_PATTERN.test(sentence))
     .join(" ")
     .replace(/\s{2,}/g, " ")
-    .replace(/\s+([.,;!?])/g, "$1")
     .trim();
 
   if (cleaned) return cleaned;
@@ -177,15 +263,36 @@ export function sanitizeStoreCopy(raw: string | null | undefined): string {
     .trim();
 }
 
-function splitSentences(text: string): string[] {
-  const parts: string[] = [];
-  const regex = /[^.!?]+[.!?]+|[^.!?]+$/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    const trimmed = match[0].trim();
-    if (trimmed) parts.push(trimmed);
+export function summarizeStoreText(raw: string | null | undefined, maxLength = MAX_SUMMARY_LENGTH): string {
+  const sanitized = sanitizeStoreCopy(raw);
+  if (!sanitized) return "";
+  if (sanitized.length <= maxLength) return sanitized;
+  const sentences = splitSentences(sanitized);
+  if (sentences.length > 0 && sentences[0].length <= maxLength) {
+    return sentences[0];
   }
-  return parts;
+  const first = sentences[0] ?? sanitized;
+  // Cut cleanly at a clause boundary outside parentheses, never mid-word.
+  let parenDepth = 0;
+  let lastClause = -1;
+  let lastSpace = -1;
+  for (let i = 0; i < Math.min(first.length, maxLength); i++) {
+    const ch = first[i];
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    if (parenDepth === 0) {
+      if (i >= 35 && (ch === "," || ch === ";" || ch === "—" || ch === ":")) {
+        lastClause = i;
+      }
+      if (ch === " ") {
+        lastSpace = i;
+      }
+    }
+  }
+  const cutIndex = lastClause >= 35 ? lastClause : lastSpace >= 20 ? lastSpace : maxLength;
+  const cut = first.slice(0, cutIndex).replace(/[,;—:\s]+$/, "").trim();
+  if (!cut) return sanitized.slice(0, maxLength).trim();
+  return /[.!?]$/.test(cut) ? cut : `${cut}.`;
 }
 
 function capabilitySummaryFallback(entry: CatalogEntry): string {
@@ -204,7 +311,11 @@ function capabilitySummaryFallback(entry: CatalogEntry): string {
 const MAX_SUMMARY_LENGTH = 90;
 
 export function pluginDescription(entry: CatalogEntry): string {
-  const known = PLUGIN_SUMMARY_FALLBACKS[entry.id.toLowerCase()];
+  const idKey = entry.id.toLowerCase();
+  if (PLUGIN_SUMMARY_OVERRIDES[idKey]) {
+    return PLUGIN_SUMMARY_OVERRIDES[idKey];
+  }
+  const known = PLUGIN_SUMMARY_FALLBACKS[idKey];
   const raw = entry.pitch?.trim() || entry.description?.trim() || "";
   if (!raw) {
     return known ?? capabilitySummaryFallback(entry);
@@ -221,13 +332,17 @@ export function pluginDescription(entry: CatalogEntry): string {
     return firstSentence;
   }
   if (known) return known;
-  const clauseMatch = firstSentence.slice(0, MAX_SUMMARY_LENGTH).match(/^(.{35,}?)(?:[,;—:]|\s-\s)/);
-  if (clauseMatch?.[1]) {
-    const clause = clauseMatch[1].trim();
-    return /[.!?]$/.test(clause) ? clause : `${clause}.`;
+  return summarizeStoreText(sanitized, MAX_SUMMARY_LENGTH);
+}
+
+export function templateSummaryText(template: Pick<TemplateSummary, "name" | "description">, displayTitle?: string): string {
+  const byName = TEMPLATE_SUMMARY_OVERRIDES[template.name.trim().toLowerCase()];
+  if (byName) return byName;
+  if (displayTitle) {
+    const byTitle = TEMPLATE_SUMMARY_OVERRIDES[displayTitle.trim().toLowerCase()];
+    if (byTitle) return byTitle;
   }
-  const cut = firstSentence.slice(0, MAX_SUMMARY_LENGTH).replace(/\s+\S*$/, "").trim();
-  return /[.!?]$/.test(cut) ? cut : `${cut}.`;
+  return summarizeStoreText(template.description, MAX_SUMMARY_LENGTH);
 }
 
 export function pluginOverviewDescription(entry: CatalogEntry): string {
@@ -854,6 +969,7 @@ export interface LiveTeamCardModel {
 export function buildLiveTeamModels(
   mux: MuxContextSnapshot,
   appsByTeam: ReadonlyMap<string, readonly LiveTeamAppRef[]>,
+  planGoalByTeam?: ReadonlyMap<string, string>,
 ): LiveTeamCardModel[] {
   const workspacesById = new Map(mux.workspaces.map((ws) => [ws.id, ws]));
   return mux.teams.map((team) => {
@@ -891,13 +1007,15 @@ export function buildLiveTeamModels(
       agentType: tab.agent_type ?? null,
     }));
 
+    const planGoal = planGoalByTeam?.get(team.id)?.trim() ?? "";
+
     return {
       id: team.id,
       name: team.name?.trim() || "Team",
       workspaceId: team.workspace_id,
       workspaceName,
       status: running ? "running" : "idle",
-      description: `Coordinate agents and shared apps in ${workspaceName}.`,
+      description: planGoal ? summarizeStoreText(planGoal, MAX_SUMMARY_LENGTH) : "",
       meta: metaParts.join(" · "),
       members,
       memberTitles: members.map((member) => member.title),
