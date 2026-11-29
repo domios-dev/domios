@@ -3,13 +3,16 @@ import { BookmarkPlus, Check, ChevronDown, RotateCw, X } from "lucide-react";
 import {
   bindWorkspaceApp,
   closeWorkspaceApp,
+  getLocalWorkspaceAppOrigin,
+  peekLocalWorkspaceAppOrigin,
   reloadWorkspaceApp,
   saveWorkspaceApp,
   slugifyAppTitle,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
+import { relayTarget } from "../../lib/webApi";
 import { AppIcon, controllerTabLabel } from "./appIcons";
-import { buildAppIframeUrl } from "./workspaceAppBridgeModel";
+import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
 import "./workspaceApps.css";
 
@@ -38,17 +41,54 @@ export function WorkspaceAppView({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const remotePeerId = relayTarget()?.id ?? null;
+  const [localAppOrigin, setLocalAppOrigin] = useState<string | null>(() =>
+    remotePeerId ? peekLocalWorkspaceAppOrigin() : null,
+  );
+  const [originError, setOriginError] = useState<string | null>(null);
 
   const bindAnchorRef = useRef<HTMLDivElement | null>(null);
   const saveAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!remotePeerId) {
+      setOriginError(null);
+      return;
+    }
+    const cached = peekLocalWorkspaceAppOrigin();
+    if (cached) {
+      setLocalAppOrigin(cached);
+      setOriginError(null);
+      return;
+    }
+    let cancelled = false;
+    setOriginError(null);
+    void getLocalWorkspaceAppOrigin()
+      .then((origin) => {
+        if (!cancelled) setLocalAppOrigin(origin);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setOriginError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [remotePeerId]);
 
   const tabTitles = useMemo(
     () => Object.fromEntries(agentTabs.map((tab) => [tab.id, tab.title])),
     [agentTabs],
   );
   const controllerLabel = controllerTabLabel(app, tabTitles);
-  const iframeUrl = buildAppIframeUrl(app.serve_url, app.revision);
-  const { iframeRef, handleIframeLoad, notice } = useWorkspaceAppBridge(app, controllerLabel);
+  const resolvedUrls = useMemo(
+    () => resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin),
+    [app, remotePeerId, localAppOrigin],
+  );
+  const bridgeApp = useMemo(
+    () => (resolvedUrls ? { ...app, serve_url: resolvedUrls.serveUrl } : app),
+    [app, resolvedUrls],
+  );
+  const { iframeRef, handleIframeLoad, notice } = useWorkspaceAppBridge(bridgeApp, controllerLabel);
 
   useEffect(() => {
     setSaveTitle(app.title);
@@ -307,16 +347,26 @@ export function WorkspaceAppView({
       </header>
 
       <div className="workspace-app-iframe-wrap">
-        <iframe
-          ref={iframeRef}
-          key={`${app.app_id}:${reloadNonce}`}
-          src={iframeUrl}
-          title={app.title}
-          className="workspace-app-iframe"
-          sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals"
-          allow="autoplay; fullscreen; pointer-lock"
-          onLoad={handleIframeLoad}
-        />
+        {resolvedUrls ? (
+          <iframe
+            ref={iframeRef}
+            key={`${app.app_id}:${remotePeerId ?? "self"}:${reloadNonce}`}
+            src={resolvedUrls.iframeUrl}
+            title={app.title}
+            className="workspace-app-iframe"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals"
+            allow="autoplay; fullscreen; pointer-lock"
+            onLoad={handleIframeLoad}
+          />
+        ) : originError ? (
+          <div role="alert" className="workspace-app-notice is-warn">
+            {originError}
+          </div>
+        ) : (
+          <div role="status" className="workspace-app-notice">
+            Connecting to isolated app proxy…
+          </div>
+        )}
       </div>
     </div>
   );

@@ -505,6 +505,27 @@ impl PeerClient {
         path: &str,
         range_header: Option<&str>,
     ) -> Result<reqwest::Response, String> {
+        self.open_relay_content_request(method, path, range_header, "Relay media")
+            .await
+    }
+
+    pub async fn open_relay_app_content(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        range_header: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        self.open_relay_content_request(method, path, range_header, "Relay app content")
+            .await
+    }
+
+    async fn open_relay_content_request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        range_header: Option<&str>,
+        label: &str,
+    ) -> Result<reqwest::Response, String> {
         let mut endpoint = &self.base_url;
         let mut alternatives = self.relay_alternatives.iter();
         loop {
@@ -520,11 +541,11 @@ impl PeerClient {
                 Ok(resp) => return Ok(resp),
                 Err(error) if error.is_connect() => {
                     let Some(next) = alternatives.next() else {
-                        return Err(format!("Relay media connect failed: {error}"));
+                        return Err(format!("{label} connect failed: {error}"));
                     };
                     endpoint = next;
                 }
-                Err(error) => return Err(format!("Relay media connect failed: {error}")),
+                Err(error) => return Err(format!("{label} connect failed: {error}")),
             }
         }
     }

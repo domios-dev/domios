@@ -576,3 +576,241 @@ fn exclusive_control_singleton_launch_bind_and_events() {
     assert!(after.active.is_empty());
     assert!(after.saved.is_empty());
 }
+
+#[tokio::test]
+async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blocks_traversal() {
+    use axum::{
+        extract::{Path as AxumPath, Request},
+        http::{header, HeaderValue, StatusCode},
+        response::IntoResponse,
+        routing::get,
+        Router,
+    };
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let (fixture, _, _, _) = fixture_with_two_tabs(None);
+    let mesh = fixture
+        .service
+        .try_ext::<crate::MeshStateHandle>()
+        .expect("fixture mesh handle")
+        .clone();
+    let (viewer_id, viewer_pubkey) = {
+        let guard = mesh.lock();
+        let (id, priv_key) = guard
+            .signing_credentials()
+            .expect("viewer signing credentials");
+        let pub_key = crate::mesh::crown::public_key_from_private(&priv_key).expect("pubkey");
+        (id, pub_key)
+    };
+
+    let known_keys = Arc::new(HashMap::from([(viewer_id.clone(), viewer_pubkey)]));
+    let keys_for_route = Arc::clone(&known_keys);
+    let fake_peer_router = Router::new().route(
+        "/api/apps/{app_id}/content/{*rel_path}",
+        get(
+            move |AxumPath((app_id, rel_path)): AxumPath<(String, String)>, req: Request| {
+                let keys = Arc::clone(&keys_for_route);
+                async move {
+                    let auth = req
+                        .headers()
+                        .get(header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.strip_prefix("Bearer "))
+                        .unwrap_or("");
+                    let claims = crate::mesh::crown::verify_request_claims(auth, &keys)
+                        .expect("owner mesh signature must verify");
+                    assert_eq!(
+                        claims.origin,
+                        crate::mesh::crown::AuthenticatedOrigin::Owner
+                    );
+                    assert!(claims.agent.is_none());
+                    assert_eq!(app_id, "app_remote");
+                    assert_eq!(rel_path, "model.glb");
+                    assert_eq!(
+                        req.headers()
+                            .get(header::RANGE)
+                            .and_then(|v| v.to_str().ok()),
+                        Some("bytes=2-5")
+                    );
+                    let mut resp = (StatusCode::PARTIAL_CONTENT, "2345").into_response();
+                    let headers = resp.headers_mut();
+                    headers.insert(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("model/gltf-binary"),
+                    );
+                    headers.insert(
+                        header::CONTENT_RANGE,
+                        HeaderValue::from_static("bytes 2-5/10"),
+                    );
+                    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+                    headers.insert(
+                        header::SET_COOKIE,
+                        HeaderValue::from_static("session=must-strip"),
+                    );
+                    resp
+                }
+            },
+        ),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer_addr = listener.local_addr().unwrap();
+    let peer_server = tokio::spawn(async move {
+        axum::serve(listener, fake_peer_router).await.unwrap();
+    });
+
+    let (_, peer_pubkey) = crate::mesh::crown::generate_peer_keypair();
+    mesh.lock()
+        .insert_account_peer_for_test(crate::mesh::types::PairedPeer {
+            instance_id: "peer-blackstar".into(),
+            instance_name: "BLACKSTAR".into(),
+            addresses: vec![crate::mesh::types::PeerAddress::from_ip("127.0.0.1")],
+            api_port: peer_addr.port(),
+            public_key: peer_pubkey,
+            paired_at: "now".into(),
+            last_seen: None,
+            online: true,
+            is_primary: false,
+            access_level: crate::mesh::types::AccessLevel::Full,
+            domios_version: None,
+            domios_build: None,
+            web_ui: None,
+            relay_protocol_version: crate::mesh::types::RELAY_PROTOCOL_VERSION,
+            consecutive_misses: 0,
+            last_active_ms: None,
+        });
+
+    let apps = fixture.service.workspace_apps();
+    let origin = apps
+        .ensure_server_origin(&fixture.service, Some(mesh.clone()))
+        .expect("isolated origin");
+    assert!(origin.starts_with("http://127.0.0.1:"));
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .get(format!(
+            "{origin}/mesh-apps/peer-blackstar/app_remote/model.glb"
+        ))
+        .header("range", "bytes=2-5")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 206);
+    assert_eq!(
+        resp.headers().get("content-type").unwrap(),
+        "model/gltf-binary"
+    );
+    assert_eq!(resp.headers().get("content-range").unwrap(), "bytes 2-5/10");
+    assert_eq!(resp.headers().get("accept-ranges").unwrap(), "bytes");
+    assert_eq!(resp.headers().get("cache-control").unwrap(), "no-store");
+    assert!(resp.headers().get("set-cookie").is_none());
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), b"2345");
+
+    let traversal = client
+        .get(format!(
+            "{origin}/mesh-apps/peer-blackstar/app_remote/%2e%2e/secret.txt"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(traversal.status(), 403);
+
+    let unknown_peer = client
+        .get(format!(
+            "{origin}/mesh-apps/unknown-peer/app_remote/index.html"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown_peer.status(), 404);
+
+    let bridge_res = client
+        .get(format!("{origin}/__domios/bridge.js"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bridge_res.status(), 200);
+    assert!(bridge_res.text().await.unwrap().contains("mesh-apps"));
+
+    peer_server.abort();
+}
+
+#[tokio::test]
+async fn proxy_local_url_content_forwards_range_and_strips_hop_by_hop_headers() {
+    use axum::{
+        http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+        response::IntoResponse,
+        routing::get,
+        Router,
+    };
+
+    let upstream_router = Router::new().route(
+        "/assets/data.bin",
+        get(|headers: HeaderMap| async move {
+            assert_eq!(
+                headers.get(header::RANGE).and_then(|v| v.to_str().ok()),
+                Some("bytes=0-3")
+            );
+            let mut resp = (StatusCode::PARTIAL_CONTENT, "ABCD").into_response();
+            resp.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            );
+            resp.headers_mut().insert(
+                header::CONTENT_RANGE,
+                HeaderValue::from_static("bytes 0-3/8"),
+            );
+            resp.headers_mut()
+                .insert(header::SET_COOKIE, HeaderValue::from_static("secret=1"));
+            resp
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, upstream_router).await.unwrap();
+    });
+
+    let mut req_headers = HeaderMap::new();
+    req_headers.insert(header::RANGE, HeaderValue::from_static("bytes=0-3"));
+    let resp = super::app_server::proxy_local_url_content(
+        &format!("http://127.0.0.1:{port}/index.html"),
+        Some("assets/data.bin"),
+        None,
+        &[7685, 7686],
+        Method::GET,
+        req_headers,
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/octet-stream"
+    );
+    assert_eq!(
+        resp.headers().get(header::CONTENT_RANGE).unwrap(),
+        "bytes 0-3/8"
+    );
+    assert_eq!(
+        resp.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    assert!(resp.headers().get(header::SET_COOKIE).is_none());
+    let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+    assert_eq!(body.as_ref(), b"ABCD");
+
+    let bad = super::app_server::proxy_local_url_content(
+        &format!("http://127.0.0.1:{port}/index.html"),
+        Some("../secret"),
+        None,
+        &[7685, 7686],
+        Method::GET,
+        HeaderMap::new(),
+    )
+    .await;
+    assert_eq!(bad.status(), StatusCode::FORBIDDEN);
+
+    server.abort();
+}

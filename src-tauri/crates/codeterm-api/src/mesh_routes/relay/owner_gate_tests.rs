@@ -779,3 +779,132 @@ async fn team_close_relay_authorizes_paired_owner_and_refuses_ungranted_or_uncon
         "closed Team member tab is removed"
     );
 }
+
+#[tokio::test]
+async fn mesh_relay_gates_workspace_apps_strictly_to_full_access_owner_origin() {
+    let (mux, _) = mux_with_tabs();
+    let fixture = codeterm_service_core::service::test_fixture::ServiceFixture::new(mux);
+    let state = app_state(&fixture);
+    state.config.lock().mesh.enabled = true;
+
+    let (full_priv, full_pub) = codeterm_service_core::mesh::crown::generate_peer_keypair();
+    state.mesh.lock().insert_account_peer_for_test(PairedPeer {
+        instance_id: "peer-full".into(),
+        instance_name: "FullPeer".into(),
+        addresses: Vec::new(),
+        api_port: 0,
+        public_key: full_pub,
+        paired_at: "now".into(),
+        last_seen: None,
+        online: true,
+        is_primary: false,
+        access_level: AccessLevel::Full,
+        domios_version: None,
+        domios_build: None,
+        web_ui: None,
+        relay_protocol_version: RELAY_PROTOCOL_VERSION,
+        consecutive_misses: 0,
+        last_active_ms: None,
+    });
+    let router = crate::routes::create_router(state.clone());
+    state
+        .svc
+        .extensions
+        .set(codeterm_service_core::ports::rest::LocalApiRouter(router))
+        .ok();
+
+    let list_cmd = RelayCommand {
+        method: "GET".into(),
+        path: "/api/apps".into(),
+        body: serde_json::Value::Null,
+        delivery_id: None,
+    };
+
+    // Agent origin is refused with 403.
+    let agent = codeterm_service_core::mesh::crown::AuthenticatedAgent {
+        instance_id: "peer-full".into(),
+        tab_id: "remote-tab".into(),
+        can_spawn: true,
+    };
+    let agent_err = perform_test_relay(
+        &state,
+        "peer-full",
+        &list_cmd,
+        crate::auth::AuthenticatedOrigin::Agent,
+        Some(&agent),
+        None,
+    )
+    .await
+    .expect_err("agent relay on /api/apps must be refused");
+    assert_eq!(agent_err.0, StatusCode::FORBIDDEN);
+
+    // Non-owner Mesh origin is refused with 403.
+    let mesh_err = perform_test_relay(
+        &state,
+        "peer-full",
+        &list_cmd,
+        crate::auth::AuthenticatedOrigin::Mesh,
+        None,
+        None,
+    )
+    .await
+    .expect_err("non-owner mesh relay on /api/apps must be refused");
+    assert_eq!(mesh_err.0, StatusCode::FORBIDDEN);
+
+    // AgentIsolated peer is refused with 403 even with Owner origin.
+    let isolated_resp = perform_test_relay(
+        &state,
+        ISOLATED_PEER,
+        &list_cmd,
+        crate::auth::AuthenticatedOrigin::Owner,
+        None,
+        None,
+    )
+    .await
+    .expect("structured refusal for non-full peer");
+    assert!(!isolated_resp.ok);
+    assert_eq!(isolated_resp.status, StatusCode::FORBIDDEN.as_u16());
+
+    // /api/apps/local-origin is strictly local-only and refused over Mesh relay.
+    let local_origin_resp = perform_test_relay(
+        &state,
+        "peer-full",
+        &RelayCommand {
+            method: "GET".into(),
+            path: "/api/apps/local-origin".into(),
+            body: serde_json::Value::Null,
+            delivery_id: None,
+        },
+        crate::auth::AuthenticatedOrigin::Owner,
+        None,
+        None,
+    )
+    .await
+    .expect("structured refusal for /api/apps/local-origin");
+    assert!(!local_origin_resp.ok);
+    assert_eq!(local_origin_resp.status, StatusCode::FORBIDDEN.as_u16());
+
+    // Full-access Owner relay succeeds through in-process LocalApiRouter.
+    let owner_token = codeterm_service_core::mesh::crown::sign_request_with_origin(
+        &full_priv,
+        "peer-full",
+        crate::auth::AuthenticatedOrigin::Owner,
+    )
+    .unwrap();
+    let auth_header = axum::http::HeaderValue::from_str(&format!("Bearer {owner_token}")).unwrap();
+    let ok = perform_test_relay(
+        &state,
+        "peer-full",
+        &list_cmd,
+        crate::auth::AuthenticatedOrigin::Owner,
+        None,
+        Some(&auth_header),
+    )
+    .await
+    .expect("owner relay on /api/apps must succeed");
+    assert!(ok.ok, "expected ok relay response, got: {ok:?}");
+    assert_eq!(ok.status, StatusCode::OK.as_u16());
+    let data = ok.data.expect("apps snapshot");
+    assert!(data["active"].is_array());
+    assert!(data["saved"].is_array());
+}

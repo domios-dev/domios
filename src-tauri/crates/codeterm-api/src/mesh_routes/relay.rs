@@ -348,12 +348,7 @@ pub async fn mesh_relay_to_peer(
         caller::bind(caller, &req.method, &req.path, &mut req.body)
             .map_err(|message| (StatusCode::FORBIDDEN, message))?;
     }
-    let is_login_code = path_guard::is_runtime_login_code_relay(&req.method, &req.path, &req.body);
-    path_guard::refuse_non_owner_login_code(
-        matches!(identity, crate::auth::CallerIdentity::Local),
-        is_login_code,
-        &mut req.body,
-    )?;
+    let is_login_code = path_guard::preflight_outbound(&identity, &headers, &mut req)?;
     if let Some(early) = cloud_wake::preflight_cloud_wake(&state, &headers, &req).await? {
         if is_login_code {
             path_guard::zeroize_login_body(&mut req.body);

@@ -55,6 +55,86 @@ export function buildAppIframeUrl(serveUrl: string, revision: number): string {
   }
 }
 
+function extractAppEntryAndQuery(
+  app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url">,
+): { entry: string; search: string; hash: string } {
+  let parsedPath = "";
+  let search = "";
+  let hash = "";
+  try {
+    const parsed = new URL(app.serve_url);
+    parsedPath = parsed.pathname;
+    search = parsed.search;
+    hash = parsed.hash;
+  } catch {
+    parsedPath = "";
+  }
+
+  if (app.source.kind === "dir") {
+    const explicit = app.source.entry?.trim().replace(/^\/+/, "");
+    if (explicit) {
+      return { entry: explicit, search, hash };
+    }
+    const appPrefix = `/apps/${encodeURIComponent(app.app_id)}/`;
+    const rawPrefix = `/apps/${app.app_id}/`;
+    let fromUrl = parsedPath;
+    if (fromUrl.startsWith(appPrefix)) {
+      fromUrl = fromUrl.slice(appPrefix.length);
+    } else if (fromUrl.startsWith(rawPrefix)) {
+      fromUrl = fromUrl.slice(rawPrefix.length);
+    } else {
+      fromUrl = fromUrl.replace(/^\/+/, "");
+    }
+    return { entry: fromUrl || "index.html", search, hash };
+  }
+
+  return { entry: parsedPath.replace(/^\/+/, ""), search, hash };
+}
+
+export function buildMeshAppServeUrl(
+  localAppOrigin: string,
+  peerId: string,
+  app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url">,
+): string {
+  const baseOrigin = localAppOrigin.replace(/\/+$/, "");
+  const { entry, search, hash } = extractAppEntryAndQuery(app);
+  const encodedEntry = entry
+    ? entry
+        .split("/")
+        .filter(Boolean)
+        .map((segment) => {
+          try {
+            return encodeURIComponent(decodeURIComponent(segment));
+          } catch {
+            return encodeURIComponent(segment);
+          }
+        })
+        .join("/")
+    : "";
+  const basePath = `/mesh-apps/${encodeURIComponent(peerId)}/${encodeURIComponent(app.app_id)}`;
+  const fullPath = encodedEntry ? `${basePath}/${encodedEntry}` : `${basePath}/`;
+  return `${baseOrigin}${fullPath}${search}${hash}`;
+}
+
+export function resolveWorkspaceAppIframeUrl(
+  app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url" | "revision">,
+  peerId: string | null,
+  localAppOrigin: string | null,
+): { serveUrl: string; iframeUrl: string } | null {
+  if (!peerId) {
+    return {
+      serveUrl: app.serve_url,
+      iframeUrl: buildAppIframeUrl(app.serve_url, app.revision),
+    };
+  }
+  if (!localAppOrigin) return null;
+  const serveUrl = buildMeshAppServeUrl(localAppOrigin, peerId, app);
+  return {
+    serveUrl,
+    iframeUrl: buildAppIframeUrl(serveUrl, app.revision),
+  };
+}
+
 export function appTargetOrigin(serveUrl: string): string {
   try {
     const parsed = new URL(serveUrl);
