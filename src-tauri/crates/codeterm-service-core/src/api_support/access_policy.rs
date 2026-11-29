@@ -266,7 +266,8 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                         | "chat-send"
                         | "chat-send/queue"
                         | "chat-send/dismissals"
-                        | "agent/background-work",
+                        | "agent/background-work"
+                        | "prompt-suggestion",
                     ) => ReadOutput,
                     (
                         &Method::GET,
@@ -320,6 +321,7 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                         | "agent/runtime/retry"
                         | "agent/runtime/goal",
                     ) => WriteTab,
+                    (&Method::DELETE, "prompt-suggestion") => WriteTab,
                     _ => return None,
                 };
                 PeerScope::new(operation, Tab(id))

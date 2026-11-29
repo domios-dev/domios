@@ -90,6 +90,11 @@ pub(crate) fn mount(router: Router<AppState>) -> Router<AppState> {
             get(tab_routes::chat_send_queue).post(tab_routes::chat_send_queue_change),
         )
         .route(
+            "/api/tabs/{id}/prompt-suggestion",
+            get(super::prompt_suggestion_routes::get_suggestion)
+                .delete(super::prompt_suggestion_routes::dismiss_suggestion),
+        )
+        .route(
             "/api/tabs/{id}/attachments",
             post(super::mesh_attachment::ingest).layer(axum::extract::DefaultBodyLimit::max(
                 super::mesh_attachment::MESH_ATTACHMENT_RELAY_BODY_LIMIT,

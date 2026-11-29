@@ -184,6 +184,16 @@ fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
                 .filter(|id| !id.is_empty())?;
             Some(PeerScope::new(ReadTabs, PeerResource::Tab(id)))
         }
+        SystemEvent::Generic { event_type, data }
+            if event_type
+                == codeterm_service_core::service::prompt_suggestions::PROMPT_SUGGESTION_CHANGED_EVENT =>
+        {
+            let id = data
+                .get("tab_id")
+                .and_then(serde_json::Value::as_str)
+                .filter(|id| !id.is_empty())?;
+            Some(PeerScope::new(ReadOutput, PeerResource::Tab(id)))
+        }
         _ => None,
     }
 }
@@ -269,6 +279,7 @@ fn tab_topic<'a>(event: &SystemEvent, tab: &'a str) -> Option<PeerScope<'a>> {
             ReadTabs
         }
         "agent-runtime-state"
+        | codeterm_service_core::service::prompt_suggestions::PROMPT_SUGGESTION_CHANGED_EVENT
             if data.get("tab_id").and_then(serde_json::Value::as_str) == Some(tab) =>
         {
             ReadOutput

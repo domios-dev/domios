@@ -1,0 +1,332 @@
+pub mod filter;
+pub mod local_fallback;
+pub mod runtime_sample;
+pub mod store;
+
+use crate::agent::chat_types::ChatMsg;
+use crate::multiplexer::types::{Tab, TabBacking};
+use crate::service::agent_runtime::engine::Session;
+use crate::service::ServiceContext;
+use codeterm_types::agent::AgentRole;
+use codeterm_types::pty::TimelineState;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+pub const PROMPT_SUGGESTION_CHANGED_EVENT: &str = "prompt-suggestion-changed";
+
+const SUPPRESSED_ROLE_PROFILES: &[&str] = &["worker", "qa", "release_manager"];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptSuggestionPayload {
+    pub tab_id: String,
+    pub turn_key: Option<String>,
+    pub text: Option<String>,
+}
+
+impl PromptSuggestionPayload {
+    pub fn empty(tab_id: impl Into<String>) -> Self {
+        Self {
+            tab_id: tab_id.into(),
+            turn_key: None,
+            text: None,
+        }
+    }
+
+    pub fn active(tab_id: impl Into<String>, turn_key: String, text: String) -> Self {
+        Self {
+            tab_id: tab_id.into(),
+            turn_key: Some(turn_key),
+            text: Some(text),
+        }
+    }
+}
+
+fn has_pending_questions(tab: &Tab) -> bool {
+    tab.agent_runtime_questions.as_ref().is_some_and(|value| {
+        if value.is_null() {
+            return false;
+        }
+        if let Some(items) = value.as_array() {
+            return !items.is_empty();
+        }
+        if let Some(obj) = value.as_object() {
+            return !obj.is_empty();
+        }
+        true
+    })
+}
+
+pub(crate) fn is_tab_record_eligible(tab: &Tab) -> bool {
+    if tab.hidden || matches!(tab.backing, TabBacking::Surface(_)) {
+        return false;
+    }
+    if tab.agent_type.is_none() && !tab.is_chat_backend() {
+        return false;
+    }
+    if tab.task_binding.is_some() || tab.parent_tab_id.is_some() {
+        return false;
+    }
+    if tab.role == Some(AgentRole::Worker) {
+        return false;
+    }
+    if tab.role_profile.as_deref().is_some_and(|profile| {
+        SUPPRESSED_ROLE_PROFILES
+            .iter()
+            .any(|suppressed| profile.eq_ignore_ascii_case(suppressed))
+    }) {
+        return false;
+    }
+    if tab.pending_prompt.is_some() || has_pending_questions(tab) {
+        return false;
+    }
+    if tab
+        .agent_state
+        .as_ref()
+        .is_some_and(|live| live.state == TimelineState::Question)
+    {
+        return false;
+    }
+    true
+}
+
+pub(crate) fn is_tab_eligible(svc: &ServiceContext, tab_id: &str) -> bool {
+    if !svc.configuration().prompt_suggestions_enabled {
+        return false;
+    }
+    let eligible = {
+        let mux = svc.mux.read();
+        mux.get_tab(tab_id).is_some_and(is_tab_record_eligible)
+    };
+    if !eligible {
+        return false;
+    }
+    if let Some(session) = crate::service::agent_runtime::engine::for_tab(tab_id) {
+        if !session.prompts.lock().is_empty() {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_error_message(msg: &ChatMsg) -> bool {
+    if msg.kind == "error" || msg.tool_error == Some(true) {
+        return true;
+    }
+    if msg.kind == "system" && msg.system_subtype.as_deref() == Some("error") {
+        return true;
+    }
+    let lower = msg.content.trim().to_lowercase();
+    lower.starts_with("api error:")
+        || lower.starts_with("prompt is too long")
+        || lower.starts_with("request timed out")
+        || lower.starts_with("invalid api key")
+}
+
+pub(crate) struct RecentExchange {
+    pub(crate) turn_key: String,
+    pub(crate) context: String,
+}
+
+pub(crate) fn extract_recent_exchange(messages: &[ChatMsg]) -> Option<RecentExchange> {
+    let last_substantive = messages.iter().rev().find(|msg| {
+        matches!(msg.kind.as_str(), "user" | "assistant" | "error")
+            || (msg.kind == "system" && msg.system_subtype.as_deref() == Some("error"))
+    })?;
+    if last_substantive.kind != "assistant"
+        || last_substantive.content.trim().is_empty()
+        || is_error_message(last_substantive)
+    {
+        return None;
+    }
+    let dialogue: Vec<&ChatMsg> = messages
+        .iter()
+        .filter(|msg| {
+            matches!(msg.kind.as_str(), "user" | "assistant") && !msg.content.trim().is_empty()
+        })
+        .collect();
+    let has_user_before_last = dialogue
+        .iter()
+        .take(dialogue.len().saturating_sub(1))
+        .any(|msg| msg.kind == "user");
+    if !has_user_before_last {
+        return None;
+    }
+    let turn_key = if !last_substantive.id.is_empty() {
+        last_substantive.id.clone()
+    } else if let Some(ts) = last_substantive.timestamp.as_ref() {
+        format!("ts:{ts}:{}", last_substantive.seq)
+    } else {
+        format!("seq:{}", last_substantive.seq)
+    };
+    let context = local_fallback::format_recent_messages(&dialogue);
+    if context.is_empty() {
+        return None;
+    }
+    Some(RecentExchange { turn_key, context })
+}
+
+fn read_tab_messages(svc: &ServiceContext, tab_id: &str) -> Vec<ChatMsg> {
+    if let Some(session) = crate::service::agent_runtime::engine::for_tab(tab_id) {
+        let rows = session.cache.lock().snapshot();
+        if !rows.is_empty() {
+            return rows;
+        }
+    }
+    crate::service::tab_chat::tab_chat_snapshot(svc, tab_id, 0)
+        .map(|(messages, _)| messages)
+        .unwrap_or_default()
+}
+
+fn emit_changed(svc: &ServiceContext, payload: &PromptSuggestionPayload) {
+    svc.notify_event(
+        PROMPT_SUGGESTION_CHANGED_EVENT,
+        serde_json::to_value(payload).unwrap_or_default(),
+    );
+}
+
+fn commit_and_emit(
+    svc: &ServiceContext,
+    tab_id: &str,
+    generation: u64,
+    turn_key: String,
+    text: String,
+) {
+    if !is_tab_eligible(svc, tab_id) {
+        return;
+    }
+    if svc.prompt_suggestion_store().commit_if_current(
+        tab_id,
+        generation,
+        turn_key.clone(),
+        text.clone(),
+    ) {
+        emit_changed(
+            svc,
+            &PromptSuggestionPayload::active(tab_id, turn_key, text),
+        );
+    }
+}
+
+pub(crate) fn on_runtime_turn_completed(
+    svc: &ServiceContext,
+    tab_id: &str,
+    session: &Arc<Session>,
+    thread_id: &str,
+    turn_id: &str,
+) {
+    if !is_tab_eligible(svc, tab_id) {
+        return;
+    }
+    let generation = svc.prompt_suggestion_store().begin_generation(tab_id);
+    let svc = svc.clone();
+    let tab_id = tab_id.to_string();
+    let session = Arc::clone(session);
+    let thread_id = thread_id.to_string();
+    let turn_id = turn_id.to_string();
+    crate::async_runtime::spawn(async move {
+        let messages = {
+            let owner = svc.clone();
+            let tab = tab_id.clone();
+            tokio::task::spawn_blocking(move || read_tab_messages(&owner, &tab))
+                .await
+                .unwrap_or_default()
+        };
+        if !svc
+            .prompt_suggestion_store()
+            .is_current(&tab_id, generation)
+        {
+            return;
+        }
+        let Some(exchange) = extract_recent_exchange(&messages) else {
+            return;
+        };
+        let turn_key = format!("{thread_id}:{turn_id}");
+        if let Some(suggestion) = runtime_sample::sample_turn(&session, &thread_id, &turn_id).await
+        {
+            commit_and_emit(&svc, &tab_id, generation, turn_key, suggestion);
+            return;
+        }
+        if !svc
+            .prompt_suggestion_store()
+            .is_current(&tab_id, generation)
+        {
+            return;
+        }
+        let Some(endpoint) = local_fallback::warm_local_endpoint(&svc) else {
+            return;
+        };
+        if let Some(suggestion) =
+            local_fallback::request_suggestion(&endpoint, &exchange.context).await
+        {
+            commit_and_emit(&svc, &tab_id, generation, turn_key, suggestion);
+        }
+    });
+}
+
+pub(crate) fn on_pty_turn_completed(svc: &ServiceContext, tab_id: &str) {
+    if !is_tab_eligible(svc, tab_id) {
+        return;
+    }
+    let generation = svc.prompt_suggestion_store().begin_generation(tab_id);
+    let svc = svc.clone();
+    let tab_id = tab_id.to_string();
+    crate::async_runtime::spawn(async move {
+        let Some(endpoint) = local_fallback::warm_local_endpoint(&svc) else {
+            return;
+        };
+        let messages = {
+            let owner = svc.clone();
+            let tab = tab_id.clone();
+            tokio::task::spawn_blocking(move || read_tab_messages(&owner, &tab))
+                .await
+                .unwrap_or_default()
+        };
+        if !svc
+            .prompt_suggestion_store()
+            .is_current(&tab_id, generation)
+        {
+            return;
+        }
+        let Some(exchange) = extract_recent_exchange(&messages) else {
+            return;
+        };
+        if let Some(suggestion) =
+            local_fallback::request_suggestion(&endpoint, &exchange.context).await
+        {
+            commit_and_emit(&svc, &tab_id, generation, exchange.turn_key, suggestion);
+        }
+    });
+}
+
+impl ServiceContext {
+    pub fn prompt_suggestion_store(&self) -> &store::PromptSuggestionStore {
+        self.ext_or_init(store::PromptSuggestionStore::default)
+    }
+
+    pub fn get_prompt_suggestion(&self, tab_id: &str) -> PromptSuggestionPayload {
+        match self.prompt_suggestion_store().get(tab_id) {
+            Some(stored) => PromptSuggestionPayload::active(tab_id, stored.turn_key, stored.text),
+            None => PromptSuggestionPayload::empty(tab_id),
+        }
+    }
+
+    pub fn dismiss_prompt_suggestion(&self, tab_id: &str) {
+        let _ = self.prompt_suggestion_store().clear(tab_id);
+        emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+    }
+
+    pub fn clear_prompt_suggestion(&self, tab_id: &str) {
+        if self.prompt_suggestion_store().clear(tab_id) {
+            emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
+    pub fn remove_prompt_suggestion(&self, tab_id: &str) {
+        if self.prompt_suggestion_store().remove(tab_id) {
+            emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

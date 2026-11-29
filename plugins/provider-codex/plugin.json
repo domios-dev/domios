@@ -144,7 +144,8 @@
           "thread/fork",
           "thread/revert",
           "model/list",
-          "configRequirements/read"
+          "configRequirements/read",
+          "thread/sample"
         ],
         "backgroundProcesses": [
           "thread/backgroundTerminals/list",

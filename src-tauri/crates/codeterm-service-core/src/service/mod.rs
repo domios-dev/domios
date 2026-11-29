@@ -108,6 +108,7 @@ pub mod parked_user_delivery;
 pub mod post_update;
 pub mod process_tree;
 pub mod prompt_resolution;
+pub mod prompt_suggestions;
 #[cfg(any(test, feature = "test-support"))]
 pub use prompt_resolution::tests as prompt_resolution_tests;
 pub(crate) mod protocol_recorder;
