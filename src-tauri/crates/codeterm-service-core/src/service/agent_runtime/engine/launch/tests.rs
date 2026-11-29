@@ -185,6 +185,7 @@ async fn refused_unbound_start_retires_process_and_remains_restartable() {
             &serde_json::json!({}),
             &session,
             None,
+            false,
         )
         .await;
         assert!(

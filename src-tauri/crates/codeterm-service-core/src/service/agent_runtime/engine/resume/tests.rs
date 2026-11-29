@@ -49,6 +49,7 @@ fn refused_session_load_retains_binding_and_never_opens_even_an_unused_thread() 
                     instructions: String::new(),
                     settings: RuntimeSettings::default(),
                 },
+                false,
             )
             .await;
             server.await.unwrap();
@@ -153,6 +154,7 @@ fn missing_rollout_replaces_only_a_proven_unused_thread_without_sending_input() 
                     instructions: "opaque-instructions".into(),
                     settings: RuntimeSettings::default(),
                 },
+                false,
             )
             .await;
             server.await.unwrap();
