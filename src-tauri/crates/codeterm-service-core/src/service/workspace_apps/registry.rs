@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 
-use super::app_server::{start_app_server, AppServerHandle};
+use super::app_server::{start_app_server, AppServerHandle, MeshStateSlot};
 use super::store;
 use super::types::{
     ActiveAppInstance, BindWorkspaceAppRequest, LaunchWorkspaceAppRequest, OpenWorkspaceAppRequest,
@@ -20,6 +20,7 @@ use super::validation::{
     validate_local_url, validate_path_segment, validate_slug,
 };
 use crate::service::ServiceContext;
+use crate::MeshStateHandle;
 
 struct ActiveEntry {
     instance: ActiveAppInstance,
@@ -36,6 +37,7 @@ struct RegistryInner {
 pub struct WorkspaceAppsRegistry {
     inner: Arc<Mutex<RegistryInner>>,
     server: Mutex<Option<AppServerHandle>>,
+    mesh: MeshStateSlot,
 }
 
 struct CallerContext {
@@ -199,7 +201,37 @@ impl WorkspaceAppsRegistry {
         self.server.lock().as_ref().map(AppServerHandle::port)
     }
 
-    fn ensure_server_port(&self, rt: &tokio::runtime::Handle) -> Result<u16, WorkspaceAppError> {
+    pub fn ensure_server_origin(
+        &self,
+        svc: &ServiceContext,
+        mesh: Option<MeshStateHandle>,
+    ) -> Result<String, WorkspaceAppError> {
+        if let Some(handle) = mesh {
+            *self.mesh.lock() = Some(handle);
+        }
+        let port = self.ensure_server_port(svc)?;
+        Ok(format!("http://127.0.0.1:{port}"))
+    }
+
+    pub fn resolve_content_source(&self, app_id: &str) -> Option<WorkspaceAppSource> {
+        let guard = self.inner.lock();
+        guard
+            .active
+            .get(app_id)
+            .map(|entry| entry.instance.source.clone())
+    }
+
+    pub fn forbidden_ports(&self, svc: &ServiceContext, api_port: u16) -> Vec<u16> {
+        forbidden_ports(svc, api_port)
+    }
+
+    fn ensure_server_port(&self, svc: &ServiceContext) -> Result<u16, WorkspaceAppError> {
+        {
+            let mut mesh_slot = self.mesh.lock();
+            if mesh_slot.is_none() {
+                *mesh_slot = svc.try_ext::<MeshStateHandle>().cloned();
+            }
+        }
         let mut slot = self.server.lock();
         if let Some(handle) = slot.as_ref() {
             return Ok(handle.port());
@@ -215,7 +247,7 @@ impl WorkspaceAppsRegistry {
                 WorkspaceAppSource::Url { .. } => None,
             }
         });
-        let handle = start_app_server(rt, lookup)?;
+        let handle = start_app_server(&svc.rt, lookup, Arc::clone(&self.mesh))?;
         let port = handle.port();
         *slot = Some(handle);
         Ok(port)
@@ -340,7 +372,7 @@ impl WorkspaceAppsRegistry {
                         is_ephemeral,
                     )?;
                 }
-                let port = self.ensure_server_port(&svc.rt)?;
+                let port = self.ensure_server_port(svc)?;
                 let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
                 (
                     WorkspaceAppSource::Dir {
@@ -367,7 +399,7 @@ impl WorkspaceAppsRegistry {
                         WorkspaceAppError::Internal(format!("write initial app HTML: {e}"))
                     })?;
                 }
-                let port = self.ensure_server_port(&svc.rt).inspect_err(|_| {
+                let port = self.ensure_server_port(svc).inspect_err(|_| {
                     store::cleanup_ephemeral_dir(data_dir, &ephemeral);
                 })?;
                 let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
@@ -510,7 +542,7 @@ impl WorkspaceAppsRegistry {
                         "Saved app directory is missing on disk".into(),
                     ));
                 }
-                let port = self.ensure_server_port(&svc.rt)?;
+                let port = self.ensure_server_port(svc)?;
                 let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
                 (WorkspaceAppSource::Dir { path, entry }, serve_url)
             }

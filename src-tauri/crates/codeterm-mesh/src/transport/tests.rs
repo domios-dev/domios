@@ -273,3 +273,53 @@ async fn timeout_after_write_is_submit_unconfirmed() {
         "landed-unknown must never be confused with nothing-landed"
     );
 }
+
+#[tokio::test]
+async fn open_relay_app_content_forwards_auth_range_and_fails_over_on_connect_error() {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("app content listener");
+    let addr = listener.local_addr().expect("listener addr");
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        let raw = read_http_request(&mut socket).await;
+        let wire = std::str::from_utf8(&raw).expect("utf-8 request");
+        let (head, _) = wire.split_once("\r\n\r\n").expect("request head");
+        assert!(head.starts_with("GET /api/apps/app_1234/content/clip.mp4 HTTP/1.1\r\n"));
+        assert!(head
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("authorization: Bearer owner-signed-jwt")));
+        assert!(head
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("range: bytes=4-9")));
+        let reply = concat!(
+            "HTTP/1.1 206 Partial Content\r\n",
+            "Content-Type: video/mp4\r\n",
+            "Content-Range: bytes 4-9/20\r\n",
+            "Accept-Ranges: bytes\r\n",
+            "Content-Length: 6\r\n",
+            "Connection: close\r\n\r\n",
+            "456789"
+        );
+        socket.write_all(reply.as_bytes()).await.expect("write");
+        socket.shutdown().await.expect("shutdown");
+    });
+
+    let client = PeerClient::new_signed("127.0.0.1", 1, "owner-signed-jwt")
+        .with_relay_alternatives(vec![format!("http://{addr}")]);
+    let resp = client
+        .open_relay_app_content(
+            reqwest::Method::GET,
+            "/api/apps/app_1234/content/clip.mp4",
+            Some("bytes=4-9"),
+        )
+        .await
+        .expect("app content response");
+    assert_eq!(resp.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        resp.headers().get(reqwest::header::CONTENT_RANGE).unwrap(),
+        "bytes 4-9/20"
+    );
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), b"456789");
+    server.await.expect("server task");
+}

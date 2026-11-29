@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
-import { WebApiError } from "../../lib/webApi";
+import { clearRelayTarget, setRelayTarget, WebApiError } from "../../lib/webApi";
 import {
   __resetWorkspaceAppsStoreForTest,
   __seedWorkspaceAppsForTest,
@@ -16,7 +16,7 @@ import { WorkspaceNavigationActions } from "../Sidebar/WorkspaceNavigationAction
 import { WorkspaceAppsPanel } from "./WorkspaceAppsPanel";
 import { WorkspaceAppsSidebarList } from "./WorkspaceAppsSidebarList";
 import { WorkspaceAppView } from "./WorkspaceAppView";
-import { buildAppIframeUrl } from "./workspaceAppBridgeModel";
+import { buildAppIframeUrl, resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -106,6 +106,7 @@ beforeEach(() => {
 afterEach(async () => {
   vi.useRealTimers();
   await unmountNode();
+  clearRelayTarget();
   __resetWorkspaceAppsStoreForTest();
   __setInvokeForTest(null);
   __setListenForTest(null);
@@ -490,5 +491,90 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     expect(host.querySelector('[data-testid="workspace-app-bridge-notice"]')?.textContent).toBe(
       "Bind an agent to send actions",
     );
+  });
+
+  it("rewrites remote Mesh peer apps to local isolated /mesh-apps/ origin and never targets remote localhost port", async () => {
+    const remoteDirApp = makeActiveApp({
+      app_id: "app_1234",
+      source: { kind: "dir", path: "/work/game", entry: "dist/index.html" },
+      serve_url: "http://127.0.0.1:49999/apps/app_1234/dist/index.html?view=scene",
+      revision: 3,
+    });
+    const remoteUrlApp = makeActiveApp({
+      app_id: "app_5678",
+      source: { kind: "url", url: "http://127.0.0.1:5173/editor?mode=3d" },
+      serve_url: "http://127.0.0.1:5173/editor?mode=3d",
+      revision: 2,
+    });
+
+    expect(resolveWorkspaceAppIframeUrl(remoteDirApp, "peer-blackstar", null)).toBeNull();
+    expect(resolveWorkspaceAppIframeUrl(remoteDirApp, "peer-blackstar", "http://127.0.0.1:54321")).toEqual({
+      serveUrl: "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_1234/dist/index.html?view=scene",
+      iframeUrl: "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_1234/dist/index.html?view=scene&rev=3",
+    });
+    expect(resolveWorkspaceAppIframeUrl(remoteUrlApp, "peer-blackstar", "http://127.0.0.1:54321")).toEqual({
+      serveUrl: "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_5678/editor?mode=3d",
+      iframeUrl: "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_5678/editor?mode=3d&rev=2",
+    });
+
+    let resolveOrigin!: (origin: string) => void;
+    const localOriginSpy = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveOrigin = resolve;
+        }),
+    );
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [], saved: [] })),
+      localOrigin: localOriginSpy,
+    });
+    setRelayTarget("peer-blackstar", "BLACKSTAR");
+
+    const host = await renderNode(
+      <WorkspaceAppView
+        app={remoteDirApp}
+        agentTabs={[{ id: "tab-main", title: "Main" }]}
+      />,
+    );
+
+    // Must NEVER mount an iframe pointed at the remote peer's 127.0.0.1:49999 before local origin resolves.
+    expect(host.querySelector("iframe")).toBeNull();
+    expect(localOriginSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveOrigin("http://127.0.0.1:54321");
+      await Promise.resolve();
+    });
+
+    const iframe = host.querySelector("iframe") as HTMLIFrameElement;
+    expect(iframe).not.toBeNull();
+    expect(iframe.getAttribute("src")).toBe(
+      "http://127.0.0.1:54321/mesh-apps/peer-blackstar/app_1234/dist/index.html?view=scene&rev=3",
+    );
+    expect(iframe.getAttribute("src")).not.toContain("49999");
+
+    const posted: Array<{ message: unknown; origin: string }> = [];
+    const fakeFrameWindow = {
+      postMessage: (message: unknown, origin: string) => {
+        posted.push({ message, origin });
+      },
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: fakeFrameWindow });
+
+    await act(async () => {
+      iframe.dispatchEvent(new Event("load"));
+      emitDaemonEvent("workspace-app-message", {
+        app_id: "app_1234",
+        workspace_id: "ws-1",
+        payload: { remote: true },
+      });
+    });
+
+    expect(posted.length).toBeGreaterThanOrEqual(2);
+    expect(posted.every((entry) => entry.origin === "http://127.0.0.1:54321")).toBe(true);
+    expect(posted[posted.length - 1]).toEqual({
+      origin: "http://127.0.0.1:54321",
+      message: { protocol: "domios.app/1", type: "domios:message", payload: { remote: true } },
+    });
   });
 });
