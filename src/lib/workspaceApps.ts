@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { listen, type UnlistenFn } from "./bridge";
 import { localJson, relayTarget, WebApiError, webFetch, webJson } from "./webApi";
+
+export type AppScope =
+  | { kind: "tab"; tab_id: string }
+  | { kind: "team"; team_id: string }
+  | { kind: "general" };
 
 export type WorkspaceAppSource =
   | { kind: "dir"; path: string; entry?: string }
@@ -9,13 +14,16 @@ export type WorkspaceAppSource =
 export interface SavedWorkspaceApp {
   id: string;
   slug: string;
-  workspace_id: string;
+  workspace_id?: string;
   title: string;
   description?: string | null;
   icon?: string | null;
   open_handles?: string[];
   source: WorkspaceAppSource;
   protocol_version: number;
+  scope?: AppScope;
+  bundled_by_team?: string | null;
+  installed_scopes?: AppScope[];
   created_at: number;
   updated_at: number;
 }
@@ -33,6 +41,9 @@ export interface ActiveAppInstance {
   serve_url: string;
   controller_tab_id: string | null;
   controller_tab_title?: string | null;
+  scope?: AppScope;
+  bundled_by_team?: string | null;
+  installed_scopes?: AppScope[];
   revision: number;
   state?: unknown;
   created_at: number;
@@ -41,6 +52,13 @@ export interface ActiveAppInstance {
 export interface WorkspaceAppsListResponse {
   active: ActiveAppInstance[];
   saved: SavedWorkspaceApp[];
+}
+
+export interface ListAppsFilter {
+  workspace_id?: string;
+  team_id?: string;
+  scope?: "general";
+  tab_id?: string;
 }
 
 export interface OpenWorkspaceAppRequest {
@@ -54,6 +72,7 @@ export interface OpenWorkspaceAppRequest {
   entry?: string;
   slug?: string;
   save?: boolean;
+  scope?: AppScope;
 }
 
 export interface SaveWorkspaceAppRequest {
@@ -97,18 +116,20 @@ export interface AppsIndicator {
 }
 
 export interface WorkspaceAppsClient {
-  list(workspaceId?: string): Promise<WorkspaceAppsListResponse>;
+  list(filter?: string | ListAppsFilter): Promise<WorkspaceAppsListResponse>;
   open(req: OpenWorkspaceAppRequest): Promise<ActiveAppInstance>;
-  launch(workspaceId: string, slug: string): Promise<ActiveAppInstance>;
+  launch(slug: string, scope: AppScope, workspaceId?: string): Promise<ActiveAppInstance>;
+  install(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
+  uninstall(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
   save(appId: string, req?: SaveWorkspaceAppRequest): Promise<ActiveAppInstance>;
-  bind(appId: string, controllerTabId: string | null): Promise<ActiveAppInstance>;
+  bind(appId: string, controllerTabId: string | null, scope?: AppScope): Promise<ActiveAppInstance>;
   setHandles(appId: string, openHandles: string[]): Promise<ActiveAppInstance>;
   post(appId: string, payload: unknown, handle?: string): Promise<void>;
   setState(appId: string, state: unknown): Promise<void>;
   getState(appId: string): Promise<WorkspaceAppStateResponse>;
   reload(appId: string): Promise<ActiveAppInstance>;
   close(appId: string): Promise<void>;
-  deleteSaved(workspaceId: string, slug: string): Promise<void>;
+  deleteSaved(slug: string): Promise<void>;
   localOrigin(): Promise<string>;
 }
 
@@ -126,6 +147,8 @@ export interface WorkspaceAppsSelection {
   activeAppWorkspaceId: string | null;
 }
 
+const GLOBAL_ENTRY_ID = "__all__";
+
 const EMPTY_SNAPSHOT: WorkspaceAppsSnapshot = {
   active: [],
   saved: [],
@@ -140,6 +163,108 @@ const EMPTY_SELECTION: WorkspaceAppsSelection = {
   activeAppWorkspaceId: null,
 };
 
+export function sameAppScope(
+  a: AppScope | null | undefined,
+  b: AppScope | null | undefined,
+): boolean {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === "general" && b.kind === "general") return true;
+  if (a.kind === "team" && b.kind === "team") return a.team_id === b.team_id;
+  if (a.kind === "tab" && b.kind === "tab") return a.tab_id === b.tab_id;
+  return false;
+}
+
+export function appScopeKey(scope: AppScope): string {
+  if (scope.kind === "team") return `team:${scope.team_id}`;
+  if (scope.kind === "tab") return `tab:${scope.tab_id}`;
+  return "general";
+}
+
+export function resolveAppScope(app: {
+  scope?: AppScope | null;
+  controller_tab_id?: string | null;
+}): AppScope {
+  if (app.scope) return app.scope;
+  if (app.controller_tab_id) return { kind: "tab", tab_id: app.controller_tab_id };
+  return { kind: "general" };
+}
+
+export function activeAppMatchesScope(app: ActiveAppInstance, target: AppScope): boolean {
+  return sameAppScope(resolveAppScope(app), target);
+}
+
+export function savedAppMatchesScope(app: SavedWorkspaceApp, target: AppScope): boolean {
+  if (target.kind === "team" && app.bundled_by_team === target.team_id) return true;
+  if (Array.isArray(app.installed_scopes)) {
+    return app.installed_scopes.some((scope) => sameAppScope(scope, target));
+  }
+  if (app.scope) return sameAppScope(app.scope, target);
+  if (target.kind === "general") return !app.bundled_by_team;
+  return false;
+}
+
+export function filterAppsByScope(
+  active: readonly ActiveAppInstance[],
+  saved: readonly SavedWorkspaceApp[],
+  scope: AppScope,
+): { active: ActiveAppInstance[]; saved: SavedWorkspaceApp[] } {
+  return {
+    active: active.filter((app) => activeAppMatchesScope(app, scope)),
+    saved: saved.filter((app) => savedAppMatchesScope(app, scope)),
+  };
+}
+
+export interface ScopedAppRowItem {
+  key: string;
+  title: string;
+  icon: string | null;
+  description: string | null;
+  running: boolean;
+  activeInstance: ActiveAppInstance | null;
+  savedApp: SavedWorkspaceApp | null;
+  slug: string | null;
+}
+
+export function buildScopedAppItems(
+  active: readonly ActiveAppInstance[],
+  saved: readonly SavedWorkspaceApp[],
+  order: readonly string[] = [],
+): ScopedAppRowItem[] {
+  const savedBySlug = new Map<string, SavedWorkspaceApp>();
+  for (const item of saved) savedBySlug.set(item.slug, item);
+  const runningSlugs = new Set<string>();
+  const orderedActive = applyWorkspaceAppOrder(active, order);
+  const items: ScopedAppRowItem[] = [];
+  for (const instance of orderedActive) {
+    if (instance.slug) runningSlugs.add(instance.slug);
+    const matchingSaved = instance.slug ? savedBySlug.get(instance.slug) ?? null : null;
+    items.push({
+      key: `active:${instance.app_id}`,
+      title: instance.title,
+      icon: instance.icon ?? matchingSaved?.icon ?? null,
+      description: instance.description ?? matchingSaved?.description ?? null,
+      running: true,
+      activeInstance: instance,
+      savedApp: matchingSaved,
+      slug: instance.slug ?? null,
+    });
+  }
+  for (const savedApp of saved) {
+    if (runningSlugs.has(savedApp.slug)) continue;
+    items.push({
+      key: `saved:${savedApp.slug}`,
+      title: savedApp.title,
+      icon: savedApp.icon ?? null,
+      description: savedApp.description ?? null,
+      running: false,
+      activeInstance: null,
+      savedApp,
+      slug: savedApp.slug,
+    });
+  }
+  return items;
+}
+
 async function requestVoid(method: string, path: string, body?: unknown): Promise<void> {
   const res = await webFetch(path, {
     method,
@@ -151,23 +276,45 @@ async function requestVoid(method: string, path: string, body?: unknown): Promis
   }
 }
 
+function buildListQuery(filter?: string | ListAppsFilter): string {
+  if (!filter) return "";
+  if (typeof filter === "string") return `?workspace_id=${encodeURIComponent(filter)}`;
+  const params = new URLSearchParams();
+  if (filter.workspace_id) params.set("workspace_id", filter.workspace_id);
+  if (filter.team_id) params.set("team_id", filter.team_id);
+  if (filter.scope) params.set("scope", filter.scope);
+  if (filter.tab_id) params.set("tab_id", filter.tab_id);
+  const encoded = params.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
 const defaultClient: WorkspaceAppsClient = {
-  list(workspaceId?: string) {
-    const query = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : "";
-    return webJson<WorkspaceAppsListResponse>("GET", `/api/apps${query}`);
+  list(filter?: string | ListAppsFilter) {
+    return webJson<WorkspaceAppsListResponse>("GET", `/api/apps${buildListQuery(filter)}`);
   },
   open(req) {
     return webJson<ActiveAppInstance>("POST", "/api/apps/open", req);
   },
-  launch(workspaceId, slug) {
-    return webJson<ActiveAppInstance>("POST", "/api/apps/launch", { workspace_id: workspaceId, slug });
+  launch(slug, scope, workspaceId) {
+    return webJson<ActiveAppInstance>("POST", "/api/apps/launch", {
+      slug,
+      scope,
+      ...(workspaceId ? { workspace_id: workspaceId } : {}),
+    });
+  },
+  install(slug, scope) {
+    return webJson<SavedWorkspaceApp>("POST", "/api/apps/install", { slug, scope });
+  },
+  uninstall(slug, scope) {
+    return webJson<SavedWorkspaceApp>("POST", "/api/apps/uninstall", { slug, scope });
   },
   save(appId, req = {}) {
     return webJson<ActiveAppInstance>("POST", `/api/apps/${encodeURIComponent(appId)}/save`, req);
   },
-  bind(appId, controllerTabId) {
+  bind(appId, controllerTabId, scope) {
     return webJson<ActiveAppInstance>("POST", `/api/apps/${encodeURIComponent(appId)}/bind`, {
       controller_tab_id: controllerTabId,
+      ...(scope ? { scope } : {}),
     });
   },
   setHandles(appId, openHandles) {
@@ -191,11 +338,8 @@ const defaultClient: WorkspaceAppsClient = {
   close(appId) {
     return requestVoid("DELETE", `/api/apps/${encodeURIComponent(appId)}`);
   },
-  deleteSaved(workspaceId, slug) {
-    return requestVoid(
-      "DELETE",
-      `/api/apps/saved/${encodeURIComponent(workspaceId)}/${encodeURIComponent(slug)}`,
-    );
+  deleteSaved(slug) {
+    return requestVoid("DELETE", `/api/apps/saved/${encodeURIComponent(slug)}`);
   },
   async localOrigin() {
     const res = await localJson<{ origin: string }>("GET", "/api/apps/local-origin");
@@ -274,13 +418,6 @@ export function appsIndicator(
   };
 }
 
-export function appsAccessibleName(apps: AppsIndicator): string {
-  if (apps.count === 0) return "Apps";
-  return apps.running > 0
-    ? `Apps, ${apps.count}, ${apps.running} running`
-    : `Apps, ${apps.count}`;
-}
-
 export function slugifyAppTitle(title: string): string {
   const normalized = title
     .toLowerCase()
@@ -295,7 +432,6 @@ export interface PartitionedWorkspaceApps {
   boundByTab: Map<string, ActiveAppInstance[]>;
 }
 
-/** Splits active apps into top-level owner/orphaned apps and apps bound to a tab present in this workspace. */
 export function partitionWorkspaceAppsByController(
   apps: readonly ActiveAppInstance[],
   workspaceTabIds?: ReadonlySet<string> | readonly string[],
@@ -308,8 +444,9 @@ export function partitionWorkspaceAppsByController(
   const ownerApps: ActiveAppInstance[] = [];
   const boundByTab = new Map<string, ActiveAppInstance[]>();
   for (const app of apps) {
-    const controllerId = app.controller_tab_id;
-    if (controllerId && tabSet && tabSet.has(controllerId)) {
+    const scope = resolveAppScope(app);
+    const controllerId = scope.kind === "tab" ? scope.tab_id : null;
+    if (controllerId && (!tabSet || tabSet.has(controllerId))) {
       const existing = boundByTab.get(controllerId);
       if (existing) existing.push(app);
       else boundByTab.set(controllerId, [app]);
@@ -406,14 +543,14 @@ export function mergeAppOrder(
 }
 
 export const workspaceAppsOrderStore = {
-  get(workspaceId: string): readonly string[] {
-    return loadAppOrderMap().get(workspaceId) ?? EMPTY_APP_ORDER;
+  get(scopeKey: string): readonly string[] {
+    return loadAppOrderMap().get(scopeKey) ?? EMPTY_APP_ORDER;
   },
-  set(workspaceId: string, orderedAppIds: readonly string[]): void {
+  set(scopeKey: string, orderedAppIds: readonly string[]): void {
     const map = loadAppOrderMap();
     const clean = orderedAppIds.filter((id) => id.length > 0).slice(0, MAX_ORDER_APPS_PER_WORKSPACE);
-    map.delete(workspaceId);
-    if (clean.length > 0) map.set(workspaceId, clean);
+    map.delete(scopeKey);
+    if (clean.length > 0) map.set(scopeKey, clean);
     while (map.size > MAX_ORDER_WORKSPACES) {
       const oldest = map.keys().next().value;
       if (oldest === undefined) break;
@@ -422,9 +559,9 @@ export const workspaceAppsOrderStore = {
     persistAppOrderMap(map);
     emitAppOrder();
   },
-  reorder(workspaceId: string, orderedGroupAppIds: readonly string[]): void {
-    const existing = this.get(workspaceId);
-    this.set(workspaceId, mergeAppOrder(existing, orderedGroupAppIds));
+  reorder(scopeKey: string, orderedGroupAppIds: readonly string[]): void {
+    const existing = this.get(scopeKey);
+    this.set(scopeKey, mergeAppOrder(existing, orderedGroupAppIds));
   },
   subscribe(listener: () => void): () => void {
     appOrderListeners.add(listener);
@@ -445,14 +582,14 @@ export const workspaceAppsOrderStore = {
   },
 };
 
-export function reorderApps(workspaceId: string, orderedAppIds: readonly string[]): void {
-  workspaceAppsOrderStore.reorder(workspaceId, orderedAppIds);
+export function reorderApps(scopeKey: string, orderedAppIds: readonly string[]): void {
+  workspaceAppsOrderStore.reorder(scopeKey, orderedAppIds);
 }
 
-export function useWorkspaceAppsOrder(workspaceId: string | null | undefined): readonly string[] {
+export function useWorkspaceAppsOrder(scopeKey: string | null | undefined): readonly string[] {
   const getSnapshot = useCallback(
-    () => (workspaceId ? workspaceAppsOrderStore.get(workspaceId) : EMPTY_APP_ORDER),
-    [workspaceId],
+    () => (scopeKey ? workspaceAppsOrderStore.get(scopeKey) : EMPTY_APP_ORDER),
+    [scopeKey],
   );
   return useSyncExternalStore(
     workspaceAppsOrderStore.subscribe,
@@ -480,7 +617,11 @@ export const workspaceAppsSelectionStore = {
     emitSelection();
   },
   openApp(workspaceId: string, appId: string) {
-    if (selection.activeAppId === appId && selection.activeAppWorkspaceId === workspaceId && selection.appsPanelWorkspaceId === null) {
+    if (
+      selection.activeAppId === appId &&
+      selection.activeAppWorkspaceId === workspaceId &&
+      selection.appsPanelWorkspaceId === null
+    ) {
       return;
     }
     selection = { appsPanelWorkspaceId: null, activeAppId: appId, activeAppWorkspaceId: workspaceId };
@@ -517,7 +658,7 @@ export function useWorkspaceAppsSelection(): WorkspaceAppsSelection {
 
 interface WorkspaceStoreEntry {
   peerKey: string;
-  workspaceId: string;
+  entryId: string;
   snapshot: WorkspaceAppsSnapshot;
   listeners: Set<() => void>;
   inFlight: Promise<void> | null;
@@ -535,17 +676,17 @@ function currentPeerKey(): string {
   return relayTarget()?.id ?? "self";
 }
 
-function entryKey(workspaceId: string, peerKey = currentPeerKey()): string {
-  return `${peerKey}:${workspaceId}`;
+function entryKey(entryId: string, peerKey = currentPeerKey()): string {
+  return `${peerKey}:${entryId}`;
 }
 
-function getOrCreateEntry(workspaceId: string, peerKey = currentPeerKey()): WorkspaceStoreEntry {
-  const key = entryKey(workspaceId, peerKey);
+function getOrCreateEntry(entryId: string, peerKey = currentPeerKey()): WorkspaceStoreEntry {
+  const key = entryKey(entryId, peerKey);
   let entry = entries.get(key);
   if (!entry) {
     entry = {
       peerKey,
-      workspaceId,
+      entryId,
       snapshot: EMPTY_SNAPSHOT,
       listeners: new Set(),
       inFlight: null,
@@ -556,27 +697,26 @@ function getOrCreateEntry(workspaceId: string, peerKey = currentPeerKey()): Work
   return entry;
 }
 
-function updateEntry(workspaceId: string, next: WorkspaceAppsSnapshot, peerKey = currentPeerKey()): void {
-  const entry = getOrCreateEntry(workspaceId, peerKey);
+function updateEntry(entryId: string, next: WorkspaceAppsSnapshot, peerKey = currentPeerKey()): void {
+  const entry = getOrCreateEntry(entryId, peerKey);
   entry.snapshot = next;
   for (const listener of entry.listeners) listener();
 }
 
-function reconcileSelectionAfterList(workspaceId: string, active: readonly ActiveAppInstance[]): void {
-  if (
-    selection.activeAppId &&
-    selection.activeAppWorkspaceId === workspaceId &&
-    !active.some((app) => app.app_id === selection.activeAppId)
-  ) {
-    workspaceAppsSelectionStore.closeApp(selection.activeAppId);
+function reconcileSelectionAfterList(entryId: string, active: readonly ActiveAppInstance[]): void {
+  if (!selection.activeAppId) return;
+  if (entryId === GLOBAL_ENTRY_ID || selection.activeAppWorkspaceId === entryId) {
+    if (!active.some((app) => app.app_id === selection.activeAppId)) {
+      workspaceAppsSelectionStore.closeApp(selection.activeAppId);
+    }
   }
 }
 
-function refreshActivePeerWorkspaces(): void {
+function refreshActivePeerEntries(): void {
   const activePeer = currentPeerKey();
   for (const entry of entries.values()) {
     if (entry.peerKey === activePeer && entry.listeners.size > 0) {
-      void refreshWorkspaceApps(entry.workspaceId);
+      void refreshEntry(entry.entryId);
     }
   }
 }
@@ -584,7 +724,7 @@ function refreshActivePeerWorkspaces(): void {
 function ensureChangedSubscription(): void {
   if (!resyncUnlisten && totalSubscribers > 0 && typeof window !== "undefined") {
     const onRefresh = () => {
-      refreshActivePeerWorkspaces();
+      refreshActivePeerEntries();
     };
     window.addEventListener("codeterm-refresh-mux-state", onRefresh);
     resyncUnlisten = () => window.removeEventListener("codeterm-refresh-mux-state", onRefresh);
@@ -596,11 +736,14 @@ function ensureChangedSubscription(): void {
     if (epoch !== storeEpoch) return;
     const activePeer = currentPeerKey();
     const workspaceId = event.payload?.workspace_id;
+    if (entries.has(entryKey(GLOBAL_ENTRY_ID, activePeer))) {
+      void refreshEntry(GLOBAL_ENTRY_ID);
+    }
     if (workspaceId) {
-      if (entries.has(entryKey(workspaceId, activePeer))) void refreshWorkspaceApps(workspaceId);
+      if (entries.has(entryKey(workspaceId, activePeer))) void refreshEntry(workspaceId);
       return;
     }
-    refreshActivePeerWorkspaces();
+    refreshActivePeerEntries();
   })
     .then((unlisten) => {
       eventListenPending = false;
@@ -627,31 +770,31 @@ function releaseChangedSubscriptionIfUnused(): void {
   }
 }
 
-export async function refreshWorkspaceApps(workspaceId: string): Promise<void> {
+async function refreshEntry(entryId: string): Promise<void> {
   const peerKey = currentPeerKey();
-  const entry = getOrCreateEntry(workspaceId, peerKey);
+  const entry = getOrCreateEntry(entryId, peerKey);
   if (entry.inFlight) return entry.inFlight;
   const epoch = storeEpoch;
   const generation = ++entry.generation;
-  updateEntry(workspaceId, { ...entry.snapshot, loading: true, error: null }, peerKey);
+  updateEntry(entryId, { ...entry.snapshot, loading: true, error: null }, peerKey);
   const task = client()
-    .list(workspaceId)
+    .list(entryId === GLOBAL_ENTRY_ID ? undefined : entryId)
     .then((response) => {
       if (epoch !== storeEpoch || entry.generation !== generation || currentPeerKey() !== peerKey) return;
       const active = Array.isArray(response?.active) ? response.active : [];
       const saved = Array.isArray(response?.saved) ? response.saved : [];
-      updateEntry(workspaceId, {
+      updateEntry(entryId, {
         active,
         saved,
         loading: false,
         loaded: true,
         error: null,
       }, peerKey);
-      reconcileSelectionAfterList(workspaceId, active);
+      reconcileSelectionAfterList(entryId, active);
     })
     .catch((error: unknown) => {
       if (epoch !== storeEpoch || entry.generation !== generation || currentPeerKey() !== peerKey) return;
-      updateEntry(workspaceId, {
+      updateEntry(entryId, {
         ...entry.snapshot,
         loading: false,
         loaded: true,
@@ -665,15 +808,22 @@ export async function refreshWorkspaceApps(workspaceId: string): Promise<void> {
   return task;
 }
 
-function upsertActiveInCache(instance: ActiveAppInstance): void {
-  const peerKey = currentPeerKey();
-  const entry = entries.get(entryKey(instance.workspace_id, peerKey));
+export function refreshAllApps(): Promise<void> {
+  return refreshEntry(GLOBAL_ENTRY_ID);
+}
+
+export function refreshWorkspaceApps(workspaceId: string): Promise<void> {
+  return refreshEntry(workspaceId);
+}
+
+function upsertActiveIntoEntry(entryId: string, instance: ActiveAppInstance, peerKey: string): void {
+  const entry = entries.get(entryKey(entryId, peerKey));
   if (!entry) return;
   const exists = entry.snapshot.active.some((item) => item.app_id === instance.app_id);
   const active = exists
     ? entry.snapshot.active.map((item) => (item.app_id === instance.app_id ? instance : item))
     : [...entry.snapshot.active, instance];
-  updateEntry(instance.workspace_id, {
+  updateEntry(entryId, {
     ...entry.snapshot,
     active,
     loaded: true,
@@ -681,65 +831,104 @@ function upsertActiveInCache(instance: ActiveAppInstance): void {
   }, peerKey);
 }
 
-function removeActiveFromCache(appId: string): string | null {
+function upsertActiveInCache(instance: ActiveAppInstance): void {
+  const peerKey = currentPeerKey();
+  upsertActiveIntoEntry(GLOBAL_ENTRY_ID, instance, peerKey);
+  if (instance.workspace_id) upsertActiveIntoEntry(instance.workspace_id, instance, peerKey);
+}
+
+function removeActiveFromCache(appId: string): string[] {
   const activePeer = currentPeerKey();
+  const touched: string[] = [];
   for (const entry of entries.values()) {
     if (entry.peerKey === activePeer && entry.snapshot.active.some((item) => item.app_id === appId)) {
       const active = entry.snapshot.active.filter((item) => item.app_id !== appId);
-      updateEntry(entry.workspaceId, { ...entry.snapshot, active, error: null }, activePeer);
-      return entry.workspaceId;
+      updateEntry(entry.entryId, { ...entry.snapshot, active, error: null }, activePeer);
+      touched.push(entry.entryId);
     }
   }
-  return null;
+  return touched;
 }
 
-export function listWorkspaceApps(workspaceId?: string): Promise<WorkspaceAppsListResponse> {
-  return client().list(workspaceId);
+function refreshTouchedEntries(workspaceId?: string | null): void {
+  const activePeer = currentPeerKey();
+  if (entries.has(entryKey(GLOBAL_ENTRY_ID, activePeer))) void refreshEntry(GLOBAL_ENTRY_ID);
+  if (workspaceId && entries.has(entryKey(workspaceId, activePeer))) void refreshEntry(workspaceId);
+}
+
+export function listWorkspaceApps(filter?: string | ListAppsFilter): Promise<WorkspaceAppsListResponse> {
+  return client().list(filter);
 }
 
 export async function openWorkspaceApp(req: OpenWorkspaceAppRequest): Promise<ActiveAppInstance> {
   const instance = await client().open(req);
   upsertActiveInCache(instance);
-  void refreshWorkspaceApps(instance.workspace_id);
+  refreshTouchedEntries(instance.workspace_id);
   return instance;
 }
 
-export async function launchWorkspaceApp(workspaceId: string, slug: string): Promise<ActiveAppInstance> {
-  const instance = await client().launch(workspaceId, slug);
+export async function launchWorkspaceApp(
+  slug: string,
+  scope: AppScope,
+  workspaceId?: string,
+): Promise<ActiveAppInstance> {
+  const instance = await client().launch(slug, scope, workspaceId);
   upsertActiveInCache(instance);
-  void refreshWorkspaceApps(workspaceId);
+  refreshTouchedEntries(workspaceId ?? instance.workspace_id);
   return instance;
+}
+
+export async function installWorkspaceApp(
+  slug: string,
+  scope: AppScope,
+): Promise<SavedWorkspaceApp | void> {
+  const updated = await client().install(slug, scope);
+  refreshTouchedEntries();
+  return updated;
+}
+
+export async function uninstallWorkspaceApp(
+  slug: string,
+  scope: AppScope,
+): Promise<SavedWorkspaceApp | void> {
+  const updated = await client().uninstall(slug, scope);
+  refreshTouchedEntries();
+  return updated;
 }
 
 export async function saveWorkspaceApp(appId: string, req?: SaveWorkspaceAppRequest): Promise<ActiveAppInstance> {
   const instance = await client().save(appId, req);
   upsertActiveInCache(instance);
-  void refreshWorkspaceApps(instance.workspace_id);
+  refreshTouchedEntries(instance.workspace_id);
   return instance;
 }
 
-export async function bindWorkspaceApp(appId: string, controllerTabId: string | null): Promise<ActiveAppInstance> {
+export async function bindWorkspaceApp(
+  appId: string,
+  controllerTabId: string | null,
+  scope?: AppScope,
+): Promise<ActiveAppInstance> {
   const activePeer = currentPeerKey();
+  const nextScope: AppScope | undefined = scope ?? (controllerTabId ? { kind: "tab", tab_id: controllerTabId } : undefined);
   let previous: ActiveAppInstance | null = null;
   for (const entry of entries.values()) {
     if (entry.peerKey !== activePeer) continue;
     const match = entry.snapshot.active.find((item) => item.app_id === appId);
     if (match) {
       previous = match;
-      if (match.controller_tab_id !== controllerTabId) {
-        upsertActiveInCache({
-          ...match,
-          controller_tab_id: controllerTabId,
-          controller_tab_title: controllerTabId ? match.controller_tab_title : null,
-        });
-      }
+      upsertActiveInCache({
+        ...match,
+        controller_tab_id: controllerTabId,
+        controller_tab_title: controllerTabId ? match.controller_tab_title : null,
+        scope: nextScope ?? match.scope,
+      });
       break;
     }
   }
   try {
-    const instance = await client().bind(appId, controllerTabId);
+    const instance = await client().bind(appId, controllerTabId, scope);
     upsertActiveInCache(instance);
-    void refreshWorkspaceApps(instance.workspace_id);
+    refreshTouchedEntries(instance.workspace_id);
     return instance;
   } catch (error) {
     if (previous) upsertActiveInCache(previous);
@@ -750,7 +939,7 @@ export async function bindWorkspaceApp(appId: string, controllerTabId: string | 
 export async function setWorkspaceAppHandles(appId: string, openHandles: string[]): Promise<ActiveAppInstance> {
   const instance = await client().setHandles(appId, openHandles);
   upsertActiveInCache(instance);
-  void refreshWorkspaceApps(instance.workspace_id);
+  refreshTouchedEntries(instance.workspace_id);
   return instance;
 }
 
@@ -769,29 +958,45 @@ export function getWorkspaceAppState(appId: string): Promise<WorkspaceAppStateRe
 export async function reloadWorkspaceApp(appId: string): Promise<ActiveAppInstance> {
   const instance = await client().reload(appId);
   upsertActiveInCache(instance);
-  void refreshWorkspaceApps(instance.workspace_id);
+  refreshTouchedEntries(instance.workspace_id);
   return instance;
 }
 
 export async function closeWorkspaceApp(appId: string): Promise<void> {
   await client().close(appId);
-  const workspaceId = removeActiveFromCache(appId);
+  const touched = removeActiveFromCache(appId);
   workspaceAppsSelectionStore.closeApp(appId);
-  if (workspaceId) void refreshWorkspaceApps(workspaceId);
+  for (const id of touched) void refreshEntry(id);
 }
 
-export async function deleteSavedWorkspaceApp(workspaceId: string, slug: string): Promise<void> {
-  await client().deleteSaved(workspaceId, slug);
-  const peerKey = currentPeerKey();
-  const entry = entries.get(entryKey(workspaceId, peerKey));
-  if (entry) {
-    updateEntry(workspaceId, {
-      ...entry.snapshot,
-      saved: entry.snapshot.saved.filter((item) => item.slug !== slug),
-      error: null,
-    }, peerKey);
+export async function deleteSavedWorkspaceApp(slug: string, workspaceId?: string): Promise<void> {
+  await client().deleteSaved(slug);
+  const activePeer = currentPeerKey();
+  for (const entry of entries.values()) {
+    if (entry.peerKey !== activePeer) continue;
+    if (entry.snapshot.saved.some((item) => item.slug === slug)) {
+      updateEntry(entry.entryId, {
+        ...entry.snapshot,
+        saved: entry.snapshot.saved.filter((item) => item.slug !== slug),
+        error: null,
+      }, activePeer);
+    }
   }
-  void refreshWorkspaceApps(workspaceId);
+  refreshTouchedEntries(workspaceId);
+}
+
+export function __seedAllAppsForTest(data: WorkspaceAppsListResponse): void {
+  const peerKey = currentPeerKey();
+  const entry = getOrCreateEntry(GLOBAL_ENTRY_ID, peerKey);
+  entry.generation += 1;
+  entry.inFlight = null;
+  updateEntry(GLOBAL_ENTRY_ID, {
+    active: data.active,
+    saved: data.saved,
+    loading: false,
+    loaded: true,
+    error: null,
+  }, peerKey);
 }
 
 export function __seedWorkspaceAppsForTest(workspaceId: string, data: WorkspaceAppsListResponse): void {
@@ -828,14 +1033,14 @@ export function __resetWorkspaceAppsStoreForTest(): void {
   workspaceAppsOrderStore.reset();
 }
 
-function subscribeWorkspace(
-  workspaceId: string | null | undefined,
+function subscribeEntry(
+  entryId: string | null | undefined,
   peerKey: string,
   enabled: boolean,
   listener: () => void,
 ): () => void {
-  if (!workspaceId || !enabled) return () => {};
-  const entry = getOrCreateEntry(workspaceId, peerKey);
+  if (!entryId || !enabled) return () => {};
+  const entry = getOrCreateEntry(entryId, peerKey);
   entry.listeners.add(listener);
   totalSubscribers += 1;
   ensureChangedSubscription();
@@ -846,23 +1051,104 @@ function subscribeWorkspace(
   };
 }
 
-function readWorkspaceSnapshot(
-  workspaceId: string | null | undefined,
+function readEntrySnapshot(
+  entryId: string | null | undefined,
   peerKey: string,
   enabled: boolean,
 ): WorkspaceAppsSnapshot {
-  if (!workspaceId || !enabled) return EMPTY_SNAPSHOT;
-  return entries.get(entryKey(workspaceId, peerKey))?.snapshot ?? EMPTY_SNAPSHOT;
+  if (!entryId || !enabled) return EMPTY_SNAPSHOT;
+  return entries.get(entryKey(entryId, peerKey))?.snapshot ?? EMPTY_SNAPSHOT;
+}
+
+export function useAllApps(enabled = true) {
+  const peerKey = currentPeerKey();
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeEntry(GLOBAL_ENTRY_ID, peerKey, enabled, listener),
+    [peerKey, enabled],
+  );
+  const getSnapshot = useCallback(
+    () => readEntrySnapshot(GLOBAL_ENTRY_ID, peerKey, enabled),
+    [peerKey, enabled],
+  );
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_SNAPSHOT);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const entry = entries.get(entryKey(GLOBAL_ENTRY_ID, peerKey));
+    if (!entry || (!entry.snapshot.loaded && !entry.inFlight)) {
+      void refreshAllApps();
+    }
+  }, [peerKey, enabled]);
+
+  return {
+    ...snapshot,
+    refresh: refreshAllApps,
+    launch: launchWorkspaceApp,
+    install: installWorkspaceApp,
+    uninstall: uninstallWorkspaceApp,
+    save: saveWorkspaceApp,
+    bind: bindWorkspaceApp,
+    reload: reloadWorkspaceApp,
+    close: closeWorkspaceApp,
+    deleteSaved: deleteSavedWorkspaceApp,
+  };
+}
+
+function useScopedApps(scope: AppScope | null, enabled: boolean) {
+  const all = useAllApps(enabled && scope !== null);
+  const filtered = useMemo(
+    () => (scope ? filterAppsByScope(all.active, all.saved, scope) : { active: [], saved: [] }),
+    [all.active, all.saved, scope],
+  );
+  return {
+    ...all,
+    active: filtered.active,
+    saved: filtered.saved,
+    launch: (slug: string, workspaceId?: string) =>
+      scope
+        ? launchWorkspaceApp(slug, scope, workspaceId)
+        : Promise.reject(new Error("App scope required")),
+    install: (slug: string) =>
+      scope
+        ? installWorkspaceApp(slug, scope)
+        : Promise.reject(new Error("App scope required")),
+    uninstall: (slug: string) =>
+      scope
+        ? uninstallWorkspaceApp(slug, scope)
+        : Promise.reject(new Error("App scope required")),
+  };
+}
+
+const GENERAL_SCOPE: AppScope = { kind: "general" };
+
+export function useTeamApps(teamId: string | null | undefined, enabled = true) {
+  const scope = useMemo<AppScope | null>(
+    () => (teamId ? { kind: "team", team_id: teamId } : null),
+    [teamId],
+  );
+  return useScopedApps(scope, enabled);
+}
+
+export function useGeneralApps(enabled = true) {
+  return useScopedApps(GENERAL_SCOPE, enabled);
+}
+
+export function useTabApps(tabId: string | null | undefined, enabled = true) {
+  const scope = useMemo<AppScope | null>(
+    () => (tabId ? { kind: "tab", tab_id: tabId } : null),
+    [tabId],
+  );
+  return useScopedApps(scope, enabled);
 }
 
 export function useWorkspaceApps(workspaceId: string | null | undefined, enabled = true) {
   const peerKey = currentPeerKey();
   const subscribe = useCallback(
-    (listener: () => void) => subscribeWorkspace(workspaceId, peerKey, enabled, listener),
+    (listener: () => void) => subscribeEntry(workspaceId, peerKey, enabled, listener),
     [workspaceId, peerKey, enabled],
   );
   const getSnapshot = useCallback(
-    () => readWorkspaceSnapshot(workspaceId, peerKey, enabled),
+    () => readEntrySnapshot(workspaceId, peerKey, enabled),
     [workspaceId, peerKey, enabled],
   );
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_SNAPSHOT);
@@ -878,11 +1164,16 @@ export function useWorkspaceApps(workspaceId: string | null | undefined, enabled
   return {
     ...snapshot,
     refresh: () => (workspaceId ? refreshWorkspaceApps(workspaceId) : Promise.resolve()),
-    launch: (slug: string) => (workspaceId ? launchWorkspaceApp(workspaceId, slug) : Promise.reject(new Error("Workspace required"))),
+    launch: (slug: string, scope: AppScope = GENERAL_SCOPE) =>
+      workspaceId
+        ? launchWorkspaceApp(slug, scope, workspaceId)
+        : Promise.reject(new Error("Workspace required")),
+    install: installWorkspaceApp,
+    uninstall: uninstallWorkspaceApp,
     save: saveWorkspaceApp,
     bind: bindWorkspaceApp,
     reload: reloadWorkspaceApp,
     close: closeWorkspaceApp,
-    deleteSaved: (slug: string) => (workspaceId ? deleteSavedWorkspaceApp(workspaceId, slug) : Promise.reject(new Error("Workspace required"))),
+    deleteSaved: (slug: string) => deleteSavedWorkspaceApp(slug, workspaceId ?? undefined),
   };
 }

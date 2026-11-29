@@ -17,7 +17,7 @@ export interface SegmentedOption<T extends string> {
 }
 
 interface SegmentedProps<T extends string> {
-  value: T;
+  value: T | null;
   options: readonly SegmentedOption<T>[];
   onChange: (value: T) => void;
   height?: number;
@@ -70,17 +70,19 @@ export function Segmented<T extends string>({
 }: SegmentedProps<T>) {
   const nextKey = useRef(0);
   const [travel, setTravel] = useState<SegmentTravel | null>(null);
-  const activeIndex = Math.max(0, options.findIndex((option) => option.value === value));
+  const rawIndex = value === null ? -1 : options.findIndex((option) => option.value === value);
+  const hasSelection = rawIndex >= 0;
+  const activeIndex = hasSelection ? rawIndex : 0;
   const select = useCallback(
     (index: number) => {
       if (options[index].disabled) return;
-      if (index !== activeIndex) {
+      if (hasSelection && index !== activeIndex) {
         nextKey.current += 1;
         setTravel({ key: nextKey.current, from: activeIndex, to: index });
       }
       onChange(options[index].value);
     },
-    [activeIndex, onChange, options],
+    [activeIndex, hasSelection, onChange, options],
   );
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -143,13 +145,15 @@ export function Segmented<T extends string>({
       style={style}
       onKeyDown={onKeyDown}
     >
-      <span
-        key={travel?.key ?? 0}
-        aria-hidden
-        className={`ct-liquid-segmented__thumb${travel ? " ct-liquid-segmented__thumb--travel" : ""}`}
-        style={thumbStyle}
-        onAnimationEnd={() => setTravel(null)}
-      />
+      {hasSelection && (
+        <span
+          key={travel?.key ?? 0}
+          aria-hidden
+          className={`ct-liquid-segmented__thumb${travel ? " ct-liquid-segmented__thumb--travel" : ""}`}
+          style={thumbStyle}
+          onAnimationEnd={() => setTravel(null)}
+        />
+      )}
       {options.map((option, index) => (
         <button
           key={option.value}
@@ -158,8 +162,8 @@ export function Segmented<T extends string>({
           className="ct-liquid-segmented__option"
           data-value={option.value}
           aria-label={iconOnly ? option.label : undefined}
-          aria-selected={index === activeIndex}
-          tabIndex={index === activeIndex ? 0 : -1}
+          aria-selected={hasSelection && index === activeIndex}
+          tabIndex={hasSelection ? (index === activeIndex ? 0 : -1) : index === 0 ? 0 : -1}
           disabled={option.disabled}
           aria-disabled={option.disabled || undefined}
           title={option.title ?? option.label}

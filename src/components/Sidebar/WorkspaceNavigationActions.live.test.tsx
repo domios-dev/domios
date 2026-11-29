@@ -101,4 +101,12 @@ describe("the workspace Jobs indicator", () => {
     expect(jobsButton().textContent).toContain("1");
     expect(jobsButton().children.length).toBe(before);
   });
+
+  it("renders only Map and Jobs with no workspace-level Apps action", async () => {
+    adapter.read.mockResolvedValueOnce(graph("map-jobs-only"));
+    await render(actions("map-jobs-only", page([cron("a", "map-jobs-only")])));
+    const buttons = Array.from(mounted!.host.querySelectorAll<HTMLButtonElement>("button"));
+    expect(buttons.map((button) => button.textContent?.replace(/\d+/g, "").trim())).toEqual(["Map", "Jobs"]);
+    expect(mounted!.host.querySelector('button[aria-label^="Apps"]')).toBeNull();
+  });
 });

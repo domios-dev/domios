@@ -1,17 +1,26 @@
-import { useMemo } from "react";
+import { useId, useMemo, useState } from "react";
 import { useDndContext, useDroppable } from "@dnd-kit/core";
-import { X } from "lucide-react";
 import {
-  applyWorkspaceAppOrder,
-  partitionWorkspaceAppsByController,
-  useWorkspaceApps,
+  appScopeKey,
+  buildScopedAppItems,
+  filterAppsByScope,
+  launchWorkspaceApp,
+  parseAppAlreadyRunningError,
+  refreshAllApps,
+  sameAppScope,
+  useAllApps,
   useWorkspaceAppsOrder,
   useWorkspaceAppsSelection,
   workspaceAppsSelectionStore,
+  type ActiveAppInstance,
+  type AppScope,
+  type SavedWorkspaceApp,
+  type ScopedAppRowItem,
 } from "../../lib/workspaceApps";
+import { SidebarSectionHeader } from "../Sidebar/SidebarSectionHeader";
 import {
-  APP_OWNER_DROP_PREFIX,
   APP_PREFIX,
+  APP_SCOPE_DROP_PREFIX,
   SortableContext,
   SortableRow,
   type SortableGroupData,
@@ -20,123 +29,270 @@ import {
 import { AppIcon } from "./appIcons";
 import "./workspaceApps.css";
 
-interface WorkspaceAppsSidebarListProps {
+const APPS_DISCLOSURE_STORAGE_KEY = "codeterm.sidebar.apps-disclosures.v1";
+const MAX_STORED_SCOPES = 64;
+const AUTO_EXPAND_MAX_ITEMS = 3;
+
+function readDisclosureMap(): Map<string, boolean> {
+  const map = new Map<string, boolean>();
+  if (typeof localStorage === "undefined") return map;
+  try {
+    const raw = localStorage.getItem(APPS_DISCLOSURE_STORAGE_KEY);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return map;
+    let count = 0;
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (count >= MAX_STORED_SCOPES) break;
+      if (typeof value === "boolean" && key.length > 0) {
+        map.set(key, value);
+        count += 1;
+      }
+    }
+  } catch {
+    // Ignore unavailable or malformed localStorage.
+  }
+  return map;
+}
+
+export function loadScopedAppsDisclosure(scopeKey: string): boolean | null {
+  return readDisclosureMap().get(scopeKey) ?? null;
+}
+
+export function persistScopedAppsDisclosure(scopeKey: string, expanded: boolean): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const map = readDisclosureMap();
+    map.delete(scopeKey);
+    map.set(scopeKey, expanded);
+    while (map.size > MAX_STORED_SCOPES) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+    const obj: Record<string, boolean> = {};
+    for (const [key, value] of map) obj[key] = value;
+    localStorage.setItem(APPS_DISCLOSURE_STORAGE_KEY, JSON.stringify(obj));
+  } catch {
+    // Ignore storage quota or private-mode failures.
+  }
+}
+
+export function resetScopedAppsDisclosureForTest(): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.removeItem(APPS_DISCLOSURE_STORAGE_KEY);
+  } catch {
+    // Ignore storage failures in tests.
+  }
+}
+
+export function defaultAppsSectionExpanded(count: number, storedOverride: boolean | null): boolean {
+  if (storedOverride !== null) return storedOverride;
+  return count <= AUTO_EXPAND_MAX_ITEMS;
+}
+
+export interface ScopedAppsSidebarSectionProps {
+  scope: AppScope;
   workspaceId: string;
-  workspaceTabIds?: ReadonlySet<string> | readonly string[];
+  sectionLabel: string;
+  active?: readonly ActiveAppInstance[];
+  saved?: readonly SavedWorkspaceApp[];
   touchMode?: boolean;
+  testId?: string;
   onOpenApp?: (workspaceId: string, appId: string) => void;
 }
 
-export function WorkspaceAppsSidebarList({
+export function ScopedAppsSidebarSection({
+  scope,
   workspaceId,
-  workspaceTabIds,
+  sectionLabel,
+  active: activeProp,
+  saved: savedProp,
   touchMode = false,
+  testId = "scoped-apps-section",
   onOpenApp,
-}: WorkspaceAppsSidebarListProps) {
-  const { active, close } = useWorkspaceApps(workspaceId);
-  const appOrder = useWorkspaceAppsOrder(workspaceId);
+}: ScopedAppsSidebarSectionProps) {
+  const scopeKey = appScopeKey(scope);
+  const controlled = activeProp !== undefined || savedProp !== undefined;
+  const allApps = useAllApps(!controlled);
+  const appOrder = useWorkspaceAppsOrder(scopeKey);
   const selection = useWorkspaceAppsSelection();
+  const listId = useId();
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(() => loadScopedAppsDisclosure(scopeKey));
+  const [launchingSlug, setLaunchingSlug] = useState<string | null>(null);
 
-  const ownerApps = useMemo(() => {
-    const { ownerApps: unbound } = partitionWorkspaceAppsByController(active, workspaceTabIds);
-    return applyWorkspaceAppOrder(unbound, appOrder);
-  }, [active, workspaceTabIds, appOrder]);
+  const scoped = useMemo(() => {
+    if (controlled) {
+      return {
+        active: activeProp ?? [],
+        saved: savedProp ?? [],
+      };
+    }
+    return filterAppsByScope(allApps.active, allApps.saved, scope);
+  }, [controlled, activeProp, savedProp, allApps.active, allApps.saved, scope]);
+
+  const items = useMemo(
+    () => buildScopedAppItems(scoped.active, scoped.saved, appOrder),
+    [scoped.active, scoped.saved, appOrder],
+  );
 
   const { active: activeDrag } = useDndContext();
   const dragData = activeDrag?.data?.current as SortableGroupData | undefined;
-  const isDraggingBoundApp = Boolean(
+  const isDraggingForeignApp = Boolean(
     dragData?.group === "app"
-    && dragData.workspaceId === workspaceId
-    && dragData.controllerTabId != null,
+    && (!dragData.appScope || !sameAppScope(dragData.appScope, scope)),
   );
 
   const dropData: SortableGroupData = useMemo(
     () => ({
-      group: "app-owner-drop",
-      groupKey: workspaceId,
+      group: "app-scope-drop",
+      groupKey: scopeKey,
       workspaceId,
       controllerTabId: null,
+      targetScope: scope,
     }),
-    [workspaceId],
+    [scopeKey, workspaceId, scope],
   );
   const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: `${APP_OWNER_DROP_PREFIX}${workspaceId}`,
+    id: `${APP_SCOPE_DROP_PREFIX}${scopeKey}`,
     data: dropData,
   });
 
-  if (ownerApps.length === 0 && !isDraggingBoundApp) return null;
+  if (items.length === 0 && !isDraggingForeignApp) return null;
 
-  const sortItems = ownerApps.map((app) => `${APP_PREFIX}${app.app_id}`);
+  const expanded = defaultAppsSectionExpanded(items.length, userExpanded);
+  const openTargetApp = (targetWorkspaceId: string, appId: string) => {
+    if (onOpenApp) onOpenApp(targetWorkspaceId, appId);
+    else workspaceAppsSelectionStore.openApp(targetWorkspaceId, appId);
+  };
+
+  const handleRowClick = async (item: ScopedAppRowItem) => {
+    if (item.activeInstance) {
+      openTargetApp(item.activeInstance.workspace_id || workspaceId, item.activeInstance.app_id);
+      return;
+    }
+    const slug = item.savedApp?.slug ?? item.slug;
+    if (!slug || launchingSlug === slug) return;
+    setLaunchingSlug(slug);
+    try {
+      const launched = await launchWorkspaceApp(slug, scope, workspaceId);
+      openTargetApp(launched.workspace_id || workspaceId, launched.app_id);
+    } catch (error) {
+      const conflict = parseAppAlreadyRunningError(error);
+      if (conflict) {
+        await refreshAllApps();
+        openTargetApp(workspaceId, conflict.app_id);
+      }
+    } finally {
+      setLaunchingSlug((current) => (current === slug ? null : current));
+    }
+  };
+
+  const toggleExpanded = () => {
+    const next = !expanded;
+    setUserExpanded(next);
+    persistScopedAppsDisclosure(scopeKey, next);
+  };
+
+  const runningSortIds = items
+    .filter((item): item is ScopedAppRowItem & { activeInstance: ActiveAppInstance } => item.activeInstance !== null)
+    .map((item) => `${APP_PREFIX}${item.activeInstance.app_id}`);
+
+  const dropHighlight = isDraggingForeignApp && isOver;
 
   return (
-    <div
+    <section
       ref={setDropRef}
-      data-testid="workspace-apps-sidebar-list"
-      data-workspace-id={workspaceId}
-      data-drop-over={isDraggingBoundApp && isOver ? "true" : undefined}
-      className={`workspace-apps-sidebar-list${isDraggingBoundApp ? " is-drop-ready" : ""}${
-        isDraggingBoundApp && isOver ? " is-drop-over" : ""
-      }`}
+      aria-label={sectionLabel}
+      data-testid={testId}
+      data-app-scope={scopeKey}
+      data-drop-over={dropHighlight ? "true" : undefined}
+      className={`sidebar-team-section scoped-apps-section min-w-0${isDraggingForeignApp ? " is-drop-ready" : ""}${dropHighlight ? " is-drop-over" : ""}`}
     >
-      <SortableContext items={sortItems} strategy={verticalListSortingStrategy}>
-        {ownerApps.map((app) => {
-          const isActive = selection.activeAppId === app.app_id;
-          const open = () => {
-            if (onOpenApp) onOpenApp(workspaceId, app.app_id);
-            else workspaceAppsSelectionStore.openApp(workspaceId, app.app_id);
-          };
-          return (
-            <SortableRow
-              key={app.app_id}
-              id={`${APP_PREFIX}${app.app_id}`}
-              data={{
-                group: "app",
-                groupKey: `owner:${workspaceId}`,
-                workspaceId,
-                controllerTabId: null,
-              }}
-            >
-              <div
-                data-testid="workspace-app-sidebar-row"
-                data-app-id={app.app_id}
-                className={`workspace-app-sidebar-row${isActive ? " is-active" : ""}${touchMode ? " is-touch" : ""}`}
-              >
-                <button
-                  type="button"
-                  className="workspace-app-sidebar-main"
-                  aria-current={isActive ? "page" : undefined}
-                  aria-label={app.title}
-                  title={app.title}
-                  onClick={open}
-                >
-                  <AppIcon icon={app.icon} size={touchMode ? 15 : 13} />
-                  <span className="workspace-app-sidebar-title">{app.title}</span>
-                </button>
-                <button
-                  type="button"
-                  className="workspace-app-sidebar-close"
-                  aria-label={`Close app ${app.title}`}
-                  title={`Close ${app.title}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    void close(app.app_id).catch(() => undefined);
-                  }}
-                >
-                  <X size={12} strokeWidth={2} aria-hidden="true" />
-                </button>
-              </div>
-            </SortableRow>
-          );
-        })}
-      </SortableContext>
-      {ownerApps.length === 0 && isDraggingBoundApp && (
-        <div
-          data-testid="workspace-apps-owner-drop-zone"
-          className="workspace-apps-owner-drop-hint"
+      {items.length > 0 && (
+        <SidebarSectionHeader
+          kind="apps"
+          count={items.length}
+          expanded={expanded}
+          aria-controls={listId}
+          touchMode={touchMode}
+          data-testid="apps-collapse-toggle"
+          onClick={toggleExpanded}
+        />
+      )}
+      {items.length > 0 && (
+        <ul
+          id={listId}
+          aria-label={sectionLabel}
+          hidden={!expanded}
+          className="sidebar-team-member-list scoped-apps-list min-w-0"
         >
-          Drop to unbind
+          <SortableContext items={runningSortIds} strategy={verticalListSortingStrategy}>
+            {items.map((item) => {
+              const isSelected = Boolean(
+                item.activeInstance && selection.activeAppId === item.activeInstance.app_id,
+              );
+              const rowContent = (
+                <div
+                  data-testid="scoped-app-row"
+                  data-app-id={item.activeInstance?.app_id}
+                  data-app-slug={item.slug ?? undefined}
+                  data-running={item.running ? "true" : "false"}
+                  className={`scoped-app-row${isSelected ? " is-active" : ""}${touchMode ? " is-touch" : ""}`}
+                >
+                  <button
+                    type="button"
+                    className="scoped-app-row-main"
+                    aria-current={isSelected ? "page" : undefined}
+                    aria-label={item.running ? `${item.title}, running` : item.title}
+                    title={item.title}
+                    disabled={Boolean(!item.running && item.slug && launchingSlug === item.slug)}
+                    onClick={() => void handleRowClick(item)}
+                  >
+                    <span className="scoped-app-icon-tile" aria-hidden="true">
+                      <AppIcon icon={item.icon} size={touchMode ? 13 : 11} />
+                    </span>
+                    <span className="scoped-app-title">{item.title}</span>
+                    {item.running && (
+                      <span className="scoped-app-running" data-testid="scoped-app-running">
+                        <span className="scoped-app-running-dot" aria-hidden="true" />
+                        <span>running</span>
+                      </span>
+                    )}
+                  </button>
+                </div>
+              );
+
+              if (!item.activeInstance) {
+                return <li key={item.key}>{rowContent}</li>;
+              }
+
+              return (
+                <li key={item.key}>
+                  <SortableRow
+                    id={`${APP_PREFIX}${item.activeInstance.app_id}`}
+                    data={{
+                      group: "app",
+                      groupKey: scopeKey,
+                      workspaceId: item.activeInstance.workspace_id || workspaceId,
+                      controllerTabId: null,
+                      appScope: scope,
+                    }}
+                  >
+                    {rowContent}
+                  </SortableRow>
+                </li>
+              );
+            })}
+          </SortableContext>
+        </ul>
+      )}
+      {items.length === 0 && isDraggingForeignApp && (
+        <div data-testid="scoped-apps-drop-zone" className="workspace-apps-owner-drop-hint">
+          {scope.kind === "team" ? "Drop to assign to team" : "Drop to move to General"}
         </div>
       )}
-    </div>
+    </section>
   );
 }

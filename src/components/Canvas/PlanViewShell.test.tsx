@@ -106,7 +106,7 @@ test("PlanViewShell defaults to board mode", async () => {
   assert(shell?.getAttribute("data-plan-view-mode") === "board", "default mode attr");
   const modeLabels = Array.from(host.querySelectorAll('[data-testid="plan-view-mode-switch"] [role="tab"]'))
     .map((tab) => tab.textContent?.trim());
-  assert(modeLabels.join(",") === "Board,Spec,Plan,Tasks", `switcher entries=${modeLabels.join(",")}`);
+  assert(modeLabels.join(",") === "Board,Apps,Jobs,Spec,Plan,Tasks", `switcher entries=${modeLabels.join(",")}`);
   assert(!modeLabels.includes("List") && !modeLabels.includes("Canvas"), "parked views absent from switcher");
   const missionControl = panelFor(host, "mission-control-plan-surface");
   assert(missionControl && !missionControl.hasAttribute("hidden"), "mission control visible");

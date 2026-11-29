@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { sidebarSectionModel, type SidebarSectionKind } from "./sidebarSectionModel";
-for (const kind of ["managers", "workers", "agents", "utilities", "jobs", "services"] satisfies SidebarSectionKind[]) {
+for (const kind of ["apps", "managers", "workers", "agents", "utilities", "jobs", "services"] satisfies SidebarSectionKind[]) {
   const idle = sidebarSectionModel(kind, 6);
   assert.equal(idle.label, `${kind.toUpperCase()} 6`);
   assert.equal(idle.activity, null);

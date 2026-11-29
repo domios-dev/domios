@@ -17,9 +17,17 @@ import { inventoryGroupVisibility } from "./generalInventoryModel";
 import { useGeneralJobs } from "./useGeneralJobs";
 import { isJobRunning, jobStateLabel, mergedJobId, type MergedJob } from "../Jobs/jobsModel";
 import { openTabJob } from "../Jobs/useTabJobs";
+import {
+  useGeneralApps,
+  type ActiveAppInstance,
+  type SavedWorkspaceApp,
+} from "../../lib/workspaceApps";
+import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
 
 const STORAGE_KEY = "codeterm.sidebar.general-disclosures";
 type GroupName = "Jobs" | "Services" | "Utility shells";
+const EMPTY_ACTIVE_APPS: readonly ActiveAppInstance[] = [];
+const EMPTY_SAVED_APPS: readonly SavedWorkspaceApp[] = [];
 
 function readExpanded(name: GroupName): boolean {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}")[name] === true; }
@@ -58,9 +66,15 @@ export interface GeneralInventoryProps {
   rowState?: Pick<SidebarOwnerTabRowProps, "tabStatuses" | "tabAttentionByTab" | "planIndex" | "closingTabIds" | "appearingTabIds" | "orchestrators" | "uiFontScale">;
 }
 
-export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
+export interface GeneralInventoryAppsProp {
+  active: readonly ActiveAppInstance[];
+  saved: readonly SavedWorkspaceApp[];
+}
+
+export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, apps, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
   inventory: MeshDataResult;
   jobs: readonly MergedJob[];
+  apps?: GeneralInventoryAppsProp;
   jobsFailed?: boolean;
   onOpenJob?: (job: MergedJob) => void;
   onJobsChanged?: () => void;
@@ -78,6 +92,15 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
       onOpen={() => setDrawer({ kind: "service", id: row.resource.id, sourcePeerId: row.resource.source_peer_id ?? row.resource.source_peer })} />
   </li>);
   return <div className="min-w-0">
+    <ScopedAppsSidebarSection
+      scope={{ kind: "general" }}
+      workspaceId={generalWorkspaceId}
+      sectionLabel="Apps"
+      active={apps?.active ?? EMPTY_ACTIVE_APPS}
+      saved={apps?.saved ?? EMPTY_SAVED_APPS}
+      touchMode={touchMode}
+      testId="general-apps-section"
+    />
     <InventoryGroup name="Jobs" count={localJobs.length} working={localJobs.filter(isJobRunning).length} touchMode={touchMode} onShowAll={onShowAllJobs}>
       {localJobs.map((job) => <li key={`${job.kind}:${mergedJobId(job)}`}>
         {job.kind === "cron" ? <SidebarCronRow job={job.cron} tabs={tabs} onDeleted={onJobsChanged} />
@@ -115,5 +138,6 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
 export function GeneralInventory(props: GeneralInventoryProps) {
   const inventory = useMeshData(0);
   const { jobs, failed, refresh } = useGeneralJobs(props.workspaces, props.generalWorkspaceId);
-  return <GeneralInventorySections {...props} inventory={inventory} jobs={jobs} jobsFailed={failed} onJobsChanged={refresh} />;
+  const generalApps = useGeneralApps();
+  return <GeneralInventorySections {...props} inventory={inventory} jobs={jobs} apps={{ active: generalApps.active, saved: generalApps.saved }} jobsFailed={failed} onJobsChanged={refresh} />;
 }

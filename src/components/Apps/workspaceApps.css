@@ -7,6 +7,123 @@
   transition: background-color 120ms ease, outline-color 120ms ease;
 }
 
+.scoped-apps-section {
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  transition: background-color 120ms ease, outline-color 120ms ease;
+}
+
+.scoped-apps-section.is-drop-ready {
+  min-height: 28px;
+}
+
+.scoped-apps-section.is-drop-over {
+  background: color-mix(in srgb, var(--ct-accent) 10%, transparent);
+  outline: 1.5px solid var(--ct-accent);
+  outline-offset: -1.5px;
+}
+
+.scoped-apps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.scoped-app-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  min-height: 28px;
+  margin: 0 6px 1px 12px;
+  border-radius: 5px;
+  color: var(--ct-muted-fg);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.scoped-app-row.is-touch {
+  min-height: 40px;
+}
+
+.scoped-app-row:hover {
+  background: var(--ct-hover);
+  color: var(--ct-fg);
+}
+
+.scoped-app-row.is-active {
+  background: var(--ct-active);
+  color: var(--ct-fg);
+}
+
+.scoped-app-row-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  border: 0;
+  padding: 4px 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.scoped-app-row.is-touch .scoped-app-row-main {
+  min-height: 40px;
+  padding: 6px 8px;
+}
+
+.scoped-app-row-main:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: -2px;
+  border-radius: 5px;
+}
+
+.scoped-app-row-main:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.scoped-app-icon-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
+  color: var(--ct-muted-fg);
+  flex-shrink: 0;
+}
+
+.scoped-app-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--ct-fg);
+}
+
+.scoped-app-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--ct-muted-fg);
+}
+
+.scoped-app-running-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ct-green);
+  flex-shrink: 0;
+}
+
 .workspace-apps-sidebar-list.is-drop-ready {
   min-height: 28px;
 }

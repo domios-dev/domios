@@ -39,13 +39,15 @@ import { showsChecklist } from "./agentChecklistModel";
 import { useNeighborGatewayIds } from "../Neighbors/neighborGateways";
 import {
   applyWorkspaceAppOrder,
+  filterAppsByScope,
   partitionWorkspaceAppsByController,
-  useWorkspaceApps,
+  useAllApps,
   useWorkspaceAppsOrder,
   useWorkspaceAppsSelection,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
+import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
 
 import {
   addableTeamRoles,
@@ -243,10 +245,10 @@ export function SidebarWorkspaceTabs({
   const configuredFilter = useSidebarMachineFilter();
   const filter = useContext(SidebarWholeWorkspace) ? "all" : configuredFilter;
   const { jobs: workspaceCrons, refresh: refreshCrons } = useWorkspaceCrons(ws.id);
-  const { active: activeApps, close: closeWorkspaceAppRow } = useWorkspaceApps(ws.id);
+  const { active: activeApps, saved: savedApps, close: closeWorkspaceAppRow } = useAllApps();
   const appOrder = useWorkspaceAppsOrder(ws.id);
   const appSelection = useWorkspaceAppsSelection();
-  const activeAppId = appSelection.activeAppWorkspaceId === ws.id ? appSelection.activeAppId : null;
+  const activeAppId = appSelection.activeAppId;
   const conciergeIds = useNeighborGatewayIds();
   // A tab bound to a Neighbor lives under that Neighbor, wherever it was created.
   const sortedTabs = useMemo(
@@ -500,6 +502,8 @@ export function SidebarWorkspaceTabs({
         }
       : undefined;
     const teamCrons = workspaceCrons.filter((job) => job.team_id === teamId);
+    const teamApps = filterAppsByScope(activeApps, savedApps, { kind: "team", team_id: teamId });
+    const teamAppsLabel = `${plan?.title.trim() || team.name?.trim() || "Team"} apps`;
 
     rows.push(
       <SortableRow
@@ -517,6 +521,17 @@ export function SidebarWorkspaceTabs({
         plan={plan}
         planCountMeta={planCountMeta}
         tabs={tabs}
+        appsSection={
+          <ScopedAppsSidebarSection
+            scope={{ kind: "team", team_id: teamId }}
+            workspaceId={ws.id}
+            sectionLabel={teamAppsLabel}
+            active={teamApps.active}
+            saved={teamApps.saved}
+            touchMode={touchMode}
+            testId="team-apps-section"
+          />
+        }
         workingManagerCount={countWorkingTabs(managers.map((member) => member.tab), tabStatuses)}
         workingAgentCount={countWorkingTabs(agents.map((member) => member.tab), tabStatuses)}
         workingTerminalCount={countWorkingTabs(terminals.map((member) => member.tab), tabStatuses)}

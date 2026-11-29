@@ -1,4 +1,4 @@
-const SECTION_LABELS = { managers: "MANAGERS", workers: "WORKERS", agents: "AGENTS", utilities: "UTILITIES", jobs: "JOBS", services: "SERVICES" } as const;
+const SECTION_LABELS = { apps: "APPS", managers: "MANAGERS", workers: "WORKERS", agents: "AGENTS", utilities: "UTILITIES", jobs: "JOBS", services: "SERVICES" } as const;
 export type SidebarSectionKind = keyof typeof SECTION_LABELS;
 
 export function sidebarSectionModel(kind: SidebarSectionKind, count: number, working = 0, hiddenAttention = 0) {
