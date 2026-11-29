@@ -1,5 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { BookmarkPlus, Check, ChevronDown, RotateCw, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  BookmarkPlus,
+  Check,
+  ChevronDown,
+  Copy,
+  Link2,
+  Maximize2,
+  Minus,
+  MoreVertical,
+  PanelRight,
+  PictureInPicture2,
+  RotateCw,
+  X,
+} from "lucide-react";
 import {
   bindWorkspaceApp,
   closeWorkspaceApp,
@@ -7,6 +20,7 @@ import {
   peekLocalWorkspaceAppOrigin,
   reloadWorkspaceApp,
   saveWorkspaceApp,
+  setWorkspaceAppHandles,
   slugifyAppTitle,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
@@ -14,6 +28,7 @@ import { relayTarget } from "../../lib/webApi";
 import { AppIcon, controllerTabLabel } from "./appIcons";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
+import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
 import "./workspaceApps.css";
 
 export interface WorkspaceAppAgentTab {
@@ -24,6 +39,16 @@ export interface WorkspaceAppAgentTab {
 export interface WorkspaceAppViewProps {
   app: ActiveAppInstance;
   agentTabs: readonly WorkspaceAppAgentTab[];
+  workspaceName?: string;
+  mode?: WorkspaceAppWindowMode;
+  collapsed?: boolean;
+  isDragging?: boolean;
+  pointerShieldActive?: boolean;
+  onModeChange?: (mode: WorkspaceAppWindowMode) => void;
+  onCollapsedChange?: (collapsed: boolean) => void;
+  onHeaderPointerDown?: (event: ReactPointerEvent<HTMLElement>) => void;
+  onResizePointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onResizeKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
   onClose?: () => void;
   onAppUpdated?: (next: ActiveAppInstance) => void;
 }
@@ -31,15 +56,29 @@ export interface WorkspaceAppViewProps {
 export function WorkspaceAppView({
   app,
   agentTabs,
+  workspaceName,
+  mode = "full",
+  collapsed = false,
+  isDragging = false,
+  pointerShieldActive = false,
+  onModeChange,
+  onCollapsedChange,
+  onHeaderPointerDown,
+  onResizePointerDown,
+  onResizeKeyDown,
   onClose,
   onAppUpdated,
 }: WorkspaceAppViewProps) {
   const [bindMenuOpen, setBindMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [handlesOpen, setHandlesOpen] = useState(false);
   const [saveTitle, setSaveTitle] = useState(app.title);
   const [saveSlug, setSaveSlug] = useState(app.slug ?? slugifyAppTitle(app.title));
+  const [handlesDraft, setHandlesDraft] = useState((app.open_handles ?? []).join(", "));
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const remotePeerId = relayTarget()?.id ?? null;
   const [localAppOrigin, setLocalAppOrigin] = useState<string | null>(() =>
@@ -48,7 +87,9 @@ export function WorkspaceAppView({
   const [originError, setOriginError] = useState<string | null>(null);
 
   const bindAnchorRef = useRef<HTMLDivElement | null>(null);
+  const moreAnchorRef = useRef<HTMLDivElement | null>(null);
   const saveAnchorRef = useRef<HTMLDivElement | null>(null);
+  const localNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!remotePeerId) {
@@ -75,11 +116,27 @@ export function WorkspaceAppView({
     };
   }, [remotePeerId]);
 
+  useEffect(() => {
+    return () => {
+      if (localNoticeTimerRef.current) clearTimeout(localNoticeTimerRef.current);
+    };
+  }, []);
+
+  const showLocalNotice = (text: string) => {
+    setLocalNotice(text);
+    if (localNoticeTimerRef.current) clearTimeout(localNoticeTimerRef.current);
+    localNoticeTimerRef.current = setTimeout(() => {
+      localNoticeTimerRef.current = null;
+      setLocalNotice(null);
+    }, 2400);
+  };
+
   const tabTitles = useMemo(
     () => Object.fromEntries(agentTabs.map((tab) => [tab.id, tab.title])),
     [agentTabs],
   );
   const controllerLabel = controllerTabLabel(app, tabTitles);
+  const scopeLabel = controllerLabel ?? (workspaceName?.trim() || "General");
   const resolvedUrls = useMemo(
     () => resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin),
     [app, remotePeerId, localAppOrigin],
@@ -90,26 +147,49 @@ export function WorkspaceAppView({
   );
   const { iframeRef, handleIframeLoad, notice } = useWorkspaceAppBridge(bridgeApp, controllerLabel);
 
+  const openHandlesSignature = (app.open_handles ?? []).join(",");
+
   useEffect(() => {
     setSaveTitle(app.title);
     setSaveSlug(app.slug ?? slugifyAppTitle(app.title));
   }, [app.app_id, app.title, app.slug]);
 
   useEffect(() => {
-    if (!bindMenuOpen && !saveOpen) return;
+    setHandlesDraft((app.open_handles ?? []).join(", "));
+  }, [app.app_id, openHandlesSignature]);
+
+  useEffect(() => {
+    if (!bindMenuOpen && !moreMenuOpen && !saveOpen && !handlesOpen) return;
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
       if (bindMenuOpen && bindAnchorRef.current && target && !bindAnchorRef.current.contains(target)) {
         setBindMenuOpen(false);
       }
-      if (saveOpen && saveAnchorRef.current && target && !saveAnchorRef.current.contains(target)) {
+      if (
+        (moreMenuOpen || handlesOpen) &&
+        moreAnchorRef.current &&
+        target &&
+        !moreAnchorRef.current.contains(target)
+      ) {
+        setMoreMenuOpen(false);
+        setHandlesOpen(false);
+      }
+      if (
+        saveOpen &&
+        saveAnchorRef.current &&
+        target &&
+        !saveAnchorRef.current.contains(target) &&
+        (!moreAnchorRef.current || !moreAnchorRef.current.contains(target))
+      ) {
         setSaveOpen(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setBindMenuOpen(false);
+        setMoreMenuOpen(false);
         setSaveOpen(false);
+        setHandlesOpen(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -118,7 +198,14 @@ export function WorkspaceAppView({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [bindMenuOpen, saveOpen]);
+  }, [bindMenuOpen, moreMenuOpen, saveOpen, handlesOpen]);
+
+  const closeAllMenus = () => {
+    setBindMenuOpen(false);
+    setMoreMenuOpen(false);
+    setSaveOpen(false);
+    setHandlesOpen(false);
+  };
 
   const handleBind = async (controllerTabId: string | null) => {
     setBusyAction("bind");
@@ -143,6 +230,41 @@ export function WorkspaceAppView({
       const updated = await saveWorkspaceApp(app.app_id, { title, slug });
       onAppUpdated?.(updated);
       setSaveOpen(false);
+      showLocalNotice("Saved to workspace");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCopyUrl = async () => {
+    setMoreMenuOpen(false);
+    const urlToCopy = resolvedUrls?.iframeUrl ?? app.serve_url;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(urlToCopy);
+        showLocalNotice("URL copied");
+      } else {
+        showLocalNotice(urlToCopy);
+      }
+    } catch {
+      setActionError("Could not copy URL");
+    }
+  };
+
+  const handleSaveHandles = async () => {
+    setBusyAction("handles");
+    setActionError(null);
+    try {
+      const parsed = handlesDraft
+        .split(/[,\n]/)
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+      const updated = await setWorkspaceAppHandles(app.app_id, parsed);
+      onAppUpdated?.(updated);
+      setHandlesOpen(false);
+      showLocalNotice("Handles updated");
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -179,181 +301,468 @@ export function WorkspaceAppView({
     }
   };
 
+  const isFloating = mode === "floating";
+  const isCollapsedPill = isFloating && collapsed;
+  const activeNotice = notice ?? (localNotice ? { kind: "info" as const, text: localNotice } : null);
+
   return (
     <div
       data-testid="workspace-app-view"
       data-app-id={app.app_id}
-      className="workspace-app-view"
+      data-window-mode={mode}
+      data-collapsed={isCollapsedPill ? "true" : undefined}
+      className={`workspace-app-view is-mode-${mode}${isCollapsedPill ? " is-collapsed" : ""}`}
     >
-      <header className="workspace-app-header">
-        <div className="workspace-app-header-left">
-          <AppIcon icon={app.icon} size={15} />
-          <span className="workspace-app-header-title">{app.title}</span>
-          {!app.saved && (
-            <span className="workspace-app-badge is-ephemeral">
-              Unsaved — will clear on close
+      {isCollapsedPill ? (
+        <header
+          data-testid="workspace-app-float-pill"
+          data-dragging={isDragging ? "true" : undefined}
+          className="workspace-app-float-pill"
+          onPointerDown={onHeaderPointerDown}
+        >
+          <span className="workspace-app-icon-tile">
+            <AppIcon icon={app.icon} size={13} />
+          </span>
+          <span className="workspace-app-pill-title">{app.title}</span>
+          <span
+            className={`workspace-app-live-dot${controllerLabel ? " is-bound" : ""}`}
+            aria-hidden="true"
+          />
+          <button
+            type="button"
+            data-testid="workspace-app-expand-btn"
+            className="workspace-app-ico-btn is-sm"
+            aria-label="Expand floating window"
+            title="Expand floating window"
+            onClick={() => onCollapsedChange?.(false)}
+          >
+            <Maximize2 size={13} aria-hidden="true" />
+          </button>
+        </header>
+      ) : (
+        <header
+          data-testid="workspace-app-header"
+          data-dragging={isDragging ? "true" : undefined}
+          className={`workspace-app-header${isFloating ? " is-compact" : ""}`}
+          onPointerDown={isFloating ? onHeaderPointerDown : undefined}
+        >
+          <div className="workspace-app-header-left">
+            <span className="workspace-app-icon-tile">
+              <AppIcon icon={app.icon} size={isFloating ? 13 : 14} />
             </span>
-          )}
-          {notice && (
-            <span
-              role="status"
-              data-testid="workspace-app-bridge-notice"
-              className={`workspace-app-notice${notice.kind === "warn" ? " is-warn" : ""}`}
-            >
-              {notice.text}
+            <span className="workspace-app-header-title">{app.title}</span>
+            <span className="workspace-app-header-sep" aria-hidden="true">
+              ·
             </span>
-          )}
-          {actionError && (
-            <span role="alert" className="workspace-app-notice is-warn">
-              {actionError}
-            </span>
-          )}
-        </div>
-
-        <div className="workspace-app-header-right">
-          <div ref={bindAnchorRef} className="workspace-app-popover-anchor">
-            <button
-              type="button"
-              data-testid="workspace-app-bind-trigger"
-              className="workspace-app-btn"
-              aria-haspopup="menu"
-              aria-expanded={bindMenuOpen}
-              aria-label="Bind to agent"
-              disabled={busyAction === "bind"}
-              onClick={() => {
-                setSaveOpen(false);
-                setBindMenuOpen((open) => !open);
-              }}
-            >
-              {controllerLabel && <span className="workspace-app-live-dot" aria-hidden="true" />}
-              <span>{controllerLabel ? `Controlled by ${controllerLabel}` : "Owner only"}</span>
-              <ChevronDown size={12} aria-hidden="true" />
-            </button>
-            {bindMenuOpen && (
-              <div
-                role="menu"
-                aria-label="Bind app controller"
-                className="workspace-app-popover"
+            <div ref={bindAnchorRef} className="workspace-app-popover-anchor">
+              <button
+                type="button"
+                data-testid="workspace-app-bind-trigger"
+                className="workspace-app-owner-btn"
+                aria-haspopup="menu"
+                aria-expanded={bindMenuOpen}
+                aria-label="Change controlling tab or scope"
+                title="Change controlling tab or scope"
+                disabled={busyAction === "bind"}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setSaveOpen(false);
+                  setHandlesOpen(false);
+                  setBindMenuOpen((open) => !open);
+                }}
               >
-                {agentTabs.map((tab) => {
-                  const selected = app.controller_tab_id === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="menuitem"
-                      className={`workspace-app-menu-item${selected ? " is-selected" : ""}`}
-                      onClick={() => void handleBind(tab.id)}
-                    >
-                      <span>{tab.title}</span>
-                      {selected && <Check size={12} aria-hidden="true" />}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={`workspace-app-menu-item${app.controller_tab_id === null ? " is-selected" : ""}`}
-                  onClick={() => void handleBind(null)}
+                {controllerLabel && (
+                  <span className="workspace-app-live-dot is-bound" aria-hidden="true" />
+                )}
+                <span className="workspace-app-owner-label">{scopeLabel}</span>
+                <ChevronDown size={12} aria-hidden="true" />
+              </button>
+              {bindMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Bind app controller"
+                  className="workspace-app-popover is-align-left"
                 >
-                  <span>Owner only (unbind)</span>
-                  {app.controller_tab_id === null && <Check size={12} aria-hidden="true" />}
-                </button>
-              </div>
+                  {agentTabs.map((tab) => {
+                    const selected = app.controller_tab_id === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="menuitem"
+                        className={`workspace-app-menu-item${selected ? " is-selected" : ""}`}
+                        onClick={() => void handleBind(tab.id)}
+                      >
+                        <span>{tab.title}</span>
+                        {selected && <Check size={12} aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`workspace-app-menu-item${app.controller_tab_id === null ? " is-selected" : ""}`}
+                    onClick={() => void handleBind(null)}
+                  >
+                    <span>Owner only (unbind)</span>
+                    {app.controller_tab_id === null && <Check size={12} aria-hidden="true" />}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {activeNotice && (
+              <span
+                role="status"
+                data-testid="workspace-app-bridge-notice"
+                className={`workspace-app-notice${activeNotice.kind === "warn" ? " is-warn" : ""}`}
+              >
+                {activeNotice.text}
+              </span>
+            )}
+            {actionError && (
+              <span role="alert" className="workspace-app-notice is-warn">
+                {actionError}
+              </span>
             )}
           </div>
 
-          {!app.saved && (
-            <div ref={saveAnchorRef} className="workspace-app-popover-anchor">
-              <button
-                type="button"
-                data-testid="workspace-app-save-trigger"
-                className="workspace-app-btn"
-                aria-expanded={saveOpen}
-                onClick={() => {
-                  setBindMenuOpen(false);
-                  setSaveOpen((open) => !open);
-                }}
-              >
-                <BookmarkPlus size={12} aria-hidden="true" />
-                <span>Save to Workspace</span>
-              </button>
-              {saveOpen && (
-                <form
-                  className="workspace-app-popover"
-                  aria-label="Save app to workspace"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void handleSave();
+          <div
+            className="workspace-app-header-right"
+            onPointerDown={isFloating ? (event) => event.stopPropagation() : undefined}
+          >
+            {mode === "full" && (
+              <>
+                <button
+                  type="button"
+                  data-testid="workspace-app-dock-btn"
+                  className="workspace-app-ico-btn"
+                  aria-label="Dock right (Split)"
+                  title="Dock right (side-by-side with chat)"
+                  onClick={() => {
+                    closeAllMenus();
+                    onModeChange?.("docked");
                   }}
                 >
-                  <input
-                    type="text"
-                    className="workspace-app-input"
-                    aria-label="Save app title"
-                    value={saveTitle}
-                    onChange={(event) => setSaveTitle(event.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="workspace-app-input"
-                    aria-label="Save app slug"
-                    value={saveSlug}
-                    onChange={(event) => setSaveSlug(event.target.value)}
-                  />
-                  <div className="workspace-app-card-actions">
+                  <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="workspace-app-float-btn"
+                  className="workspace-app-ico-btn"
+                  aria-label="Float window"
+                  title="Float as draggable window"
+                  onClick={() => {
+                    closeAllMenus();
+                    onModeChange?.("floating");
+                  }}
+                >
+                  <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <span className="workspace-app-sep-v" aria-hidden="true" />
+                <button
+                  type="button"
+                  data-testid="workspace-app-reload-btn"
+                  className="workspace-app-ico-btn"
+                  aria-label="Reload app"
+                  title="Reload app"
+                  disabled={busyAction === "reload"}
+                  onClick={() => void handleReload()}
+                >
+                  <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              </>
+            )}
+
+            {mode === "docked" && (
+              <>
+                <button
+                  type="button"
+                  data-testid="workspace-app-full-btn"
+                  className="workspace-app-ico-btn is-active"
+                  aria-label="Return to full tab"
+                  title="Return to full tab"
+                  onClick={() => {
+                    closeAllMenus();
+                    onModeChange?.("full");
+                  }}
+                >
+                  <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="workspace-app-float-btn"
+                  className="workspace-app-ico-btn"
+                  aria-label="Float window"
+                  title="Float as overlay window"
+                  onClick={() => {
+                    closeAllMenus();
+                    onModeChange?.("floating");
+                  }}
+                >
+                  <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="workspace-app-reload-btn"
+                  className="workspace-app-ico-btn"
+                  aria-label="Reload app"
+                  title="Reload app"
+                  disabled={busyAction === "reload"}
+                  onClick={() => void handleReload()}
+                >
+                  <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              </>
+            )}
+
+            {mode === "floating" && (
+              <>
+                <button
+                  type="button"
+                  data-testid="workspace-app-dock-btn"
+                  className="workspace-app-ico-btn is-sm"
+                  aria-label="Dock right"
+                  title="Dock right"
+                  onClick={() => {
+                    closeAllMenus();
+                    onModeChange?.("docked");
+                  }}
+                >
+                  <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="workspace-app-full-btn"
+                  className="workspace-app-ico-btn is-sm"
+                  aria-label="Return to full tab"
+                  title="Return to full tab"
+                  onClick={() => {
+                    closeAllMenus();
+                    onModeChange?.("full");
+                  }}
+                >
+                  <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="workspace-app-collapse-btn"
+                  className="workspace-app-ico-btn is-sm"
+                  aria-label="Collapse to floating pill"
+                  title="Collapse to floating pill"
+                  onClick={() => {
+                    closeAllMenus();
+                    onCollapsedChange?.(true);
+                  }}
+                >
+                  <Minus size={14} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </>
+            )}
+
+            {!isFloating && !app.saved && (
+              <div ref={saveAnchorRef} className="workspace-app-popover-anchor">
+                <button
+                  type="button"
+                  data-testid="workspace-app-save-trigger"
+                  className="workspace-app-ico-btn"
+                  aria-label="Save to workspace"
+                  title="Save to workspace"
+                  aria-expanded={saveOpen}
+                  onClick={() => {
+                    setBindMenuOpen(false);
+                    setMoreMenuOpen(false);
+                    setHandlesOpen(false);
+                    setSaveOpen((open) => !open);
+                  }}
+                >
+                  <BookmarkPlus size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                {saveOpen && (
+                  <form
+                    className="workspace-app-popover"
+                    aria-label="Save app to workspace"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleSave();
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="workspace-app-input"
+                      aria-label="Save app title"
+                      value={saveTitle}
+                      onChange={(event) => setSaveTitle(event.target.value)}
+                    />
+                    <input
+                      type="text"
+                      className="workspace-app-input"
+                      aria-label="Save app slug"
+                      value={saveSlug}
+                      onChange={(event) => setSaveSlug(event.target.value)}
+                    />
+                    <div className="workspace-app-card-actions">
+                      <button
+                        type="submit"
+                        className="workspace-app-btn is-primary"
+                        disabled={busyAction === "save"}
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        className="workspace-app-btn"
+                        onClick={() => setSaveOpen(false)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {!isFloating && (
+              <div ref={moreAnchorRef} className="workspace-app-popover-anchor">
+                <button
+                  type="button"
+                  data-testid="workspace-app-more-trigger"
+                  className="workspace-app-ico-btn"
+                  aria-label="More actions"
+                  title="More actions (Save, Copy URL, Open Handles)"
+                  aria-haspopup="menu"
+                  aria-expanded={moreMenuOpen}
+                  onClick={() => {
+                    setBindMenuOpen(false);
+                    setSaveOpen(false);
+                    setHandlesOpen(false);
+                    setMoreMenuOpen((open) => !open);
+                  }}
+                >
+                  <MoreVertical size={14} strokeWidth={2} aria-hidden="true" />
+                </button>
+                {moreMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="App more actions"
+                    className="workspace-app-popover"
+                  >
+                    {!app.saved && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="workspace-app-menu-item"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setSaveOpen(true);
+                        }}
+                      >
+                        <span className="workspace-app-menu-item-label">
+                          <BookmarkPlus size={13} aria-hidden="true" />
+                          <span>Save to workspace</span>
+                        </span>
+                      </button>
+                    )}
                     <button
-                      type="submit"
-                      className="workspace-app-btn is-primary"
-                      disabled={busyAction === "save"}
+                      type="button"
+                      role="menuitem"
+                      className="workspace-app-menu-item"
+                      onClick={() => void handleCopyUrl()}
                     >
-                      Save
+                      <span className="workspace-app-menu-item-label">
+                        <Copy size={13} aria-hidden="true" />
+                        <span>Copy URL</span>
+                      </span>
                     </button>
                     <button
                       type="button"
-                      className="workspace-app-btn"
-                      onClick={() => setSaveOpen(false)}
+                      role="menuitem"
+                      className="workspace-app-menu-item"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setHandlesOpen(true);
+                      }}
                     >
-                      Cancel
+                      <span className="workspace-app-menu-item-label">
+                        <Link2 size={13} aria-hidden="true" />
+                        <span>Open handles</span>
+                      </span>
+                      <span className="workspace-app-menu-item-meta">
+                        {(app.open_handles ?? []).length}
+                      </span>
                     </button>
                   </div>
-                </form>
-              )}
-            </div>
-          )}
+                )}
+                {handlesOpen && (
+                  <form
+                    className="workspace-app-popover"
+                    aria-label="Edit app open handles"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleSaveHandles();
+                    }}
+                  >
+                    <label className="workspace-app-popover-label" htmlFor={`handles-${app.app_id}`}>
+                      Open handles (comma-separated)
+                    </label>
+                    <input
+                      id={`handles-${app.app_id}`}
+                      type="text"
+                      className="workspace-app-input"
+                      aria-label="Open handles"
+                      placeholder="e.g. alert, checkin"
+                      value={handlesDraft}
+                      onChange={(event) => setHandlesDraft(event.target.value)}
+                    />
+                    <div className="workspace-app-card-actions">
+                      <button
+                        type="submit"
+                        className="workspace-app-btn is-primary"
+                        disabled={busyAction === "handles"}
+                      >
+                        Apply
+                      </button>
+                      <button
+                        type="button"
+                        className="workspace-app-btn"
+                        onClick={() => setHandlesOpen(false)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
 
-          <button
-            type="button"
-            className="workspace-app-btn"
-            aria-label="Reload app"
-            disabled={busyAction === "reload"}
-            onClick={() => void handleReload()}
-          >
-            <RotateCw size={12} aria-hidden="true" />
-            <span>Reload</span>
-          </button>
+            <button
+              type="button"
+              data-testid="workspace-app-close-btn"
+              className={`workspace-app-ico-btn${isFloating ? " is-sm" : ""}`}
+              aria-label="Close app"
+              title="Close app"
+              disabled={busyAction === "close"}
+              onClick={() => void handleClose()}
+            >
+              <X size={14} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+      )}
 
-          <button
-            type="button"
-            className="workspace-app-btn is-danger"
-            aria-label="Close app"
-            disabled={busyAction === "close"}
-            onClick={() => void handleClose()}
-          >
-            <X size={12} aria-hidden="true" />
-            <span>Close</span>
-          </button>
-        </div>
-      </header>
-
-      <div className="workspace-app-iframe-wrap">
+      <div
+        className={`workspace-app-iframe-wrap${isCollapsedPill ? " is-collapsed-hidden" : ""}`}
+        aria-hidden={isCollapsedPill || undefined}
+      >
         {resolvedUrls ? (
           <iframe
             ref={iframeRef}
             key={`${app.app_id}:${remotePeerId ?? "self"}:${reloadNonce}`}
             src={resolvedUrls.iframeUrl}
             title={app.title}
-            className="workspace-app-iframe"
+            className={`workspace-app-iframe${pointerShieldActive ? " is-pointer-shielded" : ""}`}
+            style={pointerShieldActive ? { pointerEvents: "none" } : undefined}
             sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox"
             allow="autoplay; fullscreen; pointer-lock"
             onLoad={handleIframeLoad}
@@ -368,6 +777,18 @@ export function WorkspaceAppView({
           </div>
         )}
       </div>
+
+      {isFloating && !isCollapsedPill && (
+        <button
+          type="button"
+          data-testid="workspace-app-float-resize"
+          className="workspace-app-float-resize"
+          aria-label="Resize floating app"
+          title="Drag corner to resize"
+          onPointerDown={onResizePointerDown}
+          onKeyDown={onResizeKeyDown}
+        />
+      )}
     </div>
   );
 }

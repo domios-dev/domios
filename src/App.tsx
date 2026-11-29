@@ -63,7 +63,7 @@ import { OPEN_JOB_EVENT, type OpenJobDetail } from "./components/Jobs/openJobEve
 import { jobsEntryFilter, jobsOpenEntry, type JobsOpenScope } from "./components/Jobs/jobsLayout";
 import { cronSelectionStore, useCronSelection } from "./components/Cron/cronSelectionStore";
 import { useWorkspaceAppsSelection, workspaceAppsSelectionStore } from "./lib/workspaceApps";
-import { WorkspaceAppsHost } from "./components/Apps/WorkspaceAppsHost";
+import { WorkspaceAppHostLayer } from "./components/Apps/WorkspaceAppHostLayer";
 import { PageDataProvider } from "./hooks/PageDataProvider";
 import { useConfig } from "./hooks/useConfig";
 import { useAppearanceMotion } from "./hooks/useAppearanceMotion";
@@ -938,7 +938,7 @@ function AppInner() {
         )}
         <NewSessionPickerHost firstRunActive={locked} agentsConfig={config.agents} />
 
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+        <WorkspaceAppHostLayer mainView={mainView} navigationReady={navigationReady} workspaces={state.workspaces} activeWorkspaceId={state.active_workspace_id} tabs={state.tabs} onActivateWorkspace={setActiveWorkspace} onClearOverlays={clearOverlaysForApps}>
         <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
           {locked ? (configLoading ? <Loader label="Loading settings" deferred={false} />
             : firstRunSettings ? <SettingsPanel config={config} onUpdateConfig={updateConfig} initialSection="general" onClose={() => setFirstRunSettings(false)} />
@@ -1069,7 +1069,6 @@ function AppInner() {
               <EssenceMapCanvas workspaceId={workspaceMapWorkspaceId} onClose={closeWorkspaceMap} />
             </div>
           )}
-          <WorkspaceAppsHost mainView={mainView} navigationReady={navigationReady} workspaces={state.workspaces} tabs={state.tabs} onActivateWorkspace={setActiveWorkspace} onClearOverlays={clearOverlaysForApps} />
           {showInlineWorkspaceCanvas && (
             <div className="absolute inset-0" style={{ zIndex: 1 }}>
               <CanvasView
@@ -1160,7 +1159,7 @@ function AppInner() {
           <AppearanceLabHost config={config} session={lab.session} onProject={lab.project} onClose={exitLab} />
           </>}
         </main>
-        </div>
+        </WorkspaceAppHostLayer>
       </div>
       </ServerConnectionLayer>
       </AppChatBlockServices>
