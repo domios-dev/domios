@@ -146,8 +146,20 @@ pub fn request_path(path: &str) -> &str {
 pub fn is_preview_read(method: &Method, path: &str) -> bool {
     *method == Method::POST
         && scoped_path(request_path(path), "/api/tabs/").is_some_and(|(_, action)| {
-            matches!(action, "preview/read" | "preview/check" | "preview/prepare")
+            matches!(
+                action,
+                "preview/read" | "preview/check" | "preview/prepare" | "media/lease"
+            )
         })
+}
+
+fn is_tab_media_lease_action(action: &str) -> bool {
+    action.strip_prefix("media/").is_some_and(|lease| {
+        lease.len() == 64
+            && lease
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 fn scoped_path<'a>(path: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
@@ -277,6 +289,9 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                         | "agent/runtime/thread-history",
                     ) => ReadOutput,
                     _ if is_preview_read(method, path) => ReadPreview,
+                    (&Method::GET | &Method::HEAD, action) if is_tab_media_lease_action(action) => {
+                        ReadPreview
+                    }
                     (
                         &Method::POST,
                         "send"
@@ -451,6 +466,7 @@ pub fn is_local_only_path(path: &str) -> bool {
                 | "/api/mesh/unrevoke"
                 | "/api/surfaces/close"
         )
+        || path.starts_with("/api/mesh/relay-media/")
         || path.starts_with("/api/mesh/peers/disconnect/")
         || path.starts_with("/api/mesh/peers/") && path.ends_with("/access")
         || (path.starts_with("/api/mesh/cloud/") && !path.starts_with("/api/mesh/cloud/peer/"))

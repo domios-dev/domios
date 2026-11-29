@@ -288,14 +288,13 @@ pub(in crate::service) fn prepare(
     Ok(attached.body)
 }
 
-pub(super) fn read(
+fn resolve_grant_policy(
     svc: &ServiceContext,
     tab: &str,
     configured: &[String],
     raw: &str,
-    kind: &str,
     canvas: Option<&str>,
-) -> Result<Option<LocalPreviewFile>, String> {
+) -> Result<Option<(String, codeterm_local_preview::PreviewPolicy)>, String> {
     let root = checked_path(canvas.unwrap_or(raw))?;
     let is_canvas = canvas.is_some();
     let grant = match with_store(svc, |_, grants| Ok(grants.find(tab, &root, is_canvas))) {
@@ -329,11 +328,42 @@ pub(super) fn read(
     .ok_or("Preview path is private")?;
     let policy = artifact_policy(svc, Some(tab), Default::default(), configured)?
         .with_exact_pad_read(grant.pad.clone(), file.clone());
+    Ok(Some((grant.sender, policy)))
+}
+
+pub(super) fn read(
+    svc: &ServiceContext,
+    tab: &str,
+    configured: &[String],
+    raw: &str,
+    kind: &str,
+    canvas: Option<&str>,
+) -> Result<Option<LocalPreviewFile>, String> {
+    let Some((sender, policy)) = resolve_grant_policy(svc, tab, configured, raw, canvas)? else {
+        return Ok(None);
+    };
     let result = read_with(Ok(policy), raw, kind)?;
-    if !distinct_tabs(svc, &grant.sender, tab) {
+    if !distinct_tabs(svc, &sender, tab) {
         return Err("Preview path is private".into());
     }
     Ok(Some(result))
+}
+
+pub(super) fn open_passive_media(
+    svc: &ServiceContext,
+    tab: &str,
+    configured: &[String],
+    raw: &str,
+    canvas: Option<&str>,
+) -> Result<Option<codeterm_local_preview::html_preview::PassiveMediaSource>, String> {
+    let Some((sender, policy)) = resolve_grant_policy(svc, tab, configured, raw, canvas)? else {
+        return Ok(None);
+    };
+    let source = codeterm_local_preview::html_preview::open_passive_media_file(raw, &policy)?;
+    if !distinct_tabs(svc, &sender, tab) {
+        return Err("Preview path is private".into());
+    }
+    Ok(Some(source))
 }
 
 #[cfg(test)]

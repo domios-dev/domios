@@ -63,7 +63,17 @@ fn candidate(source: &str, start: usize, kind: &str) -> Option<(usize, Option<Pr
     if header.ends_with("/>") {
         return Some((
             end,
-            if matches!(kind, "image" | "page" | "document" | "canvas") {
+            if matches!(
+                kind,
+                "image"
+                    | "page"
+                    | "document"
+                    | "canvas"
+                    | "audio"
+                    | "video"
+                    | "model3d"
+                    | "compare"
+            ) {
                 file_paths(header, kind).map(|(paths, view)| Preview::Card(paths, view))
             } else {
                 None
@@ -298,7 +308,10 @@ fn scan(
             && !line.starts_with('\t')
         {
             if let Some(after) = rest.strip_prefix("<ds-") {
-                let width = after.bytes().take_while(u8::is_ascii_lowercase).count();
+                let width = after
+                    .bytes()
+                    .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                    .count();
                 let kind = &after[..width];
                 if KINDS.contains(&kind)
                     && after

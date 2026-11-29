@@ -5,7 +5,7 @@ mod html;
 mod scanner;
 pub use canvas::{
     canvas_file_items, canvas_file_paths, canvas_write_permitted, valid_view_name, CanvasFileItem,
-    CANVAS_FILE_FORMAT,
+    CANVAS_FILE_FORMAT, DS_CANVAS_ITEM_KINDS,
 };
 use codeterm_wire::envelope::{parse_envelope_spans, FrameKind, MessageSegment};
 pub use scanner::{scan_artifacts, scan_artifacts_with_provenance};
@@ -16,6 +16,10 @@ const KINDS: &[&str] = &[
     "image",
     "document",
     "canvas",
+    "audio",
+    "video",
+    "model3d",
+    "compare",
     "guide",
     "plugin",
     "connect",
@@ -26,6 +30,7 @@ const KINDS: &[&str] = &[
     "choice",
     "tasks",
 ];
+const MEDIA_META_ATTRS: &[&str] = &["label", "meta", "clip", "pick", "caption", "title"];
 const HEADER_LIMIT: usize = 16_384;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -134,14 +139,33 @@ pub fn serialize_artifact(kind: &str, paths: &[String]) -> Option<String> {
 }
 
 pub fn serialize_file_card(kind: &str, paths: &[String], view: Option<&str>) -> Option<String> {
-    let limit = if kind == "image" { 32 } else { 1 };
-    if !matches!(kind, "page" | "document" | "image" | "canvas")
-        || paths.is_empty()
+    let limit = match kind {
+        "image" => 32,
+        "audio" | "video" | "model3d" | "compare" => 2,
+        "page" | "document" | "canvas" => 1,
+        _ => return None,
+    };
+    if paths.is_empty()
         || paths.len() > limit
+        || (kind == "compare" && paths.len() != 2)
         || !paths.iter().all(|path| absolute(path))
         || view.is_some_and(|view| kind != "canvas" || !valid_view_name(view))
     {
         return None;
+    }
+    if kind == "compare" {
+        return Some(format!(
+            "<ds-compare before=\"{}\" after=\"{}\" />",
+            escape_attribute(&paths[0]),
+            escape_attribute(&paths[1]),
+        ));
+    }
+    if matches!(kind, "audio" | "video" | "model3d") && paths.len() == 2 {
+        return Some(format!(
+            "<ds-{kind} src=\"{}\" poster=\"{}\" />",
+            escape_attribute(&paths[0]),
+            escape_attribute(&paths[1]),
+        ));
     }
     let (attribute, value) = if kind == "image" && paths.len() > 1 {
         ("sources", serde_json::to_string(paths).ok()?)
@@ -237,6 +261,33 @@ fn file_paths(header: &str, kind: &str) -> Option<(Vec<String>, Option<String>)>
         return None;
     }
     let values = attributes(header, kind)?;
+    if matches!(kind, "audio" | "video" | "model3d") {
+        if values.keys().any(|name| {
+            name != "src" && name != "poster" && !MEDIA_META_ATTRS.contains(&name.as_str())
+        }) {
+            return None;
+        }
+        let mut paths = vec![values.get("src")?.clone()];
+        if let Some(poster) = values.get("poster") {
+            paths.push(poster.clone());
+        }
+        return paths
+            .iter()
+            .all(|path| absolute(path))
+            .then_some((paths, None));
+    }
+    if kind == "compare" {
+        if values.keys().any(|name| {
+            name != "before" && name != "after" && !MEDIA_META_ATTRS.contains(&name.as_str())
+        }) {
+            return None;
+        }
+        let paths = vec![values.get("before")?.clone(), values.get("after")?.clone()];
+        return paths
+            .iter()
+            .all(|path| absolute(path))
+            .then_some((paths, None));
+    }
     if values.keys().any(|name| {
         name != "src"
             && !(kind == "image" && name == "sources")

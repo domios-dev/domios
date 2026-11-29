@@ -498,6 +498,36 @@ impl PeerClient {
             .await
             .map_err(|e| format!("Relay stream connect failed: {}", e))
     }
+
+    pub async fn open_relay_media(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        range_header: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        let mut endpoint = &self.base_url;
+        let mut alternatives = self.relay_alternatives.iter();
+        loop {
+            let url = format!("{endpoint}{path}");
+            let mut req = PEER_STREAM_HTTP_CLIENT.request(method.clone(), &url);
+            if let Some((k, v)) = self.auth_header() {
+                req = req.header(&k, &v);
+            }
+            if let Some(range) = range_header {
+                req = req.header(reqwest::header::RANGE, range);
+            }
+            match req.send().await {
+                Ok(resp) => return Ok(resp),
+                Err(error) if error.is_connect() => {
+                    let Some(next) = alternatives.next() else {
+                        return Err(format!("Relay media connect failed: {error}"));
+                    };
+                    endpoint = next;
+                }
+                Err(error) => return Err(format!("Relay media connect failed: {error}")),
+            }
+        }
+    }
 }
 
 const RELAY_DECODE_OFFLOAD_BYTES: usize = 16 * 1024;

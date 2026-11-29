@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::references::path_key;
-use crate::html_preview::{checked_path, extension};
+use crate::html_preview::{checked_path, extension, passive_media_mime};
 
 pub struct PreviewPolicy {
     references: std::sync::Arc<HashSet<String>>,
@@ -229,6 +229,29 @@ impl PreviewPolicy {
         })
     }
 
+    fn allows_cross_tab_pad(&self, requested: &Path, canonical: Option<&Path>) -> bool {
+        let Some((root, canonical_root)) = &self.agent_pads else {
+            return false;
+        };
+        let requested_key = denial_key(requested);
+        if !self.referenced(requested)
+            || !within(&requested_key, &denial_key(root))
+            || self
+                .pad_denied
+                .iter()
+                .any(|root| within(&requested_key, root))
+        {
+            return false;
+        }
+        let resolved = canonical
+            .map(Path::to_path_buf)
+            .or_else(|| requested.canonicalize().ok());
+        resolved.as_deref().is_some_and(|path| {
+            path.parent() != Some(canonical_root)
+                && self.inside(canonical_root, &self.pad_denied, requested, Some(path))
+        })
+    }
+
     pub(crate) fn authorize_image(
         &self,
         requested: &Path,
@@ -237,28 +260,28 @@ impl PreviewPolicy {
         if self.exact_pad_read.is_some() {
             return self.authorize(requested, canonical);
         }
-        if let Some((root, canonical_root)) = &self.agent_pads {
-            let requested_key = denial_key(requested);
-            if matches!(
-                extension(requested).as_str(),
-                "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
-            ) && self.referenced(requested)
-                && within(&requested_key, &denial_key(root))
-                && !self
-                    .pad_denied
-                    .iter()
-                    .any(|root| within(&requested_key, root))
-            {
-                let resolved = canonical
-                    .map(Path::to_path_buf)
-                    .or_else(|| requested.canonicalize().ok());
-                if resolved.as_deref().is_some_and(|path| {
-                    path.parent() != Some(canonical_root)
-                        && self.inside(canonical_root, &self.pad_denied, requested, Some(path))
-                }) {
-                    return Ok(());
-                }
-            }
+        if matches!(
+            extension(requested).as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg"
+        ) && self.allows_cross_tab_pad(requested, canonical)
+        {
+            return Ok(());
+        }
+        self.authorize(requested, canonical)
+    }
+
+    pub fn authorize_passive_media(
+        &self,
+        requested: &Path,
+        canonical: Option<&Path>,
+    ) -> Result<(), String> {
+        if passive_media_mime(requested).is_none()
+            || canonical.is_some_and(|path| passive_media_mime(path).is_none())
+        {
+            return Err("Unsupported passive media file extension".into());
+        }
+        if self.exact_pad_read.is_none() && self.allows_cross_tab_pad(requested, canonical) {
+            return Ok(());
         }
         self.authorize(requested, canonical)
     }

@@ -16,6 +16,7 @@ mod cloud_wake_tests;
 mod observation_limit;
 pub(crate) mod origin;
 mod peer_asset;
+mod peer_media;
 mod peer_rail;
 mod peer_stream;
 mod peer_stream_backoff;
@@ -41,6 +42,8 @@ pub(crate) fn register_extensions(builder: &mut codeterm_service_core::service::
 #[cfg(test)]
 use peer_asset::is_relay_asset_path;
 pub use peer_asset::mesh_relay_asset;
+pub(crate) use peer_media::is_relay_media_path;
+pub use peer_media::mesh_relay_media;
 #[cfg(test)]
 use peer_stream::is_streamable_relay_path;
 pub use peer_stream::mesh_relay_stream;

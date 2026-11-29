@@ -120,6 +120,7 @@ pub(super) fn create_router_with_preview_admission(
                 &super::local_preview_routes::admission(),
             ),
         )
+        .merge(super::tab_media_routes::router())
         .route(
             "/api/automation/blueprints/solutions/list",
             post(super::blueprint_solution_routes::list),
@@ -735,6 +736,10 @@ pub(super) fn create_router_with_preview_admission(
         .route(
             "/api/mesh/relay-asset/{peer}/{*path}",
             get(mesh_routes::mesh_relay_asset),
+        )
+        .route(
+            "/api/mesh/relay-media/{peer}/{tab}/{lease}",
+            get(mesh_routes::relay::mesh_relay_media),
         )
         .route("/api/mesh/refresh", post(mesh_routes::mesh_refresh))
         .route(
