@@ -231,8 +231,18 @@ async fn maintain(
     connect_timeout: Duration,
     attached: &mut bool,
 ) -> Result<(), IngressError> {
+    let deadline = tokio::time::Instant::now() + connect_timeout;
     let mut channel =
         connect_enrolled_with_timeout(mesh.clone(), route.clone(), &id, connect_timeout).await?;
+    if !mesh.lock().has_endpoint_record(&id) {
+        channel.publish_endpoint(&route).await?;
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(IngressError::Unavailable);
+        }
+        channel =
+            connect_enrolled_with_timeout(mesh.clone(), route.clone(), &id, remaining).await?;
+    }
     let mut previous_expiry = None;
     loop {
         let member = channel.peer_membership()?;
@@ -469,7 +479,7 @@ where
                     }
                 }
                 let epoch = manager.remote_access_epoch();
-                let routes = manager
+                let mut routes = manager
                     .endpoint_records()
                     .into_iter()
                     .filter_map(|r| {
@@ -500,6 +510,41 @@ where
                         Some((r.claim.installation_id, (epoch?, route, attempt)))
                     })
                     .collect::<HashMap<_, _>>();
+                if enabled {
+                    if let Some(current_epoch) = epoch {
+                        let account = manager.account_state();
+                        for (inst_id, (endpoint, state, lifecycle)) in &managed_endpoints {
+                            if routes.contains_key(inst_id)
+                                || matches!(
+                                    state,
+                                    CloudLifecycleState::Asleep | CloudLifecycleState::OutOfCredits
+                                )
+                                || account.revoked_installations.contains(inst_id)
+                            {
+                                continue;
+                            }
+                            let Some(route) = endpoint.clone() else {
+                                continue;
+                            };
+                            let lifecycle = match (lifecycle, &route) {
+                                (Some(lifecycle), CloudRoute::ProviderProxy { .. }) => *lifecycle,
+                                (None, CloudRoute::ProviderProxy { .. }) => continue,
+                                _ => RouteLifecycle::Unmanaged,
+                            };
+                            routes.insert(
+                                inst_id.clone(),
+                                (
+                                    current_epoch,
+                                    route,
+                                    RouteAttempt {
+                                        sequence: 0,
+                                        lifecycle,
+                                    },
+                                ),
+                            );
+                        }
+                    }
+                }
                 let bindings = manager.installation_instance_bindings();
                 let attached = manager.attached_reverse_streams();
                 (routes, bindings, attached)
