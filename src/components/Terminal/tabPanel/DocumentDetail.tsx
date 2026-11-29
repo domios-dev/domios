@@ -19,7 +19,8 @@ export function DocumentDetail({ tabId, document, home, onBack }: { tabId: strin
   const readerRef = useRef<HTMLDivElement>(null);
   const selection = useReaderSelection(readerRef);
   const path = shortenPath(document.path, home);
-  const text = source && document.kind !== "image" ? source.data : null;
+  const nonTextMedia = document.kind === "image" || document.kind === "audio" || document.kind === "video" || document.kind === "model3d" || document.kind === "compare";
+  const text = source && !nonTextMedia ? source.data : null;
   const fail = (failure: unknown) => setError(String(failure));
   function addSelection(selected: string) {
     const range = text ? locateSelection(text, selected) : null;

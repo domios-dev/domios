@@ -1,4 +1,4 @@
-export const DS_KINDS = ["html", "page", "image", "document", "canvas", "guide", "plugin", "connect", "setting", "agent", "job", "checklist", "choice", "tasks", "appearance"] as const;
+export const DS_KINDS = ["html", "page", "image", "audio", "video", "model3d", "compare", "document", "canvas", "guide", "plugin", "connect", "setting", "agent", "job", "checklist", "choice", "tasks", "appearance"] as const;
 export type DsKind = typeof DS_KINDS[number];
 export const DS_TASK_STATUSES = ["in_progress", "in_review", "blocked", "todo", "pending", "paused", "done", "cancelled"] as const;
 export type DsTaskStatus = typeof DS_TASK_STATUSES[number];
@@ -9,6 +9,10 @@ export type DsBlock =
   | { kind: "canvas"; src: string; view?: string }
   | { kind: "page" | "document"; src: string }
   | { kind: "image"; sources: string[] }
+  | { kind: "audio"; src: string; label?: string; meta?: string; pick?: string }
+  | { kind: "video"; src: string; poster?: string; label?: string; meta?: string; pick?: string }
+  | { kind: "model3d"; src: string; poster?: string; clip?: string; label?: string; meta?: string; pick?: string }
+  | { kind: "compare"; before: string; after: string; label?: string; meta?: string; pick?: string }
   | { kind: "guide"; section: string }
   | { kind: "plugin" | "checklist"; id: string }
   | { kind: "connect"; bridge: string }
@@ -37,7 +41,7 @@ export function decodeDsEntities(value: string): string {
 export interface DsOpening { kind: DsKind; attributes: Record<string, string>; selfClosing: boolean }
 export function parseDsOpening(source: string): DsOpening | null {
   let at = 4;
-  while (/[a-z]/.test(source[at] ?? "") && at < source.length) at++;
+  while (/[a-z0-9]/.test(source[at] ?? "") && at < source.length) at++;
   const kind = source.slice(4, at);
   if (!source.startsWith("<ds-") || !isDsKind(kind)) return null;
   const attributes: Record<string, string> = Object.create(null);
@@ -69,8 +73,25 @@ function stringArray(value: string | undefined): string[] | null {
   } catch { return null; }
 }
 
+function optionalText(value: string | undefined, maxBytes = 240): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (/[\u0000-\u001f\u007f]/.test(value)) return null;
+  const trimmed = value.trim();
+  return trimmed && new TextEncoder().encode(trimmed).length <= maxBytes ? trimmed : null;
+}
+
+function optionalPath(value: string | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  return isDsAbsolutePath(value) ? value : null;
+}
+
 const ALLOWED: Record<DsKind, readonly string[]> = {
-  html: [], canvas: ["src", "view"], page: ["src"], document: ["src"], image: ["src", "sources"], guide: ["section"], plugin: ["id"],
+  html: [], canvas: ["src", "view"], page: ["src"], document: ["src"], image: ["src", "sources"],
+  audio: ["src", "label", "meta", "pick"],
+  video: ["src", "poster", "label", "meta", "pick"],
+  model3d: ["src", "poster", "clip", "label", "meta", "pick"],
+  compare: ["before", "after", "label", "meta", "pick"],
+  guide: ["section"], plugin: ["id"],
   connect: ["bridge"], setting: ["key"], agent: ["tab"], job: ["ref"], checklist: ["id"], choice: ["options"], tasks: ["plan", "refs", "statuses"], appearance: ["id", "machine"],
 };
 export function validateDsBlock(opening: DsOpening, body?: string): DsBlock | null {
@@ -91,6 +112,30 @@ export function validateDsBlock(opening: DsOpening, body?: string): DsBlock | nu
       if (Object.prototype.hasOwnProperty.call(a, "src") === Object.prototype.hasOwnProperty.call(a, "sources")) return null;
       const sources = a.src !== undefined ? [a.src] : stringArray(a.sources);
       return sources && sources.length >= 1 && sources.length <= 32 && sources.every(isDsAbsolutePath) ? { kind, sources } : null;
+    }
+    case "audio": {
+      if (!a.src || !isDsAbsolutePath(a.src)) return null;
+      const label = optionalText(a.label), meta = optionalText(a.meta), pick = optionalText(a.pick);
+      if (label === null || meta === null || pick === null) return null;
+      return { kind, src: a.src, ...(label ? { label } : {}), ...(meta ? { meta } : {}), ...(pick ? { pick } : {}) };
+    }
+    case "video": {
+      if (!a.src || !isDsAbsolutePath(a.src)) return null;
+      const poster = optionalPath(a.poster), label = optionalText(a.label), meta = optionalText(a.meta), pick = optionalText(a.pick);
+      if (poster === null || label === null || meta === null || pick === null) return null;
+      return { kind, src: a.src, ...(poster ? { poster } : {}), ...(label ? { label } : {}), ...(meta ? { meta } : {}), ...(pick ? { pick } : {}) };
+    }
+    case "model3d": {
+      if (!a.src || !isDsAbsolutePath(a.src)) return null;
+      const poster = optionalPath(a.poster), clip = optionalText(a.clip, 160), label = optionalText(a.label), meta = optionalText(a.meta), pick = optionalText(a.pick);
+      if (poster === null || clip === null || label === null || meta === null || pick === null) return null;
+      return { kind, src: a.src, ...(poster ? { poster } : {}), ...(clip ? { clip } : {}), ...(label ? { label } : {}), ...(meta ? { meta } : {}), ...(pick ? { pick } : {}) };
+    }
+    case "compare": {
+      if (!a.before || !isDsAbsolutePath(a.before) || !a.after || !isDsAbsolutePath(a.after)) return null;
+      const label = optionalText(a.label), meta = optionalText(a.meta), pick = optionalText(a.pick);
+      if (label === null || meta === null || pick === null) return null;
+      return { kind, before: a.before, after: a.after, ...(label ? { label } : {}), ...(meta ? { meta } : {}), ...(pick ? { pick } : {}) };
     }
     case "guide": return /^[a-z0-9][a-z0-9-]*$/.test(a.section ?? "") ? { kind, section: a.section } : null;
     case "plugin": return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(id) && !id.includes("..") ? { kind, id } : null;
@@ -142,6 +187,34 @@ export function serializeDsBlock(block: DsBlock): string {
       break;
     case "page": case "document": attributes.src = block.src; break;
     case "image": if (block.sources.length === 1) attributes.src = block.sources[0]; else attributes.sources = JSON.stringify(block.sources); break;
+    case "audio":
+      attributes.src = block.src;
+      if (block.label !== undefined) attributes.label = block.label;
+      if (block.meta !== undefined) attributes.meta = block.meta;
+      if (block.pick !== undefined) attributes.pick = block.pick;
+      break;
+    case "video":
+      attributes.src = block.src;
+      if (block.poster !== undefined) attributes.poster = block.poster;
+      if (block.label !== undefined) attributes.label = block.label;
+      if (block.meta !== undefined) attributes.meta = block.meta;
+      if (block.pick !== undefined) attributes.pick = block.pick;
+      break;
+    case "model3d":
+      attributes.src = block.src;
+      if (block.poster !== undefined) attributes.poster = block.poster;
+      if (block.clip !== undefined) attributes.clip = block.clip;
+      if (block.label !== undefined) attributes.label = block.label;
+      if (block.meta !== undefined) attributes.meta = block.meta;
+      if (block.pick !== undefined) attributes.pick = block.pick;
+      break;
+    case "compare":
+      attributes.before = block.before;
+      attributes.after = block.after;
+      if (block.label !== undefined) attributes.label = block.label;
+      if (block.meta !== undefined) attributes.meta = block.meta;
+      if (block.pick !== undefined) attributes.pick = block.pick;
+      break;
     case "guide": attributes.section = block.section; break;
     case "plugin": case "checklist": attributes.id = block.id; break;
     case "connect": attributes.bridge = block.bridge; break;

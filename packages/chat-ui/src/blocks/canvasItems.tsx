@@ -9,17 +9,26 @@ import { RichMarkdown } from "../MarkdownBody";
 import { canvasItemLabel, isLiveFrameItem, type PlacedCanvasItem } from "./canvasBlockModel";
 import { CanvasItemRecoveryContext, CanvasSourceContext } from "./canvasFilePort";
 import type { CanvasItemEdit } from "./canvasEditing";
+import { AudioBlock } from "./AudioBlock";
+import { VideoBlock } from "./VideoBlock";
+import { Model3dBlock } from "./Model3dBlock";
+import { CompareBlock } from "./CompareBlock";
 
 type FileContent = { kind: "image"; src: string } | { kind: "text"; text: string; markdown: boolean } | { kind: "html"; html: string };
 type FileState = { status: "loading" } | { status: "ready"; content: FileContent } | { status: "error"; reason: string; retry(): void };
 
 const isMarkdownPath = (path: string) => /\.(md|markdown)$/i.test(path);
+const isMediaCanvasItem = (kind: DsCanvasItem["kind"]) => kind === "audio" || kind === "video" || kind === "model3d" || kind === "compare";
 const FAILURE_TEXT: Record<DsCanvasItem["kind"], string> = {
   image: "This image is not available.",
   page: "This page is not available.",
   document: "This document is not available.",
   html: "This HTML is not available.",
   note: "This note is not available.",
+  audio: "This audio is not available.",
+  video: "This video is not available.",
+  model3d: "This 3D model is not available.",
+  compare: "This comparison is not available.",
 };
 
 async function readItemFile(kind: DsCanvasItem["kind"], src: string, tabId: string | undefined, canvas: string | undefined): Promise<FileContent> {
@@ -38,7 +47,7 @@ function useItemFile(item: DsCanvasItem): FileState | null {
   const tabId = useLocalArtifactTabId();
   const canvas = useContext(CanvasSourceContext);
   const recovery = useContext(CanvasItemRecoveryContext);
-  const src = "src" in item ? item.src : null;
+  const src = "src" in item && !isMediaCanvasItem(item.kind) ? item.src : null;
   const kind = item.kind;
   const [state, setState] = useState<{ key: string; value: FileState } | null>(null);
   const key = `${kind}:${src}:${tabId ?? ""}:${canvas ?? ""}`;
@@ -134,6 +143,10 @@ function ItemContent({ item, live, active, interactive, theme }: { item: DsCanva
   const inlineDoc = useMemo(() => html === null ? null : buildHtmlPreviewDocument(html, theme), [html, theme]);
   const pageDoc = useMemo(() => file?.status === "ready" && file.content.kind === "html" ? buildHtmlPreviewDocument(file.content.html, theme) : null, [file, theme]);
   if (item.kind === "note") return <TextBox scrolls={active} fill><Markdown text={item.markdown} /></TextBox>;
+  if (item.kind === "audio") return <div className="h-full w-full overflow-auto"><AudioBlock src={item.src} label={item.label} meta={item.meta} pick={item.pick} bare /></div>;
+  if (item.kind === "video") return <div className="h-full w-full overflow-hidden"><VideoBlock src={item.src} poster={item.poster} label={item.label} meta={item.meta} pick={item.pick} bare /></div>;
+  if (item.kind === "model3d") return <div className="h-full w-full overflow-hidden"><Model3dBlock src={item.src} poster={item.poster} clip={item.clip} label={item.label} meta={item.meta} pick={item.pick} bare /></div>;
+  if (item.kind === "compare") return <div className="h-full w-full overflow-hidden"><CompareBlock before={item.before} after={item.after} label={item.label} meta={item.meta} pick={item.pick} bare /></div>;
   if (file?.status === "error") return <CanvasItemFailure text={FAILURE_TEXT[item.kind]} reason={file.reason} retry={interactive ? file.retry : undefined} label={label} />;
   if (file?.status === "loading") return <div role="status" aria-label={`Loading ${label}`} className="h-full w-full" />;
   const doc = inlineDoc ?? pageDoc;

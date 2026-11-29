@@ -221,3 +221,60 @@ export async function webJson<T>(
     return decodeTransportResponse<T>(res.status, path, text, res.headers.get("content-type"));
   });
 }
+
+export interface MediaLeaseResponse {
+  lease?: string;
+  id?: string;
+  token?: string;
+  content_type?: string;
+  size?: number;
+}
+
+function parseMeshCompositeTabId(value: string): { peerId: string; remoteTabId: string } | null {
+  if (!value.startsWith("mesh:")) return null;
+  const slash = value.indexOf("/", 5);
+  if (slash < 6 || slash === value.length - 1 || value.indexOf("/", slash + 1) >= 0) return null;
+  if (/[?&#\s]/.test(value)) return null;
+  return { peerId: value.slice(5, slash), remoteTabId: value.slice(slash + 1) };
+}
+
+export async function leaseMedia(
+  tabId: string | undefined,
+  path: string,
+  signal?: AbortSignal,
+  options?: { remotePeerId?: string | null },
+): Promise<string> {
+  if (!tabId) throw new Error("A tab identity is required to stream media");
+  const origin = daemonHttpBase().replace(/\/+$/, "");
+  const composite = parseMeshCompositeTabId(tabId);
+  const peerId = composite?.peerId ?? options?.remotePeerId ?? relayTarget()?.id ?? null;
+  const effectiveTabId = composite?.remoteTabId ?? tabId;
+  const leasePath = `/api/tabs/${encodeURIComponent(effectiveTabId)}/media/lease`;
+
+  let response: MediaLeaseResponse;
+  if (composite) {
+    response = await daemonTransportForPeer(composite.peerId).json<MediaLeaseResponse>(
+      "POST",
+      leasePath,
+      { path },
+      { signal },
+    );
+  } else if (options?.remotePeerId && !relayTarget()) {
+    response = await daemonTransportForPeer(options.remotePeerId).json<MediaLeaseResponse>(
+      "POST",
+      leasePath,
+      { path },
+      { signal },
+    );
+  } else {
+    response = await webJson<MediaLeaseResponse>("POST", leasePath, { path }, { signal });
+  }
+
+  const lease = response?.lease ?? response?.id ?? response?.token;
+  if (!lease) throw new Error("Daemon did not return a media lease");
+
+  if (peerId) {
+    return `${origin}/api/mesh/relay-media/${encodeURIComponent(peerId)}/${encodeURIComponent(effectiveTabId)}/${encodeURIComponent(lease)}`;
+  }
+  return `${origin}/api/tabs/${encodeURIComponent(effectiveTabId)}/media/${encodeURIComponent(lease)}`;
+}
