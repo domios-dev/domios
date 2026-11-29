@@ -771,6 +771,10 @@ pub(super) fn create_router_with_preview_admission(
         )
         .route("/api/plugins/bubble", post(web_routes::plugin_bubble))
         .route(
+            "/api/plugins/recording-setup",
+            plugin_host_action_routes::owner_post(blocking_json(web_routes::recording_setup)),
+        )
+        .route(
             "/api/plugins/remote-task-call",
             plugin_host_action_routes::owner_post(blocking_json(web_routes::remote_task_call))
                 .layer(axum::extract::DefaultBodyLimit::max(70 * 1024)),

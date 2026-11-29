@@ -105,6 +105,13 @@ fn convert_action(action: PluginAction) -> Result<Action, String> {
             grant,
             revoke,
         } => {
+            if grant
+                .iter()
+                .chain(&revoke)
+                .any(|key| key == "local_recording")
+            {
+                return Err("Change microphone recording permission in the local Domios UI".into());
+            }
             let secret = secret
                 .map(|field| read_secret_stdin().map(|value| (field, value)))
                 .transpose()?;

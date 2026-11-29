@@ -89,6 +89,11 @@ export function bindNativeBridgeTransport(client: TransportClient): void {
   daemonTransport = client;
 }
 
+async function recordingSetup(action: string, args: Record<string, unknown>): Promise<unknown> {
+  if (!daemonTransport) throw new NativeCapabilityUnavailable("local recording requires HTTP transport");
+  return daemonTransport.localJson("POST", "/api/plugins/recording-setup", { ...args, action });
+}
+
 /** One native registration per event for the app's lifetime; mounts and tab switches only join or leave in process. */
 function nativeEventFanout<T>(name: string, register: (emit: (value: T) => void) => Promise<unknown>) {
   const handlers = new Set<(value: T) => void>();
@@ -118,10 +123,11 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
     terminalOutputFlow: outputFlowEnabled ? (update) => invoke<boolean>("native_terminal_output_flow", { update }) : undefined,
     terminalOutputFocus: outputFlowEnabled ? terminalFocus : undefined,
     localRecording: native ? {
-      local_recording_status: (args) => invoke("local_recording_status", args),
-      local_recording_set_enabled: (args) => invoke("local_recording_set_enabled", args),
-      local_recording_select_devices: (args) => invoke("local_recording_select_devices", args),
-      local_recording_input_devices: (args) => invoke("local_recording_input_devices", args),
+      local_recording_status: ({ pluginId }) => recordingSetup("status", { pluginId }),
+      local_recording_set_enabled: ({ pluginId, enabled }) => recordingSetup("enable", { pluginId, enabled }),
+      local_recording_select_devices: ({ pluginId, inputId, collectionId, microphoneId }) =>
+        recordingSetup("select", { pluginId, devices: { inputId, collectionId, microphoneId } }),
+      local_recording_input_devices: ({ pluginId }) => recordingSetup("inputs", { pluginId }),
       local_recording_capture_stopped: (args) => invoke("local_recording_capture_stopped", args),
       local_recording_cancel: (args) => invoke("local_recording_cancel", args),
       local_recording_manual_capture: (args) => invoke("local_recording_manual_capture", args),

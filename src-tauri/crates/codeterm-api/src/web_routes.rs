@@ -21,7 +21,7 @@ pub(crate) mod dictation;
 pub(crate) mod live_transcript;
 pub(crate) mod live_transcript_capture;
 mod plugin_view;
-pub use plugin_view::{plugin_view_call, recording_suggestion, remote_task_call};
+pub use plugin_view::{plugin_view_call, recording_setup, recording_suggestion, remote_task_call};
 mod session_transcript;
 pub use session_transcript::session_transcript;
 
@@ -822,9 +822,21 @@ pub async fn plugin_snapshot(
 /// Web-mirror twin of the `plugin_manager_action` Tauri command.
 pub async fn plugin_action(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
     Json(action): Json<commands::plugins::PluginManagerAction>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if action.kind == "permission"
+        && action.permission.as_deref() == Some("local_recording")
+        && !matches!(
+            caller,
+            Some(axum::Extension(crate::auth::CallerIdentity::Local))
+        )
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Recording permissions require the local owner".into(),
+        ));
+    }
     // keep it off the async runtime (mirrors the Tauri command's spawn_blocking wrap).
     let svc = state.svc.clone();
     let result =
