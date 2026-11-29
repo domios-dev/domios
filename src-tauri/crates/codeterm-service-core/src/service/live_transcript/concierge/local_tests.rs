@@ -141,7 +141,7 @@ fn discovers_active_http_supporter_and_filters_embedding_models() {
         Some("http://localhost:11434/v1".into()),
         true,
     );
-    register(svc, "preferred", Some(server.url()), false);
+    register(svc, "preferred", Some(server.url()), true);
     register(svc, "non-http", Some("unix:/tmp/supporter".into()), true);
     let config = svc.ext::<crate::config::ConfigState>();
     {
@@ -504,4 +504,79 @@ fn local_context_stops_at_pause_boundary_and_stale_age() {
     assert_eq!(context.len(), 1);
     assert_eq!(context[0]["seq"], 3);
     assert_eq!(context[0]["dtMs"], -5_000);
+}
+
+struct BlockingOfflineAdapter {
+    address: String,
+    gate: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl DecisionModel for BlockingOfflineAdapter {
+    fn id(&self) -> &str {
+        "offline-local"
+    }
+
+    fn token_mode(&self) -> TokenMode {
+        TokenMode::None
+    }
+
+    fn metadata(&self) -> DecisionMetadata {
+        DecisionMetadata {
+            server_address: Some(self.address.clone()),
+            ..Default::default()
+        }
+    }
+
+    fn primitives(&self) -> DecisionPrimitives {
+        DecisionPrimitives::default()
+    }
+
+    fn cached_models(&self) -> Vec<DecisionModelInfo> {
+        Vec::new()
+    }
+
+    fn models(&self) -> Vec<DecisionModelInfo> {
+        if let Some(rx) = self.gate.lock().unwrap().take() {
+            let _ = rx.recv();
+        }
+        Vec::new()
+    }
+
+    fn decide(&self, _: &DecisionRequest, _: Instant) -> Result<DecisionAnswer, DecisionError> {
+        Err(DecisionError::Deadline)
+    }
+}
+
+#[test]
+fn offline_local_adapter_does_not_block_reads_or_hijack_default_router() {
+    let (fixture, owner, _) = fixture();
+    let svc = &fixture.service;
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    svc.supporter_models.register(
+        "offline-local",
+        Arc::new(BlockingOfflineAdapter {
+            address: "http://127.0.0.1:1234/v1".into(),
+            gate: std::sync::Mutex::new(Some(release_rx)),
+        }),
+    );
+
+    // Status and setup must return immediately without waiting on the blocked probe.
+    let status = svc.live_transcript_status(&owner).unwrap();
+    assert!(status.router.is_none());
+    let setup = svc.live_transcript_setup();
+    assert!(setup["router"].is_null());
+
+    // Explicit local selection still honors the configured local provider even before models warm.
+    svc.ext::<crate::config::ConfigState>()
+        .lock()
+        .live_transcript
+        .provider = "local".into();
+    let explicit = svc.live_transcript_setup();
+    assert_eq!(explicit["router"]["provider"], "local");
+    assert_eq!(
+        explicit["router"]["providers"][0]["displayName"],
+        "Local (LM Studio)"
+    );
+
+    drop(release_tx);
 }

@@ -1,5 +1,12 @@
-use std::{io::Read, time::Instant};
+use std::{
+    collections::HashMap,
+    io::Read,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
+use codeterm_decision::DecisionModel;
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -51,7 +58,52 @@ impl Endpoint {
     }
 }
 
+const PROBE_COOLDOWN: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct LocalCatalogueProbe {
+    adapters: Arc<Mutex<HashMap<String, ProbeState>>>,
+}
+
+#[derive(Default)]
+struct ProbeState {
+    in_flight: bool,
+    last_attempt: Option<Instant>,
+}
+
+fn schedule_model_probe(svc: &ServiceContext, id: &str, adapter: Arc<dyn DecisionModel>) {
+    let probes = Arc::clone(&svc.ext_or_init(LocalCatalogueProbe::default).adapters);
+    {
+        let mut map = probes.lock();
+        let entry = map.entry(id.to_owned()).or_default();
+        if entry.in_flight
+            || entry
+                .last_attempt
+                .is_some_and(|at| at.elapsed() < PROBE_COOLDOWN)
+        {
+            return;
+        }
+        entry.in_flight = true;
+        entry.last_attempt = Some(Instant::now());
+    }
+    let key = id.to_owned();
+    let _ = std::thread::Builder::new()
+        .name(format!("local-concierge-probe-{key}"))
+        .spawn(move || {
+            let _ = adapter.models();
+            let mut map = probes.lock();
+            if let Some(entry) = map.get_mut(&key) {
+                entry.in_flight = false;
+                entry.last_attempt = Some(Instant::now());
+            }
+        });
+}
+
 pub(super) fn endpoint(svc: &ServiceContext) -> Option<Endpoint> {
+    endpoint_inner(svc, false)
+}
+
+fn endpoint_inner(svc: &ServiceContext, allow_blocking_probe: bool) -> Option<Endpoint> {
     let config = svc.supporter_decision_config();
     let mut ids = svc.supporter_models.ids();
     ids.sort();
@@ -72,7 +124,11 @@ pub(super) fn endpoint(svc: &ServiceContext) -> Option<Endpoint> {
     let eligible = |id: &str| !id.trim().is_empty() && !id.to_ascii_lowercase().contains("embed");
     let mut catalogue = adapter.cached_models();
     if catalogue.is_empty() {
-        catalogue = adapter.models();
+        if allow_blocking_probe {
+            catalogue = adapter.models();
+        } else {
+            schedule_model_probe(svc, id, adapter);
+        }
     }
     let models: Vec<_> = catalogue
         .into_iter()
@@ -156,6 +212,9 @@ impl ServiceContext {
     ) -> Result<(String, Option<String>), String> {
         let config = self.configuration();
         let setup = config.live_transcript;
+        let explicit_local = setup.provider == LOCAL_CONCIERGE_PROVIDER
+            || previous.is_some_and(|epoch| epoch.provider == LOCAL_CONCIERGE_PROVIDER);
+        let local_usable = local.is_some_and(|ep| explicit_local || ep.default_model.is_some());
         let provider = [
             setup.provider.as_str(),
             previous.map_or("", |epoch| epoch.provider.as_str()),
@@ -164,7 +223,7 @@ impl ServiceContext {
         ]
         .into_iter()
         .find(|id| match *id {
-            LOCAL_CONCIERGE_PROVIDER => local.is_some(),
+            LOCAL_CONCIERGE_PROVIDER => local_usable,
             "" => false,
             id => self.transcript_router_eligible(id),
         })
@@ -377,7 +436,7 @@ pub(super) fn route_range(
     {
         return Ok(false);
     }
-    let endpoint = endpoint(svc).ok_or("Local Concierge endpoint is unavailable")?;
+    let endpoint = endpoint_inner(svc, true).ok_or("Local Concierge endpoint is unavailable")?;
     let model = local_model(svc, Some(&endpoint)).ok_or("Local Concierge has no chat model")?;
     if binding.target == BindingTarget::Detached {
         binding = bind(svc, owner)?;
