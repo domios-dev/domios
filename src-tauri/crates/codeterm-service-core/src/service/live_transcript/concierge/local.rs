@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use codeterm_decision::DecisionModel;
+use codeterm_decision::{DecisionEndpoint, DecisionModel};
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -96,9 +96,71 @@ const EXPLICIT_TRIGGER_FEWSHOTS: &[(&str, &str)] = &[
 ];
 
 pub(super) struct Endpoint {
+    id: String,
+    adapter: Arc<dyn DecisionModel>,
+    metadata_address: String,
     url: String,
+    bearer_token: Option<String>,
     default_model: Option<String>,
     models: Vec<String>,
+}
+
+const WAKE_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn is_http_url(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
+#[derive(Clone)]
+struct CachedEndpoint {
+    metadata_address: String,
+    live: DecisionEndpoint,
+}
+
+#[derive(Default)]
+struct LocalEndpointCache {
+    entries: Mutex<HashMap<String, CachedEndpoint>>,
+}
+
+fn cached_live_endpoint(
+    svc: &ServiceContext,
+    id: &str,
+    metadata_address: &str,
+) -> Option<DecisionEndpoint> {
+    let cache = svc.ext_or_init(LocalEndpointCache::default);
+    let mut entries = cache.entries.lock();
+    let matches = entries.get(id).is_some_and(|entry| {
+        entry.metadata_address == metadata_address && is_http_url(&entry.live.url)
+    });
+    if matches {
+        entries.get(id).map(|entry| entry.live.clone())
+    } else {
+        entries.remove(id);
+        None
+    }
+}
+
+fn apply_live_endpoint(
+    svc: &ServiceContext,
+    endpoint: &mut Endpoint,
+    live: DecisionEndpoint,
+) -> Result<(), String> {
+    if !is_http_url(&live.url) {
+        return Err("Local Concierge managed runtime returned a non-HTTP endpoint".into());
+    }
+    endpoint.url = live.url.clone();
+    endpoint.bearer_token = live.bearer_token.clone();
+    svc.ext_or_init(LocalEndpointCache::default)
+        .entries
+        .lock()
+        .insert(
+            endpoint.id.clone(),
+            CachedEndpoint {
+                metadata_address: endpoint.metadata_address.clone(),
+                live,
+            },
+        );
+    Ok(())
 }
 
 impl Endpoint {
@@ -167,7 +229,7 @@ fn endpoint_inner(svc: &ServiceContext, allow_blocking_probe: bool) -> Option<En
     let mut ids = svc.supporter_models.ids();
     ids.sort();
     let active = config.active_id();
-    let (id, adapter, url) = active
+    let (id, adapter, metadata_address) = active
         .into_iter()
         .chain(
             ids.iter()
@@ -177,8 +239,7 @@ fn endpoint_inner(svc: &ServiceContext, allow_blocking_probe: bool) -> Option<En
         .find_map(|id| {
             let adapter = svc.supporter_models.get(id)?;
             let address = adapter.metadata().server_address?;
-            (address.starts_with("http://") || address.starts_with("https://"))
-                .then_some((id, adapter, address))
+            is_http_url(&address).then_some((id, adapter, address))
         })?;
     let eligible = |id: &str| !id.trim().is_empty() && !id.to_ascii_lowercase().contains("embed");
     let mut catalogue = adapter.cached_models();
@@ -186,7 +247,7 @@ fn endpoint_inner(svc: &ServiceContext, allow_blocking_probe: bool) -> Option<En
         if allow_blocking_probe {
             catalogue = adapter.models();
         } else {
-            schedule_model_probe(svc, id, adapter);
+            schedule_model_probe(svc, id, Arc::clone(&adapter));
         }
     }
     let models: Vec<_> = catalogue
@@ -199,8 +260,16 @@ fn endpoint_inner(svc: &ServiceContext, allow_blocking_probe: bool) -> Option<En
         .model
         .filter(|id| eligible(id))
         .or_else(|| models.first().cloned());
+    let (url, bearer_token) = match cached_live_endpoint(svc, id, &metadata_address) {
+        Some(live) => (live.url, live.bearer_token),
+        None => (metadata_address.clone(), None),
+    };
     Some(Endpoint {
+        id: id.to_owned(),
+        adapter,
+        metadata_address,
         url,
+        bearer_token,
         default_model,
         models,
     })
@@ -398,8 +467,48 @@ fn source_range_schema() -> Value {
     })
 }
 
-fn decide(
+fn send_completion_request(
     endpoint: &Endpoint,
+    body: &str,
+) -> Result<reqwest::blocking::Response, reqwest::Error> {
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(20))
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let mut request = client
+        .post(format!(
+            "{}/chat/completions",
+            endpoint.url.trim_end_matches('/')
+        ))
+        .header(reqwest::header::CONTENT_TYPE, "application/json");
+    if let Some(token) = endpoint
+        .bearer_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+    {
+        request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    request.body(body.to_owned()).send()?.error_for_status()
+}
+
+fn is_wakeable_error(error: &reqwest::Error) -> bool {
+    error.is_connect()
+        || (error.is_request()
+            && error.status().is_none()
+            && !error.is_timeout()
+            && !error.is_builder())
+        || matches!(
+            error.status(),
+            Some(reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::SERVICE_UNAVAILABLE)
+        )
+}
+
+fn decide(
+    svc: &ServiceContext,
+    endpoint: &mut Endpoint,
     model: &str,
     input: &RoutingInput,
     mode: RouteMode,
@@ -457,23 +566,40 @@ fn decide(
         "name":"routing_decision","strict":true,"schema":{{"type":"object","properties":{properties},
         "required":{required},"additionalProperties":false}}}}}}}}"#
     ));
-    let response = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .and_then(|client| {
-            client
-                .post(format!(
-                    "{}/chat/completions",
-                    endpoint.url.trim_end_matches('/')
-                ))
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(body)
-                .send()
-        })
-        .and_then(reqwest::blocking::Response::error_for_status)
-        .map_err(|error| format!("Local Concierge request failed: {}", error.without_url()))?;
+    let response = match send_completion_request(endpoint, &body) {
+        Ok(response) => response,
+        Err(first_error) if is_wakeable_error(&first_error) => {
+            match endpoint
+                .adapter
+                .ensure_endpoint(Instant::now() + WAKE_TIMEOUT)
+            {
+                Ok(Some(live)) => {
+                    apply_live_endpoint(svc, endpoint, live)?;
+                    send_completion_request(endpoint, &body).map_err(|error| {
+                        format!("Local Concierge request failed: {}", error.without_url())
+                    })?
+                }
+                Ok(None) => {
+                    return Err(format!(
+                        "Local Concierge request failed: {}",
+                        first_error.without_url()
+                    ));
+                }
+                Err(wake_error) => {
+                    return Err(format!(
+                        "Local Concierge request failed ({}); managed runtime wake failed: {wake_error}",
+                        first_error.without_url()
+                    ));
+                }
+            }
+        }
+        Err(error) => {
+            return Err(format!(
+                "Local Concierge request failed: {}",
+                error.without_url()
+            ));
+        }
+    };
     let reply: Value = serde_json::from_reader(response.take(128 * 1024))
         .map_err(|_| "Local Concierge returned an invalid completion")?;
     let content = reply["choices"][0]["message"]["content"]
@@ -567,13 +693,39 @@ pub(super) fn route_range(
             forwarded: false,
         });
     }
-    let endpoint = endpoint_inner(svc, true).ok_or("Local Concierge endpoint is unavailable")?;
-    let model = local_model(svc, Some(&endpoint)).ok_or("Local Concierge has no chat model")?;
+    let mut endpoint =
+        endpoint_inner(svc, true).ok_or("Local Concierge endpoint is unavailable")?;
+    let model = match local_model(svc, Some(&endpoint)) {
+        Some(model) => model,
+        None => {
+            if let Some(live) = endpoint
+                .adapter
+                .ensure_endpoint(Instant::now() + WAKE_TIMEOUT)?
+            {
+                let live_model = live.model.clone().filter(|id| {
+                    !id.trim().is_empty() && !id.to_ascii_lowercase().contains("embed")
+                });
+                apply_live_endpoint(svc, &mut endpoint, live)?;
+                let resolved = live_model.or_else(|| {
+                    endpoint
+                        .adapter
+                        .models()
+                        .into_iter()
+                        .map(|m| m.id)
+                        .find(|id| {
+                            !id.trim().is_empty() && !id.to_ascii_lowercase().contains("embed")
+                        })
+                });
+                endpoint.default_model = resolved;
+            }
+            local_model(svc, Some(&endpoint)).ok_or("Local Concierge has no chat model")?
+        }
+    };
     if binding.target == BindingTarget::Detached {
         binding = bind(svc, owner)?;
     }
     let started = Instant::now();
-    let mut decision = decide(&endpoint, &model, &input, mode)?;
+    let mut decision = decide(svc, &mut endpoint, &model, &input, mode)?;
     if mode == RouteMode::ExplicitTrigger && decision.action == "wait" {
         decision.action = "ignore".into();
     }

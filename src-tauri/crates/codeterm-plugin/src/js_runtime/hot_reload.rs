@@ -145,11 +145,16 @@ impl CapabilityRegistries {
         if caps.decision_model.enabled {
             self.decision_model.register(
                 id.clone(),
-                Arc::new(super::JsDecisionModel::new(
-                    vm.clone(),
-                    id.clone(),
-                    caps.decision_model.token_mode,
-                )),
+                Arc::new(
+                    super::JsDecisionModel::new(
+                        vm.clone(),
+                        id.clone(),
+                        caps.decision_model.token_mode,
+                    )
+                    .with_runtime_start_verb(
+                        super::decision_model::declares_runtime_start_verb(&manifest.agent_verbs),
+                    ),
+                ),
             );
         }
         if caps.secret_backend.enabled() {

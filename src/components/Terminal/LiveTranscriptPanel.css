@@ -517,8 +517,7 @@
 }
 
 .ct-live-muted,
-.ct-live-rationale,
-.ct-live-route time {
+.ct-live-rationale {
   margin: 0;
   color: var(--ct-muted-fg);
   font-size: var(--ct-font-size-meta);
@@ -568,7 +567,6 @@
 }
 
 /* Cards inside the panel: fg 4% on the surface, one hairline. */
-.ct-live-route,
 .ct-live-callout,
 .ct-live-settings {
   margin-bottom: 10px;
@@ -595,17 +593,6 @@
 
 .ct-live-callout button {
   margin-inline-start: auto;
-}
-
-.ct-live-route > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ct-live-route p {
-  margin: 3px 0 0;
 }
 
 .ct-live-fields {
@@ -647,11 +634,6 @@
   display: flex;
   justify-content: flex-end;
   margin-top: 10px;
-}
-
-.ct-live-select--inline {
-  min-width: 0;
-  max-width: 190px;
 }
 
 /* Onboarding: one calm card, one primary action. */
