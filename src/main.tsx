@@ -51,6 +51,7 @@ const prototype = frontendPrototypeRoute(window.location.search);
 const missionControlPrototype = prototype === "mission-control";
 
 const isGalleryRoute = prototype === "gallery";
+const isChatShowcaseRoute = new URLSearchParams(window.location.search).get("prototype") === "chat-showcase";
 const snakePrototype = prototype === "snake";
 
 installToolOutputCardHarness();
@@ -61,7 +62,7 @@ configureLocalPreviews();
 configureMarkdownLinkOpener((url) => nativeBridge.openUrl(url), (url) => neighborNotificationTarget(url) !== null);
 installScrollActivity();
 
-if (!missionControlPrototype && !isGalleryRoute && !snakePrototype) {
+if (!missionControlPrototype && !isGalleryRoute && !isChatShowcaseRoute && !snakePrototype) {
   loadBundledPlugins();
 }
 
@@ -71,6 +72,12 @@ setTimeout(releaseBootCover, 10_000);
 if (isGalleryRoute) {
   import("./components/Gallery/ComponentGallery").then(({ ComponentGallery }) => {
     ReactDOM.createRoot(root).render(<ComponentGallery />);
+    document.documentElement.dataset.codetermMounted = "true";
+    releaseBootCover();
+  });
+} else if (isChatShowcaseRoute) {
+  import("./components/Gallery/ChatShowcase").then(({ ChatShowcase }) => {
+    ReactDOM.createRoot(root).render(<ChatShowcase />);
     document.documentElement.dataset.codetermMounted = "true";
     releaseBootCover();
   });
