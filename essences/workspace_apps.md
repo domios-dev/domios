@@ -52,3 +52,12 @@ The isolated app server injects `/__domios/bridge.js` into HTML entrypoints, exp
   - `{ protocol: "domios.app/1", type: "domios:ready" }` — requests fresh `domios:init` + theme vars.
   - `{ protocol: "domios.app/1", type: "domios:state", state }` — publishes bounded JSON snapshot to `POST /api/apps/{id}/state` for `GET /api/apps/{id}/state` (`domios app state`).
   - `{ protocol: "domios.app/1", type: "domios:action", action, payload }` / `{ protocol: "domios.app/1", type: "domios:send", text }` — forwards structured user action ONLY to the currently bound `controller_tab_id` (no-op with UI notice when `OwnerOnly`).
+
+## 6. Mesh Viewing & Proxy Invariant (Owner Cross-Machine Access)
+
+Workspace Apps are built on the same Mesh rails as tabs and passive media:
+
+- **No cross-machine agent creation/hijack:** Remote agents and Neighbors remain strictly refused (`403`) from creating, launching, mutating, or binding apps on another peer.
+- **Owner Mesh viewing & control:** When the Owner switches to a paired remote peer `P` in Domios UI, owner-authenticated Mesh relay serves `GET /api/apps`, `launch`, `bind`, `save`, `reload`, `DELETE`, and forwards `"workspace-apps-changed"` / `"workspace-app-message"` events from peer `P`.
+- **Isolated-origin Mesh content proxy:** Rather than pointing the viewing machine's iframe at `127.0.0.1:<remote_port>` (which would hit the wrong machine), the viewing machine's own isolated loopback app server exposes `/mesh-apps/{peer_id}/{app_id}/{*rel_path}`, streaming static `--dir` files (including HTTP `Range` `206`) and loopback `--url` responses over the authenticated Mesh tunnel from peer `P`. This preserves both relative asset URLs and full Same-Origin isolation on the viewing machine.
+
