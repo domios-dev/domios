@@ -1,7 +1,6 @@
 use crate::service::chat_send_transaction::{ChatSendLedger, ChatSendState, SendLiveBinding};
 use codeterm_plugin::agent_runtime::{
     validate_runtime_size, ClaimedSend, RuntimeContext, RuntimeOperation, TurnInput,
-    MAX_RUNTIME_VALUE_BYTES,
 };
 
 fn prepare_image_input(
