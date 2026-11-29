@@ -211,6 +211,12 @@ pub(crate) fn is_custom_auth(method: &Method, path: &str) -> bool {
     if crate::plugin_media_routes::is_playback_path(method, path) {
         return true;
     }
+    if crate::tab_media_routes::is_tab_media_path(method, path) {
+        return true;
+    }
+    if crate::mesh_routes::relay::is_relay_media_path(method, path) {
+        return true;
+    }
     if is_graph_event_path(method, path) {
         return true;
     }

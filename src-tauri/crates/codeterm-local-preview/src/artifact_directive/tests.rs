@@ -344,3 +344,89 @@ fn canvas_files_need_the_format_header_first_and_a_known_major_version() {
         assert_eq!(canvas_file_paths(&refused), None, "{refused}");
     }
 }
+
+#[test]
+fn passive_media_tags_scan_paths_optional_attributes_and_reject_invalid_forms() {
+    let source = concat!(
+        r#"<ds-audio src="/media/voice.mp3" label="Intro" meta="48kHz" clip="0-12" pick="a" caption="Narration" title="Clip" />"#,
+        "\n",
+        r#"<ds-video src="/media/demo.mp4" poster="/media/poster.png" caption="Demo" />"#,
+        "\n",
+        r#"<ds-model3d src="C:\models\bot.glb" poster="C:\models\thumb.webp" title="Robot" />"#,
+        "\n",
+        r#"<ds-compare before="/img/before.png" after="/img/after.jpg" label="Diff" caption="Render" />"#,
+    );
+    let scan = scan_artifacts(source, true);
+    assert_eq!(scan.cards.len(), 4);
+    assert_eq!(scan.cards[0].kind, "audio");
+    assert_eq!(scan.cards[0].paths, ["/media/voice.mp3"]);
+    assert_eq!(scan.cards[1].kind, "video");
+    assert_eq!(
+        scan.cards[1].paths,
+        ["/media/demo.mp4", "/media/poster.png"]
+    );
+    assert_eq!(scan.cards[2].kind, "model3d");
+    assert_eq!(
+        scan.cards[2].paths,
+        [r"C:\models\bot.glb", r"C:\models\thumb.webp"]
+    );
+    assert_eq!(scan.cards[3].kind, "compare");
+    assert_eq!(scan.cards[3].paths, ["/img/before.png", "/img/after.jpg"]);
+
+    assert_eq!(
+        serialize_artifact("compare", &["/a.png".into(), "/b.png".into()]),
+        Some(r#"<ds-compare before="/a.png" after="/b.png" />"#.into())
+    );
+    assert_eq!(
+        serialize_artifact("video", &["/v.mp4".into(), "/p.png".into()]),
+        Some(r#"<ds-video src="/v.mp4" poster="/p.png" />"#.into())
+    );
+
+    for refused in [
+        r#"<ds-audio src="relative.mp3" />"#,
+        r#"<ds-video src="/ok.mp4" poster="relative.png" />"#,
+        r#"<ds-model3d src="/ok.glb" unknown="x" />"#,
+        r#"<ds-compare before="/a.png" />"#,
+        r#"<ds-compare before="/a.png" after="rel.png" />"#,
+        r#"<ds-compare src="/a.png" />"#,
+        "```html\n<ds-video src=\"/fenced.mp4\" />\n```",
+    ] {
+        assert!(scan_artifacts(refused, true).cards.is_empty(), "{refused}");
+    }
+    assert!(scan_artifacts(source, false).cards.is_empty());
+}
+
+#[test]
+fn canvas_supports_passive_media_item_kinds_and_extracts_all_referenced_paths() {
+    for kind in ["audio", "video", "model3d", "compare"] {
+        assert!(DS_CANVAS_ITEM_KINDS.contains(&kind), "{kind}");
+    }
+    let board = serde_json::json!({
+        "format": CANVAS_FILE_FORMAT,
+        "items": [
+            {"id": "a1", "kind": "audio", "src": "/media/a.mp3", "label": "Audio"},
+            {"id": "v1", "kind": "video", "src": "/media/v.mp4", "poster": "/media/v.png", "caption": "Video"},
+            {"id": "m1", "kind": "model3d", "src": "/media/m.glb", "pick": true},
+            {"id": "c1", "kind": "compare", "before": "/media/b.png", "after": "/media/a.png", "title": "AB"}
+        ]
+    });
+    let text = format!(
+        "{{\"format\":\"{CANVAS_FILE_FORMAT}\",\"items\":{}}}",
+        board["items"]
+    );
+    assert_eq!(
+        canvas_file_paths(&text),
+        Some(vec![
+            "/media/a.mp3".into(),
+            "/media/v.mp4".into(),
+            "/media/v.png".into(),
+            "/media/m.glb".into(),
+            "/media/b.png".into(),
+            "/media/a.png".into(),
+        ])
+    );
+    let invalid = format!(
+        "{{\"format\":\"{CANVAS_FILE_FORMAT}\",\"items\":[{{\"kind\":\"compare\",\"before\":\"/a.png\"}}]}}"
+    );
+    assert_eq!(canvas_file_paths(&invalid), None);
+}

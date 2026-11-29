@@ -10,6 +10,11 @@ const POSITION_LIMIT: f64 = 1_000_000.0;
 const SIZE_LIMIT: f64 = 100_000.0;
 const VIEW_NAME_BYTES: usize = 80;
 const FRAME_FIELDS: &[&str] = &["id", "kind", "x", "y", "w", "h", "title"];
+const MEDIA_OPTIONAL_FIELDS: &[&str] = &["label", "meta", "clip", "pick", "caption"];
+
+pub const DS_CANVAS_ITEM_KINDS: &[&str] = &[
+    "image", "html", "page", "document", "note", "audio", "video", "model3d", "compare",
+];
 
 fn content_field(kind: &str) -> Option<&'static str> {
     match kind {
@@ -18,6 +23,15 @@ fn content_field(kind: &str) -> Option<&'static str> {
         "note" => Some("markdown"),
         _ => None,
     }
+}
+
+fn valid_media_metadata(record: &Map<String, Value>) -> bool {
+    ["label", "meta", "clip", "caption"]
+        .iter()
+        .all(|field| record.get(*field).is_none_or(Value::is_string))
+        && record
+            .get("pick")
+            .is_none_or(|value| value.is_string() || value.is_boolean())
 }
 
 fn only(record: &Map<String, Value>, allowed: &[&str]) -> bool {
@@ -60,20 +74,13 @@ pub struct CanvasFileItem {
     pub src: String,
 }
 
-fn item_path(
+fn item_files(
     value: &Value,
     index: usize,
     ids: &mut HashSet<String>,
-) -> Option<Option<CanvasFileItem>> {
+) -> Option<Vec<CanvasFileItem>> {
     let record = value.as_object()?;
     let kind = record.get("kind")?.as_str()?;
-    let content = content_field(kind)?;
-    if !record
-        .keys()
-        .all(|key| FRAME_FIELDS.contains(&key.as_str()) || key == content)
-    {
-        return None;
-    }
     let id = item_id(record.get("id"), index)?;
     if !ids.insert(id.clone()) {
         return None;
@@ -88,16 +95,83 @@ fn item_path(
     if !frame_valid {
         return None;
     }
+    if matches!(kind, "audio" | "video" | "model3d") {
+        if !record.keys().all(|key| {
+            let k = key.as_str();
+            FRAME_FIELDS.contains(&k)
+                || MEDIA_OPTIONAL_FIELDS.contains(&k)
+                || matches!(k, "src" | "poster")
+        }) || !valid_media_metadata(record)
+        {
+            return None;
+        }
+        let src = record.get("src")?.as_str()?;
+        if !absolute(src) {
+            return None;
+        }
+        let mut items = vec![CanvasFileItem {
+            id: id.clone(),
+            kind: kind.to_string(),
+            src: src.to_string(),
+        }];
+        if let Some(poster_val) = record.get("poster") {
+            let poster = poster_val.as_str()?;
+            if !absolute(poster) {
+                return None;
+            }
+            items.push(CanvasFileItem {
+                id,
+                kind: kind.to_string(),
+                src: poster.to_string(),
+            });
+        }
+        return Some(items);
+    }
+    if kind == "compare" {
+        if !record.keys().all(|key| {
+            let k = key.as_str();
+            FRAME_FIELDS.contains(&k)
+                || MEDIA_OPTIONAL_FIELDS.contains(&k)
+                || matches!(k, "before" | "after")
+        }) || !valid_media_metadata(record)
+        {
+            return None;
+        }
+        let before = record.get("before")?.as_str()?;
+        let after = record.get("after")?.as_str()?;
+        if !absolute(before) || !absolute(after) {
+            return None;
+        }
+        return Some(vec![
+            CanvasFileItem {
+                id: id.clone(),
+                kind: kind.to_string(),
+                src: before.to_string(),
+            },
+            CanvasFileItem {
+                id,
+                kind: kind.to_string(),
+                src: after.to_string(),
+            },
+        ]);
+    }
+    let content = content_field(kind)?;
+    if !record
+        .keys()
+        .all(|key| FRAME_FIELDS.contains(&key.as_str()) || key == content)
+    {
+        return None;
+    }
     let body = record.get(content)?.as_str()?;
     if content != "src" {
-        return Some(None);
+        return Some(Vec::new());
     }
     absolute(body).then(|| {
-        Some(CanvasFileItem {
+        vec![CanvasFileItem {
             id,
             kind: kind.to_string(),
             src: body.to_string(),
-        })
+        }]
     })
 }
 
@@ -206,9 +280,7 @@ fn canvas_value_items(document: &Value) -> Option<Vec<CanvasFileItem>> {
     let mut ids = HashSet::new();
     let mut files = Vec::new();
     for (index, item) in items.iter().enumerate() {
-        if let Some(file) = item_path(item, index, &mut ids)? {
-            files.push(file);
-        }
+        files.extend(item_files(item, index, &mut ids)?);
     }
     let mut names = HashSet::new();
     (files.len() <= FILE_LIMIT && views.iter().all(|view| valid_view(view, &mut names)))

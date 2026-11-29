@@ -179,15 +179,55 @@ pub fn read_canvas_item(
     path: &str,
     kind: &str,
 ) -> Result<LocalPreviewFile, String> {
-    let policy = tab_policy(svc, tab_id, configured, &[canvas.to_owned()]).and_then(|policy| {
+    let policy = canvas_policy(svc, tab_id, configured, canvas);
+    read_with(policy, path, kind)
+}
+
+fn canvas_policy(
+    svc: &super::ServiceContext,
+    tab_id: &str,
+    configured: &[String],
+    canvas: &str,
+) -> Result<PreviewPolicy, String> {
+    tab_policy(svc, tab_id, configured, &[canvas.to_owned()]).and_then(|policy| {
         let file = read_local_preview_file_guarded(canvas, "canvas", |path, canonical| {
             policy.authorize(path, canonical)
         })?;
         let items = codeterm_local_preview::artifact_directive::canvas_file_paths(&file.data)
             .ok_or("Canvas file is not a valid canvas")?;
         Ok(policy.with_canvas_items(items))
-    });
-    read_with(policy, path, kind)
+    })
+}
+
+pub fn open_passive_media(
+    svc: &super::ServiceContext,
+    tab_id: &str,
+    configured: &[String],
+    path: &str,
+) -> Result<html_preview::PassiveMediaSource, String> {
+    let policy = tab_policy(svc, tab_id, configured, &[path.to_owned()])?;
+    html_preview::open_passive_media_file(path, &policy)
+}
+
+pub fn open_canvas_passive_media(
+    svc: &super::ServiceContext,
+    tab_id: &str,
+    configured: &[String],
+    canvas: &str,
+    path: &str,
+) -> Result<html_preview::PassiveMediaSource, String> {
+    let policy = canvas_policy(svc, tab_id, configured, canvas)?;
+    html_preview::open_passive_media_file(path, &policy)
+}
+
+pub fn open_owner_share_passive_media(
+    svc: &super::ServiceContext,
+    tab_id: &str,
+    configured: &[String],
+    path: &str,
+    canvas: Option<&str>,
+) -> Result<Option<html_preview::PassiveMediaSource>, String> {
+    pad_shares::open_passive_media(svc, tab_id, configured, path, canvas)
 }
 
 fn read_with(
