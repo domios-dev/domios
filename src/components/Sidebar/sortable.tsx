@@ -1,5 +1,5 @@
-import { commitSidebarDrag, type ReorderHandlers, type SortableGroupData } from "./sidebarReorderModel";
-export { commitSidebarDrag, rawId, sortByOrder, WS_PREFIX, TAB_PREFIX, TEAM_PREFIX, type ReorderHandlers, type SortableGroupData } from "./sidebarReorderModel";
+import { APP_OWNER_DROP_PREFIX, APP_PREFIX, commitSidebarDrag, rawId, TAB_PREFIX, type ReorderHandlers, type SortableGroupData } from "./sidebarReorderModel";
+export { APP_OWNER_DROP_PREFIX, APP_PREFIX, commitSidebarDrag, rawId, sortByOrder, WS_PREFIX, TAB_PREFIX, TEAM_PREFIX, type ReorderHandlers, type SortableGroupData } from "./sidebarReorderModel";
 import { useEffect, useMemo, useRef, type ComponentProps, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
   type CollisionDetection,
@@ -17,7 +17,6 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { sidebarDropEdge, sidebarDropTarget } from "./sidebarDropGeometry";
-import { rawId } from "./sidebarReorderModel";
 import { trackComposerMentionDrop } from "./composerMentionDrop";
 import { SidebarDragPreview } from "./SidebarDragPreview";
 import { sortableSensorConfiguration } from "./sortableSensors";
@@ -56,8 +55,18 @@ export function SortableRow({
   const { setNodeRef, attributes, listeners, isDragging, items } =
     useSortable({ id, data, disabled: disabled || hidden });
   const { active, over } = useDndContext();
+  const activeData = active?.data?.current as SortableGroupData | undefined;
   const edge = active && over?.id === id
     ? sidebarDropEdge(items.map(String), String(active.id), id) : null;
+  const isAppDropTarget = Boolean(
+    active
+    && over?.id === id
+    && (activeData?.group === "app" || String(active.id).startsWith(APP_PREFIX))
+    && (
+      (id.startsWith(TAB_PREFIX) && data.canBindApp !== false && (activeData?.controllerTabId ?? null) !== rawId(id))
+      || (data.group === "app" && activeData?.groupKey !== data.groupKey && (activeData?.controllerTabId ?? null) !== (data.controllerTabId ?? null))
+    ),
+  );
   return (
     <div
       ref={setNodeRef}
@@ -66,6 +75,7 @@ export function SortableRow({
       data-dnd-group={`${data.group}:${data.groupKey}`}
       data-dnd-dragging={isDragging ? "true" : undefined}
       data-dnd-disabled={disabled ? "true" : undefined}
+      data-dnd-app-drop-target={isAppDropTarget ? "true" : undefined}
       style={{
         ...layoutStyle,
         touchAction: "auto",
@@ -154,12 +164,80 @@ function sameGroup(a: SortableGroupData | undefined, b: SortableGroupData | unde
   return Boolean(a && b && a.group === b.group && a.groupKey === b.groupKey);
 }
 
+function appDragCollision(args: Parameters<CollisionDetection>[0], activeData: SortableGroupData) {
+  const workspaceId = activeData.workspaceId;
+  const activeId = String(args.active.id);
+  const pointerY = args.pointerCoordinates?.y
+    ?? (args.collisionRect ? args.collisionRect.top + args.collisionRect.height / 2 : null);
+
+  const sameGroupApps = args.droppableContainers.filter((container) =>
+    !container.disabled && sameGroup(activeData, container.data.current as SortableGroupData | undefined));
+
+  if (pointerY !== null) {
+    const sameRows = sameGroupApps.flatMap((container) => {
+      const rect = args.droppableRects.get(container.id);
+      return rect ? [{ id: String(container.id), top: rect.top, bottom: rect.bottom }] : [];
+    }).sort((a, b) => a.top - b.top);
+    if (sameRows.length > 0 && pointerY >= sameRows[0].top && pointerY <= sameRows[sameRows.length - 1].bottom) {
+      const target = sidebarDropTarget(sameRows, activeId, pointerY);
+      const container = sameGroupApps.find((candidate) => String(candidate.id) === target);
+      if (container) return [{ id: container.id, data: { droppableContainer: container, value: 1 } }];
+    }
+
+    const otherApps = args.droppableContainers.filter((container) => {
+      if (container.disabled) return false;
+      const data = container.data.current as SortableGroupData | undefined;
+      return data?.group === "app" && data.workspaceId === workspaceId && data.groupKey !== activeData.groupKey;
+    });
+    for (const container of otherApps) {
+      const rect = args.droppableRects.get(container.id);
+      if (rect && pointerY >= rect.top && pointerY <= rect.bottom) {
+        return [{ id: container.id, data: { droppableContainer: container, value: 1 } }];
+      }
+    }
+
+    const ownerDrop = args.droppableContainers.find((container) => {
+      if (container.disabled) return false;
+      const id = String(container.id);
+      const data = container.data.current as SortableGroupData | undefined;
+      if (data?.group !== "app-owner-drop" && !id.startsWith(APP_OWNER_DROP_PREFIX)) return false;
+      if (workspaceId && (data?.workspaceId ?? rawId(id)) !== workspaceId) return false;
+      const rect = args.droppableRects.get(container.id);
+      return Boolean(rect && pointerY >= rect.top && pointerY <= rect.bottom);
+    });
+    if (ownerDrop) {
+      return [{ id: ownerDrop.id, data: { droppableContainer: ownerDrop, value: 1 } }];
+    }
+
+    const tabHits = args.droppableContainers.flatMap((container) => {
+      if (container.disabled) return [];
+      const id = String(container.id);
+      if (!id.startsWith(TAB_PREFIX)) return [];
+      const data = container.data.current as SortableGroupData | undefined;
+      if (!data || data.canBindApp === false) return [];
+      if (workspaceId && data.workspaceId !== workspaceId) return [];
+      const rect = args.droppableRects.get(container.id);
+      if (!rect || pointerY < rect.top || pointerY > rect.bottom) return [];
+      return [{ container, height: rect.bottom - rect.top }];
+    }).sort((a, b) => a.height - b.height);
+    if (tabHits.length > 0) {
+      return [{ id: tabHits[0].container.id, data: { droppableContainer: tabHits[0].container, value: 1 } }];
+    }
+  }
+
+  return closestCenter({
+    ...args,
+    droppableContainers: sameGroupApps,
+  });
+}
+
 /**
  * Only movable rows of the dragged row's own group can be targets: nested groups never steal the drop,
  * and a pinned row is never chosen only to have the reorder refused and the row fly back.
  */
 export const sameGroupCollision: CollisionDetection = (args) => {
   const activeData = args.active.data.current as SortableGroupData | undefined;
+  if (activeData?.group === "app") return appDragCollision(args, activeData);
   const containers = args.droppableContainers.filter((container) =>
     !container.disabled && sameGroup(activeData, container.data.current as SortableGroupData | undefined));
   if (activeData?.group !== "workspace" && args.pointerCoordinates) {

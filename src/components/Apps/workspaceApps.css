@@ -3,6 +3,30 @@
   flex-direction: column;
   gap: 2px;
   padding: 2px 6px 4px;
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  transition: background-color 120ms ease, outline-color 120ms ease;
+}
+
+.workspace-apps-sidebar-list.is-drop-ready {
+  min-height: 28px;
+}
+
+.workspace-apps-sidebar-list.is-drop-over {
+  background: color-mix(in srgb, var(--ct-accent) 10%, transparent);
+  outline: 1.5px solid var(--ct-accent);
+  outline-offset: -1.5px;
+}
+
+.workspace-apps-owner-drop-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: calc(5px * var(--ct-roundness, 1));
+  border: 1px dashed color-mix(in srgb, var(--ct-accent) 45%, var(--ct-border));
+  color: var(--ct-muted-fg);
+  font-size: 11px;
 }
 
 .workspace-app-sidebar-row {
@@ -62,30 +86,8 @@
   font-weight: 500;
 }
 
-.workspace-app-controller-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  max-width: 108px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid var(--ct-border);
-  background: var(--ct-surface);
-  color: var(--ct-muted-fg);
-  font-size: 10px;
-  line-height: 1.4;
-}
-
-.workspace-app-controller-pill.is-bound {
-  border-color: color-mix(in srgb, var(--ct-accent) 40%, var(--ct-border));
-  color: var(--ct-fg);
-}
-
-.workspace-app-controller-pill-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.workspace-app-attachment-row:not(:has(> .active-tab-pill)):hover {
+  background: var(--ct-sidebar-hover, var(--ct-hover));
 }
 
 .workspace-app-live-dot {
@@ -115,13 +117,24 @@
 .workspace-app-sidebar-row:hover .workspace-app-sidebar-close,
 .workspace-app-sidebar-row:focus-within .workspace-app-sidebar-close,
 .workspace-app-sidebar-row.is-active .workspace-app-sidebar-close,
-.workspace-app-sidebar-row.is-touch .workspace-app-sidebar-close {
+.workspace-app-sidebar-row.is-touch .workspace-app-sidebar-close,
+.workspace-app-attachment-row:hover .workspace-app-sidebar-close,
+.workspace-app-attachment-row:focus-within .workspace-app-sidebar-close,
+.workspace-app-attachment-row.is-active .workspace-app-sidebar-close,
+.workspace-app-attachment-row.is-touch .workspace-app-sidebar-close {
   opacity: 1;
 }
 
 .workspace-app-sidebar-close:hover {
   background: var(--ct-bg-hover, var(--ct-hover));
   color: var(--ct-fg);
+}
+
+[data-dnd-app-drop-target="true"] {
+  outline: 1.5px solid var(--ct-accent);
+  outline-offset: -1.5px;
+  border-radius: calc(6px * var(--ct-roundness, 1));
+  background: color-mix(in srgb, var(--ct-accent) 10%, transparent);
 }
 
 .workspace-apps-panel {

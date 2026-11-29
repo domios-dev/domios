@@ -290,6 +290,177 @@ export function slugifyAppTitle(title: string): string {
   return normalized || "workspace-app";
 }
 
+export interface PartitionedWorkspaceApps {
+  ownerApps: ActiveAppInstance[];
+  boundByTab: Map<string, ActiveAppInstance[]>;
+}
+
+/** Splits active apps into top-level owner/orphaned apps and apps bound to a tab present in this workspace. */
+export function partitionWorkspaceAppsByController(
+  apps: readonly ActiveAppInstance[],
+  workspaceTabIds?: ReadonlySet<string> | readonly string[],
+): PartitionedWorkspaceApps {
+  const tabSet = workspaceTabIds
+    ? workspaceTabIds instanceof Set
+      ? workspaceTabIds
+      : new Set(workspaceTabIds)
+    : null;
+  const ownerApps: ActiveAppInstance[] = [];
+  const boundByTab = new Map<string, ActiveAppInstance[]>();
+  for (const app of apps) {
+    const controllerId = app.controller_tab_id;
+    if (controllerId && tabSet && tabSet.has(controllerId)) {
+      const existing = boundByTab.get(controllerId);
+      if (existing) existing.push(app);
+      else boundByTab.set(controllerId, [app]);
+    } else {
+      ownerApps.push(app);
+    }
+  }
+  return { ownerApps, boundByTab };
+}
+
+const APP_ORDER_STORAGE_KEY = "codeterm.workspaceAppsOrder.v1";
+const MAX_ORDER_WORKSPACES = 40;
+const MAX_ORDER_APPS_PER_WORKSPACE = 64;
+const EMPTY_APP_ORDER: readonly string[] = [];
+
+let appOrderByWorkspace: Map<string, readonly string[]> | null = null;
+const appOrderListeners = new Set<() => void>();
+
+function loadAppOrderMap(): Map<string, readonly string[]> {
+  if (appOrderByWorkspace) return appOrderByWorkspace;
+  const map = new Map<string, readonly string[]>();
+  if (typeof localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(APP_ORDER_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          let count = 0;
+          for (const [workspaceId, ids] of Object.entries(parsed as Record<string, unknown>)) {
+            if (count >= MAX_ORDER_WORKSPACES) break;
+            if (!Array.isArray(ids)) continue;
+            const clean = ids
+              .filter((id): id is string => typeof id === "string" && id.length > 0)
+              .slice(0, MAX_ORDER_APPS_PER_WORKSPACE);
+            if (clean.length > 0) {
+              map.set(workspaceId, clean);
+              count += 1;
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed storage entries.
+    }
+  }
+  appOrderByWorkspace = map;
+  return map;
+}
+
+function persistAppOrderMap(map: Map<string, readonly string[]>): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const obj: Record<string, readonly string[]> = {};
+    for (const [workspaceId, ids] of map) obj[workspaceId] = ids;
+    localStorage.setItem(APP_ORDER_STORAGE_KEY, JSON.stringify(obj));
+  } catch {
+    // Ignore storage quota / privacy errors.
+  }
+}
+
+function emitAppOrder(): void {
+  for (const listener of appOrderListeners) listener();
+}
+
+export function applyWorkspaceAppOrder(
+  apps: readonly ActiveAppInstance[],
+  order: readonly string[],
+): ActiveAppInstance[] {
+  if (apps.length <= 1 || order.length === 0) return [...apps];
+  const rank = new Map(order.map((id, index) => [id, index]));
+  return [...apps].sort((a, b) => {
+    const ra = rank.get(a.app_id);
+    const rb = rank.get(b.app_id);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return 0;
+  });
+}
+
+export function mergeAppOrder(
+  existingOrder: readonly string[],
+  orderedGroupIds: readonly string[],
+): string[] {
+  const uniqueGroup: string[] = [];
+  const seen = new Set<string>();
+  for (const id of orderedGroupIds) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    uniqueGroup.push(id);
+  }
+  const rest = existingOrder.filter((id) => !seen.has(id));
+  return [...uniqueGroup, ...rest].slice(0, MAX_ORDER_APPS_PER_WORKSPACE);
+}
+
+export const workspaceAppsOrderStore = {
+  get(workspaceId: string): readonly string[] {
+    return loadAppOrderMap().get(workspaceId) ?? EMPTY_APP_ORDER;
+  },
+  set(workspaceId: string, orderedAppIds: readonly string[]): void {
+    const map = loadAppOrderMap();
+    const clean = orderedAppIds.filter((id) => id.length > 0).slice(0, MAX_ORDER_APPS_PER_WORKSPACE);
+    map.delete(workspaceId);
+    if (clean.length > 0) map.set(workspaceId, clean);
+    while (map.size > MAX_ORDER_WORKSPACES) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+    persistAppOrderMap(map);
+    emitAppOrder();
+  },
+  reorder(workspaceId: string, orderedGroupAppIds: readonly string[]): void {
+    const existing = this.get(workspaceId);
+    this.set(workspaceId, mergeAppOrder(existing, orderedGroupAppIds));
+  },
+  subscribe(listener: () => void): () => void {
+    appOrderListeners.add(listener);
+    return () => {
+      appOrderListeners.delete(listener);
+    };
+  },
+  reset(): void {
+    appOrderByWorkspace = new Map();
+    if (typeof localStorage !== "undefined") {
+      try {
+        localStorage.removeItem(APP_ORDER_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors in tests.
+      }
+    }
+    emitAppOrder();
+  },
+};
+
+export function reorderApps(workspaceId: string, orderedAppIds: readonly string[]): void {
+  workspaceAppsOrderStore.reorder(workspaceId, orderedAppIds);
+}
+
+export function useWorkspaceAppsOrder(workspaceId: string | null | undefined): readonly string[] {
+  const getSnapshot = useCallback(
+    () => (workspaceId ? workspaceAppsOrderStore.get(workspaceId) : EMPTY_APP_ORDER),
+    [workspaceId],
+  );
+  return useSyncExternalStore(
+    workspaceAppsOrderStore.subscribe,
+    getSnapshot,
+    () => EMPTY_APP_ORDER,
+  );
+}
+
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
@@ -548,10 +719,32 @@ export async function saveWorkspaceApp(appId: string, req?: SaveWorkspaceAppRequ
 }
 
 export async function bindWorkspaceApp(appId: string, controllerTabId: string | null): Promise<ActiveAppInstance> {
-  const instance = await client().bind(appId, controllerTabId);
-  upsertActiveInCache(instance);
-  void refreshWorkspaceApps(instance.workspace_id);
-  return instance;
+  const activePeer = currentPeerKey();
+  let previous: ActiveAppInstance | null = null;
+  for (const entry of entries.values()) {
+    if (entry.peerKey !== activePeer) continue;
+    const match = entry.snapshot.active.find((item) => item.app_id === appId);
+    if (match) {
+      previous = match;
+      if (match.controller_tab_id !== controllerTabId) {
+        upsertActiveInCache({
+          ...match,
+          controller_tab_id: controllerTabId,
+          controller_tab_title: controllerTabId ? match.controller_tab_title : null,
+        });
+      }
+      break;
+    }
+  }
+  try {
+    const instance = await client().bind(appId, controllerTabId);
+    upsertActiveInCache(instance);
+    void refreshWorkspaceApps(instance.workspace_id);
+    return instance;
+  } catch (error) {
+    if (previous) upsertActiveInCache(previous);
+    throw error;
+  }
 }
 
 export async function setWorkspaceAppHandles(appId: string, openHandles: string[]): Promise<ActiveAppInstance> {
@@ -632,6 +825,7 @@ export function __resetWorkspaceAppsStoreForTest(): void {
     resyncUnlisten = null;
   }
   workspaceAppsSelectionStore.close();
+  workspaceAppsOrderStore.reset();
 }
 
 function subscribeWorkspace(

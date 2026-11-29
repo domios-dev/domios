@@ -9,6 +9,10 @@ import { WorkspaceItem } from "./WorkspaceItem";
 import { SidebarWorkspaceTabs } from "./SidebarWorkspaceTabs";
 import type { TabAttention } from "./tabAttention";
 import { tabsInWorkspace } from "./workspaceTabs";
+import { visibleWorkspaceTabs } from "./workspaceTeamModel";
+import { isConciergeTab } from "../../lib/tabInputPolicy";
+import { isSurfaceTab } from "../../lib/surfaceTab";
+import { useNeighborGatewayIds } from "../Neighbors/neighborGateways";
 import { useAppearingTabs } from "./useAppearingTabs";
 import { SidebarWholeWorkspace } from "./sidebarMachineFilter";
 
@@ -93,6 +97,13 @@ export function SidebarWorkspaceDetail({ workspace, status, data, actions, obser
   const cwd = workspace.cwd ?? null;
   const isActiveVisual = !readOnly && workspaceId === data.activeWorkspaceId && data.isWorkspaceMode;
   const sortedTabs = useMemo(() => tabsInWorkspace(workspace.tabs, data.tabs), [workspace.tabs, data.tabs]);
+  const conciergeIds = useNeighborGatewayIds();
+  const visibleOwnerTabIds = useMemo(
+    () => visibleWorkspaceTabs(sortedTabs, data.tabs)
+      .filter((tab) => !isConciergeTab(tab) && !conciergeIds.has(tab.id) && !isSurfaceTab(tab))
+      .map((tab) => tab.id),
+    [sortedTabs, data.tabs, conciergeIds],
+  );
   const appearingTabIds = useAppearingTabs(workspace.tabs);
   const { activate, activateTab, closeTab, renameTab, newSession, openSentinelJob, closeTeam } =
     useWorkspaceTabActions(workspaceId, cwd, actions);
@@ -128,6 +139,7 @@ export function SidebarWorkspaceDetail({ workspace, status, data, actions, obser
         touchMode={data.touchMode}
         countActiveJobs
         uiFontScale={data.uiFontScale}
+        workspaceTabIds={visibleOwnerTabIds}
       />
       <SidebarWholeWorkspace.Provider value>
       {readOnly ? observedContent : <SidebarWorkspaceTabs

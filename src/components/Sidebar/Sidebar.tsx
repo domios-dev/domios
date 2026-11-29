@@ -20,6 +20,7 @@ import { getPlugin } from "../../lib/plugins/registry";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import type { AppConfig, Tab } from "../../lib/types";
 import { anchorsTeam } from "../../lib/roleKind";
+import { bindWorkspaceApp, reorderApps } from "../../lib/workspaceApps";
 import { MemoryGraphIcon, MeshIcon, NeighborsIcon, SidebarNavButton } from "./SidebarNavButton";
 import { SidebarStructuralSection } from "./SidebarStructuralSection";
 import { SidebarNeighborsSection } from "../Neighbors/SidebarNeighborsSection";
@@ -804,6 +805,8 @@ export const Sidebar = memo(function Sidebar({
       reorderTabs,
       reorderDisplay,
       reorderWorkspaces: (keys: string[]) => reorderWorkspaces(keys.flatMap(key => localWorkspaceIds.get(key) ?? [])),
+      reorderApps: ({ workspaceId, orderedAppIds }: { workspaceId: string; orderedAppIds: string[] }) => reorderApps(workspaceId, orderedAppIds),
+      onBindApp: (_workspaceId: string, appId: string, controllerTabId: string | null) => { void bindWorkspaceApp(appId, controllerTabId).catch(() => undefined); },
     }),
     [reorderTabs, reorderDisplay, reorderWorkspaces, localWorkspaceIds],
   );

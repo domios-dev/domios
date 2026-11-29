@@ -184,7 +184,14 @@ export const SidebarSingleTabRow = memo(function SidebarSingleTabRow({
     <SortableRow
       id={`${TAB_PREFIX}${rowProps.tab.id}`}
       disabled={isTabDragDisabled(rowProps.tab)}
-      data={{ group, groupKey, pinnedIds, toWorkspaceOrder }}
+      data={{
+        group,
+        groupKey,
+        workspaceId: rowProps.workspaceId,
+        canBindApp: rowProps.variant !== "attachment",
+        pinnedIds,
+        toWorkspaceOrder,
+      }}
     >
       <SidebarTabItemRow {...rowProps} />
     </SortableRow>

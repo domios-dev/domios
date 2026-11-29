@@ -1,20 +1,32 @@
 import { isTabDragDisabled } from "./tabDragModel";
 import { memo, useContext, type ReactNode } from "react";
 import type { Tab } from "../../lib/types";
+import {
+  closeWorkspaceApp,
+  workspaceAppsSelectionStore,
+  type ActiveAppInstance,
+} from "../../lib/workspaceApps";
 import type { PlanIndexEntry } from "../Canvas/plansApi";
 import { resolveTabTabActivity } from "../Canvas/tabTabActivity";
 import { surfaceOwnerTitle } from "../../lib/surfaceTab";
+import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
 import { sameIds, sameTabItemRow, SidebarSingleTabRow, type SidebarSingleTabRowProps, type SidebarTabItemRowProps } from "./SidebarPlanPeerPair";
-import { SurfaceOwnerBlock } from "./SurfaceAttachments";
+import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachments";
 import { attachmentInset, ownerRowInset, type OwnerRowContext } from "./surfaceAttachmentModel";
-import { SortableContext, SortableRow, TAB_PREFIX, verticalListSortingStrategy } from "./sortable";
+import { APP_PREFIX, SortableContext, SortableRow, TAB_PREFIX, verticalListSortingStrategy } from "./sortable";
 import { matchesSidebarMachine, SidebarWholeTeam, SidebarWholeWorkspace, useSidebarMachineFilter } from "./sidebarMachineFilter";
 import { terminalOrigin } from "./teamRowLabels";
+
+const EMPTY_BOUND_APPS: readonly ActiveAppInstance[] = [];
 
 export interface SidebarOwnerTabRowProps extends Omit<SidebarSingleTabRowProps, "activity" | "isClosing" | "isAppearing"> {
   tabs: Record<string, Tab>;
   planIndex: PlanIndexEntry[];
   attachments: readonly Tab[];
+  boundApps?: readonly ActiveAppInstance[];
+  activeAppId?: string | null;
+  onOpenApp?: (workspaceId: string, appId: string) => void;
+  onCloseApp?: (appId: string) => void;
   closingTabIds: ReadonlySet<string>;
   appearingTabIds: ReadonlySet<string>;
   compact: boolean;
@@ -25,13 +37,13 @@ export interface SidebarOwnerTabRowProps extends Omit<SidebarSingleTabRowProps, 
 }
 
 /** Drags an owner, its attached surfaces and anything nested under it as one unit. */
-export function SidebarSortableBlock({ tab, group, groupKey, pinnedIds, toWorkspaceOrder, className, hidden, children }: Pick<SidebarSingleTabRowProps, "tab" | "group" | "groupKey" | "pinnedIds" | "toWorkspaceOrder"> & {
+export function SidebarSortableBlock({ tab, workspaceId, group, groupKey, pinnedIds, toWorkspaceOrder, className, hidden, children }: Pick<SidebarSingleTabRowProps, "tab" | "workspaceId" | "group" | "groupKey" | "pinnedIds" | "toWorkspaceOrder"> & {
   className?: string;
   hidden?: boolean;
   children: ReactNode;
 }) {
   return (
-    <SortableRow id={`${TAB_PREFIX}${tab.id}`} hidden={hidden} disabled={isTabDragDisabled(tab)} data={{ group, groupKey, pinnedIds, toWorkspaceOrder }}>
+    <SortableRow id={`${TAB_PREFIX}${tab.id}`} hidden={hidden} disabled={isTabDragDisabled(tab)} data={{ group, groupKey, workspaceId, pinnedIds, toWorkspaceOrder }}>
       <div className={className}>{children}</div>
     </SortableRow>
   );
@@ -51,12 +63,37 @@ function rowAt(props: OwnerRowsProps, tab: Tab, index: number): SidebarTabItemRo
   };
 }
 
+function sameBoundApps(
+  prevApps: readonly ActiveAppInstance[] | undefined,
+  nextApps: readonly ActiveAppInstance[] | undefined,
+  prevActiveAppId: string | null | undefined,
+  nextActiveAppId: string | null | undefined,
+): boolean {
+  const a = prevApps ?? EMPTY_BOUND_APPS;
+  const b = nextApps ?? EMPTY_BOUND_APPS;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].app_id !== b[i].app_id
+      || a[i].title !== b[i].title
+      || a[i].icon !== b[i].icon
+      || a[i].controller_tab_id !== b[i].controller_tab_id
+      || (prevActiveAppId === a[i].app_id) !== (nextActiveAppId === b[i].app_id)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Same placement and the same rendered row for the owner and each of its attachments. */
 function sameOwnerRows(prev: OwnerRowsProps, next: OwnerRowsProps): boolean {
   if (prev.compact !== next.compact || prev.renderOwner !== next.renderOwner || prev.ownerSortable !== next.ownerSortable
     || prev.sortable !== next.sortable || prev.group !== next.group || prev.groupKey !== next.groupKey
     || prev.toWorkspaceOrder !== next.toWorkspaceOrder || !sameIds(prev.pinnedIds, next.pinnedIds)
-    || prev.attachments.length !== next.attachments.length) return false;
+    || prev.attachments.length !== next.attachments.length
+    || prev.onOpenApp !== next.onOpenApp || prev.onCloseApp !== next.onCloseApp
+    || !sameBoundApps(prev.boundApps, next.boundApps, prev.activeAppId, next.activeAppId)) return false;
   const prevTabs = [prev.tab, ...prev.attachments];
   const nextTabs = [next.tab, ...next.attachments];
   return prevTabs.every((tab, index) => tab.id === nextTabs[index].id
@@ -64,7 +101,22 @@ function sameOwnerRows(prev: OwnerRowsProps, next: OwnerRowsProps): boolean {
 }
 
 /** An owner row with its attached surfaces; renders only when one of those rows changes. */
-export const SidebarOwnerTabRow = memo(function SidebarOwnerTabRow({ tabs, planIndex, attachments, closingTabIds, appearingTabIds, compact, context, renderOwner, ownerSortable = true, ...row }: SidebarOwnerTabRowProps) {
+export const SidebarOwnerTabRow = memo(function SidebarOwnerTabRow({
+  tabs,
+  planIndex,
+  attachments,
+  boundApps = EMPTY_BOUND_APPS,
+  activeAppId = null,
+  onOpenApp,
+  onCloseApp,
+  closingTabIds,
+  appearingTabIds,
+  compact,
+  context,
+  renderOwner,
+  ownerSortable = true,
+  ...row
+}: SidebarOwnerTabRowProps) {
   const renderRow = (tab: Tab, index: number, extra: Partial<SidebarSingleTabRowProps> = {}) => (
     <SidebarSingleTabRow {...row} tab={tab} index={index}
       ownerTitle={surfaceOwnerTitle(tab, tabs)}
@@ -74,12 +126,39 @@ export const SidebarOwnerTabRow = memo(function SidebarOwnerTabRow({ tabs, planI
   const wrapAttachments = (rows: ReactNode) => row.sortable === false ? rows : (
     <SortableContext items={attachments.map((tab) => `${TAB_PREFIX}${tab.id}`)} strategy={verticalListSortingStrategy}>{rows}</SortableContext>
   );
-  return <SurfaceOwnerBlock ownerId={row.tab.id} attachments={attachments} compact={compact}
+  const insetPx = attachmentInset(ownerRowInset(context, row.touchMode));
+  const openBoundApp = onOpenApp ?? ((workspaceId: string, appId: string) => {
+    workspaceAppsSelectionStore.openApp(workspaceId, appId);
+  });
+  const closeBoundApp = onCloseApp ?? ((appId: string) => {
+    void closeWorkspaceApp(appId).catch(() => undefined);
+  });
+  const extraAttachments: ExtraSurfaceAttachment[] = boundApps.map((app) => ({
+    id: `${APP_PREFIX}${app.app_id}`,
+    node: (
+      <WorkspaceAppAttachmentRow
+        app={app}
+        workspaceId={row.workspaceId}
+        isActive={activeAppId === app.app_id}
+        insetPx={insetPx}
+        touchMode={row.touchMode}
+        uiFontScale={row.uiFontScale}
+        sortable={row.sortable !== false}
+        onOpen={openBoundApp}
+        onClose={closeBoundApp}
+      />
+    ),
+  }));
+  const wrapExtraAttachments = (rows: ReactNode) => row.sortable === false || boundApps.length === 0 ? rows : (
+    <SortableContext items={boundApps.map((app) => `${APP_PREFIX}${app.app_id}`)} strategy={verticalListSortingStrategy}>{rows}</SortableContext>
+  );
+  return <SurfaceOwnerBlock ownerId={row.tab.id} attachments={attachments} extraAttachments={extraAttachments} compact={compact}
     renderOwner={renderOwner ?? ((toggle) => renderRow(row.tab, row.index, { attachmentToggle: toggle, sortable: ownerSortable && row.sortable !== false }))}
     wrapAttachments={wrapAttachments}
+    wrapExtraAttachments={wrapExtraAttachments}
     renderAttachment={(tab, index) => renderRow(tab, index, {
       group: "child", groupKey: row.tab.id, pinnedIds: [], variant: "attachment",
-      insetPx: attachmentInset(ownerRowInset(context, row.touchMode)), ownerBadgeTab: compact ? row.tab : null,
+      insetPx, ownerBadgeTab: compact ? row.tab : null,
       startedBy: null, checklistToggle: null,
     })} />;
 }, (prev, next) => prev.context === next.context && sameOwnerRows(prev, next));

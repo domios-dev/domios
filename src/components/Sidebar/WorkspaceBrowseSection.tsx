@@ -18,8 +18,18 @@ import { planSidePanelStore } from "../Canvas/planSidePanelStore";
 import { openWorkspacePlanCanvas } from "../Canvas/workspacePlanEntry";
 import { browsedWorkspaceRows } from "./browsedWorkspaceRows";
 import { resolveObservedWorkspaceSelectedViewerId } from "./sidebarSelection";
-import { SurfaceOwnerBlock } from "./SurfaceAttachments";
+import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachments";
 import { attachmentInset, ownerRowInset, type OwnerRowContext } from "./surfaceAttachmentModel";
+import {
+  applyWorkspaceAppOrder,
+  useWorkspaceApps,
+  useWorkspaceAppsOrder,
+  useWorkspaceAppsSelection,
+  workspaceAppsSelectionStore,
+  type ActiveAppInstance,
+} from "../../lib/workspaceApps";
+import { APP_PREFIX } from "./sortable";
+import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
 
 interface WorkspaceBrowseSectionProps {
   workspace: BrowsedWorkspace;
@@ -45,14 +55,35 @@ export function WorkspaceBrowseSection({
   const { generals, peerWorkspaces } = usePairedWorkspaceInventory();
   const machines = new Map(generals.map(machine => [machine.peerId, machine]));
   const viewedMachine = machines.get(peerId);
+  const remoteOnline = !viewedMachine || viewedMachine.availability === "online";
   const remotePlans = usePeerPlanSummaries(peerId, {
-    enabled: !viewedMachine || viewedMachine.availability === "online",
+    enabled: remoteOnline,
   });
+  const { active: activeApps, close: closeApp } = useWorkspaceApps(workspace.id, remoteOnline);
+  const appOrder = useWorkspaceAppsOrder(workspace.id);
+  const appSelection = useWorkspaceAppsSelection();
+  const activeAppId = appSelection.activeAppWorkspaceId === workspace.id ? appSelection.activeAppId : null;
   const verifiedViewers = new Set([
     ...generals.filter(machine => !machine.cached).flatMap(machine => machine.sessions.map(session => session.viewerId)),
     ...(peerWorkspaces ?? []).flatMap(source => source.tabs.filter(session => !session.peerId).map(session => session.viewerId)),
   ]);
   const { byViewer, rowsById, drag, attachmentsByOwner, membersByTeam } = browsedWorkspaceRows(tabs);
+  const boundAppsByViewer = new Map<string, ActiveAppInstance[]>();
+  if (activeApps.length > 0) {
+    const rawToViewerId = new Map<string, string>();
+    for (const [viewerId, session] of byViewer) {
+      if (drag.attachedIds.has(viewerId)) continue;
+      rawToViewerId.set(viewerId, viewerId);
+      rawToViewerId.set(session.tab.id, viewerId);
+    }
+    for (const app of applyWorkspaceAppOrder(activeApps, appOrder)) {
+      const targetViewerId = app.controller_tab_id ? rawToViewerId.get(app.controller_tab_id) : undefined;
+      if (!targetViewerId) continue;
+      const list = boundAppsByViewer.get(targetViewerId);
+      if (list) list.push(app);
+      else boundAppsByViewer.set(targetViewerId, [app]);
+    }
+  }
   const statuses = Object.fromEntries([...byViewer].flatMap(([id, session]) => session.status ? [[id, session.status]] : []));
   const selected = resolveObservedWorkspaceSelectedViewerId(selectedViewerId, byViewer);
   const row = (tab: Tab, index: number, context: OwnerRowContext, teamName?: string, attachment = false) => {
@@ -75,11 +106,30 @@ export function WorkspaceBrowseSection({
       status={session.status ?? null} touchMode={touchMode}
       observedMachine={{ peerId: physicalPeer, name: machine?.name ?? "Machine", availability: machine?.availability ?? "offline", cached: !canOpen, teamName }} />;
   };
-  const withSurfaces = ({ tab, index }: TeamTabMember, context: OwnerRowContext, name?: string) => (
-    <SurfaceOwnerBlock key={tab.id} ownerId={tab.id} attachments={attachmentsByOwner.get(tab.id) ?? []} compact={false}
-      renderOwner={() => row(tab, index, context, name)}
-      renderAttachment={(surface, index) => row(surface, index, context, name, true)} />
-  );
+  const withSurfaces = ({ tab, index }: TeamTabMember, context: OwnerRowContext, name?: string) => {
+    const boundApps = boundAppsByViewer.get(tab.id) ?? [];
+    const insetPx = attachmentInset(ownerRowInset(context, touchMode));
+    const extraAttachments: ExtraSurfaceAttachment[] = boundApps.map((app) => ({
+      id: `${APP_PREFIX}${app.app_id}`,
+      node: (
+        <WorkspaceAppAttachmentRow
+          app={app}
+          workspaceId={workspace.id}
+          isActive={activeAppId === app.app_id}
+          insetPx={insetPx}
+          touchMode={touchMode}
+          sortable={false}
+          onOpen={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId)}
+          onClose={(appId) => { void closeApp(appId).catch(() => undefined); }}
+        />
+      ),
+    }));
+    return (
+      <SurfaceOwnerBlock key={tab.id} ownerId={tab.id} attachments={attachmentsByOwner.get(tab.id) ?? []} extraAttachments={extraAttachments} compact={false}
+        renderOwner={() => row(tab, index, context, name)}
+        renderAttachment={(surface, index) => row(surface, index, context, name, true)} />
+    );
+  };
   const looseTree = (tab: Tab, index: number, rendered: ReadonlySet<string>) => {
     const visited = new Set([...rendered, tab.id]);
     return <div className="sidebar-tab-tree-row" key={tab.id}>
