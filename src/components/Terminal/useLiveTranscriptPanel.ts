@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
-import { TRANSCRIPT_PAGE_SIZE, type LiveTranscriptApi, type RoutedPage, type TranscriptHistory, type TranscriptOverview, type TranscriptReadiness } from "../../lib/transport/liveTranscript";
+import { TRANSCRIPT_PAGE_SIZE, type LiveTranscriptApi, type TranscriptHistory, type TranscriptOverview, type TranscriptReadiness } from "../../lib/transport/liveTranscript";
 import { useAttachments } from "./useAttachments";
 import type { InlineAttachment, InlineAttachmentSink } from "./useComposerCapsules";
 
@@ -52,20 +52,17 @@ export function useLiveTranscriptAttachments(ownerId: string, onFeedback: (messa
 }
 
 type HistoryView = { from: number; through: number; page: TranscriptHistory };
-type LogView = { after: number; page: RoutedPage };
-type PanelOptions = { api: LiveTranscriptApi; show: boolean; log: boolean; captureRevision: number; capturePhase: string };
+type PanelOptions = { api: LiveTranscriptApi; show: boolean; captureRevision: number; capturePhase: string };
 
-export function useLiveTranscriptPanel({ api, show, log, captureRevision, capturePhase }: PanelOptions) {
+export function useLiveTranscriptPanel({ api, show, captureRevision, capturePhase }: PanelOptions) {
   const { subscribeChanges } = api;
   const [overview, setOverview] = useState<TranscriptOverview>();
   const [readiness, setReadiness] = useState<TranscriptReadiness>();
   const [history, setHistory] = useState<HistoryView>();
-  const [events, setEvents] = useState<LogView>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const historyPosition = useRef<number | null>(null);
-  const logPosition = useRef(0);
   const historyLoaded = useRef<HistoryView | undefined>(undefined);
   const session = useRef<AbortController | null>(null);
   const pending = useRef(false);
@@ -99,18 +96,14 @@ export function useLiveTranscriptPanel({ api, show, log, captureRevision, captur
       const through = next.status.committedSeq;
       const from = historyPosition.current ?? Math.max(1, through - TRANSCRIPT_PAGE_SIZE + 1);
       const cached = historyLoaded.current;
-      const readHistory = !log && (!cached || cached.from !== from || (cached.through !== through && cached.through < from + TRANSCRIPT_PAGE_SIZE - 1));
-      const [page, routes] = await Promise.all([
-        readHistory ? api.history(from, TRANSCRIPT_PAGE_SIZE, signal) : undefined,
-        log ? api.events(logPosition.current, signal) : undefined,
-      ]);
+      const readHistory = !cached || cached.from !== from || (cached.through !== through && cached.through < from + TRANSCRIPT_PAGE_SIZE - 1);
+      const page = readHistory ? await api.history(from, TRANSCRIPT_PAGE_SIZE, signal) : undefined;
       if (signal.aborted) return;
       if (page) {
         const view = { from, through, page };
         historyLoaded.current = view;
         setHistory(view);
       }
-      if (routes) setEvents({ after: logPosition.current, page: routes });
       setError(readinessResult.status === "rejected" ? errorText(readinessResult.reason) : undefined);
     } catch (failure) {
       if (!signal.aborted) setError(errorText(failure));
@@ -144,18 +137,18 @@ export function useLiveTranscriptPanel({ api, show, log, captureRevision, captur
     };
   }, [show, refreshReadiness, subscribeChanges]);
 
-  useEffect(() => { void refresh(); }, [refresh, log, captureRevision, capturePhase]);
+  useEffect(() => { void refresh(); }, [refresh, captureRevision, capturePhase]);
 
   useEffect(() => () => mutation.current?.abort(), []);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && follow.current && !log) el.scrollTop = el.scrollHeight;
-  }, [history, overview, log, show, captureRevision]);
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [history, overview, show, captureRevision]);
 
   function onScroll() {
     const el = scrollRef.current;
-    if (!el || log) return;
+    if (!el) return;
     const following = el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
     if (following === follow.current) return;
     follow.current = following;
@@ -180,13 +173,6 @@ export function useLiveTranscriptPanel({ api, show, log, captureRevision, captur
     void refresh();
   }
 
-  function moveLog(after: number) {
-    logPosition.current = after;
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
-    refreshing.current?.abort();
-    void refresh();
-  }
-
   const mutate = useLatestCallback(async (action: (signal: AbortSignal) => Promise<unknown>) => {
     if (mutation.current) return false;
     const request = new AbortController();
@@ -206,8 +192,8 @@ export function useLiveTranscriptPanel({ api, show, log, captureRevision, captur
     }
   }, [refreshReadiness]);
 
-  return { overview, readiness, history, events, error, loaded, busy, refresh, refreshReadiness, mutate,
-    scrollRef, onScroll, moveHistory, moveLog };
+  return { overview, readiness, history, error, loaded, busy, refresh, refreshReadiness, mutate,
+    scrollRef, onScroll, moveHistory };
 }
 
 export function errorText(failure: unknown): string {

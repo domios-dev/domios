@@ -432,21 +432,36 @@ describe("Live Transcript panel", () => {
     expect(panel()?.textContent).toContain("Speech with sequence 995");
   });
 
+  it("exposes only Text and Settings views with no Log tab", async () => {
+    await mount();
+    await click("Open active Transcript");
+    const switcher = panel()?.querySelector('[aria-label="Transcript view"]');
+    const labels = Array.from(switcher?.querySelectorAll("button") ?? []).map(el => el.textContent?.trim());
+    expect(labels).toEqual(["Text", "Settings"]);
+    expect(panel()?.textContent).not.toContain("Routing timeline");
+  });
+
   it("reads only the chosen epoch while Thoughts are open and discards closed and peer-stale results", async () => {
-    const { api, switchPeer } = await mount();
+    const { api, status, switchPeer } = await mount();
+    api.overview.mockResolvedValue({
+      status,
+      cursor: { ackedSeq: 995, seenSeq: 995 },
+      forwards: [{
+        forwardId: "sent-archived", epochId: "archived", range: { fromSeq: 993, toSeq: 994 }, sourceRange: { fromSeq: 993, toSeq: 994 }, atMs: 1_000,
+        targetTabId: agent.id, targetTitle: agent.title, sentText: "Archived request", sentExcerpt: "Archived request",
+        rationale: "Reason for archived",
+      }],
+    });
     let publishArchived!: (page: { rows: ChatMsg[]; nextOffset: number | null }) => void;
     api.epoch.mockReturnValueOnce(new Promise(resolve => { publishArchived = resolve; }));
     await click("Open active Transcript");
-    await click("Log");
     expect(api.epoch).not.toHaveBeenCalled();
-    await choose("Thoughts for", "archived");
+    await click("Details");
     await click("Thoughts");
     const archivedSignal = api.epoch.mock.calls[0][2];
     expect(api.epoch).toHaveBeenLastCalledWith("archived", 0, archivedSignal);
-    expect(panel()?.querySelector('[aria-label="Thoughts inspector"]')?.textContent).toContain("Reason for archived");
     await click("Close Thoughts");
     expect(archivedSignal.aborted).toBe(true);
-    await choose("Thoughts for", "current");
     api.epoch.mockResolvedValueOnce({
       rows: [
         { id: "tool", type: "tool", seq: 0, content: "", toolName: "Published tool" },
@@ -456,7 +471,7 @@ describe("Live Transcript panel", () => {
       ],
       nextOffset: THOUGHTS_PAGE_SIZE,
     });
-    await click("Thoughts");
+    await click("Open current Concierge thoughts");
     await act(async () => { publishArchived({ rows: [{ id: "old", type: "thinking", content: "Stale archive" } as ChatMsg], nextOffset: null }); });
     const inspector = panel()?.querySelector('[aria-label="Thoughts inspector"]');
     expect(inspector?.textContent).not.toContain("Stale archive");
@@ -571,7 +586,7 @@ describe("Live Transcript panel", () => {
     await click("Concierge · fixture / base · Auto");
     expect(panel()?.querySelector('[aria-label="Routing settings"]')).not.toBeNull();
     await click("Open current Concierge thoughts");
-    expect(panel()?.querySelector('[aria-label="Routing timeline"]')).not.toBeNull();
+    expect(panel()?.querySelector('[aria-label="Transcript text"]')).not.toBeNull();
     expect(panel()?.querySelector('[aria-label="Thoughts inspector"]')).not.toBeNull();
     expect(api.epoch).toHaveBeenCalledWith("current", 0, expect.any(AbortSignal));
   });

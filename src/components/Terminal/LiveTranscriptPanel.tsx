@@ -10,7 +10,7 @@ import { useMuxSelector, useMuxStateStore } from "../../store/multiplexer/select
 import { displayTitleForTab } from "../../store/multiplexer/tree";
 import { isSidebarTabVisible } from "../Sidebar/workspaceTabs";
 import { BusyState } from "../shared/BusyState";
-import { createLiveTranscriptApi, directTranscriptAvailable, TRANSCRIPT_PAGE_SIZE, type LiveTranscriptApi, type RoutedRecord, type RouterActivity, type TranscriptForward, type TranscriptOverview, type TranscriptRange, type TranscriptReadiness, type TranscriptRow, type Trigger } from "../../lib/transport/liveTranscript";
+import { createLiveTranscriptApi, directTranscriptAvailable, TRANSCRIPT_PAGE_SIZE, type LiveTranscriptApi, type RouterActivity, type TranscriptForward, type TranscriptOverview, type TranscriptRange, type TranscriptReadiness, type TranscriptRow, type Trigger } from "../../lib/transport/liveTranscript";
 import { webRequestContext } from "../../lib/webApi";
 import { useLiveTranscriptCapture } from "./voice/useLiveTranscriptCapture";
 import { LiveTranscriptThoughts } from "./LiveTranscriptThoughts";
@@ -27,10 +27,9 @@ const MODES: Record<Trigger, string> = {
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 const TRIGGER_HOTKEY_LABEL = IS_MAC ? "⌘⇧↵" : "Ctrl+Shift+↵";
 
-type PanelView = "text" | "log" | "settings";
+type PanelView = "text" | "settings";
 const VIEW_OPTIONS: SegmentedOption<PanelView>[] = [
   { value: "text", label: "Text" },
-  { value: "log", label: "Log" },
   { value: "settings", label: "Settings" },
 ];
 
@@ -112,7 +111,6 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
   const [collapsedAt, setCollapsedAt] = useState<number>();
   const collapsed = collapsedAt === openCount;
   const [panelView, setPanelView] = useState<PanelView>("text");
-  const log = panelView === "log";
   const settings = panelView === "settings";
   const [thoughts, setThoughts] = useState<{ epoch: string; rationale?: string }>();
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
@@ -120,7 +118,7 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
   const [feedback, setFeedback] = useState<string>();
   const [pendingAutoStart, setPendingAutoStart] = useState(false);
   const attachments = useLiveTranscriptAttachments(owner.id, setFeedback);
-  const view = useLiveTranscriptPanel({ api, show: !collapsed, log, captureRevision: capture.revision, capturePhase: capture.phase });
+  const view = useLiveTranscriptPanel({ api, show: !collapsed, captureRevision: capture.revision, capturePhase: capture.phase });
   const ownerName = displayTitleForTab(owner);
   const phase = capture.phase;
   const active = phase === "recording" || phase === "starting" || phase === "pausing";
@@ -302,10 +300,10 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
       <button type="button" className="ct-live-icon" aria-label="Close Live Transcript" onClick={closePanel}><X size={15} aria-hidden /></button>
     </header>
     {(conciergeAttached || active) && status && <ConciergeStatusBar status={status} settings={settings} onSettings={toggleSettings}
-      thoughtsOpen={Boolean(log && thoughts?.epoch === ownEpoch && ownEpoch)}
+      thoughtsOpen={Boolean(!settings && thoughts?.epoch === ownEpoch && ownEpoch)}
       onThoughts={ownEpoch ? () => {
-        switchView("log");
-        if (!log || thoughts?.epoch !== ownEpoch) setThoughts({ epoch: ownEpoch });
+        if (settings) switchView("text");
+        setThoughts(current => current?.epoch === ownEpoch ? undefined : { epoch: ownEpoch });
       } : undefined} />}
     {((!settings && (needsConcierge || conciergeNeedsAttachment)) || captureError) && <div className="ct-live-controls">
       {needsConcierge && !settings && <ConciergeSetupGate view={view} api={api} needsSetup={needsSetup}
@@ -320,38 +318,23 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
       {captureError && <p role="alert" className="ct-live-callout">{captureError}</p>}
     </div>}
     <div ref={view.scrollRef} className="ct-live-document" onScroll={view.onScroll} tabIndex={0}
-      data-selecting={chosen.length > 0} aria-label={settings ? "Transcript settings" : log ? "Routing timeline" : "Transcript text"}>
+      data-selecting={chosen.length > 0} aria-label={settings ? "Transcript settings" : "Transcript text"}>
       {settings ? <RoutingSettings owner={owner.id} view={view} api={api} autoResume={autoResume}
         onAutoResume={onAutoResume}
         defaultTrigger={defaultTrigger} defaultMicTap={defaultMicTap} isConfigured={isConfigured} needsSetup={needsSetup}
         onApplied={() => switchView("text")} /> : <>
         {!view.loaded && !view.error && <BusyState inline label="Reading transcript…" phase="work" />}
-        {log ? <>
-          {view.events?.page.actions.length === 0 && <p className="ct-live-muted">No routed actions on this page.</p>}
-          {view.events?.page.actions.map(record => <RouteCard key={record.action.actionId} record={record} />)}
-        </> : <>
-          {page?.gaps.length ? <p className="ct-live-muted">Some earlier speech has been compacted.</p> : null}
-          {page?.rows.length === 0 && !capture.provisional && <p className="ct-live-muted">Committed speech will appear here.</p>}
-          <TranscriptThread api={api} rows={page?.rows} forwards={view.overview?.forwards} acked={acked}
-            reviewingThroughSeq={status?.reviewingThroughSeq} provisional={hasLater ? undefined : capture.provisional}
-            selected={selected} onSelect={togglePassage}
-            flow={hasLater ? undefined : reviewing ? "Reviewing" : active ? "Listening" : undefined}
-            routeError={hasLater ? undefined : routeError}
-            retry={retryRange ? () => routeSelection(retryRange) : undefined} busy={view.busy} />
-        </>}
+        {page?.gaps.length ? <p className="ct-live-muted">Some earlier speech has been compacted.</p> : null}
+        {page?.rows.length === 0 && !capture.provisional && <p className="ct-live-muted">Committed speech will appear here.</p>}
+        <TranscriptThread api={api} rows={page?.rows} forwards={view.overview?.forwards} acked={acked}
+          reviewingThroughSeq={status?.reviewingThroughSeq} provisional={hasLater ? undefined : capture.provisional}
+          selected={selected} onSelect={togglePassage}
+          flow={hasLater ? undefined : reviewing ? "Reviewing" : active ? "Listening" : undefined}
+          routeError={hasLater ? undefined : routeError}
+          retry={retryRange ? () => routeSelection(retryRange) : undefined} busy={view.busy} />
       </>}
     </div>
-    {log && <div className="ct-live-toolbar ct-live-paging">
-      <button type="button" disabled={!view.events?.after} onClick={() => {
-        setThoughts(undefined);
-        view.moveLog(Math.max(0, (view.events?.after ?? 0) - TRANSCRIPT_PAGE_SIZE));
-      }}>Previous actions</button>
-      <button type="button" disabled={view.events?.page.nextAfterSeq == null}
-        onClick={() => { if (view.events?.page.nextAfterSeq != null) { setThoughts(undefined); view.moveLog(view.events.page.nextAfterSeq); } }}>Next actions</button>
-      <LogEpochPicker key={view.events?.after ?? 0} current={ownEpoch} records={view.events?.page.actions ?? []}
-        open={thoughts} onOpen={setThoughts} />
-    </div>}
-    {log && thoughts && <LiveTranscriptThoughts key={thoughts.epoch} api={api} epoch={thoughts.epoch}
+    {!settings && thoughts && <LiveTranscriptThoughts key={thoughts.epoch} api={api} epoch={thoughts.epoch}
       rationale={thoughts.rationale} onClose={() => setThoughts(undefined)} />}
     {panelView === "text" && (hasEarlier || hasLater) && <nav className="ct-live-toolbar ct-live-paging" aria-label="Transcript pages">
       <button type="button" className="ct-live-ghost" aria-label="Earlier speech" disabled={!hasEarlier}
@@ -408,10 +391,6 @@ function captureLabel(phase: PanelProps["capture"]["phase"]): string {
     case "paused": return "Paused";
     default: return "Microphone off";
   }
-}
-
-function clock(milliseconds: number) {
-  return new Date(milliseconds).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 }
 
 function threadTime(milliseconds: number, seconds = false) {
@@ -645,47 +624,6 @@ function contiguousSpeechRange(rows: TranscriptRow[]) {
   const first = rows[0]?.seq;
   if (first === undefined || rows.some((row, index) => row.seq !== first + index)) return null;
   return { fromSeq: first, toSeq: first + rows.length - 1 };
-}
-
-function RouteCard({ record }: { record: RoutedRecord }) {
-  const { action, binding } = record;
-  const { fromSeq, toSeq } = action.range;
-  const target = useMuxSelector(state => binding.target.kind === "external" ? state.tabs[binding.target.tabId] : undefined);
-  const destination = binding.target.kind === "attached" || binding.target.kind === "local" ? "Transcript Concierge"
-    : target && isSidebarTabVisible(target) ? displayTitleForTab(target) : binding.target.kind === "external" ? "External tab" : action.destination;
-  return <article className="ct-live-route" aria-label={`Routed speech to ${destination}`}>
-    <div><strong>{fromSeq === toSeq ? `Speech ${fromSeq}` : `Speech ${fromSeq}–${toSeq}`}</strong>
-      <time dateTime={new Date(action.atMs).toISOString()}>{clock(action.atMs)}</time></div>
-    <p>{destination}</p>
-    <p className="ct-live-rationale">{action.rationale}</p>
-  </article>;
-}
-
-function LogEpochPicker({ current, records, open, onOpen }: {
-  current?: string;
-  records: RoutedRecord[];
-  open?: { epoch: string; rationale?: string };
-  onOpen: (value: { epoch: string; rationale?: string } | undefined) => void;
-}) {
-  const [receipt, setReceipt] = useState("");
-  const record = records.find(item => item.action.actionId === receipt);
-  const epoch = record ? record.binding.target.kind === "attached" ? record.binding.target.epochId : undefined : current;
-  const options: DropdownSelectOption[] = [{ value: "", label: "Current epoch" }, ...records.map(item => ({
-    value: item.action.actionId,
-    label: `${clock(item.action.atMs)} · Speech ${item.action.range.fromSeq}${item.binding.target.kind === "external" ? " · External" : ""}`,
-  }))];
-  return <>
-    <span className="ct-live-select ct-live-select--inline">
-      <DropdownSelect aria-label="Thoughts for" data-testid="live-transcript-thoughts-for" selectionIndicator="highlight"
-        options={options} value={record ? receipt : ""} menuMaxHeight={260}
-        onChange={value => { setReceipt(value); onOpen(undefined); }} />
-    </span>
-    <button type="button" className="ct-live-ghost" aria-expanded={Boolean(open)} disabled={!epoch}
-      onClick={() => onOpen(open ? undefined : epoch ? { epoch, rationale: record?.action.rationale } : undefined)}>
-      Thoughts <ChevronDown size={13} aria-hidden />
-    </button>
-    {!epoch && <span className="ct-live-muted">Reasoning unavailable</span>}
-  </>;
 }
 
 function conciergeSummary(router: TranscriptReadiness["router"], trigger: Trigger) {
