@@ -176,10 +176,11 @@ export function SandboxedHtmlFrame({ ref, doc, title, testId, className, style }
 
 type HtmlPreviewProps = ({ text: string; filePath?: never } | { filePath: string; text?: never }) & {
   fullscreenRequest?: number;
+  bare?: boolean;
   onOpen?: () => void;
   renderError?: (error: string) => React.ReactNode;
 };
-export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, renderError, onOpen }: HtmlPreviewProps) {
+export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, bare = false, renderError, onOpen }: HtmlPreviewProps) {
   const outerFullscreen = useFullscreenViewer();
   const tabId = useLocalArtifactTabId();
   const normalizedText = useMemo(() => filePath ? serializeDsBlock({ kind: "page", src: filePath }) : text.replace(/\r/g, ""), [text, filePath]);
@@ -303,9 +304,9 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, r
       <button
         type="button"
         onClick={openFullscreen}
-        hidden={fullscreen || Boolean(outerFullscreen)}
+        hidden={fullscreen || Boolean(outerFullscreen) || bare}
         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors duration-150 hover:brightness-110"
-        style={{ color: "var(--ct-muted-fg)", display: fullscreen || outerFullscreen ? "none" : undefined }}
+        style={{ color: "var(--ct-muted-fg)", display: fullscreen || outerFullscreen || bare ? "none" : undefined }}
         title="Open in fullscreen"
       >
         <Maximize2 size={12} />

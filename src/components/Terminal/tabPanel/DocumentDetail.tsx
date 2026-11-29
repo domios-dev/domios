@@ -1,25 +1,35 @@
 import { InlineErrorNotice } from "../../shared/ErrorNotice";
 import { useRef, useState } from "react";
 import { ClipboardCopy, FolderOpen, Link2, Maximize2 } from "lucide-react";
-import { LocalArtifactScope, LocalArtifactBlock, localArtifactOpeningAvailable, RichMarkdown, openLocalArtifact, type LocalPreviewFile } from "@codeterm/chat-ui";
+import { LocalArtifactScope, LocalArtifactBlock, localArtifactOpeningAvailable, RichMarkdown, openLocalArtifact, useFullscreenViewer, type LocalPreviewFile } from "@codeterm/chat-ui";
 import type { ChatDocument } from "../chatDocuments";
 import { insertIntoComposer } from "../composerInsertion";
+import { classifyDocumentPath, stripUuidPrefix } from "./documentGroups";
 import { BackBar, ChatAction, FileActionsMenu, IconAction, PanelPage, copyText } from "./PanelParts";
-import { shortenPath } from "./pathTree";
+import { displayPath } from "./pathTree";
 import { lineSuffix, locateSelection, quotedSelection } from "./selectionReference";
 import { SelectionBar, useReaderSelection } from "./SelectionBar";
 
 const renderMarkdown = (text: string) => <RichMarkdown text={text} />;
 
-export function DocumentDetail({ tabId, document, home, onBack }: { tabId: string; document: ChatDocument; home: string | null; onBack: () => void }) {
+function detailDisplayPath(document: ChatDocument, cwd: string | null | undefined, home: string | null): string {
+  const classified = classifyDocumentPath(document.path);
+  if (classified.group === "attachments") return stripUuidPrefix(document.name);
+  if (classified.group === "pad" && classified.relativePath) return classified.relativePath;
+  return displayPath(document.path, { cwd, home });
+}
+
+export function DocumentDetail({ tabId, document, cwd, home, onBack }: { tabId: string; document: ChatDocument; cwd?: string | null; home: string | null; onBack: () => void }) {
   // A canvas opens straight onto its board; closing it leaves its preview in the panel.
   const [fullscreenRequest, setFullscreenRequest] = useState(document.kind === "canvas" ? 1 : 0);
   const [source, setSource] = useState<LocalPreviewFile | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const inFullscreen = Boolean(useFullscreenViewer());
   const readerRef = useRef<HTMLDivElement>(null);
   const selection = useReaderSelection(readerRef);
-  const path = shortenPath(document.path, home);
+  const path = detailDisplayPath(document, cwd, home);
   const nonTextMedia = document.kind === "image" || document.kind === "audio" || document.kind === "video" || document.kind === "model3d" || document.kind === "compare";
+  const canFullscreen = !inFullscreen && document.kind !== "audio";
   const text = source && !nonTextMedia ? source.data : null;
   const fail = (failure: unknown) => setError(String(failure));
   function addSelection(selected: string) {
@@ -28,7 +38,7 @@ export function DocumentDetail({ tabId, document, home, onBack }: { tabId: strin
     window.getSelection()?.removeAllRanges();
   }
   return <PanelPage onBack={onBack} reader bar={<BackBar path={path} onBack={onBack} actions={<>
-    <IconAction label={`Fullscreen ${document.name}`} title="Fullscreen" icon={Maximize2} onClick={() => setFullscreenRequest((value) => value + 1)} />
+    {canFullscreen && <IconAction label={`Fullscreen ${document.name}`} title="Fullscreen" icon={Maximize2} onClick={() => setFullscreenRequest((value) => value + 1)} />}
     <ChatAction label={`Ask about ${document.name}`} text="Ask" onClick={() => insertIntoComposer(tabId, { kind: "document", path: document.path })} />
     <FileActionsMenu items={[
       { label: `Reveal ${document.name}`, icon: <FolderOpen size={14} />, title: localArtifactOpeningAvailable(tabId) ? "Reveal in file manager" : "Revealing files is available only in the desktop app", disabled: !localArtifactOpeningAvailable(tabId), onClick: () => void openLocalArtifact(document.path).then(() => setError(null), fail) },

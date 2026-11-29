@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { Columns2, MoveHorizontal } from "lucide-react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
+import { useFullscreenViewer } from "../FullscreenOverlay";
 import { useMediaLease } from "./mediaLease";
 import { MediaActionButtons, MediaErrorNotice, mediaTitle, useMediaInspectAction, useMediaPickAction } from "./mediaBlockShared";
 import "./mediaBlocks.css";
@@ -23,6 +24,7 @@ function clampPercent(value: number): number {
 
 export function CompareBlock({ before, after, label, meta, pick, bare = false, inspector = false, onOpen, source }: CompareBlockProps) {
   const tabId = useLocalArtifactTabId();
+  const inFullscreen = Boolean(useFullscreenViewer());
   const title = mediaTitle(label, after);
   const beforeLease = useMediaLease(before);
   const afterLease = useMediaLease(after);
@@ -98,7 +100,7 @@ export function CompareBlock({ before, after, label, meta, pick, bare = false, i
             label={title}
             pick={pick}
             pickState={pickState}
-            showInspect={!inspector && inspectAction.canInspect}
+            showInspect={!inspector && !inFullscreen && inspectAction.canInspect}
             onInspect={handleInspect}
           />
         </header>

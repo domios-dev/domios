@@ -555,3 +555,130 @@ it("opens the right-side inspector from Inspect on model3d, video and compare bl
   expect(host.querySelector('[data-testid="media-inspector-view"]')?.getAttribute("data-inspector-kind")).toBe("compare");
   expect(host.querySelector('[data-testid="media-inspector-view"] [role="slider"]')).toBeTruthy();
 });
+
+it("groups Project, Agent Pad, and collapsed Chat Attachments with UUID stripping and type filter chips", async () => {
+  const docs = documentsFromTranscript([
+    {
+      content: [
+        '<ds-document src="C:/Users/dev/project/reports/q1.csv" />',
+        '<ds-document src="C:/Users/dev/.domios/runtime/agent-pads/tab1/notes/plan.md" />',
+        '<ds-image src="C:/Users/dev/AppData/Local/Temp/codeterm-chat/0d1d1cd0e36c4d7db6a41baa43af001e-image.png" />',
+        '<ds-image src="C:/Users/dev/AppData/Local/Temp/codeterm-chat/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-image.png" />',
+      ].join("\n"),
+    },
+  ]);
+  vi.mocked(invoke).mockResolvedValue({ paths: docs.map((d) => d.path), home: "C:/Users/dev" });
+  chatDocumentsStore.set("grouped", docs);
+  await render(
+    <TabSidePanel tabId="grouped" view="documents" cwd="C:/Users/dev/project" panelRef={{ current: null }} state="open" onClose={() => {}} />,
+  );
+
+  const projectGroup = host.querySelector('[data-doc-group="project"]')!;
+  const padGroup = host.querySelector('[data-doc-group="pad"]')!;
+  const attachGroup = host.querySelector('[data-doc-group="attachments"]')!;
+  expect(projectGroup.querySelector('button[aria-expanded]')?.getAttribute("aria-expanded")).toBe("true");
+  expect(padGroup.querySelector('button[aria-expanded]')?.getAttribute("aria-expanded")).toBe("true");
+  expect(attachGroup.querySelector('button[aria-expanded]')?.getAttribute("aria-expanded")).toBe("false");
+  expect(attachGroup.querySelector('[role="tree"]')).toBeNull();
+  expect(padGroup.textContent).not.toContain(".domios");
+  expect(padGroup.textContent).toContain("notes");
+
+  await act(async () => attachGroup.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+  expect(attachGroup.querySelector('button[aria-expanded]')?.getAttribute("aria-expanded")).toBe("true");
+  expect(button("Open image.png · #1").getAttribute("title")).toContain("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-image.png");
+  expect(button("Open image.png · #2").getAttribute("title")).toContain("0d1d1cd0e36c4d7db6a41baa43af001e-image.png");
+
+  const filterBar = host.querySelector('[role="toolbar"][aria-label="Filter documents by type"]')!;
+  const chipLabels = Array.from(filterBar.querySelectorAll("button")).map((el) => el.textContent?.replace(/\d+$/, "").trim());
+  expect(chipLabels).toEqual(["All", "Images", "Tables", "Docs"]);
+
+  const tablesChip = Array.from(filterBar.querySelectorAll("button")).find((el) => el.textContent?.startsWith("Tables"))!;
+  await act(async () => tablesChip.click());
+  expect(host.querySelector('[data-doc-group="project"]')).toBeTruthy();
+  expect(host.querySelector('[data-doc-group="pad"]')).toBeNull();
+  expect(host.querySelector('[data-doc-group="attachments"]')).toBeNull();
+  expect(button("Open q1.csv")).toBeTruthy();
+});
+
+it("opens CSV tables with sorting, filtering, pagination cap, and zero duplicate fullscreen controls", async () => {
+  const rows = Array.from({ length: 505 }, (_, i) => `Item ${i + 1},${(i + 1) * 10}`).join("\n");
+  configureLocalArtifactLoader(async () => ({
+    data: `Name,Score\n${rows}\n`,
+    media_type: "text/csv",
+  }));
+  chatDocumentsStore.set("csv-tab", documentsFromTranscript([{ content: '<ds-document src="/work/scores.csv" />' }]));
+  await render(panel("csv-tab"));
+
+  await act(async () => button("Open scores.csv").click());
+  expect(host.querySelector('[data-testid="table-document-view"]')).toBeTruthy();
+  expect(host.querySelector('[data-testid="table-dimensions"]')?.textContent).toBe("505 rows × 2 cols");
+  expect(host.querySelectorAll('[data-testid="table-document-view"] tbody tr')).toHaveLength(500);
+
+  const showMore = Array.from(host.querySelectorAll("button")).find((el) => el.textContent?.includes("Show 5 more"))!;
+  await act(async () => showMore.click());
+  expect(host.querySelectorAll('[data-testid="table-document-view"] tbody tr')).toHaveLength(505);
+
+  const scoreSort = Array.from(host.querySelectorAll<HTMLButtonElement>("th button")).find((el) => el.textContent === "Score")!;
+  await act(async () => scoreSort.click());
+  await act(async () => scoreSort.click());
+  expect(host.querySelector('[data-testid="table-document-view"] tbody tr td:nth-child(2)')?.textContent).toBe("Item 505");
+
+  const searchInput = host.querySelector<HTMLInputElement>('input[aria-label="Filter table rows"]')!;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(searchInput, "Item 42");
+    searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    searchInput.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.querySelector('[data-testid="table-dimensions"]')?.textContent).toContain("1 / 505 rows × 2 cols");
+
+  await act(async () => button("Fullscreen scores.csv").click());
+  const dialog = document.querySelector('[role="dialog"][aria-modal="true"]')!;
+  expect(dialog).toBeTruthy();
+  expect(dialog.querySelectorAll('[aria-label^="Close fullscreen"]')).toHaveLength(1);
+  expect(dialog.querySelectorAll('button:not([hidden])[aria-label^="Fullscreen "]')).toHaveLength(0);
+  await act(async () => button("Close fullscreen viewer").click());
+});
+
+it("opens rich media files from Documents in DocumentDetail with clean single-bar fullscreen and no duplicate buttons", async () => {
+  configureMediaLeaseLoader(async (tabId, path) => `http://127.0.0.1:7686/api/tabs/${tabId}/media/${encodeURIComponent(path)}`);
+  configureHtmlFileLoader(async () => "<main>Clean HTML</main>");
+  const docs = documentsFromTranscript([
+    {
+      content: [
+        '<ds-audio src="/media/voice.wav" label="Voice Clip" />',
+        '<ds-video src="/media/demo.mp4" label="Demo Video" />',
+        '<ds-compare before="/media/a.png" after="/media/b.png" label="Before After" />',
+        '<ds-page src="/work/demo.html" />',
+      ].join("\n\n"),
+    },
+  ]);
+  vi.mocked(invoke).mockResolvedValue({ paths: docs.map((d) => d.path), home: null });
+  chatDocumentsStore.set("all-kinds", docs);
+  await render(panel("all-kinds"));
+
+  await act(async () => button("Open demo.html").click());
+  const visibleHtmlFullscreen = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).filter(
+    (el) => !el.hidden && (el.getAttribute("aria-label")?.startsWith("Fullscreen ") || el.textContent?.includes("Fullscreen")),
+  );
+  expect(visibleHtmlFullscreen).toHaveLength(1);
+  await act(async () => button("Back to list").click());
+
+  await act(async () => button("Open Voice Clip").click());
+  expect(host.querySelector('[data-testid="chat-ds-audio"]')).toBeTruthy();
+  expect(host.querySelector('button[aria-label^="Fullscreen "]')).toBeNull();
+  await act(async () => button("Back to list").click());
+
+  await act(async () => button("Open Demo Video").click());
+  expect(host.querySelector('[data-testid="chat-ds-video"] video')).toBeTruthy();
+  await act(async () => button("Fullscreen Demo Video").click());
+  const videoDialog = document.querySelector('[role="dialog"][aria-modal="true"]')!;
+  expect(videoDialog).toBeTruthy();
+  expect(videoDialog.querySelectorAll('[aria-label^="Close fullscreen"]')).toHaveLength(1);
+  expect(videoDialog.querySelectorAll('button:not([hidden])[aria-label^="Inspect "]')).toHaveLength(0);
+  await act(async () => button("Close fullscreen viewer").click());
+  await act(async () => button("Back to list").click());
+
+  await act(async () => button("Open Before After").click());
+  expect(host.querySelector('[data-testid="chat-ds-compare"] [role="slider"]')).toBeTruthy();
+});

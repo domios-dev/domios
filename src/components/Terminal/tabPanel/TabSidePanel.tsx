@@ -60,6 +60,6 @@ export function TabSidePanel(props: TabContentProps | ComponentProps<typeof Side
   const activeView: TabPanelView = view === "changes" ? "changes" : "documents";
   return <SidePanelFrame panelRef={panelRef} state={state} label={VIEW_LABEL[activeView]} closeLabel="Close side panel" onClose={onClose} contentKey={tabId}
     data-testid="tab-side-panel" data-view={activeView} title={<TabPanelSwitch tabId={tabId} view={activeView} />}>
-    {activeView === "changes" ? <ChangesView tabId={tabId} cwd={cwd} /> : <DocumentsView tabId={tabId} open={state !== "closing"} />}
+    {activeView === "changes" ? <ChangesView tabId={tabId} cwd={cwd} /> : <DocumentsView tabId={tabId} open={state !== "closing"} cwd={cwd} />}
   </SidePanelFrame>;
 }

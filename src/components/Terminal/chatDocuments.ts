@@ -1,6 +1,20 @@
 import { attachmentMarkerSegments, attachmentPreviewKind, isDsCanvasFilePath, parseDomiosMessage, parseDsBlocks, presentedAttachmentSegments, rawEnvelopeExclusions, type LocalArtifactKind, type MessageSegment } from "@codeterm/chat-core";
 
-export interface ChatDocument { path: string; kind: LocalArtifactKind; name: string; shownAt: string | number | null; previewPath?: string }
+export interface ChatDocument {
+  path: string;
+  kind: LocalArtifactKind;
+  name: string;
+  shownAt: string | number | null;
+  previewPath?: string;
+  paths?: string[];
+  view?: string;
+  poster?: string;
+  clip?: string;
+  after?: string;
+  label?: string;
+  meta?: string;
+  pick?: string;
+}
 export interface TranscriptMessage { id?: string; sourceSessionId?: string; content: string; timestamp?: string | number | null; type?: string; inboundKind?: string; segments?: readonly MessageSegment[] | null; attachmentNames?: Readonly<Record<string, string>> }
 type DocumentSource = Omit<ChatDocument, "shownAt" | "name"> & { name?: string };
 
@@ -31,11 +45,56 @@ function directivesOf(message: TranscriptMessage): DocumentSource[] {
   const trusted = Boolean(direct || matchingHostSource) && !untrustedSegments(message.segments ?? []);
   const source = matchingHostSource && routed ? routed.body : message.content;
   const exclusions = rawEnvelopeExclusions(source);
-  return parseDsBlocks(source, { id: "documents", trusted }).flatMap<{ kind: LocalArtifactKind; path: string }>((segment) => {
+  return parseDsBlocks(source, { id: "documents", trusted }).flatMap<DocumentSource>((segment) => {
     if (segment.type !== "block" || exclusions.some((range) => segment.start < range.end && range.start < segment.end)) return [];
     const block = segment.block;
     if (block.kind === "page" || block.kind === "document") return [{ kind: block.kind, path: block.src }];
-    if (block.kind === "canvas") return "src" in block && isDsCanvasFilePath(block.src) ? [{ kind: "canvas" as const, path: block.src }] : [];
+    if (block.kind === "canvas") {
+      return "src" in block && isDsCanvasFilePath(block.src)
+        ? [{ kind: "canvas", path: block.src, ...(block.view !== undefined ? { view: block.view } : {}) }]
+        : [];
+    }
+    if (block.kind === "audio") {
+      return [{
+        kind: "audio",
+        path: block.src,
+        ...(block.label ? { label: block.label, name: block.label } : {}),
+        ...(block.meta ? { meta: block.meta } : {}),
+        ...(block.pick ? { pick: block.pick } : {}),
+      }];
+    }
+    if (block.kind === "video") {
+      return [{
+        kind: "video",
+        path: block.src,
+        ...(block.poster ? { poster: block.poster } : {}),
+        ...(block.label ? { label: block.label, name: block.label } : {}),
+        ...(block.meta ? { meta: block.meta } : {}),
+        ...(block.pick ? { pick: block.pick } : {}),
+      }];
+    }
+    if (block.kind === "model3d") {
+      return [{
+        kind: "model3d",
+        path: block.src,
+        ...(block.poster ? { poster: block.poster } : {}),
+        ...(block.clip ? { clip: block.clip } : {}),
+        ...(block.label ? { label: block.label, name: block.label } : {}),
+        ...(block.meta ? { meta: block.meta } : {}),
+        ...(block.pick ? { pick: block.pick } : {}),
+      }];
+    }
+    if (block.kind === "compare") {
+      return [{
+        kind: "compare",
+        path: block.before,
+        after: block.after,
+        paths: [block.before, block.after],
+        ...(block.label ? { label: block.label, name: block.label } : {}),
+        ...(block.meta ? { meta: block.meta } : {}),
+        ...(block.pick ? { pick: block.pick } : {}),
+      }];
+    }
     return block.kind === "image" ? block.sources.map((path) => ({ kind: "image" as const, path })) : [];
   });
 }

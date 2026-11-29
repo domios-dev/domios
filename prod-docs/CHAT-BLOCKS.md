@@ -266,7 +266,12 @@ that lands while you rewrite it is lost.
 ## File previews and HTML
 
 Use `<ds-image src="ABSOLUTE_PATH" />`, `<ds-page src="ABSOLUTE_PATH" />` or
-`<ds-document src="ABSOLUTE_PATH" />` at a block boundary. Inline HTML executes
+`<ds-document src="ABSOLUTE_PATH" />` at a block boundary. `<ds-document>` renders Markdown,
+syntax-highlighted code, and interactive tables for `.csv`, `.tsv`, and JSON arrays of objects
+(sticky headers, click-to-sort columns, instant row filter, right-aligned numeric columns,
+bounded row pagination, and a Raw toggle). Binary `.xlsx`/`.xls` files are grouped under Tables
+in the Documents panel and should be revealed externally or exported to `.csv`/`.tsv` for inline
+inspection. Inline HTML executes
 only as `<ds-html>HTML body</ds-html>`; HTML code fences stay copyable code.
 Only the complete matching outer close in HTML data state commits the body;
 quoted attrs, comments, raw text and inner slash closes cannot terminate it.
@@ -391,4 +396,4 @@ leases instead of base64-in-DOM or Bearer tokens in URLs.
 - **Mesh streaming:** Remote Mesh tabs stream passive media on demand with Range header forwarding
   and chunked piping (no full-file buffering or upfront cross-host copy required).
 
-<!-- revision: 19 -->
+<!-- revision: 20 -->

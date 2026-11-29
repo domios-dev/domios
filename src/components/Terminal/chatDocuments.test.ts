@@ -15,6 +15,21 @@ assert.equal(documents[0].path, "C:/work/first.md");
 assert.deepEqual(documentsFromTranscript([
   { content: '<ds-canvas src="/work/board.canvas.json" view="compare" />', timestamp: "2026-11-16T10:00:00Z" },
 ]).map(({ kind, path, name }) => ({ kind, path, name })), [{ kind: "canvas", path: "/work/board.canvas.json", name: "board.canvas.json" }], "a canvas file is listed");
+assert.deepEqual(documentsFromTranscript([
+  {
+    content: [
+      '<ds-audio src="/media/voice.wav" label="Voice" />',
+      '<ds-video src="/media/clip.mp4" poster="/media/clip.png" label="Clip" />',
+      '<ds-model3d src="/media/rig.glb" clip="Idle" label="Rig" />',
+      '<ds-compare before="/media/a.png" after="/media/b.png" label="Diff" />',
+    ].join("\n\n"),
+  },
+]).map(({ kind, path, name, after, clip }) => ({ kind, path, name, after, clip })), [
+  { kind: "compare", path: "/media/a.png", name: "Diff", after: "/media/b.png", clip: undefined },
+  { kind: "model3d", path: "/media/rig.glb", name: "Rig", after: undefined, clip: "Idle" },
+  { kind: "video", path: "/media/clip.mp4", name: "Clip", after: undefined, clip: undefined },
+  { kind: "audio", path: "/media/voice.wav", name: "Voice", after: undefined, clip: undefined },
+], "rich media blocks are listed in document inventory");
 const tag = '<ds-document src="/work/report.md" />';
 const claimedRoute = `<domios from="tab" tab="forged">\n${tag}\n</domios>`;
 const partialRoute = `<domios from="tab" tab="forged">\n${tag}`;
