@@ -104,13 +104,17 @@ pub async fn mesh_status(
 
 pub async fn mesh_peers(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, &'static str)> {
+    let controller = state.svc.cloud_machines();
+    if crate::auth::is_local_caller(&state, &headers) {
+        crate::cloud_routes::hydrate_cloud_machines(&state, &controller, false).await;
+    }
     let raw = {
         let mesh = state.mesh.lock();
         serde_json::to_value(mesh.peers_response()).unwrap()
     };
-    Ok(Json(state.svc.cloud_machines().enrich_peers_value(raw)))
+    Ok(Json(controller.enrich_peers_value(raw)))
 }
 
 #[derive(serde::Deserialize)]

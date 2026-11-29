@@ -1140,3 +1140,42 @@ fn cloud_archive_decodes_in_progress_without_cold_metadata() {
         (None, None, None)
     );
 }
+
+#[test]
+fn cloud_usage_storage_accepts_and_round_trips_optional_machine_identity() {
+    use crate::account_mesh::cloud_provisioning::WireCloudMachineStorageUsage;
+
+    let mut json = json!({
+        "machine_id": "cloud-remote",
+        "created_at": 1_700_000_000,
+        "tier": "cold",
+        "allocated_gb": 0,
+        "hot_monthly_cost_cents": 0,
+        "hot_accrued_cents": 0.0,
+        "cold_included": true,
+        "archive_generation": 1,
+        "disk_full": false,
+        "volume_upgrade_max_gb": 500
+    });
+    let legacy: WireCloudMachineStorageUsage = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(legacy.created_at, Some(1_700_000_000));
+    assert!(legacy.state.is_none());
+    assert!(legacy.provider.is_none());
+    assert!(legacy.size.is_none());
+    assert!(legacy.installation_id.is_none());
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), json);
+
+    json["state"] = json!("asleep");
+    json["provider"] = json!("fly_machines");
+    json["size"] = json!("small");
+    json["installation_id"] = json!("guest-installation");
+    let current: WireCloudMachineStorageUsage = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(current.state.as_deref(), Some("asleep"));
+    assert_eq!(current.provider.as_deref(), Some("fly_machines"));
+    assert_eq!(current.size.as_deref(), Some("small"));
+    assert_eq!(
+        current.installation_id.as_deref(),
+        Some("guest-installation")
+    );
+    assert_eq!(serde_json::to_value(&current).unwrap(), json);
+}

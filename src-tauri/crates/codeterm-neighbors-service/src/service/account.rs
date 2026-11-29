@@ -48,6 +48,7 @@ impl codeterm_account::IdentityObserver for AccountIdentity {
 
     async fn changed(&self, identity: Option<&codeterm_account::Identity>) {
         if let Some(service) = self.0.upgrade() {
+            service.mark_cloud_backend_sync_needed();
             *service
                 .ext::<crate::mem_ops::author::OwnerMemoryAuthor>()
                 .0
