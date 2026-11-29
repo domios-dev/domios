@@ -289,11 +289,6 @@ fn launch(
         .and_then(|tab| tab.agent_session_id.clone())
         .ok_or("General runtime did not bind its thread")?;
     ownership.persist_session_id(provider, &bound_session);
-    svc.observe_tab_state(
-        &tab_id,
-        crate::service::supporter_tab_state::ObservationTrigger::SpawnReady,
-        "general_agent_runtime_ready",
-    );
     svc.emit_state_changed(MuxEmitCause::GeneralAgent);
     Ok(())
 }

@@ -48,6 +48,7 @@ fn supporter_feed_api_bounded_and_team_filtered() {
         SupporterFeedQuery {
             limit: Some(usize::MAX),
             team_id: None,
+            memory_only: false,
         },
     )
     .unwrap();
@@ -57,6 +58,7 @@ fn supporter_feed_api_bounded_and_team_filtered() {
         SupporterFeedQuery {
             limit: Some(0),
             team_id: None,
+            memory_only: false,
         },
     )
     .unwrap();
@@ -65,6 +67,35 @@ fn supporter_feed_api_bounded_and_team_filtered() {
         &"/api/supporter/activity?limit=invalid".parse().unwrap()
     )
     .is_err());
+}
+
+#[test]
+fn supporter_feed_api_applies_memory_filter_before_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let memory = json!({ "time": 1, "kind": "rerank" });
+    let tab_check = json!({
+        "time": 2, "kind": "tab_state", "label": "other", "reason": "no_adapter"
+    });
+    let heartbeat = json!({ "time": 3, "kind": "heartbeat", "action": "wake" });
+    std::fs::write(
+        dir.path().join("journal.jsonl"),
+        format!("{memory}\n{tab_check}\n{heartbeat}\n"),
+    )
+    .unwrap();
+    let runtime = SupporterRuntime::new(dir.path().into());
+    let query = Query::<SupporterFeedQuery>::try_from_uri(
+        &"/api/supporter/activity?limit=1&memory_only=true"
+            .parse()
+            .unwrap(),
+    )
+    .unwrap()
+    .0;
+    let filtered = feed_snapshot(&runtime, query).unwrap();
+    let entries = filtered["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["kind"], "rerank");
+    assert_eq!(entries[0]["label"], "relevance_scored");
+    assert_eq!(runtime.feed(1, None).unwrap()[0]["kind"], "heartbeat");
 }
 
 #[test]
@@ -90,6 +121,7 @@ fn supporter_feed_api_redacts_untrusted_journal_fields() {
         SupporterFeedQuery {
             limit: None,
             team_id: None,
+            memory_only: false,
         },
     )
     .unwrap();

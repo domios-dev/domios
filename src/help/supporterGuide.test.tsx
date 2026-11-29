@@ -110,19 +110,13 @@ test("help_settings_link_hidden_without_a_settings_route", async () => {
   assert(!supporterSection(host).querySelector('[data-testid="help-settings-link"]'), "link rendered with nowhere to go");
 });
 
-test("help_supporter_figures_have_role_img_and_aria_label", async () => {
+test("help_supporter_recall_figure_has_role_img_and_aria_label", async () => {
   const { host } = await render(<HelpPanel config={config} initialSection="supporter-agent" />);
   const section = supporterSection(host);
-  const labels: string[] = [];
-  for (const id of ["supporter-recall", "supporter-tab-state"]) {
-    const svg = section.querySelector(`[data-help-figure="${id}"] svg`);
-    assert(!!svg, `${id} figure missing`);
-    assert(svg.getAttribute("role") === "img", `${id} lacks role=img`);
-    const label = svg.getAttribute("aria-label") ?? "";
-    assert(label.trim().length > 20, `${id} lacks a descriptive aria-label`);
-    labels.push(label);
-  }
-  assert(new Set(labels).size === labels.length, "figures share one aria-label");
+  const svg = section.querySelector('[data-help-figure="supporter-recall"] svg');
+  assert(!!svg, "recall figure missing");
+  assert(svg.getAttribute("role") === "img", "recall figure lacks role=img");
+  assert((svg.getAttribute("aria-label") ?? "").trim().length > 20, "recall figure lacks a descriptive aria-label");
 });
 
 setupDom();

@@ -666,13 +666,6 @@ async fn watchdog_loop(svc: ServiceContext, state: Arc<RunState>, timeout_secs: 
                 || provider_prompt_pending
                 || !ready_for_success
                 || agent_screen_busy(&svc, &state.pty_id);
-            if busy {
-                svc.observe_tab_state(
-                    &state.tab_id,
-                    crate::service::supporter_tab_state::ObservationTrigger::BusyNoOutput,
-                    "run_watcher_busy_without_output",
-                );
-            }
             if !busy && state.claim_implicit_success() {
                 log::info!(
                     "[run-watcher] idle complete: tab={} idle={}s",
