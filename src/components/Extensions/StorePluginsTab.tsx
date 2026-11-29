@@ -1,15 +1,44 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { BadgeCheck, FolderGit2, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import {
+  Activity,
+  BadgeCheck,
+  Bot,
+  ChevronRight,
+  FolderGit2,
+  Globe,
+  KeyRound,
+  LayoutGrid,
+  MessageSquare,
+  Mic,
+  Radio,
+  Shield,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+  Workflow,
+} from "lucide-react";
 import { invoke } from "../../lib/bridge";
-import type { AppConfig, PluginActivity } from "../../lib/types";
+import type { AppConfig, PluginActivity, ProviderDescriptor } from "../../lib/types";
+import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { resolvePluginActivityDisplay, type PluginActivityDisplayMap } from "../../lib/usePluginActivity";
 import { useOptionalUpdatePanel } from "../../hooks/useUpdatePanel";
+import { useProviderAccounts } from "../../hooks/useProviderAccounts";
 import { ChannelAddForm } from "../Channels/ChannelParts";
+import { AgentProviderScreen } from "../Settings/AgentsTab";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { capabilityLabel, pluginCapabilityLabel } from "./CapabilityChip";
+import { ChatPreprocessorPresetManager } from "./ChatPreprocessorPresetManager";
 import { ConfigureWithAiButton } from "./ConfigureWithAiButton";
-import { HubCard, HubFeaturedCard, type CardAction } from "./HubCard";
-import { HubDetailSheet, type SheetAction } from "./HubDetailSheet";
+import {
+  HubAgentTile,
+  HubCard,
+  HubFeaturedCard,
+  HubSystemRow,
+  StatusInline,
+  type CardAction,
+} from "./HubCard";
+import { HubDetailSheet, type DetailSheetTab, type SheetAction, type SheetRowItem } from "./HubDetailSheet";
+import { MarkdownDescription } from "./MarkdownDescription";
 import {
   canUninstall,
   capabilityKeys,
@@ -17,21 +46,28 @@ import {
   type CatalogEntry,
   type CatalogFilter,
 } from "./pluginCatalog";
-import { PluginDetailPanel, type ActionKind, type ActionOptions } from "./PluginDetailPanel";
+import type { ActionKind, ActionOptions } from "./PluginDetailPanel";
 import { PluginIcon } from "./PluginIcon";
+import { PluginNetworkAccess } from "./PluginNetworkAccess";
+import { PluginPermissions } from "./PluginPermissions";
+import { PresetManager } from "./PresetManager";
+import { SecretBackendDetail } from "./SecretBackendDetail";
 import { iconOf, type AppConfigShape } from "./shared";
 import {
   filterChannels,
-  groupPlugins,
+  groupPluginsByCapability,
   isOfficialPlugin,
+  partitionPluginsForAll,
   pluginAddsSummary,
+  pluginBrandAccent,
   pluginDescription,
+  pluginOverviewDescription,
   pluginPublisherName,
   pluginVersionText,
   PROTECTED_CHANNELS,
-  selectFeaturedPlugins,
   type CardStatusKind,
 } from "./storeModel";
+import { StoreSettingsInspector } from "./StoreSettingsInspector";
 import type { ChannelRecord } from "./types";
 
 function PluginMeta({
@@ -52,16 +88,71 @@ function PluginMeta({
           <BadgeCheck size={12} strokeWidth={2.2} aria-hidden="true" />
         </span>
       )}
-      {version && <span className="store-meta-text">· {version}</span>}
+      {version && <span className="store-meta-text store-tabular">· {version}</span>}
     </>
   );
 }
 
+function capabilityRowIcon(key: string) {
+  const props = { size: 16, strokeWidth: 1.75, className: "store-sheet-row-icon", "aria-hidden": true as const };
+  switch (key) {
+    case "agent_provider":
+      return <Bot {...props} />;
+    case "secret_backend":
+      return <KeyRound {...props} />;
+    case "transcriber":
+    case "local_recording_trigger":
+      return <Mic {...props} />;
+    case "chat_backend":
+    case "chat_preprocessor":
+      return <MessageSquare {...props} />;
+    case "graph_nodes":
+      return <Workflow {...props} />;
+    case "status_bubble":
+      return <Activity {...props} />;
+    case "glance_view":
+    case "view":
+      return <LayoutGrid {...props} />;
+    default:
+      return <Sparkles {...props} />;
+  }
+}
+
+function accessRowIcon(key: string) {
+  const props = { size: 16, strokeWidth: 1.75, className: "store-sheet-row-icon", "aria-hidden": true as const };
+  switch (key) {
+    case "network":
+      return <Globe {...props} />;
+    case "local_recording":
+    case "read_audio":
+      return <Mic {...props} />;
+    case "subprocess":
+    case "agent_commands":
+    case "write_tabs":
+    case "send_input":
+      return <Terminal {...props} />;
+    case "secrets":
+      return <KeyRound {...props} />;
+    case "surfaces":
+      return <Radio {...props} />;
+    default:
+      return <Shield {...props} />;
+  }
+}
+
 function pluginCardStatus(
   entry: CatalogEntry,
+  needsSetup: boolean,
   activity?: PluginActivity,
 ): { status: CardStatusKind | null; label?: string; title?: string; testId?: string } {
   const loadFailure = entry.loadError && !entry.loadError.keptPrevious ? entry.loadError : null;
+  if (loadFailure) {
+    return {
+      status: "error",
+      label: "error",
+      title: `${entry.displayName} failed to load; select for details`,
+    };
+  }
   if (activity?.status === "running") {
     return {
       status: "running",
@@ -70,17 +161,72 @@ function pluginCardStatus(
       testId: "extensions-plugin-activity",
     };
   }
-  if (loadFailure) {
+  if (entry.installed && needsSetup) {
     return {
-      status: "error",
-      label: "failed",
-      title: `${entry.displayName} failed to load; select for details`,
+      status: "needs_setup",
+      label: "needs setup",
+      title: `${entry.displayName} needs setup`,
     };
   }
-  if (entry.installed) {
-    return { status: "installed", label: "installed" };
-  }
   return { status: null };
+}
+
+function ProviderOverviewStatus({
+  descriptor,
+  onOpenSettings,
+}: {
+  descriptor: ProviderDescriptor;
+  onOpenSettings: () => void;
+}) {
+  const accountsState = useProviderAccounts(descriptor.accounts ? descriptor.id : null);
+  const [signingIn, setSigningIn] = useState(false);
+
+  const accounts = accountsState.snapshot?.accounts ?? [];
+  const hasAccounts = accounts.length > 0;
+  const unavailable = descriptor.availability === "unavailable";
+  const needsSetup = unavailable || (Boolean(descriptor.accounts) && !accountsState.loading && !hasAccounts);
+
+  const handleSignIn = () => {
+    if (descriptor.accounts && accountsState.snapshot && !unavailable) {
+      setSigningIn(true);
+      void accountsState
+        .onAction({ action: "add" })
+        .catch(() => undefined)
+        .finally(() => {
+          setSigningIn(false);
+          onOpenSettings();
+        });
+      return;
+    }
+    onOpenSettings();
+  };
+
+  return (
+    <section className="store-sheet-sec" aria-label="Providers" data-testid="store-sheet-providers">
+      <h4 className="store-sheet-sec-title">Providers</h4>
+      <div className="store-sheet-provider-row">
+        <div className="store-sheet-provider-state">
+          <StatusInline
+            status={needsSetup ? "needs_setup" : "running"}
+            label={needsSetup ? "needs setup" : "signed in"}
+          />
+          {hasAccounts && accounts[0]?.identity && (
+            <span className="store-meta-text">{accounts[0].identity}</span>
+          )}
+        </div>
+        {needsSetup && (
+          <button
+            type="button"
+            className="store-btn-sec is-sheet"
+            disabled={signingIn}
+            onClick={handleSignIn}
+          >
+            Sign in
+          </button>
+        )}
+      </div>
+    </section>
+  );
 }
 
 export function StorePluginsTab({
@@ -141,33 +287,53 @@ export function StorePluginsTab({
   onAddChannel: (input: { name: string; url: string }) => Promise<boolean>;
 }) {
   const updatePanel = useOptionalUpdatePanel();
+  const descriptors = useAgentDescriptors();
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
-  const [configHighlighted, setConfigHighlighted] = useState(false);
-  const configSectionRef = useRef<HTMLDivElement | null>(null);
+  const [systemExpanded, setSystemExpanded] = useState(false);
+  const [sheetTab, setSheetTab] = useState<DetailSheetTab>("overview");
 
   useEffect(() => {
     setConfirmRemoveId(null);
-    setConfigHighlighted(false);
+    setSheetTab("overview");
   }, [selectedId]);
 
-  const showFeatured = filter === "all" && !query.trim();
-  const featured = useMemo(
-    () => (showFeatured ? selectFeaturedPlugins(entries, 3) : []),
-    [entries, showFeatured],
+  const descriptorById = useMemo(
+    () => new Map(descriptors.map((desc) => [desc.id, desc])),
+    [descriptors],
   );
-  const featuredIds = useMemo(() => new Set(featured.map((entry) => entry.id)), [featured]);
-  const groups = useMemo(
-    () => groupPlugins(entries, showFeatured && featured.length > 0 ? featuredIds : undefined),
-    [entries, featured.length, featuredIds, showFeatured],
+
+  const hasUpdate = (entry: CatalogEntry) =>
+    updatePanel ? updatePanel.pluginHasUpdate(entry.id) : entry.updateAvailable;
+
+  const pluginNeedsSetup = (entry: CatalogEntry): boolean => {
+    if (!entry.installed) return false;
+    const desc = descriptorById.get(entry.id);
+    return desc?.availability === "unavailable";
+  };
+
+  const isAllUnfiltered = filter === "all" && !query.trim();
+  const partition = useMemo(
+    () =>
+      isAllUnfiltered
+        ? partitionPluginsForAll(entries, {
+            hasUpdate,
+            needsSetup: pluginNeedsSetup,
+          })
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [entries, isAllUnfiltered, descriptorById, updatePanel],
   );
+
+  const flatGroups = useMemo(
+    () => (isAllUnfiltered ? [] : groupPluginsByCapability(entries)),
+    [entries, isAllUnfiltered],
+  );
+
   const visibleChannels = useMemo(() => filterChannels(channels, query), [channels, query]);
   const selectedChannelRecord = useMemo(
     () => (selectedChannel ? channels.find((item) => item.name === selectedChannel) ?? null : null),
     [channels, selectedChannel],
   );
-
-  const hasUpdate = (entry: CatalogEntry) =>
-    updatePanel ? updatePanel.pluginHasUpdate(entry.id) : entry.updateAvailable;
 
   const cardActionFor = (entry: CatalogEntry): CardAction | null => {
     const updatable = hasUpdate(entry);
@@ -197,9 +363,40 @@ export function StorePluginsTab({
     return null;
   };
 
-  const scrollToConfig = () => {
-    setConfigHighlighted(true);
-    configSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  const renderPluginCard = (entry: CatalogEntry, extraAttrs?: Record<string, string | undefined>) => {
+    const updatable = hasUpdate(entry);
+    const activity = pluginActivities.get(entry.id);
+    const display = resolvePluginActivityDisplay(entry.id, pluginActivityDisplayMap);
+    const st = pluginCardStatus(entry, pluginNeedsSetup(entry), activity);
+    return (
+      <HubCard
+        key={entry.id}
+        title={entry.displayName}
+        description={pluginDescription(entry)}
+        icon={<PluginIcon plugin={iconOf(entry)} size={22} />}
+        iconAccent={pluginBrandAccent(entry)}
+        status={st.status}
+        statusLabel={st.label}
+        statusTitle={activity?.status === "running" ? `${display.displayName}: ${activity.label}` : st.title}
+        statusTestId={st.testId}
+        selected={selectedId === entry.id}
+        onSelect={() => onSelectId(selectedId === entry.id ? null : entry.id)}
+        dataAttributes={{
+          "data-testid": "extensions-plugin-row",
+          "data-plugin-id": entry.id,
+          "data-plugin-installed": entry.installed ? "true" : "false",
+          "data-plugin-update-available": updatable ? "true" : "false",
+          "data-plugin-version": entry.version ?? "",
+          "data-plugin-channel": entry.channel ?? "",
+          "data-channel-name": entry.channel ?? undefined,
+          "data-plugin-verified": entry.verified ? "true" : "false",
+          "data-plugin-load-error": entry.loadError ? "true" : "false",
+          ...extraAttrs,
+        }}
+        meta={<PluginMeta entry={entry} updateAvailable={updatable} />}
+        action={cardActionFor(entry)}
+      />
+    );
   };
 
   const renderChannelsBody = () => (
@@ -227,7 +424,8 @@ export function StorePluginsTab({
                 key={channel.name}
                 title={channel.name}
                 description={official ? "Official channel" : "Custom channel"}
-                icon={official ? <ShieldCheck size={19} aria-hidden="true" /> : <FolderGit2 size={19} aria-hidden="true" />}
+                icon={official ? <ShieldCheck size={22} aria-hidden="true" /> : <FolderGit2 size={22} aria-hidden="true" />}
+                iconAccent={official ? "#60a5fa" : null}
                 status={null}
                 selected={selectedChannel === channel.name}
                 onSelect={() => onSelectChannel(selectedChannel === channel.name ? null : channel.name)}
@@ -263,9 +461,10 @@ export function StorePluginsTab({
         title={selectedChannelRecord?.name ?? ""}
         icon={
           selectedChannelRecord?.system
-            ? <ShieldCheck size={24} aria-hidden="true" />
-            : <FolderGit2 size={24} aria-hidden="true" />
+            ? <ShieldCheck size={28} aria-hidden="true" />
+            : <FolderGit2 size={28} aria-hidden="true" />
         }
+        iconAccent={selectedChannelRecord?.system ? "#60a5fa" : null}
         subtitle={
           selectedChannelRecord ? (
             <span>{selectedChannelRecord.system ? "Official channel" : "Custom channel"}</span>
@@ -273,35 +472,34 @@ export function StorePluginsTab({
         }
         onClose={() => onSelectChannel(null)}
         testId="extensions-channel-detail"
-        secondaryActions={
+        footerDangerAction={
           selectedChannelRecord && !PROTECTED_CHANNELS.has(selectedChannelRecord.name)
-            ? [
-                {
-                  label: "Remove channel",
-                  danger: true,
-                  disabled: busy !== null,
-                  testId: "extensions-channel-remove",
-                  onClick: () => {
-                    const installedInChannel = entries.filter(
-                      (entry) => entry.channel === selectedChannelRecord.name && entry.installed,
-                    ).length;
-                    onRemoveChannel(selectedChannelRecord.name, installedInChannel);
-                  },
+            ? {
+                label: "Remove channel",
+                danger: true,
+                disabled: busy !== null,
+                testId: "extensions-channel-remove",
+                onClick: () => {
+                  const installedInChannel = entries.filter(
+                    (entry) => entry.channel === selectedChannelRecord.name && entry.installed,
+                  ).length;
+                  onRemoveChannel(selectedChannelRecord.name, installedInChannel);
                 },
-              ]
-            : []
+              }
+            : null
         }
       >
         {selectedChannelRecord && (
           <section className="store-sheet-sec" aria-label="Channel details">
-            <div className="store-attr-grid" data-testid="extensions-channel-attributes">
-              <ChannelAttribute label="URL" value={selectedChannelRecord.url} wide />
-              <ChannelAttribute label="Type" value={selectedChannelRecord.kind} />
-              <ChannelAttribute label="Trust" value={selectedChannelRecord.system ? "verified" : "unverified"} />
-              <ChannelAttribute label="Plugins" value={String(channelPluginCounts.get(selectedChannelRecord.name) ?? 0)} />
-              <ChannelAttribute label="Source" value={selectedChannelRecord.system ? "official" : "custom"} />
-              <ChannelAttribute label="Cache path" value={selectedChannelRecord.path ?? null} wide />
-            </div>
+            <h4 className="store-sheet-sec-title">Details</h4>
+            <dl className="store-flat-dl" data-testid="extensions-channel-attributes">
+              <ChannelAttrRow label="URL" value={selectedChannelRecord.url} />
+              <ChannelAttrRow label="Type" value={selectedChannelRecord.kind} />
+              <ChannelAttrRow label="Trust" value={selectedChannelRecord.system ? "verified" : "unverified"} />
+              <ChannelAttrRow label="Plugins" value={String(channelPluginCounts.get(selectedChannelRecord.name) ?? 0)} />
+              <ChannelAttrRow label="Source" value={selectedChannelRecord.system ? "official" : "custom"} />
+              <ChannelAttrRow label="Cache path" value={selectedChannelRecord.path ?? null} />
+            </dl>
           </section>
         )}
       </HubDetailSheet>
@@ -313,10 +511,15 @@ export function StorePluginsTab({
   }
 
   const selectedUpdatable = selectedEntry ? hasUpdate(selectedEntry) : false;
+  const selectedNeedsSetup = selectedEntry ? pluginNeedsSetup(selectedEntry) : false;
   const selectedStatus = selectedEntry
-    ? pluginCardStatus(selectedEntry, pluginActivities.get(selectedEntry.id))
+    ? pluginCardStatus(selectedEntry, selectedNeedsSetup, pluginActivities.get(selectedEntry.id))
     : { status: null };
+  const selectedSheetStatus = selectedUpdatable
+    ? { status: "needs_setup" as CardStatusKind, label: "update available" }
+    : selectedStatus;
   const selectedBusy = selectedEntry ? busy?.endsWith(`:${selectedEntry.id}`) ?? false : false;
+  const selectedDescriptor = selectedEntry ? descriptorById.get(selectedEntry.id) ?? null : null;
 
   const selectedPrimaryAction = ((): SheetAction | null => {
     if (!selectedEntry) return null;
@@ -344,7 +547,7 @@ export function StorePluginsTab({
     }
     if (selectedEntry.capabilities?.chat_backend && !selectedEntry.pendingReload) {
       return {
-        label: "Open chat",
+        label: "Open",
         testId: "extensions-open-chat",
         pluginId: selectedEntry.id,
         onClick: () => {
@@ -354,7 +557,7 @@ export function StorePluginsTab({
     }
     if (selectedEntry.capabilities?.view && !selectedEntry.pendingReload) {
       return {
-        label: "Open interface",
+        label: "Open",
         testId: "store-plugin-open-interface",
         pluginId: selectedEntry.id,
         onClick: () => {
@@ -366,79 +569,135 @@ export function StorePluginsTab({
         },
       };
     }
-    return {
-      label: "Configure",
-      testId: "store-plugin-configure-btn",
-      pluginId: selectedEntry.id,
-      onClick: scrollToConfig,
-    };
+    return null;
   })();
 
-  const selectedSecondaryActions: SheetAction[] = (() => {
-    if (!selectedEntry || !selectedEntry.installed) return [];
-    const actions: SheetAction[] = [];
-    if (selectedPrimaryAction?.label !== "Configure") {
-      actions.push({
-        label: "Configure",
-        testId: "store-plugin-configure-btn",
-        pluginId: selectedEntry.id,
-        onClick: scrollToConfig,
-      });
-    }
-    if (canUninstall(selectedEntry)) {
-      actions.push({
-        label: "Uninstall",
-        danger: true,
-        disabled: selectedBusy,
-        testId: "extensions-plugin-uninstall",
-        pluginId: selectedEntry.id,
-        onClick: () => setConfirmRemoveId(selectedEntry.id),
-      });
-    }
-    return actions;
-  })();
+  const selectedCapabilities: SheetRowItem[] = selectedEntry
+    ? capabilityKeys(selectedEntry.capabilities).map((key) => ({
+        key,
+        label: pluginCapabilityLabel(key),
+        icon: capabilityRowIcon(key),
+      }))
+    : [];
 
-  const selectedCapabilities = selectedEntry
-    ? capabilityKeys(selectedEntry.capabilities).map((key) => pluginCapabilityLabel(key))
+  const sensitiveKeys = new Set((selectedEntry?.sensitivePermissions ?? []).map((p) => p.key));
+  const selectedAccessRows: SheetRowItem[] = selectedEntry
+    ? (selectedEntry.grantedPermissions ?? [])
+        .filter((key) => !sensitiveKeys.has(key))
+        .map((key) => ({
+          key,
+          label: capabilityLabel(key),
+          icon: accessRowIcon(key),
+        }))
     : [];
-  const selectedPermissions = selectedEntry
-    ? (selectedEntry.grantedPermissions ?? []).map((key) => capabilityLabel(key))
-    : [];
+
+  const supportsPresets = selectedDescriptor?.behavior_config?.model === "presets_and_system_prompt";
+  const hasSettingsTab = Boolean(
+    selectedEntry?.installed &&
+      ((selectedEntry.settingsSchema?.length ?? 0) > 0 ||
+        (selectedEntry.capabilities?.agent_provider && config) ||
+        (selectedEntry.capabilities?.secret_backend && config) ||
+        (supportsPresets && !selectedEntry.pendingReload) ||
+        (selectedEntry.capabilities?.chat_preprocessor && !selectedEntry.pendingReload) ||
+        (!selectedEntry.pendingReload && Boolean(selectedEntry.configHelp))),
+  );
+
+  const networkConfig = selectedEntry ? settings ?? config?.plugins?.[selectedEntry.id] : undefined;
+  const networkBaseUrl = networkConfig?.baseUrl ?? networkConfig?.serverUrl;
+
+  const renderSettingsTab = () => {
+    if (!selectedEntry || !hasSettingsTab) return null;
+    const aiHeaderAction = <ConfigureWithAiButton entry={selectedEntry} />;
+
+    if (selectedEntry.capabilities?.agent_provider && config) {
+      return (
+        <div className="store-sheet-settings-flat">
+          {selectedEntry.configHelp && (
+            <div className="store-inspector-group-head is-first">
+              <h4 className="store-inspector-group-title">Agent settings</h4>
+              {aiHeaderAction}
+            </div>
+          )}
+          <AgentProviderScreen
+            providerId={selectedEntry.id}
+            fullConfig={config as unknown as AppConfig}
+            onUpdateFullConfig={(next) => void onUpdateFullConfig(next)}
+            onProviderGone={onPluginGone}
+          />
+        </div>
+      );
+    }
+
+    if (selectedEntry.capabilities?.secret_backend && config) {
+      return (
+        <div className="store-sheet-settings-flat">
+          <div className="store-inspector-group-head is-first">
+            <h4 className="store-inspector-group-title">Secret store</h4>
+            {aiHeaderAction}
+          </div>
+          <SecretBackendDetail
+            embedded
+            entry={selectedEntry}
+            config={config}
+            onAction={onPluginAction}
+            actionBusy={busy}
+            activity={pluginActivities.get(selectedEntry.id)}
+            activityDisplayMap={pluginActivityDisplayMap}
+          />
+        </div>
+      );
+    }
+
+    const schema = selectedEntry.settingsSchema ?? [];
+    return (
+      <div className="store-sheet-settings-flat">
+        {schema.length > 0 && settings ? (
+          <StoreSettingsInspector
+            entry={selectedEntry}
+            schema={schema}
+            values={settings}
+            onSave={onSaveSetting}
+            headerAction={aiHeaderAction}
+          />
+        ) : selectedEntry.configHelp ? (
+          <div className="store-inspector-group-head is-first">
+            <h4 className="store-inspector-group-title">Configuration</h4>
+            {aiHeaderAction}
+          </div>
+        ) : null}
+
+        {!selectedEntry.pendingReload && supportsPresets && (
+          <PresetManager pluginId={selectedEntry.id} models={selectedDescriptor?.available_models ?? []} />
+        )}
+
+        {!selectedEntry.pendingReload && selectedEntry.capabilities?.chat_preprocessor && (
+          <ChatPreprocessorPresetManager pluginId={selectedEntry.id} />
+        )}
+      </div>
+    );
+  };
+
+  let hasRenderedSection = false;
+  const nextSectionHeadClass = () => {
+    const cls = hasRenderedSection ? "store-sec-head" : "store-sec-head is-first";
+    hasRenderedSection = true;
+    return cls;
+  };
+
+  const hasAnyContent = isAllUnfiltered
+    ? Boolean(
+        partition &&
+          (partition.needsAttention.length > 0 ||
+            partition.featured.length > 0 ||
+            partition.agents.length > 0 ||
+            partition.capabilityGroups.length > 0 ||
+            partition.system.length > 0),
+      )
+    : flatGroups.length > 0;
 
   return (
     <div data-testid="extensions-list">
-      {showFeatured && featured.length > 0 && (
-        <section data-testid="store-featured-section">
-          <div className="store-sec-head is-first">
-            <h3 className="store-sec-title">Featured</h3>
-          </div>
-          <div className="store-featured-grid">
-            {featured.map((entry) => (
-              <HubFeaturedCard
-                key={entry.id}
-                title={entry.displayName}
-                description={pluginDescription(entry)}
-                adds={pluginAddsSummary(entry)}
-                icon={<PluginIcon plugin={iconOf(entry)} size={24} />}
-                selected={selectedId === entry.id}
-                onSelect={() => onSelectId(selectedId === entry.id ? null : entry.id)}
-                dataAttributes={{
-                  "data-testid": "extensions-plugin-row",
-                  "data-plugin-id": entry.id,
-                  "data-plugin-installed": "false",
-                  "data-plugin-update-available": "false",
-                  "data-channel-name": entry.channel ?? undefined,
-                  "data-featured": "true",
-                }}
-                meta={<PluginMeta entry={entry} updateAvailable={false} />}
-                action={cardActionFor(entry)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {groups.length === 0 && featured.length === 0 ? (
+      {!hasAnyContent ? (
         query.trim() ? (
           <div className="store-empty-search" data-testid="store-empty-search">
             <span>No plugins match &quot;{query.trim()}&quot;.</span>
@@ -451,58 +710,156 @@ export function StorePluginsTab({
             No plugins in this view.
           </p>
         )
-      ) : (
-        groups.map((group, idx) => (
-          <section key={group.key} data-testid="extensions-section" data-extension-section={group.key}>
-            <div className={`store-sec-head${(!showFeatured || featured.length === 0) && idx === 0 ? " is-first" : ""}`}>
-              <h3 className="store-sec-title">{group.label}</h3>
-              {group.channel && !PROTECTED_CHANNELS.has(group.channel) && (
-                <button
-                  type="button"
-                  className="store-sec-link"
-                  data-testid="extensions-channel-actions"
-                  data-channel-name={group.channel}
-                  onClick={() => onRemoveChannel(group.channel ?? "", group.installedCount)}
-                >
-                  <Trash2 size={12} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 4 }} />
-                  Delete channel
-                </button>
-              )}
-            </div>
-            <div className="store-card-grid">
-              {group.entries.map((entry) => {
-                const updatable = hasUpdate(entry);
-                const activity = pluginActivities.get(entry.id);
-                const display = resolvePluginActivityDisplay(entry.id, pluginActivityDisplayMap);
-                const st = pluginCardStatus(entry, activity);
-                return (
-                  <HubCard
+      ) : isAllUnfiltered && partition ? (
+        <>
+          {partition.needsAttention.length > 0 && (
+            <section data-testid="store-attention-section">
+              <div className={nextSectionHeadClass()}>
+                <h3 className="store-sec-title">
+                  <span>Needs attention</span>
+                  <span className="store-sec-count">· {partition.needsAttention.length}</span>
+                </h3>
+              </div>
+              <div className="store-card-grid">
+                {partition.needsAttention.map((entry) =>
+                  renderPluginCard(entry, { "data-attention": "true" }),
+                )}
+              </div>
+            </section>
+          )}
+
+          {partition.featured.length > 0 && (
+            <section data-testid="store-featured-section">
+              <div className={nextSectionHeadClass()}>
+                <h3 className="store-sec-title">Featured</h3>
+              </div>
+              <div className="store-featured-grid">
+                {partition.featured.map((entry) => (
+                  <HubFeaturedCard
                     key={entry.id}
                     title={entry.displayName}
                     description={pluginDescription(entry)}
-                    icon={<PluginIcon plugin={iconOf(entry)} size={19} />}
-                    status={st.status}
-                    statusLabel={st.label}
-                    statusTitle={activity?.status === "running" ? `${display.displayName}: ${activity.label}` : st.title}
-                    statusTestId={st.testId}
+                    adds={pluginAddsSummary(entry)}
+                    icon={<PluginIcon plugin={iconOf(entry)} size={28} />}
+                    iconAccent={pluginBrandAccent(entry)}
+                    selected={selectedId === entry.id}
+                    onSelect={() => onSelectId(selectedId === entry.id ? null : entry.id)}
+                    dataAttributes={{
+                      "data-testid": "extensions-plugin-row",
+                      "data-plugin-id": entry.id,
+                      "data-plugin-installed": "false",
+                      "data-plugin-update-available": "false",
+                      "data-channel-name": entry.channel ?? undefined,
+                      "data-featured": "true",
+                    }}
+                    meta={<PluginMeta entry={entry} updateAvailable={false} />}
+                    action={cardActionFor(entry)}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {partition.agents.length > 0 && (
+            <section data-testid="store-agents-section">
+              <div className={nextSectionHeadClass()}>
+                <h3 className="store-sec-title">Agents</h3>
+              </div>
+              <div className="store-agent-strip" role="list" aria-label="Agent harnesses">
+                {partition.agents.map((entry) => (
+                  <HubAgentTile
+                    key={entry.id}
+                    title={entry.displayName}
+                    icon={<PluginIcon plugin={iconOf(entry)} size={28} />}
+                    iconAccent={pluginBrandAccent(entry)}
+                    needsSetup={pluginNeedsSetup(entry)}
                     selected={selectedId === entry.id}
                     onSelect={() => onSelectId(selectedId === entry.id ? null : entry.id)}
                     dataAttributes={{
                       "data-testid": "extensions-plugin-row",
                       "data-plugin-id": entry.id,
                       "data-plugin-installed": entry.installed ? "true" : "false",
-                      "data-plugin-update-available": updatable ? "true" : "false",
-                      "data-plugin-version": entry.version ?? "",
-                      "data-plugin-channel": entry.channel ?? "",
                       "data-channel-name": entry.channel ?? undefined,
-                      "data-plugin-verified": entry.verified ? "true" : "false",
-                      "data-plugin-load-error": entry.loadError ? "true" : "false",
+                      "data-agent-tile": "true",
                     }}
-                    meta={<PluginMeta entry={entry} updateAvailable={updatable} />}
-                    action={cardActionFor(entry)}
                   />
-                );
-              })}
+                ))}
+              </div>
+            </section>
+          )}
+
+          {partition.capabilityGroups.map((group) => (
+            <section key={group.key} data-testid="extensions-section" data-extension-section={group.key}>
+              <div className={nextSectionHeadClass()}>
+                <h3 className="store-sec-title">
+                  <span>{group.label}</span>
+                  <span className="store-sec-count">· {group.entries.length}</span>
+                </h3>
+              </div>
+              <div className="store-card-grid">
+                {group.entries.map((entry) => renderPluginCard(entry))}
+              </div>
+            </section>
+          ))}
+
+          {partition.system.length > 0 && (
+            <section className="store-system-section" data-testid="store-system-section">
+              <div className={nextSectionHeadClass()}>
+                <button
+                  type="button"
+                  className="store-sec-collapse-btn"
+                  aria-expanded={systemExpanded}
+                  data-testid="store-system-toggle"
+                  onClick={() => setSystemExpanded((open) => !open)}
+                >
+                  <span className="store-sec-title">
+                    <span>System</span>
+                    <span className="store-sec-count">· {partition.system.length}</span>
+                  </span>
+                  <ChevronRight
+                    size={15}
+                    aria-hidden="true"
+                    className={`store-sec-chevron${systemExpanded ? " is-open" : ""}`}
+                  />
+                </button>
+              </div>
+              {systemExpanded && (
+                <div className="store-system-list" data-testid="store-system-list">
+                  {partition.system.map((entry) => (
+                    <HubSystemRow
+                      key={entry.id}
+                      title={entry.displayName}
+                      summary={pluginDescription(entry)}
+                      version={pluginVersionText(entry, hasUpdate(entry))}
+                      icon={<PluginIcon plugin={iconOf(entry)} size={15} />}
+                      iconAccent={pluginBrandAccent(entry)}
+                      selected={selectedId === entry.id}
+                      onSelect={() => onSelectId(selectedId === entry.id ? null : entry.id)}
+                      dataAttributes={{
+                        "data-testid": "extensions-plugin-row",
+                        "data-plugin-id": entry.id,
+                        "data-plugin-installed": entry.installed ? "true" : "false",
+                        "data-channel-name": entry.channel ?? undefined,
+                        "data-system-row": "true",
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      ) : (
+        flatGroups.map((group) => (
+          <section key={group.key} data-testid="extensions-section" data-extension-section={group.key}>
+            <div className={nextSectionHeadClass()}>
+              <h3 className="store-sec-title">
+                <span>{group.label}</span>
+                <span className="store-sec-count">· {group.entries.length}</span>
+              </h3>
+            </div>
+            <div className="store-card-grid">
+              {group.entries.map((entry) => renderPluginCard(entry))}
             </div>
           </section>
         ))
@@ -513,71 +870,132 @@ export function StorePluginsTab({
           open
           title={selectedEntry.displayName}
           titleTestId="extensions-plugin-name"
-          icon={<PluginIcon plugin={iconOf(selectedEntry)} size={24} />}
+          icon={<PluginIcon plugin={iconOf(selectedEntry)} size={28} />}
+          iconAccent={pluginBrandAccent(selectedEntry)}
           subtitle={
             <span className="store-meta-line">
               <PluginMeta entry={selectedEntry} updateAvailable={selectedUpdatable} />
             </span>
           }
-          status={selectedStatus.status}
-          statusLabel={selectedStatus.label}
+          status={selectedSheetStatus.status}
+          statusLabel={selectedSheetStatus.label}
           onClose={() => onSelectId(null)}
           testId="extensions-plugin-detail"
           dataAttributes={{ "data-plugin-id": selectedEntry.id }}
           primaryAction={selectedPrimaryAction}
-          secondaryActions={selectedSecondaryActions}
-          extraActions={<ConfigureWithAiButton entry={selectedEntry} />}
-          description={selectedEntry.description ?? selectedEntry.pitch ?? null}
+          activeTab={sheetTab}
+          onActiveTabChange={setSheetTab}
+          description={pluginOverviewDescription(selectedEntry)}
           descriptionTestId="extensions-description"
           capabilities={selectedCapabilities}
-          permissions={selectedPermissions}
+          accessRows={selectedAccessRows}
+          accessExtra={
+            <>
+              {selectedEntry.installed && (
+                <PluginPermissions
+                  flat
+                  pluginId={selectedEntry.id}
+                  permissions={selectedEntry.sensitivePermissions}
+                />
+              )}
+              {selectedEntry.installed && selectedEntry.networkRequested && (
+                <li className="store-sheet-network-item">
+                  <PluginNetworkAccess
+                    flat
+                    entry={selectedEntry}
+                    baseUrl={typeof networkBaseUrl === "string" ? networkBaseUrl : ""}
+                    busy={busy === `settings:${selectedEntry.id}`}
+                    onChange={(host, allow) => onHostGrant(selectedEntry.id, host, allow)}
+                  />
+                </li>
+              )}
+            </>
+          }
           usedBy={[]}
+          overviewExtra={
+            <>
+              {selectedEntry.pendingReload && (
+                <section className="store-sheet-sec">
+                  <div role="status" data-testid="extensions-reload-required" className="store-sheet-warn-text">
+                    Reload Domios to activate this plugin.
+                  </div>
+                </section>
+              )}
+              {selectedEntry.loadError && !selectedEntry.loadError.keptPrevious && (
+                <section className="store-sheet-sec" data-testid="extensions-plugin-load-error">
+                  <InlineErrorNotice
+                    error={{
+                      code: "plugin_load_failed",
+                      raw: `${selectedEntry.loadError.message}\n${selectedEntry.loadError.path}`,
+                    }}
+                  />
+                </section>
+              )}
+              {selectedEntry.installed && selectedEntry.capabilities?.agent_provider && selectedDescriptor && (
+                <ProviderOverviewStatus
+                  descriptor={selectedDescriptor}
+                  onOpenSettings={() => setSheetTab("settings")}
+                />
+              )}
+              {selectedEntry.readmeMarkdown && (
+                <section aria-label="Documentation" className="store-sheet-sec">
+                  <h4 className="store-sheet-sec-title">Documentation</h4>
+                  <MarkdownDescription markdown={selectedEntry.readmeMarkdown} />
+                </section>
+              )}
+              {selectedEntry.homepage && (
+                <section className="store-sheet-sec">
+                  <a
+                    data-testid="extensions-homepage-link"
+                    href={selectedEntry.homepage}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="store-sheet-link"
+                  >
+                    {selectedEntry.homepage}
+                  </a>
+                </section>
+              )}
+              {confirmRemoveId === selectedEntry.id && (
+                <PluginUninstallConfirm
+                  entry={selectedEntry}
+                  disabled={selectedBusy}
+                  onCancel={() => setConfirmRemoveId(null)}
+                  onConfirm={(removeData) => {
+                    setConfirmRemoveId(null);
+                    onPluginAction("remove", selectedEntry, { removeData });
+                  }}
+                />
+              )}
+            </>
+          }
+          settingsTab={hasSettingsTab ? renderSettingsTab() : undefined}
           versionSummary={
             [
               pluginVersionText(selectedEntry, selectedUpdatable) || "Unversioned",
-              selectedEntry.dev ? "Workspace source" : selectedEntry.channel ? `Channel: ${selectedEntry.channel}` : null,
+              selectedEntry.dev
+                ? "Workspace source"
+                : selectedEntry.channel
+                  ? `Channel: ${selectedEntry.channel}`
+                  : null,
               selectedEntry.system ? "Core Domios plugin" : null,
             ]
               .filter(Boolean)
               .join(" · ")
           }
-        >
-          {confirmRemoveId === selectedEntry.id && (
-            <PluginUninstallConfirm
-              entry={selectedEntry}
-              disabled={selectedBusy}
-              onCancel={() => setConfirmRemoveId(null)}
-              onConfirm={(removeData) => {
-                setConfirmRemoveId(null);
-                onPluginAction("remove", selectedEntry, { removeData });
-              }}
-            />
-          )}
-
-          {(selectedEntry.installed || selectedEntry.loadError || selectedEntry.pendingReload || !selectedEntry.compatible || selectedEntry.readmeMarkdown || selectedEntry.homepage) && (
-            <div
-              ref={configSectionRef}
-              className="store-sheet-sec"
-              data-testid="store-plugin-config-section"
-              data-highlighted={configHighlighted ? "true" : undefined}
-            >
-              <PluginDetailPanel
-                embedded
-                entry={selectedEntry}
-                config={config}
-                settings={settings}
-                busy={busy}
-                activity={pluginActivities.get(selectedEntry.id)}
-                activityDisplayMap={pluginActivityDisplayMap}
-                onAction={onPluginAction}
-                onHostGrant={onHostGrant}
-                onSave={onSaveSetting}
-                onUpdateFullConfig={onUpdateFullConfig}
-                onGone={onPluginGone}
-              />
-            </div>
-          )}
-        </HubDetailSheet>
+          footerDangerAction={
+            canUninstall(selectedEntry) && confirmRemoveId !== selectedEntry.id
+              ? {
+                  label: "Uninstall",
+                  danger: true,
+                  disabled: selectedBusy,
+                  testId: "extensions-plugin-uninstall",
+                  pluginId: selectedEntry.id,
+                  onClick: () => setConfirmRemoveId(selectedEntry.id),
+                }
+              : null
+          }
+        />
       ) : selectedId ? (
         <HubDetailSheet
           open
@@ -614,7 +1032,7 @@ function PluginUninstallConfirm({
   const [removeData, setRemoveData] = useState(true);
   const titleId = useId();
   return (
-    <div
+    <section
       role="alertdialog"
       aria-labelledby={titleId}
       data-testid="extensions-uninstall-confirm"
@@ -625,9 +1043,9 @@ function PluginUninstallConfirm({
           onCancel();
         }
       }}
-      className="store-install-picker"
+      className="store-sheet-sec store-sheet-confirm"
     >
-      <div id={titleId} className="store-install-picker-title">
+      <div id={titleId} className="store-sheet-sec-title">
         Uninstall {entry.displayName}?
       </div>
       <label className="store-meta-line" style={{ color: "var(--ct-fg)", cursor: "pointer" }}>
@@ -639,10 +1057,10 @@ function PluginUninstallConfirm({
         />
         <span>Also remove downloaded data</span>
       </label>
-      <div className="store-sheet-actions" style={{ margin: 0 }}>
+      <div className="store-sheet-actions">
         <button
           type="button"
-          className="store-btn-sec is-danger"
+          className="store-btn-sec is-sheet is-danger"
           data-testid="extensions-uninstall-confirm-submit"
           disabled={disabled}
           onClick={() => onConfirm(removeData)}
@@ -651,7 +1069,7 @@ function PluginUninstallConfirm({
         </button>
         <button
           type="button"
-          className="store-btn-sec"
+          className="store-btn-sec is-sheet"
           data-testid="extensions-uninstall-confirm-cancel"
           disabled={disabled}
           onClick={onCancel}
@@ -659,26 +1077,24 @@ function PluginUninstallConfirm({
           Cancel
         </button>
       </div>
-    </div>
+    </section>
   );
 }
 
-function ChannelAttribute({
+function ChannelAttrRow({
   label,
   value,
-  wide = false,
 }: {
   label: string;
   value: string | number | null | undefined;
-  wide?: boolean;
 }) {
   if (value === null || value === undefined || value === "") return null;
   return (
-    <div className={`store-attr${wide ? " is-wide" : ""}`}>
-      <div className="store-attr-label">{label}</div>
-      <div className="store-attr-value" title={String(value)}>
+    <div className="store-flat-dl-row">
+      <dt className="store-flat-dl-label">{label}</dt>
+      <dd className="store-flat-dl-value" title={String(value)}>
         {value}
-      </div>
+      </dd>
     </div>
   );
 }

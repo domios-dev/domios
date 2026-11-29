@@ -81,11 +81,13 @@ export function PluginNetworkAccess({
   baseUrl,
   busy,
   onChange,
+  flat = false,
 }: {
   entry: CatalogEntry;
   baseUrl: string;
   busy: boolean;
   onChange: (host: string, allow: boolean) => void;
+  flat?: boolean;
 }) {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -114,7 +116,7 @@ export function PluginNetworkAccess({
   return (
     <details
       data-testid="extensions-allowed-hosts"
-      className="ct-card ct-card--static px-4 py-3"
+      className={flat ? "store-sheet-details store-sheet-network" : "ct-card ct-card--static px-4 py-3"}
     >
       <summary className="cursor-pointer text-xs font-medium text-[var(--ct-muted-fg)] select-none hover:text-[var(--ct-fg)]">
         Network access (advanced)

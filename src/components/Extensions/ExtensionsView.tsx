@@ -29,7 +29,6 @@ import { StoreAppsTab, useGlobalStoreApps } from "./StoreAppsTab";
 import { StoreSheetHostContext } from "./HubDetailSheet";
 import {
   sectionSearchPlaceholder,
-  sectionTitle,
   type AppsFilter,
   type StoreSection,
   type TeamsFilter,
@@ -37,6 +36,7 @@ import {
 import { StorePluginsTab } from "./StorePluginsTab";
 import { StoreTeamsTab } from "./StoreTeamsTab";
 import "./storeView.css";
+import "./storeSheet.css";
 
 const SECTION_OPTIONS: readonly SegmentedOption<StoreSection>[] = [
   { value: "apps", label: "Apps" },
@@ -54,7 +54,7 @@ const APPS_FILTERS: ReadonlyArray<{ key: AppsFilter; label: string }> = [
 
 const TEAMS_FILTERS: ReadonlyArray<{ key: TeamsFilter; label: string }> = [
   { key: "all", label: "All" },
-  { key: "running", label: "Running" },
+  { key: "yours", label: "Your teams" },
   { key: "templates", label: "Templates" },
 ];
 
@@ -101,6 +101,8 @@ export function ExtensionsView({
   const [addChannelOpen, setAddChannelOpen] = useState(false);
   const [pluginSettings, setPluginSettings] = useState<{ pluginId: string; values: PluginSettings } | null>(null);
   const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null);
+  const [scrolled, setScrolled] = useState(false);
+  const [teamsRefreshNonce, setTeamsRefreshNonce] = useState(0);
 
   const appsData = useGlobalStoreApps(visible && (section === "apps" || section === "teams"));
 
@@ -179,7 +181,9 @@ export function ExtensionsView({
       setPluginSettings({ pluginId, values: saved });
       setLocalError(null);
     } catch (e) {
-      setLocalError(`Couldn't save ${pluginId} setting: ${String(e)}`);
+      const message = `Couldn't save ${pluginId} setting: ${String(e)}`;
+      setLocalError(message);
+      throw new Error(message);
     }
   }, []);
 
@@ -278,6 +282,22 @@ export function ExtensionsView({
     setSelectedTeamId(null);
   }, []);
 
+  const handleRefresh = useCallback(() => {
+    if (section === "plugins") {
+      setBusy("refresh-channel");
+      void runPluginSnapshotAction({ kind: "refresh-channel" })
+        .catch((e) => setLocalError(`Couldn't refresh channels: ${String(e)}`))
+        .finally(() => setBusy(null));
+      return;
+    }
+    if (section === "apps") {
+      void appsData.refresh();
+      return;
+    }
+    void appsData.refresh();
+    setTeamsRefreshNonce((n) => n + 1);
+  }, [appsData, section]);
+
   const pluginFilters: ReadonlyArray<{ key: CatalogFilter; label: string }> = useMemo(
     () => [
       { key: "all", label: "All" },
@@ -290,244 +310,249 @@ export function ExtensionsView({
   );
 
   const pluginError = localError ?? snapshotState.error;
+  const refreshBusy =
+    section === "plugins"
+      ? busy === "refresh-channel" || snapshotState.refreshing
+      : appsData.loading;
 
   return (
     <div className="store-pane" data-testid="extensions-view" data-store-section={section}>
       <StoreSheetHostContext.Provider value={sheetHost}>
-        <div className="store-scroll">
-          <div className="store-inner">
-          <div className="store-top">
-            <div className="store-title-area">
-              <h2 className="store-title" data-testid="store-title">
-                {sectionTitle(section)}
-              </h2>
-            </div>
+        <div
+          className="store-scroll"
+          onScroll={(event) => {
+            const next = event.currentTarget.scrollTop > 0;
+            if (next !== scrolled) setScrolled(next);
+          }}
+        >
+          <div className="store-sticky-header" data-scrolled={scrolled ? "true" : undefined}>
+            <div className="store-inner">
+              <div className="store-top">
+                <div className="store-row-1">
+                  <div className="store-switcher-area">
+                    <Segmented
+                      value={section}
+                      options={SECTION_OPTIONS}
+                      onChange={handleSectionChange}
+                      height={32}
+                      aria-label="Store section"
+                      data-testid="store-section-switcher"
+                    />
+                  </div>
 
-            <div className="store-search-area">
-              <span className="store-search-wrap">
-                <span className="store-search-icon" aria-hidden="true">
-                  <Search size={13} strokeWidth={2} />
-                </span>
-                <input
-                  type="search"
-                  className="store-search-input"
-                  data-testid="extensions-search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={sectionSearchPlaceholder(section)}
-                  aria-label={sectionSearchPlaceholder(section)}
-                />
-              </span>
-              {section === "plugins" && (
-                <button
-                  type="button"
-                  className="store-icon-btn"
-                  data-testid="extensions-refresh"
-                  title="Force refresh channels"
-                  aria-label="Force refresh channels"
-                  disabled={busy === "refresh-channel" || snapshotState.refreshing}
-                  onClick={() => {
-                    setBusy("refresh-channel");
-                    void runPluginSnapshotAction({ kind: "refresh-channel" })
-                      .catch((e) => setLocalError(`Couldn't refresh channels: ${String(e)}`))
-                      .finally(() => setBusy(null));
-                  }}
-                >
-                  <RefreshCw size={13} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
-            <div className="store-switcher-area">
-              <Segmented
-                value={section}
-                options={SECTION_OPTIONS}
-                onChange={handleSectionChange}
-                height={28}
-                aria-label="Store sections"
-                data-testid="store-section-switcher"
-              />
-            </div>
-
-            <div className="store-filters-area">
-              {section === "plugins" && (
-                <div className="store-filter-seg" role="tablist" aria-label="Plugin filters">
-                  {pluginFilters.map((item) => (
+                  <div className="store-search-area">
+                    <span className="store-search-wrap">
+                      <span className="store-search-icon" aria-hidden="true">
+                        <Search size={13} strokeWidth={2} />
+                      </span>
+                      <input
+                        type="search"
+                        className="store-search-input"
+                        data-testid="extensions-search"
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        placeholder={sectionSearchPlaceholder(section)}
+                        aria-label={sectionSearchPlaceholder(section)}
+                      />
+                    </span>
                     <button
-                      key={item.key}
                       type="button"
-                      role="tab"
-                      className="store-filter-btn"
-                      data-testid="extensions-filter"
-                      data-extension-filter={item.key}
-                      aria-selected={pluginFilter === item.key}
-                      onClick={() => {
-                        setPluginFilter(item.key);
-                        setSelectedPluginId(null);
-                        setSelectedChannel(null);
-                      }}
+                      className="store-icon-btn"
+                      data-testid="extensions-refresh"
+                      title={section === "plugins" ? "Force refresh channels" : `Refresh ${section}`}
+                      aria-label={section === "plugins" ? "Force refresh channels" : `Refresh ${section}`}
+                      disabled={refreshBusy}
+                      onClick={handleRefresh}
                     >
-                      {item.label}
+                      <RefreshCw size={14} aria-hidden="true" />
                     </button>
-                  ))}
+                  </div>
                 </div>
-              )}
 
-              {section === "apps" && (
-                <div className="store-filter-seg" role="tablist" aria-label="App filters">
-                  {APPS_FILTERS.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      role="tab"
-                      className="store-filter-btn"
-                      data-testid="store-apps-filter"
-                      data-app-filter={item.key}
-                      aria-selected={appsFilter === item.key}
-                      onClick={() => {
-                        setAppsFilter(item.key);
-                        setSelectedAppId(null);
-                      }}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+                <div className="store-row-2">
+                  {section === "plugins" && (
+                    <div className="store-filter-row" role="tablist" aria-label="Plugin filters">
+                      {pluginFilters.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="tab"
+                          className="store-filter-tab"
+                          data-testid="extensions-filter"
+                          data-extension-filter={item.key}
+                          aria-selected={pluginFilter === item.key}
+                          onClick={() => {
+                            setPluginFilter(item.key);
+                            setSelectedPluginId(null);
+                            setSelectedChannel(null);
+                          }}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
-              {section === "teams" && (
-                <div className="store-filter-seg" role="tablist" aria-label="Team filters">
-                  {TEAMS_FILTERS.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      role="tab"
-                      className="store-filter-btn"
-                      data-testid="store-teams-filter"
-                      data-team-filter={item.key}
-                      aria-selected={teamsFilter === item.key}
-                      onClick={() => {
-                        setTeamsFilter(item.key);
-                        setSelectedTeamId(null);
-                      }}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                  {section === "apps" && (
+                    <div className="store-filter-row" role="tablist" aria-label="App filters">
+                      {APPS_FILTERS.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="tab"
+                          className="store-filter-tab"
+                          data-testid="store-apps-filter"
+                          data-app-filter={item.key}
+                          aria-selected={appsFilter === item.key}
+                          onClick={() => {
+                            setAppsFilter(item.key);
+                            setSelectedAppId(null);
+                          }}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {section === "teams" && (
+                    <div className="store-filter-row" role="tablist" aria-label="Team filters">
+                      {TEAMS_FILTERS.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="tab"
+                          className="store-filter-tab"
+                          data-testid="store-teams-filter"
+                          data-team-filter={item.key}
+                          aria-selected={teamsFilter === item.key}
+                          onClick={() => {
+                            setTeamsFilter(item.key);
+                            setSelectedTeamId(null);
+                          }}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
           </div>
 
-          {section === "plugins" && (
-            <>
-              {snapshotState.loading && (
-                <div className="store-empty-copy" data-testid="extensions-loading">
-                  Loading plugins…
-                </div>
-              )}
-              {pluginError && (
-                <div data-testid="extensions-error">
-                  <InlineErrorNotice
-                    error={pluginError}
-                    operation="loading plugins"
-                    role="alert"
-                    actions={[
-                      {
-                        label: "Retry",
-                        onClick: () => {
-                          void ensurePluginSnapshot({ force: true }).catch(() => undefined);
+          <div className="store-inner store-content">
+            {section === "plugins" && (
+              <>
+                {snapshotState.loading && (
+                  <div className="store-empty-copy" data-testid="extensions-loading">
+                    Loading plugins…
+                  </div>
+                )}
+                {pluginError && (
+                  <div data-testid="extensions-error">
+                    <InlineErrorNotice
+                      error={pluginError}
+                      operation="loading plugins"
+                      role="alert"
+                      actions={[
+                        {
+                          label: "Retry",
+                          onClick: () => {
+                            void ensurePluginSnapshot({ force: true }).catch(() => undefined);
+                          },
                         },
-                      },
-                    ]}
-                  />
-                </div>
-              )}
-              {snapshotState.refreshing && snapshotState.lastSuccessfulSnapshot && (
-                <div className="store-empty-copy" data-testid="extensions-stale-refresh">
-                  Refreshing cached plugins…
-                </div>
-              )}
-              <StorePluginsTab
-                entries={visibleEntries}
-                filter={pluginFilter}
+                      ]}
+                    />
+                  </div>
+                )}
+                {snapshotState.refreshing && snapshotState.lastSuccessfulSnapshot && (
+                  <div className="store-empty-copy" data-testid="extensions-stale-refresh">
+                    Refreshing cached plugins…
+                  </div>
+                )}
+                <StorePluginsTab
+                  entries={visibleEntries}
+                  filter={pluginFilter}
+                  query={query}
+                  onClearSearch={() => setQuery("")}
+                  selectedId={selectedPluginId}
+                  onSelectId={(id) => {
+                    setSelectedPluginId(id);
+                    setSelectedChannel(null);
+                  }}
+                  selectedEntry={selectedPlugin}
+                  snapshotError={snapshotState.error}
+                  onRetrySnapshot={() => {
+                    void ensurePluginSnapshot({ force: true }).catch(() => undefined);
+                  }}
+                  config={config}
+                  settings={selectedPlugin && pluginSettings?.pluginId === selectedPlugin.id ? pluginSettings.values : null}
+                  busy={busy}
+                  pluginActivities={pluginActivities}
+                  pluginActivityDisplayMap={pluginActivityDisplayMap}
+                  onPluginAction={onPluginAction}
+                  onHostGrant={(pluginId, host, allow) => {
+                    void runAction(`settings:${pluginId}`, {
+                      kind: "settings",
+                      pluginId,
+                      allowHosts: allow ? [host] : [],
+                      disallowHosts: allow ? [] : [host],
+                    });
+                  }}
+                  onSaveSetting={saveSetting}
+                  onUpdateFullConfig={async (next: AppConfig) => {
+                    try {
+                      await invoke("update_config", { config: next });
+                      setConfig(next as unknown as AppConfigShape);
+                      setLocalError(null);
+                    } catch (e) {
+                      setLocalError(`Couldn't save settings: ${String(e)}`);
+                    }
+                  }}
+                  onPluginGone={() => {
+                    setSelectedPluginId(null);
+                    void ensurePluginSnapshot({ force: true });
+                  }}
+                  channels={snapshot.channels}
+                  selectedChannel={selectedChannel}
+                  onSelectChannel={(name) => {
+                    setSelectedChannel(name);
+                    setSelectedPluginId(null);
+                  }}
+                  channelPluginCounts={channelPluginCounts}
+                  onRemoveChannel={onRemoveChannel}
+                  addChannelOpen={addChannelOpen}
+                  onAddChannelOpenChange={setAddChannelOpen}
+                  onAddChannel={addChannel}
+                />
+              </>
+            )}
+
+            {section === "apps" && (
+              <StoreAppsTab
+                data={appsData}
+                filter={appsFilter}
                 query={query}
                 onClearSearch={() => setQuery("")}
-                selectedId={selectedPluginId}
-                onSelectId={(id) => {
-                  setSelectedPluginId(id);
-                  setSelectedChannel(null);
-                }}
-                selectedEntry={selectedPlugin}
-                snapshotError={snapshotState.error}
-                onRetrySnapshot={() => {
-                  void ensurePluginSnapshot({ force: true }).catch(() => undefined);
-                }}
-                config={config}
-                settings={selectedPlugin && pluginSettings?.pluginId === selectedPlugin.id ? pluginSettings.values : null}
-                busy={busy}
-                pluginActivities={pluginActivities}
-                pluginActivityDisplayMap={pluginActivityDisplayMap}
-                onPluginAction={onPluginAction}
-                onHostGrant={(pluginId, host, allow) => {
-                  void runAction(`settings:${pluginId}`, {
-                    kind: "settings",
-                    pluginId,
-                    allowHosts: allow ? [host] : [],
-                    disallowHosts: allow ? [] : [host],
-                  });
-                }}
-                onSaveSetting={saveSetting}
-                onUpdateFullConfig={async (next: AppConfig) => {
-                  try {
-                    await invoke("update_config", { config: next });
-                    setConfig(next as unknown as AppConfigShape);
-                    setLocalError(null);
-                  } catch (e) {
-                    setLocalError(`Couldn't save settings: ${String(e)}`);
-                  }
-                }}
-                onPluginGone={() => {
-                  setSelectedPluginId(null);
-                  void ensurePluginSnapshot({ force: true });
-                }}
-                channels={snapshot.channels}
-                selectedChannel={selectedChannel}
-                onSelectChannel={(name) => {
-                  setSelectedChannel(name);
-                  setSelectedPluginId(null);
-                }}
-                channelPluginCounts={channelPluginCounts}
-                onRemoveChannel={onRemoveChannel}
-                addChannelOpen={addChannelOpen}
-                onAddChannelOpenChange={setAddChannelOpen}
-                onAddChannel={addChannel}
+                onShowAll={() => setAppsFilter("all")}
+                selectedId={selectedAppId}
+                onSelectId={setSelectedAppId}
               />
-            </>
-          )}
+            )}
 
-          {section === "apps" && (
-            <StoreAppsTab
-              data={appsData}
-              filter={appsFilter}
-              query={query}
-              onClearSearch={() => setQuery("")}
-              selectedId={selectedAppId}
-              onSelectId={setSelectedAppId}
-            />
-          )}
-
-          {section === "teams" && (
-            <StoreTeamsTab
-              visible={visible && section === "teams"}
-              appsData={appsData}
-              filter={teamsFilter}
-              query={query}
-              onClearSearch={() => setQuery("")}
-              selectedId={selectedTeamId}
-              onSelectId={setSelectedTeamId}
-            />
-          )}
+            {section === "teams" && (
+              <StoreTeamsTab
+                visible={visible && section === "teams"}
+                refreshNonce={teamsRefreshNonce}
+                appsData={appsData}
+                filter={teamsFilter}
+                query={query}
+                onClearSearch={() => setQuery("")}
+                selectedId={selectedTeamId}
+                onSelectId={setSelectedTeamId}
+              />
+            )}
           </div>
         </div>
       </StoreSheetHostContext.Provider>

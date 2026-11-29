@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { AppWindow } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AppWindow, Square } from "lucide-react";
 import {
   parseAppAlreadyRunningError,
   useTeamApps,
@@ -8,6 +8,7 @@ import {
   type SavedWorkspaceApp,
 } from "../../../lib/workspaceApps";
 import { AppIcon } from "../../Apps/appIcons";
+import { BusyState } from "../../shared/BusyState";
 import { Loader } from "../../shared/Loader";
 import "./teamAppsView.css";
 
@@ -19,6 +20,7 @@ interface TeamAppCardModel {
   slug: string | null;
   runningInstance: ActiveAppInstance | null;
   bundled: boolean;
+  stopped?: boolean;
 }
 
 function buildTeamAppCards(
@@ -69,14 +71,38 @@ export interface TeamAppsViewProps {
 }
 
 export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsViewProps) {
-  const { active, saved, loading, loaded, error, refresh, launch } = useTeamApps(teamId);
+  const { active, saved, loading, loaded, error, refresh, launch, close } = useTeamApps(teamId);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [stoppedSnapshots, setStoppedSnapshots] = useState<ReadonlyMap<string, TeamAppCardModel>>(() => new Map());
 
-  const cards = useMemo(
+  useEffect(() => {
+    setStoppedSnapshots(new Map());
+  }, [teamId]);
+
+  const baseCards = useMemo(
     () => (teamId ? buildTeamAppCards(teamId, active, saved) : []),
     [teamId, active, saved],
   );
+
+  // Keep transiently stopped cards in-place so the grid does not jump under the cursor.
+  const cards = useMemo(() => {
+    if (stoppedSnapshots.size === 0) return baseCards;
+    const byKey = new Map(baseCards.map((card) => [card.key, card]));
+    const merged = baseCards.map((card) => {
+      const stopped = stoppedSnapshots.get(card.key);
+      if (stopped && card.runningInstance === null) {
+        return { ...card, stopped: true };
+      }
+      return card;
+    });
+    for (const [key, snapshot] of stoppedSnapshots.entries()) {
+      if (!byKey.has(key)) {
+        merged.push(snapshot);
+      }
+    }
+    return merged;
+  }, [baseCards, stoppedSnapshots]);
 
   const openInstance = (instanceWorkspaceId: string, appId: string) => {
     const targetWorkspaceId = instanceWorkspaceId || workspaceId;
@@ -84,12 +110,18 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
     else workspaceAppsSelectionStore.openApp(targetWorkspaceId, appId);
   };
 
-  const handleLaunch = async (slug: string) => {
+  const handleLaunch = async (slug: string, cardKey: string) => {
     if (!teamId || busyKey === slug) return;
     setBusyKey(slug);
     setActionError(null);
     try {
       const launched = await launch(slug, workspaceId || undefined);
+      setStoppedSnapshots((prev) => {
+        if (!prev.has(cardKey)) return prev;
+        const next = new Map(prev);
+        next.delete(cardKey);
+        return next;
+      });
       openInstance(launched.workspace_id, launched.app_id);
     } catch (err) {
       const conflict = parseAppAlreadyRunningError(err);
@@ -101,6 +133,26 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
       }
     } finally {
       setBusyKey((current) => (current === slug ? null : current));
+    }
+  };
+
+  const handleStop = async (card: TeamAppCardModel) => {
+    const appId = card.runningInstance?.app_id;
+    if (!appId || busyKey !== null) return;
+    const key = `stop:${card.key}`;
+    setBusyKey(key);
+    setActionError(null);
+    try {
+      await close(appId);
+      setStoppedSnapshots((prev) => {
+        const next = new Map(prev);
+        next.set(card.key, { ...card, runningInstance: null, stopped: true });
+        return next;
+      });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey((current) => (current === key ? null : current));
     }
   };
 
@@ -141,7 +193,9 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
         <div data-testid="team-apps-grid" className="team-apps-grid">
           {cards.map((card) => {
             const isRunning = card.runningInstance !== null;
-            const isBusy = Boolean(card.slug && busyKey === card.slug);
+            const isStopped = !isRunning && card.stopped === true;
+            const isLaunchBusy = Boolean(card.slug && busyKey === card.slug);
+            const isStopBusy = busyKey === `stop:${card.key}`;
             return (
               <article
                 key={card.key}
@@ -159,12 +213,17 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
                       <h3 className="team-app-card__title" title={card.title}>
                         {card.title}
                       </h3>
-                      {isRunning && (
+                      {isRunning ? (
                         <span className="team-app-card__status" data-testid="team-app-running">
                           <span className="team-app-card__status-dot" aria-hidden="true" />
                           <span>running</span>
                         </span>
-                      )}
+                      ) : isStopped ? (
+                        <span className="team-app-card__status" data-testid="team-app-stopped">
+                          <span className="team-app-card__status-dot team-app-card__status-dot--stopped" aria-hidden="true" />
+                          <span>stopped</span>
+                        </span>
+                      ) : null}
                     </div>
                     {card.description && (
                       <p className="team-app-card__description">{card.description}</p>
@@ -181,7 +240,24 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
                       <>
                         <button
                           type="button"
+                          className="team-app-card__stop-btn"
+                          data-testid="team-app-stop"
+                          aria-label={`Stop ${card.title}`}
+                          title="Stop app"
+                          disabled={busyKey !== null}
+                          onClick={() => void handleStop(card)}
+                        >
+                          {isStopBusy ? (
+                            <BusyState inline hideLabel phase="work" aria-hidden="true" />
+                          ) : (
+                            <Square size={13} strokeWidth={2} aria-hidden="true" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
                           className="team-app-card__btn"
+                          data-testid="team-app-open"
+                          disabled={isStopBusy}
                           onClick={() => openInstance(card.runningInstance!.workspace_id, card.runningInstance!.app_id)}
                         >
                           Open
@@ -190,8 +266,8 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
                           <button
                             type="button"
                             className="team-app-card__btn"
-                            disabled={isBusy}
-                            onClick={() => void handleLaunch(card.slug!)}
+                            disabled={isLaunchBusy || isStopBusy}
+                            onClick={() => void handleLaunch(card.slug!, card.key)}
                           >
                             New instance
                           </button>
@@ -201,8 +277,8 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
                       <button
                         type="button"
                         className="team-app-card__btn"
-                        disabled={isBusy}
-                        onClick={() => void handleLaunch(card.slug!)}
+                        disabled={isLaunchBusy}
+                        onClick={() => void handleLaunch(card.slug!, card.key)}
                       >
                         Launch
                       </button>
