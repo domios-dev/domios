@@ -511,5 +511,6 @@
   "src/components/Usage/ResetCreditsSection.borrowed.test.tsx",
   "packages/chat-ui/src/collapsibleMessageModel.test.ts",
   "packages/chat-ui/src/CollapsibleMessageBody.stress.test.tsx",
-  "src/components/Gallery/ChatShowcase.test.tsx"
+  "src/components/Gallery/ChatShowcase.test.tsx",
+  "src/components/Apps/WorkspaceApps.test.tsx"
 ]

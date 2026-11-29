@@ -62,6 +62,8 @@ import type { ReturnTo } from "./lib/returnTo";
 import { OPEN_JOB_EVENT, type OpenJobDetail } from "./components/Jobs/openJobEvent";
 import { jobsEntryFilter, jobsOpenEntry, type JobsOpenScope } from "./components/Jobs/jobsLayout";
 import { cronSelectionStore, useCronSelection } from "./components/Cron/cronSelectionStore";
+import { useWorkspaceAppsSelection, workspaceAppsSelectionStore } from "./lib/workspaceApps";
+import { WorkspaceAppsHost } from "./components/Apps/WorkspaceAppsHost";
 import { PageDataProvider } from "./hooks/PageDataProvider";
 import { useConfig } from "./hooks/useConfig";
 import { useAppearanceMotion } from "./hooks/useAppearanceMotion";
@@ -113,7 +115,6 @@ import { useAccountMeshLimitNotice } from "./components/MeshPanel/accountMeshLim
 import type { MeshTab } from "./components/MeshPanel/types";
 import { precheckFreeLimit } from "./components/billing/freeLimitGate";
 import { neighborsEnabled } from "./components/Neighbors/neighborsSwitch";
-// TODO: Agent Swarm Visualization — future feature import { SwarmOverlay } from "./components/Swarm/SwarmOverlay";
 
 /** One stable empty list, so a config still loading does not hand the chime a
  *  fresh array on every render. */
@@ -235,7 +236,9 @@ function AppInner() {
   }, [setMainView]);
   useBackDismissal(mainView === "analytics" && analyticsAvailable, closeAnalytics);
   const activeViewTab = state.active_workspace_id ? state.activeTabIds[state.active_workspace_id] ?? undefined : undefined;
-  const lab = useAppearanceLabSession(mainView === "workspace" && !pluginViewId && !automationWorkspaceId && !workspaceMapWorkspaceId, activeViewTab, machineAppearance.peerId);
+  const appsSelection = useWorkspaceAppsSelection();
+  const workspaceAppsOpen = appsSelection.appsPanelWorkspaceId !== null || appsSelection.activeAppId !== null;
+  const lab = useAppearanceLabSession(mainView === "workspace" && !pluginViewId && !automationWorkspaceId && !workspaceMapWorkspaceId && !workspaceAppsOpen, activeViewTab, machineAppearance.peerId);
   const enterLab = useCallback((showWallpaper = false, proposal?: OpenAppearance) => {
     if (lockedRef.current) return;
     const main = generalAgentTab(state);
@@ -249,6 +252,7 @@ function AppInner() {
     setWorkspaceMapWorkspaceId(null);
     canvasFocusStore.close();
     cronSelectionStore.close();
+    workspaceAppsSelectionStore.close();
     setMainView("workspace");
     closeSidebarOnMobile();
     window.dispatchEvent(new CustomEvent("codeterm:focus-tab", { detail: main }));
@@ -621,6 +625,7 @@ function AppInner() {
     canvasFocusStore.closeWorkspace();
     canvasFocusStore.close();
     cronSelectionStore.close();
+    workspaceAppsSelectionStore.close();
     setWorkspaceMapWorkspaceId(null);
     setMainView("workspace");
     setAutomationWorkspaceId(workspaceId);
@@ -638,32 +643,27 @@ function AppInner() {
     return () => window.removeEventListener(OPEN_JOB_EVENT, onOpenJob);
   }, [openWorkspaceAutomation]);
   const openWorkspaceMap = useCallback((workspaceId: string) => {
-    setAutomationWorkspaceId(null);
-    closePluginView();
-    setActiveWorkspace(workspaceId);
-    canvasFocusStore.closeWorkspace();
-    cronSelectionStore.close();
-    setMainView("workspace");
-    setWorkspaceMapWorkspaceId(workspaceId);
-    closeSidebarOnMobile();
+    setAutomationWorkspaceId(null); closePluginView(); setActiveWorkspace(workspaceId);
+    canvasFocusStore.closeWorkspace(); cronSelectionStore.close(); workspaceAppsSelectionStore.close();
+    setMainView("workspace"); setWorkspaceMapWorkspaceId(workspaceId); closeSidebarOnMobile();
   }, [closePluginView, closeSidebarOnMobile, setActiveWorkspace]);
+  const clearOverlaysForApps = useCallback(() => {
+    setAutomationWorkspaceId(null); closePluginView(); closeWorkspaceMap();
+    canvasFocusStore.closeWorkspace(); canvasFocusStore.close(); cronSelectionStore.close();
+    setMainView("workspace"); closeSidebarOnMobile();
+  }, [closePluginView, closeSidebarOnMobile, closeWorkspaceMap, setAutomationWorkspaceId, setMainView]);
   const openMemoryFromSidebar = useCallback(() => { setMemoryOpen(true); closeSidebarOnMobile(); }, [closeSidebarOnMobile, setMemoryOpen]);
   const openMeshFromSidebar = useCallback(() => { setMeshOpen(true); closeSidebarOnMobile(); }, [closeSidebarOnMobile, setMeshOpen]);
   const openNeighborsFromSidebar = useCallback(() => { setMainView("neighbors"); closeSidebarOnMobile(); }, [closeSidebarOnMobile, setMainView]);
   const handleNavigateToTab = useCallback(() => {
-    setAutomationWorkspaceId(null);
-    closeWorkspaceMap();
-    canvasFocusStore.closeWorkspace();
-    cronSelectionStore.close();
-    setMainView("workspace");
-    closeSidebarOnMobile();
+    setAutomationWorkspaceId(null); closeWorkspaceMap(); canvasFocusStore.closeWorkspace();
+    cronSelectionStore.close(); workspaceAppsSelectionStore.close();
+    setMainView("workspace"); closeSidebarOnMobile();
   }, [closeSidebarOnMobile, closeWorkspaceMap]);
   useEffect(() => {
     if (mainView !== "workspace") setWorkspaceMapWorkspaceId(null);
-  }, [mainView]);
-  useEffect(() => {
-    if (mainView !== "workspace" || cronSelection) setAutomationWorkspaceId(null);
-  }, [mainView, cronSelection, setAutomationWorkspaceId]);
+    if (mainView !== "workspace" || cronSelection) { setAutomationWorkspaceId(null); workspaceAppsSelectionStore.close(); }
+  }, [mainView, cronSelection, setAutomationWorkspaceId, setWorkspaceMapWorkspaceId]);
   useEffect(() => {
     if (!activeTab) canvasFocusStore.resetWorkspaceDismissed();
   }, [activeTab]);
@@ -750,7 +750,7 @@ function AppInner() {
   );
 
   const activeWorkspaceId = activeWs?.id ?? null;
-  const workspaceCanvasActive = workspaceCanvasVisible || !!cronSelection || workspaceMapWorkspaceId !== null || automationWorkspaceId !== null;
+  const workspaceCanvasActive = workspaceCanvasVisible || !!cronSelection || workspaceMapWorkspaceId !== null || automationWorkspaceId !== null || workspaceAppsOpen;
   const cycleTab = (direction: 1 | -1) => {
     const ws = stateRef.current.workspaces.find((w) => w.id === stateRef.current.active_workspace_id);
     if (!ws) return false;
@@ -1069,6 +1069,7 @@ function AppInner() {
               <EssenceMapCanvas workspaceId={workspaceMapWorkspaceId} onClose={closeWorkspaceMap} />
             </div>
           )}
+          <WorkspaceAppsHost mainView={mainView} navigationReady={navigationReady} workspaces={state.workspaces} tabs={state.tabs} onActivateWorkspace={setActiveWorkspace} onClearOverlays={clearOverlaysForApps} />
           {showInlineWorkspaceCanvas && (
             <div className="absolute inset-0" style={{ zIndex: 1 }}>
               <CanvasView
@@ -1125,7 +1126,7 @@ function AppInner() {
                 data-appearance-lab-chat={isVisible ? "" : undefined}
                 data-motion={isVisible ? undefined : "paused"}
                 data-layer-hidden={isVisible ? undefined : "true"}
-                inert={!isVisible || !!automationWorkspaceId || undefined}
+                inert={!isVisible || !!automationWorkspaceId || workspaceAppsOpen || undefined}
                 style={{
                   zIndex: isVisible ? 1 : 0,
                   opacity: isVisible ? 1 : 0,
@@ -1167,12 +1168,8 @@ function AppInner() {
 
       <CommandPalette commands={paletteCommands} disabled={locked} />
       {folderPicker}
-
-
       <StorageUnavailableToast active={state.storageUnavailable === true} />
-
       <NavigationBackBar onBack={handleBackToMemory} />
-
       <UpdateProgressLayer />
       <SecureInputRequestHost />
       <FreeLimitPlansModal />
