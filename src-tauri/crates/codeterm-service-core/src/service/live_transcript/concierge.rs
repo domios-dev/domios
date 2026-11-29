@@ -27,26 +27,16 @@ use crate::service::{
 mod delivery;
 mod forward;
 mod local;
-mod scout;
 mod training_log;
 pub(in crate::service) use delivery::{external_handoff, is_transcript_delivery_token};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TranscriptTrigger {
-    #[default]
-    ScoutThenConcierge,
     WakeWord,
+    #[default]
     DirectBatch,
     Manual,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScoutStatus {
-    Ready,
-    Unavailable,
-    Disabled,
 }
 
 #[derive(Serialize)]
@@ -55,9 +45,6 @@ pub struct LiveTranscriptStatus {
     pub committed_seq: u64,
     pub binding: super::TranscriptBinding,
     pub trigger: TranscriptTrigger,
-    pub scout: ScoutStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub scout_reason: Option<String>,
     pub awaiting_delivery: bool,
     pub concierge: ConciergeStatus,
     pub configured: bool,
@@ -164,10 +151,6 @@ impl ServiceContext {
         } else {
             None
         };
-        let scout_decision =
-            scout::resolve(self, binding.target == super::BindingTarget::Local, trigger).decision;
-        let scout = scout_decision.status();
-        let scout_reason = scout_decision.reason();
         let epoch = match &binding.target {
             super::BindingTarget::Attached { epoch_id } => store
                 .epoch(epoch_id)
@@ -237,8 +220,6 @@ impl ServiceContext {
             committed_seq: store.committed_seq(),
             binding,
             trigger,
-            scout,
-            scout_reason,
             awaiting_delivery: state.pending.is_some(),
             concierge,
             configured: setup.configured,
@@ -448,12 +429,8 @@ impl ServiceContext {
         }
         let trigger = trigger.or_else(|| {
             let setup = self.configuration().live_transcript;
-            (setup.configured && !store.inner.root.join("routing.json").exists()).then(|| {
-                let scout = scout::resolve(self, false, TranscriptTrigger::ScoutThenConcierge)
-                    .decision
-                    .status();
-                default_trigger(&setup.trigger, scout)
-            })
+            (setup.configured && !store.inner.root.join("routing.json").exists())
+                .then(|| default_trigger(&setup.trigger))
         });
         entry.running = true;
         drop(entries);
@@ -582,17 +559,8 @@ impl ServiceContext {
     }
 }
 
-fn default_trigger(configured: &str, scout: ScoutStatus) -> TranscriptTrigger {
-    serde_json::from_value::<TranscriptTrigger>(json!(configured))
-        .ok()
-        .filter(|trigger| {
-            *trigger != TranscriptTrigger::ScoutThenConcierge || scout == ScoutStatus::Ready
-        })
-        .unwrap_or(if scout == ScoutStatus::Ready {
-            TranscriptTrigger::ScoutThenConcierge
-        } else {
-            TranscriptTrigger::DirectBatch
-        })
+fn default_trigger(configured: &str) -> TranscriptTrigger {
+    serde_json::from_value(json!(configured)).unwrap_or_default()
 }
 
 fn router_activity(ready: bool, turn_ms: Option<u64>, dispatching: bool) -> RouterActivity {
@@ -1003,12 +971,6 @@ fn process(
     };
     let range = TranscriptRange { from_seq, to_seq };
     let rationale = match state.trigger {
-        TranscriptTrigger::ScoutThenConcierge => {
-            if scout::classify(svc, owner, &speech)? != Some(true) {
-                return Ok(false);
-            }
-            "Scout identified an explicit request"
-        }
         TranscriptTrigger::WakeWord => {
             if !speech.iter().any(|(_, text)| wake_word(text)) {
                 return Ok(false);

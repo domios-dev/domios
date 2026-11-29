@@ -62,7 +62,6 @@ function makeApi() {
   const readiness: TranscriptReadiness = {
     asr: { state: "ready" },
     concierge: "ready",
-    scout: "unavailable",
     router: {
       provider: "fixture",
       model: "base",
@@ -74,8 +73,7 @@ function makeApi() {
   };
   const status: TranscriptOverview["status"] = {
     committedSeq: 1000,
-    trigger: "scout_then_concierge",
-    scout: "unavailable",
+    trigger: "direct_batch",
     concierge: "ready",
     binding: { ownerTabId: shell.id, revision: 2, target: { kind: "attached", epochId: "current" } },
     router: { provider: "fixture", model: "base", activity: "idle" },
@@ -243,8 +241,8 @@ describe("Live Transcript panel", () => {
     expect(panel()?.textContent).not.toContain("Acknowledged through");
     expect(api.epoch).not.toHaveBeenCalled();
     expect(api.attach).not.toHaveBeenCalled();
-    await click("Choose routing mode");
-    expect(panel()?.textContent).toContain("Scout is unavailable");
+    await click("Settings");
+    expect(panel()?.textContent).not.toContain("Scout is unavailable");
     const routeTo = await openSelect("Route to");
     expect(document.querySelector('[role="menu"]')?.textContent).not.toContain(hidden.title);
     expect(document.querySelector(`[data-testid="${routeTo.dataset.testid}-option-${hidden.id}"]`)).toBeNull();
@@ -294,10 +292,9 @@ describe("Live Transcript panel", () => {
     status.binding.target = { kind: "local" };
     status.router = { provider: "local", model: "qwen/qwen3-4b", activity: "idle" };
     status.trigger = "direct_batch";
-    status.scout = readiness.scout = "ready";
 
     await click("Open active Transcript");
-    expect(control("Concierge · Local / qwen/qwen3-4b · Direct batch")).toBeTruthy();
+    expect(control("Concierge · Local / qwen/qwen3-4b · Auto")).toBeTruthy();
     expect(panel()?.querySelector('[aria-label="Live Transcript setup"]')).toBeNull();
     expect(panel()?.querySelector('[aria-label="Open current Concierge thoughts"]')).toBeNull();
     expect(panel()?.textContent).not.toContain("Scout is unavailable");
@@ -307,7 +304,7 @@ describe("Live Transcript panel", () => {
     const { api, status } = await mount();
     status.binding.target = { kind: "local" };
     const forward: TranscriptForward = {
-      forwardId: "local-forward", epochId: null, range: { fromSeq: 993, toSeq: 994 }, atMs: 1_000,
+      forwardId: "local-forward", epochId: null, range: { fromSeq: 993, toSeq: 994 }, sourceRange: { fromSeq: 993, toSeq: 994 }, atMs: 1_000,
       targetTabId: agent.id, targetTitle: agent.title, sentText: "Inspect logs", sentExcerpt: "Inspect logs",
       rationale: "Explicitly asked Main to inspect logs.",
     };
@@ -340,7 +337,7 @@ describe("Live Transcript panel", () => {
       status,
       cursor: { ackedSeq: 995, seenSeq: 995 },
       forwards: [{
-        forwardId: "sent-1", epochId: "receipt-epoch", range: { fromSeq: 993, toSeq: 994 }, atMs: 1_000,
+        forwardId: "sent-1", epochId: "receipt-epoch", range: { fromSeq: 993, toSeq: 994 }, sourceRange: { fromSeq: 993, toSeq: 994 }, atMs: 1_000,
         targetTabId: agent.id, targetTitle: "Previous title", sentText: "Exact request sent", sentExcerpt: "Exact request",
         rationale: "The request named a destination",
       }],
@@ -378,11 +375,11 @@ describe("Live Transcript panel", () => {
       cursor: { ackedSeq: 995, seenSeq: 995 },
       forwards: [
         {
-          forwardId: "sent-a", epochId: "ep-1", range: { fromSeq: 993, toSeq: 994 }, atMs: 1_000,
+          forwardId: "sent-a", epochId: "ep-1", range: { fromSeq: 993, toSeq: 994 }, sourceRange: { fromSeq: 993, toSeq: 994 }, atMs: 1_000,
           targetTabId: agent.id, targetTitle: "Main", sentText: "First payload", sentExcerpt: "First payload",
         },
         {
-          forwardId: "sent-b", epochId: "ep-1", range: { fromSeq: 993, toSeq: 994 }, atMs: 2_000,
+          forwardId: "sent-b", epochId: "ep-1", range: { fromSeq: 993, toSeq: 994 }, sourceRange: { fromSeq: 993, toSeq: 994 }, atMs: 2_000,
           targetTabId: "atlas-id", targetTitle: "Atlas", sentText: "Second payload", sentExcerpt: "Second payload",
         },
       ],
@@ -417,7 +414,7 @@ describe("Live Transcript panel", () => {
       status,
       cursor: { ackedSeq: 999, seenSeq: 999 },
       forwards: [{
-        forwardId: "sent-2", range: { fromSeq: 996, toSeq: 996 }, atMs: 1_000,
+        forwardId: "sent-2", range: { fromSeq: 996, toSeq: 996 }, sourceRange: { fromSeq: 996, toSeq: 996 }, atMs: 1_000,
         targetTabId: "closed", targetTitle: "Saved title", sentText: "Request", sentExcerpt: "Request",
       }],
     });
@@ -491,7 +488,6 @@ describe("Live Transcript panel", () => {
     status.committedSeq = 0;
     status.binding.target = { kind: "detached" };
     status.concierge = "needs_attachment";
-    status.scout = readiness.scout = "ready";
     status.configured = readiness.configured = true;
 
     await click("Autostart active Transcript");
@@ -500,16 +496,15 @@ describe("Live Transcript panel", () => {
     expect(document.querySelector('[aria-label="Owner lock"]')?.textContent).toBe("unlocked");
 
     await click("Start Live Mode");
-    expect(api.attach).toHaveBeenCalledExactlyOnceWith({ trigger: "scout_then_concierge" }, expect.any(AbortSignal));
+    expect(api.attach).toHaveBeenCalledExactlyOnceWith({ trigger: "direct_batch" }, expect.any(AbortSignal));
     expect(panel()?.querySelector('[data-testid="live-transcript-concierge-gate"]')).toBeNull();
     expect(panel()?.textContent).toContain("Uncommitted words");
     expect(document.querySelector('[aria-label="Owner lock"]')?.textContent).toBe(shell.id);
   });
 
-  it("requires explicit first-time setup and offers manual connection with Scout as the default", async () => {
+  it("requires explicit first-time setup and offers manual connection with Auto as the default", async () => {
     const { api, readiness, status } = await mount();
     readiness.configured = false;
-    status.scout = readiness.scout = "ready";
     status.binding.target = { kind: "detached" };
     status.defaultMicTap = true;
 
@@ -524,7 +519,7 @@ describe("Live Transcript panel", () => {
     await choose("Concierge model", "large");
     await click("Connect Concierge & Start");
     expect(api.attach).toHaveBeenCalledExactlyOnceWith({
-      trigger: "scout_then_concierge", provider: "local", model: "large", configure: true,
+      trigger: "direct_batch", provider: "local", model: "large", configure: true,
     }, expect.any(AbortSignal));
     expect(document.querySelector('[aria-label="Owner lock"]')?.textContent).toBe(shell.id);
   });
@@ -555,7 +550,7 @@ describe("Live Transcript panel", () => {
     const { api, status, emitChange } = await mount();
     await click("Open active Transcript");
     const bar = panel()?.querySelector('[data-testid="live-transcript-concierge-bar"]');
-    expect(bar?.textContent).toContain("Concierge · fixture / base · Scout then Concierge");
+    expect(bar?.textContent).toContain("Concierge · fixture / base · Auto");
     expect(bar?.textContent).toContain("Watching");
 
     status.awaitingDelivery = true;
@@ -571,7 +566,7 @@ describe("Live Transcript panel", () => {
     await click("Details");
     expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe("The Concierge turn timed out.");
 
-    await click("Concierge · fixture / base · Scout then Concierge");
+    await click("Concierge · fixture / base · Auto");
     expect(panel()?.querySelector('[aria-label="Routing settings"]')).not.toBeNull();
     await click("Open current Concierge thoughts");
     expect(panel()?.querySelector('[aria-label="Routing timeline"]')).not.toBeNull();
@@ -599,7 +594,7 @@ describe("Live Transcript panel", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     await click("Tap mic starts Live Transcript");
     expect(api.attach).toHaveBeenCalledExactlyOnceWith({
-      modeOnly: true, trigger: "scout_then_concierge", defaultMicTap: true,
+      modeOnly: true, trigger: "direct_batch", defaultMicTap: true,
     }, expect.any(AbortSignal));
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     await click("Text");
@@ -617,35 +612,18 @@ describe("Live Transcript panel", () => {
     expect(document.querySelector('output[aria-label="Owner lock"]')?.textContent).toBe("unlocked");
   });
 
-  it("shows the specific Scout unavailability reason and never shows an unavailable callout when readiness says ready", async () => {
-    const { readiness, status, emitChange } = await mount();
-    readiness.scout = "unavailable";
-    readiness.scoutReason = "Supporter adapter 'cli-fixture' is cooling down after a recent failure.";
-    status.scout = "unavailable";
-    status.scoutReason = readiness.scoutReason;
-
+  it("offers Auto, Wake word and Manual routing modes", async () => {
+    await mount();
     await click("Open active Transcript");
-    expect(panel()?.textContent).toContain("Scout is unavailable: Supporter adapter 'cli-fixture' is cooling down after a recent failure.");
-
-    await click("Choose routing mode");
-    const routingMode = await openSelect("Routing mode");
-    const scoutOption = document.querySelector<HTMLElement>(`[data-testid="${routingMode.dataset.testid}-option-scout_then_concierge"]`);
-    expect(scoutOption?.textContent).toContain("Supporter adapter 'cli-fixture' is cooling down after a recent failure.");
-    expect(scoutOption?.hasAttribute("disabled")).toBe(true);
-    await act(async () => { document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-
-    readiness.scout = "ready";
-    readiness.scoutReason = null;
-    status.scout = "ready";
-    status.scoutReason = null;
-    await emitChange();
-    expect(panel()?.textContent).not.toContain("Scout is unavailable");
+    await click("Settings");
+    await openSelect("Routing mode");
+    const options = [...document.querySelectorAll('[role="menuitemradio"]')].map(option => option.textContent);
+    expect(options).toEqual(expect.arrayContaining([expect.stringContaining("Auto"), expect.stringContaining("Wake word"), expect.stringContaining("Manual")]));
+    expect(options).toHaveLength(3);
   });
 
   it("shows a visible owner Attach Concierge action when Concierge is left at needs_attachment during an active session", async () => {
     const { api, readiness, status, emitChange } = await mount();
-    readiness.scout = "ready";
-    status.scout = "ready";
     await click("Autostart active Transcript");
     expect(panel()?.textContent).toContain("Listening");
 
@@ -658,7 +636,7 @@ describe("Live Transcript panel", () => {
     const callout = panel()?.querySelector('[data-testid="live-transcript-needs-attachment"]');
     expect(callout?.textContent).toContain("Concierge needs attachment");
     await click("Attach Concierge");
-    expect(api.attach).toHaveBeenCalledExactlyOnceWith({ trigger: "scout_then_concierge" }, expect.any(AbortSignal));
+    expect(api.attach).toHaveBeenCalledExactlyOnceWith({ trigger: "direct_batch" }, expect.any(AbortSignal));
     expect(panel()?.querySelector('[data-testid="live-transcript-needs-attachment"]')).toBeNull();
     expect(bar?.textContent).toContain("Watching");
   });

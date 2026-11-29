@@ -5,7 +5,7 @@ import { IS_WEB, relayTarget, webJson } from "../webApi";
 export const TRANSCRIPT_PAGE_SIZE = 24;
 export const THOUGHTS_PAGE_SIZE = 16;
 
-export type Trigger = "scout_then_concierge" | "wake_word" | "direct_batch" | "manual";
+export type Trigger = "wake_word" | "direct_batch" | "manual";
 export type TranscriptTarget =
   | { kind: "detached" }
   | { kind: "attached"; epochId: string }
@@ -14,7 +14,6 @@ export type TranscriptTarget =
 export type TranscriptRange = { fromSeq: number; toSeq: number };
 type Binding = { ownerTabId: string; revision: number; target: TranscriptTarget };
 type Asr = { state: "ready" | "loading" | "unloaded" | "unavailable"; reason?: string };
-type Scout = "ready" | "unavailable" | "disabled";
 type Concierge = "ready" | "needs_attachment" | "unavailable";
 
 export interface TranscriptRouterProviderOption {
@@ -26,8 +25,6 @@ export interface TranscriptRouterProviderOption {
 
 export interface TranscriptReadiness {
   asr: Asr;
-  scout: Scout;
-  scoutReason?: string | null;
   concierge: Concierge;
   configured?: boolean;
   defaultMicTap?: boolean;
@@ -46,6 +43,7 @@ export interface TranscriptForward {
   forwardId: string;
   epochId?: string | null;
   range: TranscriptRange;
+  sourceRange: TranscriptRange;
   atMs: number;
   targetTabId: string;
   targetTitle: string;
@@ -60,8 +58,6 @@ export interface TranscriptOverview {
     committedSeq: number;
     binding: Binding;
     trigger: Trigger;
-    scout: Scout;
-    scoutReason?: string | null;
     awaitingDelivery?: boolean;
     reviewingThroughSeq?: number | null;
     concierge: Concierge;

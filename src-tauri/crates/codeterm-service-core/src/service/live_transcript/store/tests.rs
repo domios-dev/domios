@@ -61,6 +61,10 @@ fn forward_receipts_persist_and_return_the_latest_fifty_in_time_order() {
             from_seq: 1,
             to_seq: 1,
         },
+        source_range: TranscriptRange {
+            from_seq: 1,
+            to_seq: 1,
+        },
         at_ms,
         target_tab_id: "tab-1".into(),
         target_title: "Main".into(),
