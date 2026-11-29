@@ -333,12 +333,13 @@ export function buildStoreAppItems(
     ) ?? null;
     if (running) matchedActiveIds.add(running.app_id);
 
+    const savedWorkspaceId = savedApp.workspace_id ?? running?.workspace_id ?? "";
     const mergedWire: StoreAppWireExtra & {
       workspace_id: string;
       controller_tab_id?: string | null;
       controller_tab_title?: string | null;
     } = {
-      workspace_id: savedApp.workspace_id,
+      workspace_id: savedWorkspaceId,
       owner_kind: savedApp.owner_kind ?? running?.owner_kind,
       scope: savedApp.scope ?? running?.scope,
       team_id: savedApp.team_id ?? running?.team_id,
@@ -353,12 +354,12 @@ export function buildStoreAppItems(
     };
     const owner = resolveAppOwner(mergedWire, mux);
     items.push({
-      id: savedApp.id || `${savedApp.workspace_id}:${savedApp.slug}`,
-      key: `saved:${savedApp.workspace_id}:${savedApp.slug}`,
+      id: savedApp.id || `${savedWorkspaceId}:${savedApp.slug}`,
+      key: `saved:${savedWorkspaceId}:${savedApp.slug}`,
       title: running?.title || savedApp.title,
       description: running?.description?.trim() || savedApp.description?.trim() || "Saved workspace app.",
       icon: running?.icon ?? savedApp.icon ?? null,
-      workspaceId: savedApp.workspace_id,
+      workspaceId: savedWorkspaceId,
       slug: savedApp.slug,
       status: running ? "running" : null,
       ownerKind: owner.ownerKind,
