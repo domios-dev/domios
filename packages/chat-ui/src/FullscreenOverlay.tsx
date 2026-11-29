@@ -75,7 +75,7 @@ export function FullscreenOverlay({ panelRef, label, onClose, children, returnFo
   const expanded = open ?? true;
   useFullscreenKeyboard(expanded, panelRef, onClose, returnFocusRef, open === undefined ? undefined : dialogRef);
   const content = (
-    <FullscreenViewerContext.Provider value={open !== undefined && expanded ? panelRef : viewer}>
+    <FullscreenViewerContext.Provider value={expanded ? panelRef : viewer}>
     <div ref={panelRef} className={expanded ? "ct-chat-fullscreen fixed z-[60] bg-black/85 backdrop-blur-sm" : undefined} style={expanded ? { inset: 0, padding: "max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom))" } : { display: "contents" }} onClick={expanded ? (event) => { if (open === undefined || event.target === event.currentTarget) onClose(); } : undefined} role={expanded ? "dialog" : undefined} aria-modal={expanded ? true : undefined} aria-label={expanded ? label : undefined}>
       <div className={expanded ? "relative mx-auto flex h-full w-full flex-col border border-[var(--ct-border)] bg-[var(--ct-bg)] p-2 shadow-2xl" : undefined} style={expanded ? undefined : { display: "contents" }} onClick={(event) => event.stopPropagation()}>
         {(header || (expanded && closeButton)) && <div className={header ? "flex shrink-0 items-center gap-2" : "flex shrink-0 justify-end pb-1"}>

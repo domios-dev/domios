@@ -83,7 +83,9 @@ export type { TasksBlockGroup, TasksBlockRow, TasksBlockSpec, TasksBlockState } 
 export { PluginNameProvider } from "./codeterm/PluginNames";
 export type { PluginNameResolver } from "./codeterm/pluginAction";
 
-export { FullscreenOverlay, useFullscreenKeyboard } from "./FullscreenOverlay";
+export { FullscreenOverlay, useFullscreenKeyboard, useFullscreenViewer } from "./FullscreenOverlay";
+export { TableDocumentView } from "./blocks/TableDocumentView";
+export { isTabularExtension, parseTableDocument, type ParsedTable } from "./blocks/tableParser";
 export { knownLanguageFromPath } from "./codeLanguage";
 
 export { messageParts, normalizedMarkdown, type MessagePart } from "./messageParts";

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Film } from "lucide-react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
+import { useFullscreenViewer } from "../FullscreenOverlay";
 import { mediaCoordinator } from "./mediaCoordinator";
 import { useMediaLease } from "./mediaLease";
 import { MediaActionButtons, MediaErrorNotice, mediaTitle, useMediaInspectAction, useMediaPickAction } from "./mediaBlockShared";
@@ -21,6 +22,7 @@ export interface VideoBlockProps {
 export function VideoBlock({ src, poster, label, meta, pick, bare = false, inspector = false, onOpen, source }: VideoBlockProps) {
   const id = useId();
   const tabId = useLocalArtifactTabId();
+  const inFullscreen = Boolean(useFullscreenViewer());
   const title = mediaTitle(label, src);
   const videoLease = useMediaLease(src);
   const posterLease = useMediaLease(poster, Boolean(poster));
@@ -75,7 +77,7 @@ export function VideoBlock({ src, poster, label, meta, pick, bare = false, inspe
             label={title}
             pick={pick}
             pickState={pickState}
-            showInspect={!inspector && inspectAction.canInspect}
+            showInspect={!inspector && !inFullscreen && inspectAction.canInspect}
             onInspect={handleInspect}
           />
         </header>

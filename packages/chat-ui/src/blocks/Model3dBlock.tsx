@@ -1,6 +1,7 @@
 import { Suspense, lazy, useState } from "react";
 import { Box, Play } from "lucide-react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
+import { useFullscreenViewer } from "../FullscreenOverlay";
 import { useMediaLease } from "./mediaLease";
 import { MediaActionButtons, MediaErrorNotice, mediaTitle, useMediaInspectAction, useMediaPickAction } from "./mediaBlockShared";
 import "./mediaBlocks.css";
@@ -35,6 +36,7 @@ export function Model3dBlock({
   source,
 }: Model3dBlockProps) {
   const tabId = useLocalArtifactTabId();
+  const inFullscreen = Boolean(useFullscreenViewer());
   const title = mediaTitle(label, src);
   const [mounted, setMounted] = useState(Boolean(autoMount));
   const [snapshot, setSnapshot] = useState<string | null>(null);
@@ -70,7 +72,7 @@ export function Model3dBlock({
             label={title}
             pick={pick}
             pickState={pickState}
-            showInspect={!inspector && inspectAction.canInspect}
+            showInspect={!inspector && !inFullscreen && inspectAction.canInspect}
             onInspect={handleInspect}
           />
         </header>
