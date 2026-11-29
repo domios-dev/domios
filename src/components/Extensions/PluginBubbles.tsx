@@ -66,6 +66,7 @@ export function PluginBubbles({
   const [open, setOpen] = useState<{ id: string; name: string; configHelp?: string } | null>(null);
   const glanceAnchor = useRef<HTMLElement | null>(null);
   const [watch, setWatch] = useState<RepoWatchState | null>(null);
+  const glanceContext = useMemo(() => ({ cwd, tabId }), [cwd, tabId]);
   const plugins = useMemo(
     () =>
       (snapshotState.snapshot.plugins as SnapPlugin[])
@@ -169,11 +170,12 @@ export function PluginBubbles({
       })}
       {open && (
         <GlancePopover
+          key={open.id}
           pluginId={open.id}
           displayName={open.name}
           configHelp={open.configHelp}
           anchor={glanceAnchor}
-          ctx={{ cwd, tabId }}
+          ctx={glanceContext}
           onClose={() => setOpen(null)}
           onOpenSettings={(id) => {
             window.dispatchEvent(new CustomEvent(SELECT_EXTENSION_EVENT, { detail: { id } }));

@@ -58,11 +58,22 @@ describe("nativeBridge", () => {
   });
   it("routes exact local recording operations only through the desktop capability", async () => {
     expect(createNativeBridge(false).localRecording).toBeUndefined();
+    const localJson = vi.fn().mockResolvedValue(42);
+    bindNativeBridgeTransport({ localJson } as unknown as TransportClient);
     const recording = createNativeBridge(true).localRecording!;
+    const pluginId = "selected-plugin";
+    const devices = { inputId: "exact-input", collectionId: "exact-collection", microphoneId: "exact-mic" };
+    await recording.local_recording_status({ pluginId });
+    await recording.local_recording_set_enabled({ pluginId, enabled: true });
+    await recording.local_recording_input_devices({ pluginId });
+    expect(await recording.local_recording_select_devices({ pluginId, ...devices })).toBe(42);
+    expect(localJson.mock.calls).toEqual([
+      ["POST", "/api/plugins/recording-setup", { action: "status", pluginId }],
+      ["POST", "/api/plugins/recording-setup", { action: "enable", pluginId, enabled: true }],
+      ["POST", "/api/plugins/recording-setup", { action: "inputs", pluginId }],
+      ["POST", "/api/plugins/recording-setup", { action: "select", pluginId, devices }],
+    ]);
     expect(mocks.invoke).not.toHaveBeenCalled();
-    const args = { pluginId: "selected-plugin", inputId: "exact-input", collectionId: "exact-collection", microphoneId: "exact-mic" };
-    await recording.local_recording_select_devices(args);
-    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("local_recording_select_devices", args);
   });
   it("uses the native capability even for a daemon-hosted shell", async () => {
     const bridge = createNativeBridge(true);

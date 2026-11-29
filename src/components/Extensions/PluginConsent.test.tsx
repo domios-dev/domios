@@ -13,7 +13,7 @@ import { __resetPluginSnapshotStoreForTest, runPluginSnapshotAction } from "../.
 import type { PluginSnapshot } from "./types";
 import { invoke } from "../../lib/bridge";
 
-vi.mock("../../lib/bridge", () => ({ invoke: vi.fn(), listen: vi.fn(async () => () => {}) }));
+vi.mock("../../lib/bridge", () => ({ IS_WEB: false, invoke: vi.fn(), listen: vi.fn(async () => () => {}) }));
 let consentChannel: PluginViewChannel | undefined;
 vi.mock("./usePluginDocument", () => ({ usePluginDocument: () => ({ channel: consentChannel, html: "<html></html>", error: null,
   invoke: (method: string, args: unknown) => invoke("plugin_view_call", {pluginId:"fixture",method,args}),
@@ -67,6 +67,44 @@ it("permissions toggle persists once and shows the authoritative state", async (
   expect(invoke).toHaveBeenCalledExactlyOnceWith("plugin_manager_action", { action: { kind: "permission", pluginId: "fixture", permission: "local_recording", allowed: true } });
   await act(async () => root!.render(<PluginPermissions pluginId="fixture" permissions={[{ ...permission, allowed: true }]} />));
   expect(document.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+});
+
+it("grants and enables a declared recording trigger in one owner click", async () => {
+  const current = snapshot();
+  current.plugins[0].capabilities = { local_recording_trigger: true, glance_view: true };
+  const status = { pluginId: "fixture", granted: false, enabled: false, devicesSelected: false, available: false };
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    switch (command) {
+      case "plugin_manager_snapshot": return current;
+      case "plugin_glance": return { nodes: [{ kind: "text", text: status.enabled ? "Enabled" : "Disabled" }] };
+      case "local_recording_status": return { ...status };
+      case "plugin_manager_action":
+        expect(args).toEqual({ action: { kind: "permission", pluginId: "fixture", permission: "local_recording", allowed: true } });
+        status.granted = true;
+        current.plugins[0].sensitive_permissions = [{ ...permission, allowed: true, decided: true }];
+        return current;
+      case "local_recording_set_enabled":
+        expect(status.granted).toBe(true);
+        expect(args).toEqual({ pluginId: "fixture", enabled: true });
+        status.enabled = true;
+        return { ...status };
+      default: throw new Error(`Unexpected command ${command}`);
+    }
+  });
+  const glance = (tabId: string) => <GlancePopover pluginId="fixture" displayName="Fixture"
+    anchor={{ current: document.body }} ctx={{ tabId }} onClose={() => {}} onOpenSettings={() => {}} />;
+  await mount(glance("mesh:peer/tab"));
+  expect(button("Grant & Connect")).toBeUndefined();
+  await act(async () => root!.render(glance("local-tab")));
+  const calls = () => vi.mocked(invoke).mock.calls.map(([command]) => command);
+  expect(calls()).not.toContain("plugin_manager_action");
+  expect(calls()).not.toContain("local_recording_set_enabled");
+  await act(async () => button("Grant & Connect").click());
+  expect(calls().filter((command) => command === "plugin_manager_action" || command === "local_recording_set_enabled"))
+    .toEqual(["plugin_manager_action", "local_recording_set_enabled"]);
+  expect(getPluginConsent()).toBeNull();
+  expect(button("Grant & Connect")).toBeUndefined();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Enabled");
 });
 
 it("host invocation waits for Allow, records grant and retries original args once", async () => {

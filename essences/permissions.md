@@ -42,8 +42,9 @@ Not now is retained. Plugin settings list declared sensitive permissions with
 allowed states and reversible toggles beside network access. Extra network hosts
 use the same explicit consent boundary and remain exact-host grants.
 
-A declared local recording trigger requires an explicit user grant. System trust,
-development access, and a manifest request do not supply it. The plugin may list
+A declared local recording trigger requires explicit consent in the local owner UI.
+The host retains that decision by plugin identity across updates and restarts.
+System trust, development access, and a manifest request do not supply it. The plugin may list
 sanitized recording input identities, choose its devices and read only its own
 machine-local saved selection through the granted host capability. The host
 validates the declared input and owns recipient selection; the plugin can inspect
