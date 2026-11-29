@@ -25,6 +25,16 @@ export function receiverTargetEntries(menu: PluginTabMenuState, tabId: string): 
   });
 }
 
+function compactBubbleMetric(bubble: BubbleData | null, pluginId: string): string | null {
+  if (!bubble?.label) return null;
+  const trimmed = bubble.label.trim();
+  if (!trimmed) return null;
+  const escaped = pluginId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const stripped = trimmed.replace(new RegExp(`^${escaped}\\s+`, "i"), "").trim();
+  if (!stripped || stripped.toLowerCase() === pluginId.toLowerCase()) return null;
+  return stripped;
+}
+
 function ReceiverTargetMarkButton({ entry, tabId, surface, supportsBubble }: {
   entry: PluginTabMenuEntry;
   supportsBubble: boolean;
@@ -47,6 +57,7 @@ function ReceiverTargetMarkButton({ entry, tabId, surface, supportsBubble }: {
     return () => subscription.unsubscribe();
   }, [entry.pluginId, tabId, supportsBubble]);
   const show = () => setOpen(true);
+  const metric = compactBubbleMetric(bubble, entry.pluginId);
   return (
     <>
       <button
@@ -54,15 +65,17 @@ function ReceiverTargetMarkButton({ entry, tabId, surface, supportsBubble }: {
         type="button"
         data-testid={`receiver-target-mark-button-${surface}-${entry.pluginId}`}
         data-receiver-plugin-id={entry.pluginId}
-        aria-label={`Show ${receiverName} receiver status`}
+        aria-label={metric ? `Show ${receiverName} receiver status (${metric})` : `Show ${receiverName} receiver status`}
+        title={bubble?.tooltip ?? undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         onPointerEnter={show}
         onClick={() => { show(); setPinned(true); }}
-        className="ct-liquid-interactive relative inline-flex h-7 w-7 items-center justify-center rounded-full border"
+        className={`ct-liquid-interactive relative inline-flex h-7 items-center justify-center rounded-full border ${metric ? "gap-1.5 px-2" : "w-7"}`}
         style={{ color: entry.iconColor ?? "var(--ct-accent, #58a6ff)", borderColor: "color-mix(in srgb, currentColor 34%, transparent)", background: "color-mix(in srgb, currentColor 10%, transparent)" }}
       >
         <PluginIcon plugin={{ icon_svg: entry.iconSvg, icon_color: entry.iconColor }} size={16} />
+        {metric && <span className="text-[11px] font-medium leading-none tabular-nums" style={{ color: "var(--ct-fg)" }}>{metric}</span>}
         {(bubble?.tone === "warn" || bubble?.tone === "danger") && (
           <span role="status" aria-label={bubble.tooltip ?? "Receiver needs attention"} className="absolute right-0 top-0 h-1.5 w-1.5 rounded-full" style={{ background: "var(--ct-err, #ef4444)", boxShadow: "0 0 0 2px var(--ct-bg-elev)" }} />
         )}
