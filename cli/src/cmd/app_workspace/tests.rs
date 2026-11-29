@@ -953,7 +953,7 @@ fn open_with_managed_backend_flags_and_logs_subcommand() {
         Local::Socket
     ));
     assert!(matches!(
-        transport_for(&cli_logs.command).remote,
+        transport_for(&cli_logs.command).api_verdict,
         ApiVerdict::Unsupported(_)
     ));
 }

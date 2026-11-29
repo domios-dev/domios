@@ -536,7 +536,7 @@ Workspace Apps and exact local application lifecycle
 
 #### `domios app close`
 
-Close a running Workspace App (wipes managed ephemeral directories when unsaved)
+Close a running Workspace App (stops managed backend and wipes managed ephemeral directories when unsaved)
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 
@@ -577,10 +577,21 @@ List active running apps and saved Workspace Apps
 - `--team` — Filter by team ID (matches primary scope or installed scopes)
 - `--workspace` — Filter by workspace ID
 
+#### `domios app logs`
+
+Show recent stdout/stderr logs captured from a running Workspace App's managed backend
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--tail` — Number of most recent log lines to return (1..=200)
+
 #### `domios app open`
 
 Open an ephemeral or saved Workspace App from a directory or local URL
 
+- `--backend-arg` — Argument passed to the managed backend command (repeatable; requires --backend-cmd)
+- `--backend-cmd` — Command executable for a managed local app backend supervised by Domios (conflicts with --url)
+- `--backend-health` — Optional HTTP readiness probe path on the managed backend (e.g. /api/health; requires --backend-cmd)
+- `--backend-mount` — URL path prefix proxied to the managed backend in --dir mode (default: /api; requires --backend-cmd)
 - `--bundled-by-team` — Team ID or template slug when this app ships bundled with a team
 - `--description` — Required short description of the app (1..=240 chars)
 - `--dir` — Directory containing static web assets (resolved to an absolute path; omitted allocates a managed ephemeral directory)
@@ -612,7 +623,7 @@ Quit the exact local application after successful server cleanup and observed ex
 
 #### `domios app reload`
 
-Trigger a cache-busted reload of a running Workspace App iframe
+Trigger a cache-busted reload of a running Workspace App iframe (restarts managed backend if configured)
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 

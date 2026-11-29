@@ -2346,7 +2346,7 @@
       "subcommands": [
         {
           "name": "close",
-          "about": "Close a running Workspace App (wipes managed ephemeral directories when unsaved)",
+          "about": "Close a running Workspace App (stops managed backend and wipes managed ephemeral directories when unsaved)",
           "aliases": [],
           "args": [
             {
@@ -2577,10 +2577,78 @@
           "subcommands": []
         },
         {
+          "name": "logs",
+          "about": "Show recent stdout/stderr logs captured from a running Workspace App's managed backend",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            },
+            {
+              "name": "tail",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": "100",
+              "help": "Number of most recent log lines to return (1..=200)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "open",
           "about": "Open an ephemeral or saved Workspace App from a directory or local URL",
           "aliases": [],
           "args": [
+            {
+              "name": "backend-arg",
+              "positional": false,
+              "required": false,
+              "value_name": "ARG",
+              "possible_values": [],
+              "default": null,
+              "help": "Argument passed to the managed backend command (repeatable; requires --backend-cmd)",
+              "aliases": []
+            },
+            {
+              "name": "backend-cmd",
+              "positional": false,
+              "required": false,
+              "value_name": "CMD",
+              "possible_values": [],
+              "default": null,
+              "help": "Command executable for a managed local app backend supervised by Domios (conflicts with --url)",
+              "aliases": []
+            },
+            {
+              "name": "backend-health",
+              "positional": false,
+              "required": false,
+              "value_name": "PATH",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional HTTP readiness probe path on the managed backend (e.g. /api/health; requires --backend-cmd)",
+              "aliases": []
+            },
+            {
+              "name": "backend-mount",
+              "positional": false,
+              "required": false,
+              "value_name": "MOUNT",
+              "possible_values": [],
+              "default": null,
+              "help": "URL path prefix proxied to the managed backend in --dir mode (default: /api; requires --backend-cmd)",
+              "aliases": []
+            },
             {
               "name": "bundled-by-team",
               "positional": false,
@@ -2786,7 +2854,7 @@
         },
         {
           "name": "reload",
-          "about": "Trigger a cache-busted reload of a running Workspace App iframe",
+          "about": "Trigger a cache-busted reload of a running Workspace App iframe (restarts managed backend if configured)",
           "aliases": [],
           "args": [
             {

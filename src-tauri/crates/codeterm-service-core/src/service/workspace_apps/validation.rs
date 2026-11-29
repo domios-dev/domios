@@ -396,13 +396,13 @@ pub fn validate_backend_mount(raw: &str) -> Result<String, WorkspaceAppError> {
             "Backend mount must start with '/', not be '/', contain no whitespace/query/fragment, and be <= 64 chars".into(),
         ));
     }
-    let trimmed = raw.trim_end_matches('/');
-    if trimmed.is_empty() {
+    let trimmed = raw.strip_suffix('/').unwrap_or(raw);
+    if trimmed.is_empty() || trimmed.starts_with("//") {
         return Err(WorkspaceAppError::BadRequest(
-            "Backend mount must not be '/'".into(),
+            "Backend mount must not be '/' or start with '//'".into(),
         ));
     }
-    for segment in trimmed.trim_start_matches('/').split('/') {
+    for segment in trimmed.strip_prefix('/').unwrap_or("").split('/') {
         if segment.is_empty() || segment == "." || segment == ".." {
             return Err(WorkspaceAppError::BadRequest(
                 "Backend mount must not contain empty or dot path segments".into(),
