@@ -64,9 +64,20 @@ pub(super) fn refuse_non_owner_login_code(
     Ok(())
 }
 
+pub(super) fn is_legacy_workspace_app_path(bare: &str) -> bool {
+    let Some(rest) = bare.strip_prefix("/api/workspaces/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(ws), Some("apps"), Some(slug), None) if !ws.is_empty() && !slug.is_empty()
+    )
+}
+
 pub(super) fn is_workspace_app_path(path: &str) -> bool {
     let bare = codeterm_service_core::api_support::access_policy::request_path(path);
-    bare == "/api/apps" || bare.starts_with("/api/apps/")
+    bare == "/api/apps" || bare.starts_with("/api/apps/") || is_legacy_workspace_app_path(bare)
 }
 
 pub(super) fn preflight_outbound(

@@ -9,8 +9,9 @@ use super::types::WorkspaceAppError;
 const DEFAULT_API_PORTS: [u16; 2] = [7685, 7686];
 const MAX_SLUG_LEN: usize = 64;
 const MAX_TITLE_LEN: usize = 160;
-const MAX_DESC_LEN: usize = 512;
-const MAX_ICON_LEN: usize = 64;
+const MAX_DESC_LEN: usize = 240;
+const MAX_ICON_LEN: usize = 32;
+const MAX_BUNDLED_TEAM_LEN: usize = 128;
 const MAX_OPEN_HANDLES: usize = 32;
 const MAX_HANDLE_LEN: usize = 64;
 
@@ -148,12 +149,50 @@ pub fn normalize_optional_text(
     Ok(Some(trimmed.to_string()))
 }
 
-pub fn normalize_description(value: Option<String>) -> Result<Option<String>, WorkspaceAppError> {
-    normalize_optional_text(value, MAX_DESC_LEN, "description")
+pub fn validate_required_description(desc: Option<String>) -> Result<String, WorkspaceAppError> {
+    let raw = desc.ok_or_else(|| {
+        WorkspaceAppError::BadRequest("App description is required (1..=240 characters)".into())
+    })?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(WorkspaceAppError::BadRequest(
+            "App description must not be blank (1..=240 characters)".into(),
+        ));
+    }
+    if trimmed.chars().count() > MAX_DESC_LEN || trimmed.chars().any(char::is_control) {
+        return Err(WorkspaceAppError::BadRequest(format!(
+            "App description must be 1..={MAX_DESC_LEN} non-control characters"
+        )));
+    }
+    Ok(trimmed.to_string())
 }
 
-pub fn normalize_icon(value: Option<String>) -> Result<Option<String>, WorkspaceAppError> {
-    normalize_optional_text(value, MAX_ICON_LEN, "icon")
+pub fn validate_required_icon(icon: Option<String>) -> Result<String, WorkspaceAppError> {
+    let raw = icon.ok_or_else(|| {
+        WorkspaceAppError::BadRequest(
+            "App icon is required (e.g. box, gamepad, monitor, sparkles)".into(),
+        )
+    })?;
+    let normalized = raw.trim().to_ascii_lowercase();
+    let bytes = normalized.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > MAX_ICON_LEN
+        || (!bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit())
+        || !bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(*b, b'_' | b'-'))
+    {
+        return Err(WorkspaceAppError::BadRequest(
+            "App icon is required and must match ^[a-z0-9][a-z0-9_-]{0,31}$".into(),
+        ));
+    }
+    Ok(normalized)
+}
+
+pub fn normalize_bundled_by_team(
+    value: Option<String>,
+) -> Result<Option<String>, WorkspaceAppError> {
+    normalize_optional_text(value, MAX_BUNDLED_TEAM_LEN, "bundled_by_team")
 }
 
 fn is_valid_concrete_handle(handle: &str) -> bool {

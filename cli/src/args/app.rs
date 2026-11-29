@@ -1,4 +1,21 @@
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum AppScopeArg {
+    Tab,
+    Team,
+    General,
+}
+
+impl AppScopeArg {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tab => "tab",
+            Self::Team => "team",
+            Self::General => "general",
+        }
+    }
+}
 
 #[derive(Subcommand)]
 pub enum AppAction {
@@ -9,13 +26,25 @@ pub enum AppAction {
     },
     /// List active running apps and saved Workspace Apps
     List {
-        /// Filter by workspace ID (defaults to the caller's workspace)
-        #[arg(long, value_name = "ID")]
+        /// Filter by workspace ID
+        #[arg(long, value_name = "ID", conflicts_with = "all")]
         workspace: Option<String>,
+        /// Filter by app scope (tab, team, or general)
+        #[arg(long, value_enum, value_name = "SCOPE", conflicts_with = "all")]
+        scope: Option<AppScopeArg>,
+        /// Filter by team ID (matches primary scope or installed scopes)
+        #[arg(long, value_name = "TEAM_ID", conflicts_with = "all")]
+        team: Option<String>,
+        /// Filter by tab ID
+        #[arg(long, value_name = "TAB_ID", conflicts_with = "all")]
+        tab: Option<String>,
+        /// List all active and saved apps globally across every scope
+        #[arg(long)]
+        all: bool,
     },
     /// Open an ephemeral or saved Workspace App from a directory or local URL
     Open {
-        /// Display title shown in the Workspace sidebar and app header
+        /// Display title shown in the sidebar and app header
         #[arg(long, value_name = "TITLE")]
         title: String,
         /// Directory containing static web assets (resolved to an absolute path; omitted allocates a managed ephemeral directory)
@@ -27,34 +56,69 @@ pub enum AppAction {
         /// HTML entry file inside the app directory (default: index.html)
         #[arg(long, value_name = "FILE", conflicts_with = "url")]
         entry: Option<String>,
-        /// Optional short description of the app
+        /// Required short description of the app (1..=240 chars)
         #[arg(long, value_name = "DESC")]
-        description: Option<String>,
-        /// Optional icon key (e.g. gamepad, box, film, sparkles, layout)
+        description: String,
+        /// Required icon key (e.g. box, gamepad, monitor, sparkles, layout)
         #[arg(long, value_name = "ICON")]
-        icon: Option<String>,
-        /// Persist the app into the workspace's saved Apps shelf immediately
+        icon: String,
+        /// Owning app scope (tab, team, or general; defaults to caller's tab for agents)
+        #[arg(long, value_enum, value_name = "SCOPE")]
+        scope: Option<AppScopeArg>,
+        /// Team ID when --scope team (defaults to the calling tab's team)
+        #[arg(long, value_name = "TEAM_ID")]
+        team: Option<String>,
+        /// Tab ID when --scope tab (defaults to the calling tab)
+        #[arg(long, value_name = "TAB_ID")]
+        tab: Option<String>,
+        /// Team ID or template slug when this app ships bundled with a team
+        #[arg(long = "bundled-by-team", value_name = "TEAM")]
+        bundled_by_team: Option<String>,
+        /// Persist the app into the global saved Apps catalog immediately
         #[arg(long)]
         save: bool,
         /// Stable lowercase slug ([a-z0-9-]) for a saved Workspace App
         #[arg(long, value_name = "SLUG")]
         slug: Option<String>,
-        /// Owning workspace ID (defaults to the calling tab's workspace)
+        /// Optional owning workspace ID (defaults to the resolved scope's workspace)
         #[arg(long, value_name = "ID")]
         workspace: Option<String>,
         /// Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
         #[arg(long = "open-handle", value_name = "NAME")]
         open_handles: Vec<String>,
     },
-    /// Launch a saved Workspace App by slug
+    /// Launch a saved Workspace App by slug into a tab, team, or general scope
     Launch {
         /// Saved Workspace App slug
         slug: String,
-        /// Owning workspace ID (defaults to the calling tab's workspace)
+        /// Target app scope (tab, team, or general)
+        #[arg(long, value_enum, value_name = "SCOPE")]
+        scope: Option<AppScopeArg>,
+        /// Team ID when --scope team (defaults to the calling tab's team)
+        #[arg(long, value_name = "TEAM_ID")]
+        team: Option<String>,
+        /// Tab ID when --scope tab (defaults to the calling tab)
+        #[arg(long, value_name = "TAB_ID")]
+        tab: Option<String>,
+        /// Optional workspace ID
         #[arg(long, value_name = "ID")]
         workspace: Option<String>,
     },
-    /// Save a running ephemeral Workspace App into the workspace's persistent Apps shelf
+    /// Install a saved Workspace App from the global catalog into a tab, team, or general scope
+    Install {
+        /// Saved Workspace App slug
+        slug: String,
+        /// Target scope to install the app into (tab, team, or general)
+        #[arg(long, value_enum, value_name = "SCOPE")]
+        scope: AppScopeArg,
+        /// Team ID when --scope team (defaults to the calling tab's team)
+        #[arg(long, value_name = "TEAM_ID")]
+        team: Option<String>,
+        /// Tab ID when --scope tab (defaults to the calling tab)
+        #[arg(long, value_name = "TAB_ID")]
+        tab: Option<String>,
+    },
+    /// Save a running ephemeral Workspace App into the persistent global Apps catalog
     Save {
         /// Running app ID (e.g. app_1a2b3c4d)
         app_id: String,
@@ -67,6 +131,9 @@ pub enum AppAction {
         /// Optional description override
         #[arg(long, value_name = "DESC")]
         description: Option<String>,
+        /// Optional icon override
+        #[arg(long, value_name = "ICON")]
+        icon: Option<String>,
         /// Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)
         #[arg(long = "open-handle", value_name = "NAME")]
         open_handles: Vec<String>,

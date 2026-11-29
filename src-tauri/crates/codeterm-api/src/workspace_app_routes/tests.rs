@@ -181,6 +181,8 @@ async fn api_enforces_local_only_exclusive_control_singleton_and_url_policy() {
         Some(json!({
             "workspace_id": h.ws_other_id,
             "title": "CrossWS",
+            "icon": "box",
+            "description": "Cross workspace attempt",
             "url": "http://127.0.0.1:4000"
         })),
     )
@@ -199,7 +201,12 @@ async fn api_enforces_local_only_exclusive_control_singleton_and_url_policy() {
             Method::POST,
             "/api/apps/open",
             Some(&h.tab_a_token),
-            Some(json!({ "title": "Bad", "url": bad_url })),
+            Some(json!({
+                "title": "Bad",
+                "icon": "box",
+                "description": "Invalid URL test",
+                "url": bad_url
+            })),
         )
         .await;
         assert_eq!(
@@ -216,6 +223,8 @@ async fn api_enforces_local_only_exclusive_control_singleton_and_url_policy() {
         Some(&h.tab_a_token),
         Some(json!({
             "title": "Sandbox",
+            "icon": "box",
+            "description": "Interactive sandbox app",
             "html": "<html><head></head><body>Hi</body></html>"
         })),
     )
@@ -436,6 +445,8 @@ async fn open_handles_route_enforces_workspace_boundary_verifies_sender_and_pers
         Some(&h.tab_a_token),
         Some(json!({
             "title": "Team Standup",
+            "icon": "users",
+            "description": "Shared standup board",
             "html": "<html><head></head><body>Board</body></html>",
             "open_handles": ["checkin", "todo_done"]
         })),
@@ -645,7 +656,10 @@ async fn owner_mesh_relay_and_content_routes_succeed_while_remote_agents_and_res
         Some(&owner_mesh_token()),
         Some(json!({
             "workspace_id": h.ws_id,
+            "scope": { "kind": "general" },
             "title": "Mesh Viewer",
+            "icon": "globe",
+            "description": "Remote mesh viewer app",
             "html": "<html><head></head><body>Remote App</body></html>"
         })),
     )
@@ -813,7 +827,14 @@ async fn neighbor_concierge_is_refused_403_on_workspace_apps_and_content() {
         Method::POST,
         "/api/apps/open",
         Some(OWNER_TOKEN),
-        Some(json!({ "workspace_id": ws, "title": "Owner App", "html": "<h1>Hi</h1>" })),
+        Some(json!({
+            "workspace_id": ws,
+            "scope": { "kind": "general" },
+            "title": "Owner App",
+            "icon": "box",
+            "description": "Owner general app",
+            "html": "<h1>Hi</h1>"
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -824,7 +845,12 @@ async fn neighbor_concierge_is_refused_403_on_workspace_apps_and_content() {
         (
             Method::POST,
             "/api/apps/open".to_string(),
-            Some(json!({ "title": "Neighbor App", "html": "<h1>No</h1>" })),
+            Some(json!({
+                "title": "Neighbor App",
+                "icon": "box",
+                "description": "Blocked neighbor app",
+                "html": "<h1>No</h1>"
+            })),
         ),
         (Method::GET, format!("/api/apps/{app_id}/content"), None),
     ] {

@@ -11,9 +11,10 @@ use axum::{
 use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
-        app_server, BindWorkspaceAppRequest, LaunchWorkspaceAppRequest, OpenWorkspaceAppRequest,
-        PostWorkspaceAppBody, SaveWorkspaceAppRequest, SetWorkspaceAppHandlesRequest,
-        UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
+        app_server, BindWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest,
+        ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
+        SetWorkspaceAppHandlesRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
+        WorkspaceAppError, WorkspaceAppSource,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -34,8 +35,13 @@ pub(crate) fn router() -> Router<AppState> {
 
     let owner_routes = Router::new()
         .route("/api/apps/{app_id}/bind", post(bind_app))
+        .route("/api/apps/saved/{slug}", delete(delete_saved_app_by_slug))
         .route(
             "/api/apps/saved/{workspace_id}/{slug}",
+            delete(delete_saved_app),
+        )
+        .route(
+            "/api/workspaces/{workspace_id}/apps/{slug}",
             delete(delete_saved_app),
         )
         .route("/api/apps/{app_id}/content", get(app_content_entry))
@@ -52,6 +58,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps", get(list_apps))
         .route("/api/apps/open", post(open_app))
         .route("/api/apps/launch", post(launch_app))
+        .route("/api/apps/install", post(install_app))
+        .route("/api/apps/uninstall", post(uninstall_app))
         .route("/api/apps/{app_id}/save", post(save_app))
         .route("/api/apps/{app_id}/handles", post(set_app_handles))
         .route("/api/apps/{app_id}/post", post(post_app_message))
@@ -201,6 +209,17 @@ fn map_error(error: WorkspaceAppError) -> Refusal {
                 "controller_tab_title": controller_tab_title,
             })),
         ),
+        WorkspaceAppError::AppBundledWithTeam {
+            bundled_by_team,
+            message,
+        } => (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "app_bundled_with_team",
+                "bundled_by_team": bundled_by_team,
+                "message": message,
+            })),
+        ),
         WorkspaceAppError::OwnerOnly(message) => (
             StatusCode::FORBIDDEN,
             Json(json!({ "error": "owner_only", "message": message })),
@@ -239,6 +258,9 @@ async fn run_blocking<T: Serialize + Send + 'static>(
 #[derive(Deserialize)]
 struct ListAppsQuery {
     workspace_id: Option<String>,
+    scope: Option<String>,
+    team_id: Option<String>,
+    tab_id: Option<String>,
 }
 
 async fn list_apps(
@@ -247,13 +269,15 @@ async fn list_apps(
     headers: HeaderMap,
     Query(query): Query<ListAppsQuery>,
 ) -> RouteResult {
-    let tab_id = caller_tab_id(&caller, &headers)?;
+    let _tab_id = caller_tab_id(&caller, &headers)?;
     let svc = state.svc.clone();
-    run_blocking(move || {
-        svc.workspace_apps()
-            .list(&svc, tab_id.as_deref(), query.workspace_id.as_deref())
-    })
-    .await
+    let filter = ListAppsFilter {
+        workspace_id: query.workspace_id,
+        scope: query.scope,
+        team_id: query.team_id,
+        tab_id: query.tab_id,
+    };
+    run_blocking(move || svc.workspace_apps().list(&svc, &filter)).await
 }
 
 async fn open_app(
@@ -286,6 +310,28 @@ async fn launch_app(
             .launch(&svc, tab_id.as_deref(), req, api_port)
     })
     .await
+}
+
+async fn install_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Json(req): Json<InstallWorkspaceAppRequest>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || svc.workspace_apps().install(&svc, tab_id.as_deref(), req)).await
+}
+
+async fn uninstall_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Json(req): Json<UninstallWorkspaceAppRequest>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || svc.workspace_apps().uninstall(&svc, tab_id.as_deref(), req)).await
 }
 
 async fn save_app(
@@ -422,6 +468,22 @@ async fn close_app(
     .await
 }
 
+async fn delete_saved_app_by_slug(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        svc.workspace_apps()
+            .delete_saved(&svc, tab_id.as_deref(), None, &slug)?;
+        Ok(json!({ "ok": true, "slug": slug }))
+    })
+    .await
+}
+
 async fn delete_saved_app(
     State(state): State<AppState>,
     Extension(caller): Extension<CallerIdentity>,
@@ -432,7 +494,7 @@ async fn delete_saved_app(
     let svc = state.svc.clone();
     run_blocking(move || {
         svc.workspace_apps()
-            .delete_saved(&svc, tab_id.as_deref(), &workspace_id, &slug)?;
+            .delete_saved(&svc, tab_id.as_deref(), Some(&workspace_id), &slug)?;
         Ok(json!({ "ok": true, "workspace_id": workspace_id, "slug": slug }))
     })
     .await
@@ -511,5 +573,7 @@ async fn serve_app_content(
     }
 }
 
+#[cfg(test)]
+mod scope_tests;
 #[cfg(test)]
 mod tests;

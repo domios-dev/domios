@@ -68,6 +68,10 @@ fn open_request_with_url_omits_dir_and_entry_and_rejects_conflicting_dir() {
         "open",
         "--title",
         "Vite Dev",
+        "--icon",
+        "monitor",
+        "--description",
+        "Local Vite dev server",
         "--url",
         "http://127.0.0.1:5173",
     ]);
@@ -83,12 +87,73 @@ fn open_request_with_url_omits_dir_and_entry_and_rejects_conflicting_dir() {
         "open",
         "--title",
         "Conflict",
+        "--icon",
+        "box",
+        "--description",
+        "Conflict test",
         "--dir",
         "./dist",
         "--url",
         "http://127.0.0.1:5173",
     ])
     .is_err());
+
+    // Missing required --icon or --description fails clap parsing.
+    assert!(Cli::try_parse_from([
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "Missing Icon",
+        "--description",
+        "Has description",
+    ])
+    .is_err());
+    assert!(Cli::try_parse_from([
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "Missing Desc",
+        "--icon",
+        "box",
+    ])
+    .is_err());
+
+    // Blank --icon or --description fails request building with InvalidArgument.
+    let blank_icon = parse_action(&[
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "Blank Icon",
+        "--icon",
+        "   ",
+        "--description",
+        "Valid description",
+    ]);
+    let err = build_request(&blank_icon, Path::new(".")).unwrap_err();
+    assert_eq!(
+        classify(&err.message, err.code, err.data.as_ref()),
+        ErrorCode::InvalidArgument
+    );
+
+    let blank_desc = parse_action(&[
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "Blank Desc",
+        "--icon",
+        "box",
+        "--description",
+        "   ",
+    ]);
+    let err = build_request(&blank_desc, Path::new(".")).unwrap_err();
+    assert_eq!(
+        classify(&err.message, err.code, err.data.as_ref()),
+        ErrorCode::InvalidArgument
+    );
 }
 
 #[test]
@@ -296,6 +361,9 @@ fn human_rendering_includes_required_fields_for_list_open_and_state() {
     let open_val = json!({
         "app_id": "app_abcd1234",
         "title": "Scratch",
+        "scope": { "kind": "tab", "tab_id": "tab_7" },
+        "icon": "sparkles",
+        "description": "Quick scratch pad",
         "saved": false,
         "serve_url": "http://127.0.0.1:51234/apps/app_abcd1234/index.html",
         "controller_tab_id": "tab_7",
@@ -307,12 +375,25 @@ fn human_rendering_includes_required_fields_for_list_open_and_state() {
         }
     });
     let open_out = human_lines(
-        &parse_action(&["domios", "app", "open", "--title", "Scratch"]),
+        &parse_action(&[
+            "domios",
+            "app",
+            "open",
+            "--title",
+            "Scratch",
+            "--icon",
+            "sparkles",
+            "--description",
+            "Quick scratch pad",
+        ]),
         &open_val,
     )
     .join("\n");
     for needle in [
         "app_id: app_abcd1234",
+        "scope: tab:tab_7",
+        "icon: sparkles",
+        "description: Quick scratch pad",
         "serve_url: http://127.0.0.1:51234/apps/app_abcd1234/index.html",
         "controller_tab_id: tab_7 (Main)",
         "saved: false",
@@ -351,8 +432,19 @@ fn workspace_app_actions_are_local_socket_and_agent_accessible_while_quit_stays_
 
     for argv in [
         vec!["domios", "app", "list"],
-        vec!["domios", "app", "open", "--title", "Demo"],
+        vec![
+            "domios",
+            "app",
+            "open",
+            "--title",
+            "Demo",
+            "--icon",
+            "box",
+            "--description",
+            "Demo app",
+        ],
         vec!["domios", "app", "launch", "demo"],
+        vec!["domios", "app", "install", "demo", "--scope", "general"],
         vec!["domios", "app", "save", "app_12345678"],
         vec![
             "domios",
@@ -391,6 +483,10 @@ fn open_save_post_and_handles_flags_build_exact_requests_and_render_open_handles
             "open",
             "--title",
             "Standup",
+            "--icon",
+            "users",
+            "--description",
+            "Standup tracker",
             "--open-handle",
             "checkin",
             "--open-handle",
@@ -514,4 +610,213 @@ fn open_save_post_and_handles_flags_build_exact_requests_and_render_open_handles
     let list_out = human_lines(&parse_action(&["domios", "app", "list"]), &list_val).join("\n");
     assert!(list_out.contains("open_handles:[checkin, todo_done]"));
     assert!(list_out.contains("open_handles:[checkin]"));
+}
+
+#[test]
+fn scoped_open_launch_install_list_and_bundled_errors_build_exact_wire_contracts() {
+    let open_team = build_request(
+        &parse_action(&[
+            "domios",
+            "app",
+            "open",
+            "--title",
+            "Office 3D",
+            "--icon",
+            "rocket",
+            "--description",
+            "3D office view",
+            "--scope",
+            "team",
+            "--team",
+            "team_alpha",
+            "--bundled-by-team",
+            "team_alpha",
+        ]),
+        Path::new("."),
+    )
+    .unwrap();
+    let body = open_team.body.unwrap();
+    assert_eq!(
+        body["scope"],
+        json!({ "kind": "team", "team_id": "team_alpha" })
+    );
+    assert_eq!(body["bundled_by_team"], "team_alpha");
+    assert_eq!(body["icon"], "rocket");
+    assert_eq!(body["description"], "3D office view");
+
+    // --scope team without --team sends empty team_id for daemon caller-team resolution.
+    let open_default_team = build_request(
+        &parse_action(&[
+            "domios",
+            "app",
+            "open",
+            "--title",
+            "Team Board",
+            "--icon",
+            "users",
+            "--description",
+            "Board for caller team",
+            "--scope",
+            "team",
+        ]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(
+        open_default_team.body.unwrap()["scope"],
+        json!({ "kind": "team", "team_id": "" })
+    );
+
+    let launch_team = build_request(
+        &parse_action(&[
+            "domios",
+            "app",
+            "launch",
+            "agent-office-3d",
+            "--scope",
+            "team",
+            "--team",
+            "team_beta",
+        ]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(launch_team.path, "/api/apps/launch");
+    assert_eq!(
+        launch_team.body.unwrap(),
+        json!({
+            "workspace_id": null,
+            "slug": "agent-office-3d",
+            "scope": { "kind": "team", "team_id": "team_beta" }
+        })
+    );
+
+    let install = build_request(
+        &parse_action(&[
+            "domios",
+            "app",
+            "install",
+            "agent-office-3d",
+            "--scope",
+            "team",
+            "--team",
+            "team_beta",
+        ]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(install.method, "POST");
+    assert_eq!(install.path, "/api/apps/install");
+    assert_eq!(
+        install.body.unwrap(),
+        json!({
+            "slug": "agent-office-3d",
+            "scope": { "kind": "team", "team_id": "team_beta" }
+        })
+    );
+
+    let list_filtered = build_request(
+        &parse_action(&[
+            "domios",
+            "app",
+            "list",
+            "--scope",
+            "team",
+            "--team",
+            "team_beta",
+        ]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(list_filtered.path, "/api/apps?scope=team&team_id=team_beta");
+
+    let list_all = build_request(
+        &parse_action(&["domios", "app", "list", "--all"]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(list_all.path, "/api/apps");
+
+    assert!(Cli::try_parse_from(["domios", "app", "list", "--all", "--team", "team_a"]).is_err());
+
+    let bundled_list_val = json!({
+        "active": [{
+            "app_id": "app_99990000",
+            "slug": "agent-office-3d",
+            "title": "Agent Office 3D",
+            "icon": "rocket",
+            "description": "3D office",
+            "scope": { "kind": "team", "team_id": "team_alpha" },
+            "bundled_by_team": "team_alpha",
+            "saved": true,
+            "serve_url": "http://127.0.0.1:51234/apps/app_99990000/index.html"
+        }],
+        "saved": [{
+            "slug": "agent-office-3d",
+            "title": "Agent Office 3D",
+            "icon": "rocket",
+            "description": "3D office",
+            "scope": { "kind": "team", "team_id": "team_alpha" },
+            "bundled_by_team": "team_alpha",
+            "installed_scopes": [
+                { "kind": "team", "team_id": "team_alpha" },
+                { "kind": "team", "team_id": "team_beta" }
+            ]
+        }]
+    });
+    let rendered =
+        human_lines(&parse_action(&["domios", "app", "list"]), &bundled_list_val).join("\n");
+    for needle in [
+        "[rocket]",
+        "scope:team:team_alpha",
+        "bundled_by_team:team_alpha",
+        "3D office",
+    ] {
+        assert!(
+            rendered.contains(needle),
+            "missing {needle} in:\n{rendered}"
+        );
+    }
+
+    let install_rendered = human_lines(
+        &parse_action(&[
+            "domios",
+            "app",
+            "install",
+            "agent-office-3d",
+            "--scope",
+            "team",
+            "--team",
+            "team_beta",
+        ]),
+        &bundled_list_val["saved"][0],
+    )
+    .join("\n");
+    assert!(install_rendered.contains("installed_scopes: team:team_alpha, team:team_beta"));
+    assert!(install_rendered.contains("bundled_by_team: team_alpha"));
+
+    let bundled_err = format_http_error(
+        &parse_action(&[
+            "domios",
+            "app",
+            "install",
+            "agent-office-3d",
+            "--scope",
+            "general",
+        ]),
+        403,
+        r#"{"error":"app_bundled_with_team","bundled_by_team":"team_alpha","message":"Cannot delete an app bundled with an installed team"}"#,
+    );
+    assert_eq!(
+        bundled_err.message,
+        "Cannot delete an app bundled with an installed team"
+    );
+    assert_eq!(
+        classify(
+            &bundled_err.message,
+            bundled_err.code,
+            bundled_err.data.as_ref()
+        ),
+        ErrorCode::Refused
+    );
 }

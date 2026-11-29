@@ -1,0 +1,498 @@
+use codeterm_types::agent::role_kind::builtins::GENERAL_AGENT;
+
+use super::types::{
+    ActiveAppInstance, AppScope, BindWorkspaceAppRequest, ListAppsFilter, SavedWorkspaceApp,
+    WorkspaceAppError,
+};
+use super::validation::validate_path_segment;
+use crate::multiplexer::state::MultiplexerState;
+use crate::service::ServiceContext;
+
+pub struct ResolvedTarget {
+    pub scope: AppScope,
+    pub workspace_id: String,
+    pub controller_tab_id: Option<String>,
+    pub controller_tab_title: Option<String>,
+    pub caller_tab_cwd: Option<String>,
+    pub workspace_cwd: Option<String>,
+}
+
+pub fn is_general_tab(mux: &MultiplexerState, tab_id: &str) -> bool {
+    let Some(tab) = mux.get_tab(tab_id) else {
+        return false;
+    };
+    if tab.role_profile.as_deref() == Some(GENERAL_AGENT) {
+        return true;
+    }
+    mux.find_workspace_for_tab(tab_id)
+        .and_then(|ws_id| mux.get_workspace(&ws_id))
+        .is_some_and(|ws| ws.protected)
+}
+
+pub fn resolve_general_workspace_id(mux: &MultiplexerState) -> String {
+    mux.list_workspaces()
+        .iter()
+        .find(|ws| ws.protected)
+        .map(|ws| ws.id.clone())
+        .unwrap_or_default()
+}
+
+fn team_exists_for_caller(
+    mux: &MultiplexerState,
+    team_id: &str,
+    caller_tab_id: Option<&str>,
+) -> bool {
+    if team_id.trim().is_empty() {
+        return false;
+    }
+    if mux.get_team(team_id).is_some() {
+        return true;
+    }
+    caller_tab_id
+        .is_some_and(|tid| mux.get_tab(tid).and_then(|tab| tab.team_id.as_deref()) == Some(team_id))
+}
+
+fn resolve_team_workspace_id(
+    mux: &MultiplexerState,
+    team_id: &str,
+    caller_ws: Option<&str>,
+    requested_ws: Option<&str>,
+) -> String {
+    if let Some(ws) = mux.team_workspace(team_id) {
+        return ws;
+    }
+    if let Some(team) = mux.get_team(team_id) {
+        if !team.workspace_id.is_empty() {
+            return team.workspace_id.clone();
+        }
+    }
+    if let Some(ws) = caller_ws.filter(|s| !s.is_empty()) {
+        return ws.to_string();
+    }
+    requested_ws
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+pub fn validate_and_resolve_scope(
+    mux: &MultiplexerState,
+    caller_tab_id: Option<&str>,
+    requested_scope: AppScope,
+    enforce_agent_membership: bool,
+) -> Result<AppScope, WorkspaceAppError> {
+    match requested_scope {
+        AppScope::Tab { tab_id } => {
+            let trimmed = tab_id.trim();
+            let resolved_id = if trimmed.is_empty() {
+                caller_tab_id.map(str::to_owned).ok_or_else(|| {
+                    WorkspaceAppError::BadRequest("tab_id is required for tab scope".into())
+                })?
+            } else {
+                mux.resolve_tab_id(trimmed).ok_or_else(|| {
+                    WorkspaceAppError::NotFound(format!("Tab '{trimmed}' not found"))
+                })?
+            };
+            if mux.get_tab(&resolved_id).is_none() {
+                return Err(WorkspaceAppError::NotFound(format!(
+                    "Tab '{resolved_id}' not found"
+                )));
+            }
+            if enforce_agent_membership {
+                if let Some(caller) = caller_tab_id {
+                    if resolved_id != caller {
+                        return Err(WorkspaceAppError::Forbidden(
+                            "Agent tabs can only scope apps to their own tab".into(),
+                        ));
+                    }
+                }
+            }
+            Ok(AppScope::Tab {
+                tab_id: resolved_id,
+            })
+        }
+        AppScope::Team { team_id } => {
+            let trimmed = team_id.trim();
+            let resolved_team = if trimmed.is_empty() {
+                let caller = caller_tab_id.ok_or_else(|| {
+                    WorkspaceAppError::BadRequest("team_id is required for team scope".into())
+                })?;
+                mux.get_tab(caller)
+                    .and_then(|t| t.team_id.clone())
+                    .ok_or_else(|| {
+                        WorkspaceAppError::BadRequest(
+                            "Caller tab does not belong to a team; specify team_id".into(),
+                        )
+                    })?
+            } else {
+                trimmed.to_string()
+            };
+            if !team_exists_for_caller(mux, &resolved_team, caller_tab_id) {
+                return Err(WorkspaceAppError::NotFound(format!(
+                    "Team '{resolved_team}' not found"
+                )));
+            }
+            if enforce_agent_membership {
+                if let Some(caller) = caller_tab_id {
+                    let caller_team = mux.get_tab(caller).and_then(|t| t.team_id.as_deref());
+                    if caller_team != Some(resolved_team.as_str()) {
+                        return Err(WorkspaceAppError::Forbidden(
+                            "Agent tabs can only scope apps to their own team".into(),
+                        ));
+                    }
+                }
+            }
+            Ok(AppScope::Team {
+                team_id: resolved_team,
+            })
+        }
+        AppScope::General => {
+            if enforce_agent_membership {
+                if let Some(caller) = caller_tab_id {
+                    if !is_general_tab(mux, caller) {
+                        return Err(WorkspaceAppError::Forbidden(
+                            "Only General tabs or the owner may scope apps to general".into(),
+                        ));
+                    }
+                }
+            }
+            Ok(AppScope::General)
+        }
+    }
+}
+
+pub fn resolve_open_target(
+    svc: &ServiceContext,
+    caller_tab_id: Option<&str>,
+    requested_scope: Option<AppScope>,
+    requested_workspace_id: Option<&str>,
+) -> Result<ResolvedTarget, WorkspaceAppError> {
+    let mux = svc.mux.read();
+    let (caller_ws, caller_tab_cwd) =
+        validate_caller_workspace(&mux, caller_tab_id, requested_workspace_id)?;
+
+    let scope = match requested_scope {
+        Some(scope) => validate_and_resolve_scope(&mux, caller_tab_id, scope, true)?,
+        None => match caller_tab_id {
+            Some(tid) => AppScope::Tab {
+                tab_id: tid.to_owned(),
+            },
+            None => {
+                return Err(WorkspaceAppError::BadRequest(
+                    "Apps must belong to a tab, team, or general — workspace-scoped apps are not supported".into(),
+                ));
+            }
+        },
+    };
+
+    build_resolved_target(
+        &mux,
+        scope,
+        caller_ws.as_deref(),
+        caller_tab_cwd,
+        requested_workspace_id,
+    )
+}
+
+pub fn resolve_launch_target(
+    svc: &ServiceContext,
+    caller_tab_id: Option<&str>,
+    requested_scope: Option<AppScope>,
+    requested_workspace_id: Option<&str>,
+    saved: &SavedWorkspaceApp,
+) -> Result<ResolvedTarget, WorkspaceAppError> {
+    let mux = svc.mux.read();
+    let (caller_ws, caller_tab_cwd) =
+        validate_caller_workspace(&mux, caller_tab_id, requested_workspace_id)?;
+
+    let scope = match requested_scope {
+        Some(scope) => validate_and_resolve_scope(&mux, caller_tab_id, scope, true)?,
+        None => match caller_tab_id {
+            Some(caller) => match &saved.scope {
+                AppScope::Team { team_id }
+                    if mux.get_tab(caller).and_then(|t| t.team_id.as_deref())
+                        == Some(team_id.as_str()) =>
+                {
+                    AppScope::Team {
+                        team_id: team_id.clone(),
+                    }
+                }
+                AppScope::General if is_general_tab(&mux, caller) => AppScope::General,
+                _ => AppScope::Tab {
+                    tab_id: caller.to_owned(),
+                },
+            },
+            None => match &saved.scope {
+                AppScope::Team { team_id } if mux.get_team(team_id).is_some() => {
+                    saved.scope.clone()
+                }
+                _ => AppScope::General,
+            },
+        },
+    };
+
+    build_resolved_target(
+        &mux,
+        scope,
+        caller_ws.as_deref(),
+        caller_tab_cwd,
+        requested_workspace_id,
+    )
+}
+
+fn validate_caller_workspace(
+    mux: &MultiplexerState,
+    caller_tab_id: Option<&str>,
+    requested_workspace_id: Option<&str>,
+) -> Result<(Option<String>, Option<String>), WorkspaceAppError> {
+    if let Some(tab_id) = caller_tab_id {
+        let tab = mux
+            .get_tab(tab_id)
+            .ok_or_else(|| WorkspaceAppError::Forbidden("Caller tab is no longer active".into()))?;
+        let tab_ws = mux.find_workspace_for_tab(tab_id).ok_or_else(|| {
+            WorkspaceAppError::Forbidden("Caller tab has no live workspace".into())
+        })?;
+        if let Some(req_ws) = requested_workspace_id.filter(|ws| !ws.is_empty()) {
+            if req_ws != tab_ws {
+                return Err(WorkspaceAppError::Forbidden(
+                    "Agent tabs cannot access apps in another workspace".into(),
+                ));
+            }
+        }
+        Ok((Some(tab_ws), tab.cwd.clone()))
+    } else {
+        if let Some(req_ws) = requested_workspace_id.filter(|ws| !ws.is_empty()) {
+            validate_path_segment(req_ws, "workspace_id")?;
+            if mux.get_workspace(req_ws).is_none() {
+                return Err(WorkspaceAppError::NotFound(format!(
+                    "Workspace '{req_ws}' not found"
+                )));
+            }
+        }
+        Ok((None, None))
+    }
+}
+
+fn build_resolved_target(
+    mux: &MultiplexerState,
+    scope: AppScope,
+    caller_ws: Option<&str>,
+    caller_tab_cwd: Option<String>,
+    requested_workspace_id: Option<&str>,
+) -> Result<ResolvedTarget, WorkspaceAppError> {
+    let (workspace_id, controller_tab_id, controller_tab_title) = match &scope {
+        AppScope::Tab { tab_id } => {
+            let tab = mux
+                .get_tab(tab_id)
+                .ok_or_else(|| WorkspaceAppError::NotFound(format!("Tab '{tab_id}' not found")))?;
+            let ws_id = mux
+                .find_workspace_for_tab(tab_id)
+                .or_else(|| requested_workspace_id.map(str::to_owned))
+                .unwrap_or_default();
+            (ws_id, Some(tab_id.clone()), Some(tab.title.clone()))
+        }
+        AppScope::Team { team_id } => {
+            let ws_id = resolve_team_workspace_id(mux, team_id, caller_ws, requested_workspace_id);
+            (ws_id, None, None)
+        }
+        AppScope::General => {
+            let ws_id = requested_workspace_id
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| caller_ws.map(str::to_owned))
+                .unwrap_or_else(|| resolve_general_workspace_id(mux));
+            (ws_id, None, None)
+        }
+    };
+
+    let workspace_cwd = (!workspace_id.is_empty())
+        .then(|| {
+            mux.get_workspace(&workspace_id)
+                .and_then(|ws| ws.cwd.clone())
+        })
+        .flatten();
+
+    Ok(ResolvedTarget {
+        scope,
+        workspace_id,
+        controller_tab_id,
+        controller_tab_title,
+        caller_tab_cwd,
+        workspace_cwd,
+    })
+}
+
+pub fn resolve_bind_update(
+    mux: &MultiplexerState,
+    current: &ActiveAppInstance,
+    req: BindWorkspaceAppRequest,
+) -> Result<(AppScope, Option<String>, Option<String>, String), WorkspaceAppError> {
+    if let Some(requested_scope) = req.scope {
+        let resolved = validate_and_resolve_scope(mux, None, requested_scope, false)?;
+        let target = build_resolved_target(mux, resolved, None, None, Some(&current.workspace_id))?;
+        return Ok((
+            target.scope,
+            target.controller_tab_id,
+            target.controller_tab_title,
+            target.workspace_id,
+        ));
+    }
+
+    if let Some(target_tab) = req.controller_tab_id {
+        let resolved_id = mux
+            .resolve_tab_id(&target_tab)
+            .ok_or_else(|| WorkspaceAppError::NotFound(format!("Tab '{target_tab}' not found")))?;
+        let tab = mux
+            .get_tab(&resolved_id)
+            .ok_or_else(|| WorkspaceAppError::NotFound(format!("Tab '{target_tab}' not found")))?;
+        let ws_id = mux
+            .find_workspace_for_tab(&resolved_id)
+            .unwrap_or_else(|| current.workspace_id.clone());
+        return Ok((
+            AppScope::Tab {
+                tab_id: resolved_id.clone(),
+            },
+            Some(resolved_id),
+            Some(tab.title.clone()),
+            ws_id,
+        ));
+    }
+
+    let previous_tab_id = current
+        .controller_tab_id
+        .as_deref()
+        .or(match &current.scope {
+            AppScope::Tab { tab_id } => Some(tab_id.as_str()),
+            _ => None,
+        });
+    if let Some(tid) = previous_tab_id {
+        if let Some(team_id) = mux.get_tab(tid).and_then(|t| t.team_id.clone()) {
+            let ws_id = resolve_team_workspace_id(mux, &team_id, None, Some(&current.workspace_id));
+            return Ok((AppScope::Team { team_id }, None, None, ws_id));
+        }
+    }
+
+    let ws_id = if current.workspace_id.is_empty() {
+        resolve_general_workspace_id(mux)
+    } else {
+        current.workspace_id.clone()
+    };
+    Ok((AppScope::General, None, None, ws_id))
+}
+
+pub fn has_full_control(
+    svc: &ServiceContext,
+    caller_tab_id: Option<&str>,
+    instance: &ActiveAppInstance,
+) -> bool {
+    let Some(caller) = caller_tab_id else {
+        return true;
+    };
+    if instance.controller_tab_id.as_deref() == Some(caller) {
+        return true;
+    }
+    match &instance.scope {
+        AppScope::Tab { tab_id } => tab_id == caller,
+        AppScope::Team { team_id } => {
+            let mux = svc.mux.read();
+            mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(team_id.as_str())
+        }
+        AppScope::General => {
+            let mux = svc.mux.read();
+            is_general_tab(&mux, caller)
+        }
+    }
+}
+
+pub fn validate_list_filter(filter: &ListAppsFilter) -> Result<(), WorkspaceAppError> {
+    if let Some(ws) = filter.workspace_id.as_deref().filter(|s| !s.is_empty()) {
+        validate_path_segment(ws, "workspace_id")?;
+    }
+    if let Some(scope) = filter.scope.as_deref().filter(|s| !s.is_empty()) {
+        if !matches!(scope, "tab" | "team" | "general") {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Invalid scope filter '{scope}': expected 'tab', 'team', or 'general'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn scope_matches_kind(scope: &AppScope, kind: &str) -> bool {
+    match kind {
+        "tab" => matches!(scope, AppScope::Tab { .. }),
+        "team" => matches!(scope, AppScope::Team { .. }),
+        "general" => matches!(scope, AppScope::General),
+        _ => false,
+    }
+}
+
+pub fn matches_active_filter(instance: &ActiveAppInstance, filter: &ListAppsFilter) -> bool {
+    if let Some(ws) = filter.workspace_id.as_deref().filter(|s| !s.is_empty()) {
+        if instance.workspace_id != ws {
+            return false;
+        }
+    }
+    if let Some(kind) = filter.scope.as_deref().filter(|s| !s.is_empty()) {
+        if !scope_matches_kind(&instance.scope, kind) {
+            return false;
+        }
+    }
+    if let Some(team_id) = filter.team_id.as_deref().filter(|s| !s.is_empty()) {
+        if !matches!(&instance.scope, AppScope::Team { team_id: id } if id == team_id) {
+            return false;
+        }
+    }
+    if let Some(tab_id) = filter.tab_id.as_deref().filter(|s| !s.is_empty()) {
+        let by_scope = matches!(&instance.scope, AppScope::Tab { tab_id: id } if id == tab_id);
+        let by_controller = instance.controller_tab_id.as_deref() == Some(tab_id);
+        if !by_scope && !by_controller {
+            return false;
+        }
+    }
+    true
+}
+
+fn saved_has_scope(saved: &SavedWorkspaceApp, predicate: impl Fn(&AppScope) -> bool) -> bool {
+    predicate(&saved.scope) || saved.installed_scopes.iter().any(&predicate)
+}
+
+pub fn matches_saved_filter(saved: &SavedWorkspaceApp, filter: &ListAppsFilter) -> bool {
+    if let Some(ws) = filter.workspace_id.as_deref().filter(|s| !s.is_empty()) {
+        if saved.workspace_id != ws {
+            return false;
+        }
+    }
+    if let Some(kind) = filter.scope.as_deref().filter(|s| !s.is_empty()) {
+        if !saved_has_scope(saved, |s| scope_matches_kind(s, kind)) {
+            return false;
+        }
+    }
+    if let Some(team_id) = filter.team_id.as_deref().filter(|s| !s.is_empty()) {
+        if !saved_has_scope(
+            saved,
+            |s| matches!(s, AppScope::Team { team_id: id } if id == team_id),
+        ) {
+            return false;
+        }
+    }
+    if let Some(tab_id) = filter.tab_id.as_deref().filter(|s| !s.is_empty()) {
+        if !saved_has_scope(
+            saved,
+            |s| matches!(s, AppScope::Tab { tab_id: id } if id == tab_id),
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_bundled_scope(saved: &SavedWorkspaceApp, scope: &AppScope) -> bool {
+    let Some(team_ref) = saved.bundled_by_team.as_deref() else {
+        return false;
+    };
+    match scope {
+        AppScope::Team { team_id } => team_id == team_ref || *scope == saved.scope,
+        _ => false,
+    }
+}
