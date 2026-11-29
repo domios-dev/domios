@@ -1,7 +1,11 @@
-import { useRef, useState } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { attachmentPathName, type DsKind } from "@codeterm/chat-core";
-import { Check, PanelRightOpen, RefreshCw } from "lucide-react";
-import { observeBlockInteraction, useChatBlockHost, useChatBlockMessageId } from "./ChatBlockHost";
+import { FolderOpen, Link2, Maximize2, PanelRightOpen, RefreshCw, X } from "lucide-react";
+import { ChatCardMenu, copyPlainText } from "../ChatCardMenu";
+import { FullscreenOverlay } from "../FullscreenOverlay";
+import { revealLocalFile, REVEAL_UNAVAILABLE } from "../ImageFullscreen";
+import { localArtifactOpeningAvailable } from "../localArtifactLoader";
+import { observeBlockInteraction, useChatBlockHost, type ChatCardMenuItem } from "./ChatBlockHost";
 import { isMediaInspectorAvailable, openMediaInspector, type MediaInspectorTarget } from "./mediaInspector";
 
 export function formatMediaTime(seconds: number): string {
@@ -16,41 +20,6 @@ export function formatMediaTime(seconds: number): string {
 
 export function mediaTitle(label: string | undefined, path: string): string {
   return label?.trim() || attachmentPathName(path);
-}
-
-export function useMediaPickAction(kind: DsKind, pick: string | undefined, label: string, source?: string) {
-  const host = useChatBlockHost();
-  const messageId = useChatBlockMessageId();
-  const [status, setStatus] = useState<"idle" | "sending" | "picked">("idle");
-  const [error, setError] = useState<string | null>(null);
-  const busy = useRef(false);
-
-  const canPick = Boolean(pick && (host.pick || (host.choice && messageId) || host.askAbout));
-
-  const triggerPick = async () => {
-    if (!pick || busy.current || !canPick) return;
-    busy.current = true;
-    setError(null);
-    setStatus("sending");
-    try {
-      if (host.pick) {
-        await host.pick(pick, { label, source });
-      } else if (host.choice && messageId) {
-        await host.choice.choose(messageId, pick);
-      } else if (host.askAbout) {
-        host.askAbout({ title: label, text: pick });
-      }
-      observeBlockInteraction(host, kind, "submit");
-      setStatus("picked");
-    } catch (failure) {
-      setStatus("idle");
-      setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      busy.current = false;
-    }
-  };
-
-  return { canPick, status, error, triggerPick };
 }
 
 export function useMediaInspectAction(kind: DsKind) {
@@ -71,35 +40,69 @@ export function useMediaInspectAction(kind: DsKind) {
   return { canInspect, inspect };
 }
 
-export function MediaActionButtons({
+export function buildMediaMenuItems({
   label,
-  pick,
-  pickState,
-  onInspect,
-  showInspect = false,
+  path,
+  tabId,
+  onRefresh,
 }: {
   label: string;
-  pick?: string;
-  pickState: ReturnType<typeof useMediaPickAction>;
+  path?: string;
+  tabId?: string;
+  onRefresh?: () => void;
+}): ChatCardMenuItem[] {
+  const canReveal = localArtifactOpeningAvailable(tabId);
+  const items: ChatCardMenuItem[] = [];
+  if (path) {
+    items.push({
+      label: "Reveal in file manager",
+      ariaLabel: `Reveal ${label}`,
+      icon: <FolderOpen size={14} aria-hidden />,
+      disabled: !canReveal,
+      title: canReveal ? "Reveal in file manager" : REVEAL_UNAVAILABLE,
+      onSelect: () => revealLocalFile(path),
+    });
+  }
+  if (onRefresh) {
+    items.push({
+      label: "Refresh",
+      ariaLabel: `Reload ${label}`,
+      icon: <RefreshCw size={14} aria-hidden />,
+      onSelect: onRefresh,
+    });
+  }
+  if (path) {
+    items.push({
+      label: "Copy path",
+      icon: <Link2 size={14} aria-hidden />,
+      onSelect: () => copyPlainText(path),
+    });
+  }
+  return items;
+}
+
+export function MediaHeaderActions({
+  label,
+  path,
+  tabId,
+  onInspect,
+  showInspect = false,
+  onFullscreen,
+  showFullscreen = false,
+  onRefresh,
+}: {
+  label: string;
+  path?: string;
+  tabId?: string;
   onInspect?: () => void;
   showInspect?: boolean;
+  onFullscreen?: () => void;
+  showFullscreen?: boolean;
+  onRefresh?: () => void;
 }) {
+  const menuItems = buildMediaMenuItems({ label, path, tabId, onRefresh });
   return (
     <div className="ct-media-card__actions">
-      {pick && (
-        <button
-          type="button"
-          className={`ct-media-btn${pickState.status === "picked" ? " ct-media-btn--active" : " ct-media-btn--primary"}`}
-          disabled={!pickState.canPick || pickState.status === "sending"}
-          aria-label={`Pick ${label}`}
-          aria-pressed={pickState.status === "picked"}
-          title={pick}
-          onClick={() => void pickState.triggerPick()}
-        >
-          {pickState.status === "picked" && <Check size={12} aria-hidden />}
-          <span>{pickState.status === "picked" ? "Picked" : pickState.status === "sending" ? "Picking…" : "Pick"}</span>
-        </button>
-      )}
       {showInspect && onInspect && (
         <button
           type="button"
@@ -112,7 +115,89 @@ export function MediaActionButtons({
           <span>Inspect</span>
         </button>
       )}
+      {showFullscreen && onFullscreen && (
+        <button
+          type="button"
+          className="ct-media-icon-btn"
+          aria-label={`Fullscreen ${label}`}
+          title="Fullscreen"
+          onClick={onFullscreen}
+        >
+          <Maximize2 size={13} aria-hidden />
+        </button>
+      )}
+      {menuItems.length > 0 && (
+        <ChatCardMenu label={`Actions for ${label}`} items={menuItems} fallback />
+      )}
     </div>
+  );
+}
+
+export function MediaFullscreenLightbox({
+  open,
+  onClose,
+  returnFocusRef,
+  icon,
+  label,
+  meta,
+  path,
+  tabId,
+  onRefresh,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  icon: ReactNode;
+  label: string;
+  meta?: string;
+  path?: string;
+  tabId?: string;
+  onRefresh?: () => void;
+  children: ReactNode;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const menuItems = buildMediaMenuItems({ label, path, tabId, onRefresh });
+  return (
+    <FullscreenOverlay
+      panelRef={panelRef}
+      variant="lightbox"
+      closeButton={false}
+      open={open}
+      label={`Fullscreen ${label}`}
+      onClose={onClose}
+      returnFocusRef={returnFocusRef}
+      header={open && (
+        <header className="ct-lightbox-header">
+          <div className="ct-glass-pill ct-glass-pill--title">
+            <span className="shrink-0 opacity-75" aria-hidden>{icon}</span>
+            <span className="min-w-0 truncate font-medium" title={path}>{label}</span>
+            {meta && <span className="hidden shrink-0 text-[11px] text-[var(--ct-muted-fg)] sm:inline">{meta}</span>}
+          </div>
+          <div className="ct-lightbox-cluster">
+            {menuItems.length > 0 && (
+              <div className="ct-glass-menu-circle">
+                <ChatCardMenu label={`Actions for ${label}`} items={menuItems} fallback />
+              </div>
+            )}
+            <button
+              type="button"
+              className="ct-glass-circle"
+              aria-label="Close fullscreen viewer"
+              data-fullscreen-autofocus
+              title="Close"
+              onClick={onClose}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </div>
+        </header>
+      )}
+    >
+      <div className={open ? "ct-lightbox-stage ct-lightbox-stage--media" : undefined}>
+        {children}
+      </div>
+    </FullscreenOverlay>
   );
 }
 

@@ -1,8 +1,9 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Pause, Play, Volume2 } from "lucide-react";
+import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { mediaCoordinator } from "./mediaCoordinator";
 import { useMediaLease } from "./mediaLease";
-import { formatMediaTime, MediaActionButtons, MediaErrorNotice, mediaTitle, useMediaPickAction } from "./mediaBlockShared";
+import { formatMediaTime, MediaErrorNotice, MediaHeaderActions, mediaTitle } from "./mediaBlockShared";
 import "./mediaBlocks.css";
 
 export interface AudioBlockProps {
@@ -15,8 +16,9 @@ export interface AudioBlockProps {
   source?: string;
 }
 
-export function AudioBlock({ src, label, meta, pick, bare = false, onOpen, source }: AudioBlockProps) {
+export function AudioBlock({ src, label, meta, bare = false, onOpen }: AudioBlockProps) {
   const id = useId();
+  const tabId = useLocalArtifactTabId();
   const title = mediaTitle(label, src);
   const lease = useMediaLease(src);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -24,7 +26,6 @@ export function AudioBlock({ src, label, meta, pick, bare = false, onOpen, sourc
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
-  const pickState = useMediaPickAction("audio", pick, title, source);
 
   useEffect(() => {
     const unregister = mediaCoordinator.registerPlayback({
@@ -125,11 +126,12 @@ export function AudioBlock({ src, label, meta, pick, bare = false, onOpen, sourc
           />
           {meta && <span className="ct-media-card__meta">{meta}</span>}
         </div>
-        <MediaActionButtons label={title} pick={pick} pickState={pickState} />
+        {!bare && (
+          <MediaHeaderActions label={title} path={src} tabId={tabId} onRefresh={lease.retry} />
+        )}
       </div>
       {lease.status === "error" && <MediaErrorNotice message={lease.error} onRetry={lease.retry} />}
       {playbackError && <MediaErrorNotice message={playbackError} />}
-      {pickState.error && <MediaErrorNotice message={pickState.error} />}
     </section>
   );
 }

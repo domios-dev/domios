@@ -83,7 +83,8 @@ it("renders image, document and page embeds through invoke and authenticated web
     { path: "/api/tabs/owned-tab/preview/read", body: { path: "/work/report.md", kind: "document" } },
     { path: "/api/tabs/owned-tab/preview/read", body: { path: "/work/view.html", kind: "page" } },
   ]);
-  expect(host.querySelector<HTMLButtonElement>('button[aria-label="Reveal pixel.png"]')?.disabled).toBe(true);
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Actions for pixel.png"]')!.click());
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="Reveal pixel.png"]')?.disabled).toBe(true);
 });
 
 it("renders a remote chat's canvas, canvas image, page and document from its owning tab", async () => {
@@ -192,6 +193,7 @@ it.each(["Documents", "message capsule"])("downloads the scoped original from %s
     downloads.push({ href: this.getAttribute("href")!, name: this.download });
   });
   try {
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Actions for pixel.png"]')!.click());
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Save pixel.png"]')!.click());
     expect(downloads).toEqual([{ href: originalImage, name: "pixel.png" }]);
     expect(requests[requests.length - 1]).toEqual({ path: "/api/tabs/image-owner/preview/read", body: { path: originalPath, kind: "image-original" } });
@@ -206,23 +208,28 @@ it("shows an original read refusal and clears it while retrying the original", a
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   try {
     const dialog = document.querySelector('[role="dialog"]')!;
-    const save = dialog.querySelector<HTMLButtonElement>('button[aria-label="Save forbidden.png"]')!;
+    const openMenu = async () => {
+      await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="Actions for forbidden.png"]')!.click());
+    };
     expect(dialog.querySelector('button[aria-label="Close image"]')).not.toBeNull();
-    await act(async () => save.click());
+    await openMenu();
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Save forbidden.png"]')!.click());
     expect(click).not.toHaveBeenCalled();
     expect(dialog.querySelector('[role="alert"]')?.textContent).toBe("Couldn't save the original image.");
 
     let resolveRetry!: (response: Response) => void;
     retryOriginal = new Promise<Response>(resolve => { resolveRetry = resolve; });
-    await act(async () => save.click());
+    await openMenu();
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Save forbidden.png"]')!.click());
     expect(dialog.querySelector('[role="alert"]')).toBeNull();
-    expect(save.disabled).toBe(true);
+    await openMenu();
+    expect(document.querySelector<HTMLButtonElement>('button[aria-label="Save forbidden.png"]')?.disabled).toBe(true);
     await act(async () => {
       resolveRetry(Response.json({ data: originalImage, media_type: "image/png" }));
       await settleDaemon();
     });
     expect(click).toHaveBeenCalledOnce();
-    expect(save.disabled).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>('button[aria-label="Save forbidden.png"]')?.disabled).toBe(false);
   } finally {
     click.mockRestore();
   }

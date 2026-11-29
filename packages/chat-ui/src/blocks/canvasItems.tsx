@@ -143,10 +143,10 @@ function ItemContent({ item, live, active, interactive, theme }: { item: DsCanva
   const inlineDoc = useMemo(() => html === null ? null : buildHtmlPreviewDocument(html, theme), [html, theme]);
   const pageDoc = useMemo(() => file?.status === "ready" && file.content.kind === "html" ? buildHtmlPreviewDocument(file.content.html, theme) : null, [file, theme]);
   if (item.kind === "note") return <TextBox scrolls={active} fill><Markdown text={item.markdown} /></TextBox>;
-  if (item.kind === "audio") return <div className="h-full w-full overflow-auto"><AudioBlock src={item.src} label={item.label} meta={item.meta} pick={item.pick} bare /></div>;
-  if (item.kind === "video") return <div className="h-full w-full overflow-hidden"><VideoBlock src={item.src} poster={item.poster} label={item.label} meta={item.meta} pick={item.pick} bare /></div>;
-  if (item.kind === "model3d") return <div className="h-full w-full overflow-hidden"><Model3dBlock src={item.src} poster={item.poster} clip={item.clip} label={item.label} meta={item.meta} pick={item.pick} bare /></div>;
-  if (item.kind === "compare") return <div className="h-full w-full overflow-hidden"><CompareBlock before={item.before} after={item.after} label={item.label} meta={item.meta} pick={item.pick} bare /></div>;
+  if (item.kind === "audio") return <div className="h-full w-full overflow-auto"><AudioBlock src={item.src} label={item.label} meta={item.meta} bare /></div>;
+  if (item.kind === "video") return <div className="h-full w-full overflow-hidden"><VideoBlock src={item.src} poster={item.poster} label={item.label} meta={item.meta} bare /></div>;
+  if (item.kind === "model3d") return <div className="h-full w-full overflow-hidden"><Model3dBlock src={item.src} poster={item.poster} clip={item.clip} label={item.label} meta={item.meta} bare /></div>;
+  if (item.kind === "compare") return <div className="h-full w-full overflow-hidden"><CompareBlock before={item.before} after={item.after} label={item.label} meta={item.meta} bare /></div>;
   if (file?.status === "error") return <CanvasItemFailure text={FAILURE_TEXT[item.kind]} reason={file.reason} retry={interactive ? file.retry : undefined} label={label} />;
   if (file?.status === "loading") return <div role="status" aria-label={`Loading ${label}`} className="h-full w-full" />;
   const doc = inlineDoc ?? pageDoc;

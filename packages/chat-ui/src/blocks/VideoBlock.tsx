@@ -4,7 +4,13 @@ import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { useFullscreenViewer } from "../FullscreenOverlay";
 import { mediaCoordinator } from "./mediaCoordinator";
 import { useMediaLease } from "./mediaLease";
-import { MediaActionButtons, MediaErrorNotice, mediaTitle, useMediaInspectAction, useMediaPickAction } from "./mediaBlockShared";
+import {
+  MediaErrorNotice,
+  MediaFullscreenLightbox,
+  MediaHeaderActions,
+  mediaTitle,
+  useMediaInspectAction,
+} from "./mediaBlockShared";
 import "./mediaBlocks.css";
 
 export interface VideoBlockProps {
@@ -19,7 +25,16 @@ export interface VideoBlockProps {
   source?: string;
 }
 
-export function VideoBlock({ src, poster, label, meta, pick, bare = false, inspector = false, onOpen, source }: VideoBlockProps) {
+export function VideoBlock({
+  src,
+  poster,
+  label,
+  meta,
+  bare = false,
+  inspector = false,
+  onOpen,
+  source,
+}: VideoBlockProps) {
   const id = useId();
   const tabId = useLocalArtifactTabId();
   const inFullscreen = Boolean(useFullscreenViewer());
@@ -29,7 +44,7 @@ export function VideoBlock({ src, poster, label, meta, pick, bare = false, inspe
   const cardRef = useRef<HTMLElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
-  const pickState = useMediaPickAction("video", pick, title, source);
+  const [fullscreen, setFullscreen] = useState(false);
   const inspectAction = useMediaInspectAction("video");
 
   useEffect(() => {
@@ -58,7 +73,13 @@ export function VideoBlock({ src, poster, label, meta, pick, bare = false, inspe
 
   const handleInspect = () => {
     videoRef.current?.pause();
-    inspectAction.inspect({ kind: "video", tabId, src, poster, label, meta, pick, source });
+    inspectAction.inspect({ kind: "video", tabId, src, poster, label, meta, source });
+  };
+
+  const handleFullscreen = () => {
+    videoRef.current?.pause();
+    setFullscreen(true);
+    onOpen?.();
   };
 
   return (
@@ -73,12 +94,18 @@ export function VideoBlock({ src, poster, label, meta, pick, bare = false, inspe
           <Film size={14} aria-hidden className="shrink-0 opacity-70" />
           <span className="ct-media-card__title" title={src}>{title}</span>
           {meta && <span className="ct-media-card__meta">{meta}</span>}
-          <MediaActionButtons
+          <MediaHeaderActions
             label={title}
-            pick={pick}
-            pickState={pickState}
+            path={src}
+            tabId={tabId}
             showInspect={!inspector && !inFullscreen && inspectAction.canInspect}
             onInspect={handleInspect}
+            showFullscreen={!inspector && !inFullscreen}
+            onFullscreen={handleFullscreen}
+            onRefresh={() => {
+              videoLease.retry();
+              if (poster) posterLease.retry();
+            }}
           />
         </header>
       )}
@@ -107,7 +134,24 @@ export function VideoBlock({ src, poster, label, meta, pick, bare = false, inspe
       </div>
       {videoLease.status === "error" && <MediaErrorNotice message={videoLease.error} onRetry={videoLease.retry} />}
       {playbackError && <MediaErrorNotice message={playbackError} />}
-      {pickState.error && <MediaErrorNotice message={pickState.error} />}
+      {!bare && !inspector && !inFullscreen && fullscreen && (
+        <MediaFullscreenLightbox
+          open={fullscreen}
+          onClose={() => setFullscreen(false)}
+          returnFocusRef={cardRef}
+          icon={<Film size={14} />}
+          label={title}
+          meta={meta}
+          path={src}
+          tabId={tabId}
+          onRefresh={() => {
+            videoLease.retry();
+            if (poster) posterLease.retry();
+          }}
+        >
+          <VideoBlock src={src} poster={poster} label={label} meta={meta} bare inspector source={source} />
+        </MediaFullscreenLightbox>
+      )}
     </section>
   );
 }

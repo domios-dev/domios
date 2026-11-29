@@ -261,6 +261,7 @@ it("loads inline images with the nearest tab scope and leaves reveal disabled wi
   await render(<LocalArtifactScope tabId="image-owner"><LocalArtifactBlock directive={{ kind: "image", path: "/work/pixel.png" }} renderMarkdown={(text) => text} /></LocalArtifactScope>);
   expect(load).toHaveBeenCalledWith("/work/pixel.png", "image", "image-owner");
   expect(host.querySelector('img[alt="pixel.png"]')?.getAttribute("src")).toBe("data:image/png;base64,aW1hZ2U=");
+  await act(async () => button("Actions for pixel.png").click());
   expect(button("Reveal pixel.png").disabled).toBe(true);
 });
 
@@ -394,12 +395,11 @@ function createFakeThreeRuntime(spies: {
   } as unknown as ThreeRuntime;
 }
 
-it("coordinates single active playback across ds-audio and ds-video blocks and wires pick", async () => {
+it("coordinates single active playback across ds-audio and ds-video blocks and omits pick buttons", async () => {
   configureMediaLeaseLoader(async (tabId, path) => `http://127.0.0.1:7686/api/tabs/${tabId}/media/${encodeURIComponent(path)}`);
-  const picked: string[] = [];
   await render(
     <LocalArtifactScope tabId="media-tab">
-      <ChatBlockHostProvider value={{ pick: (value) => { picked.push(value); } }}>
+      <ChatBlockHostProvider value={{}}>
         <RichMarkdown text={[
           '<ds-audio src="/media/a.mp3" label="Take A" meta="0:12" pick="Use Take A" />',
           '<ds-audio src="/media/b.mp3" label="Take B" meta="0:15" pick="Use Take B" />',
@@ -435,9 +435,7 @@ it("coordinates single active playback across ds-audio and ds-video blocks and w
   await act(async () => { video.dispatchEvent(new Event("play")); });
   expect(pauseSpies[0]).toHaveBeenCalledTimes(1);
 
-  await act(async () => button("Pick Take A").click());
-  await act(async () => button("Pick Vertical Cut").click());
-  expect(picked).toEqual(["Use Take A", "Approve Cut"]);
+  expect(host.querySelectorAll('button[aria-label^="Pick "]')).toHaveLength(0);
 });
 
 it("updates CompareBlock wipe position via keyboard arrows and pointer drag", async () => {
