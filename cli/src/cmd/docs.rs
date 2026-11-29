@@ -173,6 +173,11 @@ pub(crate) const DOCS: &[EmbeddedDoc] = &[
         "../../../prod-docs/SURFACES.md"
     ),
     doc!(
+        "WORKSPACE-APPS",
+        "Workspace Apps: domios app CLI, exclusive controller protocol, and window.domios JS bridge",
+        "../../../prod-docs/WORKSPACE-APPS.md"
+    ),
+    doc!(
         "MESH",
         "Peer discovery, trust, and remote routing",
         "../../../prod-docs/MESH.md"

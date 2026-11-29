@@ -213,7 +213,10 @@ fn main_impl() {
         plugin_bundle::install();
     }
 
-    if let Commands::App { action } = &cli.command {
+    if let Commands::App {
+        action: action @ args::app::AppAction::Quit { .. },
+    } = &cli.command
+    {
         cmd::app::handle(action, cli.json, cli.mesh.is_some());
     }
     if let Commands::Tab { action } = &mut cli.command {
@@ -372,7 +375,10 @@ fn main_impl() {
     }
 
     let result = match cli.command {
-        Commands::App { .. } => unreachable!(),
+        Commands::App { action } => {
+            cmd::app_workspace::handle(client, cli.json, action);
+            return;
+        }
         Commands::Trace { .. } => unreachable!(),
         Commands::Identify => cmd::identify::handle(&mut client, cli.json, resolved_socket),
         Commands::Diagnostics {

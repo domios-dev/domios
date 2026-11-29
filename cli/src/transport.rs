@@ -89,7 +89,7 @@ const fn pre_socket_unsupported(reason: &'static str) -> Transport {
 pub(crate) fn transport_for(command: &Commands) -> Transport {
     match command {
         Commands::Mcp { .. } => pre_socket_unsupported("MCP stdio is local-only"),
-        Commands::App { .. } => pre_socket_unsupported("app lifecycle is local-only; run on the owning machine"),
+        Commands::App { action } => app_transport(action),
         Commands::Account { .. } => pre_socket_unsupported("account is local-only; run on the owning machine"),
         Commands::Secret { .. } => pre_socket_unsupported(
             "secret requests are created on the owner's local daemon; pass --machine <peer> instead of --mesh",
@@ -221,6 +221,27 @@ pub(crate) fn transport_for(command: &Commands) -> Transport {
             mesh_relay: MeshRelay::Fallthrough,
             api_verdict: ApiVerdict::RefusedInPlace,
         },
+    }
+}
+
+/// `app quit --exact` runs pre-socket against the local host lifecycle; Workspace Apps
+/// use the authenticated local socket API and remain local-only (never relayed over mesh).
+fn app_transport(action: &crate::args::app::AppAction) -> Transport {
+    use crate::args::app::AppAction;
+    match action {
+        AppAction::Quit { .. } => {
+            pre_socket_unsupported("app lifecycle is local-only; run on the owning machine")
+        }
+        AppAction::List { .. }
+        | AppAction::Open { .. }
+        | AppAction::Launch { .. }
+        | AppAction::Save { .. }
+        | AppAction::Post { .. }
+        | AppAction::State { .. }
+        | AppAction::Reload { .. }
+        | AppAction::Close { .. } => {
+            socket_unsupported("workspace apps are local-only; run on the owning machine")
+        }
     }
 }
 

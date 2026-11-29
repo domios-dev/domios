@@ -87,7 +87,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: super::curator::CuratorAction,
     },
-    /// Control the exact local native application and server lifecycle
+    /// Workspace Apps and exact local application lifecycle
     App {
         #[command(subcommand)]
         action: super::app::AppAction,
