@@ -53,7 +53,11 @@ say a plugin is installed when its card shows otherwise.
 | `<ds-job ref="JOB_ID_OR_NAME" />` | Show a Cron or Blueprint with its schedule and last result, and Run now, Pause or Resume. |
 | `<ds-checklist id="getting-started" />` | Show a setup checklist whose steps tick themselves; `getting-started` for a new user. |
 | `<ds-tasks plan="pl_example" />` | Show plan tasks grouped by status, live from the plan. |
-| `<ds-canvas src="ABSOLUTE_PATH.canvas.json" />` | Show images, HTML cards and notes together on a board kept in a file that agents and the owner both edit. |
+| `<ds-canvas src="ABSOLUTE_PATH.canvas.json" />` | Show images, media, 3D, compare, HTML cards and notes together on a board kept in a file that agents and the owner both edit. |
+| `<ds-audio src="ABSOLUTE_PATH" label="..." meta="..." pick="..." />` | Play an audio clip or voice audition inline with Range streaming and optional pick button. |
+| `<ds-video src="ABSOLUTE_PATH" poster="..." label="..." meta="..." />` | Play a video render inline with Range streaming, offscreen auto-pause and side inspector. |
+| `<ds-model3d src="ABSOLUTE_PATH.glb" poster="..." clip="..." label="..." meta="..." />` | Preview an animated 3D `.glb` model with click-to-mount WebGL, NLA clips and side inspector. |
+| `<ds-compare before="ABS_A" after="ABS_B" label="..." />` | Compare two raster images with an interactive before/after wipe slider and side inspector. |
 | `<ds-appearance id="PROPOSAL_ID" machine="INSTALLATION_ID" />` | Show a saved Appearance Lab proposal with its preview, measured contrast and owner actions. |
 
 ## `ds-guide`
@@ -187,10 +191,14 @@ sandboxed HTML cards and notes:
 }
 ```
 
-A canvas file has 1 to 64 items. `kind` is `image`, `page` or `document` with
-an absolute `src`; `html` with an `html` body that runs in the same sandbox as
-`ds-html`; or `note` with `markdown`. Every item may add an `id` (letters,
-digits, `_` and `-`), a `title`, and `x`, `y`, `w` and `h` in canvas pixels.
+A canvas file has 1 to 64 items. `kind` is:
+
+- `image`, `page`, `document`, `audio`, `video`, or `model3d` with an absolute `src` (media items may also include optional `poster`, `clip`, `label`, `meta`, and `pick` matching their standalone chat blocks);
+- `compare` with absolute `before` and `after` raster image paths (plus optional `label`, `meta`, and `pick`);
+- `html` with an `html` body that runs in the same sandbox as `ds-html`; or
+- `note` with `markdown`.
+
+Every item may add an `id` (letters, digits, `_` and `-`), a `title`, and `x`, `y`, `w` and `h` in canvas pixels.
 Give `x` and `y` together; items without both flow into rows below the placed
 ones at a default size. Up to 16 `views` name rectangles. Unknown fields,
 relative paths and duplicate ids or view names make the canvas invalid. The
@@ -303,8 +311,84 @@ inside the Domios window. Wheel zooms images; plain scroll pans Mermaid.
 Ctrl/Cmd+wheel or pinch zooms either viewer, and dragging pans. Double-click or
 double-tap fits the set. Previous/next arrows or a horizontal swipe fly to an
 image; select an image to focus it, or use Show all to fit the gallery. Late image
-loads preserve your chosen view. Reset restores 100% scale. Focus the canvas to
-use arrow keys for gallery navigation or diagram pan, +/- to zoom, 0 for 100%,
+loads preserve your chosen view. Reset restores 100% scale. Focus the canvas to use arrow keys for gallery navigation or diagram pan, +/- to zoom, 0 for 100%,
 and Home to fit. Mermaid remains vector artwork at every zoom.
 
-<!-- revision: 18 -->
+## Rich media, 3D and compare blocks
+
+Use passive media blocks at a Markdown block boundary to play audio, video, animated 3D `.glb`
+models, and interactive before/after comparisons directly in chat. All four blocks support optional
+`label`, `meta`, `pick`, `caption`, and `title` attributes. When `pick` is set, the card adds a
+button that submits that label once as the user's reply in chat.
+
+### `ds-audio`
+
+```text
+<ds-audio src="/absolute/take-02.wav" label="Take 2 — warm baritone" meta="0:14 · 48kHz WAV" pick="Use take 2" />
+```
+
+Renders an inline audio player with `preload="metadata"`, play/pause, scrub timeline, duration, and
+optional `pick` button. Adjacent `<ds-audio>` cards group cleanly for side-by-side voice auditions.
+Starting any `<ds-audio>` or `<ds-video>` pauses all other active audio/video players.
+
+### `ds-video`
+
+```text
+<ds-video src="/absolute/shot-04.mp4" poster="/absolute/shot-04-poster.png" label="Shot 04 — final grade" meta="9:16 · 1080x1920" pick="Approve shot 04" />
+```
+
+Renders a Range-streamed `<video controls>` player with `preload="metadata"`, optional `poster`
+thumbnail, vertical 9:16 max-height clamping, single active playback, automatic pause when scrolled
+out of view, optional `pick`, and an **Inspect** button.
+
+### `ds-model3d`
+
+```text
+<ds-model3d src="/absolute/hero-rig.glb" poster="/absolute/hero-thumb.png" clip="Idle_Loop" label="Hero rig v3" meta="12k tris · 3 NLA clips" pick="Lock rig v3" />
+```
+
+Renders a lightweight **click-to-mount** preview card (`poster` image or 3D placeholder, play/mount
+trigger, and **Inspect** button). Chat never auto-mounts WebGL while scrolling.
+
+Clicking the card loads the interactive Three.js `.glb` viewer on demand with orbit controls,
+embedded **NLA animation clips** (`clip` picks the default clip; an in-viewer clip selector and
+play/pause switch clips live), lighting presets (`Studio`, `Bright`, `Deakins`), and shading modes
+(`PBR`, `Clay`, `Wire`). At most one WebGL context is active at a time: mounting another 3D viewer
+or scrolling the active one offscreen captures a canvas snapshot into an image and disposes the
+renderer, geometries, materials, and textures.
+
+### `ds-compare`
+
+```text
+<ds-compare before="/absolute/before.png" after="/absolute/after.png" label="Denoise pass" meta="Before / After" pick="Keep denoised" />
+```
+
+Requires absolute `before` and `after` raster image paths. Renders an interactive wipe slider
+supporting pointer drag and keyboard `ArrowLeft`/`ArrowRight`, optional `pick`, and an **Inspect**
+button.
+
+### Right-side inspector
+
+Clicking **Inspect** on `<ds-model3d>`, `<ds-video>`, or `<ds-compare>` opens the persistent
+right-side panel with the live interactive inspector while keeping the chat open on the left.
+
+### Passive media streaming vs sandboxed HTML/SVG
+
+Passive media (`audio`, `video`, `model3d` `.glb`, and raster images for `compare` and `poster`)
+streams directly over HTTP Range requests (`200`, `206`, `416`, `Accept-Ranges: bytes`,
+`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`) using short-lived opaque capability
+leases instead of base64-in-DOM or Bearer tokens in URLs.
+
+- **Allowed passive MIME types:** `audio/{mpeg,wav,ogg,mp4,webm,flac}`,
+  `video/{mp4,webm,quicktime}`, `model/gltf-binary` (`.glb`), and raster
+  `image/{png,jpeg,gif,webp,avif,bmp}`.
+- **Strict HTML/SVG isolation:** `text/html` and `image/svg+xml` are refused on the passive media
+  stream and stay isolated in sandboxed `<ds-html>` / `<ds-page>` / image preview paths.
+- **Path authorization:** Referenced passive media works from the tab's AgentPad, cross-tab
+  AgentPads, and non-secret host working folders. Canonicalization, symlink/traversal checks, and
+  secret-path denylists (`~/.ssh`, `.env*`, `*token*`, `*key*`, `.domios*` outside `agent-pads`)
+  remain enforced.
+- **Mesh streaming:** Remote Mesh tabs stream passive media on demand with Range header forwarding
+  and chunked piping (no full-file buffering or upfront cross-host copy required).
+
+<!-- revision: 19 -->

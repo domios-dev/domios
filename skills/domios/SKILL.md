@@ -78,6 +78,7 @@ Full references live in `domios docs <NAME>`; the `references/` files only point
 - Themes — `domios docs RUNTIME-CONFIG` (custom theme TOML format)
 - Models — `domios agent models <provider>` for the provider-owned catalogue and available choices
 - Essence maps — `domios docs ESSENCE-MAP` for source-backed map generation, validation, and decision records
+- Chat blocks & rich media — `domios docs CHAT-BLOCKS` (images, audio, video, animated 3D `.glb`, compare sliders, canvases, choices, sandboxed HTML)
 
 Local models use the bundled OpenCode provider: `domios model-provider add|remove|list|test` manages owned connections. The optional OpenCode decision adapter is selected through `domios supporter`; TypeSafe Jev remains the default.
 
@@ -87,4 +88,4 @@ The always-on protocol lives in your provider rules and fires regardless of whic
 
 Task drafting, retained-send inspection and checklist schemas follow the shared CLI reference above. `blueprint list --all` requires owner or Orchestrator authority; cross-scope inspection does not authorize mutation.
 
-<!-- revision: 92 -->
+<!-- revision: 93 -->

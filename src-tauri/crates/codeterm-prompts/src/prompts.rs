@@ -40,8 +40,12 @@ pub const CRON_SKILL_HINT: &str = include_str!("../../../prompts/cron_skill_hint
 /// skill folder is missing. Placeholders: `{skill_slug}`, `{skill_path}`.
 pub const CRON_SKILL_MISSING: &str = include_str!("../../../prompts/cron_skill_missing.md");
 
-/// CodeTerm rule installed to ~/.claude/rules/domios.md.
-pub const CODETERM_RULE: &str = include_str!("../../../prompts/codeterm_rule.md");
+/// CodeTerm rule installed to ~/.claude/rules/domios.md (composes shared rich rendering cheatsheet).
+pub const CODETERM_RULE: &str = concat!(
+    include_str!("../../../prompts/codeterm_rule.md"),
+    "\n### Rendering in the chat\n\n",
+    include_str!("../../../prompts/rich_rendering_guidance.md"),
+);
 
 /// Mem bridge rule payload installed per provider via `install_bridge_rule`.
 pub const BRIDGE_MEM: &str = include_str!("../../../prompts/bridge_mem.md");
