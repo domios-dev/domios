@@ -71,6 +71,11 @@ pub(super) struct Boundary {
     infrastructure: HashMap<u32, native::Member>,
     #[cfg(windows)]
     job: std::sync::Arc<crate::service::windows_job::Job>,
+    #[cfg(windows)]
+    retained_orphans:
+        parking_lot::Mutex<std::collections::BTreeMap<u32, std::sync::Arc<native::Member>>>,
+    #[cfg(windows)]
+    cleanup_pending: std::sync::atomic::AtomicBool,
 }
 
 fn failure(reason: impl Into<String>) -> RuntimeFailure {
@@ -90,6 +95,10 @@ impl Boundary {
             infrastructure: HashMap::new(),
             #[cfg(windows)]
             job,
+            #[cfg(windows)]
+            retained_orphans: Default::default(),
+            #[cfg(windows)]
+            cleanup_pending: Default::default(),
         };
         boundary.infrastructure = boundary
             .snapshot()?
@@ -171,22 +180,53 @@ impl Boundary {
             let orphaned = orphans::orphaned(&nodes);
             let selected = orphaned.iter().map(|&position| &tree.nodes[position]);
             let late = native::descendants_of(selected.clone()).map_err(failure)?;
-            let reaped: std::collections::BTreeMap<u32, &native::Member> = orphaned
-                .iter()
-                .map(|&position| &tree.nodes[position])
-                .chain(&late)
-                .map(|node| (node.pid, &node.member))
-                .collect();
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let survivors = terminate_retained(&reaped, deadline)?;
-            orphans::confirm_reaped(&survivors).map_err(failure)?;
-            Ok(reaped.into_keys().collect())
+            let mut retained = self.retained_orphans.lock();
+            retained.extend(
+                orphaned
+                    .iter()
+                    .map(|&position| &tree.nodes[position])
+                    .chain(&late)
+                    .map(|node| (node.pid, node.member.clone())),
+            );
+            self.settle_orphans(&mut retained)
         }
         #[cfg(unix)]
         {
             let ToolTree {} = tree;
             Ok(Vec::new())
         }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn cleanup_pending(&self) -> bool {
+        self.cleanup_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn recheck_owned_cleanup(&self) -> Result<(), RuntimeFailure> {
+        self.settle_orphans(&mut self.retained_orphans.lock())
+            .map(|_| ())
+    }
+
+    #[cfg(windows)]
+    fn settle_orphans(
+        &self,
+        retained: &mut std::collections::BTreeMap<u32, std::sync::Arc<native::Member>>,
+    ) -> Result<Vec<u32>, RuntimeFailure> {
+        if retained.is_empty() {
+            return Ok(Vec::new());
+        }
+        use std::sync::atomic::Ordering;
+        self.cleanup_pending.store(true, Ordering::Release);
+        let processes = retained
+            .iter()
+            .map(|(&pid, member)| (pid, member.as_ref()))
+            .collect();
+        let survivors = terminate_retained(&processes, Instant::now() + Duration::from_secs(5))?;
+        orphans::confirm_reaped(&survivors).map_err(RuntimeFailure::OwnedCleanupPending)?;
+        self.cleanup_pending.store(false, Ordering::Release);
+        Ok(std::mem::take(retained).into_keys().collect())
     }
 
     pub(super) fn verify_interrupt(
@@ -357,20 +397,26 @@ fn terminate_retained(
     processes: &std::collections::BTreeMap<u32, &native::Member>,
     deadline: Instant,
 ) -> Result<Vec<u32>, RuntimeFailure> {
-    let errors: Vec<_> = processes
-        .values()
-        .filter_map(|member| member.terminate_retained().err())
-        .collect();
-    let survivors = processes
+    let terminations: Vec<_> = processes
         .iter()
-        .filter(|(_, member)| member.wait(deadline).is_err())
-        .map(|(pid, _)| *pid)
+        .map(|(&pid, member)| (pid, *member, member.terminate_retained()))
         .collect();
-    if errors.is_empty() {
-        Ok(survivors)
-    } else {
-        Err(failure(errors.join(", ")))
+    let mut survivors = Vec::new();
+    let mut errors = Vec::new();
+    for (pid, member, terminated) in terminations {
+        match member.wait_for_exit(deadline) {
+            Ok(true) => {}
+            Ok(false) => match terminated {
+                Ok(()) => survivors.push(pid),
+                Err(error) => errors.push(error),
+            },
+            Err(error) => errors.push(error),
+        }
     }
+    if !errors.is_empty() {
+        return Err(failure(errors.join(", ")));
+    }
+    Ok(survivors)
 }
 
 fn retirement_confirmed(termination_requested: bool, all_observed_exited: bool) -> bool {

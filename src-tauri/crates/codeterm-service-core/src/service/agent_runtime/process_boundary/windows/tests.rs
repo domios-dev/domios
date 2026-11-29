@@ -8,6 +8,37 @@ const HELPER: &str =
     "service::agent_runtime::process_boundary::windows::tests::external_conpty_peer";
 
 #[test]
+#[ignore = "Subprocess fixture for the retained Windows exit handle"]
+fn retained_exit_peer() {
+    if std::env::var_os("DOMIOS_RETAINED_EXIT_FIXTURE").is_some() {
+        std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink()).unwrap();
+    }
+}
+
+#[test]
+fn retained_handle_distinguishes_pending_exit_from_process_exit() {
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let helper = format!("{module}::retained_exit_peer");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", helper.as_str(), "--ignored"])
+        .env("DOMIOS_RETAINED_EXIT_FIXTURE", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let member = Member::retain(child.id()).unwrap().unwrap();
+    assert!(!member.wait_for_exit(Instant::now()).unwrap());
+    drop(child.stdin.take());
+    let observed = member.wait_for_exit(Instant::now() + Duration::from_secs(5));
+    if !matches!(observed, Ok(true)) {
+        let _ = child.kill();
+    }
+    let status = child.wait().unwrap();
+    assert_eq!(observed, Ok(true));
+    assert!(status.success());
+}
+
+#[test]
 #[ignore = "Subprocess fixture invoked by external ConPTY cleanup tests"]
 fn external_conpty_peer() {
     if std::env::var_os("DOMIOS_EXTERNAL_TREE_FIXTURE").is_some() {

@@ -105,9 +105,14 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             }
         }
         if session.context.lock().epoch == epoch {
-            let observed = exited.borrow().clone().or_else(|| ended.borrow().clone());
+            let client_failure = ended.borrow().clone();
+            let observed = exited.borrow().clone().or_else(|| client_failure.clone());
             let unexpected = unexpected_exit(observed.as_ref());
-            let _exit_handling = (unexpected && !session.gate.is_closed()).then(|| {
+            let was_ready = matches!(session.state.lock().phase, RuntimePhase::Ready);
+            let before_exit = session.context.lock().clone();
+            let idle = engine::recovery::idle(&svc, &session, &before_exit);
+            let recovery_cancelled = session.recovery.observe();
+            let exit_handling = (unexpected && !session.gate.is_closed()).then(|| {
                 let tab = session.context.lock().tab_id.clone();
                 svc.begin_runtime_exit(&tab)
             });
@@ -182,6 +187,16 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                     "[agent-runtime] tab={} owned process cleanup failed: {reason}",
                     expired.tab_id
                 );
+                if unexpected && was_ready && idle && engine::recovery::transient(&reason) {
+                    engine::recovery::after_idle_exit(
+                        svc.clone(),
+                        session.clone(),
+                        expired,
+                        reason,
+                        recovery_cancelled,
+                        exit_handling,
+                    );
+                }
                 return;
             }
             super::login::forget(&session);
@@ -214,6 +229,7 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             }
             let will_recover = !session.gate.is_closed()
                 && unexpected
+                && was_ready
                 && engine::for_tab(&expired.tab_id)
                     .is_some_and(|current| Arc::ptr_eq(&current, &session));
             let owner = svc.clone();
@@ -226,13 +242,41 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             })
             .await;
             if will_recover {
-                svc.recover_interrupted_chatbackend(
-                    &expired.tab_id,
-                    &expired.binding_nonce,
-                    epoch,
-                    &reason.to_string(),
-                    interrupted,
-                );
+                let transient = client_failure
+                    .filter(engine::recovery::transient)
+                    .or_else(|| engine::recovery::transient(&reason).then_some(reason.clone()));
+                if let Some(reason) = transient {
+                    session.state.lock().degrade(epoch, &reason);
+                    engine::publish(&svc, &expired.tab_id, &session);
+                    svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+                    if idle {
+                        engine::recovery::after_idle_exit(
+                            svc.clone(),
+                            session.clone(),
+                            expired,
+                            reason,
+                            recovery_cancelled,
+                            exit_handling,
+                        );
+                    }
+                } else if !matches!(
+                    observed.as_ref().unwrap_or(&reason),
+                    RuntimeFailure::SignInRequired
+                        | RuntimeFailure::ConversationMissing
+                        | RuntimeFailure::SessionLoadRefused(_)
+                        | RuntimeFailure::ModelUnavailable { .. }
+                        | RuntimeFailure::Refused(_)
+                        | RuntimeFailure::SpawnFailed { .. }
+                        | RuntimeFailure::WrittenAwaitingEvidence
+                ) {
+                    svc.recover_interrupted_chatbackend(
+                        &expired.tab_id,
+                        &expired.binding_nonce,
+                        epoch,
+                        &reason.to_string(),
+                        interrupted,
+                    );
+                }
             }
         }
     });

@@ -58,6 +58,7 @@ pub enum RuntimeFailure {
         message: String,
     },
     Deadline,
+    OwnedCleanupPending(String),
     HookFailed(String),
     Refused(String),
     ReplyRefused {
@@ -121,6 +122,9 @@ impl std::fmt::Display for RuntimeFailure {
             }
             Self::ProtocolError { code, message } => write!(formatter, "Agent protocol error {code}: {message}"),
             Self::Deadline => formatter.write_str("Runtime did not respond in time"),
+            Self::OwnedCleanupPending(reason) => {
+                write!(formatter, "Owned runtime process cleanup: {reason}")
+            }
             Self::HookFailed(reason) => write!(formatter, "Provider operation failed: {reason}"),
             Self::Refused(reason) => write!(formatter, "{REFUSED_PREFIX}{reason}"),
             Self::ReplyRefused { status } => write!(formatter, "{REFUSED_PREFIX}HTTP prompt reply ({status})"),
@@ -258,6 +262,7 @@ impl RuntimeFailure {
         Some(match self {
             Self::Deadline => Code::Deadline,
             Self::SpawnFailed { .. }
+            | Self::OwnedCleanupPending(_)
             | Self::ProcessExited { .. }
             | Self::PipeEof
             | Self::PipeFailure { .. }

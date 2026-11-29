@@ -718,7 +718,13 @@ impl Boundary {
             let descendants = native::tree(self).map_err(failure)?;
             let mut members: HashMap<u32, (u32, native::Member)> = HashMap::new();
             for descendant in descendants {
-                members.insert(descendant.pid, (descendant.parent, descendant.member));
+                let member = Arc::try_unwrap(descendant.member).map_err(|_| {
+                    failure(format!(
+                        "process {} has a shared exit handle",
+                        descendant.pid
+                    ))
+                })?;
+                members.insert(descendant.pid, (descendant.parent, member));
             }
             if let Ok(job_pids) = native::ids(self) {
                 let parent_map = native::parents().unwrap_or_default();

@@ -208,6 +208,7 @@ module.exports.runtimeResponse = (ctx, op, state, reply) => {
         &json!({}),
         &session,
         None,
+        false,
     ))
     .unwrap();
     let (mut peer, send_id) = crate::async_runtime::block_on(peer).unwrap();

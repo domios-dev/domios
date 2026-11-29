@@ -16,6 +16,7 @@ mod activity;
 mod close;
 mod liveness;
 mod recovery;
+pub(crate) use recovery::RuntimeExitHandling;
 mod runtime_liveness;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
