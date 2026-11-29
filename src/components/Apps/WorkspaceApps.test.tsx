@@ -320,7 +320,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     const iframe = host.querySelector("iframe") as HTMLIFrameElement;
     expect(iframe).not.toBeNull();
     expect(iframe.getAttribute("sandbox")).toBe(
-      "allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals",
+      "allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox",
     );
     expect(iframe.getAttribute("allow")).toBe("autoplay; fullscreen; pointer-lock");
     expect(iframe.getAttribute("src")).toBe("http://127.0.0.1:45123/index.html?view=main&rev=2");
