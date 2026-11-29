@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { ArrowRight, Check, ChevronDown, Moon, Network, Plus } from "lucide-react";
 import { cloudMachineCardView, type CloudListIcon } from "../../lib/cloudMachines/stateModel";
 import { useCloudMachinesEnabled } from "../../lib/cloudMachines/availability";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import type { CloudReceipt, EnrichedMeshPeersResponse, EnrichedPairedPeer } from "../../lib/cloudMachines/types";
 import { listen } from "../../lib/bridge";
 import { effectiveWallpaper, wallpaperRenderStyle } from "../../lib/chatWallpaper";
@@ -62,6 +63,7 @@ const noWorking = () => 0;
 const noSubscription = () => () => {};
 
 export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
+  const cloudUiEnabled = useCloudMachinesUiEnabled();
   const cloudCommerce = useCloudMachinesEnabled();
   const [peers, setPeers] = useState<EnrichedPairedPeer[]>([]);
   const [installations, setInstallations] = useState<MeshPeersResponse["installations"]>(undefined);
@@ -179,11 +181,15 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
   };
 
   const peerName = (peer: EnrichedPairedPeer) => resolvedPeerName(peer, accountNames.peers.get(peer.instance_id));
-  const unpairedCloud = useMemo(
-    () => unpairedCloudMachines(peers, cloudMachines, installations),
-    [cloudMachines, installations, peers],
+  const visiblePeers = useMemo(
+    () => (cloudUiEnabled ? peers : peers.filter((peer) => peer.kind !== "cloud" && !peer.cloud)),
+    [cloudUiEnabled, peers],
   );
-  const selectedPeer = peers.find(peer => peer.instance_id === target?.id);
+  const unpairedCloud = useMemo(
+    () => (cloudUiEnabled ? unpairedCloudMachines(visiblePeers, cloudMachines, installations) : []),
+    [cloudUiEnabled, cloudMachines, installations, visiblePeers],
+  );
+  const selectedPeer = visiblePeers.find(peer => peer.instance_id === target?.id);
   const selectedCloud = !selectedPeer
     ? unpairedCloud.find((machine) => (machine.peer_instance_id ?? machine.installation_id ?? machine.machine_id) === target?.id)
     : undefined;
@@ -192,7 +198,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
     ? (browse && browse.target.id === target.id ? browse.availability : selectedGeneral?.availability)
     : undefined;
   const local = { name: accountNames.local ?? localName, identity: identities.local_machine_identity };
-  const totalRemote = peers.length + unpairedCloud.length;
+  const totalRemote = visiblePeers.length + unpairedCloud.length;
   const singleMachine = totalRemote === 0;
   const all = !singleMachine && filter === "all";
   const localSelected = filter === "local" || (singleMachine && !target);
@@ -222,7 +228,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
     desaturateMachineColor(selectedAppearance.theme.blue, selectedOnline), viewer.background, viewer.foreground, 0.15,
   ) : undefined;
   const onlineCount = 1
-    + peers.filter(peer => peerStatus(peer, generals.find(g => g.peerId === peer.instance_id)?.availability).online).length
+    + visiblePeers.filter(peer => peerStatus(peer, generals.find(g => g.peerId === peer.instance_id)?.availability).online).length
     + unpairedCloud.filter(machine => cloudMachineCardView(machine).listOnline).length;
   const machineCount = `${totalRemote + 1} machines`;
 
@@ -283,7 +289,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
               <span className="ct-machine-constellation" aria-hidden="true"
                 style={{ gridTemplateColumns: `repeat(${Math.ceil(Math.sqrt(totalRemote + 1))}, minmax(0, 1fr))` }}>
                 <MachineDot online />
-                {peers.map(peer => <MachineDot key={peer.instance_id} peerId={peer.instance_id} online={peerStatus(peer).online} />)}
+                {visiblePeers.map(peer => <MachineDot key={peer.instance_id} peerId={peer.instance_id} online={peerStatus(peer).online} />)}
                 {unpairedCloud.map(machine => {
                   const id = machine.peer_instance_id ?? machine.installation_id ?? machine.machine_id;
                   return <MachineDot key={id} peerId={id} online={cloudMachineCardView(machine).listOnline} />;
@@ -298,7 +304,7 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
             <MachineOption {...local} local status="online" working={localWorking} online selected={localSelected}
               viewer={viewer}
               onSelect={option => select("local", option)} />
-            {peers.map(peer => {
+            {visiblePeers.map(peer => {
               const name = peerName(peer);
               const general = generals.find(candidate => candidate.peerId === peer.instance_id);
               const statusInfo = peerStatus(peer, general?.availability);

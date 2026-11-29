@@ -1,4 +1,8 @@
 import { useSyncExternalStore } from "react";
+import {
+  isCloudMachinesUiEnabled,
+  subscribeCloudMachinesUiEnabled,
+} from "./featureFlag";
 
 let enabled = false;
 const listeners = new Set<() => void>();
@@ -12,9 +16,17 @@ export function applyCloudAvailability(value: unknown): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  const stopFlag = subscribeCloudMachinesUiEnabled(listener);
+  return () => {
+    listeners.delete(listener);
+    stopFlag();
+  };
 }
 
 export function useCloudMachinesEnabled(): boolean {
-  return useSyncExternalStore(subscribe, () => enabled, () => false);
+  return useSyncExternalStore(
+    subscribe,
+    () => isCloudMachinesUiEnabled() && enabled,
+    () => false,
+  );
 }

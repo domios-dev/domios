@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { CloudApiError } from "../../lib/cloudMachines/client";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import {
   normalizePromoCodeInput,
   promoRedeemOutcome,
@@ -23,7 +24,12 @@ interface CloudUsageMeterProps {
   className?: string;
 }
 
-export function CloudUsageMeter({
+export function CloudUsageMeter(props: CloudUsageMeterProps) {
+  if (!useCloudMachinesUiEnabled()) return null;
+  return <CloudUsageMeterContent {...props} />;
+}
+
+function CloudUsageMeterContent({
   usage,
   machines,
   planId,

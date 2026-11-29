@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Globe, Search } from "lucide-react";
 import { CanvasToolbar } from "@codeterm/chat-ui/CanvasToolbar";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import { formatCreditHours } from "../../lib/cloudMachines/stateModel";
 import { useMeshMachineIdentity } from "../../lib/useMeshMachineIdentities";
 import { MachineGlyph } from "../shared/MachineGlyph";
@@ -93,13 +94,19 @@ export function MeshMachineList({
   webUiBaseUrl = null,
   webUiToken = null,
 }: MeshMachineListProps) {
+  const cloudUiEnabled = useCloudMachinesUiEnabled();
+  const effectiveCloud = cloudUiEnabled ? cloud : undefined;
+  const visiblePeers = useMemo(
+    () => (cloudUiEnabled ? peers : peers.filter((peer) => !peer.isCloud)),
+    [cloudUiEnabled, peers],
+  );
   const [filterQuery, setFilterQuery] = useState("");
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [cleanupError, setCleanupError] = useState<string | null>(null);
   const accountNodes = account?.canvas.nodes;
   const accountPeerFooters = account?.canvas.peerFooters;
-  const cloudMachines = cloud?.machines;
+  const cloudMachines = effectiveCloud?.machines;
   const accountNowSec = account?.now != null ? Math.floor(account.now / 1000) : undefined;
   const staleSelection = useMemo(() => {
     const rowsByKey = new Map<string, MachineRowView>();
@@ -132,16 +139,16 @@ export function MeshMachineList({
   const now = account?.now ?? Date.now();
   const narrow = width > 0 && width < 600;
   const compactSide = width > 0 && width < 760;
-  const showCloudSlot = Boolean(cloud && (cloud.pendingCreate || cloud.slotOpen));
+  const showCloudSlot = Boolean(effectiveCloud && (effectiveCloud.pendingCreate || effectiveCloud.slotOpen));
 
   const allRows = useMemo(
     () =>
       projectMeshMachineRows({
         thisMachine,
-        peers,
+        peers: visiblePeers,
         account,
-        cloudMachines: cloud?.machines,
-        cloudUsage: cloud?.usage,
+        cloudMachines: effectiveCloud?.machines,
+        cloudUsage: effectiveCloud?.usage,
         meshEnabled,
         tailscaleState: tailscale?.state,
         webUiBaseUrl,
@@ -149,10 +156,10 @@ export function MeshMachineList({
       }),
     [
       thisMachine,
-      peers,
+      visiblePeers,
       account,
-      cloud?.machines,
-      cloud?.usage,
+      effectiveCloud?.machines,
+      effectiveCloud?.usage,
       meshEnabled,
       tailscale?.state,
       webUiBaseUrl,
@@ -198,13 +205,13 @@ export function MeshMachineList({
   );
 
   const accountCard =
-    (cloud?.machines.filter((m) => m.state !== "deleted").length ?? 0) > 0 || showCloudSlot
+    (effectiveCloud?.machines.filter((m) => m.state !== "deleted").length ?? 0) > 0 || showCloudSlot
       ? null
       : (account?.canvas.card ?? null);
 
   const cloudHoursLabel =
-    cloud?.usage && Number.isFinite(cloud.usage.remaining)
-      ? `${formatCreditHours(cloud.usage.remaining)} left this month`
+    effectiveCloud?.usage && Number.isFinite(effectiveCloud.usage.remaining)
+      ? `${formatCreditHours(effectiveCloud.usage.remaining)} left this month`
       : null;
 
   const filterControl = showFilter ? (
@@ -251,30 +258,30 @@ export function MeshMachineList({
             </div>
           )}
 
-          {cloud?.pendingCreate && (
+          {effectiveCloud?.pendingCreate && (
             <div className="mb-3 flex justify-center">
               <CloudMachineCard
                 machine={{
                   machine_id: "pending",
                   name: "Cloud machine",
-                  size: cloud.pendingCreate.size,
-                  state: cloud.pendingCreate.status === "failed" ? "failed" : "creating",
+                  size: effectiveCloud.pendingCreate.size,
+                  state: effectiveCloud.pendingCreate.status === "failed" ? "failed" : "creating",
                 }}
-                usage={cloud.usage}
-                failure={cloud.pendingCreate.failure ?? null}
-                onFailureAction={cloud.onFailureAction}
+                usage={effectiveCloud.usage}
+                failure={effectiveCloud.pendingCreate.failure ?? null}
+                onFailureAction={effectiveCloud.onFailureAction}
               />
             </div>
           )}
 
-          {!cloud?.pendingCreate && cloud?.slotOpen && (
+          {!effectiveCloud?.pendingCreate && effectiveCloud?.slotOpen && (
             <div className="mb-3 flex justify-center">
               <CloudMachineSlot
-                usage={cloud.usage}
-                isFree={cloud.isFree}
-                onCreateCloud={cloud.onCreateCloud}
-                onPairComputer={cloud.onPairComputer}
-                onCancel={cloud.onCloseSlot}
+                usage={effectiveCloud.usage}
+                isFree={effectiveCloud.isFree}
+                onCreateCloud={effectiveCloud.onCreateCloud}
+                onPairComputer={effectiveCloud.onPairComputer}
+                onCancel={effectiveCloud.onCloseSlot}
               />
             </div>
           )}
@@ -381,7 +388,7 @@ export function MeshMachineList({
                           narrow={narrow}
                           touch={touch}
                           account={account}
-                          cloud={cloud}
+                          cloud={effectiveCloud}
                           onPeerClick={onPeerClick}
                           onGoOnline={onGoOnline}
                           onOpenPeerWebUi={onOpenPeerWebUi}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Archive, Moon, Play, X } from "lucide-react";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import {
   cloudMachineCardView,
   cloudMachineLifecycleActions,
@@ -41,7 +42,12 @@ export interface CloudMachineDrawerProps {
   onDelete: () => Promise<boolean>;
 }
 
-export function CloudMachineDrawer({
+export function CloudMachineDrawer(props: CloudMachineDrawerProps) {
+  if (!useCloudMachinesUiEnabled()) return null;
+  return <CloudMachineDrawerContent {...props} />;
+}
+
+function CloudMachineDrawerContent({
   machine,
   machines,
   usage,

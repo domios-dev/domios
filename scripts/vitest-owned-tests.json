@@ -493,6 +493,7 @@
   "src/lib/cloudMachines/analytics.test.ts",
   "src/lib/cloudMachines/cloudModels.test.ts",
   "src/components/MeshPanel/CloudMachines.wiring.test.tsx",
+  "src/components/MeshPanel/CloudMachines.featureFlag.test.tsx",
   "src/components/MeshPanel/meshViewModeModel.test.ts",
   "src/components/MeshPanel/meshMachineListModel.test.ts",
   "src/components/MeshPanel/MeshMachineList.wiring.test.tsx",

@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __setCloudMachinesUiEnabledForTest } from "../../lib/cloudMachines/featureFlag";
 import type { CloudReceipt, CloudUsagePayload } from "../../lib/cloudMachines/types";
 import { LOCAL_MACHINE_ID } from "../../lib/machinePlacement";
 import { plansAction } from "../billing/purchaseSwitch";
@@ -80,6 +81,7 @@ describe("MeshMachineList wiring", () => {
   let root: Root;
 
   beforeEach(() => {
+    __setCloudMachinesUiEnabledForTest(true);
     window.localStorage.clear();
     host = document.createElement("div");
     document.body.append(host);
@@ -90,6 +92,7 @@ describe("MeshMachineList wiring", () => {
     await act(async () => root.unmount());
     host.remove();
     window.localStorage.clear();
+    __setCloudMachinesUiEnabledForTest(null);
   });
 
   it("shows hours and archive progress in the list and opens top up", async () => {
