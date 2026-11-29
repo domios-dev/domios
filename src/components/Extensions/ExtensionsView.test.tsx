@@ -620,6 +620,10 @@ test("plugin settings save to and reload from the plugin's own settings store", 
       view.host.querySelector<HTMLElement>('[data-testid="extensions-plugin-row"][data-plugin-id="dictation"]')?.click();
     });
     await flush();
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="store-sheet-tabs"] button[data-value="settings"]')?.click();
+    });
+    await flush();
     return view;
   };
 

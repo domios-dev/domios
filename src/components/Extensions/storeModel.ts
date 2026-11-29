@@ -1,15 +1,15 @@
 import type { Tab, Team, Workspace } from "../../lib/types";
-import type { ActiveAppInstance, SavedWorkspaceApp, WorkspaceAppSource } from "../../lib/workspaceApps";
+import type { ActiveAppInstance, AppScope, SavedWorkspaceApp, WorkspaceAppSource } from "../../lib/workspaceApps";
 import type { TemplateSummary } from "../../lib/teamTemplates/startModel";
 import type { CatalogEntry } from "./pluginCatalog";
-import { capabilityKeys, catalogKindLabel } from "./pluginCatalog";
+import { capabilityKeys } from "./pluginCatalog";
 import { pluginCapabilityLabel } from "./CapabilityChip";
 import type { ChannelRecord } from "./types";
 
 export type StoreSection = "apps" | "teams" | "plugins";
 export type AppsFilter = "all" | "running" | "general" | "teams" | "agents";
-export type TeamsFilter = "all" | "running" | "templates";
-export type CardStatusKind = "running" | "installed" | "idle" | "error";
+export type TeamsFilter = "all" | "yours" | "templates";
+export type CardStatusKind = "running" | "stopped" | "needs_setup" | "idle" | "error";
 
 export const CORE_CHANNEL = "codeterm-core";
 export const PLUGINS_CHANNEL = "codeterm-plugins";
@@ -35,10 +35,6 @@ export function sectionSearchPlaceholder(section: StoreSection): string {
     case "plugins":
       return "Search plugins…";
   }
-}
-
-export function sectionEmptyNoun(section: StoreSection): string {
-  return section;
 }
 
 export function isOfficialPlugin(entry: CatalogEntry): boolean {
@@ -67,12 +63,188 @@ export function pluginAddsSummary(entry: CatalogEntry): string | null {
   return `Adds: ${labels.join(", ")}`;
 }
 
-export function pluginDescription(entry: CatalogEntry): string {
-  return entry.pitch?.trim() || entry.description?.trim() || `Domios ${catalogKindLabel(entry)}.`;
+const PLUGIN_SUMMARY_FALLBACKS: Readonly<Record<string, string>> = {
+  claude: "Run Anthropic's Claude Code agent in any tab.",
+  codex: "Run OpenAI's Codex agent in any tab.",
+  cursor: "Run Cursor's coding agent in any tab.",
+  opencode: "Run OpenCode's open-source agent in any tab.",
+  acp: "Connect external agents over the Agent Client Protocol.",
+  aider: "Run Aider's terminal pair-programming agent.",
+  grok: "Run xAI's Grok agent in any tab.",
+  browser: "Agent-driven Chromium tab you can watch and steer live.",
+  analytics: "Token totals, trends, and tab counts across your workspace.",
+  "chat-preprocessor": "Send-time prompt presets that enrich messages before dispatch.",
+  transcriber: "Transcribe voice notes and live dictation locally.",
+  bitwarden: "Use your Bitwarden vault as Domios's default secret store.",
+  git: "Live branch status, diffs, and worktree checks.",
+  lark: "Voice input and local dictation trigger for agent tabs.",
+  pebble: "Connect Pebble tasks and updates directly to your teams.",
+  telegram: "Route Domios notifications and replies through Telegram.",
+  "telegram-client": "Route Domios notifications and replies through Telegram.",
+  linear: "Sync team issues and PR links directly into plans.",
+};
+
+const PLUGIN_BRAND_ACCENTS: Readonly<Record<string, string>> = {
+  claude: "#d97757",
+  codex: "#10a37f",
+  cursor: "#7c8cf8",
+  opencode: "#60a5fa",
+  browser: "#38bdf8",
+  git: "#f97316",
+  transcriber: "#a78bfa",
+  bitwarden: "#3b82f6",
+  analytics: "#34d399",
+  lark: "#f59e0b",
+  pebble: "#f472b6",
+  telegram: "#38bdf8",
+  "telegram-client": "#38bdf8",
+  linear: "#818cf8",
+  aider: "#22c55e",
+  grok: "#e5e7eb",
+  "chat-preprocessor": "#a78bfa",
+  acp: "#94a3b8",
+};
+
+const APP_ICON_ACCENTS: Readonly<Record<string, string>> = {
+  gamepad: "#f472b6",
+  film: "#f472b6",
+  music: "#f472b6",
+  video: "#f472b6",
+  headphones: "#f472b6",
+  palette: "#f472b6",
+  chart: "#34d399",
+  database: "#34d399",
+  cpu: "#34d399",
+  layers: "#34d399",
+  git: "#f97316",
+  code: "#f97316",
+  terminal: "#f97316",
+  wrench: "#f97316",
+  sliders: "#f97316",
+  globe: "#38bdf8",
+  compass: "#38bdf8",
+  radio: "#38bdf8",
+  rocket: "#38bdf8",
+  zap: "#f59e0b",
+  bot: "#a78bfa",
+  sparkles: "#a78bfa",
+  users: "#60a5fa",
+  shield: "#60a5fa",
+  layout: "#818cf8",
+  monitor: "#818cf8",
+  box: "#818cf8",
+  folder: "#818cf8",
+};
+
+export function pluginBrandAccent(entry: Pick<CatalogEntry, "id" | "iconColor">): string | null {
+  const explicit = entry.iconColor?.trim();
+  if (explicit && explicit !== "currentColor") return explicit;
+  return PLUGIN_BRAND_ACCENTS[entry.id.toLowerCase()] ?? null;
 }
 
-export function selectFeaturedPlugins(entries: readonly CatalogEntry[], limit = 3): CatalogEntry[] {
-  const uninstalled = entries.filter((entry) => !entry.installed && entry.inMarketplace);
+export function appIconAccent(icon: string | null | undefined): string | null {
+  if (!icon) return null;
+  return APP_ICON_ACCENTS[icon.trim().toLowerCase()] ?? null;
+}
+
+const JARGON_PATTERN = /whisper\.cpp|ggml-[^\s,.;)]*\.bin|\bparakeet\b|`\s*(?:domios|codeterm)\s+[^`]+`/i;
+
+export function sanitizeStoreCopy(raw: string | null | undefined): string {
+  if (!raw) return "";
+  let text = raw
+    .replace(/\bCodeTerm\b/g, "Domios")
+    .replace(/\bcodeterm(?=\s)/g, "domios")
+    .replace(/\s*See\s+`?(?:domios|codeterm)\s+docs\b[^.]*\.?/gi, "")
+    .replace(/\s*Run\s+`?(?:domios|codeterm)\s+plugin\b[^.]*\.?/gi, "")
+    .replace(/`(?:domios|codeterm)\s+[^`]+`/gi, "")
+    .replace(/\s*\([^)]*(?:whisper\.cpp|ggml-|parakeet)[^)]*\)/gi, "")
+    .replace(/`([^`]*)`/g, "$1");
+
+  const sentences = splitSentences(text);
+  const cleaned = sentences
+    .filter((sentence) => !JARGON_PATTERN.test(sentence))
+    .join(" ")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,;!?])/g, "$1")
+    .trim();
+
+  if (cleaned) return cleaned;
+  return text
+    .replace(/whisper\.cpp/gi, "local transcription")
+    .replace(/ggml-[^\s,.;)]*\.bin/gi, "model file")
+    .replace(/\bParakeet\b/gi, "speech engine")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function splitSentences(text: string): string[] {
+  const parts: string[] = [];
+  const regex = /[^.!?]+[.!?]+|[^.!?]+$/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    const trimmed = match[0].trim();
+    if (trimmed) parts.push(trimmed);
+  }
+  return parts;
+}
+
+function capabilitySummaryFallback(entry: CatalogEntry): string {
+  const caps = entry.capabilities ?? {};
+  if (caps.agent_provider) return "Run this AI agent harness inside Domios tabs.";
+  if (caps.secret_backend) return "Connect an external secret vault to Domios.";
+  if (caps.transcriber) return "Transcribe voice notes and live dictation.";
+  if (caps.local_recording_trigger) return "Trigger local microphone recording for agent tabs.";
+  if (caps.chat_preprocessor) return "Transform and enrich outgoing chat messages.";
+  if (caps.chat_backend) return "Drive a dedicated chat tab inside Domios.";
+  if (caps.glance_view) return "Add a quick-glance status panel in Domios.";
+  if (caps.view) return "Add an interactive tool panel inside Domios.";
+  return "Extend Domios with additional capabilities.";
+}
+
+const MAX_SUMMARY_LENGTH = 90;
+
+export function pluginDescription(entry: CatalogEntry): string {
+  const known = PLUGIN_SUMMARY_FALLBACKS[entry.id.toLowerCase()];
+  const raw = entry.pitch?.trim() || entry.description?.trim() || "";
+  if (!raw) {
+    return known ?? capabilitySummaryFallback(entry);
+  }
+  const sanitized = sanitizeStoreCopy(raw);
+  if (!sanitized) {
+    return known ?? capabilitySummaryFallback(entry);
+  }
+  if (sanitized.length <= MAX_SUMMARY_LENGTH) {
+    return sanitized;
+  }
+  const firstSentence = splitSentences(sanitized)[0] ?? sanitized;
+  if (firstSentence.length <= MAX_SUMMARY_LENGTH) {
+    return firstSentence;
+  }
+  if (known) return known;
+  const clauseMatch = firstSentence.slice(0, MAX_SUMMARY_LENGTH).match(/^(.{35,}?)(?:[,;—:]|\s-\s)/);
+  if (clauseMatch?.[1]) {
+    const clause = clauseMatch[1].trim();
+    return /[.!?]$/.test(clause) ? clause : `${clause}.`;
+  }
+  const cut = firstSentence.slice(0, MAX_SUMMARY_LENGTH).replace(/\s+\S*$/, "").trim();
+  return /[.!?]$/.test(cut) ? cut : `${cut}.`;
+}
+
+export function pluginOverviewDescription(entry: CatalogEntry): string {
+  const raw = entry.description?.trim() || entry.pitch?.trim() || "";
+  const sanitized = sanitizeStoreCopy(raw);
+  if (sanitized) return sanitized;
+  return PLUGIN_SUMMARY_FALLBACKS[entry.id.toLowerCase()] ?? capabilitySummaryFallback(entry);
+}
+
+export function selectFeaturedPlugins(
+  entries: readonly CatalogEntry[],
+  limit = 3,
+  excludeIds?: ReadonlySet<string>,
+): CatalogEntry[] {
+  const uninstalled = entries.filter(
+    (entry) => !entry.installed && entry.inMarketplace && !excludeIds?.has(entry.id),
+  );
   const sorted = [...uninstalled].sort((a, b) => {
     const aOfficial = isOfficialPlugin(a) ? 0 : 1;
     const bOfficial = isOfficialPlugin(b) ? 0 : 1;
@@ -85,60 +257,138 @@ export function selectFeaturedPlugins(entries: readonly CatalogEntry[], limit = 
 export interface PluginGroup {
   key: string;
   label: string;
-  channel?: string;
-  installedCount: number;
   entries: CatalogEntry[];
 }
 
-function pluginChannelLabel(channel: string): string {
-  if (channel === CORE_CHANNEL) return "Core";
-  if (channel === PLUGINS_CHANNEL) return "Domios Official";
-  return channel;
+export interface PluginAllPartition {
+  needsAttention: CatalogEntry[];
+  featured: CatalogEntry[];
+  agents: CatalogEntry[];
+  capabilityGroups: PluginGroup[];
+  system: CatalogEntry[];
 }
 
-function pluginGroupRank(group: { key: string; label: string }): string {
-  if (group.key === `channel:${CORE_CHANNEL}`) return "0";
-  if (group.key === "bundled") return "1";
-  if (group.key === "workspace") return "2";
-  if (group.key === `channel:${PLUGINS_CHANNEL}`) return "3";
-  if (group.key.startsWith("channel:")) return `4:${group.label}`;
-  return "5";
+const SYSTEM_INFRA_IDS = new Set(["acp"]);
+const BROWSING_IDS = new Set(["browser", "playwright", "testing"]);
+const VOICE_IDS = new Set(["transcriber", "lark", "dictation", "whisper", "voice"]);
+const INSIGHTS_IDS = new Set(["analytics", "git", "telemetry", "usage"]);
+const CHAT_IDS = new Set(["chat-preprocessor"]);
+
+export function isSystemInfraPlugin(entry: CatalogEntry): boolean {
+  const id = entry.id.toLowerCase();
+  if (SYSTEM_INFRA_IDS.has(id)) return true;
+  if (entry.system && !entry.capabilities?.agent_provider && !BROWSING_IDS.has(id) && !INSIGHTS_IDS.has(id) && !VOICE_IDS.has(id) && !CHAT_IDS.has(id)) {
+    return true;
+  }
+  return false;
+}
+
+export function isAgentHarnessPlugin(entry: CatalogEntry): boolean {
+  if (isSystemInfraPlugin(entry)) return false;
+  return entry.capabilities?.agent_provider === true;
+}
+
+type CapabilityCategoryKey = "browsing" | "voice" | "integrations" | "insights" | "chat";
+
+const CAPABILITY_GROUP_ORDER: ReadonlyArray<{ key: CapabilityCategoryKey; label: string }> = [
+  { key: "browsing", label: "Browsing and testing" },
+  { key: "voice", label: "Voice" },
+  { key: "integrations", label: "Integrations" },
+  { key: "insights", label: "Insights" },
+  { key: "chat", label: "Chat" },
+];
+
+export function pluginCapabilityCategory(entry: CatalogEntry): CapabilityCategoryKey {
+  const id = entry.id.toLowerCase();
+  const caps = entry.capabilities ?? {};
+  if (BROWSING_IDS.has(id) || /browser|playwright|test/i.test(id)) return "browsing";
+  if (VOICE_IDS.has(id) || caps.transcriber || caps.local_recording_trigger || /voice|dictat|whisper|transcrib/i.test(id)) {
+    return "voice";
+  }
+  if (INSIGHTS_IDS.has(id) || /analytic|telemetry|usage/i.test(id)) return "insights";
+  if (CHAT_IDS.has(id) || caps.chat_preprocessor || caps.chat_backend) return "chat";
+  return "integrations";
+}
+
+export function groupPluginsByCapability(
+  entries: readonly CatalogEntry[],
+  excludeIds?: ReadonlySet<string>,
+): PluginGroup[] {
+  const buckets = new Map<CapabilityCategoryKey, CatalogEntry[]>();
+  for (const entry of entries) {
+    if (excludeIds?.has(entry.id)) continue;
+    const key = pluginCapabilityCategory(entry);
+    const list = buckets.get(key) ?? [];
+    list.push(entry);
+    buckets.set(key, list);
+  }
+  const result: PluginGroup[] = [];
+  for (const def of CAPABILITY_GROUP_ORDER) {
+    const list = buckets.get(def.key);
+    if (list && list.length > 0) {
+      result.push({ key: def.key, label: def.label, entries: list });
+    }
+  }
+  return result;
+}
+
+export function partitionPluginsForAll(
+  entries: readonly CatalogEntry[],
+  options: {
+    hasUpdate: (entry: CatalogEntry) => boolean;
+    needsSetup: (entry: CatalogEntry) => boolean;
+  },
+): PluginAllPartition {
+  const needsAttention: CatalogEntry[] = [];
+  const attentionIds = new Set<string>();
+  const agents: CatalogEntry[] = [];
+  const agentIds = new Set<string>();
+  const system: CatalogEntry[] = [];
+  const systemIds = new Set<string>();
+
+  for (const entry of entries) {
+    const loadFailure = Boolean(entry.loadError && !entry.loadError.keptPrevious);
+    const updatable = entry.installed && options.hasUpdate(entry);
+    const setupNeeded = entry.installed && options.needsSetup(entry);
+    if (updatable || setupNeeded || loadFailure) {
+      needsAttention.push(entry);
+      attentionIds.add(entry.id);
+    }
+    if (isSystemInfraPlugin(entry)) {
+      system.push(entry);
+      systemIds.add(entry.id);
+    } else if (isAgentHarnessPlugin(entry)) {
+      agents.push(entry);
+      agentIds.add(entry.id);
+    }
+  }
+
+  const featuredExclude = new Set<string>([...attentionIds, ...systemIds]);
+  const featured = selectFeaturedPlugins(entries, 3, featuredExclude);
+  const featuredIds = new Set(featured.map((entry) => entry.id));
+
+  // Installed agents render in the horizontal Agents strip; uninstalled agents can appear in Featured or Agents.
+  const visibleAgents = agents.filter((entry) => !featuredIds.has(entry.id));
+
+  const groupExclude = new Set<string>([
+    ...attentionIds,
+    ...featuredIds,
+    ...agentIds,
+    ...systemIds,
+  ]);
+  const capabilityGroups = groupPluginsByCapability(entries, groupExclude);
+
+  return {
+    needsAttention,
+    featured,
+    agents: visibleAgents,
+    capabilityGroups,
+    system,
+  };
 }
 
 export function groupPlugins(entries: readonly CatalogEntry[], excludeIds?: ReadonlySet<string>): PluginGroup[] {
-  const groups = new Map<string, PluginGroup>();
-  for (const entry of entries) {
-    if (excludeIds?.has(entry.id)) continue;
-    const key = entry.channel
-      ? `channel:${entry.channel}`
-      : entry.dev
-        ? "workspace"
-        : entry.system
-          ? "bundled"
-          : entry.installed
-            ? "installed"
-            : "marketplace";
-    const label = entry.channel
-      ? pluginChannelLabel(entry.channel)
-      : entry.dev
-        ? "Workspace"
-        : entry.system
-          ? "Core"
-          : entry.installed
-            ? "Installed"
-            : "Marketplace";
-    const group = groups.get(key) ?? {
-      key,
-      label,
-      channel: entry.channel ?? undefined,
-      installedCount: 0,
-      entries: [],
-    };
-    group.entries.push(entry);
-    if (entry.installed) group.installedCount += 1;
-    groups.set(key, group);
-  }
-  return [...groups.values()].sort((a, b) => pluginGroupRank(a).localeCompare(pluginGroupRank(b)));
+  return groupPluginsByCapability(entries, excludeIds);
 }
 
 export function filterChannels(channels: readonly ChannelRecord[], query: string): ChannelRecord[] {
@@ -158,7 +408,7 @@ export type AppOwnerKind = "general" | "team" | "agent";
 
 export interface StoreAppWireExtra {
   owner_kind?: string | null;
-  scope?: string | null;
+  scope?: string | AppScope | null;
   team_id?: string | null;
   owner_team_id?: string | null;
   owner_tab_id?: string | null;
@@ -168,12 +418,25 @@ export interface StoreAppWireExtra {
   agent_type?: string | null;
 }
 
-export type StoreActiveApp = ActiveAppInstance & StoreAppWireExtra;
-export type StoreSavedApp = SavedWorkspaceApp & StoreAppWireExtra;
+export type StoreActiveApp = Omit<ActiveAppInstance, "scope"> & StoreAppWireExtra;
+export type StoreSavedApp = Omit<SavedWorkspaceApp, "scope"> & StoreAppWireExtra;
 
 export interface StoreAppsListResponse {
   active: StoreActiveApp[];
   saved: StoreSavedApp[];
+}
+
+export interface StoreAppInstance {
+  appId: string;
+  workspaceId: string;
+  ownerKind: AppOwnerKind;
+  ownerId: string;
+  ownerName: string;
+  teamId: string | null;
+  ownerTabId: string | null;
+  agentType: string | null;
+  createdAt: number;
+  raw: StoreActiveApp;
 }
 
 export interface StoreAppItem {
@@ -184,10 +447,11 @@ export interface StoreAppItem {
   icon: string | null;
   workspaceId: string;
   slug: string | null;
-  status: "running" | null;
+  status: "running" | "stopped" | null;
   ownerKind: AppOwnerKind;
   ownerId: string;
   ownerName: string;
+  ownerKinds: AppOwnerKind[];
   teamId: string | null;
   ownerTabId: string | null;
   agentType: string | null;
@@ -196,6 +460,8 @@ export interface StoreAppItem {
   openHandles: string[];
   source: WorkspaceAppSource;
   protocolVersion: number;
+  createdAt: number;
+  instances: StoreAppInstance[];
   activeInstance: StoreActiveApp | null;
   savedApp: StoreSavedApp | null;
 }
@@ -218,6 +484,18 @@ export interface MuxContextSnapshot {
   activeWorkspaceId: string | null;
 }
 
+function scopeKindAndIds(scope: string | AppScope | null | undefined): {
+  kind: string;
+  teamId: string | null;
+  tabId: string | null;
+} {
+  if (!scope) return { kind: "", teamId: null, tabId: null };
+  if (typeof scope === "string") return { kind: scope.trim().toLowerCase(), teamId: null, tabId: null };
+  if (scope.kind === "team") return { kind: "team", teamId: scope.team_id, tabId: null };
+  if (scope.kind === "tab") return { kind: "agent", teamId: null, tabId: scope.tab_id };
+  return { kind: "general", teamId: null, tabId: null };
+}
+
 function resolveAppOwner(
   record: StoreAppWireExtra & {
     workspace_id: string;
@@ -238,13 +516,14 @@ function resolveAppOwner(
   const workspacesById = new Map(mux.workspaces.map((ws) => [ws.id, ws]));
   const generalWorkspace = mux.workspaces.find((ws) => ws.protected) ?? null;
 
-  const rawKind = (record.owner_kind ?? record.scope ?? "").trim().toLowerCase();
-  const explicitTeamId = record.team_id ?? record.owner_team_id ?? null;
+  const parsedScope = scopeKindAndIds(record.scope);
+  const rawKind = (record.owner_kind ?? parsedScope.kind ?? "").trim().toLowerCase();
+  const explicitTeamId = record.team_id ?? record.owner_team_id ?? parsedScope.teamId ?? null;
   const bundledTeamId = record.bundled_by_team ?? null;
   const bundledTeam = bundledTeamId ? teamsById.get(bundledTeamId) : null;
   const bundledByTeamName = record.bundled_by_team_name?.trim() || bundledTeam?.name?.trim() || bundledTeamId;
 
-  const explicitTabId = record.owner_tab_id ?? record.controller_tab_id ?? null;
+  const explicitTabId = record.owner_tab_id ?? parsedScope.tabId ?? record.controller_tab_id ?? null;
   const ownerTab = explicitTabId ? mux.tabs[explicitTabId] : undefined;
 
   if (rawKind === "team" || explicitTeamId || (!rawKind && bundledTeamId)) {
@@ -263,7 +542,7 @@ function resolveAppOwner(
     };
   }
 
-  if (rawKind === "agent" || explicitTabId) {
+  if (rawKind === "agent" || rawKind === "tab" || explicitTabId) {
     const tabId = explicitTabId ?? "agent";
     const ownerName = record.owner_name?.trim() || ownerTab?.title?.trim() || record.controller_tab_title?.trim() || tabId;
     return {
@@ -318,6 +597,38 @@ function resolveAppOwner(
   };
 }
 
+function toStoreAppInstance(instance: StoreActiveApp, mux: MuxContextSnapshot): StoreAppInstance {
+  const owner = resolveAppOwner(instance, mux);
+  return {
+    appId: instance.app_id,
+    workspaceId: instance.workspace_id,
+    ownerKind: owner.ownerKind,
+    ownerId: owner.ownerId,
+    ownerName: owner.ownerName,
+    teamId: owner.teamId,
+    ownerTabId: owner.ownerTabId,
+    agentType: owner.agentType,
+    createdAt: instance.created_at ?? 0,
+    raw: instance,
+  };
+}
+
+function collectOwnerKinds(
+  primary: AppOwnerKind,
+  instances: readonly StoreAppInstance[],
+  savedApp: StoreSavedApp | null,
+): AppOwnerKind[] {
+  const kinds = new Set<AppOwnerKind>([primary]);
+  for (const inst of instances) kinds.add(inst.ownerKind);
+  if (savedApp?.bundled_by_team) kinds.add("team");
+  for (const scope of savedApp?.installed_scopes ?? []) {
+    if (scope.kind === "general") kinds.add("general");
+    else if (scope.kind === "team") kinds.add("team");
+    else if (scope.kind === "tab") kinds.add("agent");
+  }
+  return [...kinds];
+}
+
 export function buildStoreAppItems(
   response: StoreAppsListResponse,
   mux: MuxContextSnapshot,
@@ -326,82 +637,106 @@ export function buildStoreAppItems(
   const saved = Array.isArray(response.saved) ? response.saved : [];
   const items: StoreAppItem[] = [];
   const matchedActiveIds = new Set<string>();
+  const seenSlugs = new Set<string>();
 
   for (const savedApp of saved) {
-    const running = active.find(
-      (instance) => instance.workspace_id === savedApp.workspace_id && instance.slug === savedApp.slug,
-    ) ?? null;
-    if (running) matchedActiveIds.add(running.app_id);
+    if (savedApp.slug && seenSlugs.has(savedApp.slug)) continue;
+    if (savedApp.slug) seenSlugs.add(savedApp.slug);
 
-    const savedWorkspaceId = savedApp.workspace_id ?? running?.workspace_id ?? "";
+    const matchingActive = active
+      .filter((instance) => Boolean(savedApp.slug) && instance.slug === savedApp.slug)
+      .sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0));
+    for (const inst of matchingActive) matchedActiveIds.add(inst.app_id);
+
+    const instances = matchingActive.map((inst) => toStoreAppInstance(inst, mux));
+    const latest = matchingActive[0] ?? null;
+
+    const savedWorkspaceId = savedApp.workspace_id ?? latest?.workspace_id ?? "";
     const mergedWire: StoreAppWireExtra & {
       workspace_id: string;
       controller_tab_id?: string | null;
       controller_tab_title?: string | null;
     } = {
       workspace_id: savedWorkspaceId,
-      owner_kind: savedApp.owner_kind ?? running?.owner_kind,
-      scope: savedApp.scope ?? running?.scope,
-      team_id: savedApp.team_id ?? running?.team_id,
-      owner_team_id: savedApp.owner_team_id ?? running?.owner_team_id,
-      owner_tab_id: savedApp.owner_tab_id ?? running?.owner_tab_id,
-      owner_name: savedApp.owner_name ?? running?.owner_name,
-      bundled_by_team: savedApp.bundled_by_team ?? running?.bundled_by_team,
-      bundled_by_team_name: savedApp.bundled_by_team_name ?? running?.bundled_by_team_name,
-      agent_type: savedApp.agent_type ?? running?.agent_type,
-      controller_tab_id: running?.controller_tab_id,
-      controller_tab_title: running?.controller_tab_title,
+      owner_kind: savedApp.owner_kind ?? latest?.owner_kind,
+      scope: savedApp.scope ?? latest?.scope,
+      team_id: savedApp.team_id ?? latest?.team_id,
+      owner_team_id: savedApp.owner_team_id ?? latest?.owner_team_id,
+      owner_tab_id: savedApp.owner_tab_id ?? latest?.owner_tab_id,
+      owner_name: savedApp.owner_name ?? latest?.owner_name,
+      bundled_by_team: savedApp.bundled_by_team ?? latest?.bundled_by_team,
+      bundled_by_team_name: savedApp.bundled_by_team_name ?? latest?.bundled_by_team_name,
+      agent_type: savedApp.agent_type ?? latest?.agent_type,
+      controller_tab_id: latest?.controller_tab_id,
+      controller_tab_title: latest?.controller_tab_title,
     };
     const owner = resolveAppOwner(mergedWire, mux);
     items.push({
-      id: savedApp.id || `${savedWorkspaceId}:${savedApp.slug}`,
-      key: `saved:${savedWorkspaceId}:${savedApp.slug}`,
-      title: running?.title || savedApp.title,
-      description: running?.description?.trim() || savedApp.description?.trim() || "Saved workspace app.",
-      icon: running?.icon ?? savedApp.icon ?? null,
+      id: savedApp.id || savedApp.slug || `${savedWorkspaceId}:${savedApp.title}`,
+      key: savedApp.slug ? `saved:${savedApp.slug}` : `saved:${savedApp.id}`,
+      title: latest?.title || savedApp.title,
+      description: sanitizeStoreCopy(latest?.description?.trim() || savedApp.description?.trim()) || "Saved workspace app.",
+      icon: latest?.icon ?? savedApp.icon ?? null,
       workspaceId: savedWorkspaceId,
       slug: savedApp.slug,
-      status: running ? "running" : null,
+      status: instances.length > 0 ? "running" : null,
       ownerKind: owner.ownerKind,
       ownerId: owner.ownerId,
       ownerName: owner.ownerName,
+      ownerKinds: collectOwnerKinds(owner.ownerKind, instances, savedApp),
       teamId: owner.teamId,
       ownerTabId: owner.ownerTabId,
       agentType: owner.agentType,
       bundledByTeam: mergedWire.bundled_by_team ?? null,
       bundledByTeamName: owner.bundledByTeamName,
-      openHandles: running?.open_handles ?? savedApp.open_handles ?? [],
-      source: running?.source ?? savedApp.source,
+      openHandles: latest?.open_handles ?? savedApp.open_handles ?? [],
+      source: latest?.source ?? savedApp.source,
       protocolVersion: savedApp.protocol_version ?? 1,
-      activeInstance: running,
+      createdAt: latest?.created_at ?? savedApp.updated_at ?? savedApp.created_at ?? 0,
+      instances,
+      activeInstance: latest,
       savedApp,
     });
   }
 
+  const ephemeralByKey = new Map<string, StoreActiveApp[]>();
   for (const instance of active) {
     if (matchedActiveIds.has(instance.app_id)) continue;
-    const owner = resolveAppOwner(instance, mux);
+    const key = instance.slug ? `ephemeral:${instance.slug}` : `active:${instance.app_id}`;
+    const list = ephemeralByKey.get(key) ?? [];
+    list.push(instance);
+    ephemeralByKey.set(key, list);
+  }
+
+  for (const [key, group] of ephemeralByKey.entries()) {
+    const sorted = [...group].sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0));
+    const latest = sorted[0];
+    const instances = sorted.map((inst) => toStoreAppInstance(inst, mux));
+    const owner = resolveAppOwner(latest, mux);
     items.push({
-      id: instance.app_id,
-      key: `active:${instance.app_id}`,
-      title: instance.title,
-      description: instance.description?.trim() || "Running ephemeral workspace app.",
-      icon: instance.icon ?? null,
-      workspaceId: instance.workspace_id,
-      slug: instance.slug ?? null,
+      id: latest.app_id,
+      key,
+      title: latest.title,
+      description: sanitizeStoreCopy(latest.description?.trim()) || "Running workspace app.",
+      icon: latest.icon ?? null,
+      workspaceId: latest.workspace_id,
+      slug: latest.slug ?? null,
       status: "running",
       ownerKind: owner.ownerKind,
       ownerId: owner.ownerId,
       ownerName: owner.ownerName,
+      ownerKinds: collectOwnerKinds(owner.ownerKind, instances, null),
       teamId: owner.teamId,
       ownerTabId: owner.ownerTabId,
       agentType: owner.agentType,
-      bundledByTeam: instance.bundled_by_team ?? null,
+      bundledByTeam: latest.bundled_by_team ?? null,
       bundledByTeamName: owner.bundledByTeamName,
-      openHandles: instance.open_handles ?? [],
-      source: instance.source,
+      openHandles: latest.open_handles ?? [],
+      source: latest.source,
       protocolVersion: 1,
-      activeInstance: instance,
+      createdAt: latest.created_at ?? 0,
+      instances,
+      activeInstance: latest,
       savedApp: null,
     });
   }
@@ -409,24 +744,53 @@ export function buildStoreAppItems(
   return items.sort((a, b) => a.title.localeCompare(b.title));
 }
 
+function matchesAppQuery(item: StoreAppItem, q: string): boolean {
+  if (!q) return true;
+  const instanceOwners = item.instances.map((inst) => inst.ownerName).join(" ");
+  return [item.title, item.description, item.ownerName, item.bundledByTeamName ?? "", instanceOwners, item.slug ?? ""]
+    .join(" ")
+    .toLowerCase()
+    .includes(q);
+}
+
+export function filterFlatStoreApps(
+  items: readonly StoreAppItem[],
+  filter: AppsFilter,
+  query: string,
+): StoreAppItem[] {
+  const q = query.trim().toLowerCase();
+  const filtered = items.filter((item) => {
+    if (filter === "running" && item.status !== "running" && item.status !== "stopped") return false;
+    if (filter === "general" && !item.ownerKinds.includes("general")) return false;
+    if (filter === "teams" && !item.ownerKinds.includes("team")) return false;
+    if (filter === "agents" && !item.ownerKinds.includes("agent")) return false;
+    return matchesAppQuery(item, q);
+  });
+  if (filter === "running") {
+    return [...filtered].sort((a, b) => {
+      if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+      return a.title.localeCompare(b.title);
+    });
+  }
+  return filtered;
+}
+
+export function formatInstanceStartTime(createdAt: number): string {
+  if (!createdAt || !Number.isFinite(createdAt)) return "";
+  const ms = createdAt < 1e12 ? createdAt * 1000 : createdAt;
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return "";
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `started ${hh}:${mm}`;
+}
+
 export function filterAndGroupStoreApps(
   items: readonly StoreAppItem[],
   filter: AppsFilter,
   query: string,
 ): StoreAppGroup[] {
-  const q = query.trim().toLowerCase();
-  const filtered = items.filter((item) => {
-    if (filter === "running" && item.status !== "running") return false;
-    if (filter === "general" && item.ownerKind !== "general") return false;
-    if (filter === "teams" && item.ownerKind !== "team") return false;
-    if (filter === "agents" && item.ownerKind !== "agent") return false;
-    if (!q) return true;
-    return [item.title, item.description, item.ownerName, item.slug ?? ""]
-      .join(" ")
-      .toLowerCase()
-      .includes(q);
-  });
-
+  const filtered = filterFlatStoreApps(items, filter, query);
   const groups = new Map<string, StoreAppGroup>();
   for (const item of filtered) {
     const existing = groups.get(item.ownerId);
@@ -458,6 +822,20 @@ export function filterAndGroupStoreApps(
     });
 }
 
+export interface LiveTeamMember {
+  tabId: string;
+  title: string;
+  role: string;
+  agentType: string | null;
+}
+
+export interface LiveTeamAppRef {
+  id: string;
+  title: string;
+  icon: string | null;
+  running: boolean;
+}
+
 export interface LiveTeamCardModel {
   id: string;
   name: string;
@@ -466,24 +844,26 @@ export interface LiveTeamCardModel {
   status: "running" | "idle";
   description: string;
   meta: string;
+  members: LiveTeamMember[];
   memberTitles: string[];
+  apps: LiveTeamAppRef[];
   appCount: number;
   anchorTabId: string | null;
 }
 
 export function buildLiveTeamModels(
   mux: MuxContextSnapshot,
-  appCountByTeam: ReadonlyMap<string, number>,
+  appsByTeam: ReadonlyMap<string, readonly LiveTeamAppRef[]>,
 ): LiveTeamCardModel[] {
   const workspacesById = new Map(mux.workspaces.map((ws) => [ws.id, ws]));
   return mux.teams.map((team) => {
-    const members = Object.values(mux.tabs).filter((tab) => tab.team_id === team.id);
-    const running = members.some(
-      (tab) => tab.agent_state?.state === "working" || tab.agent_state?.state === "question",
-    ) || team.lifecycle === "active";
+    const teamTabs = Object.values(mux.tabs).filter((tab) => tab.team_id === team.id);
+    const running =
+      teamTabs.some((tab) => tab.agent_state?.state === "working" || tab.agent_state?.state === "question") ||
+      team.lifecycle === "active";
 
-    const managers = members.filter((tab) => tab.role === "Manager");
-    const workers = members.filter((tab) => tab.role != null && tab.role !== "Manager");
+    const managers = teamTabs.filter((tab) => tab.role === "Manager");
+    const workers = teamTabs.filter((tab) => tab.role != null && tab.role !== "Manager");
     const roleParts: string[] = [];
     for (const mgr of managers.slice(0, 3)) {
       const label = mgr.role_profile?.trim() || mgr.title.trim();
@@ -493,16 +873,23 @@ export function buildLiveTeamModels(
       roleParts.push(`${workers.length} ${workers.length === 1 ? "worker" : "workers"}`);
     }
     if (roleParts.length === 0) {
-      roleParts.push(members.length > 0 ? `${members.length} ${members.length === 1 ? "member" : "members"}` : "No active members");
+      roleParts.push(teamTabs.length > 0 ? `${teamTabs.length} ${teamTabs.length === 1 ? "member" : "members"}` : "No active members");
     }
 
-    const appCount = appCountByTeam.get(team.id) ?? 0;
+    const apps = [...(appsByTeam.get(team.id) ?? [])];
+    const appCount = apps.length;
     const metaParts = [roleParts.join(", ")];
     if (appCount > 0) metaParts.push(`${appCount} ${appCount === 1 ? "app" : "apps"}`);
 
     const workspace = workspacesById.get(team.workspace_id);
     const workspaceName = workspace?.name?.trim() || "Workspace";
-    const anchorTab = managers[0] ?? members[0] ?? null;
+    const anchorTab = managers[0] ?? teamTabs[0] ?? null;
+    const members: LiveTeamMember[] = teamTabs.map((tab) => ({
+      tabId: tab.id,
+      title: tab.title.trim() || tab.id,
+      role: tab.role_profile?.trim() || tab.role || "Agent",
+      agentType: tab.agent_type ?? null,
+    }));
 
     return {
       id: team.id,
@@ -510,9 +897,11 @@ export function buildLiveTeamModels(
       workspaceId: team.workspace_id,
       workspaceName,
       status: running ? "running" : "idle",
-      description: `Active team in ${workspaceName}.`,
+      description: `Coordinate agents and shared apps in ${workspaceName}.`,
       meta: metaParts.join(" · "),
-      memberTitles: members.map((tab) => tab.title.trim()).filter(Boolean),
+      members,
+      memberTitles: members.map((member) => member.title),
+      apps,
       appCount,
       anchorTabId: anchorTab?.id ?? null,
     };
@@ -534,8 +923,8 @@ export function templateCardMeta(template: TemplateSummary): string {
 }
 
 export function monogramFor(title: string): string {
-  const words = title.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "?";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0] ?? ""}${words[1][0] ?? ""}`.toUpperCase();
+  const trimmed = title.trim();
+  if (!trimmed) return "?";
+  const first = trimmed.match(/[A-Za-z0-9]/);
+  return (first?.[0] ?? trimmed[0]).toUpperCase();
 }

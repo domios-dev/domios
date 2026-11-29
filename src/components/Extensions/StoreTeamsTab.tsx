@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Users } from "lucide-react";
+import { AppWindow, Bot, CalendarClock, Sparkles, Users } from "lucide-react";
 import { teamTemplatesTransport } from "../../lib/transport/orchestrationRuntime";
 import { openTemplatePreview } from "../../lib/teamTemplates/pendingPreview";
 import { templateSource, templateTitle, type TemplateSummary } from "../../lib/teamTemplates/startModel";
+import { AgentIcon } from "../AgentIcon";
+import { AppIcon } from "../Apps/appIcons";
 import { TemplateIcon } from "../TeamTemplates/TemplateIcon";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
-import { HubCard } from "./HubCard";
+import { HubCard, StatusInline, TeamMemberStack } from "./HubCard";
 import { HubDetailSheet } from "./HubDetailSheet";
 import {
   buildLiveTeamModels,
   buildStoreAppItems,
+  sanitizeStoreCopy,
   templateCardMeta,
+  type LiveTeamAppRef,
   type LiveTeamCardModel,
   type TeamsFilter,
 } from "./storeModel";
@@ -23,6 +27,7 @@ type TeamSelection =
 
 export function StoreTeamsTab({
   visible,
+  refreshNonce = 0,
   appsData,
   filter,
   query,
@@ -31,6 +36,7 @@ export function StoreTeamsTab({
   onSelectId,
 }: {
   visible: boolean;
+  refreshNonce?: number;
   appsData: StoreAppsData;
   filter: TeamsFilter;
   query: string;
@@ -67,27 +73,33 @@ export function StoreTeamsTab({
     const controller = new AbortController();
     void loadTemplates(controller.signal);
     return () => controller.abort();
-  }, [visible, loadTemplates]);
+  }, [visible, refreshNonce, loadTemplates]);
 
-  const appCountByTeam = useMemo(() => {
-    const counts = new Map<string, number>();
+  const appsByTeam = useMemo(() => {
+    const map = new Map<string, LiveTeamAppRef[]>();
     for (const app of buildStoreAppItems(appsData.response, mux)) {
       if (!app.teamId) continue;
-      counts.set(app.teamId, (counts.get(app.teamId) ?? 0) + 1);
+      const list = map.get(app.teamId) ?? [];
+      list.push({
+        id: app.id,
+        title: app.title,
+        icon: app.icon,
+        running: app.status === "running",
+      });
+      map.set(app.teamId, list);
     }
-    return counts;
+    return map;
   }, [appsData.response, mux]);
 
-  const liveTeams = useMemo(() => buildLiveTeamModels(mux, appCountByTeam), [mux, appCountByTeam]);
+  const liveTeams = useMemo(() => buildLiveTeamModels(mux, appsByTeam), [mux, appsByTeam]);
 
   const q = query.trim().toLowerCase();
 
   const visibleLiveTeams = useMemo(() => {
     if (filter === "templates") return [];
     return liveTeams.filter((team) => {
-      if (filter === "running" && team.status !== "running") return false;
       if (!q) return true;
-      return [team.name, team.description, team.meta, team.workspaceName]
+      return [team.name, team.description, team.meta, team.workspaceName, ...team.memberTitles]
         .join(" ")
         .toLowerCase()
         .includes(q);
@@ -95,7 +107,7 @@ export function StoreTeamsTab({
   }, [filter, liveTeams, q]);
 
   const visibleTemplates = useMemo(() => {
-    if (filter === "running") return [];
+    if (filter === "yours") return [];
     return templates.filter((tpl) => {
       if (!q) return true;
       return [templateTitle(tpl), tpl.name, tpl.description, ...(tpl.worker_names ?? []), ...(tpl.skill_names ?? [])]
@@ -187,7 +199,10 @@ export function StoreTeamsTab({
           {visibleLiveTeams.length > 0 && (
             <section data-testid="store-teams-live-section">
               <div className="store-sec-head is-first">
-                <h3 className="store-sec-title">Your teams</h3>
+                <h3 className="store-sec-title">
+                  <span>Your teams</span>
+                  <span className="store-sec-count">· {visibleLiveTeams.length}</span>
+                </h3>
               </div>
               <div className="store-card-grid">
                 {visibleLiveTeams.map((team) => {
@@ -197,7 +212,8 @@ export function StoreTeamsTab({
                       key={key}
                       title={team.name}
                       description={team.description}
-                      icon={<Users size={19} strokeWidth={1.75} aria-hidden="true" />}
+                      icon={<Users size={22} strokeWidth={1.75} aria-hidden="true" />}
+                      iconAccent="#60a5fa"
                       status={team.status}
                       selected={selectedId === key}
                       onSelect={() => onSelectId(selectedId === key ? null : key)}
@@ -205,7 +221,12 @@ export function StoreTeamsTab({
                         "data-testid": "store-team-card",
                         "data-team-id": team.id,
                       }}
-                      meta={<span className="store-meta-text">{team.meta}</span>}
+                      meta={
+                        <>
+                          <TeamMemberStack members={team.members} surface="card" />
+                          <span className="store-meta-text">{team.meta}</span>
+                        </>
+                      }
                       action={{
                         label: "Open",
                         testId: "store-team-open-btn",
@@ -221,7 +242,10 @@ export function StoreTeamsTab({
           {visibleTemplates.length > 0 && (
             <section data-testid="store-teams-templates-section">
               <div className={`store-sec-head${visibleLiveTeams.length === 0 ? " is-first" : ""}`}>
-                <h3 className="store-sec-title">Templates</h3>
+                <h3 className="store-sec-title">
+                  <span>Templates</span>
+                  <span className="store-sec-count">· {visibleTemplates.length}</span>
+                </h3>
               </div>
               <div className="store-card-grid">
                 {visibleTemplates.map((template) => {
@@ -230,8 +254,9 @@ export function StoreTeamsTab({
                     <HubCard
                       key={key}
                       title={templateTitle(template)}
-                      description={template.description}
-                      icon={<TemplateIcon icon={template.icon} size={32} />}
+                      description={sanitizeStoreCopy(template.description)}
+                      icon={<TemplateIcon icon={template.icon} size={28} />}
+                      iconAccent="#a78bfa"
                       selected={selectedId === key}
                       onSelect={() => onSelectId(selectedId === key ? null : key)}
                       dataAttributes={{
@@ -264,18 +289,24 @@ export function StoreTeamsTab({
         }
         icon={
           selection?.kind === "live" ? (
-            <Users size={24} strokeWidth={1.75} aria-hidden="true" />
+            <Users size={28} strokeWidth={1.75} aria-hidden="true" />
           ) : selection?.kind === "template" ? (
-            <TemplateIcon icon={selection.template.icon} size={40} />
+            <TemplateIcon icon={selection.template.icon} size={36} />
           ) : undefined
         }
+        iconAccent={selection?.kind === "live" ? "#60a5fa" : "#a78bfa"}
         subtitle={
           selection?.kind === "live" ? (
-            <span>{selection.team.meta}</span>
+            <span>{selection.team.workspaceName} · {selection.team.meta}</span>
           ) : selection?.kind === "template" ? (
             <span>
               {templateSource(selection.template).label} · {templateCardMeta(selection.template)}
             </span>
+          ) : null
+        }
+        headerExtra={
+          selection?.kind === "live" && selection.team.members.length > 0 ? (
+            <TeamMemberStack members={selection.team.members} surface="sheet" />
           ) : null
         }
         status={selection?.kind === "live" ? selection.team.status : null}
@@ -283,7 +314,7 @@ export function StoreTeamsTab({
         primaryAction={
           selection?.kind === "live"
             ? {
-                label: "Open",
+                label: "Open team",
                 testId: "store-sheet-team-open",
                 onClick: () => handleOpenLiveTeam(selection.team),
               }
@@ -295,34 +326,106 @@ export function StoreTeamsTab({
                 }
               : null
         }
+        aboutTitle="Mission"
         description={
           selection?.kind === "live"
             ? selection.team.description
             : selection?.kind === "template"
-              ? selection.template.description
+              ? sanitizeStoreCopy(selection.template.description)
               : null
         }
         capabilities={
-          selection?.kind === "live"
-            ? selection.team.memberTitles.map((member) => `Member: ${member}`)
-            : selection?.kind === "template"
-              ? [
-                  ...(selection.template.when ?? []),
-                  ...(selection.template.worker_names ?? []).map((name) => `Role: ${name}`),
-                  ...(selection.template.skill_names ?? []).map((skill) => `Skill: ${skill}`),
-                ]
-              : []
-        }
-        usedBy={
-          selection?.kind === "live"
+          selection?.kind === "template"
             ? [
-                {
-                  key: selection.team.workspaceId,
-                  label: selection.team.workspaceName,
-                  icon: <Users size={13} strokeWidth={1.8} aria-hidden="true" />,
-                },
+                ...(selection.template.when ?? []).map((item) => ({
+                  key: `when:${item}`,
+                  label: sanitizeStoreCopy(item),
+                  icon: <Sparkles size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
+                })),
+                ...(selection.template.skill_names ?? []).map((skill) => ({
+                  key: `skill:${skill}`,
+                  label: skill,
+                  meta: "Skill",
+                  icon: <Sparkles size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />,
+                })),
               ]
             : []
+        }
+        overviewExtra={
+          selection?.kind === "live" ? (
+            <>
+              <section className="store-sheet-sec" aria-label="Members" data-testid="store-sheet-team-members">
+                <h4 className="store-sheet-sec-title">Members</h4>
+                {selection.team.members.length === 0 ? (
+                  <p className="store-sheet-desc">No active members in this team yet.</p>
+                ) : (
+                  <ul className="store-sheet-list">
+                    {selection.team.members.map((member) => (
+                      <li key={member.tabId} className="store-sheet-row">
+                        <span className="store-sheet-row-icon" aria-hidden="true">
+                          {member.agentType ? (
+                            <AgentIcon providerId={member.agentType} title={member.title} style={{ fontSize: 15 }} />
+                          ) : (
+                            <Bot size={16} strokeWidth={1.75} />
+                          )}
+                        </span>
+                        <span className="store-sheet-row-text">{member.title}</span>
+                        <span className="store-sheet-row-meta">{member.role}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className="store-sheet-sec" aria-label="Apps" data-testid="store-sheet-team-apps">
+                <h4 className="store-sheet-sec-title">Apps</h4>
+                {selection.team.apps.length === 0 ? (
+                  <p className="store-sheet-desc">No apps saved to this team yet.</p>
+                ) : (
+                  <ul className="store-sheet-list">
+                    {selection.team.apps.map((app) => (
+                      <li key={app.id} className="store-sheet-row">
+                        <span className="store-sheet-row-icon" aria-hidden="true">
+                          <AppIcon icon={app.icon} size={16} />
+                        </span>
+                        <span className="store-sheet-row-text">{app.title}</span>
+                        {app.running && <StatusInline status="running" />}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className="store-sheet-sec" aria-label="Jobs" data-testid="store-sheet-team-jobs">
+                <h4 className="store-sheet-sec-title">Jobs</h4>
+                <div className="store-sheet-row">
+                  <CalendarClock size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />
+                  <span className="store-sheet-row-text">Scheduled jobs and crons are managed inside this team.</span>
+                </div>
+              </section>
+            </>
+          ) : selection?.kind === "template" && (selection.template.worker_names?.length ?? 0) > 0 ? (
+            <section className="store-sheet-sec" aria-label="Members" data-testid="store-sheet-team-members">
+              <h4 className="store-sheet-sec-title">Members</h4>
+              <ul className="store-sheet-list">
+                {(selection.template.worker_names ?? []).map((role) => (
+                  <li key={role} className="store-sheet-row">
+                    <Bot size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />
+                    <span className="store-sheet-row-text">{role}</span>
+                    <span className="store-sheet-row-meta">Role</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : selection?.kind === "template" ? (
+            <section className="store-sheet-sec" aria-label="Apps">
+              <h4 className="store-sheet-sec-title">Apps</h4>
+              <div className="store-sheet-row">
+                <AppWindow size={16} strokeWidth={1.75} className="store-sheet-row-icon" aria-hidden="true" />
+                <span className="store-sheet-row-text">Bundled apps install automatically when you start this template.</span>
+              </div>
+            </section>
+          ) : null
         }
         versionSummary={
           selection?.kind === "template"

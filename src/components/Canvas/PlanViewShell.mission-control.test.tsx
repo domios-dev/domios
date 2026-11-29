@@ -144,10 +144,7 @@ describe("team plan view shell", () => {
       created_at: 2000,
     };
     const launchSpy = vi.fn(async () => launchedInstance);
-    __setWorkspaceAppsClientForTest({
-      list: vi.fn(async () => ({ active: [], saved: [] })),
-      launch: launchSpy,
-    });
+    const closeSpy = vi.fn(async () => {});
     const runningTeamApp: ActiveAppInstance = {
       app_id: "app-live-1",
       slug: "level-viewer",
@@ -208,6 +205,11 @@ describe("team plan view shell", () => {
       created_at: 1000,
       updated_at: 1000,
     };
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [], saved: [bundledSaved, savedTeamApp, generalApp] })),
+      launch: launchSpy,
+      close: closeSpy,
+    });
     __seedAllAppsForTest({
       active: [runningTeamApp],
       saved: [bundledSaved, savedTeamApp, generalApp],
@@ -225,8 +227,12 @@ describe("team plan view shell", () => {
     expect(cards[0].textContent).toContain("Level Viewer");
     expect(cards[0].querySelector('[data-testid="team-app-running"]')?.textContent).toBe("running");
     expect(cards[0].querySelector('[data-testid="team-app-meta"]')?.textContent).toBe("Bundled with team");
-    const liveButtons = Array.from(cards[0].querySelectorAll("button")).map((b) => b.textContent?.trim());
-    expect(liveButtons).toEqual(["Open", "New instance"]);
+    const stopBtn = cards[0].querySelector<HTMLButtonElement>('[data-testid="team-app-stop"]');
+    expect(stopBtn?.getAttribute("aria-label")).toBe("Stop Level Viewer");
+    const liveButtons = Array.from(cards[0].querySelectorAll("button")).map((b) =>
+      b.textContent?.trim() || b.getAttribute("aria-label"),
+    );
+    expect(liveButtons).toEqual(["Stop Level Viewer", "Open", "New instance"]);
 
     expect(cards[1].textContent).toContain("Sprite Editor");
     expect(cards[1].querySelector('[data-testid="team-app-running"]')).toBeNull();
@@ -235,9 +241,16 @@ describe("team plan view shell", () => {
     expect(stoppedButtons).toEqual(["Launch"]);
 
     await act(async () => {
-      cards[0].querySelector<HTMLButtonElement>("button")?.click();
+      cards[0].querySelector<HTMLButtonElement>('[data-testid="team-app-open"]')?.click();
     });
     expect(workspaceAppsSelectionStore.get().activeAppId).toBe("app-live-1");
+
+    await act(async () => {
+      stopBtn?.click();
+    });
+    expect(closeSpy).toHaveBeenCalledWith("app-live-1");
+    expect(cards[0].querySelector('[data-testid="team-app-stopped"]')?.textContent).toBe("stopped");
+    expect(cards[0].getAttribute("data-running")).toBe("false");
 
     await act(async () => {
       cards[1].querySelector<HTMLButtonElement>("button")?.click();

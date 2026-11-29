@@ -94,6 +94,11 @@
   flex-shrink: 0;
 }
 
+.team-app-card__status-dot--stopped {
+  background: var(--ct-muted-fg);
+  opacity: 0.6;
+}
+
 .team-app-card__description {
   margin: 0;
   font-size: 12.5px;
@@ -128,6 +133,36 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.team-app-card__stop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ct-radius-sm);
+  background: transparent;
+  color: var(--ct-muted-fg);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.team-app-card__stop-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ct-fg) 7%, transparent);
+  color: var(--ct-fg);
+}
+
+.team-app-card__stop-btn:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: 1px;
+}
+
+.team-app-card__stop-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .team-app-card__btn {

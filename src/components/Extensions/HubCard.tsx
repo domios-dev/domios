@@ -1,5 +1,8 @@
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
-import type { CardStatusKind } from "./storeModel";
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { Square } from "lucide-react";
+import { AgentIcon } from "../AgentIcon";
+import { BusyState } from "../shared/BusyState";
+import type { CardStatusKind, LiveTeamMember } from "./storeModel";
 import { monogramFor } from "./storeModel";
 
 export interface CardAction {
@@ -11,28 +14,111 @@ export interface CardAction {
   pluginId?: string;
 }
 
+export interface CardStopAction {
+  onClick: () => void;
+  busy?: boolean;
+  disabled?: boolean;
+  ariaLabel: string;
+  title?: string;
+  testId?: string;
+}
+
+const DEFAULT_STATUS_LABELS: Record<CardStatusKind, string> = {
+  running: "running",
+  stopped: "stopped",
+  needs_setup: "needs setup",
+  idle: "idle",
+  error: "error",
+};
+
+export function iconTileStyle(accent?: string | null): CSSProperties | undefined {
+  if (!accent) return undefined;
+  return { "--tile-accent": accent } as CSSProperties;
+}
+
 export function StatusInline({
   status,
   label,
   testId,
   title,
+  tooltipLines,
 }: {
   status: CardStatusKind | null | undefined;
   label?: string;
   testId?: string;
   title?: string;
+  tooltipLines?: readonly string[];
 }) {
   if (!status) return null;
-  const text = label ?? status;
-  const dotClass = status === "idle"
-    ? "store-status-dot is-idle"
-    : status === "error"
-      ? "store-status-dot is-error"
-      : "store-status-dot";
+  const text = label ?? DEFAULT_STATUS_LABELS[status];
+  const dotClass =
+    status === "idle" || status === "stopped"
+      ? "store-status-dot is-idle"
+      : status === "error"
+        ? "store-status-dot is-error"
+        : status === "needs_setup"
+          ? "store-status-dot is-warn"
+          : "store-status-dot";
+  const hasInstantTip = Boolean(tooltipLines && tooltipLines.length > 0);
+  const inlineClass = [
+    "store-status-inline",
+    status === "needs_setup" ? "is-warn" : "",
+    hasInstantTip ? "has-tooltip" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const accessibleLabel = title ?? (hasInstantTip ? `${text}: ${tooltipLines!.join(", ")}` : text);
   return (
-    <span className="store-status-inline" data-testid={testId} title={title} role="status" aria-label={title ?? text}>
+    <span
+      className={inlineClass}
+      data-testid={testId}
+      title={hasInstantTip ? undefined : title}
+      role="status"
+      aria-label={accessibleLabel}
+    >
       <span className={dotClass} aria-hidden="true" />
       <span>{text}</span>
+      {hasInstantTip && (
+        <span className="store-status-tooltip" role="tooltip" data-testid="store-status-tooltip">
+          {tooltipLines!.map((line, idx) => (
+            <span key={`${line}-${idx}`} className="store-status-tooltip-line">
+              {line}
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function TeamMemberStack({
+  members,
+  surface = "card",
+}: {
+  members: readonly LiveTeamMember[];
+  surface?: "card" | "sheet";
+}) {
+  if (members.length === 0) return null;
+  const shown = members.slice(0, 4);
+  const overflow = members.length - shown.length;
+  return (
+    <span
+      className={`store-member-stack${surface === "sheet" ? " is-sheet" : ""}`}
+      data-testid="store-team-member-stack"
+      aria-label={`${members.length} team ${members.length === 1 ? "member" : "members"}`}
+    >
+      {shown.map((member) => (
+        <span key={member.tabId} className="store-member-avatar" title={`${member.title} (${member.role})`}>
+          {member.agentType ? (
+            <AgentIcon providerId={member.agentType} title={member.title} style={{ fontSize: 12 }} />
+          ) : (
+            <span className="store-member-monogram" aria-hidden="true">
+              {monogramFor(member.title)}
+            </span>
+          )}
+        </span>
+      ))}
+      {overflow > 0 && <span className="store-member-overflow">+{overflow}</span>}
     </span>
   );
 }
@@ -41,12 +127,15 @@ export function HubCard({
   title,
   description,
   icon,
+  iconAccent,
   status,
   statusLabel,
   statusTitle,
+  statusTooltipLines,
   statusTestId,
   meta,
   action,
+  stopAction,
   selected = false,
   onSelect,
   dataAttributes,
@@ -54,12 +143,15 @@ export function HubCard({
   title: string;
   description: string;
   icon?: ReactNode;
+  iconAccent?: string | null;
   status?: CardStatusKind | null;
   statusLabel?: string;
   statusTitle?: string;
+  statusTooltipLines?: readonly string[];
   statusTestId?: string;
-  meta: ReactNode;
+  meta?: ReactNode;
   action?: CardAction | null;
+  stopAction?: CardStopAction | null;
   selected?: boolean;
   onSelect: () => void;
   dataAttributes?: Record<string, string | undefined>;
@@ -76,6 +168,11 @@ export function HubCard({
     action?.onClick();
   };
 
+  const handleStopClick = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    stopAction?.onClick();
+  };
+
   return (
     <div
       role="button"
@@ -87,31 +184,66 @@ export function HubCard({
       {...dataAttributes}
     >
       <div className="store-card-r1">
-        <div className="store-icon-40" aria-hidden="true">
+        <div
+          className={`store-icon-40${iconAccent ? " has-accent" : ""}`}
+          style={iconTileStyle(iconAccent)}
+          aria-hidden="true"
+        >
           {icon ?? monogramFor(title)}
         </div>
         <div className="store-card-title-wrap">
-          <span className="store-card-title" title={title}>{title}</span>
-          <StatusInline status={status} label={statusLabel} title={statusTitle} testId={statusTestId} />
+          <span className="store-card-title" title={title}>
+            {title}
+          </span>
+          <StatusInline
+            status={status}
+            label={statusLabel}
+            title={statusTitle}
+            tooltipLines={statusTooltipLines}
+            testId={statusTestId}
+          />
         </div>
       </div>
 
-      <p className="store-card-desc" title={description}>{description}</p>
+      <p className="store-card-desc" title={description}>
+        {description}
+      </p>
 
       <div className="store-card-r3">
         <span className="store-meta-line">{meta}</span>
-        {action && (
-          <button
-            type="button"
-            className="store-btn-sec"
-            data-testid={action.testId}
-            data-plugin-id={action.pluginId}
-            disabled={action.disabled}
-            title={action.title}
-            onClick={handleActionClick}
-          >
-            {action.label}
-          </button>
+        {(stopAction || action) && (
+          <div className="store-card-actions">
+            {stopAction && (
+              <button
+                type="button"
+                className="store-stop-btn"
+                data-testid={stopAction.testId ?? "store-app-stop-btn"}
+                aria-label={stopAction.ariaLabel}
+                title={stopAction.title ?? "Stop app"}
+                disabled={stopAction.disabled || stopAction.busy}
+                onClick={handleStopClick}
+              >
+                {stopAction.busy ? (
+                  <BusyState inline hideLabel phase="work" aria-hidden="true" />
+                ) : (
+                  <Square size={13} strokeWidth={2} aria-hidden="true" />
+                )}
+              </button>
+            )}
+            {action && (
+              <button
+                type="button"
+                className="store-btn-sec"
+                data-testid={action.testId}
+                data-plugin-id={action.pluginId}
+                disabled={action.disabled}
+                title={action.title}
+                onClick={handleActionClick}
+              >
+                {action.label}
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -123,6 +255,7 @@ export function HubFeaturedCard({
   description,
   adds,
   icon,
+  iconAccent,
   meta,
   action,
   selected = false,
@@ -133,6 +266,7 @@ export function HubFeaturedCard({
   description: string;
   adds?: string | null;
   icon?: ReactNode;
+  iconAccent?: string | null;
   meta: ReactNode;
   action?: CardAction | null;
   selected?: boolean;
@@ -162,11 +296,17 @@ export function HubFeaturedCard({
       {...dataAttributes}
     >
       <div className="store-featured-top">
-        <div className="store-icon-56" aria-hidden="true">
+        <div
+          className={`store-icon-56${iconAccent ? " has-accent" : ""}`}
+          style={iconTileStyle(iconAccent)}
+          aria-hidden="true"
+        >
           {icon ?? monogramFor(title)}
         </div>
         <div className="store-featured-body">
-          <div className="store-card-title" title={title}>{title}</div>
+          <div className="store-card-title" title={title}>
+            {title}
+          </div>
           <p className="store-featured-val">{description}</p>
           {adds && <p className="store-featured-adds">{adds}</p>}
         </div>
@@ -189,5 +329,93 @@ export function HubFeaturedCard({
         )}
       </div>
     </div>
+  );
+}
+
+export function HubAgentTile({
+  title,
+  icon,
+  iconAccent,
+  needsSetup = false,
+  selected = false,
+  onSelect,
+  dataAttributes,
+}: {
+  title: string;
+  icon?: ReactNode;
+  iconAccent?: string | null;
+  needsSetup?: boolean;
+  selected?: boolean;
+  onSelect: () => void;
+  dataAttributes?: Record<string, string | undefined>;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      className={`store-agent-tile${selected ? " is-selected" : ""}`}
+      onClick={onSelect}
+      {...dataAttributes}
+    >
+      <span
+        className={`store-agent-tile-icon${iconAccent ? " has-accent" : ""}`}
+        style={iconTileStyle(iconAccent)}
+        aria-hidden="true"
+      >
+        {icon ?? monogramFor(title)}
+      </span>
+      <span className="store-agent-tile-name" title={title}>
+        {title}
+      </span>
+      {needsSetup && (
+        <span className="store-agent-tile-status" role="status">
+          <span className="store-status-dot is-warn" aria-hidden="true" />
+          <span>needs setup</span>
+        </span>
+      )}
+    </button>
+  );
+}
+
+export function HubSystemRow({
+  title,
+  summary,
+  version,
+  icon,
+  iconAccent,
+  selected = false,
+  onSelect,
+  dataAttributes,
+}: {
+  title: string;
+  summary: string;
+  version: string;
+  icon?: ReactNode;
+  iconAccent?: string | null;
+  selected?: boolean;
+  onSelect: () => void;
+  dataAttributes?: Record<string, string | undefined>;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      className={`store-system-row${selected ? " is-selected" : ""}`}
+      onClick={onSelect}
+      {...dataAttributes}
+    >
+      <span
+        className={`store-icon-24${iconAccent ? " has-accent" : ""}`}
+        style={iconTileStyle(iconAccent)}
+        aria-hidden="true"
+      >
+        {icon ?? monogramFor(title)}
+      </span>
+      <span className="store-system-row-name">{title}</span>
+      <span className="store-system-row-summary" title={summary}>
+        {summary}
+      </span>
+      {version && <span className="store-system-row-ver">{version}</span>}
+    </button>
   );
 }

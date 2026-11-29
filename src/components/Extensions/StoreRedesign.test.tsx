@@ -81,7 +81,7 @@ const RICH_PLUGIN_SNAPSHOT: PluginSnapshot = {
       id: "browser",
       display_name: "Browser",
       version: "1.16.0",
-      description: "Agent-owned Chromium tab inside Domios.",
+      description: "Agent-owned Chromium tab inside CodeTerm.",
       verified: true,
       removable: false,
       system: true,
@@ -90,10 +90,34 @@ const RICH_PLUGIN_SNAPSHOT: PluginSnapshot = {
       update: { available: false, reason: "same_version", remote_version: "1.16.0" },
     },
     {
+      id: "claude",
+      display_name: "Claude Code",
+      version: "1.2.0",
+      verified: true,
+      removable: false,
+      system: true,
+      capabilities: { agent_provider: true },
+      source: { kind: "system_channel", channel: "codeterm-core", path: "claude" },
+      update: { available: false, reason: "same_version", remote_version: "1.2.0" },
+    },
+    {
+      id: "acp",
+      display_name: "ACP",
+      version: "0.1.11",
+      verified: true,
+      removable: false,
+      system: true,
+      capabilities: { agent_provider: true },
+      source: { kind: "system_channel", channel: "codeterm-core", path: "acp" },
+      update: { available: false, reason: "same_version", remote_version: "0.1.11" },
+    },
+    {
       id: "git",
       display_name: "Git",
       version: "0.1.9",
       description: "Live branch status and worktree checks.",
+      config_help: "Configure Git branch behavior.",
+      settings_schema: [{ kind: "toggle", key: "auto_fetch", label: "Auto fetch", default: true }],
       verified: true,
       removable: true,
       capabilities: { view: true },
@@ -177,9 +201,27 @@ const APPS_RESPONSE = {
       serve_url: "http://127.0.0.1:9002",
       controller_tab_id: null,
       revision: 1,
-      created_at: 2,
+      created_at: 1700000100,
       owner_kind: "team",
       team_id: "team_atlas",
+      bundled_by_team: "team_atlas",
+      bundled_by_team_name: "Atlas",
+    },
+    {
+      app_id: "app_office_2",
+      slug: "agent-office",
+      workspace_id: "ws_media",
+      title: "Agent Office 3D",
+      description: "Live 3D office of active agents.",
+      icon: "box",
+      saved: true,
+      source: { kind: "dir", path: "/apps/office" },
+      serve_url: "http://127.0.0.1:9004",
+      controller_tab_id: null,
+      revision: 1,
+      created_at: 1700000200,
+      owner_kind: "team",
+      team_id: "team_media",
       bundled_by_team: "team_atlas",
       bundled_by_team_name: "Atlas",
     },
@@ -310,7 +352,13 @@ function installMocks(snapshot: PluginSnapshot = RICH_PLUGIN_SNAPSHOT) {
     invokeCalls.push({ cmd, args });
     if (cmd === "get_config") return { plugins: {} } as T;
     if (cmd === "plugin_manager_snapshot") return structuredClone(snapshot) as T;
-    if (cmd === "plugin_manager_action") return structuredClone(snapshot) as T;
+    if (cmd === "plugin_manager_action") {
+      const action = args?.action as { kind?: string } | undefined;
+      if (action?.kind === "read-settings" || action?.kind === "write-settings") {
+        return { settings: { auto_fetch: true } } as T;
+      }
+      return structuredClone(snapshot) as T;
+    }
     throw new Error(`unexpected invoke: ${cmd}`);
   });
 
@@ -391,11 +439,11 @@ async function mountStore(opts?: { snapshot?: PluginSnapshot; initialSection?: "
   };
 }
 
-test("switching Apps | Teams | Plugins updates title, search placeholder, and filter strips without ever showing Hub", async () => {
+test("switching Apps | Teams | Plugins drops separate heading, updates search placeholder, and uses plain filter tabs", async () => {
   const view = await mountStore();
   try {
-    const title = () => view.host.querySelector('[data-testid="store-title"]')?.textContent;
     const search = () => view.host.querySelector<HTMLInputElement>('[data-testid="extensions-search"]');
+    const switcher = () => view.host.querySelector<HTMLElement>('[data-testid="store-section-switcher"]');
     const switchTo = async (value: "apps" | "teams" | "plugins") => {
       const tab = view.host.querySelector<HTMLButtonElement>(`[data-testid="store-section-switcher"] button[data-value="${value}"]`);
       assert(tab, `switcher tab ${value} should render`);
@@ -403,9 +451,12 @@ test("switching Apps | Teams | Plugins updates title, search placeholder, and fi
       await flush();
     };
 
-    assert(title() === "Plugins", `default title should be Plugins, got ${title()}`);
+    assert(view.host.querySelector('[data-testid="store-title"]') === null, "separate page title heading must be dropped");
+    assert(switcher()?.getAttribute("aria-label") === "Store section", "Segmented switcher acts as section heading");
+    assert(switcher()?.style.height === "32px", `Segmented switcher height should be 32px, got ${switcher()?.style.height}`);
     assert(search()?.placeholder === "Search plugins…", "plugins search placeholder should match");
     assert(!/\bhub\b/i.test(view.host.textContent ?? ""), "visible copy must never contain the word Hub");
+    assert(!/\bCodeTerm\b/.test(view.host.textContent ?? ""), "visible copy must never display CodeTerm");
     const pluginFilterLabels = Array.from(view.host.querySelectorAll('[data-testid="extensions-filter"]')).map((el) => el.textContent);
     assert(
       JSON.stringify(pluginFilterLabels) === JSON.stringify(["All", "Installed", "Marketplace", "Updates 1", "Channels"]),
@@ -413,7 +464,6 @@ test("switching Apps | Teams | Plugins updates title, search placeholder, and fi
     );
 
     await switchTo("apps");
-    assert(title() === "Apps", `Apps title expected, got ${title()}`);
     assert(search()?.placeholder === "Search apps…", "apps search placeholder should match");
     assert(!/\bhub\b/i.test(view.host.textContent ?? ""), "Apps view must never contain the word Hub");
     const appFilterLabels = Array.from(view.host.querySelectorAll('[data-testid="store-apps-filter"]')).map((el) => el.textContent);
@@ -423,14 +473,35 @@ test("switching Apps | Teams | Plugins updates title, search placeholder, and fi
     );
 
     await switchTo("teams");
-    assert(title() === "Teams", `Teams title expected, got ${title()}`);
     assert(search()?.placeholder === "Search teams…", "teams search placeholder should match");
     assert(!/\bhub\b/i.test(view.host.textContent ?? ""), "Teams view must never contain the word Hub");
     const teamFilterLabels = Array.from(view.host.querySelectorAll('[data-testid="store-teams-filter"]')).map((el) => el.textContent);
     assert(
-      JSON.stringify(teamFilterLabels) === JSON.stringify(["All", "Running", "Templates"]),
+      JSON.stringify(teamFilterLabels) === JSON.stringify(["All", "Your teams", "Templates"]),
       `unexpected team filters: ${JSON.stringify(teamFilterLabels)}`,
     );
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("Plugins All IA: Needs attention, Featured, Agents strip, capability groups, collapsed System, and zero installed pills", async () => {
+  const view = await mountStore();
+  try {
+    assert(view.host.querySelector('[data-testid="store-attention-section"]'), "Needs attention renders when updates exist");
+    assert(view.host.querySelector('[data-testid="store-featured-section"]'), "Featured renders for uninstalled plugins");
+    const agentsSection = view.host.querySelector('[data-testid="store-agents-section"]');
+    assert(agentsSection?.querySelector('[data-agent-tile="true"][data-plugin-id="claude"]'), "Claude renders in horizontal Agents tile strip");
+    assert(!view.host.textContent?.includes("Domios system."), "must never show Domios system filler");
+    assert(!view.host.textContent?.includes("installed"), "plugin cards must never display installed status");
+
+    const systemSection = view.host.querySelector('[data-testid="store-system-section"]');
+    assert(systemSection, "System section should render for ACP");
+    assert(view.host.querySelector('[data-testid="store-system-list"]') === null, "System section starts collapsed");
+    await act(async () => {
+      view.host.querySelector<HTMLButtonElement>('[data-testid="store-system-toggle"]')?.click();
+    });
+    assert(view.host.querySelector('[data-system-row="true"][data-plugin-id="acp"]'), "expanding System reveals compact ACP row");
   } finally {
     await view.unmount();
   }
@@ -444,11 +515,14 @@ test("zero empty right pane when unselected; clicking a card opens detail sheet;
 
     const browserCard = view.host.querySelector<HTMLElement>('[data-testid="extensions-plugin-row"][data-plugin-id="browser"]');
     assert(browserCard, "Browser plugin card should render");
+    assert(!browserCard.textContent?.includes("CodeTerm"), "Browser description sanitizes CodeTerm -> Domios");
     await act(async () => browserCard.click());
 
     const sheet = view.host.querySelector<HTMLElement>('aside.store-sheet[role="dialog"]');
     assert(sheet, "clicking card should open opaque right detail sheet");
     assert(sheet.querySelector('[data-testid="store-sheet-used-by"]') === null, "Used by section must be omitted when empty");
+    assert(sheet.querySelector('[data-testid="store-sheet-tabs"]') === null, "sheet with no settings omits Overview|Settings tabs");
+    assert(!sheet.textContent?.includes("Configure"), "redundant Configure button must be removed");
 
     await act(async () => {
       window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
@@ -466,7 +540,7 @@ test("zero empty right pane when unselected; clicking a card opens detail sheet;
   }
 });
 
-test("no Configure button on installed up-to-date cards; Install and Update appear only where applicable", async () => {
+test("no Configure button on cards or sheet; Overview|Settings tabs place Configure with AI in Settings and Uninstall at Overview bottom", async () => {
   const view = await mountStore();
   try {
     const browserCard = view.host.querySelector<HTMLElement>('[data-testid="extensions-plugin-row"][data-plugin-id="browser"]');
@@ -483,9 +557,19 @@ test("no Configure button on installed up-to-date cards; Install and Update appe
     const linearButtons = Array.from(linearCard?.querySelectorAll("button") ?? []).map((b) => b.textContent);
     assert(JSON.stringify(linearButtons) === JSON.stringify(["Install"]), `uninstalled card should show Install, got ${JSON.stringify(linearButtons)}`);
 
-    await act(async () => browserCard.click());
+    await act(async () => gitCard!.click());
+    await flush();
     const sheet = view.host.querySelector('aside.store-sheet[role="dialog"]');
-    assert(sheet?.textContent?.includes("Configure"), "Configure action lives inside the right detail sheet");
+    assert(sheet?.querySelector('[data-testid="store-sheet-tabs"]'), "plugin with settings shows Overview|Settings tabs");
+    assert(sheet?.querySelector('.store-sheet-actions [data-testid="extensions-configure-ai"]') === null, "Configure with AI must NOT be in header actions");
+    assert(sheet?.querySelector('.store-sheet-actions [data-testid="extensions-plugin-uninstall"]') === null, "Uninstall must NOT be in header actions");
+    assert(sheet?.querySelector('.store-sheet-footer-danger [data-testid="extensions-plugin-uninstall"]'), "Uninstall lives at bottom of Overview");
+
+    await act(async () => {
+      sheet?.querySelector<HTMLButtonElement>('[data-testid="store-sheet-tabs"] button[data-value="settings"]')?.click();
+    });
+    await flush();
+    assert(sheet?.querySelector('[data-testid="store-sheet-settings"] [data-testid="extensions-configure-ai"]'), "Configure with AI renders as ghost button in Settings tab");
   } finally {
     await view.unmount();
   }
@@ -536,27 +620,54 @@ test("Featured row appears only on Plugins All with no search and contains only 
   }
 });
 
-test("Apps tab groups by owner, hides Remove on bundled_by_team apps, and supports Install in another team", async () => {
+test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundled apps, and confirms before Remove", async () => {
   const view = await mountStore({ initialSection: "apps" });
   try {
-    const groups = Array.from(view.host.querySelectorAll('[data-testid="store-app-group"]')).map((el) => ({
-      kind: el.getAttribute("data-app-group-kind"),
-      text: el.querySelector(".store-sec-title")?.textContent ?? "",
-    }));
-    assert(groups.length === 3, `expected 3 owner groups (General, Team, Agent), got ${groups.length}`);
-    assert(groups[0].kind === "general" && groups[0].text.includes("General") && groups[0].text.includes("1 app"), "General group should render first");
-    assert(groups[1].kind === "team" && groups[1].text.includes("Atlas") && groups[1].text.includes("2 apps"), "Team group should render second");
-    assert(groups[2].kind === "agent" && groups[2].text.includes("Main") && groups[2].text.includes("1 app"), "Agent group should render third");
-    assert(view.host.querySelector('[data-testid="store-open-team-link"]')?.textContent === "Open team ›", "Team group exposes Open team link");
+    // 1. Flat grid — ZERO owner group headings.
+    assert(view.host.querySelectorAll('[data-testid="store-app-group"]').length === 0, "Apps tab must render a flat grid with no owner sections");
+    const allCards = Array.from(view.host.querySelectorAll<HTMLElement>('[data-testid="store-app-card"]'));
+    assert(allCards.length === 4, `expected 4 deduplicated app cards, got ${allCards.length}`);
 
-    const bundledCard = view.host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="saved_office"]');
-    assert(bundledCard?.textContent?.includes("Atlas · bundled"), "bundled app card shows plain muted bundled meta");
-    await act(async () => bundledCard!.click());
+    // 2. Multi-instance app (Agent Office 3D running in Atlas + Domios Media) -> ONE card with "2 running", instant tooltip, NO card Stop button.
+    const officeCards = allCards.filter((el) => el.getAttribute("data-app-id") === "saved_office");
+    assert(officeCards.length === 1, "multi-instance app must aggregate into ONE card");
+    const bundledCard = officeCards[0];
+    assert(bundledCard.textContent?.includes("2 running"), "2-instance card should show '2 running'");
+    const tooltipLines = Array.from(bundledCard.querySelectorAll('[data-testid="store-status-tooltip"] .store-status-tooltip-line')).map((el) => el.textContent);
+    assert(
+      JSON.stringify(tooltipLines) === JSON.stringify(["Domios Media", "Atlas"]),
+      `instant tooltip should list owners one per line, got ${JSON.stringify(tooltipLines)}`,
+    );
+    assert(bundledCard.textContent?.includes("Bundled with Atlas"), "footer left shows bundle provenance");
+    assert(bundledCard.querySelector('[data-testid="store-app-stop-btn"]') === null, "2+ running instances must NOT render Stop button on card");
 
+    // Clicking Open on a 2+ instance card opens the Detail Sheet to Running instances.
+    const officeOpenBtn = bundledCard.querySelector<HTMLButtonElement>('[data-testid="store-app-open-btn"]')!;
+    await act(async () => officeOpenBtn.click());
+    const runningList = view.host.querySelector('[data-testid="store-sheet-running-instances"]');
+    assert(runningList, "clicking Open on multi-instance card opens Detail Sheet with Running instances");
+    const instanceRows = Array.from(runningList.querySelectorAll<HTMLElement>('[data-testid="store-sheet-instance-row"]'));
+    assert(instanceRows.length === 2, `expected 2 running instance rows, got ${instanceRows.length}`);
+    assert(instanceRows[0].textContent?.includes("Domios Media") && instanceRows[0].textContent?.includes("started "), "instance row shows owner and start time");
+
+    // Stop one instance from the Detail Sheet -> leaves list immediately with no confirmation dialog.
+    const rowStopBtn = instanceRows[0].querySelector<HTMLButtonElement>('[data-testid="store-sheet-instance-stop"]')!;
+    await act(async () => rowStopBtn.click());
+    await flush();
+    assert(
+      view.fetchCalls.some((call) => call.method === "DELETE" && call.url.endsWith("/api/apps/app_office_2")),
+      "per-row Stop should call DELETE /api/apps/{app_id}",
+    );
+    assert(
+      view.host.querySelectorAll('[data-testid="store-sheet-instance-row"]').length === 1,
+      "stopped instance leaves Running instances list immediately",
+    );
+
+    // Bundled app hides Remove and shows clear muted protection note.
     assert(view.host.querySelector('[data-testid="store-app-remove"]') === null, "Remove must be hidden on bundled_by_team app");
     const note = view.host.querySelector('[data-testid="store-sheet-note"]')?.textContent ?? "";
     assert(
-      note.includes("Included with Atlas. Protected from deletion while that team is installed; other teams can still instantiate it."),
+      note.includes("Bundled with Atlas — cannot be removed separately."),
       `bundled note mismatch: ${note}`,
     );
 
@@ -579,16 +690,47 @@ test("Apps tab groups by owner, hides Remove on bundled_by_team apps, and suppor
       `unexpected install payload: ${JSON.stringify(installCall.body)}`,
     );
 
+    // Non-bundled saved app: footer shows "Saved app", Remove requires ConfirmDialog, confirming calls DELETE /api/apps/saved/{slug}.
     const unbundledCard = view.host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="saved_synth"]');
-    assert(unbundledCard, "non-bundled team app card should render");
-    await act(async () => unbundledCard.click());
-    assert(view.host.querySelector('[data-testid="store-app-remove"]'), "Remove should appear on non-bundled app");
+    assert(unbundledCard?.textContent?.includes("Saved app"), "saved non-bundled app shows Saved app origin");
+    await act(async () => unbundledCard!.click());
+    const removeBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-app-remove"]');
+    assert(removeBtn, "Remove should appear at bottom of Overview on non-bundled app");
+    await act(async () => removeBtn.click());
+    assert(
+      !view.fetchCalls.some((call) => call.method === "DELETE" && call.url.includes("beat-synth")),
+      "clicking Remove alone must NOT delete before confirmation",
+    );
+    const confirmDialog = view.host.querySelector('[data-testid="store-app-remove-confirm"]');
+    assert(confirmDialog && confirmDialog.textContent?.includes("Remove Beat Synth Studio?"), "ConfirmDialog asks before deleting app");
+    await act(async () => {
+      confirmDialog.querySelector<HTMLButtonElement>('[data-testid="store-app-remove-confirm-confirm"]')?.click();
+    });
+    await flush();
+    assert(
+      view.fetchCalls.some((call) => call.method === "DELETE" && call.url.endsWith("/api/apps/saved/beat-synth")),
+      "confirming Remove calls global DELETE /api/apps/saved/{slug}",
+    );
+
+    // Single-instance running app (3D Studio): footer shows "Ephemeral" (never owner name), Stop transitions card in-place to "stopped".
+    const runningTab = view.host.querySelector<HTMLButtonElement>('[data-app-filter="running"]')!;
+    await act(async () => runningTab.click());
+    const studioCard = view.host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="app_studio"]');
+    assert(studioCard, "ephemeral running app renders in Running filter");
+    assert(studioCard.textContent?.includes("Ephemeral"), "ephemeral app footer shows Ephemeral origin");
+    assert(!studioCard.querySelector(".store-card-r3")?.textContent?.includes("Main"), "footer never repeats owner name");
+    const firstStop = studioCard.querySelector<HTMLButtonElement>('[data-testid="store-app-stop-btn"]')!;
+    await act(async () => firstStop.click());
+    await flush();
+    const deleteCall = view.fetchCalls.find((call) => call.method === "DELETE" && call.url.endsWith("/api/apps/app_studio"));
+    assert(deleteCall, "clicking Stop should call DELETE /api/apps/{app_id}");
+    assert(studioCard.textContent?.includes("stopped"), "stopping transitions card in-place to stopped without jumping");
   } finally {
     await view.unmount();
   }
 });
 
-test("Teams tab renders Your teams and Templates sections with live status and detail sheet", async () => {
+test("Teams tab renders Your teams with member stack, Templates, and flat detail sheet", async () => {
   const view = await mountStore({ initialSection: "teams" });
   try {
     const liveSection = view.host.querySelector('[data-testid="store-teams-live-section"]');
@@ -599,6 +741,14 @@ test("Teams tab renders Your teams and Templates sections with live status and d
     const atlasCard = view.host.querySelector<HTMLElement>('[data-testid="store-team-card"][data-team-id="team_atlas"]');
     assert(atlasCard?.textContent?.includes("running"), "active team should show running status");
     assert(atlasCard?.textContent?.includes("2 apps"), "team meta should include app count");
+    assert(atlasCard?.querySelector('[data-testid="store-team-member-stack"]'), "team card renders member stack");
+
+    await act(async () => atlasCard!.click());
+    const liveSheet = view.host.querySelector('aside.store-sheet[role="dialog"]');
+    assert(liveSheet?.querySelector('[data-testid="store-sheet-team-members"]'), "Teams detail sheet renders Members section");
+    assert(liveSheet?.querySelector('[data-testid="store-sheet-team-apps"]'), "Teams detail sheet renders Apps section");
+    assert(liveSheet?.querySelector('[data-testid="store-sheet-team-jobs"]'), "Teams detail sheet renders Jobs section");
+    assert(liveSheet?.querySelector('[data-testid="store-sheet-team-open"]')?.textContent === "Open team", "live team sheet primary action is Open team");
 
     const mediaCard = view.host.querySelector<HTMLElement>('[data-testid="store-team-card"][data-team-id="team_media"]');
     assert(mediaCard?.textContent?.includes("idle"), "idle team should show idle status");

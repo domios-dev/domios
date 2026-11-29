@@ -11,6 +11,7 @@ export function ConfirmDialog({
   icon,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
+  destructive = false,
   testId = "confirm-dialog",
   onConfirm,
   onCancel,
@@ -20,6 +21,7 @@ export function ConfirmDialog({
   icon?: import("react").ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
+  destructive?: boolean;
   testId?: string;
   onConfirm: () => void;
   onCancel: () => void;
@@ -88,8 +90,8 @@ export function ConfirmDialog({
               fontSize: 12,
               borderRadius: 4,
               padding: "6px 12px",
-              border: "1px solid var(--ct-accent, #6366f1)",
-              background: "var(--ct-accent, #6366f1)",
+              border: destructive ? "1px solid var(--ct-red, #ef4444)" : "1px solid var(--ct-accent, #6366f1)",
+              background: destructive ? "var(--ct-red, #ef4444)" : "var(--ct-accent, #6366f1)",
               color: "#fff",
               fontWeight: 560,
               cursor: "pointer",
