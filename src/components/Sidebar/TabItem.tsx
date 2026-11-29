@@ -595,12 +595,19 @@ function TabItemInner({
               <span data-testid="group-collapsed-summary" className="truncate text-[10px] leading-3 text-[var(--ct-muted-fg)]">
                 {collapsedSummary}
               </span>
-            ) : !attachment && (rowText.typeLabel || rowText.description?.trim()) && (
+            ) : !attachment && (rowText.typeLabel || rowText.description?.trim()) ? (
               <span className="min-w-0">
                 <TabSubline role={rowText.typeLabel} generalAgent={isGeneralAgent} machine={generalMachine} />
                 <TabDescriptionSubtitle description={rowText.description} />
               </span>
-            )}
+            ) : remote?.name ? (
+              <span
+                data-testid="tab-remote-machine-fallback"
+                className="truncate text-[10px] leading-3 text-[var(--ct-muted-fg)] opacity-75"
+              >
+                {remote.name}
+              </span>
+            ) : null}
           </span>
         )}
       </div>
