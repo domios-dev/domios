@@ -251,11 +251,11 @@ function renderMany(fx: Fixture, cwd: string, count: number) {
   });
 }
 
-test("a recording bubble is visible on the receiver tab and another repository's tab", async () => {
+test("a recording bubble hides beside the receiver badge on the target tab and shows on other tabs", async () => {
   const fx = await setupFixture("recording", "auto", undefined, true);
   await render(fx, { cwd: "/target-repo", tabId: "target", isActive: true });
   await drain(fx.act);
-  assert(fx.host.textContent?.includes("clean"), "receiver tab shows the recording bubble");
+  assert(!fx.host.textContent?.includes("clean"), "target tab already renders its receiver badge instead of a duplicate bubble");
   await render(fx, { cwd: "/other-repo", tabId: "other", isActive: true });
   await drain(fx.act);
   assert(fx.host.textContent?.includes("clean"), "another tab shows the recording bubble");
