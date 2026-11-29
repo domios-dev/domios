@@ -331,13 +331,23 @@ impl Drop for RouteTask {
     }
 }
 
-pub fn start(service: &ServiceState, mesh: MeshState) {
-    struct Started;
+struct Started(std::sync::atomic::AtomicBool);
+
+fn claim_start(service: &ServiceContext) -> bool {
     if service
         .try_ext::<codeterm_mesh::cloud_ingress::CloudIngressHandle>()
         .is_some()
-        || service.set_ext(Started).is_err()
     {
+        return false;
+    }
+    !service
+        .ext_or_init(|| Started(std::sync::atomic::AtomicBool::new(false)))
+        .0
+        .swap(true, std::sync::atomic::Ordering::AcqRel)
+}
+
+pub fn start(service: &ServiceState, mesh: MeshState) {
+    if !claim_start(service) {
         return;
     }
     let dispatcher = Arc::new(Dispatcher(Arc::downgrade(service)));
