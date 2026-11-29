@@ -236,6 +236,7 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Open { .. }
         | AppAction::Launch { .. }
         | AppAction::Save { .. }
+        | AppAction::Handles { .. }
         | AppAction::Post { .. }
         | AppAction::State { .. }
         | AppAction::Reload { .. }

@@ -14,12 +14,16 @@ A Workspace App is a full-viewport interactive web application owned by a Domios
 domios app list
 domios app list --workspace <WORKSPACE_ID> --json
 domios app open --title "3D Viewer" --icon box --description "Interactive glTF inspector"
+domios app open --title "Standup Board" --open-handle checkin --open-handle todo_done
 domios app open --title "Editor" --dir ./app --entry index.html --save --slug editor
 domios app open --title "Vite Dev" --url http://127.0.0.1:5173
+domios app handles <APP_ID> --open-handle checkin --open-handle todo_done
+domios app handles <APP_ID> --clear
 domios app reload <APP_ID>
 domios app post <APP_ID> '{"cmd":"load","asset":"hero.glb"}'
+domios app post <APP_ID> --handle checkin '{"status":"ready"}'
 domios app state <APP_ID> --json
-domios app save <APP_ID> --slug scene-viewer --title "Scene Viewer" --description "Reusable inspector"
+domios app save <APP_ID> --slug scene-viewer --title "Scene Viewer" --description "Reusable inspector" --open-handle checkin
 domios app launch scene-viewer
 domios app close <APP_ID>
 ```
@@ -46,20 +50,23 @@ Quick zero-boilerplate flow when building a fresh app:
   - **`OwnerOnly (null)`:** Opened/launched from the Owner UI or unbound in the App header. All agents are refused `403` until the owner binds one.
 - **Multi-instance & 1:N ownership:** One agent tab can own and control multiple apps simultaneously, and calling `domios app launch <SLUG>` spawns a new independent instance with its own `app_id`, `state`, and `controller_tab_id` — while exclusive ownership still protects each running `app_id` from other tabs (`403 app_controlled_by_another_tab`).
 - **Owner-only actions:** Binding, transferring, unbinding a controller, and deleting saved apps are restricted to the Owner UI (agents receive `403`).
+- **Open handles (same-workspace collaboration):** Declare named open handles (`--open-handle checkin`, or wildcard `--open-handle '*'`; up to 32 handles matching `^[a-z0-9][a-z0-9_.-]{0,63}$`) on `open`, `save`, or live via `domios app handles`. Other local agent tabs in the **same workspace** can post to those handles via `domios app post <APP_ID> --handle <NAME> <JSON>` without owning the app, while lifecycle operations (`close`, `save`, `reload`, `handles`, and non-open-handle `post`) remain exclusive to the controller/Owner and foreign-workspace tabs always get `403`. Domios stamps verified `senderTabId` and `senderTabTitle` from the authenticated caller onto every delivered message.
 
 ## `window.domios` JS bridge (`domios.app/1`)
 
 For static `--dir` apps, Domios injects `<script src="/__domios/bridge.js"></script>` into HTML entrypoints automatically, exposing `window.domios` and applying Domios `--ct-*` CSS theme tokens to `:root`.
 
 All `postMessage` frames carry `protocol: "domios.app/1"`:
-- **Host to App:** `domios:init` (`appId`, `title`, `controllerTabId`, `theme`), `domios:theme` (`theme`), `domios:message` (`payload` from `domios app post`).
+- **Host to App:** `domios:init` (`appId`, `title`, `controllerTabId`, `openHandles`, `theme`), `domios:theme` (`theme`), `domios:message` (`handle`, `sender_tab_id`, `sender_tab_title`, `payload` from `domios app post`).
 - **App to Host** (host verifies `event.source === iframe.contentWindow`): `domios:ready`, `domios:state` (`state`), `domios:action` (`action`, `payload`), `domios:send` (`text`).
 
 | API | Purpose |
 | --- | --- |
 | `window.domios.theme` | Current `{ mode, vars }` theme snapshot (`--ct-*` CSS tokens are synced on `:root`) |
+| `window.domios.openHandles` | Active array of declared open handles for this app |
 | `window.domios.onTheme(fn)` | Subscribe to live theme changes (`fn(theme)`) |
-| `window.domios.onMessage(fn)` | Receive JSON payloads pushed by `domios app post <APP_ID> <JSON>` |
+| `window.domios.onMessage(fn)` | Receive all pushed messages: `fn(payload, { handle, senderTabId, senderTabTitle })` |
+| `window.domios.onHandle(name, fn)` | Subscribe to a specific handle (or `"*"` for all handle events); returns unsubscribe function |
 | `window.domios.setState(obj)` | Publish bounded JSON snapshot readable via `domios app state <APP_ID>` |
 | `window.domios.sendToAgent(text)` | Send a message to the bound controller agent tab (no-op when `OwnerOnly`) |
 | `window.domios.action(name, payload)` | Forward a structured `{ action, payload }` event to the bound controller agent tab |
@@ -91,6 +98,7 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
     const renderTheme = (t) => { document.getElementById("mode").textContent = `Theme: ${t?.mode ?? "dark"}`; };
     d.onTheme(renderTheme);
     d.onMessage((payload) => { document.getElementById("status").textContent = JSON.stringify(payload); d.setState({ last: payload }); });
+    d.onHandle("checkin", (payload, meta) => { document.getElementById("status").textContent = `${meta.senderTabTitle ?? "Owner"}: ${JSON.stringify(payload)}`; });
     document.getElementById("ping").onclick = () => d.action("ping", { at: Date.now() });
     d.ready();
   </script>
@@ -98,4 +106,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 2 -->
+<!-- revision: 3 -->

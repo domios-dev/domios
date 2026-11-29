@@ -42,6 +42,9 @@ pub enum AppAction {
         /// Owning workspace ID (defaults to the calling tab's workspace)
         #[arg(long, value_name = "ID")]
         workspace: Option<String>,
+        /// Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
+        #[arg(long = "open-handle", value_name = "NAME")]
+        open_handles: Vec<String>,
     },
     /// Launch a saved Workspace App by slug
     Launch {
@@ -64,11 +67,28 @@ pub enum AppAction {
         /// Optional description override
         #[arg(long, value_name = "DESC")]
         description: Option<String>,
+        /// Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)
+        #[arg(long = "open-handle", value_name = "NAME")]
+        open_handles: Vec<String>,
     },
-    /// Deliver a JSON message payload to a running Workspace App via window.domios.onMessage
+    /// Update declared open handles on a running Workspace App live
+    Handles {
+        /// Running app ID (e.g. app_1a2b3c4d)
+        app_id: String,
+        /// Open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
+        #[arg(long = "open-handle", value_name = "NAME", conflicts_with = "clear")]
+        open_handles: Vec<String>,
+        /// Clear all open handles (restricts posting back to controller and owner only)
+        #[arg(long, conflicts_with = "open_handles")]
+        clear: bool,
+    },
+    /// Deliver a JSON message payload to a running Workspace App via window.domios.onMessage / onHandle
     Post {
         /// Running app ID (e.g. app_1a2b3c4d)
         app_id: String,
+        /// Optional named handle to target (required for non-controlling same-workspace tabs)
+        #[arg(long, value_name = "NAME")]
+        handle: Option<String>,
         /// JSON payload string delivered to the app
         #[arg(allow_hyphen_values = true, value_name = "JSON")]
         payload: String,

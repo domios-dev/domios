@@ -11,13 +11,14 @@ use super::app_server::{start_app_server, AppServerHandle, MeshStateSlot};
 use super::store;
 use super::types::{
     ActiveAppInstance, BindWorkspaceAppRequest, LaunchWorkspaceAppRequest, OpenWorkspaceAppRequest,
-    SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp, WorkspaceAppError,
-    WorkspaceAppSource, WorkspaceAppStateResponse, WorkspaceAppsSnapshot,
-    WORKSPACE_APP_PROTOCOL_VERSION,
+    SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,
+    SetWorkspaceAppHandlesRequest, WorkspaceAppError, WorkspaceAppSource,
+    WorkspaceAppStateResponse, WorkspaceAppsSnapshot, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 use super::validation::{
     is_path_within, normalize_description, normalize_icon, normalize_title, validate_entry,
-    validate_local_url, validate_path_segment, validate_slug,
+    validate_local_url, validate_open_handles, validate_path_segment, validate_post_handle,
+    validate_slug,
 };
 use crate::service::ServiceContext;
 use crate::MeshStateHandle;
@@ -70,12 +71,23 @@ fn emit_apps_changed(svc: &ServiceContext, workspace_id: &str) {
     );
 }
 
-fn emit_app_message(svc: &ServiceContext, app_id: &str, workspace_id: &str, payload: Value) {
+fn emit_app_message(
+    svc: &ServiceContext,
+    app_id: &str,
+    workspace_id: &str,
+    handle: Option<&str>,
+    sender_tab_id: Option<&str>,
+    sender_tab_title: Option<&str>,
+    payload: Value,
+) {
     svc.ui.emit(
         "workspace-app-message",
         json!({
             "app_id": app_id,
             "workspace_id": workspace_id,
+            "handle": handle,
+            "sender_tab_id": sender_tab_id,
+            "sender_tab_title": sender_tab_title,
             "payload": payload,
         }),
     );
@@ -170,6 +182,21 @@ fn resolve_caller_context(
     }
 }
 
+fn controlled_by_another_tab(
+    svc: &ServiceContext,
+    instance: &ActiveAppInstance,
+) -> WorkspaceAppError {
+    let live_title = instance
+        .controller_tab_id
+        .as_deref()
+        .and_then(|tab_id| svc.mux.read().get_tab(tab_id).map(|t| t.title.clone()))
+        .or_else(|| instance.controller_tab_title.clone());
+    WorkspaceAppError::ControlledByAnotherTab {
+        controller_tab_id: instance.controller_tab_id.clone(),
+        controller_tab_title: live_title,
+    }
+}
+
 fn check_controller(
     svc: &ServiceContext,
     caller_tab_id: Option<&str>,
@@ -181,15 +208,7 @@ fn check_controller(
     if instance.controller_tab_id.as_deref() == Some(caller) {
         return Ok(());
     }
-    let live_title = instance
-        .controller_tab_id
-        .as_deref()
-        .and_then(|tab_id| svc.mux.read().get_tab(tab_id).map(|t| t.title.clone()))
-        .or_else(|| instance.controller_tab_title.clone());
-    Err(WorkspaceAppError::ControlledByAnotherTab {
-        controller_tab_id: instance.controller_tab_id.clone(),
-        controller_tab_title: live_title,
-    })
+    Err(controlled_by_another_tab(svc, instance))
 }
 
 impl WorkspaceAppsRegistry {
@@ -308,6 +327,10 @@ impl WorkspaceAppsRegistry {
         let title = normalize_title(req.title)?;
         let description = normalize_description(req.description)?;
         let icon = normalize_icon(req.icon)?;
+        let open_handles = match req.open_handles {
+            Some(handles) => validate_open_handles(&handles)?,
+            None => Vec::new(),
+        };
 
         if req.source.is_some() && (req.dir.is_some() || req.url.is_some()) {
             return Err(WorkspaceAppError::BadRequest(
@@ -424,6 +447,7 @@ impl WorkspaceAppsRegistry {
             title,
             description,
             icon,
+            open_handles,
             saved: false,
             source,
             serve_url,
@@ -537,6 +561,7 @@ impl WorkspaceAppsRegistry {
             title: saved.title,
             description: saved.description,
             icon: saved.icon,
+            open_handles: saved.open_handles,
             saved: true,
             source,
             serve_url,
@@ -595,6 +620,10 @@ impl WorkspaceAppsRegistry {
             Some(icon) => normalize_icon(Some(icon))?,
             None => current.icon.clone(),
         };
+        let open_handles = match req.open_handles {
+            Some(handles) => validate_open_handles(&handles)?,
+            None => current.open_handles.clone(),
+        };
 
         let now = now_epoch_ms();
         let existing_created =
@@ -611,6 +640,7 @@ impl WorkspaceAppsRegistry {
             title: title.clone(),
             description: description.clone(),
             icon: icon.clone(),
+            open_handles: open_handles.clone(),
             source: current.source.clone(),
             protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,
             created_at,
@@ -643,6 +673,7 @@ impl WorkspaceAppsRegistry {
             entry.instance.title = title;
             entry.instance.description = description;
             entry.instance.icon = icon;
+            entry.instance.open_handles = open_handles;
             entry.instance.source = saved_app.source.clone();
             entry.instance.revision = entry.instance.revision.saturating_add(1);
             let old_ephemeral = entry.ephemeral_dir.take();
@@ -717,11 +748,44 @@ impl WorkspaceAppsRegistry {
         Ok(updated)
     }
 
+    pub fn set_handles(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        app_id: &str,
+        req: SetWorkspaceAppHandlesRequest,
+    ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        let current = {
+            let guard = self.inner.lock();
+            guard
+                .active
+                .get(app_id)
+                .map(|entry| entry.instance.clone())
+                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
+        };
+        check_controller(svc, caller_tab_id, &current)?;
+        let open_handles = validate_open_handles(&req.open_handles)?;
+
+        let mut updated = {
+            let mut guard = self.inner.lock();
+            let entry = guard
+                .active
+                .get_mut(app_id)
+                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
+            entry.instance.open_handles = open_handles;
+            entry.instance.clone()
+        };
+        refresh_controller_title(svc, &mut updated);
+        emit_apps_changed(svc, &updated.workspace_id);
+        Ok(updated)
+    }
+
     pub fn post_message(
         &self,
         svc: &ServiceContext,
         caller_tab_id: Option<&str>,
         app_id: &str,
+        handle: Option<&str>,
         payload: Value,
     ) -> Result<String, WorkspaceAppError> {
         let instance = {
@@ -732,8 +796,57 @@ impl WorkspaceAppsRegistry {
                 .map(|entry| entry.instance.clone())
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
-        check_controller(svc, caller_tab_id, &instance)?;
-        emit_app_message(svc, &instance.app_id, &instance.workspace_id, payload);
+
+        let is_owner_or_controller =
+            caller_tab_id.is_none() || instance.controller_tab_id.as_deref() == caller_tab_id;
+
+        let sender_tab_title = if let Some(tab_id) = caller_tab_id {
+            let mux = svc.mux.read();
+            let tab = mux.get_tab(tab_id);
+            if !is_owner_or_controller {
+                if tab.is_none() {
+                    return Err(WorkspaceAppError::Forbidden(
+                        "Caller tab is no longer active".into(),
+                    ));
+                }
+                let tab_ws = mux.find_workspace_for_tab(tab_id);
+                if tab_ws.as_deref() != Some(instance.workspace_id.as_str()) {
+                    return Err(WorkspaceAppError::Forbidden(
+                        "Agent tabs cannot post to apps in another workspace".into(),
+                    ));
+                }
+            }
+            tab.map(|t| t.title.clone())
+        } else {
+            None
+        };
+
+        let normalized_handle = match handle {
+            Some(raw) => Some(validate_post_handle(raw)?),
+            None => None,
+        };
+
+        if !is_owner_or_controller {
+            let handle_allowed = normalized_handle.as_deref().is_some_and(|name| {
+                instance
+                    .open_handles
+                    .iter()
+                    .any(|declared| declared == "*" || declared == name)
+            });
+            if !handle_allowed {
+                return Err(controlled_by_another_tab(svc, &instance));
+            }
+        }
+
+        emit_app_message(
+            svc,
+            &instance.app_id,
+            &instance.workspace_id,
+            normalized_handle.as_deref(),
+            caller_tab_id,
+            sender_tab_title.as_deref(),
+            payload,
+        );
         Ok(instance.app_id)
     }
 

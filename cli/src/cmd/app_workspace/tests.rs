@@ -354,6 +354,14 @@ fn workspace_app_actions_are_local_socket_and_agent_accessible_while_quit_stays_
         vec!["domios", "app", "open", "--title", "Demo"],
         vec!["domios", "app", "launch", "demo"],
         vec!["domios", "app", "save", "app_12345678"],
+        vec![
+            "domios",
+            "app",
+            "handles",
+            "app_12345678",
+            "--open-handle",
+            "checkin",
+        ],
         vec!["domios", "app", "post", "app_12345678", "{}"],
         vec!["domios", "app", "state", "app_12345678"],
         vec!["domios", "app", "reload", "app_12345678"],
@@ -372,4 +380,138 @@ fn workspace_app_actions_are_local_socket_and_agent_accessible_while_quit_stays_
             "agent tabs must be able to invoke {argv:?} without maintenance admission"
         );
     }
+}
+
+#[test]
+fn open_save_post_and_handles_flags_build_exact_requests_and_render_open_handles() {
+    let open = build_request(
+        &parse_action(&[
+            "domios",
+            "app",
+            "open",
+            "--title",
+            "Standup",
+            "--open-handle",
+            "checkin",
+            "--open-handle",
+            "todo_done",
+        ]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(
+        open.body.unwrap()["open_handles"],
+        json!(["checkin", "todo_done"])
+    );
+
+    let save = build_request(
+        &parse_action(&[
+            "domios",
+            "app",
+            "save",
+            "app_1a2b3c4d",
+            "--slug",
+            "standup",
+            "--open-handle",
+            "checkin",
+        ]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(save.path, "/api/apps/app_1a2b3c4d/save");
+    assert_eq!(save.body.unwrap()["open_handles"], json!(["checkin"]));
+
+    let post = build_request(
+        &parse_action(&[
+            "domios",
+            "app",
+            "post",
+            "app_1a2b3c4d",
+            "--handle",
+            "checkin",
+            r#"{"status":"ready"}"#,
+        ]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(post.path, "/api/apps/app_1a2b3c4d/post");
+    assert_eq!(
+        post.body.unwrap(),
+        json!({ "handle": "checkin", "payload": { "status": "ready" } })
+    );
+
+    let handles = build_request(
+        &parse_action(&[
+            "domios",
+            "app",
+            "handles",
+            "app_1a2b3c4d",
+            "--open-handle",
+            "checkin",
+            "--open-handle",
+            "*",
+        ]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(handles.method, "POST");
+    assert_eq!(handles.path, "/api/apps/app_1a2b3c4d/handles");
+    assert_eq!(
+        handles.body.unwrap(),
+        json!({ "open_handles": ["checkin", "*"] })
+    );
+
+    let cleared = build_request(
+        &parse_action(&["domios", "app", "handles", "app_1a2b3c4d", "--clear"]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(cleared.path, "/api/apps/app_1a2b3c4d/handles");
+    assert_eq!(cleared.body.unwrap(), json!({ "open_handles": [] }));
+
+    let bare_err = build_request(
+        &parse_action(&["domios", "app", "handles", "app_1a2b3c4d"]),
+        Path::new("."),
+    )
+    .unwrap_err();
+    assert_eq!(
+        classify(&bare_err.message, bare_err.code, bare_err.data.as_ref()),
+        ErrorCode::InvalidArgument
+    );
+
+    let instance_val = json!({
+        "app_id": "app_1a2b3c4d",
+        "title": "Standup",
+        "saved": false,
+        "serve_url": "http://127.0.0.1:51234/apps/app_1a2b3c4d/index.html",
+        "controller_tab_id": "tab_7",
+        "controller_tab_title": "Main",
+        "open_handles": ["checkin", "todo_done"]
+    });
+    let handles_out = human_lines(
+        &parse_action(&[
+            "domios",
+            "app",
+            "handles",
+            "app_1a2b3c4d",
+            "--open-handle",
+            "checkin",
+        ]),
+        &instance_val,
+    )
+    .join("\n");
+    assert!(handles_out.contains("open_handles: checkin, todo_done"));
+
+    let list_val = json!({
+        "active": [instance_val],
+        "saved": [{
+            "slug": "standup",
+            "workspace_id": "ws_1",
+            "title": "Standup",
+            "open_handles": ["checkin"]
+        }]
+    });
+    let list_out = human_lines(&parse_action(&["domios", "app", "list"]), &list_val).join("\n");
+    assert!(list_out.contains("open_handles:[checkin, todo_done]"));
+    assert!(list_out.contains("open_handles:[checkin]"));
 }

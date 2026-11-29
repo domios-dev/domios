@@ -8,8 +8,9 @@ pub use registry::WorkspaceAppsRegistry;
 pub use types::{
     ActiveAppInstance, BindWorkspaceAppRequest, LaunchWorkspaceAppRequest, OpenWorkspaceAppRequest,
     PostWorkspaceAppBody, SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,
-    UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource, WorkspaceAppStateResponse,
-    WorkspaceAppsSnapshot, WORKSPACE_APP_PROTOCOL_VERSION,
+    SetWorkspaceAppHandlesRequest, UpdateWorkspaceAppStateBody, WorkspaceAppError,
+    WorkspaceAppSource, WorkspaceAppStateResponse, WorkspaceAppsSnapshot,
+    WORKSPACE_APP_PROTOCOL_VERSION,
 };
 
 impl super::ServiceContext {
