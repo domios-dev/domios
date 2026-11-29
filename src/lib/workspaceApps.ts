@@ -199,7 +199,6 @@ export function savedAppMatchesScope(app: SavedWorkspaceApp, target: AppScope): 
     return app.installed_scopes.some((scope) => sameAppScope(scope, target));
   }
   if (app.scope) return sameAppScope(app.scope, target);
-  if (target.kind === "general") return !app.bundled_by_team;
   return false;
 }
 

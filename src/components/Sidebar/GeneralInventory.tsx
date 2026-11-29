@@ -97,7 +97,7 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
       workspaceId={generalWorkspaceId}
       sectionLabel="Apps"
       active={apps?.active ?? EMPTY_ACTIVE_APPS}
-      saved={apps?.saved ?? EMPTY_SAVED_APPS}
+      saved={EMPTY_SAVED_APPS}
       touchMode={touchMode}
       testId="general-apps-section"
     />

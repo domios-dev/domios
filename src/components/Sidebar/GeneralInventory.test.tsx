@@ -212,14 +212,12 @@ test("General inventory places APPS first before JOBS, SERVICES, and UTILITIES a
     const sections = Array.from(view.host.querySelectorAll("section[aria-label]")).map((el) => el.getAttribute("aria-label"));
     assert.deepEqual(sections, ["Apps", "Jobs", "Services", "Utility shells"]);
     const appsToggle = view.host.querySelector<HTMLButtonElement>('section[aria-label="Apps"] button[aria-expanded]')!;
-    assert.equal(appsToggle.getAttribute("aria-label"), "APPS 2");
+    assert.equal(appsToggle.getAttribute("aria-label"), "APPS 1");
     assert.equal(appsToggle.getAttribute("aria-expanded"), "true");
     const rows = Array.from(view.host.querySelectorAll('[data-testid="scoped-app-row"]'));
-    assert.equal(rows.length, 2);
+    assert.equal(rows.length, 1);
     assert.equal(rows[0].getAttribute("data-running"), "true");
     assert.ok(rows[0].querySelector('[data-testid="scoped-app-running"]'));
-    assert.equal(rows[1].getAttribute("data-running"), "false");
-    assert.equal(rows[1].querySelector('[data-testid="scoped-app-running"]'), null);
   } finally {
     await view.close();
   }
