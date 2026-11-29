@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { invoke, webCapability } from "../../lib/bridge";
-import { X, TerminalSquare, FolderOpen, Sparkles, SquarePlus, AlertTriangle, Pencil } from "lucide-react";
+import { X, TerminalSquare, FolderOpen, Sparkles, SquarePlus, AlertTriangle, Pencil, Map as MapIcon, Workflow } from "lucide-react";
 import { isMac } from "../../lib/keybindings";
 import { useAgentProviders } from "../../hooks/useAgentProviders";
 import { useWorkspaceAccounts } from "../../hooks/useAccountSelectors";
@@ -18,7 +18,6 @@ import { SidebarDisclosure } from "./SidebarDisclosure";
 import { LockBadge } from "../billing/LockBadge";
 import { openLockedPlans } from "../billing/freeLimitGate";
 import { lockedDimClass, lockedView } from "../billing/freeLimitModel";
-import { LiveWorkspaceNavigationActions, WorkspaceNavigationActions } from "./WorkspaceNavigationActions";
 import type { TabStatus, Workspace } from "../../lib/types";
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
@@ -76,7 +75,7 @@ function WorkspaceItemInner({
   showDisclosure = true,
   detailHeader = false,
   touchMode = false,
-  countActiveJobs = false,
+  countActiveJobs: _countActiveJobs = false,
   uiFontScale,
 }: WorkspaceItemProps) {
   const [editing, setEditing] = useState(false);
@@ -279,6 +278,22 @@ function WorkspaceItemInner({
         },
       },
     ];
+    if (onOpenMap) {
+      items.push({
+        label: "Map",
+        icon: <MapIcon size={11} strokeWidth={1.6} />,
+        onClick: onOpenMap,
+        "data-testid": "workspace-menu-map",
+      });
+    }
+    if (onOpenAutomation) {
+      items.push({
+        label: "Jobs",
+        icon: <Workflow size={11} strokeWidth={1.6} />,
+        onClick: onOpenAutomation,
+        "data-testid": "workspace-menu-jobs",
+      });
+    }
     const accountMenu = workspaceAccountMenu(workspace.id,
       accounts.providers.filter(accountProvider => Boolean(providers.find(provider => provider.id === accountProvider.providerId)?.accounts)),
       (providerId, accountId) => { void accounts.choose(providerId, accountId).catch(error => {
@@ -307,7 +322,7 @@ function WorkspaceItemInner({
       });
     }
     return workspace.cwd_missing ? items.filter((item) => !["New session", "Quick spawn", "New Terminal"].includes(item.label ?? "")) : items;
-  }, [readOnly, observedPeerId, observedAvailability, canCloseObservedWorkspace, readOnlyCloseDisabledReason, canClose, onNewTerminal, onNewSession, newSessionDisabled, onNewAgent, onClose, workspace.id, workspace.name, workspace.protected, workspace.cwd, workspace.cwd_missing, agentsConfig, providers, profiles, refreshShells, shellsLoading, shellsError, accounts.providers, accounts.choose]);
+  }, [readOnly, observedPeerId, observedAvailability, canCloseObservedWorkspace, readOnlyCloseDisabledReason, canClose, onNewTerminal, onNewSession, newSessionDisabled, onNewAgent, onOpenMap, onOpenAutomation, onClose, workspace.id, workspace.name, workspace.protected, workspace.cwd, workspace.cwd_missing, agentsConfig, providers, profiles, refreshShells, shellsLoading, shellsError, accounts.providers, accounts.choose]);
 
   return <>
     <div
@@ -395,9 +410,28 @@ function WorkspaceItemInner({
           {workspace.tabs.length}
         </span>
       </div>
-      {/* 3-dot menu — visible on hover */}
-      {menuItems.length > 0 && <div className="flex shrink-0 items-center gap-0.5">
-        <DropdownMenu
+      {/* Hover Map + 3-dot menu */}
+      {(menuItems.length > 0 || (detailHeader && onOpenMap)) && <div className="flex shrink-0 items-center gap-0.5">
+        {detailHeader && onOpenMap && (
+          <button
+            type="button"
+            data-testid="workspace-header-map"
+            aria-label="Map"
+            title={`Open essence map for ${workspace.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenMap();
+            }}
+            className={
+              touchMode
+                ? "shrink-0 flex h-11 w-11 items-center justify-center rounded text-[var(--ct-muted-fg)] hover:bg-[var(--ct-hover)] hover:text-[var(--ct-fg)]"
+                : "shrink-0 inline-flex h-6 w-6 items-center justify-center rounded text-[var(--ct-muted-fg)] opacity-0 group-hover:opacity-60 hover:!opacity-100 focus-visible:opacity-100 hover:bg-[var(--ct-hover)] hover:text-[var(--ct-fg)] transition-opacity"
+            }
+          >
+            <MapIcon size={13} strokeWidth={1.6} aria-hidden="true" />
+          </button>
+        )}
+        {menuItems.length > 0 && <DropdownMenu
           items={menuItems}
           header={accounts.error ? <InlineErrorNotice error={accounts.error} operation="choosing a workspace account" /> : undefined}
           className={
@@ -406,12 +440,9 @@ function WorkspaceItemInner({
               : "shrink-0 opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity"
           }
           trigger={<RowMenuButton label={`Actions for ${workspace.name}`} title="Workspace actions" touchMode={touchMode} />}
-        />
+        />}
       </div>}
     </div>
-    {detailHeader && (onOpenMap || onOpenAutomation) && (countActiveJobs && onOpenAutomation
-      ? <LiveWorkspaceNavigationActions scope={{ workspaceId: workspace.id, teamId: null }} workspaceId={workspace.id} workspaceName={workspace.name} onOpenMap={onOpenMap ? () => onOpenMap() : undefined} onOpenJobs={onOpenAutomation ? () => onOpenAutomation() : undefined} touchMode={touchMode} />
-      : <WorkspaceNavigationActions workspaceId={workspace.id} workspaceName={workspace.name} onOpenMap={onOpenMap ? () => onOpenMap() : undefined} onOpenJobs={onOpenAutomation ? () => onOpenAutomation() : undefined} touchMode={touchMode} />)}
   </>;
 }
 

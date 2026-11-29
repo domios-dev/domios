@@ -60,6 +60,21 @@ const TEAMS_FILTERS: ReadonlyArray<{ key: TeamsFilter; label: string }> = [
 
 export const OPEN_STORE_SECTION_EVENT = "codeterm:open-store-section";
 
+let pendingStoreSection: StoreSection | null = null;
+
+export function requestStoreSection(section: StoreSection): void {
+  pendingStoreSection = section;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(OPEN_STORE_SECTION_EVENT, { detail: { section } }));
+  }
+}
+
+function consumePendingStoreSection(): StoreSection | null {
+  const next = pendingStoreSection;
+  pendingStoreSection = null;
+  return next;
+}
+
 function isStoreSection(value: unknown): value is StoreSection {
   return value === "apps" || value === "teams" || value === "plugins";
 }
@@ -83,7 +98,7 @@ export function ExtensionsView({
 
   const [initialSelection] = useState(() => takePendingExtensionSelection() ?? null);
   const [section, setSection] = useState<StoreSection>(() =>
-    initialSelection !== null ? "plugins" : initialSection,
+    initialSelection !== null ? "plugins" : consumePendingStoreSection() ?? initialSection,
   );
   const [query, setQuery] = useState("");
   const [pluginFilter, setPluginFilter] = useState<CatalogFilter>("all");
@@ -140,6 +155,7 @@ export function ExtensionsView({
     const onOpenSection = (e: Event) => {
       const next = (e as CustomEvent<{ section?: unknown }>).detail?.section;
       if (isStoreSection(next)) {
+        pendingStoreSection = null;
         setSection(next);
         setQuery("");
         setSelectedPluginId(null);

@@ -12,6 +12,7 @@ import { AnalyticsTray } from "./AnalyticsTray";
 import { AccountTray } from "./AccountTray";
 import { RateUsTray } from "./RateUsTray";
 import { SettingsMenu } from "./SettingsMenu";
+import { requestStoreSection } from "../Extensions/ExtensionsView";
 import type { SettingsLinkId } from "../Settings/sections";
 import { NotificationToastContainer } from "../Notifications/NotificationToast";
 import type { Notification } from "../../lib/types";
@@ -78,9 +79,21 @@ export function Titlebar({
   const isTauri = nativeBridge.window !== undefined;
   const narrow = usePhoneViewport();
   const phone = narrow && IS_WEB;
+  const openStoreSection = useCallback(
+    (section: "apps" | "plugins") => {
+      requestStoreSection(section);
+      onOpenExtensions?.();
+    },
+    [onOpenExtensions],
+  );
   const overflowActions: DropdownMenuEntry[] = [];
+  if (onOpenExtensions) {
+    overflowActions.push(
+      { label: "Apps", onClick: () => openStoreSection("apps") },
+      { label: "Plugins", onClick: () => openStoreSection("plugins") },
+    );
+  }
   if (onToggleAnalytics) overflowActions.push({ label: "Analytics", checked: analyticsOpen, onClick: onToggleAnalytics });
-  if (onOpenExtensions) overflowActions.push({ label: "Extensions", onClick: onOpenExtensions });
   const appWindow = nativeBridge.window;
   const handleMinimize = useCallback(() => appWindow?.minimize(), [appWindow]);
   const handleMaximize = useCallback(() => appWindow?.toggleMaximize(), [appWindow]);
@@ -156,7 +169,11 @@ export function Titlebar({
         {(onOpenSettings || (narrow && overflowActions.length > 0)) && (
           <>
             <span className={UI_TRAY_DIVIDER} aria-hidden />
-            <SettingsMenu onOpenSection={onOpenSettings} overflowActions={narrow ? overflowActions : undefined}
+            <SettingsMenu
+              onOpenSection={onOpenSettings}
+              onOpenStore={!narrow && onOpenExtensions ? openStoreSection : undefined}
+              onToggleAnalytics={!narrow ? onToggleAnalytics : undefined}
+              overflowActions={narrow ? overflowActions : undefined}
               triggerRef={narrow ? analyticsButtonRef : undefined}
               afterGear={onOpenSettings ? <span data-first-run-allowed="true" style={{ display: "contents" }}><AccountTray locked={locked} onOpenPlans={() => { if (!locked) onOpenSettings("plans"); }} /></span> : undefined} />
           </>
