@@ -433,20 +433,7 @@ export function WorkspaceAppView({
                 >
                   <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  data-testid="workspace-app-float-btn"
-                  className="workspace-app-ico-btn"
-                  aria-label="Float window"
-                  title="Float as draggable window"
-                  onClick={() => {
-                    closeAllMenus();
-                    onModeChange?.("floating");
-                  }}
-                >
-                  <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
-                {showPopOutButton && (
+                {showPopOutButton ? (
                   <button
                     type="button"
                     data-testid="workspace-app-popout-btn"
@@ -459,6 +446,20 @@ export function WorkspaceAppView({
                     }}
                   >
                     <ExternalLink size={14} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="workspace-app-float-btn"
+                    className="workspace-app-ico-btn"
+                    aria-label="Float window"
+                    title="Float as draggable window"
+                    onClick={() => {
+                      closeAllMenus();
+                      onModeChange?.("floating");
+                    }}
+                  >
+                    <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
                   </button>
                 )}
                 <span className="workspace-app-sep-v" aria-hidden="true" />
@@ -491,20 +492,7 @@ export function WorkspaceAppView({
                 >
                   <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  data-testid="workspace-app-float-btn"
-                  className="workspace-app-ico-btn"
-                  aria-label="Float window"
-                  title="Float as overlay window"
-                  onClick={() => {
-                    closeAllMenus();
-                    onModeChange?.("floating");
-                  }}
-                >
-                  <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
-                {showPopOutButton && (
+                {showPopOutButton ? (
                   <button
                     type="button"
                     data-testid="workspace-app-popout-btn"
@@ -517,6 +505,20 @@ export function WorkspaceAppView({
                     }}
                   >
                     <ExternalLink size={14} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="workspace-app-float-btn"
+                    className="workspace-app-ico-btn"
+                    aria-label="Float window"
+                    title="Float as overlay window"
+                    onClick={() => {
+                      closeAllMenus();
+                      onModeChange?.("floating");
+                    }}
+                  >
+                    <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
                   </button>
                 )}
                 <button

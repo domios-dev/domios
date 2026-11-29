@@ -821,7 +821,7 @@ fn stored_runtime_history_populates_envelope_segments_for_routed_user_frames() {
             }
         ]
     });
-    std::fs::write(cwd.path().join("own-thread.json"), routed.to_string()).unwrap();
+    std::fs::write(cwd.path().join("own-thread.runtime"), format!("{routed}\n")).unwrap();
 
     let started = super::super::runtime_stored::start(&fixture.service, &tab_id, "sub-1")
         .unwrap()
