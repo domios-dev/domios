@@ -984,7 +984,7 @@ export function WorkspaceAppView({
         {resolvedUrls ? (
           <iframe
             ref={iframeRef}
-            key={`${app.app_id}:${remotePeerId ?? "self"}:${reloadNonce}`}
+            key={`${app.app_id}:${remotePeerId ?? "self"}:${app.revision}:${reloadNonce}`}
             src={resolvedUrls.iframeUrl}
             title={app.title}
             className={`workspace-app-iframe${pointerShieldActive ? " is-pointer-shielded" : ""}`}

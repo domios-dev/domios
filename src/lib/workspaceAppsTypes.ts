@@ -1,0 +1,177 @@
+export type AppScope =
+  | { kind: "tab"; tab_id: string }
+  | { kind: "team"; team_id: string }
+  | { kind: "general" };
+
+export type WorkspaceAppSource =
+  | { kind: "dir"; path: string; entry?: string }
+  | { kind: "url"; url: string }
+  | { kind: "backend" };
+
+export interface AppBackendSpec {
+  command: string;
+  args?: string[];
+  cwd?: string | null;
+  env?: Record<string, string>;
+  mount?: string;
+  health_path?: string | null;
+  startup_timeout_ms?: number | null;
+}
+
+export type AppBackendStatus = "starting" | "running" | "exited" | "failed";
+
+export interface AppBackendRuntimeInfo {
+  status: AppBackendStatus;
+  port?: number | null;
+  exit_code?: number | null;
+  error?: string | null;
+}
+
+export interface SavedWorkspaceApp {
+  id: string;
+  slug: string;
+  workspace_id?: string;
+  title: string;
+  description?: string | null;
+  icon?: string | null;
+  open_handles?: string[];
+  source: WorkspaceAppSource;
+  backend?: AppBackendSpec | null;
+  protocol_version: number;
+  scope?: AppScope;
+  bundled_by_team?: string | null;
+  installed_scopes?: AppScope[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ActiveAppInstance {
+  app_id: string;
+  slug?: string | null;
+  workspace_id: string;
+  title: string;
+  description?: string | null;
+  icon?: string | null;
+  open_handles?: string[];
+  saved: boolean;
+  source: WorkspaceAppSource;
+  backend?: AppBackendSpec | null;
+  backend_runtime?: AppBackendRuntimeInfo | null;
+  serve_url: string;
+  controller_tab_id: string | null;
+  controller_tab_title?: string | null;
+  scope?: AppScope;
+  bundled_by_team?: string | null;
+  installed_scopes?: AppScope[];
+  revision: number;
+  state?: unknown;
+  created_at: number;
+}
+
+export interface WorkspaceAppsListResponse {
+  active: ActiveAppInstance[];
+  saved: SavedWorkspaceApp[];
+}
+
+export interface ListAppsFilter {
+  workspace_id?: string;
+  team_id?: string;
+  scope?: "general";
+  tab_id?: string;
+}
+
+export interface OpenWorkspaceAppRequest {
+  workspace_id?: string;
+  title: string;
+  description?: string;
+  icon?: string;
+  open_handles?: string[];
+  dir?: string;
+  url?: string;
+  entry?: string;
+  slug?: string;
+  save?: boolean;
+  scope?: AppScope;
+  backend?: AppBackendSpec | null;
+}
+
+export interface SaveWorkspaceAppRequest {
+  slug?: string;
+  title?: string;
+  description?: string;
+  open_handles?: string[];
+  backend?: AppBackendSpec | null;
+}
+
+export interface WorkspaceAppStateResponse {
+  app_id: string;
+  state: unknown;
+  revision: number;
+  controller_tab_id: string | null;
+  controller_tab_title?: string | null;
+}
+
+export interface AppAlreadyRunningConflict {
+  error: "app_already_running";
+  app_id: string;
+  controller_tab_id: string | null;
+  controller_tab_title?: string | null;
+}
+
+export interface WorkspaceAppsChangedEvent {
+  workspace_id?: string;
+}
+
+export interface WorkspaceAppUpdatedEvent {
+  app_id: string;
+  slug?: string | null;
+  workspace_id?: string;
+  revision: number;
+  instance?: ActiveAppInstance;
+}
+
+export interface WorkspaceAppMessageEvent {
+  app_id: string;
+  workspace_id: string;
+  handle?: string | null;
+  sender_tab_id?: string | null;
+  sender_tab_title?: string | null;
+  payload: unknown;
+}
+
+export interface AppsIndicator {
+  count: number;
+  running: number;
+}
+
+export interface WorkspaceAppsClient {
+  list(filter?: string | ListAppsFilter): Promise<WorkspaceAppsListResponse>;
+  open(req: OpenWorkspaceAppRequest): Promise<ActiveAppInstance>;
+  launch(slug: string, scope: AppScope, workspaceId?: string): Promise<ActiveAppInstance>;
+  install(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
+  uninstall(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
+  save(appId: string, req?: SaveWorkspaceAppRequest): Promise<ActiveAppInstance>;
+  bind(appId: string, controllerTabId: string | null, scope?: AppScope): Promise<ActiveAppInstance>;
+  setHandles(appId: string, openHandles: string[]): Promise<ActiveAppInstance>;
+  post(appId: string, payload: unknown, handle?: string): Promise<void>;
+  setState(appId: string, state: unknown): Promise<void>;
+  getState(appId: string): Promise<WorkspaceAppStateResponse>;
+  reload(appId: string): Promise<ActiveAppInstance>;
+  close(appId: string): Promise<void>;
+  deleteSaved(slug: string): Promise<void>;
+  localOrigin(): Promise<string>;
+}
+
+export interface WorkspaceAppsSnapshot {
+  active: ActiveAppInstance[];
+  saved: SavedWorkspaceApp[];
+  loading: boolean;
+  loaded: boolean;
+  error: string | null;
+}
+
+export interface WorkspaceAppsSelection {
+  appsPanelWorkspaceId: string | null;
+  activeAppId: string | null;
+  activeAppWorkspaceId: string | null;
+}

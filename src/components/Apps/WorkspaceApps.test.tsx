@@ -29,6 +29,7 @@ import { SurfaceOwnerBlock } from "../Sidebar/SurfaceAttachments";
 import { TeamUnit } from "../Sidebar/TeamUnit";
 import { WorkspaceNavigationActions } from "../Sidebar/WorkspaceNavigationActions";
 import { APP_ICON_KEYS, AppIcon } from "./appIcons";
+import { DetachedAppWindow } from "./DetachedAppWindow";
 import { WorkspaceAppAttachmentRow } from "./WorkspaceAppAttachmentRow";
 import { WorkspaceAppsPanel } from "./WorkspaceAppsPanel";
 import {
@@ -1015,5 +1016,51 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
         payload: { remote: true },
       },
     });
+  });
+
+  it("reloads mounted iframe in-place on workspace-app-updated revision bump without losing detached mode", async () => {
+    const v1 = makeActiveApp({
+      app_id: "app-hot-1",
+      slug: "pc-monitor",
+      saved: true,
+      title: "PC Monitor v1",
+      revision: 1,
+      serve_url: "http://127.0.0.1:45123/apps/app-hot-1/index.html",
+    });
+    const v2 = { ...v1, title: "PC Monitor v2", revision: 2 };
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [v2], saved: [] })),
+    });
+    __seedAllAppsForTest({ active: [v1], saved: [] });
+
+    const host = await renderNode(<DetachedAppWindow appId="app-hot-1" workspaceId="ws-1" />);
+    const viewBefore = host.querySelector<HTMLElement>('[data-testid="workspace-app-view"]');
+    const iframeBefore = host.querySelector<HTMLIFrameElement>("iframe");
+    expect(viewBefore?.getAttribute("data-window-mode")).toBe("detached");
+    expect(iframeBefore?.getAttribute("src")).toBe(
+      "http://127.0.0.1:45123/apps/app-hot-1/index.html?rev=1",
+    );
+
+    await act(async () => {
+      emitDaemonEvent("workspace-app-updated", {
+        app_id: "app-hot-1",
+        slug: "pc-monitor",
+        workspace_id: "ws-1",
+        revision: 2,
+        instance: v2,
+      });
+      await Promise.resolve();
+    });
+
+    const viewAfter = host.querySelector<HTMLElement>('[data-testid="workspace-app-view"]');
+    const iframeAfter = host.querySelector<HTMLIFrameElement>("iframe");
+    expect(viewAfter).toBe(viewBefore);
+    expect(viewAfter?.getAttribute("data-window-mode")).toBe("detached");
+    expect(viewAfter?.textContent).toContain("PC Monitor v2");
+    expect(iframeAfter).not.toBeNull();
+    expect(iframeAfter).not.toBe(iframeBefore);
+    expect(iframeAfter?.getAttribute("src")).toBe(
+      "http://127.0.0.1:45123/apps/app-hot-1/index.html?rev=2",
+    );
   });
 });

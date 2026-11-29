@@ -336,7 +336,11 @@ async fn peer_provider_cli_topics_follow_read_host_and_strip_status_bodies() {
 
 #[test]
 fn peer_workspace_app_topics_require_full_access() {
-    for event_type in ["workspace-apps-changed", "workspace-app-message"] {
+    for event_type in [
+        "workspace-apps-changed",
+        "workspace-app-updated",
+        "workspace-app-message",
+    ] {
         let event = SystemEvent::Generic {
             event_type: event_type.into(),
             data: serde_json::json!({"workspace_id": "ws-1", "app_id": "app-1"}),

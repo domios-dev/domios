@@ -1,164 +1,25 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { listen, type UnlistenFn } from "./bridge";
 import { localJson, relayTarget, WebApiError, webFetch, webJson } from "./webApi";
+import type {
+  ActiveAppInstance,
+  AppAlreadyRunningConflict,
+  AppScope,
+  AppsIndicator,
+  ListAppsFilter,
+  OpenWorkspaceAppRequest,
+  SaveWorkspaceAppRequest,
+  SavedWorkspaceApp,
+  WorkspaceAppStateResponse,
+  WorkspaceAppUpdatedEvent,
+  WorkspaceAppsChangedEvent,
+  WorkspaceAppsClient,
+  WorkspaceAppsListResponse,
+  WorkspaceAppsSelection,
+  WorkspaceAppsSnapshot,
+} from "./workspaceAppsTypes";
 
-export type AppScope =
-  | { kind: "tab"; tab_id: string }
-  | { kind: "team"; team_id: string }
-  | { kind: "general" };
-
-export type WorkspaceAppSource =
-  | { kind: "dir"; path: string; entry?: string }
-  | { kind: "url"; url: string }
-  | { kind: "backend" };
-export interface AppBackendSpec {
-  command: string;
-  args?: string[];
-  cwd?: string | null;
-  env?: Record<string, string>;
-  mount?: string;
-  health_path?: string | null;
-  startup_timeout_ms?: number | null;
-}
-export type AppBackendStatus = "starting" | "running" | "exited" | "failed";
-export interface AppBackendRuntimeInfo {
-  status: AppBackendStatus;
-  port?: number | null;
-  exit_code?: number | null;
-  error?: string | null;
-}
-
-export interface SavedWorkspaceApp {
-  id: string;
-  slug: string;
-  workspace_id?: string;
-  title: string;
-  description?: string | null;
-  icon?: string | null;
-  open_handles?: string[];
-  source: WorkspaceAppSource;
-  backend?: AppBackendSpec | null;
-  protocol_version: number;
-  scope?: AppScope;
-  bundled_by_team?: string | null;
-  installed_scopes?: AppScope[];
-  created_at: number;
-  updated_at: number;
-}
-
-export interface ActiveAppInstance {
-  app_id: string;
-  slug?: string | null;
-  workspace_id: string;
-  title: string;
-  description?: string | null;
-  icon?: string | null;
-  open_handles?: string[];
-  saved: boolean;
-  source: WorkspaceAppSource;
-  backend?: AppBackendSpec | null;
-  backend_runtime?: AppBackendRuntimeInfo | null;
-  serve_url: string;
-  controller_tab_id: string | null;
-  controller_tab_title?: string | null;
-  scope?: AppScope;
-  bundled_by_team?: string | null;
-  installed_scopes?: AppScope[];
-  revision: number;
-  state?: unknown;
-  created_at: number;
-}
-
-export interface WorkspaceAppsListResponse { active: ActiveAppInstance[]; saved: SavedWorkspaceApp[]; }
-export interface ListAppsFilter { workspace_id?: string; team_id?: string; scope?: "general"; tab_id?: string; }
-
-export interface OpenWorkspaceAppRequest {
-  workspace_id?: string;
-  title: string;
-  description?: string;
-  icon?: string;
-  open_handles?: string[];
-  dir?: string;
-  url?: string;
-  entry?: string;
-  slug?: string;
-  save?: boolean;
-  scope?: AppScope;
-  backend?: AppBackendSpec | null;
-}
-
-export interface SaveWorkspaceAppRequest {
-  slug?: string;
-  title?: string;
-  description?: string;
-  open_handles?: string[];
-  backend?: AppBackendSpec | null;
-}
-
-export interface WorkspaceAppStateResponse {
-  app_id: string;
-  state: unknown;
-  revision: number;
-  controller_tab_id: string | null;
-  controller_tab_title?: string | null;
-}
-
-export interface AppAlreadyRunningConflict {
-  error: "app_already_running";
-  app_id: string;
-  controller_tab_id: string | null;
-  controller_tab_title?: string | null;
-}
-
-export interface WorkspaceAppsChangedEvent {
-  workspace_id?: string;
-}
-
-export interface WorkspaceAppMessageEvent {
-  app_id: string;
-  workspace_id: string;
-  handle?: string | null;
-  sender_tab_id?: string | null;
-  sender_tab_title?: string | null;
-  payload: unknown;
-}
-
-export interface AppsIndicator {
-  count: number;
-  running: number;
-}
-
-export interface WorkspaceAppsClient {
-  list(filter?: string | ListAppsFilter): Promise<WorkspaceAppsListResponse>;
-  open(req: OpenWorkspaceAppRequest): Promise<ActiveAppInstance>;
-  launch(slug: string, scope: AppScope, workspaceId?: string): Promise<ActiveAppInstance>;
-  install(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
-  uninstall(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
-  save(appId: string, req?: SaveWorkspaceAppRequest): Promise<ActiveAppInstance>;
-  bind(appId: string, controllerTabId: string | null, scope?: AppScope): Promise<ActiveAppInstance>;
-  setHandles(appId: string, openHandles: string[]): Promise<ActiveAppInstance>;
-  post(appId: string, payload: unknown, handle?: string): Promise<void>;
-  setState(appId: string, state: unknown): Promise<void>;
-  getState(appId: string): Promise<WorkspaceAppStateResponse>;
-  reload(appId: string): Promise<ActiveAppInstance>;
-  close(appId: string): Promise<void>;
-  deleteSaved(slug: string): Promise<void>;
-  localOrigin(): Promise<string>;
-}
-
-export interface WorkspaceAppsSnapshot {
-  active: ActiveAppInstance[];
-  saved: SavedWorkspaceApp[];
-  loading: boolean;
-  loaded: boolean;
-  error: string | null;
-}
-
-export interface WorkspaceAppsSelection {
-  appsPanelWorkspaceId: string | null;
-  activeAppId: string | null;
-  activeAppWorkspaceId: string | null;
-}
+export * from "./workspaceAppsTypes";
 
 const GLOBAL_ENTRY_ID = "__all__";
 
@@ -674,14 +535,17 @@ interface WorkspaceStoreEntry {
   snapshot: WorkspaceAppsSnapshot;
   listeners: Set<() => void>;
   inFlight: Promise<void> | null;
+  needsRefresh: boolean;
   generation: number;
 }
 
 const entries = new Map<string, WorkspaceStoreEntry>();
 let totalSubscribers = 0;
 let eventUnlisten: UnlistenFn | null = null;
+let updatedEventUnlisten: UnlistenFn | null = null;
 let resyncUnlisten: (() => void) | null = null;
 let eventListenPending = false;
+let updatedEventListenPending = false;
 let storeEpoch = 0;
 
 function currentPeerKey(): string {
@@ -702,6 +566,7 @@ function getOrCreateEntry(entryId: string, peerKey = currentPeerKey()): Workspac
       snapshot: EMPTY_SNAPSHOT,
       listeners: new Set(),
       inFlight: null,
+      needsRefresh: false,
       generation: 0,
     };
     entries.set(key, entry);
@@ -741,33 +606,56 @@ function ensureChangedSubscription(): void {
     window.addEventListener("codeterm-refresh-mux-state", onRefresh);
     resyncUnlisten = () => window.removeEventListener("codeterm-refresh-mux-state", onRefresh);
   }
-  if (eventUnlisten || eventListenPending || totalSubscribers <= 0) return;
-  eventListenPending = true;
+  if (totalSubscribers <= 0) return;
   const epoch = storeEpoch;
-  void listen<WorkspaceAppsChangedEvent>("workspace-apps-changed", (event) => {
-    if (epoch !== storeEpoch) return;
-    const activePeer = currentPeerKey();
-    const workspaceId = event.payload?.workspace_id;
-    if (entries.has(entryKey(GLOBAL_ENTRY_ID, activePeer))) {
-      void refreshEntry(GLOBAL_ENTRY_ID);
-    }
-    if (workspaceId) {
-      if (entries.has(entryKey(workspaceId, activePeer))) void refreshEntry(workspaceId);
-      return;
-    }
-    refreshActivePeerEntries();
-  })
-    .then((unlisten) => {
-      eventListenPending = false;
-      if (epoch !== storeEpoch || totalSubscribers <= 0) {
-        unlisten();
+  if (!eventUnlisten && !eventListenPending) {
+    eventListenPending = true;
+    void listen<WorkspaceAppsChangedEvent>("workspace-apps-changed", (event) => {
+      if (epoch !== storeEpoch) return;
+      const activePeer = currentPeerKey();
+      const workspaceId = event.payload?.workspace_id;
+      if (entries.has(entryKey(GLOBAL_ENTRY_ID, activePeer))) {
+        void refreshEntry(GLOBAL_ENTRY_ID);
+      }
+      if (workspaceId) {
+        if (entries.has(entryKey(workspaceId, activePeer))) void refreshEntry(workspaceId);
         return;
       }
-      eventUnlisten = unlisten;
+      refreshActivePeerEntries();
     })
-    .catch(() => {
-      eventListenPending = false;
-    });
+      .then((unlisten) => {
+        eventListenPending = false;
+        if (epoch !== storeEpoch || totalSubscribers <= 0) {
+          unlisten();
+          return;
+        }
+        eventUnlisten = unlisten;
+      })
+      .catch(() => {
+        eventListenPending = false;
+      });
+  }
+  if (!updatedEventUnlisten && !updatedEventListenPending) {
+    updatedEventListenPending = true;
+    void listen<WorkspaceAppUpdatedEvent>("workspace-app-updated", (event) => {
+      if (epoch !== storeEpoch) return;
+      const instance = event.payload?.instance;
+      if (instance && typeof instance.app_id === "string") {
+        upsertActiveInCache(instance);
+      }
+    })
+      .then((unlisten) => {
+        updatedEventListenPending = false;
+        if (epoch !== storeEpoch || totalSubscribers <= 0) {
+          unlisten();
+          return;
+        }
+        updatedEventUnlisten = unlisten;
+      })
+      .catch(() => {
+        updatedEventListenPending = false;
+      });
+  }
 }
 
 function releaseChangedSubscriptionIfUnused(): void {
@@ -775,6 +663,10 @@ function releaseChangedSubscriptionIfUnused(): void {
   if (eventUnlisten) {
     eventUnlisten();
     eventUnlisten = null;
+  }
+  if (updatedEventUnlisten) {
+    updatedEventUnlisten();
+    updatedEventUnlisten = null;
   }
   if (resyncUnlisten) {
     resyncUnlisten();
@@ -785,9 +677,13 @@ function releaseChangedSubscriptionIfUnused(): void {
 async function refreshEntry(entryId: string): Promise<void> {
   const peerKey = currentPeerKey();
   const entry = getOrCreateEntry(entryId, peerKey);
-  if (entry.inFlight) return entry.inFlight;
+  if (entry.inFlight) {
+    entry.needsRefresh = true;
+    return entry.inFlight;
+  }
   const epoch = storeEpoch;
   const generation = ++entry.generation;
+  entry.needsRefresh = false;
   updateEntry(entryId, { ...entry.snapshot, loading: true, error: null }, peerKey);
   const task = client()
     .list(entryId === GLOBAL_ENTRY_ID ? undefined : entryId)
@@ -814,7 +710,13 @@ async function refreshEntry(entryId: string): Promise<void> {
       }, peerKey);
     })
     .finally(() => {
-      if (entry.inFlight === task) entry.inFlight = null;
+      if (entry.inFlight === task) {
+        entry.inFlight = null;
+        if (entry.needsRefresh && epoch === storeEpoch && currentPeerKey() === peerKey) {
+          entry.needsRefresh = false;
+          void refreshEntry(entryId);
+        }
+      }
     });
   entry.inFlight = task;
   return task;
@@ -1033,9 +935,14 @@ export function __resetWorkspaceAppsStoreForTest(): void {
   entries.clear();
   totalSubscribers = 0;
   eventListenPending = false;
+  updatedEventListenPending = false;
   if (eventUnlisten) {
     eventUnlisten();
     eventUnlisten = null;
+  }
+  if (updatedEventUnlisten) {
+    updatedEventUnlisten();
+    updatedEventUnlisten = null;
   }
   if (resyncUnlisten) {
     resyncUnlisten();

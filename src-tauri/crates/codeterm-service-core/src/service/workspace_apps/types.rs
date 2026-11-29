@@ -219,6 +219,10 @@ pub struct OpenWorkspaceAppRequest {
     pub url: Option<String>,
     #[serde(default)]
     pub html: Option<String>,
+    #[serde(default)]
+    pub save: bool,
+    #[serde(default)]
+    pub slug: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<AppBackendSpec>,
 }
