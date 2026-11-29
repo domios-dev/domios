@@ -540,6 +540,14 @@ Close a running Workspace App (wipes managed ephemeral directories when unsaved)
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 
+#### `domios app handles`
+
+Update declared open handles on a running Workspace App live
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--clear` — Clear all open handles (restricts posting back to controller and owner only)
+- `--open-handle` — Open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
+
 #### `domios app launch`
 
 Launch a saved Workspace App by slug
@@ -561,6 +569,7 @@ Open an ephemeral or saved Workspace App from a directory or local URL
 - `--dir` — Directory containing static web assets (resolved to an absolute path; omitted allocates a managed ephemeral directory)
 - `--entry` — HTML entry file inside the app directory (default: index.html)
 - `--icon` — Optional icon key (e.g. gamepad, box, film, sparkles, layout)
+- `--open-handle` — Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
 - `--save` — Persist the app into the workspace's saved Apps shelf immediately
 - `--slug` — Stable lowercase slug ([a-z0-9-]) for a saved Workspace App
 - `--title` — Display title shown in the Workspace sidebar and app header
@@ -569,9 +578,10 @@ Open an ephemeral or saved Workspace App from a directory or local URL
 
 #### `domios app post`
 
-Deliver a JSON message payload to a running Workspace App via window.domios.onMessage
+Deliver a JSON message payload to a running Workspace App via window.domios.onMessage / onHandle
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--handle` — Optional named handle to target (required for non-controlling same-workspace tabs)
 - `<payload>` — JSON payload string delivered to the app
 
 #### `domios app quit`
@@ -592,6 +602,7 @@ Save a running ephemeral Workspace App into the workspace's persistent Apps shel
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 - `--description` — Optional description override
+- `--open-handle` — Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)
 - `--slug` — Optional slug override ([a-z0-9-])
 - `--title` — Optional display title override
 

@@ -33,6 +33,7 @@ const BRIDGE_JS: &str = r#"(function () {
   var pathMatch = /^\/(?:apps|mesh-apps\/[^/]+)\/([^/]+)/.exec(window.location.pathname || "");
   var appId = pathMatch ? decodeURIComponent(pathMatch[1]) : null;
   var messageListeners = [];
+  var handleListeners = Object.create(null);
   var themeListeners = [];
   var currentTheme = { mode: "dark", vars: {} };
   var hasTheme = false;
@@ -83,15 +84,38 @@ const BRIDGE_JS: &str = r#"(function () {
       if (data.controllerTabId !== undefined) {
         api.controllerTabId = data.controllerTabId;
       }
+      if (Array.isArray(data.openHandles)) {
+        api.openHandles = data.openHandles.slice();
+      }
       if (data.theme && typeof data.theme === "object") {
         applyTheme(data.theme);
       }
     } else if (data.type === "domios:theme") {
       applyTheme(data.theme);
     } else if (data.type === "domios:message") {
+      var handleName = typeof data.handle === "string" && data.handle ? data.handle : null;
+      var meta = {
+        handle: handleName,
+        senderTabId: typeof data.sender_tab_id === "string" ? data.sender_tab_id : null,
+        senderTabTitle: typeof data.sender_tab_title === "string" ? data.sender_tab_title : null
+      };
       messageListeners.slice().forEach(function (cb) {
-        try { cb(data.payload); } catch (_) {}
+        try { cb(data.payload, meta); } catch (_) {}
       });
+      if (handleName) {
+        var exact = handleListeners[handleName];
+        if (exact) {
+          exact.slice().forEach(function (cb) {
+            try { cb(data.payload, meta); } catch (_) {}
+          });
+        }
+        var wild = handleListeners["*"];
+        if (wild) {
+          wild.slice().forEach(function (cb) {
+            try { cb(data.payload, meta); } catch (_) {}
+          });
+        }
+      }
     }
   });
 
@@ -101,6 +125,7 @@ const BRIDGE_JS: &str = r#"(function () {
     appId: appId,
     title: null,
     controllerTabId: null,
+    openHandles: [],
     theme: currentTheme,
     ready: function () {
       post({ protocol: PROTOCOL, type: "domios:ready" });
@@ -120,6 +145,19 @@ const BRIDGE_JS: &str = r#"(function () {
       return function () {
         var idx = messageListeners.indexOf(cb);
         if (idx >= 0) messageListeners.splice(idx, 1);
+      };
+    },
+    onHandle: function (name, cb) {
+      var key = typeof name === "string" ? name.trim().toLowerCase() : "";
+      if (!key || typeof cb !== "function") return function () {};
+      if (!handleListeners[key]) handleListeners[key] = [];
+      handleListeners[key].push(cb);
+      return function () {
+        var list = handleListeners[key];
+        if (!list) return;
+        var idx = list.indexOf(cb);
+        if (idx >= 0) list.splice(idx, 1);
+        if (list.length === 0) delete handleListeners[key];
       };
     },
     onTheme: function (cb) {

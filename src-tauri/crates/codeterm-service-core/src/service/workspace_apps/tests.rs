@@ -6,9 +6,11 @@ use super::app_server::{content_type_for_path, inject_bridge_script};
 use super::store;
 use super::types::{
     BindWorkspaceAppRequest, LaunchWorkspaceAppRequest, OpenWorkspaceAppRequest,
-    SaveWorkspaceAppRequest, WorkspaceAppError, WorkspaceAppSource,
+    SaveWorkspaceAppRequest, SetWorkspaceAppHandlesRequest, WorkspaceAppError, WorkspaceAppSource,
 };
-use super::validation::{resolve_safe_file, validate_local_url, validate_slug, PathResolveError};
+use super::validation::{
+    resolve_safe_file, validate_local_url, validate_open_handles, validate_slug, PathResolveError,
+};
 use crate::multiplexer::state::MultiplexerState;
 use crate::service::agent_pad::AgentPadRole;
 use crate::service::test_fixture::ServiceFixture;
@@ -215,6 +217,8 @@ async fn isolated_server_serves_bridge_injected_html_range_206_and_refuses_trave
     assert!(bridge_body.contains("domios:state"));
     assert!(bridge_body.contains("sendToAgent"));
     assert!(bridge_body.contains("setState"));
+    assert!(bridge_body.contains("onHandle"));
+    assert!(bridge_body.contains("openHandles"));
 
     let html_res = client.get(&instance.serve_url).send().await.unwrap();
     assert_eq!(html_res.status(), 200);
@@ -379,6 +383,7 @@ fn ephemeral_dir_wiped_on_close_while_project_dir_preserved_and_save_persists() 
                 title: None,
                 description: Some("Persistent game".into()),
                 icon: Some("gamepad".into()),
+                open_handles: None,
             },
         )
         .expect("save app");
@@ -478,6 +483,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
             &fixture.service,
             Some(&tab_b),
             &opened.app_id,
+            None,
             json!({"x": 1}),
         )
         .unwrap_err();
@@ -517,6 +523,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
             title: None,
             description: None,
             icon: None,
+            open_handles: None,
         },
     )
     .expect("save board");
@@ -572,6 +579,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
         &fixture.service,
         Some(&tab_b),
         &opened.app_id,
+        None,
         json!({"cmd": "ping"}),
     )
     .expect("tab b can now post");
@@ -846,4 +854,230 @@ async fn proxy_local_url_content_forwards_range_and_strips_hop_by_hop_headers() 
     assert_eq!(bad.status(), StatusCode::FORBIDDEN);
 
     server.abort();
+}
+
+#[test]
+fn open_handles_validation_deduplicates_normalizes_and_enforces_limits() {
+    let valid = validate_open_handles(&[
+        " CheckIn ".into(),
+        "todo_done".into(),
+        "checkin".into(),
+        "v1.ping-2".into(),
+        "*".into(),
+    ])
+    .expect("valid open handles");
+    assert_eq!(valid, vec!["checkin", "todo_done", "v1.ping-2", "*"]);
+
+    let max_ok: Vec<String> = (0..32).map(|i| format!("h_{i}")).collect();
+    assert_eq!(validate_open_handles(&max_ok).unwrap().len(), 32);
+
+    let too_many: Vec<String> = (0..33).map(|i| format!("h_{i}")).collect();
+    assert!(matches!(
+        validate_open_handles(&too_many),
+        Err(WorkspaceAppError::BadRequest(_))
+    ));
+
+    for bad in [
+        "",
+        "   ",
+        "-leading",
+        "_leading",
+        ".leading",
+        "bad name",
+        "bad/slash",
+        "**",
+        &"a".repeat(65),
+    ] {
+        assert!(
+            matches!(
+                validate_open_handles(&[bad.to_string()]),
+                Err(WorkspaceAppError::BadRequest(_))
+            ),
+            "expected handle '{bad}' to be rejected"
+        );
+    }
+}
+
+#[test]
+fn open_handles_authorize_same_workspace_non_controllers_block_foreign_workspace_and_persist() {
+    let mut mux = MultiplexerState::empty();
+    let ws_a = mux.create_workspace("Main".into(), None);
+    let ws_b = mux.create_workspace("Other".into(), None);
+    let tab_controller = mux.create_tab(&ws_a.id).expect("controller tab");
+    let tab_peer = mux.create_tab(&ws_a.id).expect("same-workspace peer tab");
+    let tab_foreign = mux.create_tab(&ws_b.id).expect("foreign-workspace tab");
+    if let Some(tab) = mux.get_tab_mut(&tab_controller) {
+        tab.title = "Lead".into();
+    }
+    if let Some(tab) = mux.get_tab_mut(&tab_peer) {
+        tab.title = "Scout".into();
+    }
+    if let Some(tab) = mux.get_tab_mut(&tab_foreign) {
+        tab.title = "Outsider".into();
+    }
+    let fixture = ServiceFixture::new(mux);
+    let apps = fixture.service.workspace_apps();
+
+    let opened = apps
+        .open(
+            &fixture.service,
+            Some(&tab_controller),
+            OpenWorkspaceAppRequest {
+                title: Some("Standup Board".into()),
+                url: Some("http://127.0.0.1:4199".into()),
+                open_handles: Some(vec![
+                    " CheckIn ".into(),
+                    "todo_done".into(),
+                    "checkin".into(),
+                ]),
+                ..Default::default()
+            },
+            7686,
+        )
+        .expect("open app with handles");
+    assert_eq!(opened.open_handles, vec!["checkin", "todo_done"]);
+
+    apps.post_message(
+        &fixture.service,
+        Some(&tab_peer),
+        &opened.app_id,
+        Some("checkin"),
+        json!({ "status": "ready", "sender_tab_id": "spoofed" }),
+    )
+    .expect("same-workspace peer succeeds on declared open handle");
+
+    let events = fixture.ui.0.lock().clone();
+    let stamped = events
+        .iter()
+        .rev()
+        .find(|(ev, _)| ev == "workspace-app-message")
+        .expect("workspace-app-message emitted");
+    assert_eq!(stamped.1["app_id"], opened.app_id);
+    assert_eq!(stamped.1["workspace_id"], ws_a.id);
+    assert_eq!(stamped.1["handle"], "checkin");
+    assert_eq!(stamped.1["sender_tab_id"], tab_peer);
+    assert_eq!(stamped.1["sender_tab_title"], "Scout");
+    assert_eq!(
+        stamped.1["payload"],
+        json!({ "status": "ready", "sender_tab_id": "spoofed" })
+    );
+
+    assert!(matches!(
+        apps.post_message(
+            &fixture.service,
+            Some(&tab_peer),
+            &opened.app_id,
+            Some("undeclared"),
+            json!({"x": 1}),
+        ),
+        Err(WorkspaceAppError::ControlledByAnotherTab { .. })
+    ));
+    assert!(matches!(
+        apps.post_message(
+            &fixture.service,
+            Some(&tab_peer),
+            &opened.app_id,
+            None,
+            json!({"x": 1}),
+        ),
+        Err(WorkspaceAppError::ControlledByAnotherTab { .. })
+    ));
+    assert!(matches!(
+        apps.set_handles(
+            &fixture.service,
+            Some(&tab_peer),
+            &opened.app_id,
+            SetWorkspaceAppHandlesRequest {
+                open_handles: vec!["*".into()],
+            },
+        ),
+        Err(WorkspaceAppError::ControlledByAnotherTab { .. })
+    ));
+    assert!(matches!(
+        apps.post_message(
+            &fixture.service,
+            Some(&tab_foreign),
+            &opened.app_id,
+            Some("checkin"),
+            json!({"x": 1}),
+        ),
+        Err(WorkspaceAppError::Forbidden(_))
+    ));
+
+    let wild = apps
+        .set_handles(
+            &fixture.service,
+            Some(&tab_controller),
+            &opened.app_id,
+            SetWorkspaceAppHandlesRequest {
+                open_handles: vec!["*".into()],
+            },
+        )
+        .expect("controller updates open_handles live");
+    assert_eq!(wild.open_handles, vec!["*"]);
+
+    apps.post_message(
+        &fixture.service,
+        Some(&tab_peer),
+        &opened.app_id,
+        Some("any_event"),
+        json!({"ok": true}),
+    )
+    .expect("wildcard open handle allows any concrete handle from same-workspace peer");
+    assert!(matches!(
+        apps.post_message(
+            &fixture.service,
+            Some(&tab_peer),
+            &opened.app_id,
+            None,
+            json!({"ok": true}),
+        ),
+        Err(WorkspaceAppError::ControlledByAnotherTab { .. })
+    ));
+    assert!(matches!(
+        apps.post_message(
+            &fixture.service,
+            Some(&tab_foreign),
+            &opened.app_id,
+            Some("any_event"),
+            json!({"ok": true}),
+        ),
+        Err(WorkspaceAppError::Forbidden(_))
+    ));
+
+    let saved = apps
+        .save(
+            &fixture.service,
+            Some(&tab_controller),
+            &opened.app_id,
+            SaveWorkspaceAppRequest {
+                slug: "standup-board".into(),
+                title: None,
+                description: None,
+                icon: None,
+                open_handles: Some(vec!["checkin".into(), "status.update".into()]),
+            },
+        )
+        .expect("save app with open_handles");
+    assert_eq!(
+        saved.instance.open_handles,
+        vec!["checkin", "status.update"]
+    );
+    assert_eq!(
+        saved.saved_app.open_handles,
+        vec!["checkin", "status.update"]
+    );
+
+    let relaunched = apps
+        .launch(
+            &fixture.service,
+            Some(&tab_controller),
+            LaunchWorkspaceAppRequest {
+                workspace_id: Some(ws_a.id),
+                slug: "standup-board".into(),
+            },
+            7686,
+        )
+        .expect("launch saved app");
+    assert_eq!(relaunched.open_handles, vec!["checkin", "status.update"]);
 }

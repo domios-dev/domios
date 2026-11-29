@@ -26,6 +26,7 @@ export interface DomiosInitMessage {
   appId: string;
   title: string;
   controllerTabId: string | null;
+  openHandles: string[];
   theme: DomiosAppTheme;
 }
 
@@ -35,9 +36,18 @@ export interface DomiosThemeMessage {
   theme: DomiosAppTheme;
 }
 
+export interface DomiosAppMessageMeta {
+  handle?: string | null;
+  sender_tab_id?: string | null;
+  sender_tab_title?: string | null;
+}
+
 export interface DomiosAppPayloadMessage {
   protocol: typeof DOMIOS_APP_PROTOCOL;
   type: "domios:message";
+  handle: string | null;
+  sender_tab_id: string | null;
+  sender_tab_title: string | null;
   payload: unknown;
 }
 
@@ -166,6 +176,7 @@ export function buildDomiosInitMessage(app: ActiveAppInstance): DomiosInitMessag
     appId: app.app_id,
     title: app.title,
     controllerTabId: app.controller_tab_id,
+    openHandles: Array.isArray(app.open_handles) ? [...app.open_handles] : [],
     theme: collectDomiosTheme(),
   };
 }
@@ -178,10 +189,16 @@ export function buildDomiosThemeMessage(): DomiosThemeMessage {
   };
 }
 
-export function buildDomiosPayloadMessage(payload: unknown): DomiosAppPayloadMessage {
+export function buildDomiosPayloadMessage(
+  payload: unknown,
+  meta?: DomiosAppMessageMeta,
+): DomiosAppPayloadMessage {
   return {
     protocol: DOMIOS_APP_PROTOCOL,
     type: "domios:message",
+    handle: meta?.handle ?? null,
+    sender_tab_id: meta?.sender_tab_id ?? null,
+    sender_tab_title: meta?.sender_tab_title ?? null,
     payload,
   };
 }

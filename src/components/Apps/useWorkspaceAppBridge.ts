@@ -60,9 +60,11 @@ export function useWorkspaceAppBridge(
     postToIframe(buildDomiosInitMessage(appRef.current));
   }, [postToIframe]);
 
+  const openHandlesKey = Array.isArray(app.open_handles) ? app.open_handles.join(",") : "";
+
   useEffect(() => {
     sendInit();
-  }, [app.app_id, app.title, app.controller_tab_id, sendInit]);
+  }, [app.app_id, app.title, app.controller_tab_id, openHandlesKey, sendInit]);
 
   useEffect(() => {
     if (typeof MutationObserver === "undefined") return;
@@ -82,7 +84,13 @@ export function useWorkspaceAppBridge(
     const appId = app.app_id;
     listen<WorkspaceAppMessageEvent>("workspace-app-message", (event) => {
       if (!alive || event.payload?.app_id !== appId) return;
-      postToIframe(buildDomiosPayloadMessage(event.payload.payload));
+      postToIframe(
+        buildDomiosPayloadMessage(event.payload.payload, {
+          handle: event.payload.handle ?? null,
+          sender_tab_id: event.payload.sender_tab_id ?? null,
+          sender_tab_title: event.payload.sender_tab_title ?? null,
+        }),
+      );
     })
       .then((release) => {
         if (alive) unlisten = release;

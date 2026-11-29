@@ -11,6 +11,8 @@ const MAX_SLUG_LEN: usize = 64;
 const MAX_TITLE_LEN: usize = 160;
 const MAX_DESC_LEN: usize = 512;
 const MAX_ICON_LEN: usize = 64;
+const MAX_OPEN_HANDLES: usize = 32;
+const MAX_HANDLE_LEN: usize = 64;
 
 pub fn is_windows_reserved_name(name: &str) -> bool {
     let base = name.split('.').next().unwrap_or(name);
@@ -152,6 +154,50 @@ pub fn normalize_description(value: Option<String>) -> Result<Option<String>, Wo
 
 pub fn normalize_icon(value: Option<String>) -> Result<Option<String>, WorkspaceAppError> {
     normalize_optional_text(value, MAX_ICON_LEN, "icon")
+}
+
+fn is_valid_concrete_handle(handle: &str) -> bool {
+    let bytes = handle.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_HANDLE_LEN {
+        return false;
+    }
+    if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(*b, b'_' | b'.' | b'-'))
+}
+
+pub fn validate_post_handle(raw: &str) -> Result<String, WorkspaceAppError> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    if !is_valid_concrete_handle(&normalized) {
+        return Err(WorkspaceAppError::BadRequest(
+            "App handle must match ^[a-z0-9][a-z0-9_.-]{0,63}$".into(),
+        ));
+    }
+    Ok(normalized)
+}
+
+pub fn validate_open_handles(handles: &[String]) -> Result<Vec<String>, WorkspaceAppError> {
+    let mut out = Vec::with_capacity(handles.len().min(MAX_OPEN_HANDLES));
+    for raw in handles {
+        let normalized = raw.trim().to_ascii_lowercase();
+        if normalized != "*" && !is_valid_concrete_handle(&normalized) {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Invalid open handle '{raw}': must be '*' or match ^[a-z0-9][a-z0-9_.-]{{0,63}}$"
+            )));
+        }
+        if !out.contains(&normalized) {
+            if out.len() >= MAX_OPEN_HANDLES {
+                return Err(WorkspaceAppError::BadRequest(format!(
+                    "Workspace app may declare at most {MAX_OPEN_HANDLES} open handles"
+                )));
+            }
+            out.push(normalized);
+        }
+    }
+    Ok(out)
 }
 
 fn has_explicit_http_port(raw: &str) -> bool {

@@ -306,7 +306,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
       return { send_id: "s-1" } as never;
     });
 
-    const app = makeActiveApp({ revision: 2 });
+    const app = makeActiveApp({ revision: 2, open_handles: ["checkin", "todo_done"] });
     const host = await renderNode(
       <WorkspaceAppView
         app={app}
@@ -345,6 +345,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
         appId: "app-1",
         title: "Sprite Studio",
         controllerTabId: "tab-main",
+        openHandles: ["checkin", "todo_done"],
         theme: expect.objectContaining({
           mode: "dark",
           vars: expect.objectContaining({ "--ct-bg": "#0d1117", "--ct-accent": "#58a6ff" }),
@@ -392,6 +393,9 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
       emitDaemonEvent("workspace-app-message", {
         app_id: "app-1",
         workspace_id: "ws-1",
+        handle: "checkin",
+        sender_tab_id: "tab-coder",
+        sender_tab_title: "Coder",
         payload: { frame: 42 },
       });
       emitDaemonEvent("workspace-app-message", {
@@ -402,7 +406,14 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     });
     expect(posted[posted.length - 1]).toEqual({
       origin: "http://127.0.0.1:45123",
-      message: { protocol: "domios.app/1", type: "domios:message", payload: { frame: 42 } },
+      message: {
+        protocol: "domios.app/1",
+        type: "domios:message",
+        handle: "checkin",
+        sender_tab_id: "tab-coder",
+        sender_tab_title: "Coder",
+        payload: { frame: 42 },
+      },
     });
 
     await act(async () => {
@@ -574,7 +585,14 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     expect(posted.every((entry) => entry.origin === "http://127.0.0.1:54321")).toBe(true);
     expect(posted[posted.length - 1]).toEqual({
       origin: "http://127.0.0.1:54321",
-      message: { protocol: "domios.app/1", type: "domios:message", payload: { remote: true } },
+      message: {
+        protocol: "domios.app/1",
+        type: "domios:message",
+        handle: null,
+        sender_tab_id: null,
+        sender_tab_title: null,
+        payload: { remote: true },
+      },
     });
   });
 });

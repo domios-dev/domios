@@ -105,6 +105,7 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
             save,
             slug,
             workspace,
+            open_handles,
         } => {
             let resolved_dir = dir.as_deref().map(|raw| resolve_dir_path(raw, cwd));
             let effective_entry = if url.is_some() {
@@ -112,20 +113,24 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
             } else {
                 Some(entry.as_deref().unwrap_or("index.html"))
             };
+            let mut body = json!({
+                "workspace_id": workspace,
+                "title": title,
+                "description": description,
+                "icon": icon,
+                "dir": resolved_dir,
+                "url": url,
+                "entry": effective_entry,
+                "save": save,
+                "slug": slug,
+            });
+            if !open_handles.is_empty() {
+                body["open_handles"] = json!(open_handles);
+            }
             Ok(AppRequest {
                 method: "POST",
                 path: "/api/apps/open".to_string(),
-                body: Some(json!({
-                    "workspace_id": workspace,
-                    "title": title,
-                    "description": description,
-                    "icon": icon,
-                    "dir": resolved_dir,
-                    "url": url,
-                    "entry": effective_entry,
-                    "save": save,
-                    "slug": slug,
-                })),
+                body: Some(body),
             })
         }
         AppAction::Launch { slug, workspace } => Ok(AppRequest {
@@ -141,21 +146,58 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
             slug,
             title,
             description,
-        } => Ok(AppRequest {
-            method: "POST",
-            path: format!("/api/apps/{}/save", urlencoding::encode(app_id)),
-            body: Some(json!({
+            open_handles,
+        } => {
+            let mut body = json!({
                 "slug": slug,
                 "title": title,
                 "description": description,
-            })),
-        }),
-        AppAction::Post { app_id, payload } => {
+            });
+            if !open_handles.is_empty() {
+                body["open_handles"] = json!(open_handles);
+            }
+            Ok(AppRequest {
+                method: "POST",
+                path: format!("/api/apps/{}/save", urlencoding::encode(app_id)),
+                body: Some(body),
+            })
+        }
+        AppAction::Handles {
+            app_id,
+            open_handles,
+            clear,
+        } => {
+            if open_handles.is_empty() && !clear {
+                return Err(CliError::typed(
+                    ErrorCode::InvalidArgument,
+                    "specify at least one --open-handle <NAME> or --clear",
+                ));
+            }
+            let handles = if *clear {
+                Vec::new()
+            } else {
+                open_handles.clone()
+            };
+            Ok(AppRequest {
+                method: "POST",
+                path: format!("/api/apps/{}/handles", urlencoding::encode(app_id)),
+                body: Some(json!({ "open_handles": handles })),
+            })
+        }
+        AppAction::Post {
+            app_id,
+            handle,
+            payload,
+        } => {
             let parsed = parse_post_payload(payload)?;
+            let mut body = json!({ "payload": parsed });
+            if let Some(handle_name) = handle.as_deref() {
+                body["handle"] = json!(handle_name);
+            }
             Ok(AppRequest {
                 method: "POST",
                 path: format!("/api/apps/{}/post", urlencoding::encode(app_id)),
-                body: Some(json!({ "payload": parsed })),
+                body: Some(body),
             })
         }
         AppAction::State { app_id } => Ok(AppRequest {
@@ -233,6 +275,7 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
         if status == 403 && code == Some("app_controlled_by_another_tab") {
             let target = match action {
                 AppAction::Save { app_id, .. }
+                | AppAction::Handles { app_id, .. }
                 | AppAction::Post { app_id, .. }
                 | AppAction::Reload { app_id }
                 | AppAction::Close { app_id } => app_id.as_str(),
@@ -279,6 +322,20 @@ fn url_from_instance(value: &Value) -> Option<&str> {
         .and_then(|source| str_field(source, "url"))
 }
 
+fn open_handles_from(value: &Value) -> Vec<&str> {
+    value
+        .get("open_handles")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|item| !item.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn instance_summary_lines(value: &Value) -> Vec<String> {
     let mut lines = vec![
         format!("app_id: {}", str_field(value, "app_id").unwrap_or("-")),
@@ -304,6 +361,10 @@ fn instance_summary_lines(value: &Value) -> Vec<String> {
     ];
     if let Some(slug) = str_field(value, "slug") {
         lines.push(format!("slug: {slug}"));
+    }
+    let handles = open_handles_from(value);
+    if !handles.is_empty() {
+        lines.push(format!("open_handles: {}", handles.join(", ")));
     }
     if let Some(dir) = dir_from_instance(value) {
         lines.push(format!("dir: {dir}"));
@@ -342,9 +403,17 @@ fn list_lines(value: &Value) -> Vec<String> {
             str_field(row, "controller_tab_title"),
         );
         let serve_url = str_field(row, "serve_url").unwrap_or("-");
-        lines.push(format!(
-            "  {app_id}  {title}  [{lifecycle}]  {controller}  {serve_url}"
-        ));
+        let handles = open_handles_from(row);
+        if handles.is_empty() {
+            lines.push(format!(
+                "  {app_id}  {title}  [{lifecycle}]  {controller}  {serve_url}"
+            ));
+        } else {
+            lines.push(format!(
+                "  {app_id}  {title}  [{lifecycle}]  {controller}  open_handles:[{}]  {serve_url}",
+                handles.join(", ")
+            ));
+        }
     }
 
     lines.push(format!("Saved workspace apps ({})", saved.len()));
@@ -360,9 +429,19 @@ fn list_lines(value: &Value) -> Vec<String> {
             Some(app_id) => format!("running ({app_id})"),
             None => "stopped".to_string(),
         };
+        let handles = open_handles_from(row);
+        let handles_suffix = if handles.is_empty() {
+            String::new()
+        } else {
+            format!("  open_handles:[{}]", handles.join(", "))
+        };
         match str_field(row, "description") {
-            Some(desc) => lines.push(format!("  {slug}  {title}  [{status}]  — {desc}")),
-            None => lines.push(format!("  {slug}  {title}  [{status}]")),
+            Some(desc) => {
+                lines.push(format!(
+                    "  {slug}  {title}  [{status}]{handles_suffix}  — {desc}"
+                ));
+            }
+            None => lines.push(format!("  {slug}  {title}  [{status}]{handles_suffix}")),
         }
     }
     lines
@@ -375,7 +454,17 @@ fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
         AppAction::Open { .. } | AppAction::Launch { .. } | AppAction::Save { .. } => {
             instance_summary_lines(value)
         }
-        AppAction::Post { app_id, .. } => vec![format!("Posted message to {app_id}")],
+        AppAction::Handles { .. } => {
+            let mut lines = instance_summary_lines(value);
+            if open_handles_from(value).is_empty() {
+                lines.push("open_handles: (none)".to_string());
+            }
+            lines
+        }
+        AppAction::Post { app_id, handle, .. } => match handle.as_deref() {
+            Some(name) => vec![format!("Posted message to {app_id} (handle: {name})")],
+            None => vec![format!("Posted message to {app_id}")],
+        },
         AppAction::State { app_id } => {
             let id = str_field(value, "app_id").unwrap_or(app_id);
             let revision = value.get("revision").and_then(Value::as_u64).unwrap_or(0);

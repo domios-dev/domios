@@ -32,6 +32,8 @@ pub struct SavedWorkspaceApp {
     pub description: Option<String>,
     #[serde(default)]
     pub icon: Option<String>,
+    #[serde(default)]
+    pub open_handles: Vec<String>,
     pub source: WorkspaceAppSource,
     pub protocol_version: u32,
     pub created_at: u64,
@@ -46,6 +48,8 @@ pub struct ActiveAppInstance {
     pub title: String,
     pub description: Option<String>,
     pub icon: Option<String>,
+    #[serde(default)]
+    pub open_handles: Vec<String>,
     pub saved: bool,
     pub source: WorkspaceAppSource,
     pub serve_url: String,
@@ -72,6 +76,8 @@ pub struct OpenWorkspaceAppRequest {
     pub description: Option<String>,
     #[serde(default)]
     pub icon: Option<String>,
+    #[serde(default)]
+    pub open_handles: Option<Vec<String>>,
     #[serde(default)]
     pub source: Option<WorkspaceAppSource>,
     #[serde(default)]
@@ -100,6 +106,13 @@ pub struct SaveWorkspaceAppRequest {
     pub description: Option<String>,
     #[serde(default)]
     pub icon: Option<String>,
+    #[serde(default)]
+    pub open_handles: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct SetWorkspaceAppHandlesRequest {
+    pub open_handles: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -125,13 +138,15 @@ pub enum PostWorkspaceAppBody {
 #[serde(deny_unknown_fields)]
 pub struct WrappedPayload {
     pub payload: Value,
+    #[serde(default)]
+    pub handle: Option<String>,
 }
 
 impl PostWorkspaceAppBody {
-    pub fn into_payload(self) -> Value {
+    pub fn into_parts(self) -> (Option<String>, Value) {
         match self {
-            Self::Wrapped(wrapped) => wrapped.payload,
-            Self::Raw(raw) => raw,
+            Self::Wrapped(wrapped) => (wrapped.handle, wrapped.payload),
+            Self::Raw(raw) => (None, raw),
         }
     }
 }

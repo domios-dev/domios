@@ -13,6 +13,7 @@ export interface SavedWorkspaceApp {
   title: string;
   description?: string | null;
   icon?: string | null;
+  open_handles?: string[];
   source: WorkspaceAppSource;
   protocol_version: number;
   created_at: number;
@@ -26,6 +27,7 @@ export interface ActiveAppInstance {
   title: string;
   description?: string | null;
   icon?: string | null;
+  open_handles?: string[];
   saved: boolean;
   source: WorkspaceAppSource;
   serve_url: string;
@@ -46,6 +48,7 @@ export interface OpenWorkspaceAppRequest {
   title: string;
   description?: string;
   icon?: string;
+  open_handles?: string[];
   dir?: string;
   url?: string;
   entry?: string;
@@ -57,6 +60,7 @@ export interface SaveWorkspaceAppRequest {
   slug?: string;
   title?: string;
   description?: string;
+  open_handles?: string[];
 }
 
 export interface WorkspaceAppStateResponse {
@@ -81,6 +85,9 @@ export interface WorkspaceAppsChangedEvent {
 export interface WorkspaceAppMessageEvent {
   app_id: string;
   workspace_id: string;
+  handle?: string | null;
+  sender_tab_id?: string | null;
+  sender_tab_title?: string | null;
   payload: unknown;
 }
 
@@ -95,7 +102,8 @@ export interface WorkspaceAppsClient {
   launch(workspaceId: string, slug: string): Promise<ActiveAppInstance>;
   save(appId: string, req?: SaveWorkspaceAppRequest): Promise<ActiveAppInstance>;
   bind(appId: string, controllerTabId: string | null): Promise<ActiveAppInstance>;
-  post(appId: string, payload: unknown): Promise<void>;
+  setHandles(appId: string, openHandles: string[]): Promise<ActiveAppInstance>;
+  post(appId: string, payload: unknown, handle?: string): Promise<void>;
   setState(appId: string, state: unknown): Promise<void>;
   getState(appId: string): Promise<WorkspaceAppStateResponse>;
   reload(appId: string): Promise<ActiveAppInstance>;
@@ -162,8 +170,14 @@ const defaultClient: WorkspaceAppsClient = {
       controller_tab_id: controllerTabId,
     });
   },
-  post(appId, payload) {
-    return requestVoid("POST", `/api/apps/${encodeURIComponent(appId)}/post`, { payload });
+  setHandles(appId, openHandles) {
+    return webJson<ActiveAppInstance>("POST", `/api/apps/${encodeURIComponent(appId)}/handles`, {
+      open_handles: openHandles,
+    });
+  },
+  post(appId, payload, handle) {
+    const body = handle === undefined ? { payload } : { payload, handle };
+    return requestVoid("POST", `/api/apps/${encodeURIComponent(appId)}/post`, body);
   },
   setState(appId, state) {
     return requestVoid("POST", `/api/apps/${encodeURIComponent(appId)}/state`, { state });
@@ -540,8 +554,15 @@ export async function bindWorkspaceApp(appId: string, controllerTabId: string | 
   return instance;
 }
 
-export function postWorkspaceAppMessage(appId: string, payload: unknown): Promise<void> {
-  return client().post(appId, payload);
+export async function setWorkspaceAppHandles(appId: string, openHandles: string[]): Promise<ActiveAppInstance> {
+  const instance = await client().setHandles(appId, openHandles);
+  upsertActiveInCache(instance);
+  void refreshWorkspaceApps(instance.workspace_id);
+  return instance;
+}
+
+export function postWorkspaceAppMessage(appId: string, payload: unknown, handle?: string): Promise<void> {
+  return client().post(appId, payload, handle);
 }
 
 export function setWorkspaceAppState(appId: string, state: unknown): Promise<void> {
