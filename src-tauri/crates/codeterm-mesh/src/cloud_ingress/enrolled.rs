@@ -291,6 +291,47 @@ pub async fn connect_enrolled_with_timeout(
     .map_err(|_| IngressError::Unavailable)?
 }
 
+/// Connects an enrolled channel, recovering an expired cloud membership once
+/// when the peer's cached membership has already expired. Returns the channel
+/// together with whether recovery ran so callers can republish the endpoint.
+pub async fn connect_enrolled_or_recover(
+    mesh: MeshState,
+    route: CloudRoute,
+    installation_id: &str,
+    timeout: Duration,
+) -> Result<(EnrolledChannel, bool), IngressError> {
+    match connect_enrolled_with_timeout(mesh.clone(), route.clone(), installation_id, timeout).await
+    {
+        Ok(channel) => Ok((channel, false)),
+        Err(IngressError::TlsFailed) => Err(IngressError::TlsFailed),
+        Err(original) => {
+            log::debug!(
+                "[cloud-ingress] attempting expired-membership recovery for {installation_id} after {}",
+                original.code()
+            );
+            match super::recover_expired_cloud(&mesh, route.clone(), installation_id).await {
+                Ok(()) => {
+                    log::debug!(
+                        "[cloud-ingress] expired-membership recovery succeeded for {installation_id}"
+                    );
+                    let channel =
+                        connect_enrolled_with_timeout(mesh, route, installation_id, timeout)
+                            .await?;
+                    Ok((channel, true))
+                }
+                Err(IngressError::Rejected) => Err(original),
+                Err(error) => {
+                    log::debug!(
+                        "[cloud-ingress] expired-membership recovery failed for {installation_id}: {}",
+                        error.code()
+                    );
+                    Err(error)
+                }
+            }
+        }
+    }
+}
+
 pub(crate) async fn initiate<S: ChannelIo>(
     mesh: MeshState,
     socket: tokio_tungstenite::WebSocketStream<S>,

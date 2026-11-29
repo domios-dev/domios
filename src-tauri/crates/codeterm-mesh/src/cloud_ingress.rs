@@ -17,7 +17,8 @@ pub(crate) use dial::{direct_address_allowed, provider_proxy_host_allowed};
 #[cfg(test)]
 pub(crate) use enrolled::{accept as accept_test_channel, initiate as initiate_test_channel};
 pub use enrolled::{
-    connect_enrolled, connect_enrolled_with_timeout, EnrolledChannel, RenewalReceiver,
+    connect_enrolled, connect_enrolled_or_recover, connect_enrolled_with_timeout, EnrolledChannel,
+    RenewalReceiver,
 };
 pub use renewal_recovery::recover_expired_cloud;
 pub use reverse::ReverseDispatcher;

@@ -2,7 +2,8 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Request};
 use codeterm_mesh::account_mesh::BoxFuture;
 use codeterm_mesh::cloud_ingress::{
-    connect_enrolled, connect_enrolled_with_timeout, CloudRoute, IngressError, ReverseDispatcher,
+    connect_enrolled, connect_enrolled_or_recover, connect_enrolled_with_timeout, CloudRoute,
+    IngressError, ReverseDispatcher,
 };
 use codeterm_mesh::cloud_outbox::{
     DedupeLimits, DrainAuthorizationPolicy, DrainPolicyDecision, OutboundOperation, OutboxFrame,
@@ -232,11 +233,15 @@ async fn maintain(
     attached: &mut bool,
 ) -> Result<(), IngressError> {
     let deadline = tokio::time::Instant::now() + connect_timeout;
-    let mut channel =
-        connect_enrolled_with_timeout(mesh.clone(), route.clone(), &id, connect_timeout).await?;
-    if !mesh.lock().has_endpoint_record(&id) {
+    let (mut channel, recovered) =
+        connect_enrolled_or_recover(mesh.clone(), route.clone(), &id, connect_timeout).await?;
+    if recovered || !mesh.lock().has_endpoint_record(&id) {
         channel.publish_endpoint(&route).await?;
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let remaining = if recovered {
+            connect_timeout
+        } else {
+            deadline.saturating_duration_since(tokio::time::Instant::now())
+        };
         if remaining.is_zero() {
             return Err(IngressError::Unavailable);
         }

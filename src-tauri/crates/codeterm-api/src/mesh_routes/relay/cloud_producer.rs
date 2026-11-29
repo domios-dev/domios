@@ -4,7 +4,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use codeterm_mesh::{
     account_mesh::BoxFuture,
-    cloud_ingress::{connect_enrolled, CloudIngressHandle, CloudRoute, IngressError},
+    cloud_ingress::{connect_enrolled_or_recover, CloudIngressHandle, CloudRoute, IngressError},
     cloud_outbox::{
         is_allowed_plan_rpc_method, CallerContext, CloudOutboxPort, InstallationPair,
         OutboundOperation, OutboundPeerRequest, OutboxError, OutboxId, OutboxRecordStatus,
@@ -130,9 +130,10 @@ impl CloudIngressConnector for LiveCloudIngressConnector {
         signed_token: String,
     ) -> BoxFuture<'_, Result<RelayResponse, CloudIngressSendError>> {
         Box::pin(async move {
-            let channel = connect_enrolled(mesh, route, &installation_id)
-                .await
-                .map_err(CloudIngressSendError::from_ingress)?;
+            let (channel, _) =
+                connect_enrolled_or_recover(mesh, route, &installation_id, Duration::from_secs(30))
+                    .await
+                    .map_err(CloudIngressSendError::from_ingress)?;
             channel
                 .send_relay(command, signed_token)
                 .await
