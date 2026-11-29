@@ -8,17 +8,19 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 
 use super::app_server::{start_app_server, AppServerHandle, MeshStateSlot};
+use super::scope;
 use super::store;
 use super::types::{
-    ActiveAppInstance, BindWorkspaceAppRequest, LaunchWorkspaceAppRequest, OpenWorkspaceAppRequest,
-    SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,
-    SetWorkspaceAppHandlesRequest, WorkspaceAppError, WorkspaceAppSource,
-    WorkspaceAppStateResponse, WorkspaceAppsSnapshot, WORKSPACE_APP_PROTOCOL_VERSION,
+    ActiveAppInstance, BindWorkspaceAppRequest, InstallWorkspaceAppRequest,
+    LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest, SaveWorkspaceAppRequest,
+    SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppHandlesRequest,
+    UninstallWorkspaceAppRequest, WorkspaceAppError, WorkspaceAppSource, WorkspaceAppStateResponse,
+    WorkspaceAppsSnapshot, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 use super::validation::{
-    is_path_within, normalize_description, normalize_icon, normalize_title, validate_entry,
-    validate_local_url, validate_open_handles, validate_path_segment, validate_post_handle,
-    validate_slug,
+    is_path_within, normalize_bundled_by_team, normalize_title, validate_entry, validate_local_url,
+    validate_open_handles, validate_path_segment, validate_post_handle,
+    validate_required_description, validate_required_icon, validate_slug,
 };
 use crate::service::ServiceContext;
 use crate::MeshStateHandle;
@@ -39,13 +41,6 @@ pub struct WorkspaceAppsRegistry {
     inner: Arc<Mutex<RegistryInner>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
-}
-
-struct CallerContext {
-    workspace_id: String,
-    tab_title: Option<String>,
-    tab_cwd: Option<String>,
-    workspace_cwd: Option<String>,
 }
 
 fn now_epoch_ms() -> u64 {
@@ -127,61 +122,6 @@ fn refresh_controller_title(svc: &ServiceContext, instance: &mut ActiveAppInstan
     }
 }
 
-fn resolve_caller_context(
-    svc: &ServiceContext,
-    caller_tab_id: Option<&str>,
-    requested_workspace_id: Option<&str>,
-) -> Result<CallerContext, WorkspaceAppError> {
-    let mux = svc.mux.read();
-    if let Some(tab_id) = caller_tab_id {
-        let tab = mux
-            .get_tab(tab_id)
-            .ok_or_else(|| WorkspaceAppError::Forbidden("Caller tab is no longer active".into()))?;
-        let tab_ws = mux.find_workspace_for_tab(tab_id).ok_or_else(|| {
-            WorkspaceAppError::Forbidden("Caller tab has no live workspace".into())
-        })?;
-        if let Some(req_ws) = requested_workspace_id {
-            if req_ws != tab_ws {
-                return Err(WorkspaceAppError::Forbidden(
-                    "Agent tabs cannot access apps in another workspace".into(),
-                ));
-            }
-        }
-        let workspace_cwd = mux.get_workspace(&tab_ws).and_then(|ws| ws.cwd.clone());
-        Ok(CallerContext {
-            workspace_id: tab_ws,
-            tab_title: Some(tab.title.clone()),
-            tab_cwd: tab.cwd.clone(),
-            workspace_cwd,
-        })
-    } else {
-        let workspace_id = if let Some(req_ws) = requested_workspace_id {
-            validate_path_segment(req_ws, "workspace_id")?;
-            let ws = mux.get_workspace(req_ws).ok_or_else(|| {
-                WorkspaceAppError::NotFound(format!("Workspace '{req_ws}' not found"))
-            })?;
-            ws.id.clone()
-        } else if let Some(active) = mux.get_active_workspace() {
-            active.id.clone()
-        } else if let Some(first) = mux.list_workspaces().first() {
-            first.id.clone()
-        } else {
-            return Err(WorkspaceAppError::BadRequest(
-                "workspace_id is required when no workspace exists".into(),
-            ));
-        };
-        let workspace_cwd = mux
-            .get_workspace(&workspace_id)
-            .and_then(|ws| ws.cwd.clone());
-        Ok(CallerContext {
-            workspace_id,
-            tab_title: None,
-            tab_cwd: None,
-            workspace_cwd,
-        })
-    }
-}
-
 fn controlled_by_another_tab(
     svc: &ServiceContext,
     instance: &ActiveAppInstance,
@@ -197,15 +137,12 @@ fn controlled_by_another_tab(
     }
 }
 
-fn check_controller(
+fn check_control(
     svc: &ServiceContext,
     caller_tab_id: Option<&str>,
     instance: &ActiveAppInstance,
 ) -> Result<(), WorkspaceAppError> {
-    let Some(caller) = caller_tab_id else {
-        return Ok(());
-    };
-    if instance.controller_tab_id.as_deref() == Some(caller) {
+    if scope::has_full_control(svc, caller_tab_id, instance) {
         return Ok(());
     }
     Err(controlled_by_another_tab(svc, instance))
@@ -275,25 +212,9 @@ impl WorkspaceAppsRegistry {
     pub fn list(
         &self,
         svc: &ServiceContext,
-        caller_tab_id: Option<&str>,
-        workspace_id: Option<&str>,
+        filter: &ListAppsFilter,
     ) -> Result<WorkspaceAppsSnapshot, WorkspaceAppError> {
-        let filter_ws = if let Some(ws) = workspace_id {
-            validate_path_segment(ws, "workspace_id")?;
-            if let Some(tab_id) = caller_tab_id {
-                let caller_ws = svc.mux.read().find_workspace_for_tab(tab_id);
-                if caller_ws.as_deref() != Some(ws) {
-                    return Err(WorkspaceAppError::Forbidden(
-                        "Agent tabs cannot list apps in another workspace".into(),
-                    ));
-                }
-            }
-            Some(ws.to_string())
-        } else if let Some(tab_id) = caller_tab_id {
-            svc.mux.read().find_workspace_for_tab(tab_id)
-        } else {
-            None
-        };
+        scope::validate_list_filter(filter)?;
 
         let mut active = {
             let guard = self.inner.lock();
@@ -301,18 +222,19 @@ impl WorkspaceAppsRegistry {
                 .order
                 .iter()
                 .filter_map(|id| guard.active.get(id))
-                .filter(|entry| {
-                    filter_ws
-                        .as_deref()
-                        .is_none_or(|ws| entry.instance.workspace_id == ws)
-                })
+                .filter(|entry| scope::matches_active_filter(&entry.instance, filter))
                 .map(|entry| entry.instance.clone())
                 .collect::<Vec<_>>()
         };
         for instance in &mut active {
             refresh_controller_title(svc, instance);
         }
-        let saved = store::list_saved_apps(&svc.agent_pad_data_dir, filter_ws.as_deref());
+
+        let saved = store::list_all_saved_apps(&svc.agent_pad_data_dir)
+            .into_iter()
+            .filter(|app| scope::matches_saved_filter(app, filter))
+            .collect();
+
         Ok(WorkspaceAppsSnapshot { active, saved })
     }
 
@@ -323,10 +245,12 @@ impl WorkspaceAppsRegistry {
         req: OpenWorkspaceAppRequest,
         api_port: u16,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
-        let caller_ctx = resolve_caller_context(svc, caller_tab_id, req.workspace_id.as_deref())?;
+        let target =
+            scope::resolve_open_target(svc, caller_tab_id, req.scope, req.workspace_id.as_deref())?;
         let title = normalize_title(req.title)?;
-        let description = normalize_description(req.description)?;
-        let icon = normalize_icon(req.icon)?;
+        let description = validate_required_description(req.description)?;
+        let icon = validate_required_icon(req.icon)?;
+        let bundled_by_team = normalize_bundled_by_team(req.bundled_by_team)?;
         let open_handles = match req.open_handles {
             Some(handles) => validate_open_handles(&handles)?,
             None => Vec::new(),
@@ -388,9 +312,10 @@ impl WorkspaceAppsRegistry {
                 let is_ephemeral = store::is_ephemeral_app_dir(data_dir, &canonical_dir);
                 if let Some(tab_id) = caller_tab_id {
                     self.authorize_agent_dir(
+                        svc,
                         data_dir,
                         tab_id,
-                        &caller_ctx,
+                        &target,
                         &canonical_dir,
                         is_ephemeral,
                     )?;
@@ -410,14 +335,14 @@ impl WorkspaceAppsRegistry {
                 let entry = validate_entry(entry_override.as_deref().unwrap_or("index.html"))?;
                 let ephemeral = store::allocate_ephemeral_dir(data_dir, &app_id)?;
                 if let Some(html) = req.html {
-                    let target = ephemeral.join(&entry);
-                    if let Some(parent) = target.parent() {
+                    let target_file = ephemeral.join(&entry);
+                    if let Some(parent) = target_file.parent() {
                         fs::create_dir_all(parent).map_err(|e| {
                             store::cleanup_ephemeral_dir(data_dir, &ephemeral);
                             WorkspaceAppError::Internal(format!("create app entry parent: {e}"))
                         })?;
                     }
-                    fs::write(&target, html).map_err(|e| {
+                    fs::write(&target_file, html).map_err(|e| {
                         store::cleanup_ephemeral_dir(data_dir, &ephemeral);
                         WorkspaceAppError::Internal(format!("write initial app HTML: {e}"))
                     })?;
@@ -443,7 +368,9 @@ impl WorkspaceAppsRegistry {
         let instance = ActiveAppInstance {
             app_id: app_id.clone(),
             slug: None,
-            workspace_id: caller_ctx.workspace_id.clone(),
+            workspace_id: target.workspace_id.clone(),
+            scope: target.scope,
+            bundled_by_team,
             title,
             description,
             icon,
@@ -451,8 +378,8 @@ impl WorkspaceAppsRegistry {
             saved: false,
             source,
             serve_url,
-            controller_tab_id: caller_tab_id.map(str::to_owned),
-            controller_tab_title: caller_ctx.tab_title,
+            controller_tab_id: target.controller_tab_id,
+            controller_tab_title: target.controller_tab_title,
             revision: 1,
             state: None,
             created_at: now_epoch_ms(),
@@ -470,15 +397,16 @@ impl WorkspaceAppsRegistry {
             );
         }
 
-        emit_apps_changed(svc, &caller_ctx.workspace_id);
+        emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
     }
 
     fn authorize_agent_dir(
         &self,
+        svc: &ServiceContext,
         data_dir: &Path,
         tab_id: &str,
-        caller_ctx: &CallerContext,
+        target: &scope::ResolvedTarget,
         canonical_dir: &Path,
         is_ephemeral: bool,
     ) -> Result<(), WorkspaceAppError> {
@@ -486,7 +414,7 @@ impl WorkspaceAppsRegistry {
             let guard = self.inner.lock();
             let owned_by_other = guard.active.values().any(|entry| {
                 entry.ephemeral_dir.as_deref() == Some(canonical_dir)
-                    && entry.instance.controller_tab_id.as_deref() != Some(tab_id)
+                    && !scope::has_full_control(svc, Some(tab_id), &entry.instance)
             });
             if owned_by_other {
                 return Err(WorkspaceAppError::Forbidden(
@@ -496,12 +424,12 @@ impl WorkspaceAppsRegistry {
             return Ok(());
         }
 
-        let in_workspace = caller_ctx
+        let in_workspace = target
             .workspace_cwd
             .as_deref()
             .is_some_and(|root| is_path_within(canonical_dir, Path::new(root)));
-        let in_tab_cwd = caller_ctx
-            .tab_cwd
+        let in_tab_cwd = target
+            .caller_tab_cwd
             .as_deref()
             .is_some_and(|root| is_path_within(canonical_dir, Path::new(root)));
         let in_agent_pad = crate::service::agent_pad::AgentPad::open(data_dir, tab_id)
@@ -524,9 +452,18 @@ impl WorkspaceAppsRegistry {
         api_port: u16,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
         validate_slug(&req.slug)?;
-        let caller_ctx = resolve_caller_context(svc, caller_tab_id, req.workspace_id.as_deref())?;
-        let saved =
-            store::load_saved_app(&svc.agent_pad_data_dir, &caller_ctx.workspace_id, &req.slug)?;
+        let saved = store::load_saved_app_by_slug(
+            &svc.agent_pad_data_dir,
+            &req.slug,
+            req.workspace_id.as_deref(),
+        )?;
+        let target = scope::resolve_launch_target(
+            svc,
+            caller_tab_id,
+            req.scope,
+            req.workspace_id.as_deref(),
+            &saved,
+        )?;
 
         let app_id = new_app_id();
         let (source, serve_url) = match saved.source {
@@ -557,7 +494,9 @@ impl WorkspaceAppsRegistry {
         let instance = ActiveAppInstance {
             app_id: app_id.clone(),
             slug: Some(saved.slug),
-            workspace_id: caller_ctx.workspace_id.clone(),
+            workspace_id: target.workspace_id.clone(),
+            scope: target.scope,
+            bundled_by_team: saved.bundled_by_team,
             title: saved.title,
             description: saved.description,
             icon: saved.icon,
@@ -565,8 +504,8 @@ impl WorkspaceAppsRegistry {
             saved: true,
             source,
             serve_url,
-            controller_tab_id: caller_tab_id.map(str::to_owned),
-            controller_tab_title: caller_ctx.tab_title,
+            controller_tab_id: target.controller_tab_id,
+            controller_tab_title: target.controller_tab_title,
             revision: 1,
             state: None,
             created_at: now_epoch_ms(),
@@ -584,7 +523,7 @@ impl WorkspaceAppsRegistry {
             );
         }
 
-        emit_apps_changed(svc, &caller_ctx.workspace_id);
+        emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
     }
 
@@ -606,37 +545,57 @@ impl WorkspaceAppsRegistry {
                 .clone()
         };
 
-        check_controller(svc, caller_tab_id, &current)?;
+        check_control(svc, caller_tab_id, &current)?;
 
         let title = match req.title {
             Some(title) => normalize_title(Some(title))?,
             None => current.title.clone(),
         };
         let description = match req.description {
-            Some(desc) => normalize_description(Some(desc))?,
-            None => current.description.clone(),
+            Some(desc) => validate_required_description(Some(desc))?,
+            None => validate_required_description(Some(current.description.clone()))?,
         };
         let icon = match req.icon {
-            Some(icon) => normalize_icon(Some(icon))?,
-            None => current.icon.clone(),
+            Some(icon) => validate_required_icon(Some(icon))?,
+            None => validate_required_icon(Some(current.icon.clone()))?,
         };
         let open_handles = match req.open_handles {
             Some(handles) => validate_open_handles(&handles)?,
             None => current.open_handles.clone(),
         };
+        let bundled_by_team = match req.bundled_by_team {
+            Some(team) => normalize_bundled_by_team(Some(team))?,
+            None => current.bundled_by_team.clone(),
+        };
 
         let now = now_epoch_ms();
-        let existing_created =
-            store::load_saved_app(&svc.agent_pad_data_dir, &current.workspace_id, &req.slug)
-                .ok()
-                .map(|app| (app.id, app.created_at));
-        let (saved_id, created_at) =
-            existing_created.unwrap_or_else(|| (current.app_id.clone(), current.created_at));
+        let existing = store::load_saved_app_by_slug(
+            &svc.agent_pad_data_dir,
+            &req.slug,
+            Some(&current.workspace_id),
+        )
+        .ok();
+        let (saved_id, created_at, mut installed_scopes, inherited_bundle) = match existing {
+            Some(app) => (
+                app.id,
+                app.created_at,
+                app.installed_scopes,
+                app.bundled_by_team,
+            ),
+            None => (current.app_id.clone(), current.created_at, Vec::new(), None),
+        };
+        if !installed_scopes.contains(&current.scope) {
+            installed_scopes.push(current.scope.clone());
+        }
+        let final_bundled = bundled_by_team.or(inherited_bundle);
 
         let base_manifest = SavedWorkspaceApp {
             id: saved_id,
             slug: req.slug.clone(),
             workspace_id: current.workspace_id.clone(),
+            scope: current.scope.clone(),
+            installed_scopes,
+            bundled_by_team: final_bundled.clone(),
             title: title.clone(),
             description: description.clone(),
             icon: icon.clone(),
@@ -674,6 +633,7 @@ impl WorkspaceAppsRegistry {
             entry.instance.description = description;
             entry.instance.icon = icon;
             entry.instance.open_handles = open_handles;
+            entry.instance.bundled_by_team = final_bundled;
             entry.instance.source = saved_app.source.clone();
             entry.instance.revision = entry.instance.revision.saturating_add(1);
             let old_ephemeral = entry.ephemeral_dir.take();
@@ -692,6 +652,58 @@ impl WorkspaceAppsRegistry {
         })
     }
 
+    pub fn install(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        req: InstallWorkspaceAppRequest,
+    ) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
+        validate_slug(&req.slug)?;
+        let resolved_scope = {
+            let mux = svc.mux.read();
+            scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?
+        };
+        let (dir, mut saved) =
+            store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;
+        if !saved.installed_scopes.contains(&saved.scope) {
+            saved.installed_scopes.push(saved.scope.clone());
+        }
+        if !saved.installed_scopes.contains(&resolved_scope) {
+            saved.installed_scopes.push(resolved_scope);
+        }
+        saved.updated_at = now_epoch_ms();
+        store::write_manifest(&dir, &saved)?;
+        emit_apps_changed(svc, &saved.workspace_id);
+        Ok(saved)
+    }
+
+    pub fn uninstall(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        req: UninstallWorkspaceAppRequest,
+    ) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
+        validate_slug(&req.slug)?;
+        let resolved_scope = {
+            let mux = svc.mux.read();
+            scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?
+        };
+        let (dir, mut saved) =
+            store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;
+        if scope::is_bundled_scope(&saved, &resolved_scope) {
+            let team_ref = saved.bundled_by_team.clone().unwrap_or_default();
+            return Err(WorkspaceAppError::AppBundledWithTeam {
+                bundled_by_team: team_ref,
+                message: "Cannot uninstall an app from the team it is bundled with".into(),
+            });
+        }
+        saved.installed_scopes.retain(|s| s != &resolved_scope);
+        saved.updated_at = now_epoch_ms();
+        store::write_manifest(&dir, &saved)?;
+        emit_apps_changed(svc, &saved.workspace_id);
+        Ok(saved)
+    }
+
     pub fn bind(
         &self,
         svc: &ServiceContext,
@@ -705,32 +717,19 @@ impl WorkspaceAppsRegistry {
             ));
         }
 
-        let workspace_id = {
+        let current = {
             let guard = self.inner.lock();
-            let entry = guard
+            guard
                 .active
                 .get(app_id)
-                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
-            entry.instance.workspace_id.clone()
+                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
+                .instance
+                .clone()
         };
 
-        let (resolved_tab_id, resolved_title) = if let Some(target_tab) = req.controller_tab_id {
+        let (new_scope, resolved_tab_id, resolved_title, new_workspace_id) = {
             let mux = svc.mux.read();
-            let resolved = mux.resolve_tab_id(&target_tab).ok_or_else(|| {
-                WorkspaceAppError::NotFound(format!("Tab '{target_tab}' not found"))
-            })?;
-            let tab = mux.get_tab(&resolved).ok_or_else(|| {
-                WorkspaceAppError::NotFound(format!("Tab '{target_tab}' not found"))
-            })?;
-            let tab_ws = mux.find_workspace_for_tab(&resolved);
-            if tab_ws.as_deref() != Some(workspace_id.as_str()) {
-                return Err(WorkspaceAppError::Forbidden(
-                    "Target controller tab must belong to the app's workspace".into(),
-                ));
-            }
-            (Some(resolved), Some(tab.title.clone()))
-        } else {
-            (None, None)
+            scope::resolve_bind_update(&mux, &current, req)?
         };
 
         let updated = {
@@ -739,8 +738,10 @@ impl WorkspaceAppsRegistry {
                 .active
                 .get_mut(app_id)
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
+            entry.instance.scope = new_scope;
             entry.instance.controller_tab_id = resolved_tab_id;
             entry.instance.controller_tab_title = resolved_title;
+            entry.instance.workspace_id = new_workspace_id;
             entry.instance.clone()
         };
 
@@ -763,7 +764,7 @@ impl WorkspaceAppsRegistry {
                 .map(|entry| entry.instance.clone())
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
-        check_controller(svc, caller_tab_id, &current)?;
+        check_control(svc, caller_tab_id, &current)?;
         let open_handles = validate_open_handles(&req.open_handles)?;
 
         let mut updated = {
@@ -797,20 +798,21 @@ impl WorkspaceAppsRegistry {
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
 
-        let is_owner_or_controller =
-            caller_tab_id.is_none() || instance.controller_tab_id.as_deref() == caller_tab_id;
+        let is_authorized_controller = scope::has_full_control(svc, caller_tab_id, &instance);
 
         let sender_tab_title = if let Some(tab_id) = caller_tab_id {
             let mux = svc.mux.read();
             let tab = mux.get_tab(tab_id);
-            if !is_owner_or_controller {
+            if !is_authorized_controller {
                 if tab.is_none() {
                     return Err(WorkspaceAppError::Forbidden(
                         "Caller tab is no longer active".into(),
                     ));
                 }
                 let tab_ws = mux.find_workspace_for_tab(tab_id);
-                if tab_ws.as_deref() != Some(instance.workspace_id.as_str()) {
+                if instance.workspace_id.is_empty()
+                    || tab_ws.as_deref() != Some(instance.workspace_id.as_str())
+                {
                     return Err(WorkspaceAppError::Forbidden(
                         "Agent tabs cannot post to apps in another workspace".into(),
                     ));
@@ -826,7 +828,7 @@ impl WorkspaceAppsRegistry {
             None => None,
         };
 
-        if !is_owner_or_controller {
+        if !is_authorized_controller {
             let handle_allowed = normalized_handle.as_deref().is_some_and(|name| {
                 instance
                     .open_handles
@@ -865,7 +867,7 @@ impl WorkspaceAppsRegistry {
                 .map(|entry| entry.instance.clone())
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
-        check_controller(svc, caller_tab_id, &current)?;
+        check_control(svc, caller_tab_id, &current)?;
 
         let (workspace_id, response) = {
             let mut guard = self.inner.lock();
@@ -903,12 +905,16 @@ impl WorkspaceAppsRegistry {
                 .map(|entry| entry.instance.clone())
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
-        if let Some(tab_id) = caller_tab_id {
-            let tab_ws = svc.mux.read().find_workspace_for_tab(tab_id);
-            if tab_ws.as_deref() != Some(instance.workspace_id.as_str()) {
-                return Err(WorkspaceAppError::Forbidden(
-                    "Agent tabs cannot inspect apps in another workspace".into(),
-                ));
+        if !scope::has_full_control(svc, caller_tab_id, &instance) {
+            if let Some(tab_id) = caller_tab_id {
+                let tab_ws = svc.mux.read().find_workspace_for_tab(tab_id);
+                if instance.workspace_id.is_empty()
+                    || tab_ws.as_deref() != Some(instance.workspace_id.as_str())
+                {
+                    return Err(WorkspaceAppError::Forbidden(
+                        "Agent tabs cannot inspect apps in another workspace".into(),
+                    ));
+                }
             }
         }
         Ok(WorkspaceAppStateResponse {
@@ -932,7 +938,7 @@ impl WorkspaceAppsRegistry {
                 .map(|entry| entry.instance.clone())
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
-        check_controller(svc, caller_tab_id, &current)?;
+        check_control(svc, caller_tab_id, &current)?;
 
         let mut updated = {
             let mut guard = self.inner.lock();
@@ -962,7 +968,7 @@ impl WorkspaceAppsRegistry {
                 .map(|entry| entry.instance.clone())
                 .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
         };
-        check_controller(svc, caller_tab_id, &current)?;
+        check_control(svc, caller_tab_id, &current)?;
 
         let removed = {
             let mut guard = self.inner.lock();
@@ -988,7 +994,7 @@ impl WorkspaceAppsRegistry {
         &self,
         svc: &ServiceContext,
         caller_tab_id: Option<&str>,
-        workspace_id: &str,
+        workspace_id: Option<&str>,
         slug: &str,
     ) -> Result<(), WorkspaceAppError> {
         if caller_tab_id.is_some() {
@@ -996,8 +1002,21 @@ impl WorkspaceAppsRegistry {
                 "Only the owner UI may delete saved workspace apps".into(),
             ));
         }
-        validate_path_segment(workspace_id, "workspace_id")?;
+        if let Some(ws) = workspace_id.filter(|s| !s.is_empty()) {
+            validate_path_segment(ws, "workspace_id")?;
+        }
         validate_slug(slug)?;
+
+        let saved_opt =
+            store::load_saved_app_by_slug(&svc.agent_pad_data_dir, slug, workspace_id).ok();
+        if let Some(saved) = &saved_opt {
+            if let Some(team_ref) = saved.bundled_by_team.as_deref() {
+                return Err(WorkspaceAppError::AppBundledWithTeam {
+                    bundled_by_team: team_ref.to_string(),
+                    message: "Cannot delete an app bundled with an installed team".into(),
+                });
+            }
+        }
 
         let closed_any = {
             let mut guard = self.inner.lock();
@@ -1005,9 +1024,11 @@ impl WorkspaceAppsRegistry {
                 .active
                 .iter()
                 .filter_map(|(id, entry)| {
-                    (entry.instance.workspace_id == workspace_id
-                        && entry.instance.slug.as_deref() == Some(slug))
-                    .then(|| id.clone())
+                    let slug_matches = entry.instance.slug.as_deref() == Some(slug);
+                    let ws_matches = workspace_id
+                        .filter(|s| !s.is_empty())
+                        .is_none_or(|ws| entry.instance.workspace_id == ws);
+                    (slug_matches && ws_matches).then(|| id.clone())
                 })
                 .collect();
             for id in &matching {
@@ -1017,14 +1038,20 @@ impl WorkspaceAppsRegistry {
             !matching.is_empty()
         };
 
-        let deleted_disk = store::delete_saved_app(&svc.agent_pad_data_dir, workspace_id, slug)?;
+        let deleted_disk =
+            store::delete_saved_app_by_slug(&svc.agent_pad_data_dir, slug, workspace_id)?;
         if !closed_any && !deleted_disk {
             return Err(WorkspaceAppError::NotFound(format!(
                 "Saved workspace app '{slug}' not found"
             )));
         }
 
-        emit_apps_changed(svc, workspace_id);
+        let notify_ws = saved_opt
+            .as_ref()
+            .map(|s| s.workspace_id.as_str())
+            .or(workspace_id)
+            .unwrap_or("");
+        emit_apps_changed(svc, notify_ws);
         Ok(())
     }
 }

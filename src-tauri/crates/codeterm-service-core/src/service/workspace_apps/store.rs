@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -55,18 +56,30 @@ pub fn cleanup_ephemeral_dir(data_dir: &Path, dir: &Path) {
     }
 }
 
-pub fn saved_apps_root(data_dir: &Path, workspace_id: &str) -> Result<PathBuf, WorkspaceAppError> {
+pub fn global_saved_apps_root(data_dir: &Path) -> PathBuf {
+    data_dir.join("apps")
+}
+
+pub fn global_saved_app_dir(data_dir: &Path, slug: &str) -> Result<PathBuf, WorkspaceAppError> {
+    validate_slug(slug)?;
+    Ok(global_saved_apps_root(data_dir).join(slug))
+}
+
+pub fn legacy_saved_apps_root(
+    data_dir: &Path,
+    workspace_id: &str,
+) -> Result<PathBuf, WorkspaceAppError> {
     validate_path_segment(workspace_id, "workspace_id")?;
     Ok(data_dir.join("workspaces").join(workspace_id).join("apps"))
 }
 
-pub fn saved_app_dir(
+pub fn legacy_saved_app_dir(
     data_dir: &Path,
     workspace_id: &str,
     slug: &str,
 ) -> Result<PathBuf, WorkspaceAppError> {
     validate_slug(slug)?;
-    Ok(saved_apps_root(data_dir, workspace_id)?.join(slug))
+    Ok(legacy_saved_apps_root(data_dir, workspace_id)?.join(slug))
 }
 
 fn read_manifest(path: &Path) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
@@ -81,7 +94,7 @@ fn read_manifest(path: &Path) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
         .map_err(|e| WorkspaceAppError::Internal(format!("parse app manifest: {e}")))
 }
 
-fn write_manifest(dir: &Path, manifest: &SavedWorkspaceApp) -> Result<(), WorkspaceAppError> {
+pub fn write_manifest(dir: &Path, manifest: &SavedWorkspaceApp) -> Result<(), WorkspaceAppError> {
     let bytes = serde_json::to_vec_pretty(manifest)
         .map_err(|e| WorkspaceAppError::Internal(format!("serialize app manifest: {e}")))?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)
@@ -96,22 +109,70 @@ fn write_manifest(dir: &Path, manifest: &SavedWorkspaceApp) -> Result<(), Worksp
     Ok(())
 }
 
-pub fn load_saved_app(
+pub fn load_saved_app_with_dir(
     data_dir: &Path,
-    workspace_id: &str,
     slug: &str,
-) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
-    let dir = saved_app_dir(data_dir, workspace_id, slug)?;
-    let manifest = read_manifest(&dir.join(MANIFEST_FILE))?;
-    if manifest.workspace_id != workspace_id || manifest.slug != slug {
-        return Err(WorkspaceAppError::Internal(
-            "Saved app manifest identity does not match storage path".into(),
-        ));
+    preferred_workspace_id: Option<&str>,
+) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
+    validate_slug(slug)?;
+    let global_dir = global_saved_app_dir(data_dir, slug)?;
+    let global_manifest = global_dir.join(MANIFEST_FILE);
+    if global_manifest.is_file() {
+        let manifest = read_manifest(&global_manifest)?;
+        if manifest.slug != slug {
+            return Err(WorkspaceAppError::Internal(
+                "Saved app manifest identity does not match storage path".into(),
+            ));
+        }
+        return Ok((global_dir, manifest));
     }
-    Ok(manifest)
+
+    if let Some(ws) = preferred_workspace_id.filter(|ws| !ws.is_empty()) {
+        if let Ok(legacy_dir) = legacy_saved_app_dir(data_dir, ws, slug) {
+            let manifest_path = legacy_dir.join(MANIFEST_FILE);
+            if manifest_path.is_file() {
+                let manifest = read_manifest(&manifest_path)?;
+                if manifest.slug != slug {
+                    return Err(WorkspaceAppError::Internal(
+                        "Saved app manifest identity does not match storage path".into(),
+                    ));
+                }
+                return Ok((legacy_dir, manifest));
+            }
+        }
+    }
+
+    let workspaces_dir = data_dir.join("workspaces");
+    if let Ok(entries) = fs::read_dir(&workspaces_dir) {
+        let mut ws_dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        ws_dirs.sort();
+        for ws_dir in ws_dirs {
+            let legacy_dir = ws_dir.join("apps").join(slug);
+            let manifest_path = legacy_dir.join(MANIFEST_FILE);
+            if !manifest_path.is_file() {
+                continue;
+            }
+            let manifest = read_manifest(&manifest_path)?;
+            if manifest.slug == slug {
+                return Ok((legacy_dir, manifest));
+            }
+        }
+    }
+
+    Err(WorkspaceAppError::NotFound(format!(
+        "Saved workspace app '{slug}' not found"
+    )))
 }
 
-fn scan_workspace_apps(apps_root: &Path, out: &mut Vec<SavedWorkspaceApp>) {
+pub fn load_saved_app_by_slug(
+    data_dir: &Path,
+    slug: &str,
+    preferred_workspace_id: Option<&str>,
+) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
+    load_saved_app_with_dir(data_dir, slug, preferred_workspace_id).map(|(_, manifest)| manifest)
+}
+
+fn scan_apps_root(apps_root: &Path, by_slug: &mut HashMap<String, SavedWorkspaceApp>) {
     let Ok(entries) = fs::read_dir(apps_root) else {
         return;
     };
@@ -120,7 +181,7 @@ fn scan_workspace_apps(apps_root: &Path, out: &mut Vec<SavedWorkspaceApp>) {
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if name_str.starts_with('.') {
+        if name_str.starts_with('.') || !entry.path().is_dir() {
             continue;
         }
         let manifest_path = entry.path().join(MANIFEST_FILE);
@@ -128,7 +189,9 @@ fn scan_workspace_apps(apps_root: &Path, out: &mut Vec<SavedWorkspaceApp>) {
             continue;
         }
         match read_manifest(&manifest_path) {
-            Ok(app) => out.push(app),
+            Ok(app) => {
+                by_slug.entry(app.slug.clone()).or_insert(app);
+            }
             Err(error) => {
                 log::warn!(
                     "[workspace-apps] skipping invalid manifest {}: {error}",
@@ -139,23 +202,23 @@ fn scan_workspace_apps(apps_root: &Path, out: &mut Vec<SavedWorkspaceApp>) {
     }
 }
 
-pub fn list_saved_apps(data_dir: &Path, workspace_id: Option<&str>) -> Vec<SavedWorkspaceApp> {
-    let mut apps = Vec::new();
-    if let Some(ws) = workspace_id {
-        if let Ok(root) = saved_apps_root(data_dir, ws) {
-            scan_workspace_apps(&root, &mut apps);
-        }
-    } else {
-        let workspaces_dir = data_dir.join("workspaces");
-        if let Ok(entries) = fs::read_dir(workspaces_dir) {
-            for entry in entries.flatten() {
-                let apps_root = entry.path().join("apps");
-                if apps_root.is_dir() {
-                    scan_workspace_apps(&apps_root, &mut apps);
-                }
+pub fn list_all_saved_apps(data_dir: &Path) -> Vec<SavedWorkspaceApp> {
+    let mut by_slug: HashMap<String, SavedWorkspaceApp> = HashMap::new();
+    scan_apps_root(&global_saved_apps_root(data_dir), &mut by_slug);
+
+    let workspaces_dir = data_dir.join("workspaces");
+    if let Ok(entries) = fs::read_dir(workspaces_dir) {
+        let mut ws_dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        ws_dirs.sort();
+        for ws_dir in ws_dirs {
+            let apps_root = ws_dir.join("apps");
+            if apps_root.is_dir() {
+                scan_apps_root(&apps_root, &mut by_slug);
             }
         }
     }
+
+    let mut apps: Vec<SavedWorkspaceApp> = by_slug.into_values().collect();
     apps.sort_by(|a, b| {
         b.updated_at
             .cmp(&a.updated_at)
@@ -251,8 +314,8 @@ pub fn save_dir_app(
     entry: &str,
     mut manifest: SavedWorkspaceApp,
 ) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
-    let apps_root = saved_apps_root(data_dir, &manifest.workspace_id)?;
-    let target_dir = saved_app_dir(data_dir, &manifest.workspace_id, &manifest.slug)?;
+    let apps_root = global_saved_apps_root(data_dir);
+    let target_dir = global_saved_app_dir(data_dir, &manifest.slug)?;
     fs::create_dir_all(&apps_root)
         .map_err(|e| WorkspaceAppError::Internal(format!("create saved apps root: {e}")))?;
 
@@ -321,20 +384,17 @@ pub fn save_url_app(
     data_dir: &Path,
     manifest: SavedWorkspaceApp,
 ) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
-    let target_dir = saved_app_dir(data_dir, &manifest.workspace_id, &manifest.slug)?;
+    let target_dir = global_saved_app_dir(data_dir, &manifest.slug)?;
     fs::create_dir_all(&target_dir)
         .map_err(|e| WorkspaceAppError::Internal(format!("create saved app dir: {e}")))?;
     write_manifest(&target_dir, &manifest)?;
     Ok(manifest)
 }
 
-pub fn delete_saved_app(
-    data_dir: &Path,
-    workspace_id: &str,
-    slug: &str,
+fn remove_contained_app_dir(
+    apps_root: &Path,
+    target_dir: &Path,
 ) -> Result<bool, WorkspaceAppError> {
-    let apps_root = saved_apps_root(data_dir, workspace_id)?;
-    let target_dir = saved_app_dir(data_dir, workspace_id, slug)?;
     if !target_dir.exists() {
         return Ok(false);
     }
@@ -346,10 +406,46 @@ pub fn delete_saved_app(
         .map_err(|e| WorkspaceAppError::Internal(format!("canonicalize saved app dir: {e}")))?;
     if canonical_target.parent() != Some(canonical_root.as_path()) {
         return Err(WorkspaceAppError::Forbidden(
-            "Saved app path escaped workspace apps directory".into(),
+            "Saved app path escaped apps directory".into(),
         ));
     }
     fs::remove_dir_all(&canonical_target)
         .map_err(|e| WorkspaceAppError::Internal(format!("delete saved app directory: {e}")))?;
     Ok(true)
+}
+
+pub fn delete_saved_app_by_slug(
+    data_dir: &Path,
+    slug: &str,
+    preferred_workspace_id: Option<&str>,
+) -> Result<bool, WorkspaceAppError> {
+    validate_slug(slug)?;
+    let mut removed = false;
+
+    let global_root = global_saved_apps_root(data_dir);
+    let global_target = global_saved_app_dir(data_dir, slug)?;
+    if remove_contained_app_dir(&global_root, &global_target)? {
+        removed = true;
+    }
+
+    if let Some(ws) = preferred_workspace_id.filter(|ws| !ws.is_empty()) {
+        let legacy_root = legacy_saved_apps_root(data_dir, ws)?;
+        let legacy_target = legacy_saved_app_dir(data_dir, ws, slug)?;
+        if remove_contained_app_dir(&legacy_root, &legacy_target)? {
+            removed = true;
+        }
+    }
+
+    let workspaces_dir = data_dir.join("workspaces");
+    if let Ok(entries) = fs::read_dir(&workspaces_dir) {
+        for entry in entries.flatten() {
+            let legacy_root = entry.path().join("apps");
+            let legacy_target = legacy_root.join(slug);
+            if legacy_target.exists() && remove_contained_app_dir(&legacy_root, &legacy_target)? {
+                removed = true;
+            }
+        }
+    }
+
+    Ok(removed)
 }

@@ -548,33 +548,53 @@ Update declared open handles on a running Workspace App live
 - `--clear` — Clear all open handles (restricts posting back to controller and owner only)
 - `--open-handle` — Open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
 
+#### `domios app install`
+
+Install a saved Workspace App from the global catalog into a tab, team, or general scope
+
+- `--scope` — Target scope to install the app into (tab, team, or general)
+- `<slug>` — Saved Workspace App slug
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+
 #### `domios app launch`
 
-Launch a saved Workspace App by slug
+Launch a saved Workspace App by slug into a tab, team, or general scope
 
+- `--scope` — Target app scope (tab, team, or general)
 - `<slug>` — Saved Workspace App slug
-- `--workspace` — Owning workspace ID (defaults to the calling tab's workspace)
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--workspace` — Optional workspace ID
 
 #### `domios app list`
 
 List active running apps and saved Workspace Apps
 
-- `--workspace` — Filter by workspace ID (defaults to the caller's workspace)
+- `--all` — List all active and saved apps globally across every scope
+- `--scope` — Filter by app scope (tab, team, or general)
+- `--tab` — Filter by tab ID
+- `--team` — Filter by team ID (matches primary scope or installed scopes)
+- `--workspace` — Filter by workspace ID
 
 #### `domios app open`
 
 Open an ephemeral or saved Workspace App from a directory or local URL
 
-- `--description` — Optional short description of the app
+- `--bundled-by-team` — Team ID or template slug when this app ships bundled with a team
+- `--description` — Required short description of the app (1..=240 chars)
 - `--dir` — Directory containing static web assets (resolved to an absolute path; omitted allocates a managed ephemeral directory)
 - `--entry` — HTML entry file inside the app directory (default: index.html)
-- `--icon` — Optional icon key (e.g. gamepad, box, film, sparkles, layout)
+- `--icon` — Required icon key (e.g. box, gamepad, monitor, sparkles, layout)
 - `--open-handle` — Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
-- `--save` — Persist the app into the workspace's saved Apps shelf immediately
+- `--save` — Persist the app into the global saved Apps catalog immediately
+- `--scope` — Owning app scope (tab, team, or general; defaults to caller's tab for agents)
 - `--slug` — Stable lowercase slug ([a-z0-9-]) for a saved Workspace App
-- `--title` — Display title shown in the Workspace sidebar and app header
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--title` — Display title shown in the sidebar and app header
 - `--url` — Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>)
-- `--workspace` — Owning workspace ID (defaults to the calling tab's workspace)
+- `--workspace` — Optional owning workspace ID (defaults to the resolved scope's workspace)
 
 #### `domios app post`
 
@@ -598,10 +618,11 @@ Trigger a cache-busted reload of a running Workspace App iframe
 
 #### `domios app save`
 
-Save a running ephemeral Workspace App into the workspace's persistent Apps shelf
+Save a running ephemeral Workspace App into the persistent global Apps catalog
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 - `--description` — Optional description override
+- `--icon` — Optional icon override
 - `--open-handle` — Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)
 - `--slug` — Optional slug override ([a-z0-9-])
 - `--title` — Optional display title override

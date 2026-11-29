@@ -9,6 +9,48 @@ fn default_entry() -> String {
     "index.html".to_string()
 }
 
+fn default_legacy_scope() -> AppScope {
+    AppScope::General
+}
+
+fn default_legacy_icon() -> String {
+    "box".to_string()
+}
+
+fn default_legacy_description() -> String {
+    "Workspace app".to_string()
+}
+
+fn deserialize_legacy_icon<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(default_legacy_icon))
+}
+
+fn deserialize_legacy_description<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(default_legacy_description))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AppScope {
+    Tab { tab_id: String },
+    Team { team_id: String },
+    General,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorkspaceAppSource {
@@ -26,12 +68,25 @@ pub enum WorkspaceAppSource {
 pub struct SavedWorkspaceApp {
     pub id: String,
     pub slug: String,
+    #[serde(default)]
     pub workspace_id: String,
+    #[serde(default = "default_legacy_scope")]
+    pub scope: AppScope,
+    #[serde(default)]
+    pub installed_scopes: Vec<AppScope>,
+    #[serde(default)]
+    pub bundled_by_team: Option<String>,
     pub title: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub icon: Option<String>,
+    #[serde(
+        default = "default_legacy_description",
+        deserialize_with = "deserialize_legacy_description"
+    )]
+    pub description: String,
+    #[serde(
+        default = "default_legacy_icon",
+        deserialize_with = "deserialize_legacy_icon"
+    )]
+    pub icon: String,
     #[serde(default)]
     pub open_handles: Vec<String>,
     pub source: WorkspaceAppSource,
@@ -44,10 +99,22 @@ pub struct SavedWorkspaceApp {
 pub struct ActiveAppInstance {
     pub app_id: String,
     pub slug: Option<String>,
+    #[serde(default)]
     pub workspace_id: String,
+    pub scope: AppScope,
+    #[serde(default)]
+    pub bundled_by_team: Option<String>,
     pub title: String,
-    pub description: Option<String>,
-    pub icon: Option<String>,
+    #[serde(
+        default = "default_legacy_description",
+        deserialize_with = "deserialize_legacy_description"
+    )]
+    pub description: String,
+    #[serde(
+        default = "default_legacy_icon",
+        deserialize_with = "deserialize_legacy_icon"
+    )]
+    pub icon: String,
     #[serde(default)]
     pub open_handles: Vec<String>,
     pub saved: bool,
@@ -66,10 +133,22 @@ pub struct WorkspaceAppsSnapshot {
     pub saved: Vec<SavedWorkspaceApp>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListAppsFilter {
+    pub workspace_id: Option<String>,
+    pub scope: Option<String>,
+    pub team_id: Option<String>,
+    pub tab_id: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct OpenWorkspaceAppRequest {
     #[serde(default)]
     pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub scope: Option<AppScope>,
+    #[serde(default)]
+    pub bundled_by_team: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -94,6 +173,8 @@ pub struct OpenWorkspaceAppRequest {
 pub struct LaunchWorkspaceAppRequest {
     #[serde(default)]
     pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub scope: Option<AppScope>,
     pub slug: String,
 }
 
@@ -108,6 +189,20 @@ pub struct SaveWorkspaceAppRequest {
     pub icon: Option<String>,
     #[serde(default)]
     pub open_handles: Option<Vec<String>>,
+    #[serde(default)]
+    pub bundled_by_team: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct InstallWorkspaceAppRequest {
+    pub slug: String,
+    pub scope: AppScope,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct UninstallWorkspaceAppRequest {
+    pub slug: String,
+    pub scope: AppScope,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -122,9 +217,12 @@ pub struct SaveWorkspaceAppResponse {
     pub saved_app: SavedWorkspaceApp,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct BindWorkspaceAppRequest {
+    #[serde(default)]
     pub controller_tab_id: Option<String>,
+    #[serde(default)]
+    pub scope: Option<AppScope>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -192,6 +290,10 @@ pub enum WorkspaceAppError {
         controller_tab_id: Option<String>,
         controller_tab_title: Option<String>,
     },
+    AppBundledWithTeam {
+        bundled_by_team: String,
+        message: String,
+    },
     OwnerOnly(String),
     Forbidden(String),
     NotFound(String),
@@ -208,6 +310,7 @@ impl fmt::Display for WorkspaceAppError {
             Self::ControlledByAnotherTab { .. } => {
                 write!(f, "workspace app is controlled by another tab or the owner")
             }
+            Self::AppBundledWithTeam { message, .. } => f.write_str(message),
             Self::OwnerOnly(msg)
             | Self::Forbidden(msg)
             | Self::NotFound(msg)

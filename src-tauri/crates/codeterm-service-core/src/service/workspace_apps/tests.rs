@@ -5,8 +5,9 @@ use serde_json::json;
 use super::app_server::{content_type_for_path, inject_bridge_script};
 use super::store;
 use super::types::{
-    BindWorkspaceAppRequest, LaunchWorkspaceAppRequest, OpenWorkspaceAppRequest,
-    SaveWorkspaceAppRequest, SetWorkspaceAppHandlesRequest, WorkspaceAppError, WorkspaceAppSource,
+    AppScope, BindWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
+    OpenWorkspaceAppRequest, SaveWorkspaceAppRequest, SetWorkspaceAppHandlesRequest,
+    WorkspaceAppError, WorkspaceAppSource,
 };
 use super::validation::{
     resolve_safe_file, validate_local_url, validate_open_handles, validate_slug, PathResolveError,
@@ -164,7 +165,10 @@ async fn isolated_server_serves_bridge_injected_html_range_206_and_refuses_trave
             None,
             OpenWorkspaceAppRequest {
                 workspace_id: Some(ws_id),
+                scope: Some(AppScope::General),
                 title: Some("Media Demo".into()),
+                description: Some("Media streaming demo".into()),
+                icon: Some("video".into()),
                 html: Some(
                     "<html><head><title>Demo</title></head><body>Hello</body></html>".into(),
                 ),
@@ -315,6 +319,8 @@ fn ephemeral_dir_wiped_on_close_while_project_dir_preserved_and_save_persists() 
             Some(&tab_a),
             OpenWorkspaceAppRequest {
                 title: Some("Ephemeral".into()),
+                description: Some("Temp app".into()),
+                icon: Some("box".into()),
                 html: Some("<h1>Temp</h1>".into()),
                 ..Default::default()
             },
@@ -344,6 +350,8 @@ fn ephemeral_dir_wiped_on_close_while_project_dir_preserved_and_save_persists() 
             Some(&tab_a),
             OpenWorkspaceAppRequest {
                 title: Some("Project".into()),
+                description: Some("Project dir app".into()),
+                icon: Some("folder".into()),
                 dir: Some(project_app_dir.to_string_lossy().into_owned()),
                 ..Default::default()
             },
@@ -363,6 +371,8 @@ fn ephemeral_dir_wiped_on_close_while_project_dir_preserved_and_save_persists() 
             Some(&tab_a),
             OpenWorkspaceAppRequest {
                 title: Some("Saved Game".into()),
+                description: Some("Game preview".into()),
+                icon: Some("gamepad".into()),
                 html: Some("<h1>Game</h1>".into()),
                 ..Default::default()
             },
@@ -384,6 +394,7 @@ fn ephemeral_dir_wiped_on_close_while_project_dir_preserved_and_save_persists() 
                 description: Some("Persistent game".into()),
                 icon: Some("gamepad".into()),
                 open_handles: None,
+                bundled_by_team: None,
             },
         )
         .expect("save app");
@@ -392,7 +403,7 @@ fn ephemeral_dir_wiped_on_close_while_project_dir_preserved_and_save_persists() 
     assert!(!old_ephemeral_path.exists());
 
     let saved_dir =
-        store::saved_app_dir(&fixture.service.agent_pad_data_dir, &ws_id, "saved-game").unwrap();
+        store::global_saved_app_dir(&fixture.service.agent_pad_data_dir, "saved-game").unwrap();
     assert!(saved_dir.join("domios-app.json").is_file());
     assert!(saved_dir.join("index.html").is_file());
 
@@ -405,7 +416,13 @@ fn ephemeral_dir_wiped_on_close_while_project_dir_preserved_and_save_persists() 
 
     let fresh_registry = super::WorkspaceAppsRegistry::new();
     let snapshot = fresh_registry
-        .list(&fixture.service, None, Some(&ws_id))
+        .list(
+            &fixture.service,
+            &ListAppsFilter {
+                workspace_id: Some(ws_id),
+                ..Default::default()
+            },
+        )
         .expect("list saved after restart");
     assert_eq!(snapshot.saved.len(), 1);
     assert_eq!(snapshot.saved[0].slug, "saved-game");
@@ -427,6 +444,8 @@ fn agent_cannot_open_directory_outside_workspace_or_agent_pad() {
             Some(&tab_a),
             OpenWorkspaceAppRequest {
                 title: Some("Escape".into()),
+                description: Some("Escape test".into()),
+                icon: Some("shield".into()),
                 dir: Some(outside_temp.path().to_string_lossy().into_owned()),
                 ..Default::default()
             },
@@ -450,6 +469,8 @@ fn agent_cannot_open_directory_outside_workspace_or_agent_pad() {
         Some(&tab_a),
         OpenWorkspaceAppRequest {
             title: Some("Pad".into()),
+            description: Some("Pad mini app".into()),
+            icon: Some("box".into()),
             dir: Some(pad_app.to_string_lossy().into_owned()),
             ..Default::default()
         },
@@ -469,6 +490,8 @@ fn exclusive_control_singleton_launch_bind_and_events() {
             Some(&tab_a),
             OpenWorkspaceAppRequest {
                 title: Some("Board".into()),
+                description: Some("Shared board".into()),
+                icon: Some("layout".into()),
                 url: Some("http://127.0.0.1:4123".into()),
                 ..Default::default()
             },
@@ -509,6 +532,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
             &opened.app_id,
             BindWorkspaceAppRequest {
                 controller_tab_id: Some(tab_b.clone()),
+                scope: None,
             }
         ),
         Err(WorkspaceAppError::OwnerOnly(_))
@@ -524,6 +548,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
             description: None,
             icon: None,
             open_handles: None,
+            bundled_by_team: None,
         },
     )
     .expect("save board");
@@ -534,6 +559,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
             Some(&tab_b),
             LaunchWorkspaceAppRequest {
                 workspace_id: Some(ws_id.clone()),
+                scope: None,
                 slug: "board".into(),
             },
             7686,
@@ -550,6 +576,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
             Some(&tab_a),
             LaunchWorkspaceAppRequest {
                 workspace_id: Some(ws_id.clone()),
+                scope: None,
                 slug: "board".into(),
             },
             7686,
@@ -569,6 +596,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
             &opened.app_id,
             BindWorkspaceAppRequest {
                 controller_tab_id: Some(tab_b.clone()),
+                scope: None,
             },
         )
         .expect("owner transfers control to tab b");
@@ -606,12 +634,20 @@ fn exclusive_control_singleton_launch_bind_and_events() {
     }));
 
     assert!(matches!(
-        apps.delete_saved(&fixture.service, Some(&tab_b), &ws_id, "board"),
+        apps.delete_saved(&fixture.service, Some(&tab_b), Some(&ws_id), "board"),
         Err(WorkspaceAppError::OwnerOnly(_))
     ));
-    apps.delete_saved(&fixture.service, None, &ws_id, "board")
+    apps.delete_saved(&fixture.service, None, Some(&ws_id), "board")
         .expect("owner deletes saved app");
-    let after = apps.list(&fixture.service, None, Some(&ws_id)).unwrap();
+    let after = apps
+        .list(
+            &fixture.service,
+            &ListAppsFilter {
+                workspace_id: Some(ws_id),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     assert!(after.active.is_empty());
     assert!(after.saved.is_empty());
 }
@@ -924,6 +960,8 @@ fn open_handles_authorize_same_workspace_non_controllers_block_foreign_workspace
             Some(&tab_controller),
             OpenWorkspaceAppRequest {
                 title: Some("Standup Board".into()),
+                description: Some("Daily standup board".into()),
+                icon: Some("users".into()),
                 url: Some("http://127.0.0.1:4199".into()),
                 open_handles: Some(vec![
                     " CheckIn ".into(),
@@ -1056,6 +1094,7 @@ fn open_handles_authorize_same_workspace_non_controllers_block_foreign_workspace
                 description: None,
                 icon: None,
                 open_handles: Some(vec!["checkin".into(), "status.update".into()]),
+                bundled_by_team: None,
             },
         )
         .expect("save app with open_handles");
@@ -1074,6 +1113,7 @@ fn open_handles_authorize_same_workspace_non_controllers_block_foreign_workspace
             Some(&tab_controller),
             LaunchWorkspaceAppRequest {
                 workspace_id: Some(ws_a.id),
+                scope: None,
                 slug: "standup-board".into(),
             },
             7686,

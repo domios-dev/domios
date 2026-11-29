@@ -51,7 +51,7 @@ pub(super) fn authorize_peer_relay<'a>(
     tab_owner: impl FnOnce(&str) -> Option<String>,
 ) -> PeerRelayAuthorization<'a> {
     let bare_path = request_path(path);
-    if bare_path == "/api/apps" || bare_path.starts_with("/api/apps/") {
+    if super::path_guard::is_workspace_app_path(bare_path) {
         if bare_path == "/api/apps/local-origin" || !matches!(access, AccessLevel::Full) {
             return PeerRelayAuthorization::Rejected;
         }

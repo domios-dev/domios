@@ -2401,10 +2401,24 @@
           "subcommands": []
         },
         {
-          "name": "launch",
-          "about": "Launch a saved Workspace App by slug",
+          "name": "install",
+          "about": "Install a saved Workspace App from the global catalog into a tab, team, or general scope",
           "aliases": [],
           "args": [
+            {
+              "name": "scope",
+              "positional": false,
+              "required": true,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target scope to install the app into (tab, team, or general)",
+              "aliases": []
+            },
             {
               "name": "slug",
               "positional": true,
@@ -2416,13 +2430,85 @@
               "aliases": []
             },
             {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "launch",
+          "about": "Launch a saved Workspace App by slug into a tab, team, or general scope",
+          "aliases": [],
+          "args": [
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target app scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Saved Workspace App slug",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
               "name": "workspace",
               "positional": false,
               "required": false,
               "value_name": "ID",
               "possible_values": [],
               "default": null,
-              "help": "Owning workspace ID (defaults to the calling tab's workspace)",
+              "help": "Optional workspace ID",
               "aliases": []
             }
           ],
@@ -2434,13 +2520,57 @@
           "aliases": [],
           "args": [
             {
+              "name": "all",
+              "positional": false,
+              "required": false,
+              "value_name": "ALL",
+              "possible_values": [],
+              "default": null,
+              "help": "List all active and saved apps globally across every scope",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Filter by app scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Filter by tab ID",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Filter by team ID (matches primary scope or installed scopes)",
+              "aliases": []
+            },
+            {
               "name": "workspace",
               "positional": false,
               "required": false,
               "value_name": "ID",
               "possible_values": [],
               "default": null,
-              "help": "Filter by workspace ID (defaults to the caller's workspace)",
+              "help": "Filter by workspace ID",
               "aliases": []
             }
           ],
@@ -2452,13 +2582,23 @@
           "aliases": [],
           "args": [
             {
-              "name": "description",
+              "name": "bundled-by-team",
               "positional": false,
               "required": false,
+              "value_name": "TEAM",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID or template slug when this app ships bundled with a team",
+              "aliases": []
+            },
+            {
+              "name": "description",
+              "positional": false,
+              "required": true,
               "value_name": "DESC",
               "possible_values": [],
               "default": null,
-              "help": "Optional short description of the app",
+              "help": "Required short description of the app (1..=240 chars)",
               "aliases": []
             },
             {
@@ -2484,11 +2624,11 @@
             {
               "name": "icon",
               "positional": false,
-              "required": false,
+              "required": true,
               "value_name": "ICON",
               "possible_values": [],
               "default": null,
-              "help": "Optional icon key (e.g. gamepad, box, film, sparkles, layout)",
+              "help": "Required icon key (e.g. box, gamepad, monitor, sparkles, layout)",
               "aliases": []
             },
             {
@@ -2508,7 +2648,21 @@
               "value_name": "SAVE",
               "possible_values": [],
               "default": null,
-              "help": "Persist the app into the workspace's saved Apps shelf immediately",
+              "help": "Persist the app into the global saved Apps catalog immediately",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Owning app scope (tab, team, or general; defaults to caller's tab for agents)",
               "aliases": []
             },
             {
@@ -2522,13 +2676,33 @@
               "aliases": []
             },
             {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
               "name": "title",
               "positional": false,
               "required": true,
               "value_name": "TITLE",
               "possible_values": [],
               "default": null,
-              "help": "Display title shown in the Workspace sidebar and app header",
+              "help": "Display title shown in the sidebar and app header",
               "aliases": []
             },
             {
@@ -2548,7 +2722,7 @@
               "value_name": "ID",
               "possible_values": [],
               "default": null,
-              "help": "Owning workspace ID (defaults to the calling tab's workspace)",
+              "help": "Optional owning workspace ID (defaults to the resolved scope's workspace)",
               "aliases": []
             }
           ],
@@ -2630,7 +2804,7 @@
         },
         {
           "name": "save",
-          "about": "Save a running ephemeral Workspace App into the workspace's persistent Apps shelf",
+          "about": "Save a running ephemeral Workspace App into the persistent global Apps catalog",
           "aliases": [],
           "args": [
             {
@@ -2651,6 +2825,16 @@
               "possible_values": [],
               "default": null,
               "help": "Optional description override",
+              "aliases": []
+            },
+            {
+              "name": "icon",
+              "positional": false,
+              "required": false,
+              "value_name": "ICON",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional icon override",
               "aliases": []
             },
             {
