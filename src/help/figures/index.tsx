@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import type { HelpFigureId } from "../types";
 import { Arrow, Box, accent, muted } from "./primitives";
-import { SupporterRecallFigure, SupporterTabStateFigure } from "./supporter";
+import { SupporterRecallFigure } from "./supporter";
 
 function AgentHierarchyFigure() {
   return (
@@ -104,7 +104,6 @@ const FIGURES: Record<HelpFigureId, () => ReactElement> = {
   "plan-pipeline": PlanPipelineFigure,
   "task-status-flow": TaskStatusFlowFigure,
   "supporter-recall": SupporterRecallFigure,
-  "supporter-tab-state": SupporterTabStateFigure,
 };
 
 export function HelpFigure({ figureId }: { figureId: HelpFigureId }) {

@@ -535,11 +535,6 @@ pub(super) fn start(
         tab.agent_booting = false;
     }
     svc.emit_boot_stage(&tab_id, BootStage::AgentReady, None);
-    svc.observe_tab_state(
-        &tab_id,
-        crate::service::supporter_tab_state::ObservationTrigger::SpawnReady,
-        "general_agent_launch_ready",
-    );
     let settled_tab = { mux.read().get_tab(&tab_id).cloned() };
     if let Some(tab) = settled_tab.as_ref() {
         svc.general_agent_watchdog_event(tab, super::super::WatchdogEvent::LaunchSettlement);

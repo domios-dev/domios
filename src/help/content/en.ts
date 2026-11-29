@@ -224,11 +224,11 @@ export const enHelpContent: HelpLocaleContent = {
     {
       id: "supporter-agent",
       title: "Spinal Cord",
-      subtitle: "Useful memories, watched tabs and bounded recovery",
+      subtitle: "Useful memories, prompt handling and bounded recovery",
       blocks: [
         {
           type: "paragraph",
-          text: "The Spinal Cord helps Domios put useful memories first, notice stuck tabs and recover the General Agent within limits. Once an adapter is connected, it works automatically. There are no feature switches. Without a connected adapter, memory search and tabs work as before.",
+          text: "The Spinal Cord helps Domios put useful memories first, interpret blocking prompts and support bounded recovery. Once an adapter is connected, it works automatically. There are no feature switches. Without a connected adapter, memory search and tabs work as before.",
         },
         { type: "heading", text: "What it does for you" },
         {
@@ -238,9 +238,8 @@ export const enHelpContent: HelpLocaleContent = {
         { type: "figure", figureId: "supporter-recall" },
         {
           type: "paragraph",
-          text: "Watch tabs. It looks at recent tab text when something changes and helps Domios notice a sign-in prompt, an unavailable model or a crash. Domios checks its own evidence before taking action.",
+          text: "Handle blocking prompts. Domios can ask the adapter about a possible prompt and checks provider evidence before acting. Sign-in and unavailable models need your attention.",
         },
-        { type: "figure", figureId: "supporter-tab-state" },
         {
           type: "paragraph",
           text: "Recover the General Agent. Domios can resume it after a confirmed crash or try a restart when startup fails. It makes at most two automatic restarts in one recovery episode, then stops and tells you. Automatic recovery starts only after its accuracy check passes; until then it asks you. Sign-in, unavailable models and uncovered folder trust need your decision; tool permissions follow the tab's own policy.",
@@ -252,7 +251,7 @@ export const enHelpContent: HelpLocaleContent = {
         { type: "heading", text: "Budget and fallback" },
         {
           type: "paragraph",
-          text: "Model requests have no cap by default. An optional positive supporter.calls_per_hour value sets a shared rolling hourly cap; 0 also means no cap. A search can use more than one request. Jev usage is charged to your TypeSafe account; local models use your machine. Settings > Agents shows requests per hour and day and today's and this month's estimated Jev spend. Domios alerts once if Jev reports the account is out of credit. When an explicit request cap is reached, memory returns its normal results and tab observations pause until capacity is available.",
+          text: "Model requests have no cap by default. An optional positive supporter.calls_per_hour value sets a shared rolling hourly cap; 0 also means no cap. A search can use more than one request. Jev usage is charged to your TypeSafe account; local models use your machine. Settings > Agents shows requests per hour and day and today's and this month's estimated Jev spend. Domios alerts once if Jev reports the account is out of credit. When an explicit request cap is reached, memory returns its normal results and model-assisted prompt handling falls back to provider checks.",
         },
         { type: "heading", text: "Connect an adapter" },
         {

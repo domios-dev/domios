@@ -12,7 +12,18 @@ const FRAME_INTERVAL: Duration = Duration::from_secs(5);
 enum Cause {
     Frame,
     FirstOpinion,
+    #[cfg(test)]
     Lifecycle(&'static str),
+}
+
+impl Cause {
+    fn is_lifecycle(self) -> bool {
+        match self {
+            #[cfg(test)]
+            Self::Lifecycle(_) => true,
+            _ => false,
+        }
+    }
 }
 
 impl From<ObservationTrigger> for Cause {
@@ -21,9 +32,13 @@ impl From<ObservationTrigger> for Cause {
             ObservationTrigger::OutputCandidate | ObservationTrigger::ParkedEdge => {
                 Self::FirstOpinion
             }
+            #[cfg(test)]
             ObservationTrigger::SpawnReady => Self::Lifecycle("ready"),
+            #[cfg(test)]
             ObservationTrigger::SpawnDeadline => Self::Lifecycle("deadline"),
+            #[cfg(test)]
             ObservationTrigger::StartupEscalation => Self::Lifecycle("escalation"),
+            #[cfg(test)]
             ObservationTrigger::TabExit => Self::Lifecycle("exit"),
             _ => Self::Frame,
         }
@@ -35,6 +50,7 @@ struct Admission {
     session: String,
     episode: u64,
     frames: HashSet<u64>,
+    #[cfg(test)]
     events: HashMap<&'static str, u64>,
     last_frame_at: Option<Instant>,
     last_frame: Option<u64>,
@@ -62,7 +78,7 @@ impl Admission {
         if self.last_frame == Some(frame) && matches!(cause, Cause::FirstOpinion) {
             self.first_opinion_observed = true;
         }
-        if self.last_frame == Some(frame) && !matches!(cause, Cause::Lifecycle(_)) {
+        if self.last_frame == Some(frame) && !cause.is_lifecycle() {
             return false;
         }
         if matches!(cause, Cause::FirstOpinion) && !self.first_opinion_observed {
@@ -72,6 +88,7 @@ impl Admission {
             self.last_frame_at = Some(now);
             return true;
         }
+        #[cfg(test)]
         if let Cause::Lifecycle(event) = cause {
             if self.events.get(event) == Some(&frame) {
                 return false;
@@ -104,16 +121,17 @@ pub(super) fn structurally_decisive(
     live_state: &str,
     pending_prompt: bool,
 ) -> bool {
+    let working_check = match trigger {
+        ObservationTrigger::OutputCandidate | ObservationTrigger::ParkedEdge => true,
+        #[cfg(test)]
+        ObservationTrigger::BusyNoOutput => true,
+        _ => false,
+    };
     !pending_prompt
         && state == "working"
         && confidence.is_finite()
         && (confidence >= 0.9 || live_state == "working")
-        && matches!(
-            trigger,
-            ObservationTrigger::OutputCandidate
-                | ObservationTrigger::ParkedEdge
-                | ObservationTrigger::BusyNoOutput
-        )
+        && working_check
 }
 
 static ADMISSIONS: LazyLock<Mutex<HashMap<String, Admission>>> = LazyLock::new(Default::default);
@@ -168,6 +186,7 @@ mod tests {
             true
         ));
         assert!(!structurally_decisive(
+            #[cfg(test)]
             ObservationTrigger::SpawnDeadline,
             "working",
             0.95,

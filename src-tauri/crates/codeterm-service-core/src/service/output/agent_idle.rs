@@ -48,7 +48,6 @@ impl ServiceContext {
         self.apply_staged_model_switch_on_idle(tab_id);
         if changed {
             self.record_turn_resume_edge(tab_id);
-            self.observe_worker_idle_without_report(tab_id);
             crate::service::folder_trust_carryover::tab_became_idle(self.clone(), tab_id);
             self.emit_state_changed(MuxEmitCause::TabStatus);
             self.orchestration().schedule_planner_replay(tab_id);

@@ -463,13 +463,6 @@ impl ServiceContext {
             self.mux.write().abort_tab_close(&reservation);
             return Err(error);
         }
-        if provider_id.is_some() {
-            self.observe_tab_state(
-                &canonical_tab_id,
-                super::supporter_tab_state::ObservationTrigger::TabExit,
-                "tab_close",
-            );
-        }
         let (close_result, history_batch, utility_shells) = {
             let mut mux = self.mux.write();
             if let Err(error) = validate_commit(&mut mux, &canonical_tab_id) {

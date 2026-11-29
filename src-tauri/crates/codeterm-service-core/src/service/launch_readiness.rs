@@ -952,7 +952,7 @@ impl ServiceContext {
                 );
             }
         }
-        self.observe_launch_settlement_tab_state(&attempt.tab_id, &settlement);
+        self.general_agent_launch_settled(&attempt.tab_id);
         settlement
     }
 

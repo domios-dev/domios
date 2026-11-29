@@ -5,9 +5,10 @@ import type { SupporterActivity } from "./activity";
 import { groupReflexes } from "./reflexFeed";
 import { useSupporterResource } from "./useSupporterResource";
 
-export function ActivityFeed({ api, teamId, embedded = false }: { api: ApiConfig; teamId?: string; embedded?: boolean }) {
+export function ActivityFeed({ api, teamId, embedded = false, memoryOnly = false }: { api: ApiConfig; teamId?: string; embedded?: boolean; memoryOnly?: boolean }) {
   const query = new URLSearchParams({ limit: "50" });
   if (teamId) query.set("team_id", teamId);
+  if (memoryOnly) query.set("memory_only", "true");
   const { data, failed } = useSupporterResource<{ entries: SupporterActivity[] }>(
     api, `/api/supporter/activity?${query}`,
   );

@@ -60,6 +60,13 @@ fn event_decision(event: WatchdogEvent, e: &EventEvidence) -> EventAction {
 }
 
 impl ServiceContext {
+    pub(crate) fn general_agent_launch_settled(&self, tab_id: &str) {
+        let tab = { self.mux.read().get_tab(tab_id).cloned() };
+        if let Some(tab) = tab {
+            self.general_agent_watchdog_event(&tab, WatchdogEvent::LaunchSettlement);
+        }
+    }
+
     pub(crate) fn general_agent_watchdog_event(&self, tab: &Tab, event: WatchdogEvent) {
         self.general_agent_event(tab, event, None);
     }

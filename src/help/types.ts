@@ -19,8 +19,7 @@ export type HelpFigureId =
   | "agent-hierarchy"
   | "plan-pipeline"
   | "task-status-flow"
-  | "supporter-recall"
-  | "supporter-tab-state";
+  | "supporter-recall";
 
 export type HelpSettingsTarget = "supporter-agent" | "telegram-bridge";
 

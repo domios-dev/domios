@@ -67,6 +67,7 @@ struct ObservationEnvelope {
     audit_only: bool,
 }
 
+#[cfg(test)]
 pub(crate) fn spawn_observer<H: ShadowHost>(
     host: &H,
     config: &SupporterConfig,
@@ -94,7 +95,8 @@ pub(crate) fn spawn_observer<H: ShadowHost>(
     )
 }
 
-pub(crate) fn enqueue_prepared<H: ShadowHost>(
+#[cfg(test)]
+fn enqueue_prepared<H: ShadowHost>(
     host: &H,
     config: &SupporterConfig,
     adapter_id: &str,
@@ -165,7 +167,7 @@ fn enqueue_prepared_with_completion<H: ShadowHost>(
     };
     scheduler::global().submit_with_completion(
         tab.clone(),
-        matches!(trigger, ObservationTrigger::TabExit),
+        trigger.is_exit(),
         questions,
         move || {
             let mut queued = queued;
@@ -353,7 +355,7 @@ fn observe_guarded_inner<H: ShadowHost>(
     let captured_title = metadata.title.clone();
     metadata.envelope.as_mut()?.policy_hash = Some(identity::supporter_policy(config));
     let envelope = metadata.envelope.as_ref()?;
-    if !matches!(trigger, ObservationTrigger::TabExit)
+    if !trigger.is_exit()
         && (!coordinator::global().is_current(&envelope.observation)
             || host.ledger_snapshot(tab_id) != envelope.ledgers
             || !host.observation_is_current(tab_id, &metadata))
@@ -392,7 +394,7 @@ fn observe_guarded_inner<H: ShadowHost>(
         );
         return None;
     }
-    let admission = if matches!(trigger, ObservationTrigger::TabExit) {
+    let admission = if trigger.is_exit() {
         state::audit_permit(tab_id, &metadata.session_key, envelope.observation_id)
             .ok_or(state::PermitError::BusyAlreadyObserved)
     } else {
@@ -408,7 +410,7 @@ fn observe_guarded_inner<H: ShadowHost>(
                     envelope.observation_id,
                     &envelope.correlation,
                 ),
-                if matches!(trigger, ObservationTrigger::TabExit) {
+                if trigger.is_exit() {
                     identity::DecisionSource::unavailable()
                 } else {
                     identity::DecisionSource::Budget
@@ -459,7 +461,7 @@ fn observe_guarded_inner<H: ShadowHost>(
         permit,
         adapter,
         configured_deadline_ms,
-        audit_only: matches!(trigger, ObservationTrigger::TabExit),
+        audit_only: trigger.is_exit(),
     };
     let model = supporter::budgeted_model_with_activity(
         envelope.adapter.clone(),
@@ -600,7 +602,7 @@ fn observe<H: ShadowHost>(
                 verdict.action = SignalAction::None;
                 return Some(verdict);
             }
-            if matches!(trigger, ObservationTrigger::TabExit)
+            if trigger.is_exit()
                 && metadata
                     .tab_snapshot
                     .as_ref()
@@ -756,7 +758,7 @@ fn observe<H: ShadowHost>(
     }
 }
 
-pub(crate) fn prepare_observation<H: ShadowHost>(
+pub(super) fn prepare_observation<H: ShadowHost>(
     host: &H,
     tab_id: &str,
     trigger: ObservationTrigger,
