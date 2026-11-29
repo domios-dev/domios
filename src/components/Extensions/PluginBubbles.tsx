@@ -121,7 +121,7 @@ export function PluginBubbles({
     };
   }, [cwd]);
 
-  const visible = plugins.filter((p) => pills[p.id] && receiverMenu.receiverTargets[p.id] !== tabId);
+  const visible = plugins.filter((p) => pills[p.id] && !p.recordingTrigger && receiverMenu.receiverTargets[p.id] !== tabId);
   const watchReason = watch?.status === "unavailable" ? watch.reason : null;
   // Only a proven watch reads as live; pending and unwatched say so.
   const watchState = watchReason ? "unavailable" : (watch?.status ?? "idle");
