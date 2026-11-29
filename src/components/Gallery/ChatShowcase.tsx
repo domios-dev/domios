@@ -819,11 +819,6 @@ export function ChatShowcase() {
                               />
                             ))}
 
-                            <div className="ct-chat-message-row mb-2 mt-4">
-                              <div className="text-[11px] font-medium uppercase tracking-wider" style={{ color: "var(--ct-muted-fg)" }}>
-                                Delivery States (queued · sending · submit_unconfirmed · delivered · failed)
-                              </div>
-                            </div>
                             {USER_DELIVERY_ITEMS.map((entry) => (
                               <MessageBubble
                                 key={entry.id}

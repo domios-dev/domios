@@ -102,7 +102,7 @@ describe("ChatShowcase component", () => {
     }
 
     // Delivery states, grouped tool run, and rich blocks all present
-    expect(el.textContent).toContain("submit_unconfirmed");
+    expect(el.querySelector('[data-state="uncertain"]')).not.toBeNull();
     expect(el.textContent).toContain("Read × 5");
     expect(el.querySelectorAll('[data-testid="chat-ds-image"]').length).toBeGreaterThanOrEqual(2);
     expect(el.querySelectorAll('[data-testid="chat-ds-audio"]').length).toBeGreaterThanOrEqual(2);
