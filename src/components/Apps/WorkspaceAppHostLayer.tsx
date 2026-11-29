@@ -707,14 +707,19 @@ export function WorkspaceAppHostLayer({
   const activeAppsById = useMemo(() => {
     const map = new Map<string, ActiveAppInstance>();
     const authoritativeWorkspaces = new Set<string>();
+    const mergeApp = (app: ActiveAppInstance) => {
+      const existing = map.get(app.app_id);
+      if (!existing || app.revision >= existing.revision) {
+        map.set(app.app_id, app);
+        lastKnownAppsRef.current.set(app.app_id, app);
+      }
+    };
     for (const app of allAppsFeed.active) {
-      map.set(app.app_id, app);
-      lastKnownAppsRef.current.set(app.app_id, app);
+      mergeApp(app);
     }
     if (primaryWorkspaceId) {
       for (const app of primaryFeed.active) {
-        map.set(app.app_id, app);
-        lastKnownAppsRef.current.set(app.app_id, app);
+        mergeApp(app);
       }
       if (primaryFeed.loaded && !primaryFeed.loading) {
         authoritativeWorkspaces.add(primaryWorkspaceId);
@@ -724,8 +729,7 @@ export function WorkspaceAppHostLayer({
       const feed = extraFeeds[wsId];
       if (!feed) continue;
       for (const app of feed.active) {
-        map.set(app.app_id, app);
-        lastKnownAppsRef.current.set(app.app_id, app);
+        mergeApp(app);
       }
       if (feed.loaded && !feed.loading) {
         authoritativeWorkspaces.add(wsId);

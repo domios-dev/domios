@@ -13,6 +13,7 @@ use super::types::{
 use super::validation::{resolve_backend_cwd, validate_backend_spec};
 use crate::multiplexer::state::MultiplexerState;
 use crate::service::test_fixture::ServiceFixture;
+use codeterm_types::team::Team;
 
 fn base_spec() -> AppBackendSpec {
     AppBackendSpec {
@@ -610,4 +611,564 @@ async fn failing_backend_returns_stderr_and_leaves_no_ghost_app() {
         snap.active.is_empty(),
         "failed backend must not leave ghost app"
     );
+}
+
+fn write_versioned_test_server(dir: &std::path::Path, script_name: &str, version: &str) {
+    if script_name.ends_with(".mjs") {
+        let script = format!(
+            r#"import http from "node:http";
+const port = Number(process.env.DOMIOS_APP_PORT || process.env.PORT);
+const host = process.env.DOMIOS_APP_HOST || "127.0.0.1";
+const VERSION = "{version}";
+const server = http.createServer((req, res) => {{
+  const url = new URL(req.url || "/", `http://${{host}}:${{port}}`);
+  if (url.pathname === "/api/health") {{
+    res.writeHead(200, {{ "content-type": "application/json" }});
+    return res.end(JSON.stringify({{ ok: true, version: VERSION }}));
+  }}
+  if (url.pathname === "/api/version") {{
+    res.writeHead(200, {{ "content-type": "application/json" }});
+    return res.end(JSON.stringify({{
+      version: VERSION,
+      appId: process.env.DOMIOS_APP_ID,
+      slug: process.env.DOMIOS_APP_SLUG || null,
+    }}));
+  }}
+  res.writeHead(404);
+  res.end("not found");
+}});
+server.listen(port, host, () => {{
+  console.log(`VERSIONED_BACKEND_READY version=${{VERSION}} port=${{port}}`);
+}});
+"#
+        );
+        fs::write(dir.join(script_name), script).expect("write versioned node server");
+    } else {
+        let script = format!(
+            r#"import json, os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+
+port = int(os.environ.get("DOMIOS_APP_PORT") or os.environ["PORT"])
+host = os.environ.get("DOMIOS_APP_HOST", "127.0.0.1")
+VERSION = "{version}"
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/health":
+            body = json.dumps({{"ok": True, "version": VERSION}}).encode()
+        elif parsed.path == "/api/version":
+            body = json.dumps({{
+                "version": VERSION,
+                "appId": os.environ.get("DOMIOS_APP_ID"),
+                "slug": os.environ.get("DOMIOS_APP_SLUG"),
+            }}).encode()
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+srv = HTTPServer((host, port), H)
+print(f"VERSIONED_BACKEND_READY version={{VERSION}} port={{port}}", flush=True)
+srv.serve_forever()
+"#
+        );
+        fs::write(dir.join(script_name), script).expect("write versioned python server");
+    }
+}
+
+fn fixture_with_general_and_team() -> (ServiceFixture, String, String, String) {
+    let mut mux = MultiplexerState::empty();
+    let ws_general = mux.create_workspace("General".into(), None);
+    mux.set_workspace_protected(&ws_general.id, true);
+    let ws_project = mux.create_workspace("Project".into(), None);
+    let team = Team::new(&ws_project.id, 1);
+    let team_id = team.id.clone();
+    mux.upsert_team(team);
+    let fixture = ServiceFixture::new(mux);
+    (fixture, ws_general.id, ws_project.id, team_id)
+}
+
+fn versioned_backend_spec(runtime_cmd: &str, script_name: &str) -> AppBackendSpec {
+    AppBackendSpec {
+        command: runtime_cmd.into(),
+        args: vec![script_name.into()],
+        cwd: None,
+        env: BTreeMap::new(),
+        mount: "/api".into(),
+        health_path: Some("/api/health".into()),
+        startup_timeout_ms: Some(10_000),
+    }
+}
+
+fn assert_port_closed(port: u16, context: &str) {
+    assert!(
+        TcpStream::connect_timeout(
+            &SocketAddr::from(([127, 0, 0, 1], port)),
+            Duration::from_millis(150),
+        )
+        .is_err(),
+        "old backend port {port} should be closed ({context})"
+    );
+}
+
+fn take_ui_events(fixture: &ServiceFixture) -> Vec<(String, serde_json::Value)> {
+    std::mem::take(&mut *fixture.ui.0.lock())
+}
+
+#[tokio::test]
+async fn open_save_slug_upgrades_in_place_and_hot_reloads_all_running_instances() {
+    let Some((runtime_cmd, script_name)) = detect_script_runtime() else {
+        return;
+    };
+
+    let (fixture, ws_general, ws_project, team_id) = fixture_with_general_and_team();
+    let temp = tempfile::tempdir().unwrap();
+    let v1_dir = temp.path().join("pc-monitor-v1");
+    let v2_dir = temp.path().join("pc-monitor-v2");
+    fs::create_dir_all(&v1_dir).unwrap();
+    fs::create_dir_all(&v2_dir).unwrap();
+    fs::write(
+        v1_dir.join("index.html"),
+        "<!doctype html><html><head><title>Mon</title></head><body>Monitor v1</body></html>",
+    )
+    .unwrap();
+    write_versioned_test_server(&v1_dir, script_name, "v1");
+    fs::write(
+        v2_dir.join("index.html"),
+        "<!doctype html><html><head><title>Mon v2</title></head><body>Monitor v2</body></html>",
+    )
+    .unwrap();
+    write_versioned_test_server(&v2_dir, script_name, "v2");
+
+    let spec = versioned_backend_spec(runtime_cmd, script_name);
+
+    // 1. Open and save v1 in General scope.
+    let svc = fixture.service.clone();
+    let ws_gen_c = ws_general.clone();
+    let v1_str = v1_dir.to_string_lossy().to_string();
+    let spec_c = spec.clone();
+    let inst_gen = tokio::task::spawn_blocking(move || {
+        svc.workspace_apps().open(
+            &svc,
+            None,
+            OpenWorkspaceAppRequest {
+                workspace_id: Some(ws_gen_c),
+                scope: Some(AppScope::General),
+                title: Some("PC Monitor".into()),
+                description: Some("Host telemetry v1".into()),
+                icon: Some("monitor".into()),
+                dir: Some(v1_str),
+                save: true,
+                slug: Some("pc-monitor".into()),
+                backend: Some(spec_c),
+                ..Default::default()
+            },
+            7686,
+        )
+    })
+    .await
+    .unwrap()
+    .expect("open --save --slug v1 in General");
+    assert!(inst_gen.saved);
+    assert_eq!(inst_gen.slug.as_deref(), Some("pc-monitor"));
+    assert_eq!(inst_gen.revision, 1);
+    let v1_gen_port = inst_gen
+        .backend_runtime
+        .as_ref()
+        .and_then(|r| r.port)
+        .expect("v1 general port");
+
+    // 2. Launch a second live instance of the same saved slug in Team scope.
+    let svc = fixture.service.clone();
+    let ws_proj_c = ws_project.clone();
+    let team_c = team_id.clone();
+    let inst_team = tokio::task::spawn_blocking(move || {
+        svc.workspace_apps().launch(
+            &svc,
+            None,
+            LaunchWorkspaceAppRequest {
+                workspace_id: Some(ws_proj_c),
+                scope: Some(AppScope::Team { team_id: team_c }),
+                slug: "pc-monitor".into(),
+            },
+            7686,
+        )
+    })
+    .await
+    .unwrap()
+    .expect("launch pc-monitor in Team");
+    assert_eq!(inst_team.revision, 1);
+    let v1_team_port = inst_team
+        .backend_runtime
+        .as_ref()
+        .and_then(|r| r.port)
+        .expect("v1 team port");
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for inst in [&inst_gen, &inst_team] {
+        let html = client
+            .get(&inst.serve_url)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(html.contains("Monitor v1"));
+        let base = inst
+            .serve_url
+            .trim_end_matches("index.html")
+            .trim_end_matches('/');
+        let api: serde_json::Value = client
+            .get(format!("{base}/api/version"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(api["version"], "v1");
+        assert_eq!(api["appId"], inst.app_id);
+        assert_eq!(api["slug"], "pc-monitor");
+    }
+
+    let before_saved =
+        store::load_saved_app_by_slug(&fixture.service.agent_pad_data_dir, "pc-monitor", None)
+            .unwrap();
+    take_ui_events(&fixture);
+
+    // 3. Hot-upgrade in-place via open --dir <v2> --save --slug pc-monitor in General.
+    let svc = fixture.service.clone();
+    let ws_gen_c = ws_general.clone();
+    let v2_str = v2_dir.to_string_lossy().to_string();
+    let spec_c = spec.clone();
+    let upgraded_gen = tokio::task::spawn_blocking(move || {
+        svc.workspace_apps().open(
+            &svc,
+            None,
+            OpenWorkspaceAppRequest {
+                workspace_id: Some(ws_gen_c),
+                scope: Some(AppScope::General),
+                title: Some("PC Monitor v2".into()),
+                description: Some("Host telemetry v2".into()),
+                icon: Some("cpu".into()),
+                dir: Some(v2_str),
+                save: true,
+                slug: Some("pc-monitor".into()),
+                backend: Some(spec_c),
+                ..Default::default()
+            },
+            7686,
+        )
+    })
+    .await
+    .unwrap()
+    .expect("in-place upgrade via open --save --slug");
+
+    // Must upgrade the running General instance in-place with NO duplicate instance!
+    assert_eq!(upgraded_gen.app_id, inst_gen.app_id);
+    assert_eq!(upgraded_gen.revision, 2);
+    assert_eq!(upgraded_gen.title, "PC Monitor v2");
+    assert_eq!(upgraded_gen.description, "Host telemetry v2");
+    assert_eq!(upgraded_gen.icon, "cpu");
+
+    let snap = fixture
+        .service
+        .workspace_apps()
+        .list(&fixture.service, &ListAppsFilter::default())
+        .unwrap();
+    assert_eq!(snap.active.len(), 2, "must not create duplicate instances");
+
+    let live_gen = snap
+        .active
+        .iter()
+        .find(|a| a.app_id == inst_gen.app_id)
+        .expect("general instance still active");
+    let live_team = snap
+        .active
+        .iter()
+        .find(|a| a.app_id == inst_team.app_id)
+        .expect("team instance still active");
+
+    for live in [live_gen, live_team] {
+        assert_eq!(live.revision, 2);
+        assert_eq!(live.title, "PC Monitor v2");
+        assert_eq!(live.description, "Host telemetry v2");
+        assert_eq!(live.icon, "cpu");
+        let rt = live.backend_runtime.as_ref().expect("backend_runtime");
+        assert_eq!(rt.status, AppBackendStatus::Running);
+        assert!(rt.port.is_some());
+
+        let html = client
+            .get(&live.serve_url)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(html.contains("/__domios/bridge.js"));
+        assert!(html.contains("Monitor v2"));
+
+        let base = live
+            .serve_url
+            .trim_end_matches("index.html")
+            .trim_end_matches('/');
+        let api: serde_json::Value = client
+            .get(format!("{base}/api/version"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(api["version"], "v2");
+        assert_eq!(api["appId"], live.app_id);
+        assert_eq!(api["slug"], "pc-monitor");
+    }
+
+    assert_port_closed(v1_gen_port, "general v1 backend after open --save upgrade");
+    assert_port_closed(v1_team_port, "team v1 backend after open --save upgrade");
+
+    let events = take_ui_events(&fixture);
+    assert!(events.iter().any(|(ev, p)| ev == "workspace-app-updated"
+        && p["app_id"] == inst_gen.app_id
+        && p["revision"] == 2));
+    assert!(events.iter().any(|(ev, p)| ev == "workspace-app-updated"
+        && p["app_id"] == inst_team.app_id
+        && p["revision"] == 2));
+    assert!(events
+        .iter()
+        .any(|(ev, p)| ev == "workspace-apps-changed" && p["workspace_id"] == ws_general));
+    assert!(events
+        .iter()
+        .any(|(ev, p)| ev == "workspace-apps-changed" && p["workspace_id"] == ws_project));
+
+    let after_saved =
+        store::load_saved_app_by_slug(&fixture.service.agent_pad_data_dir, "pc-monitor", None)
+            .unwrap();
+    assert_eq!(after_saved.id, before_saved.id);
+    assert_eq!(after_saved.created_at, before_saved.created_at);
+    assert!(after_saved.installed_scopes.contains(&AppScope::General));
+
+    for app_id in [inst_gen.app_id, inst_team.app_id] {
+        let svc = fixture.service.clone();
+        tokio::task::spawn_blocking(move || svc.workspace_apps().close(&svc, None, &app_id))
+            .await
+            .unwrap()
+            .expect("close upgraded app");
+    }
+}
+
+#[tokio::test]
+async fn save_over_existing_slug_fans_out_reload_and_restarts_sibling_backend() {
+    let Some((runtime_cmd, script_name)) = detect_script_runtime() else {
+        return;
+    };
+
+    let (fixture, ws_general, ws_project, team_id) = fixture_with_general_and_team();
+    let temp = tempfile::tempdir().unwrap();
+    let v1_dir = temp.path().join("office-v1");
+    let v2_dir = temp.path().join("office-v2");
+    fs::create_dir_all(&v1_dir).unwrap();
+    fs::create_dir_all(&v2_dir).unwrap();
+    fs::write(
+        v1_dir.join("index.html"),
+        "<!doctype html><html><head><title>Office</title></head><body>Office v1</body></html>",
+    )
+    .unwrap();
+    write_versioned_test_server(&v1_dir, script_name, "v1");
+    fs::write(
+        v2_dir.join("index.html"),
+        "<!doctype html><html><head><title>Office v2</title></head><body>Office v2</body></html>",
+    )
+    .unwrap();
+    write_versioned_test_server(&v2_dir, script_name, "v2");
+
+    let spec = versioned_backend_spec(runtime_cmd, script_name);
+
+    // 1. Open and save v1 in Team scope (sibling instance).
+    let svc = fixture.service.clone();
+    let ws_proj_c = ws_project.clone();
+    let team_c = team_id.clone();
+    let v1_str = v1_dir.to_string_lossy().to_string();
+    let spec_c = spec.clone();
+    let inst_sib = tokio::task::spawn_blocking(move || {
+        svc.workspace_apps().open(
+            &svc,
+            None,
+            OpenWorkspaceAppRequest {
+                workspace_id: Some(ws_proj_c),
+                scope: Some(AppScope::Team { team_id: team_c }),
+                title: Some("Office 3D".into()),
+                description: Some("Office v1".into()),
+                icon: Some("box".into()),
+                dir: Some(v1_str),
+                save: true,
+                slug: Some("office-3d".into()),
+                backend: Some(spec_c),
+                ..Default::default()
+            },
+            7686,
+        )
+    })
+    .await
+    .unwrap()
+    .expect("open --save --slug v1 sibling");
+    let sib_v1_port = inst_sib
+        .backend_runtime
+        .as_ref()
+        .and_then(|r| r.port)
+        .expect("sibling v1 port");
+
+    // 2. Open an ephemeral v2 instance in General scope.
+    let svc = fixture.service.clone();
+    let ws_gen_c = ws_general.clone();
+    let v2_str = v2_dir.to_string_lossy().to_string();
+    let spec_c = spec.clone();
+    let inst_eph = tokio::task::spawn_blocking(move || {
+        svc.workspace_apps().open(
+            &svc,
+            None,
+            OpenWorkspaceAppRequest {
+                workspace_id: Some(ws_gen_c),
+                scope: Some(AppScope::General),
+                title: Some("Office 3D Draft".into()),
+                description: Some("Draft v2".into()),
+                icon: Some("sparkles".into()),
+                dir: Some(v2_str),
+                backend: Some(spec_c),
+                ..Default::default()
+            },
+            7686,
+        )
+    })
+    .await
+    .unwrap()
+    .expect("open ephemeral v2");
+    assert!(!inst_eph.saved);
+    let eph_v1_port = inst_eph
+        .backend_runtime
+        .as_ref()
+        .and_then(|r| r.port)
+        .expect("ephemeral v2 port");
+
+    take_ui_events(&fixture);
+
+    // 3. Save the ephemeral v2 instance over existing slug "office-3d".
+    let svc = fixture.service.clone();
+    let eph_id = inst_eph.app_id.clone();
+    let saved_res = tokio::task::spawn_blocking(move || {
+        svc.workspace_apps().save(
+            &svc,
+            None,
+            &eph_id,
+            SaveWorkspaceAppRequest {
+                slug: "office-3d".into(),
+                title: Some("Office 3D v2".into()),
+                description: Some("Upgraded Office v2".into()),
+                icon: Some("rocket".into()),
+                open_handles: Some(vec!["status".into()]),
+                bundled_by_team: None,
+                backend: None,
+            },
+        )
+    })
+    .await
+    .unwrap()
+    .expect("save ephemeral over existing slug");
+
+    assert_eq!(saved_res.instance.app_id, inst_eph.app_id);
+    assert!(saved_res.instance.saved);
+    assert_eq!(saved_res.instance.slug.as_deref(), Some("office-3d"));
+    assert_eq!(saved_res.instance.revision, 2);
+    assert_eq!(saved_res.instance.title, "Office 3D v2");
+
+    let snap = fixture
+        .service
+        .workspace_apps()
+        .list(&fixture.service, &ListAppsFilter::default())
+        .unwrap();
+    assert_eq!(snap.active.len(), 2);
+    let live_sib = snap
+        .active
+        .iter()
+        .find(|a| a.app_id == inst_sib.app_id)
+        .expect("sibling instance still running");
+    let live_eph = snap
+        .active
+        .iter()
+        .find(|a| a.app_id == inst_eph.app_id)
+        .expect("saved instance still running");
+
+    assert_eq!(live_sib.revision, 2);
+    assert_eq!(live_sib.title, "Office 3D v2");
+    assert_eq!(live_sib.description, "Upgraded Office v2");
+    assert_eq!(live_sib.icon, "rocket");
+    assert_eq!(live_sib.open_handles, vec!["status".to_string()]);
+
+    assert_port_closed(sib_v1_port, "sibling v1 backend after save() overwrite");
+    assert_port_closed(eph_v1_port, "ephemeral old backend after save() overwrite");
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for live in [live_sib, live_eph] {
+        let rt = live.backend_runtime.as_ref().expect("backend_runtime");
+        assert_eq!(rt.status, AppBackendStatus::Running);
+        let html = client
+            .get(&live.serve_url)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(html.contains("Office v2"));
+
+        let base = live
+            .serve_url
+            .trim_end_matches("index.html")
+            .trim_end_matches('/');
+        let api: serde_json::Value = client
+            .get(format!("{base}/api/version"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(api["version"], "v2");
+        assert_eq!(api["appId"], live.app_id);
+        assert_eq!(api["slug"], "office-3d");
+    }
+
+    let events = take_ui_events(&fixture);
+    assert!(events.iter().any(|(ev, p)| ev == "workspace-app-updated"
+        && p["app_id"] == inst_sib.app_id
+        && p["revision"] == 2));
+    assert!(events.iter().any(|(ev, p)| ev == "workspace-app-updated"
+        && p["app_id"] == inst_eph.app_id
+        && p["revision"] == 2));
+    assert!(events
+        .iter()
+        .any(|(ev, p)| ev == "workspace-apps-changed" && p["workspace_id"] == ws_project));
+    assert!(events
+        .iter()
+        .any(|(ev, p)| ev == "workspace-apps-changed" && p["workspace_id"] == ws_general));
+
+    for app_id in [inst_sib.app_id, inst_eph.app_id] {
+        let svc = fixture.service.clone();
+        tokio::task::spawn_blocking(move || svc.workspace_apps().close(&svc, None, &app_id))
+            .await
+            .unwrap()
+            .expect("close saved app");
+    }
 }

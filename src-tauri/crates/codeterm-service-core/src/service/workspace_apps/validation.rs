@@ -94,6 +94,30 @@ pub fn validate_slug(slug: &str) -> Result<(), WorkspaceAppError> {
     Ok(())
 }
 
+pub fn slugify_title(title: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !slug.is_empty() && !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+        if slug.len() >= 48 {
+            break;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() || is_windows_reserved_name(&slug) {
+        return "workspace-app".to_string();
+    }
+    slug
+}
+
 pub fn validate_path_segment(value: &str, label: &str) -> Result<(), WorkspaceAppError> {
     if value.is_empty()
         || value.len() > 128

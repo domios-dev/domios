@@ -51,6 +51,7 @@ Quick zero-boilerplate flow when building a fresh app:
   - Bare workspace-scoped apps without a tab, team, or general scope are refused (`400`).
 - **Ephemeral (`saved: false`):** Created on demand for immediate work. Closing an unsaved app deletes **only** its managed directory under `<data_dir>/runtime/apps/<app_id>/`; user or workspace directories passed via `--dir` are never deleted.
 - **Global saved catalog (`saved: true`):** Persisted to `<data_dir>/apps/<slug>/` with a `domios-app.json` manifest (`protocol_version: 1`, bounded copy up to 50 MiB and 500 files; slug matches `[a-z0-9][a-z0-9-]{0,63}`, excluding Windows reserved names). Any Team, General, or Tab can install an existing saved app into its own scope with `domios app install <SLUG> --scope <tab|team|general>` and launch instances with `domios app launch <SLUG> --scope <tab|team|general>`.
+- **In-place hot-upgrade & live reload:** Rebuilding or editing an existing saved app and running `domios app open --dir <DIR> --save --slug <EXISTING_SLUG> ...` (or overwriting it with `domios app save <APP_ID> --slug <EXISTING_SLUG>`) automatically upgrades the saved bundle on disk in-place, avoids creating duplicate instances in the target scope, cleanly restarts managed backends, bumps `revision`, and live-reloads **all** running instances of `<EXISTING_SLUG>` across every scope and window mode (tab, docked, floating, and detached OS windows).
 - **Bundled-team protection:** Apps shipped bundled with a team (`--bundled-by-team <TEAM>`) cannot be deleted (`403 app_bundled_with_team`) or uninstalled from their bundled team, though other teams can still install and uninstall them freely.
 - **Loopback URLs (`--url`):** Only `http://127.0.0.1:<port>` or `http://localhost:<port>` are accepted. Domios's own API ports are strictly refused.
 
@@ -177,4 +178,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 5 -->
+<!-- revision: 6 -->

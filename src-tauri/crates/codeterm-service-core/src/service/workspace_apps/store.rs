@@ -312,7 +312,17 @@ pub fn save_dir_app(
     data_dir: &Path,
     source_dir: &Path,
     entry: &str,
+    manifest: SavedWorkspaceApp,
+) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
+    save_dir_app_with_before_commit(data_dir, source_dir, entry, manifest, || {})
+}
+
+pub fn save_dir_app_with_before_commit(
+    data_dir: &Path,
+    source_dir: &Path,
+    entry: &str,
     mut manifest: SavedWorkspaceApp,
+    before_commit: impl FnOnce(),
 ) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
     let apps_root = global_saved_apps_root(data_dir);
     let target_dir = global_saved_app_dir(data_dir, &manifest.slug)?;
@@ -338,6 +348,7 @@ pub fn save_dir_app(
     };
 
     if same_dir {
+        before_commit();
         write_manifest(&target_dir, &manifest)?;
         return Ok((target_dir, manifest));
     }
@@ -353,6 +364,9 @@ pub fn save_dir_app(
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
+
+    // Stop any backends holding directory/file handles inside target_dir before swapping.
+    before_commit();
 
     let backup = if target_dir.exists() {
         let backup_path = apps_root.join(format!(".tmp-old-{}", uuid::Uuid::new_v4()));
