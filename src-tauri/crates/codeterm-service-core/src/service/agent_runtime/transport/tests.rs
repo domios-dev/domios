@@ -1,4 +1,21 @@
 use crate::service::chat_send_transaction::{ChatSendLedger, ChatSendState, SendLiveBinding};
+use codeterm_plugin::agent_runtime::{
+    validate_runtime_size, ClaimedSend, RuntimeContext, RuntimeOperation, TurnInput,
+    MAX_RUNTIME_VALUE_BYTES,
+};
+
+fn prepare_image_input(
+    input: TurnInput,
+    local_paths: bool,
+) -> Result<TurnInput, super::RuntimeFailure> {
+    super::prepare_image_input(
+        input,
+        local_paths,
+        RuntimeContext::default(),
+        "thread",
+        "send",
+    )
+}
 
 #[test]
 fn neighbor_reply_guidance_uses_the_bound_transport_for_each_access_level() {
@@ -210,7 +227,7 @@ fn runtime_image_bytes_are_complete_bounded_and_missing_files_refuse() {
         "inspect <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
         path.to_string_lossy()
     );
-    let loaded = super::prepare_image_input(super::turn_input(&text), false).unwrap();
+    let loaded = prepare_image_input(super::turn_input(&text), false).unwrap();
     assert_eq!(loaded.text, text);
     assert_eq!(
         loaded.attachments[0].data.as_deref(),
@@ -218,24 +235,21 @@ fn runtime_image_bytes_are_complete_bounded_and_missing_files_refuse() {
     );
     std::fs::remove_file(&path).unwrap();
     for local_paths in [false, true] {
-        let error = super::prepare_image_input(super::turn_input(&text), local_paths).unwrap_err();
+        let error = prepare_image_input(super::turn_input(&text), local_paths).unwrap_err();
         assert!(error
             .to_string()
             .contains("Image was not sent: Cannot open attachment"));
     }
     std::fs::write(&path, vec![1; super::MAX_RUNTIME_VALUE_BYTES]).unwrap();
-    let error = super::prepare_image_input(super::turn_input(&text), false).unwrap_err();
-    assert!(error.to_string().contains("Send fewer or smaller images"));
+    let error = prepare_image_input(super::turn_input(&text), false).unwrap_err();
+    assert!(error.to_string().contains("Image was not sent"));
     std::fs::write(&path, []).unwrap();
-    let error = super::prepare_image_input(super::turn_input(&text), true).unwrap_err();
+    let error = prepare_image_input(super::turn_input(&text), true).unwrap_err();
     assert!(error.to_string().contains("Image was not sent: Empty file"));
 }
 
 #[test]
 fn local_image_paths_keep_screenshot_bytes_out_of_claims_and_hook_arguments() {
-    use codeterm_plugin::agent_runtime::{
-        validate_runtime_size, ClaimedSend, RuntimeContext, RuntimeOperation,
-    };
     let dir = tempfile::tempdir().unwrap();
     for count in [1, 2] {
         let bytes = if count == 1 { 3_500_000 } else { 1_600_000 };
@@ -250,7 +264,7 @@ fn local_image_paths_keep_screenshot_bytes_out_of_claims_and_hook_arguments() {
                 path.display()
             ));
         }
-        let input = super::prepare_image_input(super::turn_input(&text), true).unwrap();
+        let input = prepare_image_input(super::turn_input(&text), true).unwrap();
         assert_eq!(input.attachments.len(), count);
         assert!(input
             .attachments
@@ -280,29 +294,33 @@ fn local_image_paths_keep_screenshot_bytes_out_of_claims_and_hook_arguments() {
             )
             .unwrap();
         }
-        assert!(super::prepare_image_input(super::turn_input(&text), false).is_err());
+        assert!(prepare_image_input(super::turn_input(&text), false).is_err());
     }
 }
 
 #[test]
-fn inline_images_can_fit_input_but_exceed_the_combined_hook_argument_limit() {
+fn inline_audio_keeps_its_original_bytes_and_mime_type() {
+    use base64::Engine;
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("image.png");
+    let path = dir.path().join("audio.wav");
     std::fs::write(&path, vec![1; 1_600_000]).unwrap();
     let text = format!(
-        "<domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
+        "<domios type=\"attachment\" kind=\"voice\" path=\"{}\" />",
         path.display()
     );
-    let input = super::prepare_image_input(super::turn_input(&text), false).unwrap();
-    super::validate_runtime_size(&input, super::MAX_RUNTIME_VALUE_BYTES).unwrap();
-    let context = serde_json::json!({"claimedSends":[{"input":input}]});
-    let operation = serde_json::json!({"kind":"submitTurn","input":input});
-    assert!(super::validate_runtime_size(
-        &serde_json::json!([context, operation]),
-        super::MAX_RUNTIME_VALUE_BYTES
-    )
-    .is_err());
+    let input = prepare_image_input(super::turn_input(&text), false).unwrap();
+    let attachment = &input.attachments[0];
+    assert_eq!(attachment.mime_type, "audio/wav");
+    assert_eq!(attachment.path.as_deref(), path.to_str());
+    assert_eq!(
+        base64::prelude::BASE64_STANDARD
+            .decode(attachment.data.as_ref().unwrap())
+            .unwrap(),
+        std::fs::read(path).unwrap()
+    );
 }
+
+mod inline_images;
 
 #[test]
 fn detects_sign_in_required_launch_errors() {
