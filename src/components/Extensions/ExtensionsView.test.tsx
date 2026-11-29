@@ -201,33 +201,44 @@ function cleanup() {
 
 setupDom();
 
-test("installed plugin rows have no titlebar pin control", async () => {
+test("installed up-to-date plugin cards have no button while updatable cards offer Update", async () => {
+  const { host: upToDateHost, root: upToDateRoot } = await renderExtensions(UPDATED_SNAPSHOT);
+  const upToDateRow = upToDateHost.querySelector('[data-testid="extensions-plugin-row"][data-plugin-id="git"]');
+  assert(upToDateRow, "installed up-to-date plugin card should render");
+  assert(upToDateRow.querySelectorAll("button").length === 0, "installed up-to-date plugin card should not render a Configure or pin button");
+  await act(async () => upToDateRoot.unmount());
+  upToDateHost.remove();
+  cleanup();
+
   const { host, root } = await renderExtensions(UPDATE_SNAPSHOT);
   const row = host.querySelector('[data-testid="extensions-plugin-row"][data-plugin-id="git"]');
-  assert(row, "installed plugin row should render");
-  assert(row.querySelectorAll("button").length === 0, "installed plugin rows should not render a secondary control");
+  assert(row, "installed updatable plugin card should render");
+  const buttons = Array.from(row.querySelectorAll("button"));
+  assert(buttons.length === 1 && buttons[0].textContent === "Update", "updatable plugin card should offer only Update");
 
   await act(async () => root.unmount());
   cleanup();
 });
 
-test("selecting a plugin opens its detail view and back returns to the list", async () => {
+test("selecting a plugin opens its detail sheet and close dismisses it with no empty pane", async () => {
   const { host, root } = await renderExtensions();
+  assert(host.querySelector('[role="dialog"]') === null, "no detail sheet renders before a card is selected");
+  assert(host.querySelector('[data-testid="extensions-empty-state"]') === null, "no empty right pane renders when unselected");
+
   const row = host.querySelector('[data-testid="extensions-plugin-row"]');
-  assert(row instanceof window.HTMLElement, "plugin row should render");
+  assert(row instanceof window.HTMLElement, "plugin card should render");
 
   await act(async () => {
     row.click();
   });
 
-  const layout = host.querySelector("[data-narrow-view]");
-  assert(layout?.getAttribute("data-narrow-view") === "detail", "selection should open the narrow detail view");
-  assert(host.querySelector('button[aria-label="Back to Plugins"]'), "detail view provides a named return control");
+  assert(host.querySelector('[role="dialog"]'), "selection should open the right detail sheet");
+  assert(host.querySelector('button[aria-label="Close details"]'), "detail sheet provides a named close control");
 
   await act(async () => {
-    button(host, '[data-testid="extensions-detail-back"]').click();
+    button(host, 'button[aria-label="Close details"]').click();
   });
-  assert(layout?.getAttribute("data-narrow-view") === "list", "back should restore the narrow plugin list");
+  assert(host.querySelector('[role="dialog"]') === null, "close should dismiss the detail sheet");
 
   await act(async () => root.unmount());
   cleanup();
@@ -384,8 +395,10 @@ test("selecting a channel shows channel attributes in the preview", async () => 
   const { host, root } = await renderExtensions();
   await openChannels(host);
 
+  const labCard = host.querySelector<HTMLElement>('[data-channel-name="lab"]');
+  assert(labCard, "lab channel card should render");
   await act(async () => {
-    button(host, '[data-channel-name="lab"]').click();
+    labCard.click();
   });
 
   const detail = host.querySelector('[data-testid="extensions-channel-detail"]');
