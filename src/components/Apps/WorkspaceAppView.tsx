@@ -318,6 +318,16 @@ export function WorkspaceAppView({
   const isDetached = mode === "detached";
   const showPopOutButton = (canPopOut ?? isNativeDesktopAppWindowsSupported()) && !isDetached;
   const activeNotice = notice ?? (localNotice ? { kind: "info" as const, text: localNotice } : null);
+  const backendRuntime = app.backend_runtime;
+  const backendProblemText =
+    backendRuntime && (backendRuntime.status === "failed" || backendRuntime.status === "exited")
+      ? backendRuntime.error?.trim() ||
+        (backendRuntime.status === "exited" && typeof backendRuntime.exit_code === "number"
+          ? `Backend exited (code ${backendRuntime.exit_code})`
+          : backendRuntime.status === "exited"
+            ? "Backend exited"
+            : "Backend failed")
+      : null;
 
   return (
     <div
@@ -410,6 +420,25 @@ export function WorkspaceAppView({
             {actionError && (
               <span role="alert" className="workspace-app-notice is-warn">
                 {actionError}
+              </span>
+            )}
+            {backendProblemText && (
+              <span
+                role="alert"
+                data-testid="workspace-app-backend-notice"
+                className="workspace-app-notice is-warn"
+              >
+                <span>{backendProblemText}</span>
+                <button
+                  type="button"
+                  className="workspace-app-btn"
+                  style={{ marginLeft: 6, padding: "1px 6px", fontSize: 11 }}
+                  disabled={busyAction === "reload"}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() => void handleReload()}
+                >
+                  Reload
+                </button>
               </span>
             )}
           </div>

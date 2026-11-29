@@ -266,6 +266,7 @@ fn team_scoped_app_allows_all_team_members_and_restricts_non_members_to_open_han
                 icon: None,
                 open_handles: None,
                 bundled_by_team: None,
+                backend: None,
             },
         )
         .expect("team member can save");
@@ -546,6 +547,7 @@ fn bundled_protection_install_uninstall_and_global_catalog_with_legacy_manifests
                 icon: None,
                 open_handles: None,
                 bundled_by_team: None,
+                backend: None,
             },
         )
         .expect("save bundled app");
@@ -587,6 +589,7 @@ fn bundled_protection_install_uninstall_and_global_catalog_with_legacy_manifests
             icon: None,
             open_handles: None,
             bundled_by_team: None,
+            backend: None,
         },
     )
     .expect("save standalone app");

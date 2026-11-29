@@ -98,6 +98,20 @@ function extractAppEntryAndQuery(
     return { entry: fromUrl || "index.html", search, hash };
   }
 
+  if (app.source.kind === "backend") {
+    const appPrefix = `/apps/${encodeURIComponent(app.app_id)}/`;
+    const rawPrefix = `/apps/${app.app_id}/`;
+    let fromUrl = parsedPath;
+    if (fromUrl.startsWith(appPrefix)) {
+      fromUrl = fromUrl.slice(appPrefix.length);
+    } else if (fromUrl.startsWith(rawPrefix)) {
+      fromUrl = fromUrl.slice(rawPrefix.length);
+    } else {
+      fromUrl = fromUrl.replace(/^\/+/, "");
+    }
+    return { entry: fromUrl, search, hash };
+  }
+
   return { entry: parsedPath.replace(/^\/+/, ""), search, hash };
 }
 

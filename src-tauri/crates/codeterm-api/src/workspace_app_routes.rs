@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
 use axum::{
+    body::Body,
     extract::{Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{IntoResponse, Response as AxumResponse},
-    routing::{delete, get, post},
+    routing::{any, delete, get, post},
     Extension, Json, Router,
 };
 use codeterm_service_core::{
@@ -44,11 +45,11 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/workspaces/{workspace_id}/apps/{slug}",
             delete(delete_saved_app),
         )
-        .route("/api/apps/{app_id}/content", get(app_content_entry))
-        .route("/api/apps/{app_id}/content/", get(app_content_entry))
+        .route("/api/apps/{app_id}/content", any(app_content_entry))
+        .route("/api/apps/{app_id}/content/", any(app_content_entry))
         .route(
             "/api/apps/{app_id}/content/{*rel_path}",
-            get(app_content_asset),
+            any(app_content_asset),
         )
         .route_layer(middleware::from_fn(owner_only));
 
@@ -67,6 +68,7 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/apps/{app_id}/state",
             get(get_app_state).post(update_app_state),
         )
+        .route("/api/apps/{app_id}/backend-logs", get(get_backend_logs))
         .route("/api/apps/{app_id}/reload", post(reload_app))
         .route("/api/apps/{app_id}", delete(close_app))
         .route_layer(middleware::from_fn(local_or_owner_mesh_only))
@@ -235,6 +237,10 @@ fn map_error(error: WorkspaceAppError) -> Refusal {
         WorkspaceAppError::BadRequest(message) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": "invalid_request", "message": message })),
+        ),
+        WorkspaceAppError::BackendStartFailed(message) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": "backend_start_failed", "message": message })),
         ),
         WorkspaceAppError::Internal(message) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -436,6 +442,28 @@ async fn get_app_state(
     .await
 }
 
+#[derive(Deserialize)]
+struct BackendLogsQuery {
+    tail: Option<usize>,
+}
+
+async fn get_backend_logs(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+    Query(query): Query<BackendLogsQuery>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    let tail = query.tail.unwrap_or(100).clamp(1, 200);
+    run_blocking(move || {
+        svc.workspace_apps()
+            .backend_logs_for_caller(&svc, tab_id.as_deref(), &app_id, tail)
+    })
+    .await
+}
+
 async fn reload_app(
     State(state): State<AppState>,
     Extension(caller): Extension<CallerIdentity>,
@@ -518,8 +546,9 @@ async fn app_content_entry(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    body: Body,
 ) -> AxumResponse {
-    serve_app_content(&state, &app_id, None, method, uri, headers).await
+    serve_app_content(&state, &app_id, None, method, uri, headers, body).await
 }
 
 async fn app_content_asset(
@@ -528,8 +557,9 @@ async fn app_content_asset(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    body: Body,
 ) -> AxumResponse {
-    serve_app_content(&state, &app_id, Some(rel_path), method, uri, headers).await
+    serve_app_content(&state, &app_id, Some(rel_path), method, uri, headers, body).await
 }
 
 async fn serve_app_content(
@@ -539,8 +569,10 @@ async fn serve_app_content(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
+    body: Body,
 ) -> AxumResponse {
-    let Some(source) = state.svc.workspace_apps().resolve_content_source(app_id) else {
+    let Some((source, backend_target)) = state.svc.workspace_apps().resolve_content_target(app_id)
+    else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({
@@ -552,8 +584,50 @@ async fn serve_app_content(
     };
     match source {
         WorkspaceAppSource::Dir { path, entry } => {
+            if let (Some(rel), Some((port, mount))) = (
+                rel_path.as_deref().filter(|p| !p.is_empty()),
+                backend_target,
+            ) {
+                if app_server::matches_backend_mount(rel, &mount) {
+                    return app_server::proxy_managed_backend(
+                        port,
+                        Some(rel),
+                        uri.query(),
+                        method,
+                        headers,
+                        body,
+                        false,
+                    )
+                    .await;
+                }
+            }
+            if method != Method::GET && method != Method::HEAD {
+                return (StatusCode::METHOD_NOT_ALLOWED, "Method not allowed").into_response();
+            }
             let target = rel_path.filter(|p| !p.is_empty()).unwrap_or(entry);
             app_server::serve_dir_content(PathBuf::from(path), target, method, headers).await
+        }
+        WorkspaceAppSource::Backend => {
+            let Some((port, _)) = backend_target else {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({
+                        "error": "backend_unavailable",
+                        "message": "Managed app backend is not running"
+                    })),
+                )
+                    .into_response();
+            };
+            app_server::proxy_managed_backend(
+                port,
+                rel_path.as_deref().filter(|p| !p.is_empty()),
+                uri.query(),
+                method,
+                headers,
+                body,
+                true,
+            )
+            .await
         }
         WorkspaceAppSource::Url { url } => {
             let forbidden = state

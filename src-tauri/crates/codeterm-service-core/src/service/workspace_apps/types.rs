@@ -1,12 +1,20 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const WORKSPACE_APP_PROTOCOL_VERSION: u32 = 1;
+pub const DEFAULT_BACKEND_MOUNT: &str = "/api";
+pub const DEFAULT_BACKEND_STARTUP_TIMEOUT_MS: u64 = 10_000;
+pub const MAX_BACKEND_STARTUP_TIMEOUT_MS: u64 = 30_000;
 
 fn default_entry() -> String {
     "index.html".to_string()
+}
+
+fn default_backend_mount() -> String {
+    DEFAULT_BACKEND_MOUNT.to_string()
 }
 
 fn default_legacy_scope() -> AppScope {
@@ -62,6 +70,44 @@ pub enum WorkspaceAppSource {
     Url {
         url: String,
     },
+    Backend,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppBackendSpec {
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    #[serde(default = "default_backend_mount")]
+    pub mount: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppBackendStatus {
+    Starting,
+    Running,
+    Exited,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppBackendRuntimeInfo {
+    pub status: AppBackendStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,6 +136,8 @@ pub struct SavedWorkspaceApp {
     #[serde(default)]
     pub open_handles: Vec<String>,
     pub source: WorkspaceAppSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<AppBackendSpec>,
     pub protocol_version: u32,
     pub created_at: u64,
     pub updated_at: u64,
@@ -119,6 +167,10 @@ pub struct ActiveAppInstance {
     pub open_handles: Vec<String>,
     pub saved: bool,
     pub source: WorkspaceAppSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<AppBackendSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_runtime: Option<AppBackendRuntimeInfo>,
     pub serve_url: String,
     pub controller_tab_id: Option<String>,
     pub controller_tab_title: Option<String>,
@@ -167,6 +219,8 @@ pub struct OpenWorkspaceAppRequest {
     pub url: Option<String>,
     #[serde(default)]
     pub html: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<AppBackendSpec>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -191,6 +245,8 @@ pub struct SaveWorkspaceAppRequest {
     pub open_handles: Option<Vec<String>>,
     #[serde(default)]
     pub bundled_by_team: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<AppBackendSpec>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -279,6 +335,14 @@ pub struct WorkspaceAppStateResponse {
     pub state: Option<Value>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkspaceAppBackendLogsResponse {
+    pub app_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<AppBackendRuntimeInfo>,
+    pub lines: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceAppError {
     AppAlreadyRunning {
@@ -298,6 +362,7 @@ pub enum WorkspaceAppError {
     Forbidden(String),
     NotFound(String),
     BadRequest(String),
+    BackendStartFailed(String),
     Internal(String),
 }
 
@@ -315,6 +380,7 @@ impl fmt::Display for WorkspaceAppError {
             | Self::Forbidden(msg)
             | Self::NotFound(msg)
             | Self::BadRequest(msg)
+            | Self::BackendStartFailed(msg)
             | Self::Internal(msg) => f.write_str(msg),
         }
     }

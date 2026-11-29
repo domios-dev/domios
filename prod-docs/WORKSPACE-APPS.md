@@ -18,10 +18,13 @@ domios app list --scope general
 domios app open --title "3D Viewer" --icon box --description "Interactive glTF inspector"
 domios app open --title "Standup Board" --icon users --description "Live team standup tracker" --scope team --open-handle checkin --open-handle todo_done
 domios app open --title "Editor" --icon code --description "Project file editor" --dir ./app --entry index.html --save --slug editor
+domios app open --title "PC Monitor" --icon monitor --description "Live host telemetry" --dir ./pc-monitor --backend-cmd node --backend-arg server.mjs --backend-mount /api --backend-health /api/health
+domios app open --title "Py Tool" --icon cpu --description "Backend-rendered Python app" --backend-cmd python3 --backend-arg server.py
 domios app open --title "Vite Dev" --icon monitor --description "Local Vite dev preview" --url http://127.0.0.1:5173
 domios app handles <APP_ID> --open-handle checkin --open-handle todo_done
 domios app handles <APP_ID> --clear
 domios app reload <APP_ID>
+domios app logs <APP_ID> --tail 100
 domios app post <APP_ID> '{"cmd":"load","asset":"hero.glb"}'
 domios app post <APP_ID> --handle checkin '{"status":"ready"}'
 domios app state <APP_ID> --json
@@ -50,6 +53,67 @@ Quick zero-boilerplate flow when building a fresh app:
 - **Global saved catalog (`saved: true`):** Persisted to `<data_dir>/apps/<slug>/` with a `domios-app.json` manifest (`protocol_version: 1`, bounded copy up to 50 MiB and 500 files; slug matches `[a-z0-9][a-z0-9-]{0,63}`, excluding Windows reserved names). Any Team, General, or Tab can install an existing saved app into its own scope with `domios app install <SLUG> --scope <tab|team|general>` and launch instances with `domios app launch <SLUG> --scope <tab|team|general>`.
 - **Bundled-team protection:** Apps shipped bundled with a team (`--bundled-by-team <TEAM>`) cannot be deleted (`403 app_bundled_with_team`) or uninstalled from their bundled team, though other teams can still install and uninstall them freely.
 - **Loopback URLs (`--url`):** Only `http://127.0.0.1:<port>` or `http://localhost:<port>` are accepted. Domios's own API ports are strictly refused.
+
+## Managed App Backends
+
+When an app needs local server logic (telemetry, SQLite, local scripts, SSE streams, or API aggregation), **never spawn a separate persistent utility shell for the app backend**. Declare `--backend-cmd` instead so Domios automatically spawns, allocates an ephemeral loopback port, reverse-proxies `/api/*`, captures logs, restarts on `domios app reload`, persists the backend config on `domios app save`, and cleanly terminates the entire process tree on close or daemon exit (Windows Job Object / Unix process group).
+
+- **Static UI + API mode (`--dir` + `--backend-cmd`):** Domios serves static files from `--dir` (injecting `bridge.js` into HTML) and reverse-proxies requests under `--backend-mount` (default `/api`) to `127.0.0.1:<PORT>` — including `POST`/`PUT`/`DELETE` bodies and streaming SSE.
+- **Backend-only mode (`--backend-cmd` without `--dir` or `--url`):** The managed backend serves both HTML and API routes; Domios proxies all routes and injects `bridge.js` into `text/html` responses automatically.
+- **Mesh-safe relative URLs:** Always call **`fetch("./api/...")`** (or `new EventSource("./api/stream")`) from the app UI — never hardcode `http://127.0.0.1:<port>` or absolute `/api/...`. Relative `./api/...` paths work identically on the local machine (`/apps/<id>/api/...`) and over Mesh (`/mesh-apps/<peer>/<id>/api/...`).
+- **Environment provided to the backend:** `PORT`, `DOMIOS_APP_PORT`, `DOMIOS_APP_HOST=127.0.0.1`, `DOMIOS_APP_ID`, `DOMIOS_APP_DIR`, and `DOMIOS_APP_SLUG` (when saved). Always bind strictly to `127.0.0.1`.
+- **Inspecting logs:** Run `domios app logs <APP_ID> --tail 100` to view bounded captured stdout/stderr (200 lines / 64 KiB).
+
+### Node.js backend example (`server.mjs`)
+
+```js
+import http from "node:http";
+
+const port = Number(process.env.DOMIOS_APP_PORT || process.env.PORT);
+const host = process.env.DOMIOS_APP_HOST || "127.0.0.1";
+
+const server = http.createServer((req, res) => {
+  if (req.url === "/api/health") {
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ ok: true }));
+  }
+  if (req.url === "/api/ping") {
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ pong: true, appId: process.env.DOMIOS_APP_ID }));
+  }
+  res.writeHead(404);
+  res.end("not found");
+});
+
+server.listen(port, host, () => console.log(`listening on ${host}:${port}`));
+```
+
+### Python backend example (`server.py`)
+
+```python
+import json, os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+PORT = int(os.environ.get("DOMIOS_APP_PORT") or os.environ["PORT"])
+HOST = os.environ.get("DOMIOS_APP_HOST", "127.0.0.1")
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path in ("/api/health", "/api/ping"):
+            body = json.dumps({"ok": True, "path": self.path}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.end_headers()
+
+HTTPServer((HOST, PORT), Handler).serve_forever()
+```
+
+In `index.html`, call `fetch("./api/ping").then(r => r.json())`.
 
 ## Isolation & control protocol
 
@@ -113,4 +177,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 4 -->
+<!-- revision: 5 -->

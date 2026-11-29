@@ -185,6 +185,10 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
             slug,
             workspace,
             open_handles,
+            backend_cmd,
+            backend_args,
+            backend_mount,
+            backend_health,
         } => {
             let trimmed_icon = icon.trim();
             if trimmed_icon.is_empty() {
@@ -202,7 +206,8 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
             }
             let scope_json = build_scope_json(*scope, team.as_deref(), tab.as_deref())?;
             let resolved_dir = dir.as_deref().map(|raw| resolve_dir_path(raw, cwd));
-            let effective_entry = if url.is_some() {
+            let pure_backend = backend_cmd.is_some() && dir.is_none() && url.is_none();
+            let effective_entry = if url.is_some() || pure_backend {
                 None
             } else {
                 Some(entry.as_deref().unwrap_or("index.html"))
@@ -218,6 +223,31 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
                 "save": save,
                 "slug": slug,
             });
+            if pure_backend {
+                body["source"] = json!({ "kind": "backend" });
+            }
+            if let Some(cmd_raw) = backend_cmd.as_deref() {
+                let cmd = cmd_raw.trim();
+                if cmd.is_empty() {
+                    return Err(CliError::typed(
+                        ErrorCode::InvalidArgument,
+                        "--backend-cmd must not be blank",
+                    ));
+                }
+                let mut backend = json!({
+                    "command": cmd,
+                    "args": backend_args,
+                    "mount": backend_mount.as_deref().unwrap_or("/api"),
+                });
+                if let Some(health) = backend_health
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    backend["health_path"] = json!(health);
+                }
+                body["backend"] = backend;
+            }
             if let Some(scope_val) = scope_json {
                 body["scope"] = scope_val;
             }
@@ -346,6 +376,15 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
         AppAction::Reload { app_id } => Ok(AppRequest {
             method: "POST",
             path: format!("/api/apps/{}/reload", urlencoding::encode(app_id)),
+            body: None,
+        }),
+        AppAction::Logs { app_id, tail } => Ok(AppRequest {
+            method: "GET",
+            path: format!(
+                "/api/apps/{}/backend-logs?tail={}",
+                urlencoding::encode(app_id),
+                (*tail).clamp(1, 200)
+            ),
             body: None,
         }),
         AppAction::Close { app_id } => Ok(AppRequest {
@@ -553,6 +592,17 @@ fn instance_summary_lines(value: &Value) -> Vec<String> {
     } else if let Some(url) = url_from_instance(value) {
         lines.push(format!("url: {url}"));
     }
+    if let Some(runtime) = value.get("backend_runtime").filter(|v| v.is_object()) {
+        let status = str_field(runtime, "status").unwrap_or("unknown");
+        let detail = match runtime.get("port").and_then(Value::as_u64) {
+            Some(port) => format!("{status} (port {port})"),
+            None => match str_field(runtime, "error") {
+                Some(err) => format!("{status} ({err})"),
+                None => status.to_string(),
+            },
+        };
+        lines.push(format!("backend: {detail}"));
+    }
     lines
 }
 
@@ -714,6 +764,24 @@ fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             let title = str_field(value, "title").unwrap_or("-");
             let revision = value.get("revision").and_then(Value::as_u64).unwrap_or(0);
             vec![format!("Reloaded {id} ({title}) revision={revision}")]
+        }
+        AppAction::Logs { .. } => {
+            let lines: Vec<String> = value
+                .get("lines")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if lines.is_empty() {
+                vec!["(no backend logs)".to_string()]
+            } else {
+                lines
+            }
         }
         AppAction::Close { app_id } => {
             let id = str_field(value, "app_id").unwrap_or(app_id);

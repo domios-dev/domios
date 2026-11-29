@@ -86,6 +86,23 @@ pub enum AppAction {
         /// Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
         #[arg(long = "open-handle", value_name = "NAME")]
         open_handles: Vec<String>,
+        /// Command executable for a managed local app backend supervised by Domios (conflicts with --url)
+        #[arg(long = "backend-cmd", value_name = "CMD", conflicts_with = "url")]
+        backend_cmd: Option<String>,
+        /// Argument passed to the managed backend command (repeatable; requires --backend-cmd)
+        #[arg(
+            long = "backend-arg",
+            value_name = "ARG",
+            requires = "backend_cmd",
+            allow_hyphen_values = true
+        )]
+        backend_args: Vec<String>,
+        /// URL path prefix proxied to the managed backend in --dir mode (default: /api; requires --backend-cmd)
+        #[arg(long = "backend-mount", value_name = "MOUNT", requires = "backend_cmd")]
+        backend_mount: Option<String>,
+        /// Optional HTTP readiness probe path on the managed backend (e.g. /api/health; requires --backend-cmd)
+        #[arg(long = "backend-health", value_name = "PATH", requires = "backend_cmd")]
+        backend_health: Option<String>,
     },
     /// Launch a saved Workspace App by slug into a tab, team, or general scope
     Launch {
@@ -165,12 +182,20 @@ pub enum AppAction {
         /// Running app ID (e.g. app_1a2b3c4d)
         app_id: String,
     },
-    /// Trigger a cache-busted reload of a running Workspace App iframe
+    /// Trigger a cache-busted reload of a running Workspace App iframe (restarts managed backend if configured)
     Reload {
         /// Running app ID (e.g. app_1a2b3c4d)
         app_id: String,
     },
-    /// Close a running Workspace App (wipes managed ephemeral directories when unsaved)
+    /// Show recent stdout/stderr logs captured from a running Workspace App's managed backend
+    Logs {
+        /// Running app ID (e.g. app_1a2b3c4d)
+        app_id: String,
+        /// Number of most recent log lines to return (1..=200)
+        #[arg(long, default_value_t = 100, value_name = "N")]
+        tail: usize,
+    },
+    /// Close a running Workspace App (stops managed backend and wipes managed ephemeral directories when unsaved)
     Close {
         /// Running app ID (e.g. app_1a2b3c4d)
         app_id: String,
