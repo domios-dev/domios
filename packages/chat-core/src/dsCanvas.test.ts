@@ -66,3 +66,19 @@ test("a canvas file requires its format header first and a known major version",
   for (const path of ["/work/board.canvas.json", "C:\\work\\Board.Canvas.JSON"]) assert.ok(isDsCanvasFilePath(path), path);
   for (const path of ["/work/board.canvas", "/work/board.json", "/work/.canvas.json", "/work/board.dscanvas"]) assert.ok(!isDsCanvasFilePath(path), path);
 });
+
+test("canvas files accept rich media item kinds and reject invalid media paths", () => {
+  const parsed = parseDsCanvasFile(file({
+    title: "Media Board",
+    items: [
+      { id: "a1", kind: "audio", src: "/media/a.mp3", label: "Audio A", meta: "0:12", pick: "A" },
+      { id: "v1", kind: "video", src: "/media/v.mp4", poster: "/media/v.jpg", label: "Clip" },
+      { id: "m1", kind: "model3d", src: "/media/hero.glb", poster: "/media/hero.png", clip: "Walk" },
+      { id: "c1", kind: "compare", before: "/media/before.png", after: "/media/after.png", label: "Diff" },
+    ],
+  }));
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.canvas.items.map((item) => item.kind), ["audio", "video", "model3d", "compare"]);
+  assert.equal(parseDsCanvasFile(file({ items: [{ kind: "compare", before: "/a.png", after: "rel.png" }] })).ok, false);
+  assert.equal(parseDsCanvasFile(file({ items: [{ kind: "model3d", src: "/a.glb", poster: "rel.png" }] })).ok, false);
+});

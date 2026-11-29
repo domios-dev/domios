@@ -1,10 +1,13 @@
 import { nativeBridge } from "./nativeBridge";
 import { configureCanvasFilePort, configureHtmlFileLoader, configureLocalArtifactLoader, configureLocalArtifactOpener, type CanvasFilePort, type CanvasWriteResult, type LocalPreviewFile } from "@codeterm/chat-ui";
+import { configureMediaLeaseLoader } from "../../packages/chat-ui/src/blocks/mediaLease";
+import { configureMediaInspector } from "../../packages/chat-ui/src/blocks/mediaInspector";
+import { planSidePanelStore } from "../components/Canvas/planSidePanelStore";
 import { invoke, listen } from "./bridge";
 import { recordClientHealth } from "./clientJournal";
 import { remoteChatFailure, remoteChatState } from "./remoteChatState";
 import { classifyTabTarget } from "./remoteTabTransport";
-import { relayTarget } from "./webApi";
+import { leaseMedia, relayTarget } from "./webApi";
 
 const PREVIEW_UNAVAILABLE = "This file cannot be previewed. It may be missing or access is restricted.";
 const MACHINE_OFFLINE = "The machine that has this file is offline.";
@@ -97,6 +100,15 @@ export function configureLocalPreviews(): void {
   configureHtmlFileLoader((path, tabId, canvas) => measuredPreview(tabId, () => invoke<string>("read_html_preview_file", { path, tabId, ...(canvas ? { canvas } : {}) })));
   configureLocalArtifactLoader((path, kind, tabId, canvas) => measuredPreview(tabId, () => invoke<LocalPreviewFile>("read_local_preview_file", { path, kind, tabId, ...(canvas ? { canvas } : {}) })));
   configureCanvasFilePort(canvasFilePort);
+  configureMediaLeaseLoader((tabId, path, signal) => measuredPreview(tabId, () => leaseMedia(tabId, path, signal)));
+  configureMediaInspector((target) => {
+    planSidePanelStore.open({
+      planId: "",
+      documentsTabId: target.tabId ?? "",
+      tabView: "inspector",
+      mediaInspector: target,
+    });
+  });
   configureLocalArtifactOpener(
     nativeBridge.window ? (path) => nativeBridge.revealFile(path) : null,
     (tabId) => Boolean(nativeBridge.window) && relayTarget() === null && classifyTabTarget(tabId).kind === "local",

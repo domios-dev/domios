@@ -8,7 +8,10 @@ import { ChangeFileView } from "../components/Terminal/tabPanel/ChangeFileView";
 import { DocumentDetail } from "../components/Terminal/tabPanel/DocumentDetail";
 import { configureLocalPreviews, previewFailureMessage } from "./configureLocalPreviews";
 import { invoke, IS_WEB, __setListenForTest } from "./bridge";
-import { clearRelayTarget, selfHost, setRelayTarget, setTokenFor } from "./webApi";
+import { clearRelayTarget, leaseMedia, selfHost, setRelayTarget, setTokenFor } from "./webApi";
+import { clearMediaLeaseCache, configureMediaLeaseLoader } from "../../packages/chat-ui/src/blocks/mediaLease";
+import { configureMediaInspector } from "../../packages/chat-ui/src/blocks/mediaInspector";
+import { parseDsBlocks, localArtifactFromBlock, parseDsCanvasFile } from "@codeterm/chat-core";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;
@@ -60,6 +63,9 @@ afterEach(async () => {
   configureHtmlFileLoader(null);
   configureLocalArtifactLoader(null);
   configureLocalArtifactOpener(null);
+  configureMediaLeaseLoader(null);
+  configureMediaInspector(null);
+  clearMediaLeaseCache();
   localStorage.clear();
 });
 
@@ -347,4 +353,60 @@ it("stops after one retry against an older peer whose prepare never waits and sh
   await act(settleDaemon);
   expect(prepareCalls).toBe(2);
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("The machine that has this file needs an update to preview it.");
+});
+
+it("leases local and Mesh remote media streaming URLs without base64 encoding", async () => {
+  fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+    const pathname = new URL(input).pathname;
+    if (pathname === "/api/tabs/local-tab/media/lease") {
+      const body = JSON.parse(String(init?.body)) as { path: string };
+      expect(body.path).toBe("/media/track.mp3");
+      return Response.json({ lease: "lease-local-1" });
+    }
+    if (pathname === "/api/mesh/relay-to") {
+      const envelope = JSON.parse(String(init?.body)) as { target_instance_id: string; path: string; body: { path: string } };
+      expect(envelope.path).toBe("/api/tabs/remote-tab/media/lease");
+      return Response.json({ ok: true, status: 200, data: { lease: `lease-${envelope.target_instance_id}` } });
+    }
+    return new Response("not found", { status: 404 });
+  });
+
+  const localUrl = await leaseMedia("local-tab", "/media/track.mp3");
+  expect(localUrl).toBe(`${selfHost()}/api/tabs/local-tab/media/lease-local-1`);
+  expect(localUrl.startsWith("data:")).toBe(false);
+
+  const compositeUrl = await leaseMedia("mesh:peer-alpha/remote-tab", "/media/clip.mp4");
+  expect(compositeUrl).toBe(`${selfHost()}/api/mesh/relay-media/peer-alpha/remote-tab/lease-peer-alpha`);
+
+  setRelayTarget("peer-beta", "Peer Beta");
+  try {
+    const relayedUrl = await leaseMedia("remote-tab", "/media/hero.glb");
+    expect(relayedUrl).toBe(`${selfHost()}/api/mesh/relay-media/peer-beta/remote-tab/lease-peer-beta`);
+  } finally {
+    clearRelayTarget();
+  }
+});
+
+it("validates all 4 rich media ds-blocks and canvas item kinds", () => {
+  const markdown = [
+    '<ds-audio src="/media/voice.mp3" label="Take 1" meta="0:18" pick="Pick Take 1" />',
+    '<ds-video src="/media/reel.mp4" poster="/media/reel.jpg" label="Vertical Cut" meta="640x1152" pick="Use reel" />',
+    '<ds-model3d src="/media/rig.glb" poster="/media/rig.png" clip="Walk" label="Hero" meta="12k tris" pick="Approve" />',
+    '<ds-compare before="/media/v1.png" after="/media/v2.png" label="Grade" meta="v1 vs v2" pick="Keep v2" />',
+  ].join("\n\n");
+
+  const blocks = parseDsBlocks(markdown).filter((seg) => seg.type === "block");
+  expect(blocks.map((seg) => seg.block.kind)).toEqual(["audio", "video", "model3d", "compare"]);
+  expect(blocks.map((seg) => localArtifactFromBlock(seg.block)?.kind)).toEqual(["audio", "video", "model3d", "compare"]);
+
+  const canvas = parseDsCanvasFile(JSON.stringify({
+    format: "domios.canvas/1",
+    items: [
+      { kind: "audio", src: "/media/voice.mp3", label: "Take 1" },
+      { kind: "video", src: "/media/reel.mp4", poster: "/media/reel.jpg" },
+      { kind: "model3d", src: "/media/rig.glb", clip: "Walk" },
+      { kind: "compare", before: "/media/v1.png", after: "/media/v2.png" },
+    ],
+  }));
+  expect(canvas.ok).toBe(true);
 });

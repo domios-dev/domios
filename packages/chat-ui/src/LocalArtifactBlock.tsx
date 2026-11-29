@@ -4,6 +4,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { FileText, RefreshCw, Maximize2, FolderOpen } from "lucide-react";
 import { LocalImageGallery } from "./LocalImageGallery";
 import { CanvasFileBlock } from "./blocks/CanvasFileBlock";
+import { AudioBlock } from "./blocks/AudioBlock";
+import { VideoBlock } from "./blocks/VideoBlock";
+import { Model3dBlock } from "./blocks/Model3dBlock";
+import { CompareBlock } from "./blocks/CompareBlock";
 import { FullscreenOverlay, useFullscreenViewer } from "./FullscreenOverlay";
 import { HtmlPreviewBlock } from "./HtmlPreviewBlock";
 import {
@@ -64,6 +68,10 @@ export function LocalArtifactBlock({
 }: LocalArtifactProps) {
   if (directive.kind === "image") return <LocalImageGallery directive={directive} fullscreenRequest={fullscreenRequest} onLoaded={onLoaded} bare={bare} renderError={renderError} onOpen={onOpen} />;
   if (directive.kind === "canvas") return <CanvasFileBlock src={directive.path} view={directive.view} fullscreenRequest={fullscreenRequest} onLoaded={onLoaded} onOpen={onOpen} />;
+  if (directive.kind === "audio") return <AudioBlock src={directive.path} label={directive.label} meta={directive.meta} pick={directive.pick} bare={bare} onOpen={onOpen} />;
+  if (directive.kind === "video") return <VideoBlock src={directive.path} poster={directive.poster} label={directive.label} meta={directive.meta} pick={directive.pick} bare={bare} onOpen={onOpen} />;
+  if (directive.kind === "model3d") return <Model3dBlock src={directive.path} poster={directive.poster} clip={directive.clip} label={directive.label} meta={directive.meta} pick={directive.pick} bare={bare} onOpen={onOpen} />;
+  if (directive.kind === "compare") return <CompareBlock before={directive.path} after={directive.after ?? directive.paths?.[1] ?? directive.path} label={directive.label} meta={directive.meta} pick={directive.pick} bare={bare} onOpen={onOpen} />;
   if (directive.kind === "page" && !/\.(md|markdown)$/i.test(directive.path)) {
     return <HtmlPreviewBlock filePath={directive.path} renderError={renderError} fullscreenRequest={fullscreenRequest} onOpen={onOpen} />;
   }

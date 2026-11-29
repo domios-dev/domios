@@ -11,6 +11,10 @@ export const CANVAS_DEFAULT_SIZE: Record<DsCanvasItemKind, { w: number; h: numbe
   page: { w: 640, h: 480 },
   document: { w: 480, h: 400 },
   note: { w: 320, h: 180 },
+  audio: { w: 420, h: 110 },
+  video: { w: 520, h: 340 },
+  model3d: { w: 480, h: 360 },
+  compare: { w: 520, h: 360 },
 };
 const FLOW_GAP = 40;
 const FLOW_ROW_WIDTH = 1600;
@@ -31,7 +35,14 @@ export function noteLabel(markdown: string): string {
   return line.length > NOTE_LABEL_CHARS ? `${line.slice(0, NOTE_LABEL_CHARS - 1).trimEnd()}…` : line;
 }
 
-export const canvasItemLabel = (item: DsCanvasItem) => item.title || ("src" in item ? item.src.split(/[\\/]/).pop() || item.src : item.kind === "html" ? "HTML" : noteLabel(item.markdown));
+export const canvasItemLabel = (item: DsCanvasItem) => {
+  if (item.title) return item.title;
+  if ("label" in item && item.label) return item.label;
+  if ("src" in item) return item.src.split(/[\\/]/).pop() || item.src;
+  if (item.kind === "compare") return item.after.split(/[\\/]/).pop() || "Compare";
+  if (item.kind === "html") return "HTML";
+  return noteLabel(item.markdown);
+};
 
 function union(boxes: ViewportBox[]): ViewportBox {
   const left = Math.min(...boxes.map((box) => box.x)), top = Math.min(...boxes.map((box) => box.y));

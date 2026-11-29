@@ -10,6 +10,7 @@ import type { ChoiceBlockState } from "./choiceBlockModel";
 import type { JobBlockState } from "./jobBlockModel";
 import type { TasksBlockState } from "./tasksBlockModel";
 import type { CanonicalMentionKind } from "../codeterm/canonicalMentions";
+import type { MediaInspectorTarget } from "./mediaInspector";
 
 export interface ChatMentionValue {
   state?: "loading" | "closed" | "ambiguous";
@@ -114,9 +115,11 @@ export interface ChatCardMenuSpec {
   items: readonly ChatCardMenuItem[];
 }
 
+export type ObservedDsKind = Exclude<DsKind, "audio" | "video" | "model3d" | "compare">;
+
 /** Scope-wide services for chat blocks. Absent fields hide the matching control instead of faking it. */
 export interface ChatBlockHost {
-  interacted?(kind: DsKind, action: "open" | "submit"): void;
+  interacted?(kind: ObservedDsKind, action: "open" | "submit"): void;
   openFileChange?(path: string, view: "diff" | "file", line?: number): void;
   mentionTabId?: string;
   mentions?: ChatMentionHost;
@@ -135,11 +138,15 @@ export interface ChatBlockHost {
   checklists?: ChecklistBlockHost;
   tasks?: TasksBlockHost;
   renderAppearance?(id: string, machine: string): React.ReactNode;
+  pick?(value: string, context?: { label?: string; source?: string }): Promise<void> | void;
+  inspectMedia?(target: MediaInspectorTarget): void;
 }
 
+const MEDIA_INTERACTION_KINDS = new Set<string>(["audio", "video", "model3d", "compare"]);
+
 export function observeBlockInteraction(host: ChatBlockHost, kind: string, action: "open" | "submit") {
-  if (!(DS_KINDS as readonly string[]).includes(kind)) return;
-  try { host.interacted?.(kind as DsKind, action); } catch { /* Observation cannot change an action. */ }
+  if (!(DS_KINDS as readonly string[]).includes(kind) || MEDIA_INTERACTION_KINDS.has(kind)) return;
+  try { host.interacted?.(kind as ObservedDsKind, action); } catch { /* Observation cannot change an action. */ }
 }
 
 const ChatBlockHostContext = createContext<ChatBlockHost>({});
