@@ -14,6 +14,7 @@ pub mod bundle_hash;
 #[cfg(any(test, feature = "test-support"))]
 mod bundle_test_support;
 pub mod bundled;
+pub mod bundled_apps;
 pub mod capability;
 pub mod chatbackend_provider;
 pub mod chatpreprocessor;

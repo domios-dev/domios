@@ -46,6 +46,20 @@ impl PluginManifest {
                 })
                 .or_else(|| plugin_icon.clone());
         }
+        if !m.apps.is_empty() {
+            let dir = bundle_dir
+                .ok_or_else(|| format!("parse {}: manifest has no parent dir", path.display()))?;
+            let secrets_proxy_allowed =
+                m.capabilities.secret_backend.enabled() && m.permissions.secrets;
+            m.resolved_apps = super::bundled_apps::resolve_manifest_apps(
+                dir,
+                &m.id,
+                &m.display_name,
+                secrets_proxy_allowed,
+                &m.apps,
+            )
+            .map_err(|e| format!("parse {}: {e}", path.display()))?;
+        }
         Ok(m)
     }
 
@@ -85,6 +99,7 @@ impl PluginManifest {
         manifest.capabilities.validate_tab_menu()?;
         manifest.capabilities.validate_surfaces()?;
         manifest.capabilities.validate_view_host_actions()?;
+        super::bundled_apps::validate_manifest_apps(&mut manifest.apps)?;
         for source in manifest.capabilities.record_sources.values() {
             source.validate()?;
         }

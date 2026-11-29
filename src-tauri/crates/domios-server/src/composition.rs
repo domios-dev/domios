@@ -138,6 +138,7 @@ pub(crate) fn compose_observed(
         ),
         tab_menu: tab_menu_registry.clone(),
         surfaces: surface_registry.clone(),
+        bundled_apps: Arc::new(codeterm_plugin::bundled_apps::BundledAppRegistry::new()),
     };
     let mut plugin_vms: Vec<Arc<plugin::js_runtime::PluginVm>> = Vec::new();
     let mut plugin_manager = plugin::PluginManager::new();

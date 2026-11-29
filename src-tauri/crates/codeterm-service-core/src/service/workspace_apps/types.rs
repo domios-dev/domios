@@ -122,6 +122,10 @@ pub struct SavedWorkspaceApp {
     pub installed_scopes: Vec<AppScope>,
     #[serde(default)]
     pub bundled_by_team: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundled_by_plugin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundled_by_plugin_name: Option<String>,
     pub title: String,
     #[serde(
         default = "default_legacy_description",
@@ -152,6 +156,10 @@ pub struct ActiveAppInstance {
     pub scope: AppScope,
     #[serde(default)]
     pub bundled_by_team: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundled_by_plugin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundled_by_plugin_name: Option<String>,
     pub title: String,
     #[serde(
         default = "default_legacy_description",
@@ -362,6 +370,10 @@ pub enum WorkspaceAppError {
         bundled_by_team: String,
         message: String,
     },
+    AppBundledWithPlugin {
+        bundled_by_plugin: String,
+        message: String,
+    },
     OwnerOnly(String),
     Forbidden(String),
     NotFound(String),
@@ -379,7 +391,8 @@ impl fmt::Display for WorkspaceAppError {
             Self::ControlledByAnotherTab { .. } => {
                 write!(f, "workspace app is controlled by another tab or the owner")
             }
-            Self::AppBundledWithTeam { message, .. } => f.write_str(message),
+            Self::AppBundledWithTeam { message, .. }
+            | Self::AppBundledWithPlugin { message, .. } => f.write_str(message),
             Self::OwnerOnly(msg)
             | Self::Forbidden(msg)
             | Self::NotFound(msg)

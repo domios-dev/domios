@@ -137,7 +137,9 @@ export function ExtensionsView({
     return () => observer.disconnect();
   }, [visible]);
 
-  const appsData = useGlobalStoreApps(visible && (section === "apps" || section === "teams"));
+  const appsData = useGlobalStoreApps(
+    visible && (section === "apps" || section === "teams" || selectedPluginId !== null),
+  );
 
   const refreshConfig = useCallback(async () => {
     try {
@@ -573,6 +575,7 @@ export function ExtensionsView({
                   addChannelOpen={addChannelOpen}
                   onAddChannelOpenChange={setAddChannelOpen}
                   onAddChannel={addChannel}
+                  appsData={appsData}
                 />
               </>
             )}

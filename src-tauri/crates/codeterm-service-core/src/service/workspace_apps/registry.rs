@@ -7,8 +7,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 
-use super::app_server::{start_app_server, AppServerHandle, AppServerTarget, MeshStateSlot};
+use super::app_server::{
+    start_app_server, AppServerHandle, AppServerTarget, MeshStateSlot, SecretsProxySlot,
+};
 use super::backend::{start_backend_for_app, ManagedBackend};
+use super::plugin_apps;
 use super::scope;
 use super::store;
 use super::types::{
@@ -41,6 +44,7 @@ pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
+    secrets_proxy: SecretsProxySlot,
 }
 
 impl Drop for WorkspaceAppsRegistry {
@@ -219,6 +223,79 @@ impl WorkspaceAppsRegistry {
         self.server.lock().as_ref().map(AppServerHandle::port)
     }
 
+    pub fn set_secrets_proxy_router(&self, router: axum::Router) {
+        *self.secrets_proxy.lock() = Some(router);
+    }
+
+    pub fn is_secrets_proxy_allowed(&self, svc: &ServiceContext, app_id: &str) -> bool {
+        let (plugin_id, slug) = {
+            let guard = self.inner.lock();
+            let Some(entry) = guard.active.get(app_id) else {
+                return false;
+            };
+            (
+                entry.instance.bundled_by_plugin.clone(),
+                entry.instance.slug.clone(),
+            )
+        };
+        let Some(plugin_id) = plugin_id else {
+            return false;
+        };
+        let registry = svc.try_ext::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>();
+        plugin_apps::plugin_secrets_proxy_allowed(registry, &plugin_id, slug.as_deref())
+    }
+
+    pub fn reconcile_plugin_bundled_apps(
+        &self,
+        svc: &ServiceContext,
+        plugin_id: &str,
+        removed: bool,
+    ) {
+        let live_slugs: std::collections::HashSet<String> = if removed {
+            std::collections::HashSet::new()
+        } else {
+            svc.try_ext::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>()
+                .and_then(|registry| registry.get(plugin_id))
+                .map(|apps| apps.iter().map(|app| app.slug.clone()).collect())
+                .unwrap_or_default()
+        };
+
+        let removed_backends: Vec<Arc<ManagedBackend>> = {
+            let mut guard = self.inner.lock();
+            let to_close: Vec<String> = guard
+                .active
+                .iter()
+                .filter_map(|(id, entry)| {
+                    if entry.instance.bundled_by_plugin.as_deref() != Some(plugin_id) {
+                        return None;
+                    }
+                    let still_bundled = !removed
+                        && entry
+                            .instance
+                            .slug
+                            .as_deref()
+                            .is_some_and(|slug| live_slugs.contains(slug));
+                    (!still_bundled).then(|| id.clone())
+                })
+                .collect();
+            let mut backends = Vec::new();
+            for id in &to_close {
+                if let Some(entry) = guard.active.remove(id) {
+                    if let Some(backend) = entry.backend {
+                        backends.push(backend);
+                    }
+                }
+                guard.order.retain(|item| item != id);
+            }
+            backends
+        };
+
+        for backend in removed_backends {
+            backend.stop();
+        }
+        emit_apps_changed(svc, "");
+    }
+
     pub fn ensure_server_origin(
         &self,
         svc: &ServiceContext,
@@ -273,12 +350,27 @@ impl WorkspaceAppsRegistry {
             return Ok(handle.port());
         }
         let inner = Arc::clone(&self.inner);
+        let bundled_apps = svc
+            .try_ext::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>()
+            .cloned();
         let lookup = Arc::new(move |app_id: &str| {
-            let (source, backend) = {
+            let (source, backend, bundled_by_plugin, slug) = {
                 let guard = inner.lock();
                 let entry = guard.active.get(app_id)?;
-                (entry.instance.source.clone(), entry.backend.clone())
+                (
+                    entry.instance.source.clone(),
+                    entry.backend.clone(),
+                    entry.instance.bundled_by_plugin.clone(),
+                    entry.instance.slug.clone(),
+                )
             };
+            let secrets_proxy_allowed = bundled_by_plugin.as_deref().is_some_and(|plugin_id| {
+                plugin_apps::plugin_secrets_proxy_allowed(
+                    bundled_apps.as_ref(),
+                    plugin_id,
+                    slug.as_deref(),
+                )
+            });
             match source {
                 WorkspaceAppSource::Dir { path, entry } => Some(AppServerTarget::Dir {
                     root: PathBuf::from(path),
@@ -286,15 +378,24 @@ impl WorkspaceAppsRegistry {
                     backend: backend
                         .as_ref()
                         .and_then(|b| b.active_port().map(|p| (p, b.mount().to_string()))),
+                    secrets_proxy_allowed,
                 }),
                 WorkspaceAppSource::Backend => {
                     let port = backend.as_ref().and_then(|b| b.active_port())?;
-                    Some(AppServerTarget::Backend { port })
+                    Some(AppServerTarget::Backend {
+                        port,
+                        secrets_proxy_allowed,
+                    })
                 }
                 WorkspaceAppSource::Url { .. } => None,
             }
         });
-        let handle = start_app_server(&svc.rt, lookup, Arc::clone(&self.mesh))?;
+        let handle = start_app_server(
+            &svc.rt,
+            lookup,
+            Arc::clone(&self.mesh),
+            Arc::clone(&self.secrets_proxy),
+        )?;
         let port = handle.port();
         *slot = Some(handle);
         Ok(port)
@@ -326,7 +427,16 @@ impl WorkspaceAppsRegistry {
             active.push(instance);
         }
 
-        let saved = store::list_all_saved_apps(&svc.agent_pad_data_dir)
+        let plugin_saved = plugin_apps::list_plugin_saved_apps(svc);
+        let plugin_slugs: std::collections::HashSet<&str> =
+            plugin_saved.iter().map(|app| app.slug.as_str()).collect();
+        let mut combined_saved = store::list_all_saved_apps(&svc.agent_pad_data_dir)
+            .into_iter()
+            .filter(|app| !plugin_slugs.contains(app.slug.as_str()))
+            .collect::<Vec<_>>();
+        combined_saved.extend(plugin_saved);
+
+        let saved = combined_saved
             .into_iter()
             .filter(|app| scope::matches_saved_filter(app, filter))
             .collect();
@@ -629,6 +739,8 @@ impl WorkspaceAppsRegistry {
             workspace_id: target.workspace_id.clone(),
             scope: target.scope,
             bundled_by_team,
+            bundled_by_plugin: None,
+            bundled_by_plugin_name: None,
             title,
             description,
             icon,
@@ -719,11 +831,14 @@ impl WorkspaceAppsRegistry {
         api_port: u16,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
         validate_slug(&req.slug)?;
-        let (saved_dir, saved) = store::load_saved_app_with_dir(
-            &svc.agent_pad_data_dir,
-            &req.slug,
-            req.workspace_id.as_deref(),
-        )?;
+        let (saved_dir, saved) = match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
+            Some((dir, saved, _)) => (dir, saved),
+            None => store::load_saved_app_with_dir(
+                &svc.agent_pad_data_dir,
+                &req.slug,
+                req.workspace_id.as_deref(),
+            )?,
+        };
         let target = scope::resolve_launch_target(
             svc,
             caller_tab_id,
@@ -803,6 +918,8 @@ impl WorkspaceAppsRegistry {
             workspace_id: target.workspace_id.clone(),
             scope: target.scope,
             bundled_by_team: saved.bundled_by_team,
+            bundled_by_plugin: saved.bundled_by_plugin,
+            bundled_by_plugin_name: saved.bundled_by_plugin_name,
             title: saved.title,
             description: saved.description,
             icon: saved.icon,
@@ -892,6 +1009,16 @@ impl WorkspaceAppsRegistry {
             validate_path_segment(ws, "workspace_id")?;
         }
         validate_slug(slug)?;
+
+        if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, slug) {
+            return Err(WorkspaceAppError::AppBundledWithPlugin {
+                bundled_by_plugin: desc.plugin_id,
+                message: format!(
+                    "Cannot delete an app bundled with installed plugin '{}'",
+                    desc.plugin_display_name
+                ),
+            });
+        }
 
         let saved_opt =
             store::load_saved_app_by_slug(&svc.agent_pad_data_dir, slug, workspace_id).ok();

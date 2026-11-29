@@ -534,6 +534,8 @@ export interface StoreAppWireExtra {
   owner_name?: string | null;
   bundled_by_team?: string | null;
   bundled_by_team_name?: string | null;
+  bundled_by_plugin?: string | null;
+  bundled_by_plugin_name?: string | null;
   agent_type?: string | null;
 }
 
@@ -576,6 +578,8 @@ export interface StoreAppItem {
   agentType: string | null;
   bundledByTeam: string | null;
   bundledByTeamName: string | null;
+  bundledByPlugin: string | null;
+  bundledByPluginName: string | null;
   openHandles: string[];
   source: WorkspaceAppSource;
   protocolVersion: number;
@@ -740,6 +744,7 @@ function collectOwnerKinds(
   const kinds = new Set<AppOwnerKind>([primary]);
   for (const inst of instances) kinds.add(inst.ownerKind);
   if (savedApp?.bundled_by_team) kinds.add("team");
+  if (savedApp?.bundled_by_plugin) kinds.add("general");
   for (const scope of savedApp?.installed_scopes ?? []) {
     if (scope.kind === "general") kinds.add("general");
     else if (scope.kind === "team") kinds.add("team");
@@ -785,11 +790,15 @@ export function buildStoreAppItems(
       owner_name: savedApp.owner_name ?? latest?.owner_name,
       bundled_by_team: savedApp.bundled_by_team ?? latest?.bundled_by_team,
       bundled_by_team_name: savedApp.bundled_by_team_name ?? latest?.bundled_by_team_name,
+      bundled_by_plugin: savedApp.bundled_by_plugin ?? latest?.bundled_by_plugin,
+      bundled_by_plugin_name: savedApp.bundled_by_plugin_name ?? latest?.bundled_by_plugin_name,
       agent_type: savedApp.agent_type ?? latest?.agent_type,
       controller_tab_id: latest?.controller_tab_id,
       controller_tab_title: latest?.controller_tab_title,
     };
     const owner = resolveAppOwner(mergedWire, mux);
+    const bundledByPlugin = mergedWire.bundled_by_plugin?.trim() || null;
+    const bundledByPluginName = mergedWire.bundled_by_plugin_name?.trim() || bundledByPlugin;
     items.push({
       id: savedApp.id || savedApp.slug || `${savedWorkspaceId}:${savedApp.title}`,
       key: savedApp.slug ? `saved:${savedApp.slug}` : `saved:${savedApp.id}`,
@@ -808,6 +817,8 @@ export function buildStoreAppItems(
       agentType: owner.agentType,
       bundledByTeam: mergedWire.bundled_by_team ?? null,
       bundledByTeamName: owner.bundledByTeamName,
+      bundledByPlugin,
+      bundledByPluginName,
       openHandles: latest?.open_handles ?? savedApp.open_handles ?? [],
       source: latest?.source ?? savedApp.source,
       protocolVersion: savedApp.protocol_version ?? 1,
@@ -850,6 +861,8 @@ export function buildStoreAppItems(
       agentType: owner.agentType,
       bundledByTeam: latest.bundled_by_team ?? null,
       bundledByTeamName: owner.bundledByTeamName,
+      bundledByPlugin: latest.bundled_by_plugin?.trim() || null,
+      bundledByPluginName: latest.bundled_by_plugin_name?.trim() || latest.bundled_by_plugin?.trim() || null,
       openHandles: latest.open_handles ?? [],
       source: latest.source,
       protocolVersion: 1,
@@ -866,7 +879,16 @@ export function buildStoreAppItems(
 function matchesAppQuery(item: StoreAppItem, q: string): boolean {
   if (!q) return true;
   const instanceOwners = item.instances.map((inst) => inst.ownerName).join(" ");
-  return [item.title, item.description, item.ownerName, item.bundledByTeamName ?? "", instanceOwners, item.slug ?? ""]
+  return [
+    item.title,
+    item.description,
+    item.ownerName,
+    item.bundledByTeamName ?? "",
+    item.bundledByPluginName ?? "",
+    item.bundledByPlugin ?? "",
+    instanceOwners,
+    item.slug ?? "",
+  ]
     .join(" ")
     .toLowerCase()
     .includes(q);

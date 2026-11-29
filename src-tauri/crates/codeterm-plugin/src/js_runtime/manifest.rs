@@ -10,6 +10,7 @@
 //! at startup and instantiates one generic `JsProvider` per plugin.
 
 mod agent_runtime;
+mod bundled_apps;
 mod capabilities;
 mod config;
 mod graph_nodes;
@@ -34,6 +35,10 @@ pub(super) fn export_protocol_contracts(
 }
 
 pub use agent_runtime::RuntimeManifestError;
+pub use bundled_apps::{
+    PluginBundledAppBackendSpec, PluginBundledAppDescriptor, PluginBundledAppManifest,
+    MAX_BUNDLED_APPS,
+};
 pub use capabilities::{
     Capabilities, ChatBackendCap, ChatPreprocessorCap, DecisionModelCap, SecretBackendCap,
     WebhookReceiverCap, WebhookReceiverKind,
@@ -247,6 +252,14 @@ pub struct PluginManifest {
     /// Validated `iconColor`: a hex color or a `var(--ct-*)` theme token.
     #[serde(skip)]
     pub icon_color: Option<String>,
+
+    /// First-party Workspace Apps bundled inside the plugin directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<PluginBundledAppManifest>,
+
+    /// Filesystem-resolved bundled Workspace App descriptors, populated by `PluginManifest::load`.
+    #[serde(skip)]
+    pub resolved_apps: Vec<PluginBundledAppDescriptor>,
 }
 
 impl PluginManifest {

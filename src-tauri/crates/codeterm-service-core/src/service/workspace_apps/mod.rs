@@ -1,5 +1,6 @@
 pub mod app_server;
 pub mod backend;
+mod plugin_apps;
 pub mod registry;
 mod registry_ops;
 pub mod scope;
@@ -26,6 +27,8 @@ impl super::ServiceContext {
 
 #[cfg(test)]
 mod backend_tests;
+#[cfg(test)]
+mod plugin_bundled_tests;
 #[cfg(test)]
 mod scope_tests;
 #[cfg(test)]

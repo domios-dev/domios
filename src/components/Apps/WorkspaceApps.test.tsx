@@ -1063,4 +1063,94 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
       "http://127.0.0.1:45123/apps/app-hot-1/index.html?rev=2",
     );
   });
+
+  it("forwards all active --ct-* theme vars (including --ct-red) and data-ct-theme on mount and live theme updates", async () => {
+    const root = document.documentElement;
+    root.dataset.ctTheme = "dark";
+    root.style.setProperty("--ct-bg", "#10141c");
+    root.style.setProperty("--ct-fg", "#f1f5f9");
+    root.style.setProperty("--ct-bg-elev", "#18202c");
+    root.style.setProperty("--ct-red", "#ff7b72");
+    root.style.setProperty("--ct-custom-token", "#38bdf8");
+
+    const app = makeActiveApp({
+      app_id: "app-theme-1",
+      serve_url: "http://127.0.0.1:45123/apps/app-theme-1/index.html",
+    });
+    const host = await renderNode(<WorkspaceAppView app={app} agentTabs={[]} />);
+    const iframe = host.querySelector("iframe") as HTMLIFrameElement;
+    const posted: Array<{ message: Record<string, unknown>; origin: string }> = [];
+    const fakeFrameWindow = {
+      postMessage: (message: unknown, origin: string) => {
+        posted.push({ message: message as Record<string, unknown>, origin });
+      },
+    } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: fakeFrameWindow });
+
+    await act(async () => {
+      iframe.dispatchEvent(new Event("load"));
+    });
+
+    const mountThemeMsg = posted.find((entry) => entry.message.type === "theme");
+    expect(mountThemeMsg).toEqual({
+      origin: "http://127.0.0.1:45123",
+      message: {
+        protocol: "domios.app/1",
+        type: "theme",
+        theme: "dark",
+        vars: expect.objectContaining({
+          "--ct-bg": "#10141c",
+          "--ct-fg": "#f1f5f9",
+          "--ct-bg-elev": "#18202c",
+          "--ct-red": "#ff7b72",
+          "--ct-custom-token": "#38bdf8",
+        }),
+      },
+    });
+    const mountInitMsg = posted.find((entry) => entry.message.type === "domios:init");
+    expect(mountInitMsg?.message.theme).toEqual({
+      mode: "dark",
+      vars: expect.objectContaining({
+        "--ct-bg": "#10141c",
+        "--ct-red": "#ff7b72",
+      }),
+    });
+
+    const beforeSwitch = posted.length;
+    await act(async () => {
+      root.dataset.ctTheme = "light";
+      root.style.setProperty("--ct-bg", "#ffffff");
+      root.style.setProperty("--ct-fg", "#0f172a");
+      root.style.setProperty("--ct-red", "#cf222e");
+      await Promise.resolve();
+    });
+
+    const liveThemeMsg = posted.slice(beforeSwitch).find((entry) => entry.message.type === "theme");
+    expect(liveThemeMsg).toEqual({
+      origin: "http://127.0.0.1:45123",
+      message: {
+        protocol: "domios.app/1",
+        type: "theme",
+        theme: "light",
+        vars: expect.objectContaining({
+          "--ct-bg": "#ffffff",
+          "--ct-fg": "#0f172a",
+          "--ct-red": "#cf222e",
+        }),
+      },
+    });
+    const liveDomiosThemeMsg = posted.slice(beforeSwitch).find((entry) => entry.message.type === "domios:theme");
+    expect(liveDomiosThemeMsg?.message.theme).toEqual({
+      mode: "light",
+      vars: expect.objectContaining({
+        "--ct-bg": "#ffffff",
+        "--ct-red": "#cf222e",
+      }),
+    });
+
+    root.style.removeProperty("--ct-bg-elev");
+    root.style.removeProperty("--ct-red");
+    root.style.removeProperty("--ct-custom-token");
+    delete root.dataset.ctTheme;
+  });
 });

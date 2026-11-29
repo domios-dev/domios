@@ -24,10 +24,33 @@ use serde_json::{json, Value};
 use crate::{
     auth::{AuthenticatedOrigin, CallerIdentity},
     routes::AppState,
+    secrets_routes,
 };
 
 type Refusal = (StatusCode, Json<Value>);
 type RouteResult = Result<Json<Value>, Refusal>;
+
+pub(crate) fn app_secrets_proxy_router(state: AppState) -> Router {
+    Router::new()
+        .route("/status", get(secrets_routes::status))
+        .route("/unlock", post(secrets_routes::unlock))
+        .route("/lock", post(secrets_routes::lock))
+        .route("/logout", post(secrets_routes::logout))
+        .route("/auto-unlock", post(secrets_routes::auto_unlock))
+        .route("/sync", post(secrets_routes::sync))
+        .route(
+            "/items",
+            get(secrets_routes::list_items).post(secrets_routes::save_item),
+        )
+        .route(
+            "/items/{name}",
+            get(secrets_routes::get_item_metadata).delete(secrets_routes::delete_item),
+        )
+        .route("/items/{name}/value", post(secrets_routes::reveal_value))
+        .route("/organizations", get(secrets_routes::organizations))
+        .route("/collections", get(secrets_routes::collections))
+        .with_state(state)
+}
 
 pub(crate) fn router() -> Router<AppState> {
     let local_owner_routes = Router::new()
@@ -219,6 +242,17 @@ fn map_error(error: WorkspaceAppError) -> Refusal {
             Json(json!({
                 "error": "app_bundled_with_team",
                 "bundled_by_team": bundled_by_team,
+                "message": message,
+            })),
+        ),
+        WorkspaceAppError::AppBundledWithPlugin {
+            bundled_by_plugin,
+            message,
+        } => (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "app_bundled_with_plugin",
+                "bundled_by_plugin": bundled_by_plugin,
                 "message": message,
             })),
         ),
@@ -582,6 +616,27 @@ async fn serve_app_content(
         )
             .into_response();
     };
+    if let Some(rel) = rel_path.as_deref().filter(|p| !p.is_empty()) {
+        if app_server::strip_secrets_proxy_path(rel).is_some() {
+            if !state
+                .svc
+                .workspace_apps()
+                .is_secrets_proxy_allowed(&state.svc, app_id)
+            {
+                return app_server::secrets_forbidden_response();
+            }
+            return app_server::forward_secrets_request(
+                app_secrets_proxy_router(state.clone()),
+                rel,
+                &uri,
+                true,
+                method,
+                headers,
+                body,
+            )
+            .await;
+        }
+    }
     match source {
         WorkspaceAppSource::Dir { path, entry } => {
             if let (Some(rel), Some((port, mount))) = (
@@ -649,5 +704,7 @@ async fn serve_app_content(
 
 #[cfg(test)]
 mod scope_tests;
+#[cfg(test)]
+mod secrets_proxy_tests;
 #[cfg(test)]
 mod tests;

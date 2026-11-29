@@ -58,6 +58,7 @@ pub struct CapabilityRegistries {
     pub local_recording: crate::local_recording::LocalRecordingRegistryHandle,
     pub tab_menu: crate::tab_menu::TabMenuRegistryHandle,
     pub surfaces: crate::surfaces::SurfaceRegistryHandle,
+    pub bundled_apps: crate::bundled_apps::BundledAppRegistryHandle,
     pub secret: Option<Arc<dyn SecretBackendRegistrar>>,
 }
 
@@ -239,6 +240,18 @@ impl CapabilityRegistries {
         if !renderable.is_empty() {
             self.surfaces.register(id.clone(), Arc::new(renderable));
         }
+        if !manifest.resolved_apps.is_empty() {
+            let apps: Vec<crate::bundled_apps::PluginBundledAppDescriptor> = manifest
+                .resolved_apps
+                .iter()
+                .cloned()
+                .map(|mut app| {
+                    app.secrets_proxy_allowed = app.secrets_proxy_allowed && vm.secrets_allowed();
+                    app
+                })
+                .collect();
+            self.bundled_apps.register(id.clone(), Arc::new(apps));
+        }
         if vm.agent_commands_allowed() {
             self.agent_command.register(
                 id.clone(),
@@ -287,6 +300,7 @@ impl CapabilityRegistries {
         self.local_recording.unregister(id);
         self.tab_menu.unregister(id);
         self.surfaces.unregister(id);
+        self.bundled_apps.unregister(id);
     }
 }
 
@@ -416,6 +430,17 @@ impl HotReloadRegistry {
             .and_then(std::sync::Weak::upgrade)
         {
             service.local_recording_plugin_registered(id);
+        }
+    }
+
+    pub(super) fn notify_bundled_apps_changed(&self, id: &str, removed: bool) {
+        if let Some(service) = self
+            .service
+            .lock()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            service.plugin_bundled_apps_changed(id, removed);
         }
     }
 
@@ -820,6 +845,7 @@ impl HotReloadRegistry {
         let mut provider_changed = false;
         let mut tab_menu_changed = false;
         let mut agent_commands_changed = false;
+        let mut removed_bundled_app_plugins: Vec<String> = Vec::new();
         let event_sources_changed = !removed.is_empty();
         for id in removed {
             self.vms.lock().remove(&id);
@@ -827,11 +853,17 @@ impl HotReloadRegistry {
             provider_changed |= self.caps.chatbackend.contains(&id);
             tab_menu_changed |= self.caps.tab_menu.contains(&id);
             agent_commands_changed |= self.caps.agent_command.contains(&id);
+            if self.caps.bundled_apps.contains(&id) {
+                removed_bundled_app_plugins.push(id.clone());
+            }
             self.caps.deregister_plugin(&id);
             self.pending_reload.lock().remove(&id);
             self.activated_startup.lock().remove(&id);
             self.load_errors.lock().remove(&id);
             log::info!("[plugin-watcher] unregistered {id} (folder removed)");
+        }
+        for plugin_id in removed_bundled_app_plugins {
+            self.notify_bundled_apps_changed(&plugin_id, true);
         }
         if provider_changed {
             self.emit_agent_provider_changed();

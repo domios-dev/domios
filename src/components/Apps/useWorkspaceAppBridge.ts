@@ -10,6 +10,7 @@ import {
   buildDomiosInitMessage,
   buildDomiosPayloadMessage,
   buildDomiosThemeMessage,
+  buildDomiosThemeSyncMessage,
   formatAppOutboundMessage,
   isAcceptedInboundProtocol,
 } from "./workspaceAppBridgeModel";
@@ -56,7 +57,13 @@ export function useWorkspaceAppBridge(
   }, [postToIframe]);
 
   const sendTheme = useCallback(() => {
+    postToIframe(buildDomiosThemeSyncMessage());
     postToIframe(buildDomiosThemeMessage());
+    postToIframe(buildDomiosInitMessage(appRef.current));
+  }, [postToIframe]);
+
+  const handleIframeLoad = useCallback(() => {
+    postToIframe(buildDomiosThemeSyncMessage());
     postToIframe(buildDomiosInitMessage(appRef.current));
   }, [postToIframe]);
 
@@ -73,7 +80,7 @@ export function useWorkspaceAppBridge(
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["style", "data-ct-theme"],
+      attributeFilter: ["style", "data-ct-theme", "class"],
     });
     return () => observer.disconnect();
   }, [sendTheme]);
@@ -164,7 +171,7 @@ export function useWorkspaceAppBridge(
 
   return {
     iframeRef,
-    handleIframeLoad: sendInit,
+    handleIframeLoad,
     notice,
   };
 }
