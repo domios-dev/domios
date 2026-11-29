@@ -319,6 +319,30 @@ async fn peer_provider_cli_topics_follow_read_host_and_strip_status_bodies() {
 }
 
 #[test]
+fn peer_workspace_app_topics_require_full_access() {
+    for event_type in ["workspace-apps-changed", "workspace-app-message"] {
+        let event = SystemEvent::Generic {
+            event_type: event_type.into(),
+            data: serde_json::json!({"workspace_id": "ws-1", "app_id": "app-1"}),
+        };
+        assert!(topic_allowed(&AccessLevel::Full, &event, |_| false));
+        assert!(!topic_allowed(&AccessLevel::ReadOnly, &event, |_| true));
+        assert!(!topic_allowed(
+            &AccessLevel::AgentIsolated,
+            &event,
+            |_| true
+        ));
+        assert!(!topic_allowed(
+            &AccessLevel::Custom(vec![
+                codeterm_service_core::mesh::types::Permission::ReadTabs
+            ]),
+            &event,
+            |_| true
+        ));
+    }
+}
+
+#[test]
 fn secure_input_changed_event_is_visible_only_to_local_owner() {
     let (mux, tab) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
     let fixture = codeterm_service_core::service::test_fixture::ServiceFixture::new(mux);

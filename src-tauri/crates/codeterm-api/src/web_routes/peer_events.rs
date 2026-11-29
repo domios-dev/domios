@@ -166,6 +166,17 @@ fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
         {
             Some(PeerScope::new(ReadHost, PeerResource::Host))
         }
+        SystemEvent::Generic { event_type, .. }
+            if matches!(
+                event_type.as_str(),
+                "workspace-apps-changed" | "workspace-app-message"
+            ) =>
+        {
+            Some(PeerScope::new(
+                PeerOperation::FullAccess,
+                PeerResource::Host,
+            ))
+        }
         SystemEvent::Generic { event_type, data } if event_type == "tab-status-changed" => {
             let id = data
                 .get("tab_id")
