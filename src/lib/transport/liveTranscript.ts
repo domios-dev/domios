@@ -105,6 +105,18 @@ export interface RoutedPage {
   nextAfterSeq: number | null;
 }
 
+export interface TriggerOutcome {
+  triggered: boolean;
+  forwarded: boolean;
+  reason?: string;
+}
+
+export interface TranscriptTriggerEvent {
+  ownerTabId?: string;
+  source?: string;
+  pluginId?: string;
+}
+
 export type TranscriptAttach =
   | { modeOnly: true; trigger?: Trigger; defaultMicTap?: boolean }
   | { trigger: Trigger; externalTab?: string; provider?: string; model?: string; configure?: boolean; defaultMicTap?: boolean };
@@ -135,6 +147,22 @@ export function createLiveTranscriptApi(owner: string) {
         unlisten?.();
       };
     },
+    subscribeTrigger(onTrigger: (detail: TranscriptTriggerEvent) => void) {
+      let disposed = false;
+      let unlisten: (() => void) | undefined;
+      void listen<TranscriptTriggerEvent>("live-transcript-trigger", event => {
+        if (!disposed && (!event.payload?.ownerTabId || event.payload.ownerTabId === owner)) {
+          onTrigger(event.payload ?? {});
+        }
+      }).then(cleanup => {
+        if (disposed) cleanup();
+        else unlisten = cleanup;
+      }).catch(() => undefined);
+      return () => {
+        disposed = true;
+        unlisten?.();
+      };
+    },
     readiness: (signal: AbortSignal) => request<TranscriptReadiness>("GET", "/api/live-transcript/readiness", signal),
     overview: (signal: AbortSignal) => request<TranscriptOverview>("GET", `${base}/overview`, signal),
     history: (from: number, limit: number, signal: AbortSignal) =>
@@ -147,6 +175,7 @@ export function createLiveTranscriptApi(owner: string) {
       ),
     attach: (binding: TranscriptAttach, signal: AbortSignal) => request("POST", `${base}/attach`, signal, binding),
     route: (range: TranscriptRange, signal: AbortSignal) => request("POST", `${base}/route`, signal, range),
+    trigger: (signal: AbortSignal) => request<TriggerOutcome>("POST", `${base}/trigger`, signal),
     feedback: (forwardId: string, verdict: "wrong_send" | "good_send", signal: AbortSignal) =>
       request<{ ok: boolean; forward: TranscriptForward }>("POST", `${base}/feedback`, signal, { forwardId, verdict }),
     save: (title: string, body: string, signal: AbortSignal) => request("POST", "/api/mem/items", signal, {

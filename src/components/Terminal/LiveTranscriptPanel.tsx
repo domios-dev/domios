@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AudioLines, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, CornerDownRight, Download, GripVertical, Mic, Minus, Pause, RefreshCw, X } from "lucide-react";
+import { AudioLines, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, CornerDownRight, Download, GripVertical, Mic, Minus, Pause, RefreshCw, Send, X } from "lucide-react";
 import { DropdownSelect, type DropdownSelectOption } from "../shared/DropdownMenu";
 import { LiquidToggle } from "../shared/LiquidToggle";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
@@ -21,8 +21,11 @@ import "./LiveTranscriptPanel.css";
 const MODES: Record<Trigger, string> = {
   wake_word: "Wake word",
   direct_batch: "Auto",
-  manual: "Manual",
+  manual: "Manual (Trigger)",
 };
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+const TRIGGER_HOTKEY_LABEL = IS_MAC ? "⌘⇧↵" : "Ctrl+Shift+↵";
 
 type PanelView = "text" | "log" | "settings";
 const VIEW_OPTIONS: SegmentedOption<PanelView>[] = [
@@ -223,18 +226,58 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
     void view.mutate(signal => api.route(range, signal));
   }
 
+  const reviewing = status?.router?.activity === "reviewing" || status?.awaitingDelivery;
+  const hasUnread = Boolean((status && status.committedSeq > (acked ?? 0)) || capture.provisional);
+  const canTrigger = Boolean(conciergeReady && !view.busy && !reviewing && (hasUnread || active));
+
+  function triggerSend() {
+    if (!canTrigger) return;
+    setFeedback(undefined);
+    void view.mutate(async signal => {
+      const outcome = await api.trigger(signal);
+      if (outcome.forwarded) setFeedback("Sent.");
+      else if (outcome.reason === "no_unread_speech") setFeedback("Nothing new to send.");
+      else setFeedback("Nothing actionable in latest speech.");
+    });
+  }
+
+  useEffect(() => {
+    return api.subscribeTrigger(() => {
+      setFeedback("Mic trigger · Sending…");
+      view.refreshReadiness();
+    });
+  }, [api, view.refreshReadiness]);
+
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.code !== "Enter" || !event.shiftKey || event.altKey) return;
+      const mod = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!mod || !canTrigger) return;
+      event.preventDefault();
+      event.stopPropagation();
+      triggerSend();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [canTrigger, api, view]);
+
   if (collapsed) return <aside ref={attachments.container} className="ct-live-orb" aria-label="Collapsed Live Transcript"
     data-drag-over={attachments.webDragOver} data-live={active} style={{ left: geometry.bounds.left, top: geometry.bounds.top }}
-    {...attachments.webDropHandlers} {...geometry.drag()} onPaste={event => void attachments.handlePasteEvent(event.nativeEvent)}>
+    {...attachments.webDropHandlers} {...geometry.drag({ ignore: ".ct-live-orb-send" })} onPaste={event => void attachments.handlePasteEvent(event.nativeEvent)}>
     <button type="button" className="ct-live-circle" aria-label="Expand Live Transcript" data-live={active}
       onClick={() => setCollapsedAt(undefined)}><AudioLines size={17} aria-hidden /></button>
     <button type="button" className="ct-live-orb-label" onClick={focusOwner}>{active ? "Live" : "Transcript"} · {ownerName}</button>
+    {(active || hasUnread) && conciergeReady && <button type="button" className="ct-live-orb-send"
+      aria-label={`Send latest thought (${TRIGGER_HOTKEY_LABEL})`}
+      title={`Send latest thought (${TRIGGER_HOTKEY_LABEL})`}
+      disabled={!canTrigger} onClick={triggerSend}>
+      <Send size={13} aria-hidden /><span>{reviewing ? "…" : "Send"}</span>
+    </button>}
   </aside>;
 
   const hasEarlier = (view.history?.from ?? 1) > 1;
   const hasLater = page?.nextFromSeq != null;
   const routeError = status?.lastRouteError;
-  const reviewing = status?.router?.activity === "reviewing" || status?.awaitingDelivery;
   const captureError = capture.error || (view.error !== routeError ? view.error : undefined);
   const retryRange = status?.trigger === "manual" && status.concierge === "ready" && !reviewing &&
     manualRoute?.bindingRevision === status.binding.revision && manualRoute.range.fromSeq > (acked ?? 0) &&
@@ -337,6 +380,15 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
       <button type="button" className="ct-live-icon" aria-label="Refresh transcript" title="Refresh transcript" onClick={view.refreshReadiness}>
         <RefreshCw size={13} aria-hidden />
       </button>
+      {conciergeReady && <button type="button" className="ct-live-cta ct-live-send"
+        data-ready={hasUnread || undefined}
+        disabled={!canTrigger}
+        title={`Send latest thought (${TRIGGER_HOTKEY_LABEL})`}
+        onClick={triggerSend}>
+        <Send size={13} aria-hidden />
+        <span>{reviewing ? "Sending…" : "Send"}</span>
+        <kbd className="ct-live-kbd">{TRIGGER_HOTKEY_LABEL}</kbd>
+      </button>}
       {active ? <button type="button" className="ct-live-cta" data-variant="pause" disabled={phase === "pausing"} onClick={() => void capture.pause()}>
         <Pause size={13} aria-hidden />Pause</button> :
         <button type="button" className="ct-live-cta" disabled={!conciergeReady || view.busy} title={!conciergeReady ? "Connect a Concierge before starting live capture" : undefined} onClick={() => void capture.start(canResume)}>
@@ -562,7 +614,6 @@ function ForwardReceipt({ api, forward, expanded, onExpanded, thoughtsOpen, onTh
       <CornerDownRight size={13} aria-hidden />
       <span>Sent to <button type="button" className="ct-live-receipt-target"
         onClick={() => focusTab(forward.targetTabId, workspaceOfTab(store.getState(), forward.targetTabId))}>{title}</button></span>
-      <span>Rows {forward.range.fromSeq}–{forward.range.toSeq}</span>
       <span aria-hidden>·</span>
       <time dateTime={new Date(forward.atMs).toISOString()}>{threadTime(forward.atMs)}</time>
       {markedWrong && <>

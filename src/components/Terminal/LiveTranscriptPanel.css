@@ -784,6 +784,49 @@
   background: color-mix(in srgb, var(--ct-fg) 12%, transparent);
 }
 
+.ct-live-panel .ct-live-send {
+  gap: 6px;
+  padding: 0 11px 0 12px;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--ct-fg) 12%, transparent) inset, 0 4px 12px color-mix(in srgb, var(--ct-accent) 26%, transparent);
+}
+
+.ct-live-panel .ct-live-send:not([data-ready="true"]) {
+  color: var(--ct-fg);
+  background: color-mix(in srgb, var(--ct-accent) 16%, transparent);
+  box-shadow: none;
+}
+
+.ct-live-panel .ct-live-send:not([data-ready="true"]):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ct-accent) 26%, transparent);
+}
+
+.ct-live-kbd {
+  padding: 1px 5px;
+  font-family: var(--ct-font-ui);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: .01em;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  opacity: .85;
+}
+
+.ct-live-orb .ct-live-orb-send {
+  min-height: 28px;
+  padding: 0 11px;
+  margin-inline-start: 2px;
+  color: var(--ct-bg);
+  background: var(--ct-accent);
+  font-size: var(--ct-font-size-meta);
+  font-weight: 600;
+  border-radius: 999px;
+}
+
+.ct-live-orb .ct-live-orb-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ct-accent) 86%, var(--ct-fg));
+}
+
 .ct-live-panel .ct-live-resize {
   position: absolute;
   right: 3px;

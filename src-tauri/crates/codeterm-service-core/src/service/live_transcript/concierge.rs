@@ -39,6 +39,15 @@ pub enum TranscriptTrigger {
     Manual,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerOutcome {
+    pub triggered: bool,
+    pub forwarded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveTranscriptStatus {
@@ -533,7 +542,16 @@ impl ServiceContext {
             || matches!(binding.target, super::BindingTarget::Detached)
                 && local::selected(self, &store)
         {
-            local::route_range(self, &store, owner, binding, range, &mut state, false).map(|_| ())
+            local::route_range(
+                self,
+                &store,
+                owner,
+                binding,
+                range,
+                &mut state,
+                local::RouteMode::ManualRange,
+            )
+            .map(|_| ())
         } else {
             delivery::route(
                 self,
@@ -548,6 +566,96 @@ impl ServiceContext {
         if let Some(entry) = dispatch.owners.lock().get_mut(owner) {
             entry.running = false;
             entry.settle_route(result.clone());
+            entry.dispatch_finished.notify_waiters();
+        }
+        self.emit_live_transcript_changed(owner);
+        result
+    }
+
+    pub async fn trigger_live_transcript_now(
+        self: &Arc<Self>,
+        owner: &str,
+    ) -> Result<TriggerOutcome, String> {
+        if self.live_capture_sessions().active_for_owner(owner) {
+            let _ = self.live_capture_sessions().flush_owner(owner).await;
+        }
+        let svc = Arc::clone(self);
+        let owner = owner.to_owned();
+        tokio::task::spawn_blocking(move || svc.trigger_live_transcript(&owner))
+            .await
+            .map_err(|_| "Transcript trigger worker stopped".to_string())?
+    }
+
+    pub fn trigger_live_transcript(&self, owner: &str) -> Result<TriggerOutcome, String> {
+        let store = self.open_live_transcript(owner)?;
+        let dispatch = self.ext_or_init(Dispatch::default);
+        let mut entries = dispatch.owners.lock();
+        let entry = entries.entry(owner.into()).or_default();
+        if entry.running {
+            return Err("A transcript dispatch is in progress".into());
+        }
+        let mut state = store.routing_state()?;
+        delivery::settle(self, &store, &mut state)?;
+        if state.pending.is_some() {
+            return Err("A transcript delivery is awaiting confirmation".into());
+        }
+        let binding = store.binding();
+        let cursor = if binding.target == super::BindingTarget::Detached {
+            store.attached_cursor()
+        } else {
+            store.cursor(&binding)
+        }
+        .map_err(|error| error.to_string())?;
+        let from_seq = cursor.acked_seq.saturating_add(1);
+        let to_seq = store.committed_seq();
+        if from_seq > to_seq {
+            return Ok(TriggerOutcome {
+                triggered: false,
+                forwarded: false,
+                reason: Some("no_unread_speech".into()),
+            });
+        }
+        let range = TranscriptRange { from_seq, to_seq };
+        entry.running = true;
+        drop(entries);
+        self.emit_live_transcript_changed(owner);
+        let result = if matches!(binding.target, super::BindingTarget::Local)
+            || matches!(binding.target, super::BindingTarget::Detached)
+                && local::selected(self, &store)
+        {
+            local::route_range(
+                self,
+                &store,
+                owner,
+                binding,
+                range,
+                &mut state,
+                local::RouteMode::ExplicitTrigger,
+            )
+            .map(|outcome| TriggerOutcome {
+                triggered: outcome.handled,
+                forwarded: outcome.forwarded,
+                reason: (!outcome.handled).then(|| "no_unread_speech".into()),
+            })
+        } else {
+            delivery::route(
+                self,
+                &store,
+                owner,
+                &binding,
+                range,
+                "Owner fired the live transcript send trigger",
+                &mut state,
+            )
+            .map(|()| TriggerOutcome {
+                triggered: true,
+                forwarded: true,
+                reason: None,
+            })
+        };
+        if let Some(entry) = dispatch.owners.lock().get_mut(owner) {
+            entry.running = false;
+            entry.settle_route(result.as_ref().map(|_| ()).map_err(Clone::clone));
             entry.dispatch_finished.notify_waiters();
         }
         self.emit_live_transcript_changed(owner);
@@ -963,8 +1071,9 @@ fn process(
                 to_seq: range.to_seq,
             },
             &mut state,
-            true,
-        );
+            local::RouteMode::Automatic,
+        )
+        .map(|outcome| outcome.handled);
     }
     let speech_owned: Vec<(u64, String)> = loop {
         let page = store

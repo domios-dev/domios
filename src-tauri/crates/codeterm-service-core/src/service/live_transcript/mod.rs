@@ -15,7 +15,7 @@ pub use codeterm_types::live_transcript::*;
 pub(in crate::service) use concierge::{
     external_handoff, is_transcript_delivery_token, wake_when_idle,
 };
-pub use concierge::{ConciergeStatus, LiveTranscriptStatus, TranscriptTrigger};
+pub use concierge::{ConciergeStatus, LiveTranscriptStatus, TranscriptTrigger, TriggerOutcome};
 pub use projection::{MAX_AGENT_PAGE_CHARS, MIN_AGENT_PAGE_CHARS};
 pub use retention::DEFAULT_RAW_BUDGET_BYTES;
 pub use store::{

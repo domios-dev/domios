@@ -728,3 +728,65 @@ fn selected_range_clamps_falls_back_and_rejects_already_sent_speech() {
     let invalid: super::training_log::Decision = serde_json::from_str(r#"{"rationale":"opaque","action":"send","message":"payload","targetTabId":null,"sourceRange":{"fromSeq":"bad"}}"#).unwrap();
     assert!(invalid.source_range.is_none());
 }
+
+#[test]
+fn explicit_trigger_extracts_unread_speech_and_coerces_wait() {
+    let mut server = Server::new();
+    let first = mock_decision(
+        &mut server,
+        &json!({
+            "rationale": "Extracted actionable request after chatter",
+            "action": "send",
+            "targetTabId": null,
+            "message": "check the deploy logs",
+            "sourceRange": {"fromSeq": 2, "toSeq": 2},
+        })
+        .to_string(),
+    );
+    let (fixture, owner, _) = fixture();
+    let writes = fixture.bind_recorded_agent_recipient(&owner, "owner-session", "owner-nonce");
+    let store = attach(&fixture.service, &owner, &server, TranscriptTrigger::Manual);
+    append(&store, &owner, 1_000, "hmm let me think");
+    append(&store, &owner, 2_000, "check the deploy logs send this");
+
+    let outcome = fixture.service.trigger_live_transcript(&owner).unwrap();
+    first.assert();
+    assert!(outcome.triggered);
+    assert!(outcome.forwarded);
+    assert_eq!(store.cursor(&store.binding()).unwrap().acked_seq, 2);
+    let forwards = store.forwards().unwrap();
+    assert_eq!(forwards.len(), 1);
+    assert_eq!(
+        forwards[0].source_range,
+        TranscriptRange {
+            from_seq: 2,
+            to_seq: 2
+        }
+    );
+    assert_eq!(forwards[0].sent_text, "check the deploy logs");
+    assert_eq!(writes.texts.lock().len(), 1);
+    assert!(writes.texts.lock()[0].contains("check the deploy logs"));
+
+    let empty = fixture.service.trigger_live_transcript(&owner).unwrap();
+    assert!(!empty.triggered);
+    assert!(!empty.forwarded);
+    assert_eq!(empty.reason.as_deref(), Some("no_unread_speech"));
+
+    let wait_mock = mock_decision(
+        &mut server,
+        &json!({
+            "rationale": "Still thinking",
+            "action": "wait",
+            "targetTabId": null,
+            "message": null,
+            "sourceRange": null,
+        })
+        .to_string(),
+    );
+    append(&store, &owner, 3_000, "just noise");
+    let ignored = fixture.service.trigger_live_transcript(&owner).unwrap();
+    wait_mock.assert();
+    assert!(ignored.triggered);
+    assert!(!ignored.forwarded);
+    assert_eq!(store.cursor(&store.binding()).unwrap().acked_seq, 3);
+}

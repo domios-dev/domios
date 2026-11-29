@@ -100,4 +100,27 @@ describe("groupPassages", () => {
     const items = groupPassages([speech(1, 0), speech(2, 1_000)], [first, second], 2);
     expect(items).toMatchObject([{ kind: "passage", state: "sent", forwards: [first, second] }]);
   });
+
+  it("uses sourceRange and attaches each forward receipt only once across pause markers", () => {
+    const rows: TranscriptRow[] = [
+      speech(1, 0, "Noise before."),
+      speech(2, 500, "Part one."),
+      { seq: 3, atMs: 1_000, content: { kind: "paused", reason: "manual" } },
+      { seq: 4, atMs: 1_500, content: { kind: "resumed" } },
+      speech(5, 2_000, "Part two."),
+    ];
+    const spanned: TranscriptForward = {
+      ...forward(1, 5),
+      forwardId: "fwd-span",
+      range: { fromSeq: 1, toSeq: 5 },
+      sourceRange: { fromSeq: 2, toSeq: 5 },
+    };
+    const items = groupPassages(rows, [spanned], 5);
+    expect(items).toMatchObject([
+      { kind: "passage", state: "not_sent", segments: [{ seq: 1 }] },
+      { kind: "passage", state: "sent", segments: [{ seq: 2 }], forwards: undefined },
+      { kind: "paused" },
+      { kind: "passage", state: "sent", segments: [{ seq: 5 }], forwards: [spanned] },
+    ]);
+  });
 });

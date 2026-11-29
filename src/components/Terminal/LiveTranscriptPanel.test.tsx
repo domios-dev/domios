@@ -104,6 +104,8 @@ function makeApi() {
     }),
     save: vi.fn<LiveTranscriptApi["save"]>().mockResolvedValue({ id: "saved" }),
     route: vi.fn<LiveTranscriptApi["route"]>().mockResolvedValue({ accepted: true }),
+    trigger: vi.fn<LiveTranscriptApi["trigger"]>().mockResolvedValue({ triggered: true, forwarded: true }),
+    subscribeTrigger: vi.fn<LiveTranscriptApi["subscribeTrigger"]>().mockReturnValue(() => undefined),
     feedback: vi.fn<LiveTranscriptApi["feedback"]>(),
   };
   vi.mocked(createLiveTranscriptApi).mockReturnValue(api);
@@ -288,7 +290,7 @@ describe("Live Transcript panel", () => {
   });
 
   it("shows a ready Local Concierge without current thoughts", async () => {
-    const { status, readiness } = await mount();
+    const { status } = await mount();
     status.binding.target = { kind: "local" };
     status.router = { provider: "local", model: "qwen/qwen3-4b", activity: "idle" };
     status.trigger = "direct_batch";
@@ -623,7 +625,7 @@ describe("Live Transcript panel", () => {
   });
 
   it("shows a visible owner Attach Concierge action when Concierge is left at needs_attachment during an active session", async () => {
-    const { api, readiness, status, emitChange } = await mount();
+    const { api, status, emitChange } = await mount();
     await click("Autostart active Transcript");
     expect(panel()?.textContent).toContain("Listening");
 
@@ -639,6 +641,20 @@ describe("Live Transcript panel", () => {
     expect(api.attach).toHaveBeenCalledExactlyOnceWith({ trigger: "direct_batch" }, expect.any(AbortSignal));
     expect(panel()?.querySelector('[data-testid="live-transcript-needs-attachment"]')).toBeNull();
     expect(bar?.textContent).toContain("Watching");
+  });
+
+  it("fires the send trigger from the footer Send button and Ctrl+Shift+Enter shortcut", async () => {
+    const { api } = await mount();
+    await click("Open active Transcript");
+    const sendButton = [...document.querySelectorAll("button")].find(button => button.classList.contains("ct-live-send"));
+    expect(sendButton).toBeTruthy();
+    await act(async () => { sendButton?.click(); });
+    expect(api.trigger).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", ctrlKey: true, shiftKey: true, bubbles: true }));
+    });
+    expect(api.trigger).toHaveBeenCalledTimes(2);
   });
 });
 

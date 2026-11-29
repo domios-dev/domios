@@ -46,6 +46,10 @@ function mergeShortRemarks(items: (TranscriptPassage | Marker)[]) {
   return merged;
 }
 
+function forwardRange(forward: TranscriptForward) {
+  return forward.sourceRange?.fromSeq ? forward.sourceRange : forward.range;
+}
+
 export function groupPassages(
   rows: readonly TranscriptRow[],
   forwards: readonly TranscriptForward[] | null | undefined,
@@ -67,7 +71,10 @@ export function groupPassages(
       }
       continue;
     }
-    const matching = forwards?.filter(({ range }) => range.fromSeq <= seq && seq <= range.toSeq) ?? [];
+    const matching = forwards?.filter(item => {
+      const span = forwardRange(item);
+      return span.fromSeq <= seq && seq <= span.toSeq;
+    }) ?? [];
     const forward = matching[0];
     const state = forward ? "sent" : ackedSeq != null && seq <= ackedSeq ? "not_sent" : "pending";
     const previous = items[items.length - 1];
@@ -84,6 +91,20 @@ export function groupPassages(
         forwards: matching.length ? matching : undefined, segments: [segment],
       });
     }
+  }
+
+  // Keep each forward receipt attached only to its final passage so pause markers never duplicate badges.
+  const seenForwardIds = new Set<string>();
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item.kind !== "passage" || !item.forwards?.length) continue;
+    const unique = item.forwards.filter(fwd => {
+      if (seenForwardIds.has(fwd.forwardId)) return false;
+      seenForwardIds.add(fwd.forwardId);
+      return true;
+    });
+    item.forwards = unique.length ? unique : undefined;
+    item.forward = unique[0];
   }
 
   const merged = mergeShortRemarks(items);

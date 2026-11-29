@@ -159,6 +159,24 @@ impl ServiceContext {
         {
             return Err("subscription_stale".into());
         }
+        if let Some(owner) = self.live_capture_sessions().active_owner() {
+            self.ui.emit(
+                "live-transcript-trigger",
+                serde_json::json!({
+                    "ownerTabId": owner,
+                    "source": "hardware_button",
+                    "pluginId": plugin_id,
+                }),
+            );
+            if let Some(svc) = self.weak_self().upgrade() {
+                crate::async_runtime::spawn(async move {
+                    if let Err(error) = svc.trigger_live_transcript_now(&owner).await {
+                        log::debug!("[live-transcript] hardware trigger refused: {error}");
+                    }
+                });
+            }
+            return Ok(());
+        }
         let event = match self.local_recordings.request_stop(plugin_id) {
             Some(Ok(lease)) => codeterm_wire::api_contracts::CaptureEvent::Stop { lease },
             Some(Err(())) => return Ok(()),
