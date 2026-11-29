@@ -38,6 +38,38 @@ const BRIDGE_JS: &str = r#"(function () {
   var currentTheme = { mode: "dark", vars: {} };
   var hasTheme = false;
 
+  function ensureHostChromeStyle(mode) {
+    var scheme = mode === "light" ? "light" : "dark";
+    var thumb = scheme === "light" ? "rgba(15, 23, 42, 0.22)" : "rgba(148, 163, 184, 0.24)";
+    var thumbHover = scheme === "light" ? "rgba(15, 23, 42, 0.38)" : "rgba(148, 163, 184, 0.42)";
+    var root = document.documentElement;
+    if (root && root.style) {
+      root.style.colorScheme = scheme;
+    }
+    var styleId = "domios-host-chrome";
+    var css =
+      ":root{color-scheme:" + scheme + ";}" +
+      "*{scrollbar-width:thin;scrollbar-color:" + thumb + " transparent;}" +
+      "::-webkit-scrollbar{width:6px;height:6px;}" +
+      "::-webkit-scrollbar-track{background:transparent;}" +
+      "::-webkit-scrollbar-button{display:none;width:0;height:0;}" +
+      "::-webkit-scrollbar-corner{background:transparent;}" +
+      "::-webkit-scrollbar-thumb{background:" + thumb + ";border-radius:999px;}" +
+      "::-webkit-scrollbar-thumb:hover{background:" + thumbHover + ";}";
+    var el = document.getElementById(styleId);
+    if (!el) {
+      el = document.createElement("style");
+      el.id = styleId;
+      var parent = document.head || document.documentElement;
+      if (parent) parent.appendChild(el);
+    }
+    if (el && el.textContent !== css) {
+      el.textContent = css;
+    }
+  }
+
+  ensureHostChromeStyle("dark");
+
   function applyTheme(theme) {
     if (!theme || typeof theme !== "object") return;
     currentTheme = theme;
@@ -47,6 +79,7 @@ const BRIDGE_JS: &str = r#"(function () {
     if (root) {
       if (typeof theme.mode === "string") {
         root.dataset.domiosTheme = theme.mode;
+        ensureHostChromeStyle(theme.mode);
       }
       var vars = theme.vars || theme.cssVars || theme.tokens || theme;
       if (root.style && vars && typeof vars === "object") {
