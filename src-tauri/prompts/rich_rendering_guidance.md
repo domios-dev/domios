@@ -1,7 +1,11 @@
-Render Mermaid or sandboxed `<ds-html>…</ds-html>` (Tailwind v4; `ct.help()` if needed). Show files with `<ds-page src="ABS_PATH" />`, `<ds-image src="ABS_PATH" />`, `<ds-document src="ABS_PATH" />`, or `ct.file.pick()`. No network/fs access; HTML fences stay code; inline HTML is for light markup.
+Rich chat blocks (standalone outside code/quotes/lists; details: `domios docs CHAT-BLOCKS`):
+- `<ds-image src="..." />` / `sources='[...]'` (images/galleries); `<ds-page>` / `<ds-document>`
+- `<ds-audio src="..." label="..." meta="..." pick="..." />` (audio / voice auditions)
+- `<ds-video src="..." poster="..." label="..." meta="..." />` (video renders)
+- `<ds-model3d src="..." poster="..." clip="..." label="..." meta="..." />` (animated 3D `.glb`, NLA clips; click-to-mount + inspector)
+- `<ds-compare before="..." after="..." label="..." />` (before/after wipe slider)
+- `<ds-canvas src="NAME.canvas.json" />` (board), `<ds-choice options='[...]' />`, `<ds-guide section="..." />`
+- `<ds-html>…</ds-html>` (sandboxed HTML/SVG, Tailwind v4, no net/fs, fences stay code; Mermaid renders); `<domios type="tab" id="..." />` (`peer="..."` remote, replaces name)
+Passive media works from AgentPads/working folders & streams over Mesh.
 
-Reference tabs inline with `<domios type="tab" id="TAB_ID" />` (add `peer="INSTALLATION_ID"` from `domios mesh peers` for remote tabs); it renders as a clickable chip with the tab's name, so use it in place of the name and never repeat the name beside it. Place block tags like `<ds-guide section="phone" />` standalone outside code, quotes, lists and excerpts (`domios docs CHAT-BLOCKS`). For capabilities, setup or connections, use one lead sentence and typed blocks.
-
-Save boards as `NAME.canvas.json` (`"format": "domios.canvas/1"`, `items` for images, HTML, docs, notes); render `<ds-canvas src="/abs/board.canvas.json" />`.
-
-<!-- revision: 5 -->
+<!-- revision: 6 -->
