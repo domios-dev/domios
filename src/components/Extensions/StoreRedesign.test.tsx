@@ -319,10 +319,10 @@ function makeMuxStore() {
     ],
     tabs: {
       tab_main: { id: "tab_main", pty_id: "pty_1", tab_type: "agent", title: "Main", cwd: "/home", agent_type: "codex", workspace_id: "general" },
-      tab_orch: { id: "tab_orch", pty_id: "pty_2", tab_type: "agent", title: "Elgar", role: "Manager", role_profile: "Orchestrator", team_id: "team_atlas", workspace_id: "ws_atlas", cwd: "/repo", agent_state: { state: "working" } },
-      tab_plan: { id: "tab_plan", pty_id: "pty_3", tab_type: "agent", title: "Soren", role: "Manager", role_profile: "Planner", team_id: "team_atlas", workspace_id: "ws_atlas", cwd: "/repo" },
-      tab_w1: { id: "tab_w1", pty_id: "pty_4", tab_type: "agent", title: "Diana", role: "Worker", team_id: "team_atlas", workspace_id: "ws_atlas", cwd: "/repo" },
-      tab_lead: { id: "tab_lead", pty_id: "pty_5", tab_type: "agent", title: "Lead", role: "Manager", role_profile: "Lead", team_id: "team_media", workspace_id: "ws_media", cwd: "/media" },
+      tab_orch: { id: "tab_orch", pty_id: "pty_2", tab_type: "agent", title: "Elgar", role: "Manager", role_profile: "orchestrator", agent_type: "claude", team_id: "team_atlas", workspace_id: "ws_atlas", cwd: "/repo", agent_state: { state: "working" } },
+      tab_plan: { id: "tab_plan", pty_id: "pty_3", tab_type: "agent", title: "Soren", role: "Manager", role_profile: "planner", agent_type: "codex", team_id: "team_atlas", workspace_id: "ws_atlas", cwd: "/repo" },
+      tab_w1: { id: "tab_w1", pty_id: "pty_4", tab_type: "terminal", title: "Terminal", role: "Worker", team_id: "team_atlas", workspace_id: "ws_atlas", cwd: "/repo" },
+      tab_lead: { id: "tab_lead", pty_id: "pty_5", tab_type: "terminal", title: "Terminal", role: "Manager", role_profile: "lead", team_id: "team_media", workspace_id: "ws_media", cwd: "/media" },
     },
     active_workspace_id: "ws_atlas",
     focused_tab_id: "tab_orch",
@@ -343,7 +343,10 @@ interface FetchCall {
   body?: unknown;
 }
 
-function installMocks(snapshot: PluginSnapshot = RICH_PLUGIN_SNAPSHOT) {
+function installMocks(
+  snapshot: PluginSnapshot = RICH_PLUGIN_SNAPSHOT,
+  appsResponse: typeof APPS_RESPONSE = APPS_RESPONSE,
+) {
   const fetchCalls: FetchCall[] = [];
   const invokeCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
   const originalFetch = globalThis.fetch;
@@ -379,7 +382,7 @@ function installMocks(snapshot: PluginSnapshot = RICH_PLUGIN_SNAPSHOT) {
         json: async () => payload,
       }) as Response;
 
-    if (method === "GET" && url.endsWith("/api/apps")) return jsonRes(APPS_RESPONSE);
+    if (method === "GET" && url.endsWith("/api/apps")) return jsonRes(appsResponse);
     if (method === "POST" && url.endsWith("/api/apps/install")) return jsonRes({ ok: true });
     if (method === "POST" && url.endsWith("/api/apps/launch")) {
       return jsonRes({
@@ -405,9 +408,13 @@ function installMocks(snapshot: PluginSnapshot = RICH_PLUGIN_SNAPSHOT) {
   };
 }
 
-async function mountStore(opts?: { snapshot?: PluginSnapshot; initialSection?: "apps" | "teams" | "plugins" }) {
+async function mountStore(opts?: {
+  snapshot?: PluginSnapshot;
+  appsResponse?: typeof APPS_RESPONSE;
+  initialSection?: "apps" | "teams" | "plugins";
+}) {
   __resetPluginSnapshotStoreForTest();
-  const mocks = installMocks(opts?.snapshot ?? RICH_PLUGIN_SNAPSHOT);
+  const mocks = installMocks(opts?.snapshot ?? RICH_PLUGIN_SNAPSHOT, opts?.appsResponse ?? APPS_RESPONSE);
   const { createRoot } = await import("react-dom/client");
   const { ExtensionsView } = await import("./ExtensionsView");
   const muxStore = makeMuxStore();
@@ -641,6 +648,31 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
     assert(bundledCard.textContent?.includes("Bundled with Atlas"), "footer left shows bundle provenance");
     assert(bundledCard.querySelector('[data-testid="store-app-stop-btn"]') === null, "2+ running instances must NOT render Stop button on card");
 
+    // Single-instance running app (PC Monitor): Detail Sheet hides redundant Running instances and shows Open + Stop actions.
+    const pcMonCard = view.host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="saved_pc_mon"]');
+    assert(pcMonCard, "PC Monitor card should render");
+    await act(async () => pcMonCard.click());
+    assert(
+      view.host.querySelector('[data-testid="store-sheet-running-instances"]') === null,
+      "single-instance App Detail Sheet must hide redundant Running instances",
+    );
+    const desktopBtns = Array.from(
+      view.host.querySelectorAll<HTMLButtonElement>(".store-sheet-actions-desktop .store-sheet-actions button"),
+    ).map((btn) => btn.textContent);
+    assert(
+      JSON.stringify(desktopBtns) === JSON.stringify(["Open", "Stop"]),
+      `desktop single-instance actions should stay [Open, Stop], got ${JSON.stringify(desktopBtns)}`,
+    );
+    const mobileActions = view.host.querySelector<HTMLElement>(".store-sheet-actions-mobile .store-sheet-actions");
+    assert(mobileActions?.classList.contains("is-split"), "two-action phone dock must use horizontal split layout");
+    const mobileBtns = Array.from(mobileActions?.querySelectorAll<HTMLButtonElement>("button") ?? []).map(
+      (btn) => btn.textContent,
+    );
+    assert(
+      JSON.stringify(mobileBtns) === JSON.stringify(["Stop", "Open"]),
+      `phone two-action dock should place Stop left (1fr) and Open right (2fr), got ${JSON.stringify(mobileBtns)}`,
+    );
+
     // Clicking Open on a 2+ instance card opens the Detail Sheet to Running instances.
     const officeOpenBtn = bundledCard.querySelector<HTMLButtonElement>('[data-testid="store-app-open-btn"]')!;
     await act(async () => officeOpenBtn.click());
@@ -656,7 +688,7 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
       "multi-instance sheet header must omit primary Open when 2+ instances are running",
     );
 
-    // Stop one instance from the Detail Sheet -> leaves list immediately with no confirmation dialog.
+    // Stop one instance from the Detail Sheet -> drops to 1 instance, hides Running instances, and surfaces header Open + Stop.
     const rowStopBtn = instanceRows[0].querySelector<HTMLButtonElement>('[data-testid="store-sheet-instance-stop"]')!;
     await act(async () => rowStopBtn.click());
     await flush();
@@ -665,8 +697,13 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
       "per-row Stop should call DELETE /api/apps/{app_id}",
     );
     assert(
-      view.host.querySelectorAll('[data-testid="store-sheet-instance-row"]').length === 1,
-      "stopped instance leaves Running instances list immediately",
+      view.host.querySelector('[data-testid="store-sheet-running-instances"]') === null,
+      "dropping to 1 running instance hides redundant Running instances list",
+    );
+    assert(
+      view.host.querySelector('[data-testid="store-sheet-app-open"]') !== null &&
+        view.host.querySelector('[data-testid="store-sheet-app-stop"]') !== null,
+      "dropping to 1 running instance surfaces header Open + Stop controls",
     );
 
     // Bundled app hides Remove and shows clear muted protection note.
@@ -677,8 +714,21 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
       `bundled note mismatch: ${note}`,
     );
 
+    const addToTeamRow = view.host.querySelector<HTMLElement>(".store-sheet-inline-action-row");
+    assert(
+      addToTeamRow?.querySelector(".store-inspector-label")?.textContent === "Add to team",
+      "inline install row label should read Add to team",
+    );
+    assert(
+      addToTeamRow?.querySelector('.store-inspector-select-wrap [data-testid="store-app-install-other"]') !== null,
+      "Add to team DropdownSelect must be wrapped in .store-inspector-select-wrap",
+    );
     const installOtherBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-app-install-other"]');
-    assert(installOtherBtn, "Install in another team DropdownSelect trigger should render");
+    assert(installOtherBtn, "Add to team DropdownSelect trigger should render");
+    assert(
+      installOtherBtn.textContent?.includes("Choose team…"),
+      `Add to team placeholder should be Choose team…, got ${installOtherBtn.textContent}`,
+    );
     await act(async () => {
       installOtherBtn.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
     });
@@ -747,8 +797,17 @@ test("Teams tab renders Your teams with member stack, Templates, and flat detail
 
     const atlasCard = view.host.querySelector<HTMLElement>('[data-testid="store-team-card"][data-team-id="team_atlas"]');
     assert(atlasCard?.textContent?.includes("running"), "active team should show running status");
-    assert(atlasCard?.textContent?.includes("2 apps"), "team meta should include app count");
-    assert(atlasCard?.querySelector('[data-testid="store-team-member-stack"]'), "team card renders member stack");
+    assert(atlasCard?.textContent?.includes("Orchestrator, Planner, 1 worker · 2 apps"), `team roles must be capitalized cleanly, got: ${atlasCard?.textContent}`);
+    const atlasStack = atlasCard?.querySelector('[data-testid="store-team-member-stack"]');
+    assert(atlasStack, "team card renders member stack for harness agents");
+    assert(
+      atlasStack.querySelectorAll(".store-member-avatar").length === 2,
+      "TeamMemberStack must render harness icons only and skip tabs without agentType",
+    );
+    assert(
+      atlasStack.querySelector(".store-member-monogram") === null,
+      "TeamMemberStack must never render unexplained monogram circles",
+    );
 
     await act(async () => atlasCard!.click());
     const liveSheet = view.host.querySelector('aside.store-sheet[role="dialog"]');
@@ -759,6 +818,11 @@ test("Teams tab renders Your teams with member stack, Templates, and flat detail
 
     const mediaCard = view.host.querySelector<HTMLElement>('[data-testid="store-team-card"][data-team-id="team_media"]');
     assert(mediaCard?.textContent?.includes("idle"), "idle team should show idle status");
+    assert(mediaCard?.textContent?.includes("Lead"), "lowercase lead role_profile must capitalize to Lead");
+    assert(
+      mediaCard?.querySelector('[data-testid="store-team-member-stack"]') === null,
+      "team with zero harness agentType tabs must omit TeamMemberStack instead of rendering a monogram",
+    );
 
     const tplCard = view.host.querySelector<HTMLElement>('[data-testid="store-template-card"][data-template-name="feature-squad"]');
     assert(tplCard?.querySelector('[data-testid="store-template-use-btn"]')?.textContent === "Use template", "template card should show Use template button");
@@ -833,6 +897,122 @@ test("copy normalizer preserves dotted tokens, abbreviations, versions, and mono
     await act(async () => root.unmount());
     host.remove();
   }
+});
+
+test("Transcriber card/sheet copy parity, duplicate owner disambiguation, single-action mobile dock, and General settings desc", async () => {
+  const [
+    { disambiguateInstanceOwnerNames, formatTeamRoleLabel, pluginDescription, pluginOverviewDescription },
+    { SETTINGS_SECTIONS },
+  ] = await Promise.all([import("./storeModel"), import("../Settings/sections")]);
+
+  // 1. Transcriber card and sheet Overview copy share the exact unified summary override.
+  const transcriberSnapshot: PluginSnapshot = {
+    ...RICH_PLUGIN_SNAPSHOT,
+    plugins: [
+      ...RICH_PLUGIN_SNAPSHOT.plugins,
+      {
+        id: "transcriber",
+        display_name: "Transcriber",
+        version: "0.2.0",
+        description: "Local live composer dictation with Parakeet, plus voice-note transcription.",
+        verified: true,
+        removable: false,
+        system: true,
+        capabilities: { transcriber: true, view: true },
+        source: { kind: "system_channel", channel: "codeterm-core", path: "transcriber" },
+        update: { available: false, reason: "same_version", remote_version: "0.2.0" },
+      },
+    ],
+  };
+  const expectedCopy = "Dictate into the composer and transcribe voice notes on this machine.";
+  const mockEntry = {
+    id: "transcriber",
+    displayName: "Transcriber",
+    description: "Local live composer dictation with Parakeet, plus voice-note transcription.",
+    installed: true,
+    inMarketplace: false,
+    updateAvailable: false,
+    verified: true,
+    removable: false,
+    system: true,
+    dev: false,
+    capabilities: { transcriber: true, view: true },
+  } as Parameters<typeof pluginDescription>[0];
+  assert(pluginDescription(mockEntry) === expectedCopy, "pluginDescription uses Transcriber override");
+  assert(pluginOverviewDescription(mockEntry) === expectedCopy, "pluginOverviewDescription matches Transcriber override");
+
+  const view = await mountStore({ snapshot: transcriberSnapshot });
+  try {
+    const card = view.host.querySelector<HTMLElement>('[data-testid="extensions-plugin-row"][data-plugin-id="transcriber"]');
+    assert(card?.textContent?.includes(expectedCopy), "Transcriber card renders unified summary");
+    await act(async () => card!.click());
+    const overviewDesc = view.host.querySelector<HTMLElement>('[data-testid="extensions-description"]');
+    assert(
+      overviewDesc?.textContent === expectedCopy,
+      `Transcriber sheet What it does must match card copy, got: ${overviewDesc?.textContent}`,
+    );
+    const mobileActions = view.host.querySelector<HTMLElement>(".store-sheet-actions-mobile .store-sheet-actions");
+    assert(mobileActions && !mobileActions.classList.contains("is-split"), "single-action phone dock stays full-width");
+  } finally {
+    await view.unmount();
+  }
+
+  // 2. Duplicate owner disambiguation appends · 2, · 3 in both pure helper and rendered Running instances rows.
+  assert(
+    JSON.stringify(disambiguateInstanceOwnerNames([{ ownerName: "Studio3D" }, { ownerName: "Studio3D" }, { ownerName: "Studio3D" }])) ===
+      JSON.stringify(["Studio3D", "Studio3D · 2", "Studio3D · 3"]),
+    "duplicate owners must be disambiguated with · 2, · 3",
+  );
+  assert(
+    JSON.stringify(disambiguateInstanceOwnerNames([{ ownerName: "Domios Media" }, { ownerName: "Atlas" }])) ===
+      JSON.stringify(["Domios Media", "Atlas"]),
+    "unique owners must remain unchanged",
+  );
+
+  const dupAppsResponse = {
+    active: [
+      {
+        ...APPS_RESPONSE.active[3],
+        app_id: "app_studio_1",
+        owner_name: "Studio3D",
+        created_at: 1700000300,
+      },
+      {
+        ...APPS_RESPONSE.active[3],
+        app_id: "app_studio_2",
+        owner_name: "Studio3D",
+        created_at: 1700000200,
+      },
+    ],
+    saved: [],
+  } as unknown as typeof APPS_RESPONSE;
+  const dupView = await mountStore({ initialSection: "apps", appsResponse: dupAppsResponse });
+  try {
+    const dupCard = dupView.host.querySelector<HTMLElement>('[data-testid="store-app-card"]');
+    assert(dupCard, "duplicate-owner multi-instance card should render");
+    await act(async () => dupCard.click());
+    const ownerLabels = Array.from(
+      dupView.host.querySelectorAll<HTMLElement>('[data-testid="store-sheet-instance-row"] .store-instance-owner'),
+    ).map((el) => el.textContent);
+    assert(
+      JSON.stringify(ownerLabels) === JSON.stringify(["Studio3D", "Studio3D · 2"]),
+      `duplicate owner rows must be disambiguated in DOM, got ${JSON.stringify(ownerLabels)}`,
+    );
+  } finally {
+    await dupView.unmount();
+  }
+
+  // 3. Role capitalization helper handles lowercase and snake/kebab role slugs.
+  assert(formatTeamRoleLabel("orchestrator") === "Orchestrator", "orchestrator capitalizes to Orchestrator");
+  assert(formatTeamRoleLabel("planner") === "Planner", "planner capitalizes to Planner");
+  assert(formatTeamRoleLabel("team_lead") === "Team Lead", "team_lead capitalizes to Team Lead");
+
+  // 4. Gear menu General description is crisp and under 40 chars.
+  const general = SETTINGS_SECTIONS.find((sec) => sec.id === "general");
+  assert(
+    general?.desc === "Theme, fonts and shortcuts" && general.desc.length < 40,
+    `General settings description mismatch: ${general?.desc}`,
+  );
 });
 
 async function main() {

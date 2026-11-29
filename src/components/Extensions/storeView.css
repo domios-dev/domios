@@ -597,12 +597,6 @@
   margin-left: -6px;
 }
 
-.store-member-monogram {
-  font-size: 9px;
-  font-weight: 600;
-  line-height: 1;
-}
-
 .store-member-overflow {
   margin-left: 4px;
   font-size: 11px;
@@ -745,17 +739,20 @@
   border-radius: 7px;
   background: transparent;
   color: var(--ct-muted-fg);
+  opacity: 0.65;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
-.store-stop-btn:hover:not(:disabled) {
+.store-stop-btn:hover:not(:disabled),
+.store-stop-btn:focus-visible:not(:disabled) {
   background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
   color: var(--ct-fg);
+  opacity: 1;
 }
 
 .store-stop-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
 

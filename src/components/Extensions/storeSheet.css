@@ -286,8 +286,9 @@
   min-height: 36px;
 }
 
-.store-sheet-inline-select {
-  min-width: 150px;
+.store-sheet-inline-action-row .store-inspector-label {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .store-glance-anchor {
@@ -792,8 +793,14 @@
 
   .store-sheet-actions-mobile .store-sheet-actions {
     margin-top: 0;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
     align-items: stretch;
+  }
+
+  .store-sheet-actions-mobile .store-sheet-actions.is-split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   }
 
   .store-sheet-actions-mobile .store-btn-pri,
@@ -805,5 +812,13 @@
 
   .store-inspector-select-wrap {
     width: 196px;
+    min-width: 0;
+  }
+
+  .store-sheet-inline-action-row .store-inspector-select-wrap {
+    flex: 1 1 0;
+    width: auto;
+    max-width: 220px;
+    min-width: 0;
   }
 }

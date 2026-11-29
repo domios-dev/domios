@@ -129,38 +129,54 @@ export function HubDetailSheet({
   if (!open) return null;
 
   const hasActions = Boolean(primaryAction) || secondaryActions.length > 0;
+  const isTwoActionSplit = Boolean(primaryAction) && secondaryActions.length === 1;
   const hasAccess = accessRows.length > 0 || Boolean(accessExtra);
 
-  const renderActions = () =>
+  const renderPrimaryButton = () =>
+    primaryAction ? (
+      <button
+        type="button"
+        className="store-btn-pri"
+        data-testid={primaryAction.testId}
+        data-plugin-id={primaryAction.pluginId}
+        disabled={primaryAction.disabled}
+        title={primaryAction.title}
+        onClick={primaryAction.onClick}
+      >
+        {primaryAction.label}
+      </button>
+    ) : null;
+
+  const renderSecondaryButtons = () =>
+    secondaryActions.map((action) => (
+      <button
+        key={action.label}
+        type="button"
+        className={`store-btn-sec is-sheet${action.danger ? " is-danger" : ""}`}
+        data-testid={action.testId}
+        data-plugin-id={action.pluginId}
+        disabled={action.disabled}
+        title={action.title}
+        onClick={action.onClick}
+      >
+        {action.label}
+      </button>
+    ));
+
+  const renderActions = (layout: "desktop" | "mobile") =>
     hasActions ? (
-      <div className="store-sheet-actions">
-        {primaryAction && (
-          <button
-            type="button"
-            className="store-btn-pri"
-            data-testid={primaryAction.testId}
-            data-plugin-id={primaryAction.pluginId}
-            disabled={primaryAction.disabled}
-            title={primaryAction.title}
-            onClick={primaryAction.onClick}
-          >
-            {primaryAction.label}
-          </button>
+      <div className={`store-sheet-actions${layout === "mobile" && isTwoActionSplit ? " is-split" : ""}`}>
+        {layout === "mobile" && isTwoActionSplit ? (
+          <>
+            {renderSecondaryButtons()}
+            {renderPrimaryButton()}
+          </>
+        ) : (
+          <>
+            {renderPrimaryButton()}
+            {renderSecondaryButtons()}
+          </>
         )}
-        {secondaryActions.map((action) => (
-          <button
-            key={action.label}
-            type="button"
-            className={`store-btn-sec is-sheet${action.danger ? " is-danger" : ""}`}
-            data-testid={action.testId}
-            data-plugin-id={action.pluginId}
-            disabled={action.disabled}
-            title={action.title}
-            onClick={action.onClick}
-          >
-            {action.label}
-          </button>
-        ))}
       </div>
     ) : null;
 
@@ -205,7 +221,7 @@ export function HubDetailSheet({
           </button>
         </div>
 
-        <div className="store-sheet-actions-desktop">{renderActions()}</div>
+        <div className="store-sheet-actions-desktop">{renderActions("desktop")}</div>
 
         {hasSettings && (
           <div className="store-sheet-tabs-wrap">
@@ -346,7 +362,7 @@ export function HubDetailSheet({
         )}
       </div>
 
-      {hasActions && <div className="store-sheet-actions-mobile">{renderActions()}</div>}
+      {hasActions && <div className="store-sheet-actions-mobile">{renderActions("mobile")}</div>}
     </aside>
   );
 
