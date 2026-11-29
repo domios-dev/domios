@@ -216,11 +216,14 @@ impl ServiceContext {
         } else {
             let status = self
                 .ext::<codeterm_plugin::local_recording::LocalRecordingRegistryHandle>()
-                .set_enabled(plugin_id, false)
-                .map_err(str::to_string)?;
-            if let Err(error) = store.set_enabled(plugin_id, false) {
-                log::debug!("[local-recording] could not persist disabled preference: {error}");
-            }
+                .set_enabled_persisted(plugin_id, false, || {
+                    if let Err(error) = store.set_enabled(plugin_id, false) {
+                        log::debug!(
+                            "[local-recording] could not persist disabled preference: {error}"
+                        );
+                    }
+                    Ok(())
+                })?;
             self.cancel_local_recording_arrival_watch(plugin_id);
             status
         };

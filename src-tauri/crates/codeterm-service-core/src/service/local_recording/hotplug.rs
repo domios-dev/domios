@@ -443,15 +443,11 @@ impl ServiceContext {
             return None;
         }
         let store = self.ext::<Arc<RecordingSelectionStore>>();
-        let Ok(Some(devices)) = store.get(plugin_id) else {
-            return None;
-        };
-        let Ok(enabled) = store.enabled(plugin_id) else {
-            return None;
-        };
         let Ok(restored) = self
             .ext::<LocalRecordingRegistryHandle>()
-            .restore_persisted(plugin_id, devices, enabled)
+            .restore_persisted(plugin_id, || {
+                Ok((store.get(plugin_id)?, store.restore_enabled(plugin_id)?))
+            })
         else {
             return None;
         };

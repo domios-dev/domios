@@ -448,14 +448,13 @@ mod state_machine_tests {
     }
 
     #[tokio::test]
-    async fn hotplug_startup_and_reload_auto_attach_connected_and_watch_when_disconnected() {
+    async fn hotplug_startup_defaults_to_enabled_and_restores_explicit_disable() {
         let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
         let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
         let service = &fixture.service;
         let registry = service.ext::<LocalRecordingRegistryHandle>().clone();
         let store = service.ext::<Arc<RecordingSelectionStore>>().clone();
         store.set("trigger", &selected(PORT_A)).unwrap();
-        store.set_enabled("trigger", true).unwrap();
 
         registry.register("trigger", trigger_decl(), false);
         let ungranted_adapter = HotplugFixtureAdapter::new(vec![hid_candidate(PORT_A, "Col01")]);
@@ -471,7 +470,9 @@ mod state_machine_tests {
             .restore_local_recording_plugin_with_adapter("trigger", connected_adapter.clone())
             .unwrap();
         wait_rx(done).await;
-        assert!(registry.status("trigger").unwrap().available);
+        let status = registry.status("trigger").unwrap();
+        assert!(status.enabled);
+        assert!(status.available);
         assert_eq!(connected_adapter.subscribe_calls.load(Ordering::Acquire), 1);
 
         registry.register("trigger", trigger_decl(), true);
@@ -517,6 +518,25 @@ mod state_machine_tests {
         assert!(!status.available);
         assert_eq!(disabled_adapter.subscribe_calls.load(Ordering::Acquire), 0);
         assert_eq!(disabled_adapter.watch_calls.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn hotplug_fresh_grant_enables_setup_without_selecting_a_microphone() {
+        let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
+        let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+        let service = &fixture.service;
+        let registry = service.ext::<LocalRecordingRegistryHandle>();
+        registry.register("trigger", trigger_decl(), true);
+        let adapter = HotplugFixtureAdapter::new(vec![hid_candidate(PORT_A, "Col01")]);
+
+        assert!(service
+            .restore_local_recording_plugin_with_adapter("trigger", adapter.clone())
+            .is_none());
+        let status = registry.status("trigger").unwrap();
+        assert!(status.granted);
+        assert!(status.enabled);
+        assert!(!status.devices_selected);
+        assert_eq!(adapter.subscribe_calls.load(Ordering::Acquire), 0);
     }
 
     #[tokio::test]

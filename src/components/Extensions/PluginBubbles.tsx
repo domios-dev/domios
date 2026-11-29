@@ -21,12 +21,13 @@ interface BubblePlugin {
   id: string;
   display_name?: string | null;
   config_help?: string | null;
+  recordingTrigger: boolean;
 }
 interface SnapPlugin {
   id: string;
   display_name?: string | null;
   config_help?: string | null;
-  capabilities?: { status_bubble?: boolean } | null;
+  capabilities?: { status_bubble?: boolean; local_recording_trigger?: boolean } | null;
 }
 
 const TONE: Record<Tone, string> = {
@@ -69,7 +70,10 @@ export function PluginBubbles({
     () =>
       (snapshotState.snapshot.plugins as SnapPlugin[])
         .filter(supportsPluginBubble)
-        .map((p) => ({ id: p.id, display_name: p.display_name, config_help: p.config_help })),
+        .map((p) => ({
+          id: p.id, display_name: p.display_name, config_help: p.config_help,
+          recordingTrigger: p.capabilities?.local_recording_trigger === true,
+        })),
     [snapshotState.snapshot.plugins],
   );
 
@@ -88,7 +92,7 @@ export function PluginBubbles({
   // through setActive below, never through re-subscribing.
   useEffect(() => {
     const subs = plugins.map((p) =>
-      subscribePluginBubble(p.id, cwd, tabId, isActiveRef.current, (value) => {
+      subscribePluginBubble(p.id, p.recordingTrigger ? null : cwd, tabId, isActiveRef.current, (value) => {
         setPills((prev) => (prev[p.id] === value ? prev : { ...prev, [p.id]: value }));
       }),
     );
@@ -116,7 +120,7 @@ export function PluginBubbles({
     };
   }, [cwd]);
 
-  const visible = plugins.filter((p) => pills[p.id] && receiverMenu.receiverTargets[p.id] !== tabId);
+  const visible = plugins.filter((p) => pills[p.id] && (p.recordingTrigger || receiverMenu.receiverTargets[p.id] !== tabId));
   const watchReason = watch?.status === "unavailable" ? watch.reason : null;
   // Only a proven watch reads as live; pending and unwatched say so.
   const watchState = watchReason ? "unavailable" : (watch?.status ?? "idle");
