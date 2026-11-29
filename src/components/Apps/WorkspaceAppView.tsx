@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
+  ArrowDownLeft,
   BookmarkPlus,
   Check,
   ChevronDown,
   Copy,
+  ExternalLink,
   Link2,
   Maximize2,
-  Minus,
   MoreVertical,
   PanelRight,
   PictureInPicture2,
   RotateCw,
+  Square,
   X,
 } from "lucide-react";
 import {
@@ -28,6 +30,7 @@ import { relayTarget } from "../../lib/webApi";
 import { AppIcon, controllerTabLabel } from "./appIcons";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
+import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
 import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
 import "./workspaceApps.css";
 
@@ -41,15 +44,17 @@ export interface WorkspaceAppViewProps {
   agentTabs: readonly WorkspaceAppAgentTab[];
   workspaceName?: string;
   mode?: WorkspaceAppWindowMode;
-  collapsed?: boolean;
   isDragging?: boolean;
   pointerShieldActive?: boolean;
+  canPopOut?: boolean;
   onModeChange?: (mode: WorkspaceAppWindowMode) => void;
-  onCollapsedChange?: (collapsed: boolean) => void;
+  onPopOut?: () => void;
+  onRedockInDomios?: () => void;
   onHeaderPointerDown?: (event: ReactPointerEvent<HTMLElement>) => void;
   onResizePointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
   onResizeKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
   onClose?: () => void;
+  onStop?: () => void;
   onAppUpdated?: (next: ActiveAppInstance) => void;
 }
 
@@ -58,15 +63,17 @@ export function WorkspaceAppView({
   agentTabs,
   workspaceName,
   mode = "full",
-  collapsed = false,
   isDragging = false,
   pointerShieldActive = false,
+  canPopOut,
   onModeChange,
-  onCollapsedChange,
+  onPopOut,
+  onRedockInDomios,
   onHeaderPointerDown,
   onResizePointerDown,
   onResizeKeyDown,
   onClose,
+  onStop,
   onAppUpdated,
 }: WorkspaceAppViewProps) {
   const [bindMenuOpen, setBindMenuOpen] = useState(false);
@@ -288,12 +295,18 @@ export function WorkspaceAppView({
     }
   };
 
-  const handleClose = async () => {
-    setBusyAction("close");
+  const handleDismissView = () => {
+    closeAllMenus();
+    onClose?.();
+  };
+
+  const handleStop = async () => {
+    setMoreMenuOpen(false);
+    setBusyAction("stop");
     setActionError(null);
     try {
       await closeWorkspaceApp(app.app_id);
-      onClose?.();
+      onStop?.();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -302,7 +315,8 @@ export function WorkspaceAppView({
   };
 
   const isFloating = mode === "floating";
-  const isCollapsedPill = isFloating && collapsed;
+  const isDetached = mode === "detached";
+  const showPopOutButton = (canPopOut ?? isNativeDesktopAppWindowsSupported()) && !isDetached;
   const activeNotice = notice ?? (localNotice ? { kind: "info" as const, text: localNotice } : null);
 
   return (
@@ -310,37 +324,9 @@ export function WorkspaceAppView({
       data-testid="workspace-app-view"
       data-app-id={app.app_id}
       data-window-mode={mode}
-      data-collapsed={isCollapsedPill ? "true" : undefined}
-      className={`workspace-app-view is-mode-${mode}${isCollapsedPill ? " is-collapsed" : ""}`}
+      className={`workspace-app-view is-mode-${mode}`}
     >
-      {isCollapsedPill ? (
-        <header
-          data-testid="workspace-app-float-pill"
-          data-dragging={isDragging ? "true" : undefined}
-          className="workspace-app-float-pill"
-          onPointerDown={onHeaderPointerDown}
-        >
-          <span className="workspace-app-icon-tile">
-            <AppIcon icon={app.icon} size={13} />
-          </span>
-          <span className="workspace-app-pill-title">{app.title}</span>
-          <span
-            className={`workspace-app-live-dot${controllerLabel ? " is-bound" : ""}`}
-            aria-hidden="true"
-          />
-          <button
-            type="button"
-            data-testid="workspace-app-expand-btn"
-            className="workspace-app-ico-btn is-sm"
-            aria-label="Expand floating window"
-            title="Expand floating window"
-            onClick={() => onCollapsedChange?.(false)}
-          >
-            <Maximize2 size={13} aria-hidden="true" />
-          </button>
-        </header>
-      ) : (
-        <header
+      <header
           data-testid="workspace-app-header"
           data-dragging={isDragging ? "true" : undefined}
           className={`workspace-app-header${isFloating ? " is-compact" : ""}`}
@@ -460,6 +446,21 @@ export function WorkspaceAppView({
                 >
                   <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
+                {showPopOutButton && (
+                  <button
+                    type="button"
+                    data-testid="workspace-app-popout-btn"
+                    className="workspace-app-ico-btn"
+                    aria-label="Pop out to separate window"
+                    title="Pop out to separate window"
+                    onClick={() => {
+                      closeAllMenus();
+                      onPopOut?.();
+                    }}
+                  >
+                    <ExternalLink size={14} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                )}
                 <span className="workspace-app-sep-v" aria-hidden="true" />
                 <button
                   type="button"
@@ -503,6 +504,21 @@ export function WorkspaceAppView({
                 >
                   <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
+                {showPopOutButton && (
+                  <button
+                    type="button"
+                    data-testid="workspace-app-popout-btn"
+                    className="workspace-app-ico-btn"
+                    aria-label="Pop out to separate window"
+                    title="Pop out to separate window"
+                    onClick={() => {
+                      closeAllMenus();
+                      onPopOut?.();
+                    }}
+                  >
+                    <ExternalLink size={14} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="workspace-app-reload-btn"
@@ -545,18 +561,49 @@ export function WorkspaceAppView({
                 >
                   <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
+                {showPopOutButton && (
+                  <button
+                    type="button"
+                    data-testid="workspace-app-popout-btn"
+                    className="workspace-app-ico-btn is-sm"
+                    aria-label="Pop out to separate window"
+                    title="Pop out to separate window"
+                    onClick={() => {
+                      closeAllMenus();
+                      onPopOut?.();
+                    }}
+                  >
+                    <ExternalLink size={14} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                )}
+              </>
+            )}
+
+            {mode === "detached" && (
+              <>
                 <button
                   type="button"
-                  data-testid="workspace-app-collapse-btn"
-                  className="workspace-app-ico-btn is-sm"
-                  aria-label="Collapse to floating pill"
-                  title="Collapse to floating pill"
+                  data-testid="workspace-app-redock-btn"
+                  className="workspace-app-ico-btn"
+                  aria-label="Return to Domios"
+                  title="Return to Domios"
                   onClick={() => {
                     closeAllMenus();
-                    onCollapsedChange?.(true);
+                    onRedockInDomios?.();
                   }}
                 >
-                  <Minus size={14} strokeWidth={2} aria-hidden="true" />
+                  <ArrowDownLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="workspace-app-reload-btn"
+                  className="workspace-app-ico-btn"
+                  aria-label="Reload app"
+                  title="Reload app"
+                  disabled={busyAction === "reload"}
+                  onClick={() => void handleReload()}
+                >
+                  <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
               </>
             )}
@@ -692,6 +739,20 @@ export function WorkspaceAppView({
                         {(app.open_handles ?? []).length}
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="workspace-app-stop-item"
+                      className="workspace-app-menu-item"
+                      style={{ color: "var(--ct-red, #ff7b72)" }}
+                      disabled={busyAction === "stop"}
+                      onClick={() => void handleStop()}
+                    >
+                      <span className="workspace-app-menu-item-label">
+                        <Square size={12} aria-hidden="true" />
+                        <span>Stop app</span>
+                      </span>
+                    </button>
                   </div>
                 )}
                 {handlesOpen && (
@@ -736,25 +797,22 @@ export function WorkspaceAppView({
               </div>
             )}
 
-            <button
-              type="button"
-              data-testid="workspace-app-close-btn"
-              className={`workspace-app-ico-btn${isFloating ? " is-sm" : ""}`}
-              aria-label="Close app"
-              title="Close app"
-              disabled={busyAction === "close"}
-              onClick={() => void handleClose()}
-            >
-              <X size={14} strokeWidth={2} aria-hidden="true" />
-            </button>
+            {!isDetached && (
+              <button
+                type="button"
+                data-testid="workspace-app-close-btn"
+                className={`workspace-app-ico-btn${isFloating ? " is-sm" : ""}`}
+                aria-label="Return to tab"
+                title="Return to tab"
+                onClick={handleDismissView}
+              >
+                <X size={14} strokeWidth={2} aria-hidden="true" />
+              </button>
+            )}
           </div>
         </header>
-      )}
 
-      <div
-        className={`workspace-app-iframe-wrap${isCollapsedPill ? " is-collapsed-hidden" : ""}`}
-        aria-hidden={isCollapsedPill || undefined}
-      >
+      <div className="workspace-app-iframe-wrap">
         {resolvedUrls ? (
           <iframe
             ref={iframeRef}
@@ -778,7 +836,7 @@ export function WorkspaceAppView({
         )}
       </div>
 
-      {isFloating && !isCollapsedPill && (
+      {isFloating && (
         <button
           type="button"
           data-testid="workspace-app-float-resize"

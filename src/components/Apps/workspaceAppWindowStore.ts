@@ -9,9 +9,10 @@ import {
   pruneClosedAppWindows,
   removeAppWindow,
   setAppWindowMode,
-  setFloatingCollapsed,
+  setDetachedWindowBounds,
   setSplitWidth,
   updateFloatingRect,
+  type DetachedAppBounds,
   type FloatingAppRect,
   type ViewportSize,
   type WorkspaceAppWindowMode,
@@ -90,14 +91,25 @@ export const workspaceAppWindowStore = {
   ): void {
     commit(updateFloatingRect(state, appId, rect, viewport));
   },
-  setFloatingCollapsed(appId: string, collapsed: boolean): void {
-    commit(setFloatingCollapsed(state, appId, collapsed));
-  },
   bringToFront(appId: string): void {
     commit(bringFloatingToFront(state, appId));
   },
   setSplitWidth(width: number, viewportWidth = currentViewport().width): void {
     commit(setSplitWidth(state, width, viewportWidth));
+  },
+  setDetachedBounds(appId: string, bounds: DetachedAppBounds): void {
+    commit(setDetachedWindowBounds(state, appId, bounds));
+  },
+  getDetachedBounds(appId: string): DetachedAppBounds | undefined {
+    return state.detachedBounds[appId];
+  },
+  isDetached(appId: string): boolean {
+    return state.entries[appId]?.mode === "detached";
+  },
+  getDetachedAppIds(): string[] {
+    return Object.values(state.entries)
+      .filter((entry) => entry.mode === "detached")
+      .map((entry) => entry.appId);
   },
   clampToViewport(viewport = currentViewport()): void {
     commit(clampAllWindowGeometry(state, viewport));

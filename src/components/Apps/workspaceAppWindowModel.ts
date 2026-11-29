@@ -1,4 +1,11 @@
-export type WorkspaceAppWindowMode = "full" | "docked" | "floating";
+export type WorkspaceAppWindowMode = "full" | "docked" | "floating" | "detached";
+
+export interface DetachedAppBounds {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
 
 export interface FloatingAppRect {
   x: number;
@@ -8,7 +15,6 @@ export interface FloatingAppRect {
 }
 
 export interface FloatingWindowState extends FloatingAppRect {
-  collapsed: boolean;
   zIndex: number;
 }
 
@@ -27,6 +33,7 @@ export interface ViewportSize {
 export interface WorkspaceAppWindowState {
   entries: Record<string, WorkspaceAppWindowEntry>;
   dockedAppId: string | null;
+  detachedBounds: Record<string, DetachedAppBounds>;
   splitWidth: number;
   nextZIndex: number;
 }
@@ -117,6 +124,7 @@ export function createInitialWindowState(
   return {
     entries: {},
     dockedAppId: null,
+    detachedBounds: {},
     splitWidth: clampSplitWidth(splitWidth, DEFAULT_VIEWPORT.width),
     nextZIndex: FLOATING_BASE_Z_INDEX,
   };
@@ -174,7 +182,6 @@ export function setAppWindowMode(
           mode: "floating",
           floating: {
             ...swappedRect,
-            collapsed: false,
             zIndex: nextZIndex,
           },
         };
@@ -190,7 +197,6 @@ export function setAppWindowMode(
       mode: "docked",
       floating: {
         ...baseFloating,
-        collapsed: false,
         zIndex: existing?.floating.zIndex ?? FLOATING_BASE_Z_INDEX,
       },
     };
@@ -206,11 +212,24 @@ export function setAppWindowMode(
       mode: "floating",
       floating: {
         ...baseRect,
-        collapsed: false,
         zIndex: nextZIndex,
       },
     };
     nextZIndex += 1;
+  } else if (mode === "detached") {
+    if (dockedAppId === appId) dockedAppId = null;
+    const baseRect = existing
+      ? clampFloatingRect(existing.floating, viewport)
+      : defaultFloatingRect(viewport, countFloating(nextEntries, appId));
+    nextEntries[appId] = {
+      appId,
+      workspaceId,
+      mode: "detached",
+      floating: {
+        ...baseRect,
+        zIndex: existing?.floating.zIndex ?? FLOATING_BASE_Z_INDEX,
+      },
+    };
   } else {
     if (dockedAppId === appId) dockedAppId = null;
     const baseRect = existing
@@ -222,7 +241,6 @@ export function setAppWindowMode(
       mode: "full",
       floating: {
         ...baseRect,
-        collapsed: false,
         zIndex: existing?.floating.zIndex ?? FLOATING_BASE_Z_INDEX,
       },
     };
@@ -269,36 +287,6 @@ export function updateFloatingRect(
   };
 }
 
-export function setFloatingCollapsed(
-  state: WorkspaceAppWindowState,
-  appId: string,
-  collapsed: boolean,
-): WorkspaceAppWindowState {
-  const existing = state.entries[appId];
-  if (!existing || existing.mode !== "floating" || existing.floating.collapsed === collapsed) {
-    return state;
-  }
-  let nextZIndex = state.nextZIndex;
-  const zIndex = collapsed ? existing.floating.zIndex : nextZIndex++;
-  const nextEntries: Record<string, WorkspaceAppWindowEntry> = {
-    ...state.entries,
-    [appId]: {
-      ...existing,
-      floating: {
-        ...existing.floating,
-        collapsed,
-        zIndex,
-      },
-    },
-  };
-  const compacted = compactFloatingZIndices(nextEntries, nextZIndex);
-  return {
-    ...state,
-    entries: compacted.entries,
-    nextZIndex: compacted.nextZIndex,
-  };
-}
-
 export function bringFloatingToFront(
   state: WorkspaceAppWindowState,
   appId: string,
@@ -330,6 +318,42 @@ export function bringFloatingToFront(
     ...state,
     entries: compacted.entries,
     nextZIndex: compacted.nextZIndex,
+  };
+}
+
+export function setDetachedWindowBounds(
+  state: WorkspaceAppWindowState,
+  appId: string,
+  bounds: DetachedAppBounds,
+): WorkspaceAppWindowState {
+  const existing = state.detachedBounds[appId];
+  const nextBounds: DetachedAppBounds = {
+    x: bounds.x !== undefined && Number.isFinite(bounds.x) ? Math.round(bounds.x) : existing?.x,
+    y: bounds.y !== undefined && Number.isFinite(bounds.y) ? Math.round(bounds.y) : existing?.y,
+    width:
+      bounds.width !== undefined && Number.isFinite(bounds.width) && bounds.width > 0
+        ? Math.round(bounds.width)
+        : existing?.width,
+    height:
+      bounds.height !== undefined && Number.isFinite(bounds.height) && bounds.height > 0
+        ? Math.round(bounds.height)
+        : existing?.height,
+  };
+  if (
+    existing &&
+    existing.x === nextBounds.x &&
+    existing.y === nextBounds.y &&
+    existing.width === nextBounds.width &&
+    existing.height === nextBounds.height
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    detachedBounds: {
+      ...state.detachedBounds,
+      [appId]: nextBounds,
+    },
   };
 }
 
