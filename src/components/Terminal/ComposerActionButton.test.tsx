@@ -287,21 +287,27 @@ test("idle dictation button keeps round chrome, bloom glyphs, and tap-to-toggle 
   assertEq(counts.sends, 0, "stopping dictation must not accidentally trigger send");
 });
 
-test("dictation hold stops on release, drag-up locks, and drag-left cancels", async () => {
-  const counts = { starts: 0, stops: 0, cancels: 0 };
+test("dictation hold finishes and sends on release, drag-up locks, and drag-left cancels", async () => {
+  const counts = { starts: 0, stops: 0, finishes: 0, sends: 0, cancels: 0 };
   const dictation = dictationHandle({
     start: async () => { counts.starts++; },
     stop: async () => { counts.stops++; },
+    finishThen: (after) => { counts.finishes++; after(); },
     cancel: () => { counts.cancels++; },
   });
-  const { button } = await renderButton(voiceHandle({ mainIsSend: false }), { dictation });
+  const { button } = await renderButton(voiceHandle({ mainIsSend: false }), {
+    dictation,
+    onSend: () => { counts.sends++; },
+  });
 
   await act(async () => {
     button.dispatchEvent(pointerEvent("pointerdown", { clientX: 100, clientY: 100 }, 1000));
     button.dispatchEvent(pointerEvent("pointerup", { clientX: 100, clientY: 100 }, 1400));
   });
   assertEq(counts.starts, 1, "hold must start dictation");
-  assertEq(counts.stops, 1, "holding >220ms must stop on release");
+  assertEq(counts.finishes, 1, "holding >220ms must finish and send on release");
+  assertEq(counts.sends, 1, "hold release must invoke onSend once finalized");
+  assertEq(counts.stops, 0, "hold release uses finishThen instead of stop-only");
   assertEq(counts.cancels, 0, "hold release must not cancel");
 
   await act(async () => {
@@ -310,7 +316,8 @@ test("dictation hold stops on release, drag-up locks, and drag-left cancels", as
     button.dispatchEvent(pointerEvent("pointerup", { clientX: 100, clientY: 30 }, 2500));
   });
   assertEq(counts.starts, 2, "drag-up must start dictation");
-  assertEq(counts.stops, 1, "dragging up must lock hands-free");
+  assertEq(counts.finishes, 1, "dragging up must lock hands-free without sending");
+  assertEq(counts.sends, 1, "dragging up must not send");
   assertEq(counts.cancels, 0, "dragging up must not cancel");
 
   await act(async () => {
@@ -319,7 +326,8 @@ test("dictation hold stops on release, drag-up locks, and drag-left cancels", as
     button.dispatchEvent(pointerEvent("pointerup", { clientX: 50, clientY: 100 }, 3200));
   });
   assertEq(counts.starts, 3, "drag-left must start dictation");
-  assertEq(counts.stops, 1, "dragging left must not stop");
+  assertEq(counts.finishes, 1, "dragging left must not finish/send");
+  assertEq(counts.sends, 1, "dragging left must not send");
   assertEq(counts.cancels, 1, "dragging left must cancel dictation");
 });
 
@@ -383,15 +391,17 @@ test("Live Transcript preference opens on short tap without starting dictation",
   expect(start).not.toHaveBeenCalled();
 });
 
-test("Live Transcript preference still dictates on hold and cancels before promoting on swipe up", async () => {
+test("Live Transcript preference still dictates and sends on hold release, and cancels before promoting on swipe up", async () => {
   vi.useFakeTimers();
   const start = vi.fn(async () => undefined);
   const stop = vi.fn(async () => undefined);
+  const onSend = vi.fn();
+  const finishThen = vi.fn((after: () => void) => { after(); });
   let finishCancellation!: () => void;
   const cancel = vi.fn(() => new Promise<void>(resolve => { finishCancellation = resolve; }));
   const open = vi.fn();
   const { button, host } = await renderButton(voiceHandle({ mainIsSend: false }), {
-    dictation: dictationHandle({ start, stop, cancel }), onOpenLiveTranscript: open, liveTranscriptOnTap: true,
+    dictation: dictationHandle({ start, stop, finishThen, cancel }), onOpenLiveTranscript: open, onSend, liveTranscriptOnTap: true,
   });
   const atMic = { clientX: 100, clientY: 100 };
   await act(async () => {
@@ -401,7 +411,9 @@ test("Live Transcript preference still dictates on hold and cancels before promo
   expect(start).toHaveBeenCalledOnce();
   expect(host.querySelector('[data-testid="composer-voice-lock-pill"]')).not.toBeNull();
   await act(async () => { button.dispatchEvent(pointerEvent("pointerup", atMic, 1250)); });
-  expect(stop).toHaveBeenCalledOnce();
+  expect(finishThen).toHaveBeenCalledOnce();
+  expect(onSend).toHaveBeenCalledOnce();
+  expect(stop).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
 
   await act(async () => {
@@ -415,5 +427,5 @@ test("Live Transcript preference still dictates on hold and cancels before promo
   expect(open).not.toHaveBeenCalled();
   await act(async () => { finishCancellation(); });
   expect(open).toHaveBeenCalledOnce();
-  expect(stop).toHaveBeenCalledOnce();
+  expect(finishThen).toHaveBeenCalledOnce();
 });

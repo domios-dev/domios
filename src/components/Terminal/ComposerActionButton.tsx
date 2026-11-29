@@ -223,7 +223,8 @@ export function ComposerActionButton({
       Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY) < HOLD_DRAG_PX) {
       onOpenLiveTranscript?.();
     } else if (gesture.started && (!tap || gesture.transcriptOnTap)) {
-      void dictation.stop();
+      if (!sendUnavailableReason) dictation.finishThen(onSend);
+      else void dictation.stop();
     }
   }
 
