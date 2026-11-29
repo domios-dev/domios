@@ -832,46 +832,26 @@ export function ChatShowcase() {
                                 resolveTabName={resolveTabName}
                                 onFocusTab={handleFocusTab}
                                 userFooter={
-                                  <div className="mt-1 flex items-center justify-end gap-2">
-                                    <span
-                                      className="rounded px-1.5 py-0.5 font-mono text-[10px]"
-                                      style={{ background: "var(--ct-surface)", color: "var(--ct-muted-fg)", border: "1px solid var(--ct-border)" }}
-                                    >
-                                      {entry.badge}
-                                    </span>
-                                    {entry.state === "delivered" ? (
-                                      <span
-                                        data-testid="showcase-delivery-delivered"
-                                        className="inline-flex items-center gap-1 text-[11px]"
-                                        style={{ color: "var(--ct-green)" }}
-                                      >
-                                        <CheckCircle2 size={11} aria-hidden />
-                                        <span>Delivered</span>
-                                      </span>
-                                    ) : (
-                                      <ChatDeliveryState
-                                        inline
-                                        state={entry.state}
-                                        error={entry.error}
-                                        queuedBehindTurn={entry.state === "queued"}
-                                        onRetry={
-                                          entry.state === "failed"
-                                            ? () => fireAction(`Action fired: deliveryRetry -> "${entry.id}"`)
-                                            : undefined
-                                        }
-                                        onEdit={
-                                          entry.state === "uncertain"
-                                            ? () => fireAction(`Action fired: deliveryEdit -> "${entry.id}"`)
-                                            : undefined
-                                        }
-                                        onRemove={
-                                          entry.state === "failed" || entry.state === "uncertain"
-                                            ? () => fireAction(`Action fired: deliveryRemove -> "${entry.id}"`)
-                                            : undefined
-                                        }
-                                      />
-                                    )}
-                                  </div>
+                                  <ChatDeliveryState
+                                    state={entry.state}
+                                    error={entry.error}
+                                    queuedBehindTurn={entry.state === "queued"}
+                                    onRetry={
+                                      entry.state === "failed"
+                                        ? () => fireAction(`Action fired: deliveryRetry -> "${entry.id}"`)
+                                        : undefined
+                                    }
+                                    onEdit={
+                                      entry.state === "uncertain"
+                                        ? () => fireAction(`Action fired: deliveryEdit -> "${entry.id}"`)
+                                        : undefined
+                                    }
+                                    onRemove={
+                                      entry.state === "failed" || entry.state === "uncertain"
+                                        ? () => fireAction(`Action fired: deliveryRemove -> "${entry.id}"`)
+                                        : undefined
+                                    }
+                                  />
                                 }
                               />
                             ))}
