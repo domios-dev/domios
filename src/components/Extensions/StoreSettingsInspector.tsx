@@ -364,14 +364,16 @@ function InspectorField({
             </div>
             {shortHelper && <span className="store-inspector-helper">{shortHelper}</span>}
           </div>
-          <DropdownSelect
-            data-testid="settings-schema-select"
-            aria-label={label}
-            value={current}
-            options={options}
-            onChange={(next) => onCommit({ [field.key]: next })}
-            className="store-inspector-select"
-          />
+          <div className="store-inspector-select-wrap">
+            <DropdownSelect
+              data-testid="settings-schema-select"
+              aria-label={label}
+              value={current}
+              options={options}
+              onChange={(next) => onCommit({ [field.key]: next })}
+              className="store-inspector-select"
+            />
+          </div>
         </div>
       );
     }
@@ -396,14 +398,16 @@ function InspectorField({
               </div>
               {shortHelper && <span className="store-inspector-helper">{shortHelper}</span>}
             </div>
-            <DropdownSelect
-              data-testid="settings-schema-select"
-              aria-label={label}
-              value={current || enumOptions[0][0]}
-              options={enumOptions.map(([id, optLabel]) => ({ value: id, label: optLabel }))}
-              onChange={(next) => onCommit({ [field.key]: next })}
-              className="store-inspector-select"
-            />
+            <div className="store-inspector-select-wrap">
+              <DropdownSelect
+                data-testid="settings-schema-select"
+                aria-label={label}
+                value={current || enumOptions[0][0]}
+                options={enumOptions.map(([id, optLabel]) => ({ value: id, label: optLabel }))}
+                onChange={(next) => onCommit({ [field.key]: next })}
+                className="store-inspector-select"
+              />
+            </div>
           </div>
         );
       }

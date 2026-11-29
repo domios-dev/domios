@@ -562,9 +562,14 @@
   border-color: var(--ct-accent);
 }
 
-.store-inspector-select {
+.store-inspector-select-wrap {
   width: 220px;
   flex-shrink: 0;
+}
+
+.store-inspector-select-wrap > div,
+.store-inspector-select {
+  width: 100%;
   justify-content: space-between;
 }
 
@@ -798,7 +803,7 @@
     font-size: 13.5px;
   }
 
-  .store-inspector-select {
-    width: 180px;
+  .store-inspector-select-wrap {
+    width: 196px;
   }
 }

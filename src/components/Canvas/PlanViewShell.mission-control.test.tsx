@@ -232,7 +232,14 @@ describe("team plan view shell", () => {
     const liveButtons = Array.from(cards[0].querySelectorAll("button")).map((b) =>
       b.textContent?.trim() || b.getAttribute("aria-label"),
     );
-    expect(liveButtons).toEqual(["Stop Level Viewer", "Open", "New instance"]);
+    expect(liveButtons).toEqual(["Stop Level Viewer", "Open"]);
+    await act(async () => {
+      cards[0].click();
+    });
+    expect(host.querySelector('[data-testid="team-app-new-instance"]')?.textContent?.trim()).toBe("New instance");
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="store-sheet-close"]')?.click();
+    });
 
     expect(cards[1].textContent).toContain("Sprite Editor");
     expect(cards[1].querySelector('[data-testid="team-app-running"]')).toBeNull();
