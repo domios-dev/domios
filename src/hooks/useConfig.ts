@@ -77,6 +77,7 @@ export function defaultConfig(): AppConfig {
     },
     agents: {},
     live_transcript: { configured: false, provider: "", model: "", trigger: "", default_mic_tap: false },
+    prompt_suggestions_enabled: true,
     general_agent: {
       capability_hints: true,
       model: null,
