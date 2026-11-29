@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
+  ArrowDown,
   ArrowDownLeft,
+  ArrowUp,
   BookmarkPlus,
   Check,
   ChevronDown,
@@ -31,7 +33,11 @@ import { AppIcon, controllerTabLabel } from "./appIcons";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
-import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
+import type {
+  DockMoveDirection,
+  DockRightPosition,
+  WorkspaceAppWindowMode,
+} from "./workspaceAppWindowModel";
 import "./workspaceApps.css";
 
 export interface WorkspaceAppAgentTab {
@@ -44,12 +50,17 @@ export interface WorkspaceAppViewProps {
   agentTabs: readonly WorkspaceAppAgentTab[];
   workspaceName?: string;
   mode?: WorkspaceAppWindowMode;
+  dockedIndex?: number;
+  dockedCount?: number;
   isDragging?: boolean;
   pointerShieldActive?: boolean;
   canPopOut?: boolean;
   onModeChange?: (mode: WorkspaceAppWindowMode) => void;
+  onDockRight?: (position?: DockRightPosition) => void;
+  onMoveDocked?: (direction: DockMoveDirection) => void;
   onPopOut?: () => void;
   onRedockInDomios?: () => void;
+  onRedockRightInDomios?: () => void;
   onHeaderPointerDown?: (event: ReactPointerEvent<HTMLElement>) => void;
   onResizePointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
   onResizeKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
@@ -63,12 +74,17 @@ export function WorkspaceAppView({
   agentTabs,
   workspaceName,
   mode = "full",
+  dockedIndex,
+  dockedCount = 0,
   isDragging = false,
   pointerShieldActive = false,
   canPopOut,
   onModeChange,
+  onDockRight,
+  onMoveDocked,
   onPopOut,
   onRedockInDomios,
+  onRedockRightInDomios,
   onHeaderPointerDown,
   onResizePointerDown,
   onResizeKeyDown,
@@ -316,8 +332,22 @@ export function WorkspaceAppView({
 
   const isFloating = mode === "floating";
   const isDetached = mode === "detached";
+  const isStackedDock = mode === "docked" && dockedCount > 1;
+  const canMoveUp = isStackedDock && typeof dockedIndex === "number" && dockedIndex > 0;
+  const canMoveDown =
+    isStackedDock && typeof dockedIndex === "number" && dockedIndex < dockedCount - 1;
+  const dockedBtnClass = `workspace-app-ico-btn${isStackedDock ? " is-sm" : ""}`;
   const showPopOutButton = (canPopOut ?? isNativeDesktopAppWindowsSupported()) && !isDetached;
   const activeNotice = notice ?? (localNotice ? { kind: "info" as const, text: localNotice } : null);
+
+  const triggerDockRight = (position?: DockRightPosition) => {
+    closeAllMenus();
+    if (onDockRight) {
+      onDockRight(position);
+    } else {
+      onModeChange?.("docked");
+    }
+  };
 
   return (
     <div
@@ -329,7 +359,7 @@ export function WorkspaceAppView({
       <header
           data-testid="workspace-app-header"
           data-dragging={isDragging ? "true" : undefined}
-          className={`workspace-app-header${isFloating ? " is-compact" : ""}`}
+          className={`workspace-app-header${isFloating ? " is-compact" : ""}${isStackedDock ? " is-compact-dock" : ""}`}
           onPointerDown={isFloating ? onHeaderPointerDown : undefined}
         >
           <div className="workspace-app-header-left">
@@ -425,11 +455,12 @@ export function WorkspaceAppView({
                   data-testid="workspace-app-dock-btn"
                   className="workspace-app-ico-btn"
                   aria-label="Dock right (Split)"
-                  title="Dock right (side-by-side with chat)"
-                  onClick={() => {
-                    closeAllMenus();
-                    onModeChange?.("docked");
-                  }}
+                  title={
+                    dockedCount > 0
+                      ? "Dock right (stack in right pane)"
+                      : "Dock right (side-by-side with chat)"
+                  }
+                  onClick={() => triggerDockRight()}
                 >
                   <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
@@ -479,10 +510,42 @@ export function WorkspaceAppView({
 
             {mode === "docked" && (
               <>
+                {isStackedDock && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="workspace-app-move-up-btn"
+                      className={dockedBtnClass}
+                      aria-label="Move app up in dock"
+                      title="Move up in right dock"
+                      disabled={!canMoveUp}
+                      onClick={() => {
+                        closeAllMenus();
+                        onMoveDocked?.("up");
+                      }}
+                    >
+                      <ArrowUp size={13} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="workspace-app-move-down-btn"
+                      className={dockedBtnClass}
+                      aria-label="Move app down in dock"
+                      title="Move down in right dock"
+                      disabled={!canMoveDown}
+                      onClick={() => {
+                        closeAllMenus();
+                        onMoveDocked?.("down");
+                      }}
+                    >
+                      <ArrowDown size={13} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   data-testid="workspace-app-full-btn"
-                  className="workspace-app-ico-btn is-active"
+                  className={`${dockedBtnClass} is-active`}
                   aria-label="Return to full tab"
                   title="Return to full tab"
                   onClick={() => {
@@ -496,7 +559,7 @@ export function WorkspaceAppView({
                   <button
                     type="button"
                     data-testid="workspace-app-popout-btn"
-                    className="workspace-app-ico-btn"
+                    className={dockedBtnClass}
                     aria-label="Pop out to separate window"
                     title="Pop out to separate window"
                     onClick={() => {
@@ -510,7 +573,7 @@ export function WorkspaceAppView({
                   <button
                     type="button"
                     data-testid="workspace-app-float-btn"
-                    className="workspace-app-ico-btn"
+                    className={dockedBtnClass}
                     aria-label="Float window"
                     title="Float as overlay window"
                     onClick={() => {
@@ -524,7 +587,7 @@ export function WorkspaceAppView({
                 <button
                   type="button"
                   data-testid="workspace-app-reload-btn"
-                  className="workspace-app-ico-btn"
+                  className={dockedBtnClass}
                   aria-label="Reload app"
                   title="Reload app"
                   disabled={busyAction === "reload"}
@@ -543,10 +606,7 @@ export function WorkspaceAppView({
                   className="workspace-app-ico-btn is-sm"
                   aria-label="Dock right"
                   title="Dock right"
-                  onClick={() => {
-                    closeAllMenus();
-                    onModeChange?.("docked");
-                  }}
+                  onClick={() => triggerDockRight()}
                 >
                   <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
@@ -585,10 +645,23 @@ export function WorkspaceAppView({
               <>
                 <button
                   type="button"
+                  data-testid="workspace-app-redock-right-btn"
+                  className="workspace-app-ico-btn"
+                  aria-label="Dock right in Domios"
+                  title="Dock right in Domios"
+                  onClick={() => {
+                    closeAllMenus();
+                    onRedockRightInDomios?.();
+                  }}
+                >
+                  <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
                   data-testid="workspace-app-redock-btn"
                   className="workspace-app-ico-btn"
                   aria-label="Return to Domios"
-                  title="Return to Domios"
+                  title="Return to tab in Domios"
                   onClick={() => {
                     closeAllMenus();
                     onRedockInDomios?.();
@@ -697,6 +770,70 @@ export function WorkspaceAppView({
                     aria-label="App more actions"
                     className="workspace-app-popover"
                   >
+                    {mode === "full" && dockedCount > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="workspace-app-dock-top-item"
+                          className="workspace-app-menu-item"
+                          onClick={() => triggerDockRight("top")}
+                        >
+                          <span className="workspace-app-menu-item-label">
+                            <ArrowUp size={13} aria-hidden="true" />
+                            <span>Dock right (top)</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="workspace-app-dock-bottom-item"
+                          className="workspace-app-menu-item"
+                          onClick={() => triggerDockRight("bottom")}
+                        >
+                          <span className="workspace-app-menu-item-label">
+                            <ArrowDown size={13} aria-hidden="true" />
+                            <span>Dock right (bottom)</span>
+                          </span>
+                        </button>
+                      </>
+                    )}
+                    {isStackedDock && (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="workspace-app-move-up-item"
+                          className="workspace-app-menu-item"
+                          disabled={!canMoveUp}
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            onMoveDocked?.("up");
+                          }}
+                        >
+                          <span className="workspace-app-menu-item-label">
+                            <ArrowUp size={13} aria-hidden="true" />
+                            <span>Move up</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="workspace-app-move-down-item"
+                          className="workspace-app-menu-item"
+                          disabled={!canMoveDown}
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            onMoveDocked?.("down");
+                          }}
+                        >
+                          <span className="workspace-app-menu-item-label">
+                            <ArrowDown size={13} aria-hidden="true" />
+                            <span>Move down</span>
+                          </span>
+                        </button>
+                      </>
+                    )}
                     {!app.saved && (
                       <button
                         type="button"
@@ -803,7 +940,7 @@ export function WorkspaceAppView({
               <button
                 type="button"
                 data-testid="workspace-app-close-btn"
-                className={`workspace-app-ico-btn${isFloating ? " is-sm" : ""}`}
+                className={`workspace-app-ico-btn${isFloating || isStackedDock ? " is-sm" : ""}`}
                 aria-label="Return to tab"
                 title="Return to tab"
                 onClick={handleDismissView}

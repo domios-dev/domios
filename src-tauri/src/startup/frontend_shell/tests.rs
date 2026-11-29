@@ -981,3 +981,31 @@ fn frontend_shell_contract_clean_reload_gets_a_fresh_document_generation() {
     assert!(!latch.acknowledge(prior, &origin));
     assert!(latch.acknowledge(next, &origin));
 }
+
+#[test]
+fn resolved_window_browser_arguments_matches_main_window_configuration() {
+    let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+    let configured = "--disable-features=opaque-feature --remote-debugging-port=9223";
+    context.config_mut().app.windows[0].additional_browser_args = Some(configured.into());
+    let app = tauri::test::mock_builder().build(context).unwrap();
+    app.manage(crate::ClientStartupOptions {
+        local_webview_diagnostics: crate::LocalWebviewDiagnosticsMode::RequestedPort(9441),
+        ..Default::default()
+    });
+    initialize_with_preflight(app.handle(), |_| {
+        PortPreflight::evaluate(true, true, || Ok(()))
+    })
+    .unwrap();
+
+    let mut main = initial_document::window_config(app.config()).unwrap();
+    configure_window_browser_arguments(app.handle(), &mut main).unwrap();
+
+    assert_eq!(
+        resolved_window_browser_arguments(app.handle()),
+        main.additional_browser_args
+    );
+    assert_eq!(
+        resolved_window_browser_arguments(app.handle()).as_deref(),
+        Some("--disable-features=opaque-feature --remote-debugging-port=9223 --remote-debugging-address=127.0.0.1 --remote-debugging-port=9441")
+    );
+}

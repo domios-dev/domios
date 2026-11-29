@@ -33,14 +33,22 @@ import {
   clampSplitWidth,
   createInitialWindowState,
   DEFAULT_SPLIT_WIDTH,
+  detachAppToOsWindow,
+  dockAppRight,
+  MAX_DOCKED_RIGHT_APPS,
+  MIN_DOCKED_PANE_HEIGHT,
   MIN_FLOATING_HEIGHT,
   MIN_FLOATING_WIDTH,
+  moveDockedAppRight,
   pruneClosedAppWindows,
   removeAppWindow,
+  resizeDockedStackDivider,
   setAppWindowMode,
   shouldSnapToRightDock,
+  undockAppToTab,
 } from "./workspaceAppWindowModel";
 import {
+  DOCKED_RIGHT_STACK_STORAGE_KEY,
   SPLIT_WIDTH_STORAGE_KEY,
   workspaceAppWindowStore,
 } from "./workspaceAppWindowStore";
@@ -195,8 +203,10 @@ function createMockNativeAdapter(supported = true) {
       openWindows.delete(appId);
       for (const handler of closedHandlers) handler({ app_id: appId });
     },
-    fireRedock: (appId: string, workspaceId: string) => {
-      for (const handler of redockHandlers) handler({ app_id: appId, workspace_id: workspaceId });
+    fireRedock: (appId: string, workspaceId: string, targetMode?: "full" | "docked") => {
+      for (const handler of redockHandlers) {
+        handler({ app_id: appId, workspace_id: workspaceId, target_mode: targetMode });
+      }
     },
   };
 }
@@ -259,42 +269,77 @@ describe("workspaceAppWindowModel pure unit tests", () => {
     expect(clampSplitWidth(500, 480)).toBe(320);
   });
 
-  it("swaps previous docked app cleanly when docking a second app and supports multiple floating z-order", () => {
+  it("stacks up to 3 docked apps with top/bottom placement, reorder, single undock/detach, max-3 cap, and clamped ratios", () => {
     const vp = { width: 1280, height: 800 };
     let state = createInitialWindowState();
 
-    state = setAppWindowMode(state, "app-1", "ws-1", "docked", vp);
-    expect(state.dockedAppId).toBe("app-1");
-    expect(state.entries["app-1"].mode).toBe("docked");
+    state = dockAppRight(state, "app-1", "ws-1", "bottom", vp);
+    expect(state.dockedRightOrder).toEqual(["app-1"]);
+    expect(state.dockedRightRatios).toEqual([1]);
 
-    // Docking app-2 cleanly swaps app-1 out of docked into floating.
-    state = setAppWindowMode(state, "app-2", "ws-1", "docked", vp);
-    expect(state.dockedAppId).toBe("app-2");
-    expect(state.entries["app-2"].mode).toBe("docked");
-    expect(state.entries["app-1"].mode).toBe("floating");
+    state = dockAppRight(state, "app-2", "ws-1", "bottom", vp);
+    expect(state.dockedRightOrder).toEqual(["app-1", "app-2"]);
+    expect(state.dockedRightRatios).toEqual([0.5, 0.5]);
+
+    state = dockAppRight(state, "app-3", "ws-1", "top", vp);
+    expect(state.dockedRightOrder).toEqual(["app-3", "app-1", "app-2"]);
+    expect(state.dockedRightOrder).toHaveLength(MAX_DOCKED_RIGHT_APPS);
+    expect(state.dockedRightRatios.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
+
+    // Docking a 4th app swaps out the bottom slot cleanly and returns evicted app to full mode.
+    state = dockAppRight(state, "app-4", "ws-1", "bottom", vp);
+    expect(state.dockedRightOrder).toEqual(["app-3", "app-1", "app-4"]);
+    expect(state.entries["app-2"].mode).toBe("full");
+
+    // Reordering swaps slot order and preserves per-app ratios.
+    state = resizeDockedStackDivider(state, 0, 80, 800);
+    const ratioTopBefore = state.dockedRightRatios[0];
+    state = moveDockedAppRight(state, "app-3", "down");
+    expect(state.dockedRightOrder).toEqual(["app-1", "app-3", "app-4"]);
+    expect(state.dockedRightRatios[1]).toBeCloseTo(ratioTopBefore, 5);
+
+    state = moveDockedAppRight(state, "app-4", "up");
+    expect(state.dockedRightOrder).toEqual(["app-1", "app-4", "app-3"]);
+
+    // Clamping prevents any stacked pane from shrinking below MIN_DOCKED_PANE_HEIGHT.
+    state = resizeDockedStackDivider(state, 0, -2000, 800);
+    expect(state.dockedRightRatios[0] * (800 - 10)).toBeGreaterThanOrEqual(MIN_DOCKED_PANE_HEIGHT - 1);
+
+    // Undocking or detaching one app keeps the remaining stacked apps intact.
+    state = undockAppToTab(state, "app-4", "ws-1", vp);
+    expect(state.entries["app-4"].mode).toBe("full");
+    expect(state.dockedRightOrder).toEqual(["app-1", "app-3"]);
+    expect(state.dockedRightRatios.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
+
+    state = detachAppToOsWindow(state, "app-1", "ws-1", vp);
+    expect(state.entries["app-1"].mode).toBe("detached");
+    expect(state.dockedRightOrder).toEqual(["app-3"]);
+    expect(state.dockedRightRatios).toEqual([1]);
 
     // Multiple floating apps coexist and clicking one brings it to front.
-    state = setAppWindowMode(state, "app-3", "ws-1", "floating", vp);
-    expect(state.entries["app-3"].floating.zIndex).toBeGreaterThan(state.entries["app-1"].floating.zIndex);
-
-    state = bringFloatingToFront(state, "app-1");
-    expect(state.entries["app-1"].floating.zIndex).toBeGreaterThan(state.entries["app-3"].floating.zIndex);
+    state = setAppWindowMode(state, "app-5", "ws-1", "floating", vp);
+    state = setAppWindowMode(state, "app-6", "ws-1", "floating", vp);
+    expect(state.entries["app-6"].floating.zIndex).toBeGreaterThan(state.entries["app-5"].floating.zIndex);
+    state = bringFloatingToFront(state, "app-5");
+    expect(state.entries["app-5"].floating.zIndex).toBeGreaterThan(state.entries["app-6"].floating.zIndex);
   });
 
-  it("removes window state on close and prunes closed workspace apps", () => {
+  it("removes window state on close and prunes closed workspace apps while keeping surviving stacked apps", () => {
     const vp = { width: 1280, height: 800 };
     let state = createInitialWindowState();
-    state = setAppWindowMode(state, "app-1", "ws-1", "docked", vp);
-    state = setAppWindowMode(state, "app-2", "ws-1", "floating", vp);
-    state = setAppWindowMode(state, "app-3", "ws-2", "floating", vp);
+    state = dockAppRight(state, "app-1", "ws-1", "bottom", vp);
+    state = dockAppRight(state, "app-2", "ws-1", "bottom", vp);
+    state = dockAppRight(state, "app-3", "ws-2", "bottom", vp);
 
     state = removeAppWindow(state, "app-1");
     expect(state.entries["app-1"]).toBeUndefined();
-    expect(state.dockedAppId).toBeNull();
+    expect(state.dockedRightOrder).toEqual(["app-2", "app-3"]);
 
     state = pruneClosedAppWindows(state, "ws-1", []);
     expect(state.entries["app-2"]).toBeUndefined();
     expect(state.entries["app-3"]).toBeDefined();
+    expect(state.dockedRightOrder).toEqual(["app-3"]);
+    expect(state.dockedRightRatios).toEqual([1]);
   });
 });
 
@@ -520,7 +565,7 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
     });
     expect(closeSpy).not.toHaveBeenCalled();
     expect(workspaceAppWindowStore.get().entries[app.app_id]).toBeUndefined();
-    expect(workspaceAppWindowStore.get().dockedAppId).toBeNull();
+    expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual([]);
 
     // Explicit More > Stop app sends DELETE /api/apps/{id}.
     await act(async () => {
@@ -895,6 +940,31 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
     expect(mockNative.emitRedock).toHaveBeenCalledWith({
       app_id: app.app_id,
       workspace_id: "ws-1",
+      target_mode: "full",
+    });
+    expect(mockNative.closeWindow).toHaveBeenCalledWith(app.app_id);
+
+    // Dock right in Domios emits docked redock target and closes detached OS window.
+    await unmountNode();
+    mockNative.emitRedock.mockClear();
+    mockNative.closeWindow.mockClear();
+    mockNative.openWindows.set(app.app_id, {
+      app_id: app.app_id,
+      x: 100,
+      y: 100,
+      width: 960,
+      height: 700,
+    });
+    __seedAllAppsForTest({ active: [app], saved: [] });
+    const hostRight = await renderNode(<DetachedAppWindow appId={app.app_id} workspaceId="ws-1" />);
+    await act(async () => {
+      hostRight.querySelector<HTMLButtonElement>('[data-testid="workspace-app-redock-right-btn"]')?.click();
+      await Promise.resolve();
+    });
+    expect(mockNative.emitRedock).toHaveBeenCalledWith({
+      app_id: app.app_id,
+      workspace_id: "ws-1",
+      target_mode: "docked",
     });
     expect(mockNative.closeWindow).toHaveBeenCalledWith(app.app_id);
 
@@ -938,5 +1008,123 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
     expect(stored).toHaveLength(MAX_REMEMBERED_DETACHED_APPS);
     expect(stored[0].appId).toBe("app-39");
     expect(stored[stored.length - 1].appId).toBe("app-8");
+  });
+
+  it("stacks up to 3 apps vertically in right dock with resize splitters, reorder, single undock/popout, and external stop cleanup", async () => {
+    const mockNative = createMockNativeAdapter(true);
+    __setNativeAppWindowsAdapterForTest(mockNative.adapter);
+    const app1 = makeActiveApp({ app_id: "app-one", slug: "one", title: "App One" });
+    const app2 = makeActiveApp({ app_id: "app-two", slug: "two", title: "App Two" });
+    const app3 = makeActiveApp({ app_id: "app-three", slug: "three", title: "App Three" });
+    __seedAllAppsForTest({ active: [app1, app2, app3], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [app1, app2, app3], saved: [] });
+    workspaceAppsSelectionStore.openApp("ws-1", app1.app_id);
+
+    const host = await renderNode(
+      <WorkspaceAppHostLayer
+        mainView="workspace"
+        navigationReady
+        workspaces={[makeWorkspace()]}
+        activeWorkspaceId="ws-1"
+        tabs={{ "tab-dante": makeAgentTab() }}
+        onActivateWorkspace={vi.fn()}
+        onClearOverlays={vi.fn()}
+      >
+        <div>Chat</div>
+      </WorkspaceAppHostLayer>,
+    );
+
+    const surface = (id: string) => host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${id}"]`);
+    const iframe1 = surface(app1.app_id)?.querySelector("iframe");
+    expect(iframe1).not.toBeNull();
+    // Single detach button only on desktop (popout only, never float).
+    expect(surface(app1.app_id)?.querySelectorAll('[data-testid="workspace-app-popout-btn"]')).toHaveLength(1);
+    expect(surface(app1.app_id)?.querySelectorAll('[data-testid="workspace-app-float-btn"]')).toHaveLength(0);
+
+    // Dock app1 -> 1 docked app, 0 stack dividers.
+    await act(async () => {
+      surface(app1.app_id)?.querySelector<HTMLButtonElement>('[data-testid="workspace-app-dock-btn"]')?.click();
+    });
+    expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-one"]);
+    expect(host.querySelector('[data-testid="workspace-app-dock-stack-divider-0"]')).toBeNull();
+
+    // Open app2 and dock right -> 2 stacked apps, 1 horizontal splitter, zero iframe reload on app1.
+    await act(async () => {
+      workspaceAppsSelectionStore.openApp("ws-1", app2.app_id);
+    });
+    await act(async () => {
+      surface(app2.app_id)?.querySelector<HTMLButtonElement>('[data-testid="workspace-app-dock-btn"]')?.click();
+    });
+    expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-one", "app-two"]);
+    expect(surface(app1.app_id)?.querySelector("iframe")).toBe(iframe1);
+    expect(host.querySelector('[data-testid="workspace-app-dock-stack-divider-0"]')).not.toBeNull();
+
+    // Open app3 and dock at top via More menu -> 3 stacked apps, 2 splitters.
+    await act(async () => {
+      workspaceAppsSelectionStore.openApp("ws-1", app3.app_id);
+    });
+    await act(async () => {
+      surface(app3.app_id)?.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')?.click();
+    });
+    await act(async () => {
+      surface(app3.app_id)?.querySelector<HTMLButtonElement>('[data-testid="workspace-app-dock-top-item"]')?.click();
+    });
+    expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-three", "app-one", "app-two"]);
+    expect(host.querySelector('[data-testid="workspace-app-dock-stack-divider-0"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="workspace-app-dock-stack-divider-1"]')).not.toBeNull();
+
+    // Drag first stack divider down 60px -> pointer shield active during drag & persisted ratio updates.
+    const divider0 = host.querySelector<HTMLElement>('[data-testid="workspace-app-dock-stack-divider-0"]')!;
+    const ratioBefore = workspaceAppWindowStore.get().dockedRightRatios[0];
+    await act(async () => {
+      dispatchPointer(divider0, "pointerdown", { clientX: 1000, clientY: 260 });
+    });
+    expect(iframe1?.style.pointerEvents).toBe("none");
+    await act(async () => {
+      dispatchPointer(window, "pointermove", { clientX: 1000, clientY: 320 });
+      dispatchPointer(window, "pointerup", { clientX: 1000, clientY: 320 });
+    });
+    expect(workspaceAppWindowStore.get().dockedRightRatios[0]).toBeGreaterThan(ratioBefore);
+    expect(localStorage.getItem(DOCKED_RIGHT_STACK_STORAGE_KEY)).toContain("app-three");
+    expect(iframe1?.style.pointerEvents).toBe("");
+
+    // Reorder app-one up via header Move up button -> app-one becomes slot 0 without reloading iframe1.
+    await act(async () => {
+      surface(app1.app_id)?.querySelector<HTMLButtonElement>('[data-testid="workspace-app-move-up-btn"]')?.click();
+    });
+    expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-one", "app-three", "app-two"]);
+    expect(surface(app1.app_id)?.getAttribute("data-dock-index")).toBe("0");
+    expect(surface(app1.app_id)?.querySelector("iframe")).toBe(iframe1);
+
+    // Pop out app-two to OS window -> leaves app-one and app-three stacked cleanly!
+    await act(async () => {
+      surface(app2.app_id)?.querySelector<HTMLButtonElement>('[data-testid="workspace-app-popout-btn"]')?.click();
+      await Promise.resolve();
+    });
+    expect(mockNative.openWindow).toHaveBeenCalledWith(expect.objectContaining({ appId: "app-two" }));
+    expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-one", "app-three"]);
+
+    // Redocking app-two from OS window with target_mode="docked" puts it back in the right stack!
+    await act(async () => {
+      mockNative.fireRedock("app-two", "ws-1", "docked");
+    });
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+    expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-one", "app-three", "app-two"]);
+
+    // Undocking app-two to full tab preserves app-one and app-three in the right stack!
+    await act(async () => {
+      surface(app2.app_id)?.querySelector<HTMLButtonElement>('[data-testid="workspace-app-full-btn"]')?.click();
+    });
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe("app-two");
+    expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-one", "app-three"]);
+
+    // External stop of app-three removes it from the stack cleanly, leaving app-one full-height docked.
+    await act(async () => {
+      __seedAllAppsForTest({ active: [app1, app2], saved: [] });
+      __seedWorkspaceAppsForTest("ws-1", { active: [app1, app2], saved: [] });
+      await Promise.resolve();
+    });
+    expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-one"]);
+    expect(host.querySelector('[data-testid="workspace-app-dock-stack-divider-0"]')).toBeNull();
   });
 });

@@ -175,6 +175,28 @@ pub(super) fn configure_window_browser_arguments(
     Ok(())
 }
 
+pub(crate) fn resolved_window_browser_arguments(
+    app: &codeterm_client_shell::app_runtime::AppHandle,
+) -> Option<String> {
+    let configured = app
+        .config()
+        .app
+        .windows
+        .first()
+        .and_then(|window| window.additional_browser_args.as_deref());
+    let mode = app
+        .try_state::<crate::ClientStartupOptions>()
+        .map(|options| options.local_webview_diagnostics)
+        .unwrap_or_default();
+    let Some(supervisor) = app.try_state::<ShellSupervisor>() else {
+        return configured.map(str::to_owned);
+    };
+    window_browser_arguments(configured, mode, &supervisor.diagnostics_preflight)
+        .ok()
+        .flatten()
+        .or_else(|| configured.map(str::to_owned))
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct WindowEpoch {
     generation: u64,
