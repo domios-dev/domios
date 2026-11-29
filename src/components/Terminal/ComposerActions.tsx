@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { ComposerActionButton } from "./ComposerActionButton";
 import { ComposerAttachButton } from "./ComposerAttachButton";
 import { ComposerInputShell } from "./ComposerInputShell";
@@ -35,6 +35,7 @@ interface Props {
   liveTranscriptOnTap?: boolean;
   spaceArming?: boolean;
   spacePop?: boolean;
+  onComposerHiddenChange?: (hidden: boolean) => void;
 }
 
 export function ComposerActions(props: Props) {
@@ -67,6 +68,7 @@ function ComposerActionsBody({
   liveTranscriptOnTap,
   spaceArming = false,
   spacePop = false,
+  onComposerHiddenChange,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const uploads = useAttachmentUploads(onAttach);
@@ -80,6 +82,10 @@ function ComposerActionsBody({
     onError,
     persistBlob: voiceUploads.store,
   });
+
+  useEffect(() => {
+    onComposerHiddenChange?.(voiceUi.composerHidden);
+  }, [voiceUi.composerHidden, onComposerHiddenChange]);
 
   const attachButton = canAttach && !voiceUi.isPreview
     && <ComposerAttachButton uploading={uploads.busy} onClick={() => fileRef.current?.click()} />;

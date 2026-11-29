@@ -512,5 +512,6 @@
   "packages/chat-ui/src/collapsibleMessageModel.test.ts",
   "packages/chat-ui/src/CollapsibleMessageBody.stress.test.tsx",
   "src/components/Gallery/ChatShowcase.test.tsx",
-  "src/components/Apps/WorkspaceApps.test.tsx"
+  "src/components/Apps/WorkspaceApps.test.tsx",
+  "src/components/Terminal/PromptSuggestion.test.tsx"
 ]
