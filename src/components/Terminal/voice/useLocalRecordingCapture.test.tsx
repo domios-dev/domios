@@ -125,6 +125,7 @@ function lease(leaseId: string, generation: number): LocalRecordingCaptureLease 
 
 async function main() {
   const bridge = await import("../../../lib/bridge");
+  const { ensurePluginSnapshot, __resetPluginSnapshotStoreForTest } = await import("../../../lib/pluginSnapshotStore");
   const { useLocalRecordingCapture } = await import("./useLocalRecordingCapture");
   const { useComposerVoice } = await import("./useComposerVoice");
   const { LocalRecordingCaptureStatus } = await import("./LocalRecordingCaptureStatus");
@@ -191,6 +192,9 @@ async function main() {
   });
   bridge.__setInvokeForTest(async <T,>(command: string, args: Record<string, unknown> = {}) => {
     invocations.push({ command, args });
+    if (command === "plugin_manager_snapshot") {
+      return { plugins: [{ id: hostStatus.pluginId, capabilities: { local_recording_trigger: true } }] } as T;
+    }
     if (command === "local_recording_status") return (deferredStatus ? deferredStatus.promise : hostStatus) as T;
     if (command === "local_recording_cancel") {
       return undefined as T;
@@ -268,9 +272,15 @@ async function main() {
   };
 
   try {
+    const disabledStatus = hostStatus;
+    hostStatus = { ...hostStatus, enabled: true, devicesSelected: false };
     await render();
+    await act(async () => { await ensurePluginSnapshot(); });
     await flushAct();
     assert.equal(listeners.size, 4, "desktop status, capture, invalidation and receiver binding events are installed");
+    assert.equal(current().setupPluginId, hostStatus.pluginId, "startup offers selection without a status event");
+    await act(async () => emit("local-recording-status", disabledStatus));
+    assert.equal(current().setupPluginId, null, "disabling clears the startup setup");
     emit("local-recording-capture", { kind: "start", capture: lease("disabled-start", 1) });
     await flushAct();
     assert.equal(mediaCalls.length, 0, "disabled START cannot acquire audio");
@@ -560,6 +570,7 @@ async function main() {
     hookWindow.happyDOM.abort();
     bridge.__setInvokeForTest(null);
     bridge.__setListenForTest(null);
+    __resetPluginSnapshotStoreForTest();
     forgetChatSendsInMemory();
     resetCaptureOwnershipForTest();
     restoreGlobals();
