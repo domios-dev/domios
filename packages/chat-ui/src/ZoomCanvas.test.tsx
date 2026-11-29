@@ -82,7 +82,7 @@ test("image selection and navigation preserve the camera, and reopening restores
   const fitted = layer.style.transform;
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Previous image"]')!.click());
   assert.equal(layer.style.transform, fitted);
-  assert(document.querySelector('[aria-label="Save a"]'));
+  assert(document.querySelector('[aria-label="Actions for a"]'));
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Fit all"]')!.click());
   assert.equal(layer.style.transform, fitted);
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="View b"]')!.click());
@@ -167,6 +167,7 @@ test("fullscreen retains denied gallery slots without loading or offering their 
   await act(async () => root.render(<ImageFullscreen image={images[1]} images={images} anchorRef={{ current: host }} onClose={() => {}} />));
   assert.equal(document.querySelectorAll('[aria-label="Zoomable canvas"] img').length, 1);
   assert(document.querySelector('[aria-label="denied not available"]'));
+  assert.equal(document.querySelector('[aria-label="Actions for denied"]'), null);
   assert.equal(document.querySelector('[aria-label="Save denied"]'), null);
   await act(async () => root.unmount()); host.remove();
 });
@@ -246,7 +247,7 @@ test("phone fullscreen frames the clicked image once at readable scale and keeps
     await act(async () => root.render(<ImageFullscreen image={images[17]} images={images} anchorRef={{ current: host }} onClose={() => {}} />));
     const layer = document.querySelector('[aria-label="Zoomable canvas"]')!.firstElementChild as HTMLElement;
     await act(async () => { images.forEach((_, index) => loadImage(layer, index)); });
-    assert(document.querySelector('[aria-label="Save 17"]'));
+    assert(document.querySelector('[aria-label="Actions for 17"]'));
     assert.equal(document.querySelector('[aria-label="Fit all"]')?.getAttribute("aria-pressed"), "false");
     assert(Number(/scale\(([^)]+)\)/.exec(layer.style.transform)![1]) > 0.3);
     const initial = layer.style.transform;
@@ -294,7 +295,7 @@ test("canvas keyboard controls navigate and zoom with accessible focus", async (
     region.focus(); assert.equal(document.activeElement, region);
     const key = (code: string) => region.dispatchEvent(new window.KeyboardEvent("keydown", { code, bubbles: true, cancelable: true }));
     await act(async () => key("ArrowRight"));
-    assert(document.querySelector('[aria-label="Save b"]'));
+    assert(document.querySelector('[aria-label="Actions for b"]'));
     await act(async () => key("Equal"));
     await act(async () => key("Digit0"));
     assert.equal(document.querySelector('[aria-label="Zoom level"]')!.textContent, "100%");
@@ -387,8 +388,13 @@ test("image header keeps actions in reading order, exposes only a path tooltip, 
     assert.equal(header.querySelector('[title="C:/images/header-first.png"]')?.getAttribute("aria-label"), "Image header-first.png");
     assert(!header.textContent?.includes("C:/images/"));
     assert.deepEqual(Array.from(header.querySelectorAll("button, a")).map(node => node.getAttribute("aria-label")), [
-      "Previous image", "Next image", "Fit all", "Zoom out", "Reset to 100%", "Zoom in", "Save header-first.png", "Close image",
+      "Previous image", "Next image", "Fit all", "Zoom out", "Reset to 100%", "Zoom in", "Actions for header-first.png", "Close image",
     ]);
+    await act(async () => header.querySelector<HTMLButtonElement>('[aria-label="Actions for header-first.png"]')!.click());
+    assert(document.querySelector('[aria-label="Save header-first.png"]'));
+    await act(async () => document.dispatchEvent(new window.KeyboardEvent("keydown", { code: "Escape", bubbles: true })));
+    assert.equal(document.querySelector('[aria-label="Save header-first.png"]'), null);
+    assert.equal(closed, false, "Escape closes the open menu before closing the fullscreen lightbox");
     assert.equal(header.querySelectorAll('[title="Reset to 100%"]').length, 1);
     const region = document.querySelector('[aria-label="Zoomable canvas"]')!;
     await act(async () => region.dispatchEvent(new window.KeyboardEvent("keydown", { code: "ArrowRight", bubbles: true })));

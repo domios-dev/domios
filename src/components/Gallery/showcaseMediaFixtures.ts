@@ -17,6 +17,7 @@ export const SHOWCASE_PATHS = {
   modelPoster: "/showcase/media/crystal-poster.png",
   canvasBoard: "/showcase/boards/media-review.canvas.json",
   docRelease: "/showcase/docs/release-notes.md",
+  docMetricsCsv: "/showcase/docs/render-benchmarks.csv",
   pageHtml: "/showcase/pages/telemetry-overview.html",
   userScreenshot: "/showcase/attachments/viewport-diff.png",
   userSpecFile: "/showcase/attachments/render-pipeline.toml",
@@ -647,15 +648,31 @@ This local document preview (\`<ds-document />\`) renders Markdown directly thro
 - **Media Lease & Inspector**: \`<ds-video>\`, \`<ds-model3d>\`, and \`<ds-compare>\` stream through scoped leases and open in the right-side \`MediaInspectorView\`.
 - **Single-active playback**: Starting a second \`<ds-audio>\` or \`<ds-video>\` pauses the first via \`mediaCoordinator\`.
 
-| Block | Fullscreen | Side Inspector | Pick Action |
+| Block | Fullscreen | Side Inspector | Card Menu (⋮) |
 | --- | --- | --- | --- |
-| \`<ds-image>\` | Yes | — | — |
-| \`<ds-audio>\` | — | — | Yes |
-| \`<ds-video>\` | Controls | Yes | Yes |
-| \`<ds-model3d>\` | — | Yes | Yes |
-| \`<ds-compare>\` | — | Yes | Yes |
+| \`<ds-image>\` | Glass Lightbox | — | Reveal · Refresh · Copy |
+| \`<ds-audio>\` | — | — | Reveal · Refresh · Copy |
+| \`<ds-video>\` | Glass Lightbox | Yes | Reveal · Refresh · Copy |
+| \`<ds-model3d>\` | Glass Lightbox | Yes | Reveal · Refresh · Copy |
+| \`<ds-compare>\` | Glass Lightbox | Yes | Reveal · Refresh · Copy |
 | \`<ds-canvas>\` | Yes | — | — |
 `;
+
+const BENCHMARKS_CSV = [
+  "Scene,Pass,FPS,Frame_ms,Triangles,VRAM_MB,Status",
+  "Crystal Rig,ACES PBR,60.0,6.4,12480,148,Pass",
+  "Crystal Rig,Clay Preview,60.0,3.1,12480,96,Pass",
+  "Crystal Rig,Wireframe,60.0,2.4,12480,64,Pass",
+  "Turntable Wave,H.264 Decode,60.0,4.2,0,42,Pass",
+  "Lighting Study,Gallery Lightbox,60.0,1.9,0,58,Pass",
+  "Mesh Topology,Zoom 200%,60.0,2.6,0,61,Pass",
+  "Before/After Pass,Wipe 60Hz,60.0,2.1,0,74,Pass",
+  "Canvas Board,7 Mixed Items,59.8,8.7,12480,210,Pass",
+  "Transcript Stress,+100 Mixed Rows,60.0,5.3,0,88,Pass",
+  "Token Burst,30ms Append,60.0,3.8,0,72,Pass",
+  "Agent Flood,10 Inbound Cards,59.9,4.9,0,79,Pass",
+  "Wallpaper Alpha,1100px Collapse,60.0,2.2,0,52,Pass",
+].join("\n");
 
 const TELEMETRY_PAGE_HTML = `<!doctype html>
 <html lang="en">
@@ -719,7 +736,6 @@ const CANVAS_BOARD_JSON = JSON.stringify(
         after: SHOWCASE_PATHS.compareAfter,
         label: "Pass 01 → Pass 04",
         meta: "256 SPP",
-        pick: "pick-canvas-compare",
       },
       {
         id: "board-audio",
@@ -732,7 +748,6 @@ const CANVAS_BOARD_JSON = JSON.stringify(
         src: SHOWCASE_PATHS.audioWarm,
         label: "Warm Chord Take",
         meta: "22 kHz WAV",
-        pick: "pick-canvas-audio",
       },
       {
         id: "board-video",
@@ -862,6 +877,9 @@ export function createShowcaseMediaRegistry(): ShowcaseMediaRegistry {
     }
     if (path === SHOWCASE_PATHS.docRelease) {
       return { data: RELEASE_NOTES_MD, media_type: "text/markdown" };
+    }
+    if (path === SHOWCASE_PATHS.docMetricsCsv) {
+      return { data: BENCHMARKS_CSV, media_type: "text/csv" };
     }
     if (path === SHOWCASE_PATHS.userSpecFile) {
       return { data: specText, media_type: "text/plain" };

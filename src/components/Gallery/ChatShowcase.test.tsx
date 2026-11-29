@@ -109,8 +109,16 @@ describe("ChatShowcase component", () => {
     expect(el.querySelector('[data-testid="chat-ds-video"]')).not.toBeNull();
     expect(el.querySelector('[data-testid="chat-ds-model3d"]')).not.toBeNull();
     expect(el.querySelector('[data-testid="chat-ds-compare"]')).not.toBeNull();
-    expect(el.querySelector('[data-testid="chat-ds-document"]')).not.toBeNull();
+    expect(el.querySelectorAll('[data-testid="chat-ds-document"]').length).toBeGreaterThanOrEqual(2);
+    expect(el.querySelector('[data-testid="table-document-view"]')).not.toBeNull();
     expect(el.querySelector('[data-testid="chat-ds-guide"]')).not.toBeNull();
+    expect(el.querySelectorAll('button[aria-label^="Pick "]')).toHaveLength(0);
+    const mount3d = el.querySelector<HTMLButtonElement>('button[aria-label^="Load 3D viewer for "]');
+    expect(mount3d).not.toBeNull();
+    expect(mount3d?.textContent?.trim()).toBe("3D");
+    expect(el.querySelectorAll('button[aria-label^="Reveal "]')).toHaveLength(0);
+    expect(el.querySelectorAll('button[aria-label^="Reload "]')).toHaveLength(0);
+    expect(el.querySelectorAll('button[aria-label^="Actions for "]').length).toBeGreaterThanOrEqual(6);
     expect(created.length).toBeGreaterThanOrEqual(10);
 
     await act(async () => root!.unmount());
@@ -148,12 +156,22 @@ describe("ChatShowcase component", () => {
     await flush(3);
     expect(el.querySelector('[data-testid="showcase-action-toast"]')?.textContent).toContain('choice -> "Approve v3"');
 
-    // Audio pick button fires toast
-    const pickAudio = el.querySelector<HTMLButtonElement>('button[aria-label="Pick Voice Audition A — Warm Chord"]')!;
-    expect(pickAudio).not.toBeNull();
-    await act(async () => pickAudio.click());
-    await flush(3);
-    expect(el.querySelector('[data-testid="showcase-action-toast"]')?.textContent).toContain('pick -> "voice-warm-a"');
+    // Media blocks render zero Pick buttons and expose ⋮ card menus
+    expect(el.querySelector('button[aria-label^="Pick "]')).toBeNull();
+    const audioMenuBtn = el.querySelector<HTMLButtonElement>('button[aria-label="Actions for Voice Audition A — Warm Chord"]');
+    expect(audioMenuBtn).not.toBeNull();
+
+    // Open glass Fullscreen lightbox on <ds-video> and close cleanly without duplicate controls
+    const fullscreenVideo = el.querySelector<HTMLButtonElement>('button[aria-label="Fullscreen Shader Wave Turntable"]')!;
+    expect(fullscreenVideo).not.toBeNull();
+    await act(async () => fullscreenVideo.click());
+    await flush(2);
+    const videoDialog = document.querySelector('[role="dialog"][aria-label="Fullscreen Shader Wave Turntable"]');
+    expect(videoDialog).not.toBeNull();
+    expect(videoDialog?.querySelectorAll('button[aria-label="Close fullscreen viewer"]')).toHaveLength(1);
+    expect(videoDialog?.querySelectorAll('button[aria-label^="Inspect "]')).toHaveLength(0);
+    await act(async () => videoDialog!.querySelector<HTMLButtonElement>('button[aria-label="Close fullscreen viewer"]')!.click());
+    await flush(2);
 
     // Open right-side MediaInspectorView from <ds-compare> and dismiss it
     const inspectCompare = el.querySelector<HTMLButtonElement>('button[aria-label="Inspect Wireframe Pass vs ACES PBR"]')!;

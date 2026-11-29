@@ -448,12 +448,24 @@ test("local embeds retain DOM and scroll across focus, visibility, and identical
     configureLocalArtifactLoader(async (_path, kind) => kind === "image"
       ? { data: "data:image/png;base64,AQ==", media_type: "image/png" }
       : { data: "# Changed document", media_type: "text/markdown" });
-    const reloads = Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
-      .filter((button) => button.getAttribute("aria-label")?.startsWith("Reload ") || button.textContent === "Reload");
-    assert(reloads.length === 3, "each file preview exposes a reload control");
+    const pageReload = Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
+      .find((button) => button.getAttribute("aria-label")?.startsWith("Reload ") || button.textContent === "Reload");
+    assert(pageReload, "page preview exposes a reload control");
     await act(async () => {
-      reloads.forEach((button) => button.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true })));
+      pageReload.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
     });
+    for (const label of ["preview.png", "preview.md"]) {
+      const menuTrigger = host.querySelector<HTMLButtonElement>(`button[aria-label="Actions for ${label}"]`);
+      assert(menuTrigger, `${label} exposes an actions menu`);
+      await act(async () => {
+        menuTrigger.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
+      });
+      const reloadItem = document.querySelector<HTMLButtonElement>(`button[aria-label="Reload ${label}"]`);
+      assert(reloadItem, `${label} menu exposes a reload control`);
+      await act(async () => {
+        reloadItem.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
+      });
+    }
     assert(host.querySelector("iframe")?.getAttribute("srcdoc")?.includes("Changed page"), "reload renders changed page");
     assert(host.querySelector("img")?.getAttribute("src") === "data:image/png;base64,AQ==", "reload renders changed image");
     assert(host.querySelector("h1")?.textContent === "Changed document", "reload renders changed document");

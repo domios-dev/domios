@@ -97,9 +97,12 @@ export interface TasksBlockHost {
 
 export interface ChatCardMenuItem {
   label: string;
+  ariaLabel?: string;
   icon?: React.ReactNode;
   /** Present for an on/off item such as Pin. */
   checked?: boolean;
+  disabled?: boolean;
+  title?: string;
   testId?: string;
   /** What the item does, so a card's menu and its message's menu merge without duplicates (see `mergeMessageMenu`). */
   kind?: MessageMenuKind;

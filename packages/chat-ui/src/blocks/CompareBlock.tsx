@@ -3,7 +3,13 @@ import { Columns2, MoveHorizontal } from "lucide-react";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { useFullscreenViewer } from "../FullscreenOverlay";
 import { useMediaLease } from "./mediaLease";
-import { MediaActionButtons, MediaErrorNotice, mediaTitle, useMediaInspectAction, useMediaPickAction } from "./mediaBlockShared";
+import {
+  MediaErrorNotice,
+  MediaFullscreenLightbox,
+  MediaHeaderActions,
+  mediaTitle,
+  useMediaInspectAction,
+} from "./mediaBlockShared";
 import "./mediaBlocks.css";
 
 export interface CompareBlockProps {
@@ -22,16 +28,26 @@ function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
-export function CompareBlock({ before, after, label, meta, pick, bare = false, inspector = false, onOpen, source }: CompareBlockProps) {
+export function CompareBlock({
+  before,
+  after,
+  label,
+  meta,
+  bare = false,
+  inspector = false,
+  onOpen,
+  source,
+}: CompareBlockProps) {
   const tabId = useLocalArtifactTabId();
   const inFullscreen = Boolean(useFullscreenViewer());
   const title = mediaTitle(label, after);
   const beforeLease = useMediaLease(before);
   const afterLease = useMediaLease(after);
+  const cardRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const [percent, setPercent] = useState(50);
-  const pickState = useMediaPickAction("compare", pick, title, source);
+  const [fullscreen, setFullscreen] = useState(false);
   const inspectAction = useMediaInspectAction("compare");
 
   const updateFromClientX = (clientX: number) => {
@@ -82,11 +98,17 @@ export function CompareBlock({ before, after, label, meta, pick, bare = false, i
   const failed = beforeLease.status === "error" ? beforeLease : afterLease.status === "error" ? afterLease : null;
 
   const handleInspect = () => {
-    inspectAction.inspect({ kind: "compare", tabId, before, after, label, meta, pick, source });
+    inspectAction.inspect({ kind: "compare", tabId, before, after, label, meta, source });
+  };
+
+  const retryBoth = () => {
+    beforeLease.retry();
+    afterLease.retry();
   };
 
   return (
     <section
+      ref={cardRef}
       data-testid="chat-ds-compare"
       aria-label={`Compare: ${title}`}
       className={`ct-media-card${bare ? " ct-media-card--bare" : ""}${inspector ? " ct-media-card--inspector" : ""}`}
@@ -96,12 +118,18 @@ export function CompareBlock({ before, after, label, meta, pick, bare = false, i
           <Columns2 size={14} aria-hidden className="shrink-0 opacity-70" />
           <span className="ct-media-card__title" title={`${before} vs ${after}`}>{title}</span>
           {meta && <span className="ct-media-card__meta">{meta}</span>}
-          <MediaActionButtons
+          <MediaHeaderActions
             label={title}
-            pick={pick}
-            pickState={pickState}
+            path={after}
+            tabId={tabId}
             showInspect={!inspector && !inFullscreen && inspectAction.canInspect}
             onInspect={handleInspect}
+            showFullscreen={!inspector && !inFullscreen}
+            onFullscreen={() => {
+              setFullscreen(true);
+              onOpen?.();
+            }}
+            onRefresh={retryBoth}
           />
         </header>
       )}
@@ -139,17 +167,25 @@ export function CompareBlock({ before, after, label, meta, pick, bare = false, i
           </div>
         </div>
       ) : failed ? (
-        <MediaErrorNotice
-          message={failed.error}
-          onRetry={() => {
-            beforeLease.retry();
-            afterLease.retry();
-          }}
-        />
+        <MediaErrorNotice message={failed.error} onRetry={retryBoth} />
       ) : (
         <div role="status" className="p-6 text-center text-xs text-[var(--ct-muted-fg)]">Loading comparison…</div>
       )}
-      {pickState.error && <MediaErrorNotice message={pickState.error} />}
+      {!bare && !inspector && !inFullscreen && fullscreen && (
+        <MediaFullscreenLightbox
+          open={fullscreen}
+          onClose={() => setFullscreen(false)}
+          returnFocusRef={cardRef}
+          icon={<Columns2 size={14} />}
+          label={title}
+          meta={meta}
+          path={after}
+          tabId={tabId}
+          onRefresh={retryBoth}
+        >
+          <CompareBlock before={before} after={after} label={label} meta={meta} bare inspector source={source} />
+        </MediaFullscreenLightbox>
+      )}
     </section>
   );
 }

@@ -10,7 +10,6 @@ export interface MediaInspectorTarget {
   clip?: string;
   label?: string;
   meta?: string;
-  pick?: string;
   source?: string;
 }
 

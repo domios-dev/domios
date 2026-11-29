@@ -54,7 +54,7 @@ say a plugin is installed when its card shows otherwise.
 | `<ds-checklist id="getting-started" />` | Show a setup checklist whose steps tick themselves; `getting-started` for a new user. |
 | `<ds-tasks plan="pl_example" />` | Show plan tasks grouped by status, live from the plan. |
 | `<ds-canvas src="ABSOLUTE_PATH.canvas.json" />` | Show images, media, 3D, compare, HTML cards and notes together on a board kept in a file that agents and the owner both edit. |
-| `<ds-audio src="ABSOLUTE_PATH" label="..." meta="..." pick="..." />` | Play an audio clip or voice audition inline with Range streaming and optional pick button. |
+| `<ds-audio src="ABSOLUTE_PATH" label="..." meta="..." />` | Play an audio clip or voice audition inline with Range streaming. |
 | `<ds-video src="ABSOLUTE_PATH" poster="..." label="..." meta="..." />` | Play a video render inline with Range streaming, offscreen auto-pause and side inspector. |
 | `<ds-model3d src="ABSOLUTE_PATH.glb" poster="..." clip="..." label="..." meta="..." />` | Preview an animated 3D `.glb` model with click-to-mount WebGL, NLA clips and side inspector. |
 | `<ds-compare before="ABS_A" after="ABS_B" label="..." />` | Compare two raster images with an interactive before/after wipe slider and side inspector. |
@@ -193,8 +193,8 @@ sandboxed HTML cards and notes:
 
 A canvas file has 1 to 64 items. `kind` is:
 
-- `image`, `page`, `document`, `audio`, `video`, or `model3d` with an absolute `src` (media items may also include optional `poster`, `clip`, `label`, `meta`, and `pick` matching their standalone chat blocks);
-- `compare` with absolute `before` and `after` raster image paths (plus optional `label`, `meta`, and `pick`);
+- `image`, `page`, `document`, `audio`, `video`, or `model3d` with an absolute `src` (media items may also include optional `poster`, `clip`, `label`, and `meta` matching their standalone chat blocks);
+- `compare` with absolute `before` and `after` raster image paths (plus optional `label` and `meta`);
 - `html` with an `html` body that runs in the same sandbox as `ds-html`; or
 - `note` with `markdown`.
 
@@ -323,37 +323,37 @@ and Home to fit. Mermaid remains vector artwork at every zoom.
 
 Use passive media blocks at a Markdown block boundary to play audio, video, animated 3D `.glb`
 models, and interactive before/after comparisons directly in chat. All four blocks support optional
-`label`, `meta`, `pick`, `caption`, and `title` attributes. When `pick` is set, the card adds a
-button that submits that label once as the user's reply in chat.
+`label`, `meta`, `caption`, and `title` attributes. Media blocks are display and inspection blocks
+with no inline pick button; ask the user to choose with a standalone `<ds-choice>` block.
 
 ### `ds-audio`
 
 ```text
-<ds-audio src="/absolute/take-02.wav" label="Take 2 — warm baritone" meta="0:14 · 48kHz WAV" pick="Use take 2" />
+<ds-audio src="/absolute/take-02.wav" label="Take 2 — warm baritone" meta="0:14 · 48kHz WAV" />
 ```
 
 Renders an inline audio player with `preload="metadata"`, play/pause, scrub timeline, duration, and
-optional `pick` button. Adjacent `<ds-audio>` cards group cleanly for side-by-side voice auditions.
+card actions menu. Adjacent `<ds-audio>` cards group cleanly for side-by-side voice auditions.
 Starting any `<ds-audio>` or `<ds-video>` pauses all other active audio/video players.
 
 ### `ds-video`
 
 ```text
-<ds-video src="/absolute/shot-04.mp4" poster="/absolute/shot-04-poster.png" label="Shot 04 — final grade" meta="9:16 · 1080x1920" pick="Approve shot 04" />
+<ds-video src="/absolute/shot-04.mp4" poster="/absolute/shot-04-poster.png" label="Shot 04 — final grade" meta="9:16 · 1080x1920" />
 ```
 
 Renders a Range-streamed `<video controls>` player with `preload="metadata"`, optional `poster`
-thumbnail, vertical 9:16 max-height clamping, single active playback, automatic pause when scrolled
-out of view, optional `pick`, and an **Inspect** button.
+thumbnail, steady locked inline aspect frame, single active playback, automatic pause when scrolled
+out of view, fullscreen lightbox, and an **Inspect** button.
 
 ### `ds-model3d`
 
 ```text
-<ds-model3d src="/absolute/hero-rig.glb" poster="/absolute/hero-thumb.png" clip="Idle_Loop" label="Hero rig v3" meta="12k tris · 3 NLA clips" pick="Lock rig v3" />
+<ds-model3d src="/absolute/hero-rig.glb" poster="/absolute/hero-thumb.png" clip="Idle_Loop" label="Hero rig v3" meta="12k tris · 3 NLA clips" />
 ```
 
 Renders a lightweight **click-to-mount** preview card (`poster` image or 3D placeholder, play/mount
-trigger, and **Inspect** button). Chat never auto-mounts WebGL while scrolling.
+trigger, fullscreen lightbox, and **Inspect** button). Chat never auto-mounts WebGL while scrolling.
 
 Clicking the card loads the interactive Three.js `.glb` viewer on demand with orbit controls,
 embedded **NLA animation clips** (`clip` picks the default clip; an in-viewer clip selector and
@@ -365,12 +365,12 @@ renderer, geometries, materials, and textures.
 ### `ds-compare`
 
 ```text
-<ds-compare before="/absolute/before.png" after="/absolute/after.png" label="Denoise pass" meta="Before / After" pick="Keep denoised" />
+<ds-compare before="/absolute/before.png" after="/absolute/after.png" label="Denoise pass" meta="Before / After" />
 ```
 
 Requires absolute `before` and `after` raster image paths. Renders an interactive wipe slider
-supporting pointer drag and keyboard `ArrowLeft`/`ArrowRight`, optional `pick`, and an **Inspect**
-button.
+supporting pointer drag and keyboard `ArrowLeft`/`ArrowRight`, fullscreen lightbox, and an
+**Inspect** button.
 
 ### Right-side inspector
 
@@ -396,4 +396,4 @@ leases instead of base64-in-DOM or Bearer tokens in URLs.
 - **Mesh streaming:** Remote Mesh tabs stream passive media on demand with Range header forwarding
   and chunked piping (no full-file buffering or upfront cross-host copy required).
 
-<!-- revision: 20 -->
+<!-- revision: 21 -->

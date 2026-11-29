@@ -14,8 +14,11 @@ function ChatCardMenuButton({ label, items }: ChatCardMenuSpec) {
       className={`ct-card__menu${open || touch ? " is-shown" : ""}`}
       items={items.map((item) => ({
         label: item.label,
+        "aria-label": item.ariaLabel,
         icon: item.icon,
         checked: item.checked,
+        disabled: item.disabled,
+        title: item.title,
         onClick: item.onSelect,
         "data-testid": item.testId,
       }))}

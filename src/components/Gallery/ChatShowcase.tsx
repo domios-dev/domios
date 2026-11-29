@@ -32,6 +32,7 @@ import { DEFAULT_THEME, isLightColor, themeToCSS } from "../../lib/themeCss";
 import { wallpaperRenderStyle } from "../../lib/chatWallpaper";
 import { ChatWallpaperBackdrop, ChatWallpaperContext } from "../Terminal/ChatWallpaperBackdrop";
 import { ChatDeliveryState } from "../Terminal/ChatDeliveryState";
+import { renderChatCardMenu } from "../Terminal/ChatCardMenu";
 import { MediaInspectorView } from "../Terminal/tabPanel/MediaInspectorView";
 import { SidePanelFrame } from "../Canvas/planView/SidePanelFrame";
 import { AgentIcon } from "../AgentIcon";
@@ -460,6 +461,7 @@ export function ChatShowcase() {
   const blockHost = useMemo<ChatBlockHost>(
     () => ({
       mentionTabId: SHOWCASE_TAB_ID,
+      renderMenu: renderChatCardMenu,
       mentions: {
         binding: mentionBinding,
         open: (key) => {
@@ -481,10 +483,6 @@ export function ChatShowcase() {
           if (accepted) fireAction(`Action fired: choice -> "${label}"`);
           return accepted;
         },
-      },
-      pick: async (value, ctx) => {
-        const suffix = ctx?.label ? ` (${ctx.label})` : "";
-        fireAction(`Action fired: pick -> "${value}"${suffix}`);
       },
       askAbout: (request) => {
         fireAction(`Action fired: askAbout -> "${request.title}"`);
@@ -511,6 +509,7 @@ export function ChatShowcase() {
     <div
       data-testid="chat-showcase"
       data-theme={themeMode}
+      data-ct-theme={themeMode}
       data-wallpaper={wallpaperOn ? "on" : "off"}
       className="flex h-screen w-screen flex-col overflow-hidden"
       style={{

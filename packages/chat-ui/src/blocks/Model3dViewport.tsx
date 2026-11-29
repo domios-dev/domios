@@ -358,17 +358,23 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
   };
 
   return (
-    <>
-      <div className="ct-media-3d__stage" data-testid="model3d-viewport" aria-label={`Interactive 3D viewer: ${title}`}>
-        <div ref={hostRef} className="ct-media-3d__canvas-host" />
-        {status === "loading" && (
-          <div role="status" className="relative z-[1] rounded bg-[var(--ct-surface)] px-3 py-1.5 text-xs text-[var(--ct-muted-fg)]">
-            Loading 3D model…
-          </div>
-        )}
-      </div>
-      {error && <MediaErrorNotice message={error} />}
-      <div className="ct-media-3d__toolbar">
+    <div className="ct-media-3d__stage" data-testid="model3d-viewport" aria-label={`Interactive 3D viewer: ${title}`}>
+      <div ref={hostRef} className="ct-media-3d__canvas-host" />
+      {status === "loading" && (
+        <div role="status" className="relative z-[1] rounded-full border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3 py-1.5 text-xs text-[var(--ct-muted-fg)]">
+          Loading 3D model…
+        </div>
+      )}
+      {error && (
+        <div className="relative z-[2] max-w-[90%]">
+          <MediaErrorNotice message={error} />
+        </div>
+      )}
+      <div
+        className="ct-media-3d__toolbar"
+        onPointerDown={(event) => event.stopPropagation()}
+        onWheel={(event) => event.stopPropagation()}
+      >
         <div role="group" aria-label="Lighting preset" className="ct-media-3d__group">
           {LIGHTING_PRESETS.map((preset) => (
             <button
@@ -428,6 +434,6 @@ export default function Model3dViewport({ url, clip, title, onSuspend }: Model3d
           <span>Unload 3D</span>
         </button>
       </div>
-    </>
+    </div>
   );
 }

@@ -49,7 +49,7 @@ export const SHOWCASE_SECTIONS: readonly ShowcaseSectionMeta[] = [
     id: "sec-blocks",
     label: "6. Rich <ds-*> Blocks",
     shortLabel: "<ds-*> Blocks",
-    description: "Image gallery, Audio auditions, Video, 3D GLB + 2 NLA clips, Compare slider, Canvas, Choice, HTML, Document, Page, Guide.",
+    description: "Image gallery, Audio, Video, 3D GLB + 2 NLA clips, Compare slider, Canvas, Choice, HTML, Markdown & CSV Table Documents, Page, Guide.",
   },
 ] as const;
 
@@ -244,7 +244,7 @@ Key checks covered in this pass:
 | --- | --- | --- |
 | Assistant text | \`1100px\` fade mask | \`Full view\` / \`Collapse\` |
 | Code block | \`20 lines\` preview | Copy · Expand · Fullscreen |
-| Media cards | Bounded stage | Play · Pick · Inspect |`,
+| Media cards | Locked 16:9 stage | Play · Inspect · Fullscreen · ⋮ |`,
 };
 
 export const ASSISTANT_LONG_CONTENT = `## Comprehensive v24 Chat Surface Architecture & Visual Walkthrough
@@ -696,35 +696,35 @@ export const RICH_BLOCK_MESSAGES: readonly NormalizedChatMessage[] = [
     id: "sc-block-audio",
     type: "assistant",
     timestamp: ts(41),
-    content: `**\`<ds-audio>\` Voice Auditions** — press Play on both to verify single-active-playback and click **Pick** to fire the showcase toast:
+    content: `**\`<ds-audio>\` Voice Auditions** — press Play on both to verify single-active-playback and open the \`⋮\` card menu for file actions:
 
-<ds-audio src="${SHOWCASE_PATHS.audioWarm}" label="Voice Audition A — Warm Chord" meta="22 kHz PCM WAV · 2.2s" pick="voice-warm-a" />
+<ds-audio src="${SHOWCASE_PATHS.audioWarm}" label="Voice Audition A — Warm Chord" meta="22 kHz PCM WAV · 2.2s" />
 
-<ds-audio src="${SHOWCASE_PATHS.audioBright}" label="Voice Audition B — Bright Arpeggio" meta="22 kHz PCM WAV · 2.2s" pick="voice-bright-b" />`,
+<ds-audio src="${SHOWCASE_PATHS.audioBright}" label="Voice Audition B — Bright Arpeggio" meta="22 kHz PCM WAV · 2.2s" />`,
   },
   {
     id: "sc-block-video",
     type: "assistant",
     timestamp: ts(42),
-    content: `**\`<ds-video>\`** — real offline H.264 MP4 with poster, scrub bar, offscreen auto-pause, Pick, and right-side **Inspect**:
+    content: `**\`<ds-video>\`** — real offline H.264 MP4 with locked 16:9 inline frame on Play, offscreen auto-pause, right-side **Inspect**, and glass **Fullscreen**:
 
-<ds-video src="${SHOWCASE_PATHS.videoTurntable}" poster="${SHOWCASE_PATHS.videoPoster}" label="Shader Wave Turntable" meta="H.264 · 160×96 · 2.5s" pick="video-turntable-v1" />`,
+<ds-video src="${SHOWCASE_PATHS.videoTurntable}" poster="${SHOWCASE_PATHS.videoPoster}" label="Shader Wave Turntable" meta="H.264 · 160×96 · 2.5s" />`,
   },
   {
     id: "sc-block-model3d",
     type: "assistant",
     timestamp: ts(43),
-    content: `**\`<ds-model3d>\`** — click **▶ 3D** to mount the live binary glTF 2.0 crystal with **2 NLA animation clips** (\`Spin_Idle\`, \`Bounce_Pulse\`), lighting presets, PBR/Clay/Wire shading, and **Inspect**:
+    content: `**\`<ds-model3d>\`** — click **▶ 3D** to mount the live binary glTF 2.0 crystal inside the locked frame with **2 NLA animation clips** (\`Spin_Idle\`, \`Bounce_Pulse\`), lighting presets, PBR/Clay/Wire shading, **Inspect**, and **Fullscreen**:
 
-<ds-model3d src="${SHOWCASE_PATHS.modelCrystal}" poster="${SHOWCASE_PATHS.modelPoster}" clip="Spin_Idle" label="Faceted Crystal Rig" meta="glTF 2.0 (.glb) · 2 NLA clips" pick="model-crystal-v3" />`,
+<ds-model3d src="${SHOWCASE_PATHS.modelCrystal}" poster="${SHOWCASE_PATHS.modelPoster}" clip="Spin_Idle" label="Faceted Crystal Rig" meta="glTF 2.0 (.glb) · 2 NLA clips" />`,
   },
   {
     id: "sc-block-compare",
     type: "assistant",
     timestamp: ts(44),
-    content: `**\`<ds-compare>\`** — drag the wipe handle (or focus slider and press \`←\` / \`→\`), click **Pick**, or open in right-side **Inspect**:
+    content: `**\`<ds-compare>\`** — drag the wipe handle (or focus slider and press \`←\` / \`→\`), open **Fullscreen**, or inspect side-by-side:
 
-<ds-compare before="${SHOWCASE_PATHS.compareBefore}" after="${SHOWCASE_PATHS.compareAfter}" label="Wireframe Pass vs ACES PBR" meta="4 SPP → 256 SPP" pick="compare-pbr-approved" />`,
+<ds-compare before="${SHOWCASE_PATHS.compareBefore}" after="${SHOWCASE_PATHS.compareAfter}" label="Wireframe Pass vs ACES PBR" meta="4 SPP → 256 SPP" />`,
   },
   {
     id: "sc-block-canvas",
@@ -762,7 +762,9 @@ export const RICH_BLOCK_MESSAGES: readonly NormalizedChatMessage[] = [
     id: "sc-block-doc-page-guide",
     type: "assistant",
     timestamp: ts(49),
-    content: `**\`<ds-document>\`, \`<ds-page>\`, and \`<ds-guide>\`** — offline file previews with Fullscreen + interactive Guide card:
+    content: `**\`<ds-document>\` (Markdown & Interactive CSV Table), \`<ds-page>\`, and \`<ds-guide>\`** — offline file previews with sorting/filtering table, Fullscreen, \`⋮\` menu, and interactive Guide card:
+
+<ds-document src="${SHOWCASE_PATHS.docMetricsCsv}" />
 
 <ds-document src="${SHOWCASE_PATHS.docRelease}" />
 

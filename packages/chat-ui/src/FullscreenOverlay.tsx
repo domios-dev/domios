@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
+import "./fullscreenGlass.css";
 
 let fullscreenDepth = 0;
 let previousBodyOverflow = "";
@@ -24,7 +25,7 @@ export function useFullscreenKeyboard(open: boolean, ref: RefObject<HTMLDivEleme
     document.body.style.overflow = "hidden";
     (ref.current?.querySelector<HTMLElement>("[data-fullscreen-autofocus]") ?? ref.current?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
     const handle = (event: KeyboardEvent) => {
-      if (dialog && (event.code === "Escape" || event.key === "Escape") && ref.current?.querySelector("[data-anchored-popover]")) return;
+      if ((event.code === "Escape" || event.key === "Escape") && ref.current?.querySelector("[data-anchored-popover]")) return;
       const focusedDialog = document.activeElement?.closest('[role="dialog"][aria-modal="true"]');
       if (focusedDialog && focusedDialog !== ref.current) return;
       if (event.code === "Escape" || event.key === "Escape") {
@@ -59,7 +60,7 @@ export function useFullscreenKeyboard(open: boolean, ref: RefObject<HTMLDivEleme
   }, [open, ref, returnFocusRef, dialogRef]);
 }
 
-export function FullscreenOverlay({ panelRef, label, onClose, children, returnFocusRef, closeButton = true, open, header }: {
+export function FullscreenOverlay({ panelRef, label, onClose, children, returnFocusRef, closeButton = true, open, header, variant = "default" }: {
   panelRef: RefObject<HTMLDivElement | null>;
   closeButton?: boolean;
   label: string;
@@ -68,19 +69,43 @@ export function FullscreenOverlay({ panelRef, label, onClose, children, returnFo
   children: ReactNode;
   open?: boolean;
   header?: ReactNode;
+  variant?: "default" | "lightbox";
 }) {
   const viewer = useFullscreenViewer();
   const portalHost = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const expanded = open ?? true;
+  const isLightbox = variant === "lightbox";
   useFullscreenKeyboard(expanded, panelRef, onClose, returnFocusRef, open === undefined ? undefined : dialogRef);
   const content = (
     <FullscreenViewerContext.Provider value={expanded ? panelRef : viewer}>
-    <div ref={panelRef} className={expanded ? "ct-chat-fullscreen fixed z-[60] bg-black/85 backdrop-blur-sm" : undefined} style={expanded ? { inset: 0, padding: "max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom))" } : { display: "contents" }} onClick={expanded ? (event) => { if (open === undefined || event.target === event.currentTarget) onClose(); } : undefined} role={expanded ? "dialog" : undefined} aria-modal={expanded ? true : undefined} aria-label={expanded ? label : undefined}>
-      <div className={expanded ? "relative mx-auto flex h-full w-full flex-col border border-[var(--ct-border)] bg-[var(--ct-bg)] p-2 shadow-2xl" : undefined} style={expanded ? undefined : { display: "contents" }} onClick={(event) => event.stopPropagation()}>
+    <div
+      ref={panelRef}
+      className={expanded ? "ct-chat-fullscreen ct-fullscreen-backdrop fixed z-[60]" : undefined}
+      style={expanded ? { inset: 0, padding: isLightbox ? "env(safe-area-inset-top) 0 env(safe-area-inset-bottom)" : "max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom))" } : { display: "contents" }}
+      onClick={expanded ? (event) => { if (open === undefined || event.target === event.currentTarget) onClose(); } : undefined}
+      role={expanded ? "dialog" : undefined}
+      aria-modal={expanded ? true : undefined}
+      aria-label={expanded ? label : undefined}
+    >
+      <div
+        className={expanded ? `relative mx-auto flex h-full w-full flex-col ${isLightbox ? "ct-fullscreen-shell--lightbox" : "ct-fullscreen-shell p-2"}` : undefined}
+        style={expanded ? undefined : { display: "contents" }}
+        onClick={(event) => event.stopPropagation()}
+      >
         {(header || (expanded && closeButton)) && <div className={header ? "flex shrink-0 items-center gap-2" : "flex shrink-0 justify-end pb-1"}>
           {header && <div className="min-w-0 flex-1">{header}</div>}
-          {expanded && closeButton && <button type="button" aria-label="Close fullscreen viewer" data-fullscreen-autofocus={open !== undefined ? true : undefined} onClick={onClose} style={{ minWidth: 44, minHeight: 44, flexShrink: 0, background: "var(--ct-bg)", color: "var(--ct-fg)", border: "1px solid var(--ct-border)", borderRadius: 8, display: "grid", placeItems: "center" }}><X size={20} aria-hidden /></button>}
+          {expanded && closeButton && (
+            <button
+              type="button"
+              aria-label="Close fullscreen viewer"
+              data-fullscreen-autofocus={open !== undefined ? true : undefined}
+              onClick={onClose}
+              className="ct-glass-circle"
+            >
+              <X size={16} aria-hidden />
+            </button>
+          )}
         </div>}
         <div className={expanded ? "flex min-h-0 flex-1 flex-col" : undefined} style={expanded ? undefined : { display: "contents" }}>{children}</div>
       </div>

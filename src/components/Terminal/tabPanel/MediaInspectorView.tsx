@@ -75,7 +75,6 @@ export function MediaInspectorView({
           clip={target.clip}
           label={target.label}
           meta={target.meta}
-          pick={target.pick}
           source={target.source}
           inspector
           autoMount
@@ -88,7 +87,6 @@ export function MediaInspectorView({
           poster={target.poster}
           label={target.label}
           meta={target.meta}
-          pick={target.pick}
           source={target.source}
           inspector
         />
@@ -100,7 +98,6 @@ export function MediaInspectorView({
           after={target.after}
           label={target.label}
           meta={target.meta}
-          pick={target.pick}
           source={target.source}
           inspector
         />
