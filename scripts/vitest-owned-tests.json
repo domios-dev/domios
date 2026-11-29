@@ -505,5 +505,7 @@
   "packages/chat-core/src/toolRuns.test.ts",
   "packages/chat-core/src/transcript.timeline.test.ts",
   "packages/chat-ui/src/toolcard/ToolRunCard.test.tsx",
-  "src/components/Usage/ResetCreditsSection.borrowed.test.tsx"
+  "src/components/Usage/ResetCreditsSection.borrowed.test.tsx",
+  "packages/chat-ui/src/collapsibleMessageModel.test.ts",
+  "packages/chat-ui/src/CollapsibleMessageBody.stress.test.tsx"
 ]

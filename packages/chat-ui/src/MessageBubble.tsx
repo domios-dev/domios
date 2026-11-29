@@ -32,6 +32,7 @@ import { TaskStridesBlock } from "./TaskStridesBlock";
 import { ChatNoticeCard } from "./ChatNoticeCard";
 import { BoundedMessageContent } from "./BoundedMessageContent";
 import { BoundedNoticeText } from "./BoundedNoticeText";
+import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
 import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
 import { messageRowTime } from "./messageRowTime";
@@ -476,12 +477,15 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     return (
       <div className="ct-chat-message-row ct-chat-message-row--agent mb-3 w-full min-w-0">
         <div className="ct-chat-message-column relative w-full min-w-0">
-          <div
+          <CollapsibleMessageBody
+            streaming={Boolean(streaming)}
+            contentLength={message.content.length}
+            resetKey={sourceIdentity}
             className={`min-w-0 max-w-full ${assistantText} leading-relaxed select-text cursor-text ${TEXT_WRAP_CLASS}`}
             style={{ color: "var(--ct-fg)" }}
           >
             {renderedContent}
-          </div>
+          </CollapsibleMessageBody>
         </div>
       </div>
     );
