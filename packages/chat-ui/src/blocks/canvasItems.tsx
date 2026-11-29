@@ -136,6 +136,38 @@ function TextBox({ children, scrolls, fill }: { children: ReactNode; scrolls: bo
   );
 }
 
+/** Keeps pointer drag, wheel zoom, and touch gestures inside interactive media items from panning or zooming the canvas behind them. */
+function MediaCanvasSurface({ active, children, className }: { active: boolean; children: ReactNode; className: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!active || !element) return;
+    const keepWheel = (event: WheelEvent) => event.stopPropagation();
+    const keepTouch = (event: TouchEvent) => event.stopPropagation();
+    element.addEventListener("wheel", keepWheel, { passive: true });
+    element.addEventListener("touchstart", keepTouch, { passive: true });
+    element.addEventListener("touchmove", keepTouch, { passive: true });
+    return () => {
+      element.removeEventListener("wheel", keepWheel);
+      element.removeEventListener("touchstart", keepTouch);
+      element.removeEventListener("touchmove", keepTouch);
+    };
+  }, [active]);
+  const stop = active ? (event: { stopPropagation(): void }) => event.stopPropagation() : undefined;
+  return (
+    <div
+      ref={ref}
+      data-canvas-media-surface=""
+      className={className}
+      onMouseDown={stop}
+      onPointerDown={stop}
+      onDoubleClick={stop}
+    >
+      {children}
+    </div>
+  );
+}
+
 function ItemContent({ item, live, active, interactive, theme }: { item: DsCanvasItem; live: boolean; active: boolean; interactive: boolean; theme: ThemeVars }) {
   const file = useItemFile(item);
   const label = canvasItemLabel(item);
@@ -143,10 +175,10 @@ function ItemContent({ item, live, active, interactive, theme }: { item: DsCanva
   const inlineDoc = useMemo(() => html === null ? null : buildHtmlPreviewDocument(html, theme), [html, theme]);
   const pageDoc = useMemo(() => file?.status === "ready" && file.content.kind === "html" ? buildHtmlPreviewDocument(file.content.html, theme) : null, [file, theme]);
   if (item.kind === "note") return <TextBox scrolls={active} fill><Markdown text={item.markdown} /></TextBox>;
-  if (item.kind === "audio") return <div className="h-full w-full overflow-auto"><AudioBlock src={item.src} label={item.label} meta={item.meta} bare /></div>;
-  if (item.kind === "video") return <div className="h-full w-full overflow-hidden"><VideoBlock src={item.src} poster={item.poster} label={item.label} meta={item.meta} bare /></div>;
-  if (item.kind === "model3d") return <div className="h-full w-full overflow-hidden"><Model3dBlock src={item.src} poster={item.poster} clip={item.clip} label={item.label} meta={item.meta} bare /></div>;
-  if (item.kind === "compare") return <div className="h-full w-full overflow-hidden"><CompareBlock before={item.before} after={item.after} label={item.label} meta={item.meta} bare /></div>;
+  if (item.kind === "audio") return <MediaCanvasSurface active={active} className="h-full w-full overflow-auto"><AudioBlock src={item.src} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
+  if (item.kind === "video") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><VideoBlock src={item.src} poster={item.poster} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
+  if (item.kind === "model3d") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><Model3dBlock src={item.src} poster={item.poster} clip={item.clip} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
+  if (item.kind === "compare") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><CompareBlock before={item.before} after={item.after} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
   if (file?.status === "error") return <CanvasItemFailure text={FAILURE_TEXT[item.kind]} reason={file.reason} retry={interactive ? file.retry : undefined} label={label} />;
   if (file?.status === "loading") return <div role="status" aria-label={`Loading ${label}`} className="h-full w-full" />;
   const doc = inlineDoc ?? pageDoc;
@@ -225,7 +257,8 @@ export function CanvasItemView({ placed, live, selected = false, interactive, th
 }) {
   const { item } = placed;
   const label = canvasItemLabel(item);
-  const takesInput = interactive && selected && !(edit && isLiveFrameItem(item));
+  const directMediaInput = interactive && !edit && isMediaCanvasItem(item.kind);
+  const takesInput = directMediaInput || (interactive && selected && !(edit && isLiveFrameItem(item)));
   const outline = selected ? { outline: "2px solid var(--ct-accent)" } : {};
   // The selected or moving item draws above its neighbours, so its ring and handle stay in sight; file order is unchanged.
   const raised = selected || Boolean(edit?.dragging);
@@ -241,7 +274,7 @@ export function CanvasItemView({ placed, live, selected = false, interactive, th
       onDoubleClick={edit && item.kind === "note" ? (event) => { event.stopPropagation(); edit.onOpenNote(); } : undefined}
       onClick={interactive ? (event) => { event.stopPropagation(); onSelect?.(item.id); } : undefined}>
       {editing ? <NoteEditor text={edit!.draft!} edit={edit!} /> : <ItemContent item={item} live={live && isLiveFrameItem(item)} active={takesInput} interactive={interactive} theme={theme} />}
-      {interactive && !selected && <button type="button" aria-label={`Select ${label}`} data-canvas-select="" className="absolute inset-0 border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]" style={{ cursor: "inherit" }} />}
+      {interactive && !selected && !directMediaInput && <button type="button" aria-label={`Select ${label}`} data-canvas-select="" className="absolute inset-0 border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]" style={{ cursor: "inherit" }} />}
       {edit && selected && !editing && <ResizeHandle edit={edit} />}
     </div>
   );
