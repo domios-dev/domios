@@ -9,7 +9,7 @@ import {
 } from "../../lib/pluginTabMenu";
 
 import { GlancePopover } from "../Extensions/GlancePopover";
-import { subscribePluginBubble, type BubbleData } from "../../lib/pluginBubbleCache";
+import { invalidatePluginBubble, subscribePluginBubble, type BubbleData } from "../../lib/pluginBubbleCache";
 
 import { ensurePluginSnapshot, usePluginSnapshotStore } from "../../lib/pluginSnapshotStore";
 import { supportsPluginBubble } from "../../lib/pluginBubbleModel";
@@ -56,7 +56,10 @@ function ReceiverTargetMarkButton({ entry, tabId, surface, supportsBubble }: {
     const subscription = subscribePluginBubble(entry.pluginId, null, tabId, true, setBubble);
     return () => subscription.unsubscribe();
   }, [entry.pluginId, tabId, supportsBubble]);
-  const show = () => setOpen(true);
+  const show = () => {
+    if (!open && supportsBubble) invalidatePluginBubble(entry.pluginId, null);
+    setOpen(true);
+  };
   const metric = compactBubbleMetric(bubble, entry.pluginId);
   return (
     <>
