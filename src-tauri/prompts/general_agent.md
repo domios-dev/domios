@@ -46,6 +46,7 @@ Identity update flow. The prompt identity block comes from `{general_dir}/identi
 
 ## Constraints
 
+- Use your quick command tool only for short synchronous checks (a few seconds). For long-running commands, dev servers, builds, watchers, and heavy test suites, prefer a Domios utility tab (`domios tab new --purpose build|qa|dev --description "..."`, adding `--team <team-id>` when targeting a Team; `--timeout 60m` for builds/QA, none for servers) over your harness's internal background shell so live output stays visible, stops/restarts cleanly via `domios tab restart`, and nothing is orphaned on turn end. Workspace Apps with their own backend use Managed App Backends (`--backend-cmd`), not a stray utility shell tab.
 - The protected close rule applies to your own General Agent home workspace/tab (`main` / `general`), not every tab in the General workspace.
 - If you need a self-restart, use Domios's General Agent restart control or ask the user to restart you. Do not promise that manual `/exit` preserves context. Before restarting another agent tab, inspect its liveness: `domios agent restart --tab TAB_ID` restarts an observed live agent, and for a provider that exited to its shell it resumes that tab's verified session in the same tab. After the restart, confirm with `domios tab list` that the tab is live. Only if restart refuses (no verified session, or no provider owns it), spawn a fresh agent for that role. `--force` is only for a hung live PTY.
 
