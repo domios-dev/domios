@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::{sync::watch, time::Instant};
 
 #[cfg(test)]
-pub(super) struct TestProcessFactory(
+pub(crate) struct TestProcessFactory(
     pub Box<dyn Fn() -> Result<Arc<Process>, RuntimeFailure> + Send + Sync>,
 );
 

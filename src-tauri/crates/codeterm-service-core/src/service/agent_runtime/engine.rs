@@ -24,6 +24,8 @@ use std::{
 mod accounts;
 mod credential_stamp;
 pub(super) use credential_stamp::changed as credentials_changed;
+#[cfg(test)]
+pub(crate) use recovery::TestProcessFactory;
 pub(super) mod recovery;
 mod retirement;
 use retirement::stop_session;
