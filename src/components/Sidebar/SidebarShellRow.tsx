@@ -2,7 +2,9 @@ import { isTabDragDisabled } from "./tabDragModel";
 import { memo, useContext, type ReactNode } from "react";
 import type { Tab } from "../../lib/types";
 import {
+  applyWorkspaceAppOrder,
   closeWorkspaceApp,
+  useWorkspaceAppsOrder,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
@@ -126,6 +128,8 @@ export const SidebarOwnerTabRow = memo(function SidebarOwnerTabRow({
   const wrapAttachments = (rows: ReactNode) => row.sortable === false ? rows : (
     <SortableContext items={attachments.map((tab) => `${TAB_PREFIX}${tab.id}`)} strategy={verticalListSortingStrategy}>{rows}</SortableContext>
   );
+  const tabAppOrder = useWorkspaceAppsOrder(`tab:${row.tab.id}`);
+  const orderedBoundApps = applyWorkspaceAppOrder(boundApps, tabAppOrder);
   const insetPx = attachmentInset(ownerRowInset(context, row.touchMode));
   const openBoundApp = onOpenApp ?? ((workspaceId: string, appId: string) => {
     workspaceAppsSelectionStore.openApp(workspaceId, appId);
@@ -133,7 +137,7 @@ export const SidebarOwnerTabRow = memo(function SidebarOwnerTabRow({
   const closeBoundApp = onCloseApp ?? ((appId: string) => {
     void closeWorkspaceApp(appId).catch(() => undefined);
   });
-  const extraAttachments: ExtraSurfaceAttachment[] = boundApps.map((app) => ({
+  const extraAttachments: ExtraSurfaceAttachment[] = orderedBoundApps.map((app) => ({
     id: `${APP_PREFIX}${app.app_id}`,
     node: (
       <WorkspaceAppAttachmentRow
@@ -149,8 +153,8 @@ export const SidebarOwnerTabRow = memo(function SidebarOwnerTabRow({
       />
     ),
   }));
-  const wrapExtraAttachments = (rows: ReactNode) => row.sortable === false || boundApps.length === 0 ? rows : (
-    <SortableContext items={boundApps.map((app) => `${APP_PREFIX}${app.app_id}`)} strategy={verticalListSortingStrategy}>{rows}</SortableContext>
+  const wrapExtraAttachments = (rows: ReactNode) => row.sortable === false || orderedBoundApps.length === 0 ? rows : (
+    <SortableContext items={orderedBoundApps.map((app) => `${APP_PREFIX}${app.app_id}`)} strategy={verticalListSortingStrategy}>{rows}</SortableContext>
   );
   return <SurfaceOwnerBlock ownerId={row.tab.id} attachments={attachments} extraAttachments={extraAttachments} compact={compact}
     renderOwner={renderOwner ?? ((toggle) => renderRow(row.tab, row.index, { attachmentToggle: toggle, sortable: ownerSortable && row.sortable !== false }))}

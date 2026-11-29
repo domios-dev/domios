@@ -1,21 +1,17 @@
 export const POINTER_DRAG_ACTIVATION_DISTANCE = 10;
 import type { DragEndEvent, UniqueIdentifier } from "@dnd-kit/core";
+import { sameAppScope, type AppScope } from "../../lib/workspaceApps";
 
 export interface SortableGroupData {
-  group: "workspace" | "tab" | "team" | "child" | "app" | "app-owner-drop";
+  group: "workspace" | "tab" | "team" | "child" | "app" | "app-owner-drop" | "app-scope-drop";
   groupKey: string;
-  /** Workspace id for app, tab, and owner-drop targets used by app drag-to-bind/unbind. */
   workspaceId?: string;
-  /** Controlling tab id for an app row (`null` for owner-only apps). */
   controllerTabId?: string | null;
-  /** False for attached surface rows that should not steal an app-bind drop from their owner tab. */
+  appScope?: AppScope;
+  targetScope?: AppScope;
   canBindApp?: boolean;
-  /** Prefixed ids pinned to the front of the group (the General workspace /
-   *  General tab). A drop that would not keep them leading is rejected. */
   pinnedIds?: string[];
-  /** Expands a reordered visible subset into the full order the backend expects. */
   fullOrder?: (orderedRawIds: string[]) => string[];
-  /** Expands the group's new order into the full display order of its workspace. */
   toWorkspaceOrder?: (orderedRawIds: string[]) => { workspaceId: string; orderedTabIds: string[] };
 }
 
@@ -28,13 +24,13 @@ export const TAB_PREFIX = "tab:";
 export const TEAM_PREFIX = "team:";
 export const APP_PREFIX = "app:";
 export const APP_OWNER_DROP_PREFIX = "apps-owner:";
+export const APP_SCOPE_DROP_PREFIX = "apps-scope:";
 
 export function rawId(prefixed: string): string {
   const idx = prefixed.indexOf(":");
   return idx === -1 ? prefixed : prefixed.slice(idx + 1);
 }
 
-/** Stable copy sorted by `sort_order` ascending (missing → 0). */
 export function sortByOrder<T extends { sort_order?: number }>(items: T[]): T[] {
   return [...items].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
 }
@@ -49,10 +45,22 @@ export interface ReorderHandlers {
   reorderDisplay: (args: { workspaceId: string; orderedTabIds: string[] }) => void;
   reorderApps?: (args: {
     workspaceId: string;
+    groupKey?: string;
     controllerTabId: string | null;
     orderedAppIds: string[];
   }) => void;
-  onBindApp?: (workspaceId: string, appId: string, controllerTabId: string | null) => void;
+  onBindApp?: (
+    workspaceId: string,
+    appId: string,
+    controllerTabId: string | null,
+    scope?: AppScope,
+  ) => void;
+}
+
+function resolveDragAppScope(data: SortableGroupData): AppScope | undefined {
+  if (data.appScope) return data.appScope;
+  if (data.controllerTabId) return { kind: "tab", tab_id: data.controllerTabId };
+  return undefined;
 }
 
 function commitAppDrag(
@@ -62,13 +70,13 @@ function commitAppDrag(
   overData: SortableEventData,
   handlers: ReorderHandlers,
 ): void {
-  const workspaceId = activeData.workspaceId;
-  if (!workspaceId) return;
+  const workspaceId = activeData.workspaceId ?? "";
   const appId = rawId(activeId);
   const currentController = activeData.controllerTabId ?? null;
+  const currentScope = resolveDragAppScope(activeData);
 
   if (overData.group === "app" && overData.groupKey === activeData.groupKey) {
-    if (overData.workspaceId && overData.workspaceId !== workspaceId) return;
+    if (workspaceId && overData.workspaceId && overData.workspaceId !== workspaceId) return;
     const items = activeData.sortable?.items.map(String) ?? [];
     const from = items.indexOf(activeId);
     const to = items.indexOf(overId);
@@ -77,22 +85,41 @@ function commitAppDrag(
     reordered.splice(to, 0, ...reordered.splice(from, 1));
     handlers.reorderApps?.({
       workspaceId,
+      groupKey: activeData.groupKey,
       controllerTabId: currentController,
       orderedAppIds: reordered.map(rawId),
     });
     return;
   }
 
+  if (overData.group === "app-scope-drop" || overId.startsWith(APP_SCOPE_DROP_PREFIX)) {
+    const targetScope = overData.targetScope;
+    if (!targetScope) return;
+    if (currentScope && sameAppScope(currentScope, targetScope)) return;
+    const targetController = targetScope.kind === "tab" ? targetScope.tab_id : null;
+    handlers.onBindApp?.(overData.workspaceId ?? workspaceId, appId, targetController, targetScope);
+    return;
+  }
+
   if (overData.group === "app-owner-drop" || overId.startsWith(APP_OWNER_DROP_PREFIX)) {
     const targetWorkspaceId = overData.workspaceId ?? rawId(overId);
-    if (targetWorkspaceId !== workspaceId) return;
-    if (currentController !== null) handlers.onBindApp?.(workspaceId, appId, null);
+    if (workspaceId && targetWorkspaceId !== workspaceId) return;
+    if (currentController !== null) {
+      handlers.onBindApp?.(targetWorkspaceId, appId, null, { kind: "general" });
+    }
     return;
   }
 
   if (overData.group === "app") {
-    if (overData.workspaceId && overData.workspaceId !== workspaceId) return;
-    const targetController = overData.controllerTabId ?? null;
+    const targetScope = resolveDragAppScope(overData);
+    const targetController = overData.controllerTabId ?? (targetScope?.kind === "tab" ? targetScope.tab_id : null);
+    if (targetScope) {
+      if (!currentScope || !sameAppScope(currentScope, targetScope)) {
+        handlers.onBindApp?.(overData.workspaceId ?? workspaceId, appId, targetController, targetScope);
+      }
+      return;
+    }
+    if (workspaceId && overData.workspaceId && overData.workspaceId !== workspaceId) return;
     if (currentController !== targetController) {
       handlers.onBindApp?.(workspaceId, appId, targetController);
     }
@@ -100,10 +127,11 @@ function commitAppDrag(
   }
 
   if (overId.startsWith(TAB_PREFIX) && overData.canBindApp !== false) {
-    if (overData.workspaceId && overData.workspaceId !== workspaceId) return;
     const targetTabId = rawId(overId);
-    if (targetTabId && currentController !== targetTabId) {
-      handlers.onBindApp?.(workspaceId, appId, targetTabId);
+    if (!targetTabId) return;
+    const targetScope: AppScope = { kind: "tab", tab_id: targetTabId };
+    if (currentController !== targetTabId || (currentScope && !sameAppScope(currentScope, targetScope))) {
+      handlers.onBindApp?.(overData.workspaceId ?? workspaceId, appId, targetTabId, targetScope);
     }
   }
 }
@@ -145,4 +173,3 @@ export function commitSidebarDrag(event: DragEndEvent, handlers: ReorderHandlers
     handlers.reorderTabs({ workspaceId: activeData.groupKey, orderedTabIds: ordered });
   }
 }
-

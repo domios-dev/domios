@@ -19,9 +19,6 @@ import { LockBadge } from "../billing/LockBadge";
 import { openLockedPlans } from "../billing/freeLimitGate";
 import { lockedDimClass, lockedView } from "../billing/freeLimitModel";
 import { LiveWorkspaceNavigationActions, WorkspaceNavigationActions } from "./WorkspaceNavigationActions";
-import { workspaceAppsSelectionStore } from "../../lib/workspaceApps";
-import { WorkspaceAppsSidebarList } from "../Apps/WorkspaceAppsSidebarList";
-import { sameIds } from "./SidebarPlanPeerPair";
 import type { TabStatus, Workspace } from "../../lib/types";
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
@@ -39,7 +36,6 @@ interface WorkspaceItemProps {
   onNewSession: () => void;
   onOpenMap?: () => void;
   onOpenAutomation?: () => void;
-  onOpenApps?: () => void;
   newSessionDisabled?: boolean;
   onNewAgent: (agentId: string) => void;
   canClose: boolean;
@@ -54,7 +50,6 @@ interface WorkspaceItemProps {
   touchMode?: boolean;
   countActiveJobs?: boolean;
   uiFontScale?: number;
-  workspaceTabIds?: readonly string[];
 }
 
 function WorkspaceItemInner({
@@ -69,7 +64,6 @@ function WorkspaceItemInner({
   onNewSession,
   onOpenMap,
   onOpenAutomation,
-  onOpenApps,
   newSessionDisabled = false,
   onNewAgent,
   canClose,
@@ -84,7 +78,6 @@ function WorkspaceItemInner({
   touchMode = false,
   countActiveJobs = false,
   uiFontScale,
-  workspaceTabIds,
 }: WorkspaceItemProps) {
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(workspace.name);
@@ -316,11 +309,6 @@ function WorkspaceItemInner({
     return workspace.cwd_missing ? items.filter((item) => !["New session", "Quick spawn", "New Terminal"].includes(item.label ?? "")) : items;
   }, [readOnly, observedPeerId, observedAvailability, canCloseObservedWorkspace, readOnlyCloseDisabledReason, canClose, onNewTerminal, onNewSession, newSessionDisabled, onNewAgent, onClose, workspace.id, workspace.name, workspace.protected, workspace.cwd, workspace.cwd_missing, agentsConfig, providers, profiles, refreshShells, shellsLoading, shellsError, accounts.providers, accounts.choose]);
 
-  const handleOpenApps = useCallback(() => {
-    if (onOpenApps) onOpenApps();
-    else workspaceAppsSelectionStore.openPanel(workspace.id);
-  }, [onOpenApps, workspace.id]);
-
   return <>
     <div
       data-testid="workspace-item"
@@ -421,16 +409,9 @@ function WorkspaceItemInner({
         />
       </div>}
     </div>
-    {detailHeader && (onOpenMap || onOpenAutomation || onOpenApps) && (countActiveJobs && onOpenAutomation
-      ? <LiveWorkspaceNavigationActions scope={{ workspaceId: workspace.id, teamId: null }} workspaceId={workspace.id} workspaceName={workspace.name} onOpenMap={onOpenMap ? () => onOpenMap() : undefined} onOpenJobs={onOpenAutomation ? () => onOpenAutomation() : undefined} onOpenApps={readOnly ? undefined : handleOpenApps} touchMode={touchMode} />
-      : <WorkspaceNavigationActions workspaceId={workspace.id} workspaceName={workspace.name} onOpenMap={onOpenMap ? () => onOpenMap() : undefined} onOpenJobs={onOpenAutomation ? () => onOpenAutomation() : undefined} onOpenApps={readOnly ? undefined : handleOpenApps} touchMode={touchMode} />)}
-    {detailHeader && !readOnly && (
-      <WorkspaceAppsSidebarList
-        workspaceId={workspace.id}
-        workspaceTabIds={workspaceTabIds ?? workspace.tabs}
-        touchMode={touchMode}
-      />
-    )}
+    {detailHeader && (onOpenMap || onOpenAutomation) && (countActiveJobs && onOpenAutomation
+      ? <LiveWorkspaceNavigationActions scope={{ workspaceId: workspace.id, teamId: null }} workspaceId={workspace.id} workspaceName={workspace.name} onOpenMap={onOpenMap ? () => onOpenMap() : undefined} onOpenJobs={onOpenAutomation ? () => onOpenAutomation() : undefined} touchMode={touchMode} />
+      : <WorkspaceNavigationActions workspaceId={workspace.id} workspaceName={workspace.name} onOpenMap={onOpenMap ? () => onOpenMap() : undefined} onOpenJobs={onOpenAutomation ? () => onOpenAutomation() : undefined} touchMode={touchMode} />)}
   </>;
 }
 
@@ -449,7 +430,6 @@ function workspacePropsEqual(prev: WorkspaceItemProps, next: WorkspaceItemProps)
     prev.detailHeader === next.detailHeader &&
     prev.onOpenMap === next.onOpenMap &&
     prev.onOpenAutomation === next.onOpenAutomation &&
-    prev.onOpenApps === next.onOpenApps &&
     prev.touchMode === next.touchMode &&
     prev.countActiveJobs === next.countActiveJobs &&
     prev.uiFontScale === next.uiFontScale &&
@@ -457,7 +437,7 @@ function workspacePropsEqual(prev: WorkspaceItemProps, next: WorkspaceItemProps)
     prev.workspace.name === next.workspace.name &&
     prev.workspace.cwd === next.workspace.cwd &&
     prev.workspace.locked === next.workspace.locked &&
-    sameIds(prev.workspaceTabIds ?? prev.workspace.tabs, next.workspaceTabIds ?? next.workspace.tabs)
+    prev.workspace.tabs.length === next.workspace.tabs.length
   );
 }
 

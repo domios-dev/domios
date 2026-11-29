@@ -1233,21 +1233,41 @@ button {
   opacity: 0;
 }
 
-/* Plan view modes: Board in its own capsule, the plan views in another, one thumb gliding across both. */
+/* Team view header: three frosted Segmented controls with 8px gap and horizontal scroll on narrow screens. */
 .plan-view-modes {
   position: relative;
   min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.plan-view-modes::-webkit-scrollbar {
+  display: none;
+}
+.plan-view-modes__group-slot {
   display: inline-flex;
-  align-items: stretch;
-  gap: 6px;
-  height: 26px;
+  flex-shrink: 0;
+}
+.plan-view-modes__segmented {
+  flex-shrink: 0;
+  backdrop-filter: blur(var(--ct-blur-sm));
 }
 .plan-view-modes__group {
   display: inline-flex;
+  flex-shrink: 0;
+  height: 28px;
+  box-sizing: border-box;
   padding: 3px;
   border: 1px solid var(--ct-border);
   border-radius: 999px;
   background: color-mix(in srgb, var(--ct-surface) 80%, transparent);
+  backdrop-filter: blur(var(--ct-blur-sm));
   transition: opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
 }
 .plan-view-modes__thumb {
@@ -1334,6 +1354,10 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: 18px;
+}
+.plan-view-modes__option--temporary[aria-selected="true"] {
+  border: 1px solid color-mix(in srgb, var(--ct-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--ct-accent) 22%, transparent);
 }
 .plan-view-modes__close {
   position: relative;

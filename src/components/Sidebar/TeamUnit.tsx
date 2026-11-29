@@ -443,6 +443,7 @@ export interface TeamUnitProps {
   planCountMeta?: TeamPlanCountMeta;
   workspaceName?: string;
   tabs: Record<string, Tab>;
+  appsSection?: ReactNode;
   managers: ReactNode;
   managerCount: number;
   workers: ReactNode;
@@ -488,6 +489,7 @@ export function TeamUnit({
   planCountMeta,
   workspaceName,
   tabs,
+  appsSection,
   managers,
   managerCount,
   workers,
@@ -788,6 +790,7 @@ export function TeamUnit({
           data-team-card-region="lower-card"
           data-team-card-hit-target="team-card-activation"
         >
+          {appsSection}
           {managerCount > 0 && (
             <div
               role="group"

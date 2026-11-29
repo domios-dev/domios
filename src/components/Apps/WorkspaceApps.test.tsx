@@ -6,19 +6,19 @@ import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { clearRelayTarget, setRelayTarget, WebApiError } from "../../lib/webApi";
 import {
   __resetWorkspaceAppsStoreForTest,
-  __seedWorkspaceAppsForTest,
+  __seedAllAppsForTest,
   __setWorkspaceAppsClientForTest,
+  filterAppsByScope,
   partitionWorkspaceAppsByController,
-  reorderApps,
-  workspaceAppsOrderStore,
+  resolveAppScope,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type SavedWorkspaceApp,
   type WorkspaceAppsClient,
 } from "../../lib/workspaceApps";
 import {
-  APP_OWNER_DROP_PREFIX,
   APP_PREFIX,
+  APP_SCOPE_DROP_PREFIX,
   TAB_PREFIX,
   commitSidebarDrag,
   type ReorderHandlers,
@@ -26,10 +26,15 @@ import {
 } from "../Sidebar/sidebarReorderModel";
 import { sameGroupCollision } from "../Sidebar/sortable";
 import { SurfaceOwnerBlock } from "../Sidebar/SurfaceAttachments";
+import { TeamUnit } from "../Sidebar/TeamUnit";
 import { WorkspaceNavigationActions } from "../Sidebar/WorkspaceNavigationActions";
+import { APP_ICON_KEYS, AppIcon } from "./appIcons";
 import { WorkspaceAppAttachmentRow } from "./WorkspaceAppAttachmentRow";
 import { WorkspaceAppsPanel } from "./WorkspaceAppsPanel";
-import { WorkspaceAppsSidebarList } from "./WorkspaceAppsSidebarList";
+import {
+  ScopedAppsSidebarSection,
+  resetScopedAppsDisclosureForTest,
+} from "./WorkspaceAppsSidebarList";
 import { WorkspaceAppView } from "./WorkspaceAppView";
 import { buildAppIframeUrl, resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 
@@ -103,6 +108,7 @@ async function unmountNode() {
 
 beforeEach(() => {
   __resetWorkspaceAppsStoreForTest();
+  resetScopedAppsDisclosureForTest();
   eventListeners.clear();
   __setListenForTest(async (event, handler) => {
     let set = eventListeners.get(event);
@@ -127,8 +133,8 @@ afterEach(async () => {
   __setListenForTest(null);
 });
 
-describe("Workspace Apps sidebar surfaces", () => {
-  it("renders Apps alongside Map and Jobs with accessible count and click wiring", async () => {
+describe("Scoped Apps sidebar surfaces", () => {
+  it("renders only Map and Jobs in workspace navigation with no workspace-level Apps button", async () => {
     const opened: string[] = [];
     const host = await renderNode(
       <WorkspaceNavigationActions
@@ -136,70 +142,232 @@ describe("Workspace Apps sidebar surfaces", () => {
         workspaceName="Demo"
         onOpenMap={(id) => opened.push(`map:${id}`)}
         onOpenJobs={(id) => opened.push(`jobs:${id}`)}
-        onOpenApps={(id) => opened.push(`apps:${id}`)}
-        apps={{ count: 3, running: 1 }}
+        jobs={{ count: 2, running: 1 }}
       />,
     );
 
-    const appsButton = host.querySelector<HTMLButtonElement>('button[aria-label="Apps, 3, 1 running"]');
-    expect(appsButton).not.toBeNull();
-    expect(appsButton?.textContent).toContain("Apps");
-    expect(appsButton?.textContent).toContain("3");
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>("button"));
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Map", "Jobs, 2, 1 running"]);
+    expect(host.textContent).not.toContain("Apps");
 
     await act(async () => {
-      appsButton?.click();
+      buttons[0]?.click();
+      buttons[1]?.click();
     });
-    expect(opened).toEqual(["apps:ws-1"]);
+    expect(opened).toEqual(["map:ws-1", "jobs:ws-1"]);
   });
 
-  it("renders only owner/unbound apps in top list without Owner or Bound pills and respects custom order", async () => {
-    const closeSpy = vi.fn(async () => undefined);
+  it("partitions tab, team, and general scopes cleanly and falls back when older payloads lack scope", () => {
+    const legacyTabApp = makeActiveApp({ app_id: "legacy-tab", controller_tab_id: "tab-1", scope: undefined });
+    const legacyGeneralApp = makeActiveApp({ app_id: "legacy-gen", controller_tab_id: null, scope: undefined });
+    const teamApp = makeActiveApp({ app_id: "team-live", controller_tab_id: null, scope: { kind: "team", team_id: "team-1" } });
+    const generalApp = makeActiveApp({ app_id: "gen-live", controller_tab_id: null, scope: { kind: "general" } });
+
+    expect(resolveAppScope(legacyTabApp)).toEqual({ kind: "tab", tab_id: "tab-1" });
+    expect(resolveAppScope(legacyGeneralApp)).toEqual({ kind: "general" });
+
+    const teamSaved = makeSavedApp({
+      id: "s-team",
+      slug: "team-tool",
+      bundled_by_team: "team-1",
+      scope: { kind: "team", team_id: "team-1" },
+      installed_scopes: [{ kind: "team", team_id: "team-1" }],
+    });
+    const generalSaved = makeSavedApp({
+      id: "s-gen",
+      slug: "gen-tool",
+      scope: { kind: "general" },
+      installed_scopes: [{ kind: "general" }],
+    });
+
+    const teamFiltered = filterAppsByScope([legacyTabApp, legacyGeneralApp, teamApp, generalApp], [teamSaved, generalSaved], { kind: "team", team_id: "team-1" });
+    expect(teamFiltered.active.map((a) => a.app_id)).toEqual(["team-live"]);
+    expect(teamFiltered.saved.map((s) => s.slug)).toEqual(["team-tool"]);
+
+    const genFiltered = filterAppsByScope([legacyTabApp, legacyGeneralApp, teamApp, generalApp], [teamSaved, generalSaved], { kind: "general" });
+    expect(genFiltered.active.map((a) => a.app_id)).toEqual(["legacy-gen", "gen-live"]);
+    expect(genFiltered.saved.map((s) => s.slug)).toEqual(["gen-tool"]);
+
+    const tabFiltered = filterAppsByScope([legacyTabApp, legacyGeneralApp, teamApp, generalApp], [teamSaved, generalSaved], { kind: "tab", tab_id: "tab-1" });
+    expect(tabFiltered.active.map((a) => a.app_id)).toEqual(["legacy-tab"]);
+  });
+
+  it("renders Team APPS N directly above MANAGERS, omits empty APPS 0, handles default collapse <=3 vs >3, and persists user toggle", async () => {
+    const runningTeamApp = makeActiveApp({
+      app_id: "team-app-1",
+      slug: "live-tool",
+      title: "Live Tool",
+      controller_tab_id: null,
+      scope: { kind: "team", team_id: "team-alpha" },
+    });
+    const savedTeamApp = makeSavedApp({
+      id: "s-1",
+      slug: "saved-tool",
+      title: "Saved Tool",
+      scope: { kind: "team", team_id: "team-alpha" },
+      installed_scopes: [{ kind: "team", team_id: "team-alpha" }],
+    });
+    const tabBoundApp = makeActiveApp({
+      app_id: "tab-app-1",
+      title: "Personal Browser Tool",
+      controller_tab_id: "tab-mgr",
+      scope: { kind: "tab", tab_id: "tab-mgr" },
+    });
+    const launchedApp = makeActiveApp({
+      app_id: "app-launched",
+      slug: "saved-tool",
+      title: "Saved Tool",
+      controller_tab_id: null,
+      scope: { kind: "team", team_id: "team-alpha" },
+    });
+    const launchSpy = vi.fn(async () => launchedApp);
     __setWorkspaceAppsClientForTest({
-      list: vi.fn(async () => ({ active: [], saved: [] })),
-      close: closeSpy,
+      list: vi.fn(async () => ({
+        active: [runningTeamApp, launchedApp, tabBoundApp],
+        saved: [savedTeamApp],
+      })),
+      launch: launchSpy,
     });
-    const boundApp = makeActiveApp({ app_id: "app-bound", title: "Shader Lab", controller_tab_id: "tab-1", controller_tab_title: "Main" });
-    const ownerApp = makeActiveApp({ app_id: "app-owner", title: "Color Picker", controller_tab_id: null, controller_tab_title: null });
-    const orphanApp = makeActiveApp({ app_id: "app-orphan", title: "Orphan Tool", controller_tab_id: "tab-gone", controller_tab_title: "Gone" });
-    __seedWorkspaceAppsForTest("ws-1", { active: [boundApp, ownerApp, orphanApp], saved: [] });
+    __seedAllAppsForTest({
+      active: [runningTeamApp, tabBoundApp],
+      saved: [savedTeamApp],
+    });
 
-    const host = await renderNode(<WorkspaceAppsSidebarList workspaceId="ws-1" workspaceTabIds={["tab-1"]} />);
-    const rows = [...host.querySelectorAll('[data-testid="workspace-app-sidebar-row"]')];
-    expect(rows.map((row) => row.getAttribute("data-app-id"))).toEqual(["app-owner", "app-orphan"]);
-    expect(rows[0].textContent).toContain("Color Picker");
-    expect(rows[1].textContent).toContain("Orphan Tool");
-    expect(host.textContent).not.toContain("Shader Lab");
-    expect(host.textContent).not.toContain("Owner");
-    expect(host.textContent).not.toContain("Bound:");
-    expect(host.querySelector(".workspace-app-controller-pill")).toBeNull();
+    const team = { id: "team-alpha", name: "Alpha", lifecycle: "active" as const, created_at: 0, workspace_id: "ws-1" };
+    const host = await renderNode(
+      <TeamUnit
+        team={team}
+        plan={null}
+        tabs={{}}
+        appsSection={
+          <ScopedAppsSidebarSection
+            scope={{ kind: "team", team_id: "team-alpha" }}
+            workspaceId="ws-1"
+            sectionLabel="Alpha apps"
+            testId="team-apps-section"
+          />
+        }
+        managers={<div data-testid="mgr-row">Manager</div>}
+        managerCount={1}
+        workers={null}
+        workerCount={0}
+        workingWorkerCount={0}
+        providers={[]}
+      />,
+    );
+
+    const body = host.querySelector(".sidebar-team-body") as HTMLElement;
+    const childTestIds = Array.from(body.children).map((el) => el.getAttribute("data-testid"));
+    expect(childTestIds).toEqual(["team-apps-section", "managers-section"]);
+
+    const appsToggle = host.querySelector<HTMLButtonElement>('[data-testid="team-apps-section"] [data-testid="apps-collapse-toggle"]')!;
+    expect(appsToggle.getAttribute("aria-label")).toBe("APPS 2");
+    expect(appsToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(host.textContent).not.toContain("Personal Browser Tool");
+
+    const rows = Array.from(host.querySelectorAll('[data-testid="scoped-app-row"]'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0].getAttribute("data-running")).toBe("true");
+    expect(rows[0].querySelector('[data-testid="scoped-app-running"]')?.textContent).toBe("running");
+    expect(rows[1].getAttribute("data-running")).toBe("false");
+    expect(rows[1].querySelector('[data-testid="scoped-app-running"]')).toBeNull();
 
     await act(async () => {
-      reorderApps("ws-1", ["app-orphan", "app-owner"]);
+      rows[0].querySelector<HTMLButtonElement>("button")?.click();
     });
-    const reorderedRows = [...host.querySelectorAll('[data-testid="workspace-app-sidebar-row"]')];
-    expect(reorderedRows.map((row) => row.getAttribute("data-app-id"))).toEqual(["app-orphan", "app-owner"]);
-    expect(workspaceAppsOrderStore.get("ws-1")).toEqual(["app-orphan", "app-owner"]);
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe("team-app-1");
 
-    const openOwner = host.querySelector<HTMLButtonElement>('button[aria-label="Color Picker"]');
     await act(async () => {
-      openOwner?.click();
+      rows[1].querySelector<HTMLButtonElement>("button")?.click();
     });
-    expect(workspaceAppsSelectionStore.get()).toEqual({
-      appsPanelWorkspaceId: null,
-      activeAppId: "app-owner",
-      activeAppWorkspaceId: "ws-1",
-    });
+    expect(launchSpy).toHaveBeenCalledWith("saved-tool", { kind: "team", team_id: "team-alpha" }, "ws-1");
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe("app-launched");
 
-    const closeOwner = host.querySelector<HTMLButtonElement>('button[aria-label="Close app Color Picker"]');
+    const currentToggle = host.querySelector<HTMLButtonElement>('[data-testid="team-apps-section"] [data-testid="apps-collapse-toggle"]')!;
     await act(async () => {
-      closeOwner?.click();
+      currentToggle.click();
     });
-    expect(closeSpy).toHaveBeenCalledWith("app-owner");
+    expect(currentToggle.getAttribute("aria-expanded")).toBe("false");
+
+    await renderNode(
+      <ScopedAppsSidebarSection
+        key="remount-alpha"
+        scope={{ kind: "team", team_id: "team-alpha" }}
+        workspaceId="ws-1"
+        sectionLabel="Alpha apps"
+        testId="team-apps-section"
+      />,
+    );
+    const remountedToggle = host.querySelector<HTMLButtonElement>('[data-testid="team-apps-section"] [data-testid="apps-collapse-toggle"]')!;
+    expect(remountedToggle.getAttribute("aria-expanded")).toBe("false");
+
+    const fourSaved: SavedWorkspaceApp[] = [1, 2, 3, 4].map((n) =>
+      makeSavedApp({
+        id: `s-many-${n}`,
+        slug: `tool-${n}`,
+        title: `Tool ${n}`,
+        scope: { kind: "team", team_id: "team-many" },
+        installed_scopes: [{ kind: "team", team_id: "team-many" }],
+      }),
+    );
+    await renderNode(
+      <ScopedAppsSidebarSection
+        key="many"
+        scope={{ kind: "team", team_id: "team-many" }}
+        workspaceId="ws-1"
+        sectionLabel="Many apps"
+        active={[]}
+        saved={fourSaved}
+        testId="many-apps-section"
+      />,
+    );
+    const manyToggle = host.querySelector<HTMLButtonElement>('[data-testid="many-apps-section"] [data-testid="apps-collapse-toggle"]')!;
+    expect(manyToggle.getAttribute("aria-label")).toBe("APPS 4");
+    expect(manyToggle.getAttribute("aria-expanded")).toBe("false");
+
+    await renderNode(
+      <ScopedAppsSidebarSection
+        key="empty"
+        scope={{ kind: "team", team_id: "team-empty" }}
+        workspaceId="ws-1"
+        sectionLabel="Empty apps"
+        active={[]}
+        saved={[]}
+        testId="empty-apps-section"
+      />,
+    );
+    expect(host.querySelector('[data-testid="empty-apps-section"]')).toBeNull();
+  });
+
+  it("renders all expanded app icon keys without fallback collision", async () => {
+    expect(APP_ICON_KEYS.length).toBe(28);
+    const host = await renderNode(
+      <div>
+        {APP_ICON_KEYS.map((key) => (
+          <span key={key} data-icon-key={key}>
+            <AppIcon icon={key} size={14} />
+          </span>
+        ))}
+      </div>,
+    );
+    expect(host.querySelectorAll("svg")).toHaveLength(28);
   });
 
   it("renders agent-bound apps tethered inside SurfaceOwnerBlock under their controlling tab without Bound pills", async () => {
-    const boundApp = makeActiveApp({ app_id: "app-bound", title: "Shader Lab", controller_tab_id: "tab-1", controller_tab_title: "Main" });
-    const ownerApp = makeActiveApp({ app_id: "app-owner", title: "Color Picker", controller_tab_id: null, controller_tab_title: null });
+    const boundApp = makeActiveApp({
+      app_id: "app-bound",
+      title: "Shader Lab",
+      controller_tab_id: "tab-1",
+      controller_tab_title: "Main",
+      scope: { kind: "tab", tab_id: "tab-1" },
+    });
+    const ownerApp = makeActiveApp({
+      app_id: "app-owner",
+      title: "Color Picker",
+      controller_tab_id: null,
+      controller_tab_title: null,
+      scope: { kind: "general" },
+    });
     const { ownerApps, boundByTab } = partitionWorkspaceAppsByController([boundApp, ownerApp], ["tab-1"]);
     expect(ownerApps.map((app) => app.app_id)).toEqual(["app-owner"]);
     expect(boundByTab.get("tab-1")?.map((app) => app.app_id)).toEqual(["app-bound"]);
@@ -259,7 +427,7 @@ describe("Workspace Apps sidebar surfaces", () => {
     expect(closeSpy).toHaveBeenCalledWith("app-bound");
   });
 
-  it("handles app drag reorder, drag-onto-tab bind, and drag-onto-owner-zone unbind via commitSidebarDrag", () => {
+  it("handles cross-scope app drag-and-drop binding to tab, team APPS, and General APPS", () => {
     const reorderAppsSpy = vi.fn();
     const bindAppSpy = vi.fn();
     const handlers: ReorderHandlers = {
@@ -280,89 +448,124 @@ describe("Workspace Apps sidebar surfaces", () => {
       over: { id: overId, data: { current: overData } },
     }) as unknown as DragEndEvent;
 
-    // 1. Reorder within Owner apps list
     commitSidebarDrag(
       makeDrag(
         `${APP_PREFIX}a1`,
         {
           group: "app",
-          groupKey: "owner:ws-1",
+          groupKey: "team:team-1",
           workspaceId: "ws-1",
           controllerTabId: null,
+          appScope: { kind: "team", team_id: "team-1" },
           sortable: { items: [`${APP_PREFIX}a1`, `${APP_PREFIX}a2`] },
         },
         `${APP_PREFIX}a2`,
-        { group: "app", groupKey: "owner:ws-1", workspaceId: "ws-1", controllerTabId: null },
+        {
+          group: "app",
+          groupKey: "team:team-1",
+          workspaceId: "ws-1",
+          controllerTabId: null,
+          appScope: { kind: "team", team_id: "team-1" },
+        },
       ),
       handlers,
     );
     expect(reorderAppsSpy).toHaveBeenCalledWith({
       workspaceId: "ws-1",
+      groupKey: "team:team-1",
       controllerTabId: null,
       orderedAppIds: ["a2", "a1"],
     });
     expect(bindAppSpy).not.toHaveBeenCalled();
 
-    // 2. Drag Owner app onto Tab row -> bind to that tab
     commitSidebarDrag(
       makeDrag(
         `${APP_PREFIX}a1`,
-        { group: "app", groupKey: "owner:ws-1", workspaceId: "ws-1", controllerTabId: null },
+        {
+          group: "app",
+          groupKey: "team:team-1",
+          workspaceId: "ws-1",
+          controllerTabId: null,
+          appScope: { kind: "team", team_id: "team-1" },
+        },
         `${TAB_PREFIX}tab-coder`,
         { group: "team", groupKey: "team-1:1", workspaceId: "ws-1" },
       ),
       handlers,
     );
-    expect(bindAppSpy).toHaveBeenCalledWith("ws-1", "a1", "tab-coder");
+    expect(bindAppSpy).toHaveBeenCalledWith("ws-1", "a1", "tab-coder", { kind: "tab", tab_id: "tab-coder" });
 
-    // 3. Drag Owner app onto an app bound to tab-coder -> bind to tab-coder
-    bindAppSpy.mockClear();
-    commitSidebarDrag(
-      makeDrag(
-        `${APP_PREFIX}a1`,
-        { group: "app", groupKey: "owner:ws-1", workspaceId: "ws-1", controllerTabId: null },
-        `${APP_PREFIX}b1`,
-        { group: "app", groupKey: "tab:ws-1:tab-coder", workspaceId: "ws-1", controllerTabId: "tab-coder" },
-      ),
-      handlers,
-    );
-    expect(bindAppSpy).toHaveBeenCalledWith("ws-1", "a1", "tab-coder");
-
-    // 4. Drag Bound app onto Owner Apps drop zone -> unbind (controllerTabId = null)
     bindAppSpy.mockClear();
     commitSidebarDrag(
       makeDrag(
         `${APP_PREFIX}b1`,
-        { group: "app", groupKey: "tab:ws-1:tab-coder", workspaceId: "ws-1", controllerTabId: "tab-coder" },
-        `${APP_OWNER_DROP_PREFIX}ws-1`,
-        { group: "app-owner-drop", groupKey: "ws-1", workspaceId: "ws-1", controllerTabId: null },
+        {
+          group: "app",
+          groupKey: "tab:tab-coder",
+          workspaceId: "ws-1",
+          controllerTabId: "tab-coder",
+          appScope: { kind: "tab", tab_id: "tab-coder" },
+        },
+        `${APP_SCOPE_DROP_PREFIX}team:team-2`,
+        {
+          group: "app-scope-drop",
+          groupKey: "team:team-2",
+          workspaceId: "ws-1",
+          controllerTabId: null,
+          targetScope: { kind: "team", team_id: "team-2" },
+        },
       ),
       handlers,
     );
-    expect(bindAppSpy).toHaveBeenCalledWith("ws-1", "b1", null);
+    expect(bindAppSpy).toHaveBeenCalledWith("ws-1", "b1", null, { kind: "team", team_id: "team-2" });
 
-    // 5. Drag Bound app onto Owner app -> unbind (controllerTabId = null)
     bindAppSpy.mockClear();
     commitSidebarDrag(
       makeDrag(
         `${APP_PREFIX}b1`,
-        { group: "app", groupKey: "tab:ws-1:tab-coder", workspaceId: "ws-1", controllerTabId: "tab-coder" },
-        `${APP_PREFIX}a1`,
-        { group: "app", groupKey: "owner:ws-1", workspaceId: "ws-1", controllerTabId: null },
+        {
+          group: "app",
+          groupKey: "tab:tab-coder",
+          workspaceId: "ws-1",
+          controllerTabId: "tab-coder",
+          appScope: { kind: "tab", tab_id: "tab-coder" },
+        },
+        `${APP_SCOPE_DROP_PREFIX}general`,
+        {
+          group: "app-scope-drop",
+          groupKey: "general",
+          workspaceId: "ws-general",
+          controllerTabId: null,
+          targetScope: { kind: "general" },
+        },
       ),
       handlers,
     );
-    expect(bindAppSpy).toHaveBeenCalledWith("ws-1", "b1", null);
+    expect(bindAppSpy).toHaveBeenCalledWith("ws-general", "b1", null, { kind: "general" });
 
-    // 6. Collision detection picks tab row for app drag over tab and owner drop zone when hovering top
     const activeApp = {
       id: `${APP_PREFIX}b1`,
-      data: { current: { group: "app", groupKey: "tab:ws-1:tab-coder", workspaceId: "ws-1", controllerTabId: "tab-coder" } },
+      data: {
+        current: {
+          group: "app",
+          groupKey: "tab:tab-coder",
+          workspaceId: "ws-1",
+          controllerTabId: "tab-coder",
+          appScope: { kind: "tab", tab_id: "tab-coder" },
+        },
+      },
     };
-    const ownerDropContainer = {
-      id: `${APP_OWNER_DROP_PREFIX}ws-1`,
+    const teamDropContainer = {
+      id: `${APP_SCOPE_DROP_PREFIX}team:team-1`,
       disabled: false,
-      data: { current: { group: "app-owner-drop", groupKey: "ws-1", workspaceId: "ws-1", controllerTabId: null } },
+      data: {
+        current: {
+          group: "app-scope-drop",
+          groupKey: "team:team-1",
+          workspaceId: "ws-1",
+          targetScope: { kind: "team", team_id: "team-1" },
+        },
+      },
     };
     const tabContainer = {
       id: `${TAB_PREFIX}tab-reviewer`,
@@ -370,20 +573,20 @@ describe("Workspace Apps sidebar surfaces", () => {
       data: { current: { group: "team", groupKey: "team-1:1", workspaceId: "ws-1" } },
     };
     const rects = new Map([
-      [ownerDropContainer.id, { top: 0, bottom: 32 }],
+      [teamDropContainer.id, { top: 0, bottom: 32 }],
       [tabContainer.id, { top: 80, bottom: 112 }],
     ]);
-    const hitOwner = sameGroupCollision({
+    const hitTeam = sameGroupCollision({
       active: activeApp,
-      droppableContainers: [ownerDropContainer, tabContainer],
+      droppableContainers: [teamDropContainer, tabContainer],
       droppableRects: rects,
       pointerCoordinates: { x: 20, y: 16 },
     } as unknown as Parameters<typeof sameGroupCollision>[0]);
-    expect(hitOwner.map((c) => c.id)).toEqual([`${APP_OWNER_DROP_PREFIX}ws-1`]);
+    expect(hitTeam.map((c) => c.id)).toEqual([`${APP_SCOPE_DROP_PREFIX}team:team-1`]);
 
     const hitTab = sameGroupCollision({
       active: activeApp,
-      droppableContainers: [ownerDropContainer, tabContainer],
+      droppableContainers: [teamDropContainer, tabContainer],
       droppableRects: rects,
       pointerCoordinates: { x: 20, y: 96 },
     } as unknown as Parameters<typeof sameGroupCollision>[0]);
@@ -456,7 +659,7 @@ describe("WorkspaceAppsPanel", () => {
     await act(async () => {
       launchBtn?.click();
     });
-    expect(launchSpy).toHaveBeenCalledWith("ws-1", "kanban");
+    expect(launchSpy).toHaveBeenCalledWith("kanban", { kind: "general" }, "ws-1");
     expect(openedApps).toEqual(["app-existing-kanban"]);
 
     const saveBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Save");
@@ -479,7 +682,7 @@ describe("WorkspaceAppsPanel", () => {
     await act(async () => {
       confirmDelete?.click();
     });
-    expect(deleteSpy).toHaveBeenCalledWith("ws-1", "kanban");
+    expect(deleteSpy).toHaveBeenCalledWith("kanban");
 
     await act(async () => {
       emitDaemonEvent("workspace-apps-changed", { workspace_id: "ws-1" });
@@ -682,7 +885,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     await act(async () => {
       coderItem?.click();
     });
-    expect(bindSpy).toHaveBeenCalledWith("app-1", "tab-coder");
+    expect(bindSpy).toHaveBeenCalledWith("app-1", "tab-coder", undefined);
 
     const saveTrigger = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-save-trigger"]');
     await act(async () => {

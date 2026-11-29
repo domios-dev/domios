@@ -22,6 +22,7 @@ import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachm
 import { attachmentInset, ownerRowInset, type OwnerRowContext } from "./surfaceAttachmentModel";
 import {
   applyWorkspaceAppOrder,
+  resolveAppScope,
   useWorkspaceApps,
   useWorkspaceAppsOrder,
   useWorkspaceAppsSelection,
@@ -77,7 +78,8 @@ export function WorkspaceBrowseSection({
       rawToViewerId.set(session.tab.id, viewerId);
     }
     for (const app of applyWorkspaceAppOrder(activeApps, appOrder)) {
-      const targetViewerId = app.controller_tab_id ? rawToViewerId.get(app.controller_tab_id) : undefined;
+      const scope = resolveAppScope(app);
+      const targetViewerId = scope.kind === "tab" ? rawToViewerId.get(scope.tab_id) : undefined;
       if (!targetViewerId) continue;
       const list = boundAppsByViewer.get(targetViewerId);
       if (list) list.push(app);
