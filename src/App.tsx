@@ -662,7 +662,8 @@ function AppInner() {
   }, [closeSidebarOnMobile, closeWorkspaceMap]);
   useEffect(() => {
     if (mainView !== "workspace") setWorkspaceMapWorkspaceId(null);
-    if (mainView !== "workspace" || cronSelection) { setAutomationWorkspaceId(null); workspaceAppsSelectionStore.close(); }
+    if (mainView !== "workspace" || cronSelection) setAutomationWorkspaceId(null);
+    if (cronSelection) workspaceAppsSelectionStore.close();
   }, [mainView, cronSelection, setAutomationWorkspaceId, setWorkspaceMapWorkspaceId]);
   useEffect(() => {
     if (!activeTab) canvasFocusStore.resetWorkspaceDismissed();

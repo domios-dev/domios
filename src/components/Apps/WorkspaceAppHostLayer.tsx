@@ -13,6 +13,7 @@ import { PanelRight } from "lucide-react";
 import type { Tab, Workspace } from "../../lib/types";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
 import {
+  useAllApps,
   useWorkspaceApps,
   useWorkspaceAppsSelection,
   workspaceAppsSelectionStore,
@@ -366,7 +367,9 @@ export function WorkspaceAppHostLayer({
   const [resizingSplit, setResizingSplit] = useState(false);
 
   const primaryWorkspaceId = selection.activeAppWorkspaceId ?? activeWorkspaceId ?? null;
-  const primaryFeed = useWorkspaceApps(primaryWorkspaceId, primaryWorkspaceId !== null);
+  const primaryFeed = useWorkspaceApps(primaryWorkspaceId, Boolean(primaryWorkspaceId));
+  const allAppsFeed = useAllApps(true);
+  const prevMainViewRef = useRef(mainView);
 
   const extraWorkspaceIds = useMemo(() => {
     const ids = new Set<string>();
@@ -420,19 +423,21 @@ export function WorkspaceAppHostLayer({
 
   useEffect(() => {
     const key = selection.activeAppId
-      ? `app:${selection.activeAppWorkspaceId}:${selection.activeAppId}`
+      ? `app:${selection.activeAppWorkspaceId ?? ""}:${selection.activeAppId}`
       : selection.appsPanelWorkspaceId
         ? `panel:${selection.appsPanelWorkspaceId}`
         : null;
-    if (key && key !== lastSelectionKeyRef.current && targetWorkspaceId) {
-      onActivateWorkspace(targetWorkspaceId);
+    if (key && key !== lastSelectionKeyRef.current) {
+      if (targetWorkspaceId && workspaces.some((workspace) => workspace.id === targetWorkspaceId)) {
+        onActivateWorkspace(targetWorkspaceId);
+      }
       onClearOverlays();
-      if (selection.activeAppId && selection.activeAppWorkspaceId) {
+      if (selection.activeAppId) {
         const currentMode = workspaceAppWindowStore.get().entries[selection.activeAppId]?.mode;
         if (currentMode === "docked" || currentMode === "floating") {
           workspaceAppWindowStore.setMode(
             selection.activeAppId,
-            selection.activeAppWorkspaceId,
+            selection.activeAppWorkspaceId ?? "",
             "full",
             currentViewport(),
           );
@@ -445,22 +450,28 @@ export function WorkspaceAppHostLayer({
     selection.activeAppWorkspaceId,
     selection.appsPanelWorkspaceId,
     targetWorkspaceId,
+    workspaces,
     onActivateWorkspace,
     onClearOverlays,
   ]);
 
   useEffect(() => {
-    if (mainView !== "workspace" && targetWorkspaceId) {
+    const wasWorkspace = prevMainViewRef.current === "workspace";
+    prevMainViewRef.current = mainView;
+    if (wasWorkspace && mainView !== "workspace" && (selection.activeAppId || selection.appsPanelWorkspaceId)) {
       workspaceAppsSelectionStore.close();
     }
-  }, [mainView, targetWorkspaceId]);
+  }, [mainView, selection.activeAppId, selection.appsPanelWorkspaceId]);
 
   useEffect(() => {
     if (!navigationReady || !targetWorkspaceId) return;
-    if (!workspaces.some((workspace) => workspace.id === targetWorkspaceId)) {
+    if (
+      !workspaces.some((workspace) => workspace.id === targetWorkspaceId) &&
+      !allAppsFeed.active.some((app) => app.app_id === selection.activeAppId)
+    ) {
       workspaceAppsSelectionStore.close();
     }
-  }, [navigationReady, targetWorkspaceId, workspaces]);
+  }, [navigationReady, targetWorkspaceId, workspaces, allAppsFeed.active, selection.activeAppId]);
 
   useEffect(() => {
     const syncViewport = () => {
@@ -493,6 +504,10 @@ export function WorkspaceAppHostLayer({
   const activeAppsById = useMemo(() => {
     const map = new Map<string, ActiveAppInstance>();
     const authoritativeWorkspaces = new Set<string>();
+    for (const app of allAppsFeed.active) {
+      map.set(app.app_id, app);
+      lastKnownAppsRef.current.set(app.app_id, app);
+    }
     if (primaryWorkspaceId) {
       for (const app of primaryFeed.active) {
         map.set(app.app_id, app);
@@ -524,7 +539,7 @@ export function WorkspaceAppHostLayer({
       }
     }
     return map;
-  }, [primaryWorkspaceId, primaryFeed.active, primaryFeed.loaded, primaryFeed.loading, extraWorkspaceIds, extraFeeds, windowState.entries]);
+  }, [allAppsFeed.active, primaryWorkspaceId, primaryFeed.active, primaryFeed.loaded, primaryFeed.loading, extraWorkspaceIds, extraFeeds, windowState.entries]);
 
   const fullSelectedApp = selection.activeAppId ? activeAppsById.get(selection.activeAppId) ?? null : null;
 
