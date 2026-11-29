@@ -1,10 +1,33 @@
 use super::*;
 use crate::service::agent_runtime::engine::sync_fixture::{
-    runtime_fixture_without_remote_history, RUNTIME_FIXTURE_SOURCE,
+    runtime_fixture_without_remote_history, Cleanup, RUNTIME_FIXTURE_SOURCE,
 };
+use crate::service::{session_persist, test_fixture::ServiceFixture};
 use serde_json::json;
 use std::sync::atomic::AtomicUsize;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+struct DeskWorker(ServiceContext);
+
+impl Drop for DeskWorker {
+    fn drop(&mut self) {
+        let _ = session_persist::stop_worker(&self.0);
+    }
+}
+
+fn recovery_fixture(
+    source: &str,
+) -> (
+    ServiceFixture,
+    String,
+    tokio::io::DuplexStream,
+    (Cleanup, DeskWorker),
+) {
+    let (fixture, tab, peer, runtime) = runtime_fixture_without_remote_history(source);
+    fixture.install_seeded_storage_desk();
+    let desk = DeskWorker(fixture.service.clone());
+    (fixture, tab, peer, (runtime, desk))
+}
 
 fn cleanup_pending() -> RuntimeFailure {
     RuntimeFailure::OwnedCleanupPending(
@@ -82,7 +105,7 @@ fn exact_session_recovers_and_resets_budget_after_ready() {
         "if (op.kind === 'resumeThread') return",
         "if (op.kind === 'resumeThread' && reply.value.deadline) return {kind:'refused',reason:{code:'deadline',message:'fixture deadline'},beforeAcceptance:true};\n    if (op.kind === 'resumeThread') return",
     );
-    let (fixture, tab, _old_peer, _cleanup) = runtime_fixture_without_remote_history(&source);
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(&source);
     let svc = &fixture.service;
     let session = for_tab(&tab).unwrap();
     let nonce = session.context.lock().binding_nonce.clone();
@@ -120,8 +143,7 @@ fn exact_session_recovers_and_resets_budget_after_ready() {
 
 #[test]
 fn exhausted_resume_stays_degraded_without_spawning_again() {
-    let (fixture, tab, _old_peer, _cleanup) =
-        runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
     let svc = &fixture.service;
     let session = for_tab(&tab).unwrap();
     unload(&session);
@@ -136,10 +158,11 @@ fn exhausted_resume_stays_degraded_without_spawning_again() {
 
     for _ in 0..2 {
         let result = crate::async_runtime::block_on(super::super::ensure(svc, &tab));
-        assert!(matches!(
-            result,
-            Err(RuntimeFailure::OwnedCleanupPending(_))
-        ));
+        assert!(
+            matches!(result, Err(RuntimeFailure::OwnedCleanupPending(_))),
+            "expected cleanup failure, got {:?}",
+            result.err()
+        );
         assert_eq!(attempts.load(Ordering::Acquire), 3);
     }
     let target = svc.mux.read().get_tab(&tab).unwrap().clone();
@@ -151,8 +174,7 @@ fn exhausted_resume_stays_degraded_without_spawning_again() {
 
 #[test]
 fn idle_runtime_deadline_automatically_resumes_the_bound_thread() {
-    let (fixture, tab, _old_peer, _cleanup) =
-        runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
     let svc = &fixture.service;
     let session = for_tab(&tab).unwrap();
     let epoch = session.context.lock().epoch;
@@ -190,7 +212,13 @@ fn idle_runtime_deadline_automatically_resumes_the_bound_thread() {
             }
         })
         .await
-        .unwrap();
+        .unwrap_or_else(|err| {
+            let mux = svc.mux.read();
+            let state = mux
+                .get_tab(&tab)
+                .and_then(|target| target.agent_runtime_state.as_ref());
+            panic!("idle recovery did not reach readiness: {err}; runtime state {state:?}");
+        });
     });
 }
 
@@ -198,8 +226,7 @@ fn idle_runtime_deadline_automatically_resumes_the_bound_thread() {
 fn refuses_permanent_failures_and_preserves_uncertain_input() {
     use crate::service::chat_send_transaction::{ChatSendState, SendLiveBinding};
     for uncertain in [false, true] {
-        let (fixture, tab, _old_peer, _cleanup) =
-            runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+        let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
         let svc = &fixture.service;
         let session = for_tab(&tab).unwrap();
         unload(&session);
@@ -231,7 +258,12 @@ fn refuses_permanent_failures_and_preserves_uncertain_input() {
             .is_ok());
 
         let result = crate::async_runtime::block_on(super::super::ensure(svc, &tab));
-        assert!(result.is_err());
+        let failure = result.err().expect("resume should fail");
+        assert_eq!(
+            matches!(failure, RuntimeFailure::Deadline),
+            uncertain,
+            "{failure}"
+        );
         assert_eq!(attempts.load(Ordering::Acquire), 1);
         if let Some(send) = send {
             let status = ledger.status(&send).unwrap();
@@ -243,8 +275,7 @@ fn refuses_permanent_failures_and_preserves_uncertain_input() {
 
 #[test]
 fn owner_stop_cancels_a_pending_exact_resume() {
-    let (fixture, tab, _old_peer, _cleanup) =
-        runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
     let svc = &fixture.service;
     let session = for_tab(&tab).unwrap();
     unload(&session);
