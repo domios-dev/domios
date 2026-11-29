@@ -13,7 +13,7 @@ pub use super::spawn_chatbackend::live_transcript::{
 pub use close_retention::TranscriptReader;
 pub use codeterm_types::live_transcript::*;
 pub(in crate::service) use concierge::{
-    external_handoff, is_transcript_delivery_token, wake_when_idle,
+    cached_live_endpoint, external_handoff, is_transcript_delivery_token, wake_when_idle,
 };
 pub use concierge::{ConciergeStatus, LiveTranscriptStatus, TranscriptTrigger, TriggerOutcome};
 pub use projection::{MAX_AGENT_PAGE_CHARS, MIN_AGENT_PAGE_CHARS};

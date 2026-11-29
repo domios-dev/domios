@@ -1,0 +1,533 @@
+use super::*;
+use crate::agent::chat_types::ChatMsg;
+use crate::multiplexer::state::MultiplexerState;
+use crate::multiplexer::types::TaskBinding;
+use crate::service::test_fixture::ServiceFixture;
+use codeterm_decision::{
+    DecisionAnswer, DecisionError, DecisionMetadata, DecisionModel, DecisionModelInfo,
+    DecisionPricing, DecisionPrimitives, DecisionRequest, TokenMode,
+};
+use codeterm_types::pty::{AgentLiveState, PendingPrompt, PromptOption};
+use mockito::Server;
+use std::time::Instant;
+
+struct StubLocalModel {
+    id: String,
+    address: Option<String>,
+    model: Option<String>,
+    pricing: Option<DecisionPricing>,
+}
+
+impl DecisionModel for StubLocalModel {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn token_mode(&self) -> TokenMode {
+        TokenMode::None
+    }
+
+    fn model_id(&self) -> Option<String> {
+        self.model.clone()
+    }
+
+    fn pricing(&self) -> Option<DecisionPricing> {
+        self.pricing.clone()
+    }
+
+    fn metadata(&self) -> DecisionMetadata {
+        DecisionMetadata {
+            server_address: self.address.clone(),
+            ..Default::default()
+        }
+    }
+
+    fn primitives(&self) -> DecisionPrimitives {
+        DecisionPrimitives::default()
+    }
+
+    fn cached_models(&self) -> Vec<DecisionModelInfo> {
+        self.model
+            .iter()
+            .map(|id| DecisionModelInfo {
+                id: id.clone(),
+                display_name: id.clone(),
+            })
+            .collect()
+    }
+
+    fn decide(&self, _: &DecisionRequest, _: Instant) -> Result<DecisionAnswer, DecisionError> {
+        panic!("prompt suggestions must use direct chat completions, not decide()")
+    }
+}
+
+fn chat_msg(id: &str, kind: &str, content: &str) -> ChatMsg {
+    ChatMsg {
+        id: id.into(),
+        kind: kind.into(),
+        content: content.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn filter_accepts_valid_english_russian_and_short_commands() {
+    assert_eq!(
+        filter::accept_suggestion("run the unit tests"),
+        Some("run the unit tests".into())
+    );
+    assert_eq!(
+        filter::accept_suggestion("\"запусти тесты и покажи diff\""),
+        Some("запусти тесты и покажи diff".into())
+    );
+    assert_eq!(
+        filter::accept_suggestion("«проверь миграции в базе»"),
+        Some("проверь миграции в базе".into())
+    );
+    assert_eq!(
+        filter::accept_suggestion("<think>hmm</think> add error handling for empty input"),
+        Some("add error handling for empty input".into())
+    );
+    for cmd in [
+        "/compact",
+        "/clear",
+        "yes",
+        "ok",
+        "push",
+        "commit",
+        "deploy",
+        "continue",
+        "check",
+        "no",
+        "да",
+        "ок",
+        "погнали",
+        "пуш",
+        "коммит",
+        "давай",
+    ] {
+        assert_eq!(
+            filter::accept_suggestion(cmd),
+            Some(cmd.into()),
+            "expected short command to be accepted: {cmd}"
+        );
+    }
+}
+
+#[test]
+fn filter_rejects_empty_meta_errors_labels_and_formatting() {
+    for rejected in [
+        "",
+        "   ",
+        "\"\"",
+        "done",
+        "Done",
+        "NONE",
+        "nothing found",
+        "Nothing found.",
+        "nothing to suggest here",
+        "no suggestion available",
+        "нет предложений",
+        "stay silent",
+        "silence is best",
+        "(silence)",
+        "[no suggestion]",
+        "API error: rate limited",
+        "prompt is too long",
+        "request timed out",
+        "invalid api key",
+        "image was too large",
+        "Suggestion: run tests",
+        "Предложение: проверь тесты",
+        "refactor",
+        "случайное",
+        "line one\nline two",
+        "run **all** tests",
+        "check *everything*",
+        "First sentence. Second sentence",
+        "Первое предложение. Второе предложение",
+    ] {
+        assert_eq!(
+            filter::accept_suggestion(rejected),
+            None,
+            "expected suggestion to be rejected: {rejected:?}"
+        );
+    }
+}
+
+#[test]
+fn filter_rejects_evaluative_assistant_voice_and_length_caps() {
+    for rejected in [
+        "looks good to me",
+        "thanks for the help",
+        "great job on this",
+        "perfect, ship it",
+        "спасибо большое",
+        "отлично получилось",
+        "супер, всё работает",
+        "Let me check the logs",
+        "I'll run the suite next",
+        "Here's the updated query",
+        "You can now deploy it",
+        "You should restart the server",
+        "Давайте я проверю конфиг",
+        "Я могу обновить схему",
+        "one two three four five six seven eight nine ten eleven twelve thirteen",
+        &"a ".repeat(55),
+    ] {
+        assert_eq!(
+            filter::accept_suggestion(rejected),
+            None,
+            "expected suggestion to be rejected: {rejected:?}"
+        );
+    }
+}
+
+#[test]
+fn store_generation_cancels_stale_completions_on_new_turn_dismiss_or_remove() {
+    let store = store::PromptSuggestionStore::default();
+
+    let gen1 = store.begin_generation("tab-1");
+    let gen2 = store.begin_generation("tab-1");
+    assert!(!store.commit_if_current("tab-1", gen1, "t1".into(), "stale prompt".into()));
+    assert!(store.get("tab-1").is_none());
+
+    assert!(store.commit_if_current("tab-1", gen2, "t2".into(), "run tests".into()));
+    assert_eq!(
+        store.get("tab-1"),
+        Some(store::StoredSuggestion {
+            turn_key: "t2".into(),
+            text: "run tests".into(),
+        })
+    );
+
+    let gen3 = store.begin_generation("tab-1");
+    assert!(store.clear("tab-1"));
+    assert!(!store.commit_if_current("tab-1", gen3, "t3".into(), "after dismiss".into()));
+    assert!(store.get("tab-1").is_none());
+
+    let gen4 = store.begin_generation("tab-1");
+    assert!(!store.remove("tab-1"));
+    assert!(!store.commit_if_current("tab-1", gen4, "t4".into(), "after close".into()));
+    assert!(store.get("tab-1").is_none());
+}
+
+#[test]
+fn suppression_blocks_delegated_disabled_pending_and_incomplete_tabs() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some("test-agent".into());
+    }
+    let fixture = ServiceFixture::new(mux);
+    assert!(is_tab_eligible(&fixture.service, &tab_id));
+
+    for profile in ["worker", "qa", "release_manager"] {
+        fixture
+            .service
+            .mux
+            .write()
+            .get_tab_mut(&tab_id)
+            .unwrap()
+            .role_profile = Some(profile.into());
+        assert!(
+            !is_tab_eligible(&fixture.service, &tab_id),
+            "role_profile={profile} must be suppressed"
+        );
+    }
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .role_profile = None;
+    assert!(is_tab_eligible(&fixture.service, &tab_id));
+
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .task_binding = Some(TaskBinding {
+        plan_id: Some("pl_1".into()),
+        task_id: Some("task_1".into()),
+        attempt_id: None,
+        spawn_handle: None,
+        bound_at: 1,
+    });
+    assert!(!is_tab_eligible(&fixture.service, &tab_id));
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .task_binding = None;
+
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .parent_tab_id = Some("parent-tab".into());
+    assert!(!is_tab_eligible(&fixture.service, &tab_id));
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .parent_tab_id = None;
+
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .pending_prompt = Some(PendingPrompt {
+        request_id: None,
+        question: "Allow command?".into(),
+        options: vec![PromptOption {
+            value: "y".into(),
+            label: "Yes".into(),
+        }],
+        sections: None,
+        multi_select: None,
+        submit_available: None,
+        selected_values: None,
+    });
+    assert!(!is_tab_eligible(&fixture.service, &tab_id));
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .pending_prompt = None;
+
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .agent_runtime_questions = Some(serde_json::json!([{"id": "q1"}]));
+    assert!(!is_tab_eligible(&fixture.service, &tab_id));
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .agent_runtime_questions = None;
+
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .agent_state = Some(AgentLiveState {
+        state: TimelineState::Question,
+        subtype: None,
+        status_line: None,
+        phase: None,
+        elapsed_ms: None,
+        last_turn_summary: None,
+        question: None,
+    });
+    assert!(!is_tab_eligible(&fixture.service, &tab_id));
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .agent_state = None;
+
+    fixture
+        .service
+        .ext::<crate::config::ConfigState>()
+        .lock()
+        .prompt_suggestions_enabled = false;
+    assert!(!is_tab_eligible(&fixture.service, &tab_id));
+
+    assert!(extract_recent_exchange(&[]).is_none());
+    assert!(extract_recent_exchange(&[chat_msg("1", "user", "hello")]).is_none());
+    assert!(extract_recent_exchange(&[chat_msg("1", "assistant", "hi there")]).is_none());
+    assert!(extract_recent_exchange(&[
+        chat_msg("1", "user", "hello"),
+        chat_msg("2", "assistant", "   "),
+    ])
+    .is_none());
+    assert!(extract_recent_exchange(&[
+        chat_msg("1", "user", "hello"),
+        chat_msg("2", "assistant", "API error: rate limited"),
+    ])
+    .is_none());
+    let valid = extract_recent_exchange(&[
+        chat_msg("1", "user", "Fix the parser bug"),
+        chat_msg("2", "assistant", "Fixed the off-by-one bug in parser.rs."),
+    ])
+    .expect("completed exchange should pass");
+    assert_eq!(valid.turn_key, "2");
+    assert!(valid.context.contains("User: Fix the parser bug"));
+    assert!(valid
+        .context
+        .contains("Assistant: Fixed the off-by-one bug"));
+}
+
+#[tokio::test]
+async fn local_fallback_generates_and_emits_suggestion_and_stays_silent_when_unavailable() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    mux.get_tab_mut(&tab_id).unwrap().agent_type = Some("test-agent".into());
+    let fixture = ServiceFixture::new(mux);
+
+    // Paid cloud and remote adapters are never selected.
+    fixture.service.supporter_models.register(
+        "remote-paid",
+        Arc::new(StubLocalModel {
+            id: "remote-paid".into(),
+            address: Some("https://api.example.com/v1".into()),
+            model: Some("cloud-small".into()),
+            pricing: Some(DecisionPricing {
+                display_name: "Cloud".into(),
+                input_usd_per_million: 1.0,
+                output_usd_per_million: 2.0,
+            }),
+        }),
+    );
+    assert!(local_fallback::warm_local_endpoint(&fixture.service).is_none());
+
+    let mut server = Server::new_async().await;
+    let mock = server
+        .mock("POST", "/v1/chat/completions")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            serde_json::json!({
+                "choices": [{
+                    "message": { "content": "\"run cargo check now\"" }
+                }]
+            })
+            .to_string(),
+        )
+        .create_async()
+        .await;
+
+    fixture.service.supporter_models.register(
+        "local-warm",
+        Arc::new(StubLocalModel {
+            id: "local-warm".into(),
+            address: Some(server.url()),
+            model: Some("qwen-local".into()),
+            pricing: None,
+        }),
+    );
+
+    let endpoint = local_fallback::warm_local_endpoint(&fixture.service)
+        .expect("warm loopback model must resolve");
+    let suggestion = local_fallback::request_suggestion(
+        &endpoint,
+        "User: Add the filter module\nAssistant: Added filter.rs with all rules.",
+    )
+    .await
+    .expect("mock local endpoint should return accepted suggestion");
+    assert_eq!(suggestion, "run cargo check now");
+    mock.assert_async().await;
+
+    let gen = fixture
+        .service
+        .prompt_suggestion_store()
+        .begin_generation(&tab_id);
+    commit_and_emit(
+        &fixture.service,
+        &tab_id,
+        gen,
+        "turn-42".into(),
+        suggestion.clone(),
+    );
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::active(&tab_id, "turn-42".into(), "run cargo check now".into())
+    );
+    let emitted = fixture.ui.0.lock().clone();
+    assert!(emitted.iter().any(|(name, payload)| {
+        name == PROMPT_SUGGESTION_CHANGED_EVENT
+            && payload["tab_id"] == tab_id
+            && payload["turn_key"] == "turn-42"
+            && payload["text"] == "run cargo check now"
+    }));
+
+    fixture.service.clear_prompt_suggestion(&tab_id);
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::empty(&tab_id)
+    );
+
+    // Unavailable local endpoint stays silent gracefully.
+    let dead_endpoint = local_fallback::WarmLocalEndpoint {
+        url: "http://127.0.0.1:1".into(),
+        bearer_token: None,
+        model: "qwen-local".into(),
+    };
+    assert_eq!(
+        local_fallback::request_suggestion(&dead_endpoint, "User: hi\nAssistant: hello").await,
+        None
+    );
+}
+
+#[tokio::test]
+async fn runtime_thread_sample_sends_rpc_and_falls_back_on_error() {
+    use crate::service::agent_runtime::rpc::Client;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let (client_in, mut server_out) = tokio::io::duplex(4096);
+    let (server_in, client_out) = tokio::io::duplex(4096);
+    let client = Client::attach(client_in, client_out);
+
+    let server = tokio::spawn(async move {
+        let mut reader = BufReader::new(server_in);
+        let mut first = String::new();
+        reader.read_line(&mut first).await.unwrap();
+        let req1: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(req1["method"], "thread/sample");
+        assert_eq!(req1["params"]["threadId"], "thr-1");
+        assert_eq!(req1["params"]["expectedTurnId"], "turn-1");
+        assert_eq!(req1["params"]["effort"], "low");
+        let resp1 = serde_json::json!({
+            "id": req1["id"],
+            "result": { "text": "run the integration suite" }
+        });
+        server_out
+            .write_all(format!("{resp1}\n").as_bytes())
+            .await
+            .unwrap();
+
+        let mut second = String::new();
+        reader.read_line(&mut second).await.unwrap();
+        let req2: serde_json::Value = serde_json::from_str(&second).unwrap();
+        let resp2 = serde_json::json!({
+            "id": req2["id"],
+            "error": { "code": -32601, "message": "Method not found" }
+        });
+        server_out
+            .write_all(format!("{resp2}\n").as_bytes())
+            .await
+            .unwrap();
+    });
+
+    assert_eq!(
+        runtime_sample::sample_turn_via_client(&client, "thr-1", "turn-1").await,
+        Some("run the integration suite".into())
+    );
+    assert_eq!(
+        runtime_sample::sample_turn_via_client(&client, "thr-1", "turn-2").await,
+        None
+    );
+    server.await.unwrap();
+}

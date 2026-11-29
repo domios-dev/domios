@@ -158,6 +158,22 @@ fn scoped_tab_topics_bind_topic_class_and_exact_tab() {
     assert!(tab_topic(&chat, "owned").unwrap().allowed(&output));
     assert!(!tab_topic(&chat, "owned").unwrap().allowed(&tabs));
     assert!(tab_topic(&chat, "other").is_none());
+    let suggestion =
+        event(codeterm_service_core::service::prompt_suggestions::PROMPT_SUGGESTION_CHANGED_EVENT);
+    assert!(tab_topic(&suggestion, "owned").unwrap().allowed(&output));
+    assert!(!tab_topic(&suggestion, "owned").unwrap().allowed(&tabs));
+    assert!(tab_topic(&suggestion, "other").is_none());
+    assert!(topic_allowed(&AccessLevel::Full, &suggestion, |_| false));
+    assert!(topic_allowed(
+        &AccessLevel::AgentIsolated,
+        &suggestion,
+        |id| id == "owned"
+    ));
+    assert!(!topic_allowed(
+        &AccessLevel::AgentIsolated,
+        &suggestion,
+        |_| false
+    ));
     assert!(tab_topic(&event("notification-created"), "owned").is_none());
 }
 
@@ -327,11 +343,9 @@ fn peer_workspace_app_topics_require_full_access() {
         };
         assert!(topic_allowed(&AccessLevel::Full, &event, |_| false));
         assert!(!topic_allowed(&AccessLevel::ReadOnly, &event, |_| true));
-        assert!(!topic_allowed(
-            &AccessLevel::AgentIsolated,
-            &event,
-            |_| true
-        ));
+        assert!(!topic_allowed(&AccessLevel::AgentIsolated, &event, |_| {
+            true
+        }));
         assert!(!topic_allowed(
             &AccessLevel::Custom(vec![
                 codeterm_service_core::mesh::types::Permission::ReadTabs

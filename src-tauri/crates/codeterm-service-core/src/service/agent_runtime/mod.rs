@@ -59,7 +59,7 @@ pub mod restart;
 pub mod restore;
 pub use restore::all as restore_all;
 mod restore_attempt;
-mod rpc;
+pub(crate) mod rpc;
 mod selections;
 pub mod start_failure;
 mod subscriber;

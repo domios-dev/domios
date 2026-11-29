@@ -52,6 +52,7 @@ async fn publish_with_origin(
         svc.ext::<crate::usage::TabActivity>().mark(&context.tab_id);
     }
     let mut run_completed = false;
+    let mut completed_suggestion_turn: Option<(String, String)> = None;
     let mut run_chat_item = false;
     for event in enriched {
         if session.context.lock().epoch != epoch {
@@ -175,6 +176,7 @@ async fn publish_with_origin(
                 thread_id,
                 turn_id: Some(turn),
                 state: RuntimeTurnState::Idle,
+                detail,
                 ..
             } if Some(thread_id) == context.thread_id.as_ref()
                 && super::super::model::accepts_turn_transition(
@@ -183,7 +185,12 @@ async fn publish_with_origin(
                     &RuntimeTurnState::Idle,
                 ) =>
             {
-                Some((thread_id.clone(), turn.clone()))
+                let suggestable = live
+                    && !matches!(
+                        detail,
+                        Some(RuntimeTurnDetail::Failed | RuntimeTurnDetail::Interrupted)
+                    );
+                Some((thread_id.clone(), turn.clone(), suggestable))
             }
             _ => None,
         };
@@ -258,8 +265,14 @@ async fn publish_with_origin(
             }
         }
         apply(svc, session, epoch, at, runtime, live);
-        run_completed |= completed_turn
-            .is_some_and(|(thread, turn)| session.completions.lock().contains(&thread, &turn));
+        if let Some((thread, turn, suggestable)) = completed_turn {
+            if session.completions.lock().contains(&thread, &turn) {
+                run_completed = true;
+                if suggestable {
+                    completed_suggestion_turn = Some((thread, turn));
+                }
+            }
+        }
         run_chat_item |= chat_item;
         if let Some(status) = send_id
             .as_ref()
@@ -283,6 +296,15 @@ async fn publish_with_origin(
     }
     if run_completed {
         super::super::transcript::persist(session).await;
+        if let Some((thread_id, turn_id)) = completed_suggestion_turn {
+            crate::service::prompt_suggestions::on_runtime_turn_completed(
+                svc,
+                &context.tab_id,
+                session,
+                &thread_id,
+                &turn_id,
+            );
+        }
         let owner = svc.clone();
         let session = Arc::clone(session);
         let tab_id = context.tab_id.clone();
@@ -604,9 +626,17 @@ fn apply(
                 _ => turn_id,
             };
             match state {
-                RuntimeTurnState::Working => svc.mark_agent_turn_started(&context.tab_id),
-                RuntimeTurnState::Idle => svc.mark_agent_turn_complete(&context.tab_id),
-                RuntimeTurnState::NeedsInput => svc.mark_agent_waiting(&context.tab_id),
+                RuntimeTurnState::Working => {
+                    svc.clear_prompt_suggestion(&context.tab_id);
+                    svc.mark_agent_turn_started(&context.tab_id);
+                }
+                RuntimeTurnState::Idle => {
+                    svc.mark_agent_turn_complete(&context.tab_id);
+                }
+                RuntimeTurnState::NeedsInput => {
+                    svc.clear_prompt_suggestion(&context.tab_id);
+                    svc.mark_agent_waiting(&context.tab_id);
+                }
             };
             engine::publish(svc, &context.tab_id, session);
             mux_changed = true;

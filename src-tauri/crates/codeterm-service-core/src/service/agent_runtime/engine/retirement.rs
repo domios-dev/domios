@@ -90,6 +90,7 @@ async fn stop_session_scoped(
         session.recovery.cancel();
         cancel_stop_retry(svc, tab);
     }
+    svc.clear_prompt_suggestion(tab);
     if retirement.is_none() {
         turn_requests::end_for_lifecycle(
             svc,

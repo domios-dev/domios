@@ -122,7 +122,7 @@ struct LocalEndpointCache {
     entries: Mutex<HashMap<String, CachedEndpoint>>,
 }
 
-fn cached_live_endpoint(
+pub(in crate::service) fn cached_live_endpoint(
     svc: &ServiceContext,
     id: &str,
     metadata_address: &str,

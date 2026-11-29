@@ -362,6 +362,20 @@ impl Client {
         result.map(|reply| reply.result)
     }
 
+    pub(crate) async fn request_with_timeout(
+        &self,
+        call: &RpcCall,
+        timeout: Duration,
+    ) -> Result<Reply, RuntimeFailure> {
+        let (pending, received) = self.start_request(call, None, None).await?;
+        let result = tokio::time::timeout(timeout, received)
+            .await
+            .map_err(|_| RuntimeFailure::Deadline)?
+            .map_err(|_| RuntimeFailure::PipeEof)?;
+        drop(pending);
+        result.map(|reply| reply.result)
+    }
+
     pub(super) async fn request_turn(
         &self,
         call: &RpcCall,

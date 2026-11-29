@@ -106,6 +106,8 @@ pub struct AppConfig {
     pub kpi: KpiConfig,
     #[serde(default)]
     pub model_defaults: ModelDefaultsConfig,
+    #[serde(default = "default_true")]
+    pub prompt_suggestions_enabled: bool,
 }
 
 impl Default for AppConfig {
@@ -145,6 +147,7 @@ impl Default for AppConfig {
             runaway: RunawayConfig::default(),
             kpi: KpiConfig::default(),
             model_defaults: ModelDefaultsConfig::default(),
+            prompt_suggestions_enabled: true,
         }
     }
 }

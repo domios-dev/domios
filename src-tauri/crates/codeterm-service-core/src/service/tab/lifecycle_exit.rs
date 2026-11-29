@@ -137,6 +137,10 @@ impl ServiceContext {
         if identity.cleared {
             identity.browsers_removed = self.remove_owned_browser_tabs(&mut mux, tab_id);
         }
+        drop(mux);
+        if identity.cleared {
+            self.clear_prompt_suggestion(tab_id);
+        }
         identity
     }
 
@@ -169,6 +173,7 @@ impl ServiceContext {
             }
             identity
         };
+        self.clear_prompt_suggestion(&expected.id);
         if let Some(prompt) = identity.prompt_identity {
             self.resolve_prompt_notifications(&expected.id, &prompt);
         }

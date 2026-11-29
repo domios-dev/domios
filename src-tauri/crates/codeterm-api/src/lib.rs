@@ -73,6 +73,7 @@ pub mod plan_routes;
 pub mod plugin_host_action_routes;
 mod plugin_media_routes;
 pub mod plugin_tab_menu_routes;
+pub mod prompt_suggestion_routes;
 pub(crate) mod provider_cli_routes;
 pub mod pty_routes;
 pub mod remote_team_routes;

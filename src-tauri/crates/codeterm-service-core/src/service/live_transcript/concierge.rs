@@ -29,6 +29,7 @@ mod forward;
 mod local;
 mod training_log;
 pub(in crate::service) use delivery::{external_handoff, is_transcript_delivery_token};
+pub(in crate::service) use local::cached_live_endpoint;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

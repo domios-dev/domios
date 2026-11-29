@@ -530,6 +530,7 @@ impl ServiceContext {
                     detail,
                 })?;
         if submit && matches!(text, crate::service::messenger::AgentInput::Human(_)) {
+            self.clear_prompt_suggestion(tab_id);
             if let Err(error) = crate::service::agent_runtime::capacity_retry::cancel(self, tab_id)
             {
                 log::warn!("[capacity-retry] user send cleanup failed for {tab_id}: {error}");
