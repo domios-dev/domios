@@ -594,7 +594,7 @@ describe("Live Transcript panel", () => {
   it("persists the mic tap preference through the mode-only attach", async () => {
     const { api } = await mount();
     await click("Open active Transcript");
-    await click("Transcript settings");
+    await click("Settings");
     const toggle = control("Tap mic starts Live Transcript");
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     await click("Tap mic starts Live Transcript");
@@ -602,6 +602,19 @@ describe("Live Transcript panel", () => {
       modeOnly: true, trigger: "scout_then_concierge", defaultMicTap: true,
     }, expect.any(AbortSignal));
     expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await click("Text");
+    expect(panel()?.querySelector('[aria-label="Routing settings"]')).toBeNull();
+  });
+
+  it("closes while recording in one click and releases the owner lock", async () => {
+    await mount();
+    await click("Open active Transcript");
+    await click("Resume");
+    expect(document.querySelector('output[aria-label="Owner lock"]')?.textContent).toBe("shell");
+    expect(control("Close Live Transcript").disabled).toBe(false);
+    await click("Close Live Transcript");
+    expect(panel()).toBeNull();
+    expect(document.querySelector('output[aria-label="Owner lock"]')?.textContent).toBe("unlocked");
   });
 
   it("shows the specific Scout unavailability reason and never shows an unavailable callout when readiness says ready", async () => {

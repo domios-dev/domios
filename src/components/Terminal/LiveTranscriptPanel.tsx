@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AudioLines, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, CornerDownRight, Download, GripVertical, Mic, Minus, Pause, RefreshCw, Settings2, X } from "lucide-react";
+import { AudioLines, ChevronDown, ChevronRight, ChevronUp, ChevronsDown, CornerDownRight, Download, GripVertical, Mic, Minus, Pause, RefreshCw, X } from "lucide-react";
 import { DropdownSelect, type DropdownSelectOption } from "../shared/DropdownMenu";
 import { LiquidToggle } from "../shared/LiquidToggle";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
@@ -25,7 +25,12 @@ const MODES: Record<Trigger, string> = {
   manual: "Manual",
 };
 
-const VIEW_OPTIONS: SegmentedOption<"text" | "log">[] = [{ value: "text", label: "Text" }, { value: "log", label: "Log" }];
+type PanelView = "text" | "log" | "settings";
+const VIEW_OPTIONS: SegmentedOption<PanelView>[] = [
+  { value: "text", label: "Text" },
+  { value: "log", label: "Log" },
+  { value: "settings", label: "Settings" },
+];
 
 function modeOptions(scoutUnavailable: boolean, scoutReason?: string): DropdownSelectOption[] {
   return (Object.keys(MODES) as Trigger[]).map(id => ({
@@ -106,8 +111,9 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
   const geometry = useLiveTranscriptGeometry();
   const [collapsedAt, setCollapsedAt] = useState<number>();
   const collapsed = collapsedAt === openCount;
-  const [log, setLog] = useState(false);
-  const [settings, setSettings] = useState(false);
+  const [panelView, setPanelView] = useState<PanelView>("text");
+  const log = panelView === "log";
+  const settings = panelView === "settings";
   const [thoughts, setThoughts] = useState<{ epoch: string; rationale?: string }>();
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [manualRoute, setManualRoute] = useState<{ range: TranscriptRange; bindingRevision: number }>();
@@ -142,9 +148,20 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
     ? status.trigger : defaultTrigger;
   const routeRange = contiguousSpeechRange(chosen);
 
+  function switchView(next: PanelView) {
+    setPanelView(next);
+    setThoughts(undefined);
+    setFeedback(undefined);
+    if (next === "settings") view.refreshReadiness();
+  }
+
   function toggleSettings() {
-    setSettings(value => !value);
-    if (!settings) view.refreshReadiness();
+    switchView(settings ? "text" : "settings");
+  }
+
+  function closePanel() {
+    if (active) void capture.pause("manual");
+    onClose();
   }
 
   function setUpWithGeneral() {
@@ -178,12 +195,6 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
     lastAutoAttach.current = autoStartCount;
     void mutate(signal => api.attach({ trigger: defaultTrigger }, signal));
   }, [api, autoAttach, autoStartCount, busy, defaultTrigger, mutate, pendingAutoStart]);
-
-  function switchView(toLog: boolean) {
-    setLog(toLog);
-    setThoughts(undefined);
-    setFeedback(undefined);
-  }
 
   function togglePassage(segments: TranscriptPassage["segments"]) {
     setSelected(previous => {
@@ -249,27 +260,21 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
         <span className="ct-live-owner-sep" aria-hidden> · </span>
         <span className="ct-live-owner-name">{ownerName}</span>
       </button>
-      <Segmented className="ct-live-switch" aria-label="Transcript view" height={26} value={log ? "log" : "text"}
-        options={VIEW_OPTIONS} onChange={value => switchView(value === "log")} />
-      <button type="button" className="ct-live-icon" aria-label="Transcript settings" aria-expanded={settings} onClick={toggleSettings}>
-        <Settings2 size={15} aria-hidden />
-      </button>
+      <Segmented className="ct-live-switch" aria-label="Transcript view" height={26} value={panelView}
+        options={VIEW_OPTIONS} onChange={switchView} />
       <button type="button" className="ct-live-icon" aria-label="Collapse Live Transcript" onClick={() => { setThoughts(undefined); setCollapsedAt(openCount); }}><Minus size={15} aria-hidden /></button>
-      <button type="button" className="ct-live-icon" aria-label="Close Live Transcript" disabled={active} onClick={onClose}><X size={15} aria-hidden /></button>
+      <button type="button" className="ct-live-icon" aria-label="Close Live Transcript" onClick={closePanel}><X size={15} aria-hidden /></button>
     </header>
     {(conciergeAttached || active) && status && <ConciergeStatusBar status={status} settings={settings} onSettings={toggleSettings}
       thoughtsOpen={Boolean(log && thoughts?.epoch === ownEpoch && ownEpoch)}
       onThoughts={ownEpoch ? () => {
-        switchView(true);
+        switchView("log");
         if (!log || thoughts?.epoch !== ownEpoch) setThoughts({ epoch: ownEpoch });
       } : undefined} />}
-    {(settings || needsConcierge || conciergeNeedsAttachment || scoutUnavailable || captureError) && <div className="ct-live-controls">
+    {((!settings && (needsConcierge || conciergeNeedsAttachment)) || scoutUnavailable || captureError) && <div className="ct-live-controls">
       {needsConcierge && !settings && <ConciergeSetupGate view={view} api={api} needsSetup={needsSetup}
         isConfigured={isConfigured} defaultTrigger={defaultTrigger} scoutUnavailable={scoutUnavailableForMode}
         scoutReason={scoutReason} onSetup={setUpWithGeneral} onConnected={() => { setPendingAutoStart(true); setFeedback(undefined); }} />}
-      {settings && <RoutingSettings owner={owner.id} view={view} api={api} autoResume={autoResume}
-        onAutoResume={onAutoResume} scoutUnavailable={scoutUnavailableForMode} scoutReason={scoutReason}
-        defaultTrigger={defaultTrigger} defaultMicTap={defaultMicTap} isConfigured={isConfigured} needsSetup={needsSetup} />}
       {conciergeNeedsAttachment && !needsConcierge && !settings && <div className="ct-live-callout" role="status" data-testid="live-transcript-needs-attachment">
         Concierge needs attachment before speech can be routed.
         <button type="button" disabled={view.busy} onClick={() => {
@@ -278,25 +283,30 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
       </div>}
       {scoutUnavailable && !needsConcierge && <div className="ct-live-callout" role="status">
         {scoutReason ? `Scout is unavailable: ${scoutReason}` : "Scout is unavailable."} Choose Wake word, Direct batch, or Manual to route speech.
-        {!settings && <button type="button" onClick={() => setSettings(true)}>Choose routing mode</button>}
+        {!settings && <button type="button" onClick={() => switchView("settings")}>Choose routing mode</button>}
       </div>}
       {captureError && <p role="alert" className="ct-live-callout">{captureError}</p>}
     </div>}
     <div ref={view.scrollRef} className="ct-live-document" onScroll={view.onScroll} tabIndex={0}
-      data-selecting={chosen.length > 0} aria-label={log ? "Routing timeline" : "Transcript text"}>
-      {!view.loaded && !view.error && <BusyState inline label="Reading transcript…" phase="work" />}
-      {log ? <>
-        {view.events?.page.actions.length === 0 && <p className="ct-live-muted">No routed actions on this page.</p>}
-        {view.events?.page.actions.map(record => <RouteCard key={record.action.actionId} record={record} />)}
-      </> : <>
-        {page?.gaps.length ? <p className="ct-live-muted">Some earlier speech has been compacted.</p> : null}
-        {page?.rows.length === 0 && !capture.provisional && <p className="ct-live-muted">Committed speech will appear here.</p>}
-        <TranscriptThread api={api} rows={page?.rows} forwards={view.overview?.forwards} acked={acked}
-          reviewingThroughSeq={status?.reviewingThroughSeq} provisional={hasLater ? undefined : capture.provisional}
-          selected={selected} onSelect={togglePassage}
-          flow={hasLater ? undefined : reviewing ? "Reviewing" : active ? "Listening" : undefined}
-          routeError={hasLater ? undefined : routeError}
-          retry={retryRange ? () => routeSelection(retryRange) : undefined} busy={view.busy} />
+      data-selecting={chosen.length > 0} aria-label={settings ? "Transcript settings" : log ? "Routing timeline" : "Transcript text"}>
+      {settings ? <RoutingSettings owner={owner.id} view={view} api={api} autoResume={autoResume}
+        onAutoResume={onAutoResume} scoutUnavailable={scoutUnavailableForMode} scoutReason={scoutReason}
+        defaultTrigger={defaultTrigger} defaultMicTap={defaultMicTap} isConfigured={isConfigured} needsSetup={needsSetup}
+        onApplied={() => switchView("text")} /> : <>
+        {!view.loaded && !view.error && <BusyState inline label="Reading transcript…" phase="work" />}
+        {log ? <>
+          {view.events?.page.actions.length === 0 && <p className="ct-live-muted">No routed actions on this page.</p>}
+          {view.events?.page.actions.map(record => <RouteCard key={record.action.actionId} record={record} />)}
+        </> : <>
+          {page?.gaps.length ? <p className="ct-live-muted">Some earlier speech has been compacted.</p> : null}
+          {page?.rows.length === 0 && !capture.provisional && <p className="ct-live-muted">Committed speech will appear here.</p>}
+          <TranscriptThread api={api} rows={page?.rows} forwards={view.overview?.forwards} acked={acked}
+            reviewingThroughSeq={status?.reviewingThroughSeq} provisional={hasLater ? undefined : capture.provisional}
+            selected={selected} onSelect={togglePassage}
+            flow={hasLater ? undefined : reviewing ? "Reviewing" : active ? "Listening" : undefined}
+            routeError={hasLater ? undefined : routeError}
+            retry={retryRange ? () => routeSelection(retryRange) : undefined} busy={view.busy} />
+        </>}
       </>}
     </div>
     {log && <div className="ct-live-toolbar ct-live-paging">
@@ -311,7 +321,7 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
     </div>}
     {log && thoughts && <LiveTranscriptThoughts key={thoughts.epoch} api={api} epoch={thoughts.epoch}
       rationale={thoughts.rationale} onClose={() => setThoughts(undefined)} />}
-    {!log && (hasEarlier || hasLater) && <nav className="ct-live-toolbar ct-live-paging" aria-label="Transcript pages">
+    {panelView === "text" && (hasEarlier || hasLater) && <nav className="ct-live-toolbar ct-live-paging" aria-label="Transcript pages">
       <button type="button" className="ct-live-ghost" aria-label="Earlier speech" disabled={!hasEarlier}
         onClick={() => { setSelected(new Set()); view.moveHistory(Math.max(1, (view.history?.from ?? 1) - TRANSCRIPT_PAGE_SIZE)); }}>
         <ChevronUp size={13} aria-hidden />Earlier</button>
@@ -321,7 +331,7 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
       {hasLater && <button type="button" className="ct-live-ghost ct-live-paging-end" aria-label="Latest speech"
         onClick={() => { setSelected(new Set()); view.moveHistory(null); }}><ChevronsDown size={13} aria-hidden />Latest</button>}
     </nav>}
-    {!log && selectedText && <div className="ct-live-toolbar ct-live-selection" role="toolbar" aria-label="Selected speech">
+    {panelView === "text" && selectedText && <div className="ct-live-toolbar ct-live-selection" role="toolbar" aria-label="Selected speech">
       <span className="ct-live-selection-count">{chosen.length} selected</span>
       <button type="button" className="ct-live-ghost" onClick={exportSelected}><Download size={13} aria-hidden />Export</button>
       <button type="button" className="ct-live-ghost" disabled={view.busy} onClick={async () => {
@@ -782,7 +792,7 @@ function RoutingModePicker({ trigger, scoutUnavailable, scoutReason, onChange }:
   </div>;
 }
 
-function RoutingSettings({ owner, view, api, autoResume, onAutoResume, scoutUnavailable, scoutReason, defaultTrigger, defaultMicTap, isConfigured, needsSetup }: {
+function RoutingSettings({ owner, view, api, autoResume, onAutoResume, scoutUnavailable, scoutReason, defaultTrigger, defaultMicTap, isConfigured, needsSetup, onApplied }: {
   owner: string;
   view: ReturnType<typeof useLiveTranscriptPanel>;
   api: LiveTranscriptApi;
@@ -794,6 +804,7 @@ function RoutingSettings({ owner, view, api, autoResume, onAutoResume, scoutUnav
   defaultMicTap: boolean;
   isConfigured: boolean;
   needsSetup: boolean;
+  onApplied: () => void;
 }) {
   const tabs = useMuxSelector(state => state.tabs);
   const status = view.overview?.status;
@@ -844,10 +855,12 @@ function RoutingSettings({ owner, view, api, autoResume, onAutoResume, scoutUnav
       <LiquidToggle aria-label="Pause when this window loses focus and resume on return" checked={autoResume} onCheckedChange={onAutoResume} />
     </div>
     <div className="ct-live-settings-actions">
-      <button type="button" className="ct-live-primary ct-live-primary--compact" disabled={!canApply || view.busy} onClick={() => {
-        void view.mutate(signal => api.attach(externalTab
+      <button type="button" className="ct-live-primary ct-live-primary--compact" disabled={!canApply || view.busy} onClick={async () => {
+        if (await view.mutate(signal => api.attach(externalTab
           ? externalTab === configuredTab && !reconnect ? { modeOnly: true, trigger } : { trigger, externalTab }
-          : { trigger, provider: concierge.provider || undefined, model: concierge.model || undefined, configure: true }, signal));
+          : { trigger, provider: concierge.provider || undefined, model: concierge.model || undefined, configure: true }, signal))) {
+          onApplied();
+        }
       }}>Apply routing</button>
     </div>
   </section>;
