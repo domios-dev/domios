@@ -1,0 +1,162 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
+import {
+  setWorkspaceAppState,
+  type ActiveAppInstance,
+  type WorkspaceAppMessageEvent,
+} from "../../lib/workspaceApps";
+import {
+  appTargetOrigin,
+  buildDomiosInitMessage,
+  buildDomiosPayloadMessage,
+  buildDomiosThemeMessage,
+  formatAppOutboundMessage,
+  isAcceptedInboundProtocol,
+} from "./workspaceAppBridgeModel";
+
+const STATE_DEBOUNCE_MS = 250;
+const STATUS_NOTICE_MS = 3200;
+
+export interface BridgeNotice {
+  kind: "info" | "warn";
+  text: string;
+}
+
+export function useWorkspaceAppBridge(
+  app: ActiveAppInstance,
+  controllerLabel: string | null,
+) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const appRef = useRef(app);
+  appRef.current = app;
+  const controllerLabelRef = useRef(controllerLabel);
+  controllerLabelRef.current = controllerLabel;
+
+  const [notice, setNotice] = useState<BridgeNotice | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showNotice = useCallback((next: BridgeNotice) => {
+    setNotice(next);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => {
+      noticeTimerRef.current = null;
+      setNotice(null);
+    }, STATUS_NOTICE_MS);
+  }, []);
+
+  const postToIframe = useCallback((message: unknown) => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage(message, appTargetOrigin(appRef.current.serve_url));
+  }, []);
+
+  const sendInit = useCallback(() => {
+    postToIframe(buildDomiosInitMessage(appRef.current));
+  }, [postToIframe]);
+
+  const sendTheme = useCallback(() => {
+    postToIframe(buildDomiosThemeMessage());
+    postToIframe(buildDomiosInitMessage(appRef.current));
+  }, [postToIframe]);
+
+  useEffect(() => {
+    sendInit();
+  }, [app.app_id, app.title, app.controller_tab_id, sendInit]);
+
+  useEffect(() => {
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => {
+      sendTheme();
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "data-ct-theme"],
+    });
+    return () => observer.disconnect();
+  }, [sendTheme]);
+
+  useEffect(() => {
+    let alive = true;
+    let unlisten: UnlistenFn | undefined;
+    const appId = app.app_id;
+    listen<WorkspaceAppMessageEvent>("workspace-app-message", (event) => {
+      if (!alive || event.payload?.app_id !== appId) return;
+      postToIframe(buildDomiosPayloadMessage(event.payload.payload));
+    })
+      .then((release) => {
+        if (alive) unlisten = release;
+        else release();
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [app.app_id, postToIframe]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow || event.source !== frameWindow) return;
+      if (!event.data || typeof event.data !== "object") return;
+      const data = event.data as Record<string, unknown>;
+      if (!isAcceptedInboundProtocol(data.protocol)) return;
+      const type = data.type;
+      if (typeof type !== "string") return;
+
+      if (type === "domios:ready") {
+        sendInit();
+        return;
+      }
+
+      if (type === "domios:state") {
+        const nextState = data.state;
+        const appId = appRef.current.app_id;
+        if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
+        stateTimerRef.current = setTimeout(() => {
+          stateTimerRef.current = null;
+          void setWorkspaceAppState(appId, nextState).catch(() => undefined);
+        }, STATE_DEBOUNCE_MS);
+        return;
+      }
+
+      if (type === "domios:send" || type === "domios:action") {
+        const current = appRef.current;
+        const text = formatAppOutboundMessage(current, data);
+        if (!text) return;
+        if (!current.controller_tab_id) {
+          showNotice({ kind: "warn", text: "Bind an agent to send actions" });
+          return;
+        }
+        const tabId = current.controller_tab_id;
+        const label = controllerLabelRef.current ?? "agent";
+        void invoke("chat_send_text", { tabId, text })
+          .then(() => {
+            showNotice({ kind: "info", text: `Sent to ${label}` });
+          })
+          .catch(() => {
+            showNotice({ kind: "warn", text: `Could not reach ${label}` });
+          });
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+    };
+  }, [sendInit, showNotice]);
+
+  useEffect(() => {
+    return () => {
+      if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
+
+  return {
+    iframeRef,
+    handleIframeLoad: sendInit,
+    notice,
+  };
+}
