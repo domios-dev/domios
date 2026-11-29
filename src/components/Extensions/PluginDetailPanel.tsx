@@ -42,6 +42,7 @@ export function PluginDetailPanel({
   onGone,
   activity,
   activityDisplayMap,
+  embedded = false,
 }: {
   entry: CatalogEntry;
   config: AppConfigShape | null;
@@ -55,6 +56,7 @@ export function PluginDetailPanel({
   onSave: (pluginId: string, values: Record<string, unknown>) => Promise<void>;
   onUpdateFullConfig: (next: AppConfig) => void | Promise<void>;
   onGone: () => void;
+  embedded?: boolean;
 }) {
   // Keys off the transport-tagged descriptor, never a provider id.
   const descriptor = useAgentDescriptor(entry.id);
@@ -114,16 +116,18 @@ export function PluginDetailPanel({
   return (
     <div
       className="flex flex-col gap-4"
-      data-testid="extensions-plugin-detail"
+      data-testid={embedded ? "extensions-plugin-embedded-config" : "extensions-plugin-detail"}
       data-plugin-id={entry.id}
     >
-      <PluginDetailHeader
-        entry={entry}
-        busy={busy}
-        onAction={onAction}
-        activity={activity}
-        activityDisplayMap={activityDisplayMap}
-      />
+      {!embedded && (
+        <PluginDetailHeader
+          entry={entry}
+          busy={busy}
+          onAction={onAction}
+          activity={activity}
+          activityDisplayMap={activityDisplayMap}
+        />
+      )}
 
       {entry.pendingReload && (
         <div
@@ -153,7 +157,7 @@ export function PluginDetailPanel({
         </p>
       )}
 
-      {((entry.capabilities?.chat_backend || entry.capabilities?.view) && entry.installed && !entry.pendingReload) && (
+      {!embedded && ((entry.capabilities?.chat_backend || entry.capabilities?.view) && entry.installed && !entry.pendingReload) && (
         <div className="flex flex-wrap items-center gap-2">
           {entry.capabilities?.chat_backend && (
             <Button
@@ -184,7 +188,7 @@ export function PluginDetailPanel({
         </div>
       )}
 
-      {(capKeys.length > 0 || perms.length > 0) && (
+      {!embedded && (capKeys.length > 0 || perms.length > 0) && (
         <section
           aria-label="Capabilities"
           className="flex flex-col gap-2"
@@ -249,37 +253,56 @@ export function PluginDetailPanel({
         <ChatPreprocessorPresetManager pluginId={entry.id} />
       )}
 
-      <section
-        aria-label="About"
-        className="ct-card ct-card--static p-4"
-      >
-        <GroupLabel>About</GroupLabel>
-        {entry.readmeMarkdown ? (
+      {!embedded && (
+        <section
+          aria-label="About"
+          className="ct-card ct-card--static p-4"
+        >
+          <GroupLabel>About</GroupLabel>
+          {entry.readmeMarkdown ? (
+            <MarkdownDescription markdown={entry.readmeMarkdown} />
+          ) : entry.description ? (
+            <p
+              className="m-0 text-[13px] leading-relaxed text-[var(--ct-fg)]"
+              data-testid="extensions-description"
+            >
+              {entry.description}
+            </p>
+          ) : (
+            <p className="m-0 text-xs leading-relaxed text-[var(--ct-muted-fg)]">
+              No description provided for this {catalogKindLabel(entry)}.
+            </p>
+          )}
+          {entry.homepage && (
+            <a
+              data-testid="extensions-homepage-link"
+              href={entry.homepage}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="mt-2.5 inline-block text-xs text-[var(--ct-accent)] hover:underline"
+            >
+              {entry.homepage}
+            </a>
+          )}
+        </section>
+      )}
+      {embedded && entry.readmeMarkdown && (
+        <section aria-label="Documentation" className="store-sheet-sec">
+          <h4 className="store-sheet-sec-title">Documentation</h4>
           <MarkdownDescription markdown={entry.readmeMarkdown} />
-        ) : entry.description ? (
-          <p
-            className="m-0 text-[13px] leading-relaxed text-[var(--ct-fg)]"
-            data-testid="extensions-description"
-          >
-            {entry.description}
-          </p>
-        ) : (
-          <p className="m-0 text-xs leading-relaxed text-[var(--ct-muted-fg)]">
-            No description provided for this {catalogKindLabel(entry)}.
-          </p>
-        )}
-        {entry.homepage && (
-          <a
-            data-testid="extensions-homepage-link"
-            href={entry.homepage}
-            target="_blank"
-            rel="noreferrer noopener"
-            className="mt-2.5 inline-block text-xs text-[var(--ct-accent)] hover:underline"
-          >
-            {entry.homepage}
-          </a>
-        )}
-      </section>
+        </section>
+      )}
+      {embedded && entry.homepage && (
+        <a
+          data-testid="extensions-homepage-link"
+          href={entry.homepage}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="inline-block text-xs text-[var(--ct-accent)] hover:underline"
+        >
+          {entry.homepage}
+        </a>
+      )}
     </div>
   );
 }
