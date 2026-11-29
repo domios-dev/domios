@@ -169,6 +169,49 @@ impl RoutingSample {
 }
 
 impl RoutingInput {
+    pub(super) fn format_trigger_transcript(&self) -> String {
+        let mut lines = vec![format!(
+            "DEFAULT TARGET TAB: {} (id: {})",
+            self.owner_tab.title, self.owner_tab.id
+        )];
+        let others: Vec<String> = self
+            .open_tabs
+            .iter()
+            .filter(|tab| tab.id != self.owner_tab.id)
+            .map(|tab| format!("{}={}", tab.title, tab.id))
+            .collect();
+        if !others.is_empty() {
+            lines.push(format!(
+                "OTHER OPEN TABS (use ONLY if explicitly named in speech): {}",
+                others.join(", ")
+            ));
+        }
+        if let Some(ctx) = self
+            .owner_tab
+            .recent_context
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            lines.push(format!("OWNER CONTEXT: {ctx}"));
+        }
+        lines.push("TRANSCRIPT:".into());
+        for row in &self.context_rows {
+            let already_sent = row.sent_to.is_some()
+                || self
+                    .forwarded_ranges
+                    .iter()
+                    .any(|sent| sent.range.from_seq <= row.seq && row.seq <= sent.range.to_seq);
+            if !already_sent {
+                lines.push(format!("[{}] (earlier unsent) {}", row.seq, row.text));
+            }
+        }
+        for row in &self.unread_rows {
+            lines.push(format!("[{}] {}", row.seq, row.text));
+        }
+        lines.join("\n")
+    }
+
     pub(super) fn select_range(
         &self,
         requested: Option<TranscriptRange>,
