@@ -9,7 +9,24 @@ export type AppScope =
 
 export type WorkspaceAppSource =
   | { kind: "dir"; path: string; entry?: string }
-  | { kind: "url"; url: string };
+  | { kind: "url"; url: string }
+  | { kind: "backend" };
+export interface AppBackendSpec {
+  command: string;
+  args?: string[];
+  cwd?: string | null;
+  env?: Record<string, string>;
+  mount?: string;
+  health_path?: string | null;
+  startup_timeout_ms?: number | null;
+}
+export type AppBackendStatus = "starting" | "running" | "exited" | "failed";
+export interface AppBackendRuntimeInfo {
+  status: AppBackendStatus;
+  port?: number | null;
+  exit_code?: number | null;
+  error?: string | null;
+}
 
 export interface SavedWorkspaceApp {
   id: string;
@@ -20,6 +37,7 @@ export interface SavedWorkspaceApp {
   icon?: string | null;
   open_handles?: string[];
   source: WorkspaceAppSource;
+  backend?: AppBackendSpec | null;
   protocol_version: number;
   scope?: AppScope;
   bundled_by_team?: string | null;
@@ -38,6 +56,8 @@ export interface ActiveAppInstance {
   open_handles?: string[];
   saved: boolean;
   source: WorkspaceAppSource;
+  backend?: AppBackendSpec | null;
+  backend_runtime?: AppBackendRuntimeInfo | null;
   serve_url: string;
   controller_tab_id: string | null;
   controller_tab_title?: string | null;
@@ -49,17 +69,8 @@ export interface ActiveAppInstance {
   created_at: number;
 }
 
-export interface WorkspaceAppsListResponse {
-  active: ActiveAppInstance[];
-  saved: SavedWorkspaceApp[];
-}
-
-export interface ListAppsFilter {
-  workspace_id?: string;
-  team_id?: string;
-  scope?: "general";
-  tab_id?: string;
-}
+export interface WorkspaceAppsListResponse { active: ActiveAppInstance[]; saved: SavedWorkspaceApp[]; }
+export interface ListAppsFilter { workspace_id?: string; team_id?: string; scope?: "general"; tab_id?: string; }
 
 export interface OpenWorkspaceAppRequest {
   workspace_id?: string;
@@ -73,6 +84,7 @@ export interface OpenWorkspaceAppRequest {
   slug?: string;
   save?: boolean;
   scope?: AppScope;
+  backend?: AppBackendSpec | null;
 }
 
 export interface SaveWorkspaceAppRequest {
@@ -80,6 +92,7 @@ export interface SaveWorkspaceAppRequest {
   title?: string;
   description?: string;
   open_handles?: string[];
+  backend?: AppBackendSpec | null;
 }
 
 export interface WorkspaceAppStateResponse {

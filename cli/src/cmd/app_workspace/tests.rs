@@ -820,3 +820,140 @@ fn scoped_open_launch_install_list_and_bundled_errors_build_exact_wire_contracts
         ErrorCode::Refused
     );
 }
+
+#[test]
+fn open_with_managed_backend_flags_and_logs_subcommand() {
+    let cwd = Path::new(if cfg!(windows) {
+        r"C:\work\proj"
+    } else {
+        "/work/proj"
+    });
+
+    // Static dir + managed backend flags (including hyphenated --backend-arg).
+    let with_dir = parse_action(&[
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "PC Monitor",
+        "--icon",
+        "monitor",
+        "--description",
+        "Live host telemetry",
+        "--dir",
+        "apps/pc-mon",
+        "--backend-cmd",
+        "node",
+        "--backend-arg",
+        "server.mjs",
+        "--backend-arg",
+        "--verbose",
+        "--backend-mount",
+        "/api",
+        "--backend-health",
+        "/api/health",
+    ]);
+    let req = build_request(&with_dir, cwd).expect("build dir+backend request");
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.path, "/api/apps/open");
+    let body = req.body.unwrap();
+    assert_eq!(
+        body["dir"],
+        cwd.join("apps/pc-mon").to_string_lossy().as_ref()
+    );
+    assert_eq!(body["entry"], "index.html");
+    assert!(body.get("source").is_none());
+    assert_eq!(body["backend"]["command"], "node");
+    assert_eq!(body["backend"]["args"], json!(["server.mjs", "--verbose"]));
+    assert_eq!(body["backend"]["mount"], "/api");
+    assert_eq!(body["backend"]["health_path"], "/api/health");
+
+    // Standalone pure backend mode (no --dir, no --url).
+    let pure_backend = parse_action(&[
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "Py Tool",
+        "--icon",
+        "cpu",
+        "--description",
+        "Backend-rendered app",
+        "--backend-cmd",
+        "python3",
+        "--backend-arg",
+        "server.py",
+    ]);
+    let pure_req = build_request(&pure_backend, cwd).expect("build pure backend request");
+    let pure_body = pure_req.body.unwrap();
+    assert_eq!(pure_body["source"], json!({ "kind": "backend" }));
+    assert!(pure_body["dir"].is_null());
+    assert!(pure_body["entry"].is_null());
+    assert_eq!(pure_body["backend"]["command"], "python3");
+    assert_eq!(pure_body["backend"]["args"], json!(["server.py"]));
+    assert_eq!(pure_body["backend"]["mount"], "/api");
+
+    // --backend-cmd conflicts with --url, and --backend-arg requires --backend-cmd.
+    assert!(Cli::try_parse_from([
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "Bad",
+        "--icon",
+        "box",
+        "--description",
+        "Bad combo",
+        "--url",
+        "http://127.0.0.1:3000",
+        "--backend-cmd",
+        "node",
+    ])
+    .is_err());
+    assert!(Cli::try_parse_from([
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "Bad",
+        "--icon",
+        "box",
+        "--description",
+        "Missing cmd",
+        "--backend-arg",
+        "server.mjs",
+    ])
+    .is_err());
+
+    // `domios app logs <APP_ID> --tail N`
+    let logs_action = parse_action(&["domios", "app", "logs", "app_12345678", "--tail", "40"]);
+    let logs_req = build_request(&logs_action, cwd).expect("build logs request");
+    assert_eq!(logs_req.method, "GET");
+    assert_eq!(logs_req.path, "/api/apps/app_12345678/backend-logs?tail=40");
+    assert!(logs_req.body.is_none());
+
+    assert_eq!(
+        human_lines(
+            &logs_action,
+            &json!({ "app_id": "app_12345678", "lines": ["ready", "[stderr] warn"] })
+        ),
+        vec!["ready", "[stderr] warn"]
+    );
+    assert_eq!(
+        human_lines(
+            &logs_action,
+            &json!({ "app_id": "app_12345678", "lines": [] })
+        ),
+        vec!["(no backend logs)"]
+    );
+
+    let cli_logs = Cli::try_parse_from(["domios", "app", "logs", "app_12345678"]).unwrap();
+    assert!(matches!(
+        transport_for(&cli_logs.command).local,
+        Local::Socket
+    ));
+    assert!(matches!(
+        transport_for(&cli_logs.command).remote,
+        ApiVerdict::Unsupported(_)
+    ));
+}

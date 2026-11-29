@@ -1,10 +1,11 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::net::Ipv4Addr;
 use std::path::{Component, Path, PathBuf};
 
 use url::{Host, Url};
 
-use super::types::WorkspaceAppError;
+use super::types::{AppBackendSpec, WorkspaceAppError, MAX_BACKEND_STARTUP_TIMEOUT_MS};
 
 const DEFAULT_API_PORTS: [u16; 2] = [7685, 7686];
 const MAX_SLUG_LEN: usize = 64;
@@ -14,6 +15,26 @@ const MAX_ICON_LEN: usize = 32;
 const MAX_BUNDLED_TEAM_LEN: usize = 128;
 const MAX_OPEN_HANDLES: usize = 32;
 const MAX_HANDLE_LEN: usize = 64;
+const MAX_BACKEND_CMD_LEN: usize = 512;
+const MAX_BACKEND_ARGS: usize = 64;
+const MAX_BACKEND_ARG_LEN: usize = 1024;
+const MAX_BACKEND_MOUNT_LEN: usize = 64;
+const MAX_BACKEND_HEALTH_LEN: usize = 128;
+const MAX_BACKEND_ENV_ENTRIES: usize = 32;
+const MAX_BACKEND_ENV_KEY_LEN: usize = 64;
+const MAX_BACKEND_ENV_VALUE_LEN: usize = 4096;
+const MAX_BACKEND_CWD_LEN: usize = 512;
+
+const FORBIDDEN_BACKEND_ENV_VARS: &[&str] = &[
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "NODE_OPTIONS",
+    "PYTHONSTARTUP",
+    "PYTHONPATH",
+    "PATH",
+];
 
 pub fn is_windows_reserved_name(name: &str) -> bool {
     let base = name.split('.').next().unwrap_or(name);
@@ -348,4 +369,225 @@ pub fn is_path_within(candidate: &Path, allowed_root: &Path) -> bool {
         return false;
     };
     canonical_candidate.starts_with(&canonical_root)
+}
+
+fn is_valid_env_key(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_BACKEND_ENV_KEY_LEN {
+        return false;
+    }
+    if !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
+pub fn validate_backend_mount(raw: &str) -> Result<String, WorkspaceAppError> {
+    if raw.is_empty()
+        || raw.len() > MAX_BACKEND_MOUNT_LEN
+        || !raw.starts_with('/')
+        || raw == "/"
+        || raw.contains(['?', '#', '\\', '\0'])
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(WorkspaceAppError::BadRequest(
+            "Backend mount must start with '/', not be '/', contain no whitespace/query/fragment, and be <= 64 chars".into(),
+        ));
+    }
+    let trimmed = raw.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(WorkspaceAppError::BadRequest(
+            "Backend mount must not be '/'".into(),
+        ));
+    }
+    for segment in trimmed.trim_start_matches('/').split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(WorkspaceAppError::BadRequest(
+                "Backend mount must not contain empty or dot path segments".into(),
+            ));
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_backend_health_path(raw: &str) -> Result<String, WorkspaceAppError> {
+    if raw.is_empty()
+        || raw.len() > MAX_BACKEND_HEALTH_LEN
+        || !raw.starts_with('/')
+        || raw.contains(['\\', '\0'])
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(WorkspaceAppError::BadRequest(
+            "Backend health_path must start with '/', contain no whitespace or control characters, and be <= 128 chars".into(),
+        ));
+    }
+    let path_part = raw.split(['?', '#']).next().unwrap_or(raw);
+    if path_part.split('/').any(|seg| seg == "..") || raw.contains("..") {
+        return Err(WorkspaceAppError::BadRequest(
+            "Backend health_path must not contain '..'".into(),
+        ));
+    }
+    Ok(raw.to_string())
+}
+
+pub fn validate_backend_spec(spec: &AppBackendSpec) -> Result<AppBackendSpec, WorkspaceAppError> {
+    let command = spec.command.trim();
+    if command.is_empty()
+        || command.len() > MAX_BACKEND_CMD_LEN
+        || command.contains('\0')
+        || command.chars().any(char::is_control)
+    {
+        return Err(WorkspaceAppError::BadRequest(
+            "Backend command must be 1..=512 non-control characters".into(),
+        ));
+    }
+    if spec.args.len() > MAX_BACKEND_ARGS {
+        return Err(WorkspaceAppError::BadRequest(format!(
+            "Backend args may contain at most {MAX_BACKEND_ARGS} entries"
+        )));
+    }
+    for arg in &spec.args {
+        if arg.len() > MAX_BACKEND_ARG_LEN || arg.contains('\0') {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Each backend arg must be <= {MAX_BACKEND_ARG_LEN} chars and contain no NUL"
+            )));
+        }
+    }
+    let mount = validate_backend_mount(&spec.mount)?;
+    let health_path = match spec.health_path.as_deref() {
+        Some(path) if !path.is_empty() => Some(validate_backend_health_path(path)?),
+        Some(_) => {
+            return Err(WorkspaceAppError::BadRequest(
+                "Backend health_path must not be blank".into(),
+            ));
+        }
+        None => None,
+    };
+    if let Some(ms) = spec.startup_timeout_ms {
+        if ms == 0 || ms > MAX_BACKEND_STARTUP_TIMEOUT_MS {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Backend startup_timeout_ms must be between 1 and {MAX_BACKEND_STARTUP_TIMEOUT_MS}"
+            )));
+        }
+    }
+    if spec.env.len() > MAX_BACKEND_ENV_ENTRIES {
+        return Err(WorkspaceAppError::BadRequest(format!(
+            "Backend env may contain at most {MAX_BACKEND_ENV_ENTRIES} entries"
+        )));
+    }
+    let mut env = BTreeMap::new();
+    for (key, value) in &spec.env {
+        if !is_valid_env_key(key) {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Invalid backend env key '{key}': must match ^[A-Za-z_][A-Za-z0-9_]{{0,63}}$"
+            )));
+        }
+        let upper = key.to_ascii_uppercase();
+        if FORBIDDEN_BACKEND_ENV_VARS.contains(&upper.as_str()) {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Backend env variable '{key}' is forbidden for security"
+            )));
+        }
+        if value.len() > MAX_BACKEND_ENV_VALUE_LEN || value.contains('\0') {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Backend env value for '{key}' exceeds limit or contains NUL"
+            )));
+        }
+        env.insert(key.clone(), value.clone());
+    }
+    let cwd = match spec.cwd.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty()
+                || trimmed.len() > MAX_BACKEND_CWD_LEN
+                || trimmed.contains('\0')
+                || trimmed.chars().any(char::is_control)
+            {
+                return Err(WorkspaceAppError::BadRequest(
+                    "Backend cwd must be 1..=512 non-control characters".into(),
+                ));
+            }
+            let path = Path::new(trimmed);
+            if path.components().any(|c| matches!(c, Component::ParentDir)) {
+                return Err(WorkspaceAppError::BadRequest(
+                    "Backend cwd must not contain '..' path traversal".into(),
+                ));
+            }
+            Some(trimmed.to_string())
+        }
+        None => None,
+    };
+    Ok(AppBackendSpec {
+        command: command.to_string(),
+        args: spec.args.clone(),
+        cwd,
+        env,
+        mount,
+        health_path,
+        startup_timeout_ms: spec.startup_timeout_ms,
+    })
+}
+
+pub fn resolve_backend_cwd(
+    cwd: Option<&str>,
+    app_dir: Option<&Path>,
+    fallback_base: Option<&Path>,
+) -> Result<PathBuf, WorkspaceAppError> {
+    let base = app_dir.or(fallback_base);
+    let Some(raw) = cwd else {
+        let dir = base.ok_or_else(|| {
+            WorkspaceAppError::BadRequest(
+                "Managed backend requires an app directory or explicit cwd".into(),
+            )
+        })?;
+        return dir.canonicalize().map_err(|e| {
+            WorkspaceAppError::BadRequest(format!("Backend working directory is unreadable: {e}"))
+        });
+    };
+
+    let candidate_path = Path::new(raw);
+    if candidate_path
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(WorkspaceAppError::BadRequest(
+            "Backend cwd must not contain '..' path traversal".into(),
+        ));
+    }
+
+    if candidate_path.is_relative() {
+        let root = base.ok_or_else(|| {
+            WorkspaceAppError::BadRequest("Relative backend cwd requires an app directory".into())
+        })?;
+        let canonical_root = root.canonicalize().map_err(|e| {
+            WorkspaceAppError::BadRequest(format!("App directory is unreadable: {e}"))
+        })?;
+        let joined = canonical_root.join(candidate_path);
+        let canonical_cwd = joined.canonicalize().map_err(|e| {
+            WorkspaceAppError::BadRequest(format!("Backend cwd does not exist: {e}"))
+        })?;
+        if !canonical_cwd.starts_with(&canonical_root) {
+            return Err(WorkspaceAppError::BadRequest(
+                "Relative backend cwd escaped the app directory".into(),
+            ));
+        }
+        if !canonical_cwd.is_dir() {
+            return Err(WorkspaceAppError::BadRequest(
+                "Backend cwd is not a directory".into(),
+            ));
+        }
+        return Ok(canonical_cwd);
+    }
+
+    let canonical_cwd = candidate_path
+        .canonicalize()
+        .map_err(|e| WorkspaceAppError::BadRequest(format!("Backend cwd is unreadable: {e}")))?;
+    if !canonical_cwd.is_dir() {
+        return Err(WorkspaceAppError::BadRequest(
+            "Backend cwd is not a directory".into(),
+        ));
+    }
+    Ok(canonical_cwd)
 }

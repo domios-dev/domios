@@ -1,5 +1,7 @@
 pub mod app_server;
+pub mod backend;
 pub mod registry;
+mod registry_ops;
 pub mod scope;
 pub mod store;
 pub mod types;
@@ -7,10 +9,11 @@ pub mod validation;
 
 pub use registry::WorkspaceAppsRegistry;
 pub use types::{
-    ActiveAppInstance, AppScope, BindWorkspaceAppRequest, InstallWorkspaceAppRequest,
-    LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
-    SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,
-    SetWorkspaceAppHandlesRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
+    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppScope,
+    BindWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
+    OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
+    SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppHandlesRequest,
+    UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody, WorkspaceAppBackendLogsResponse,
     WorkspaceAppError, WorkspaceAppSource, WorkspaceAppStateResponse, WorkspaceAppsSnapshot,
     WORKSPACE_APP_PROTOCOL_VERSION,
 };
@@ -21,6 +24,8 @@ impl super::ServiceContext {
     }
 }
 
+#[cfg(test)]
+mod backend_tests;
 #[cfg(test)]
 mod scope_tests;
 #[cfg(test)]

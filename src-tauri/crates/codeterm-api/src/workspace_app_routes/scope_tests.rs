@@ -518,3 +518,57 @@ async fn routes_bundled_delete_403_install_uninstall_global_list_and_owner_mesh(
     .await;
     assert_eq!(status, StatusCode::OK, "mesh delete standalone: {deleted}");
 }
+
+#[tokio::test]
+async fn api_backend_logs_enforces_workspace_and_owner_mesh_access() {
+    let h = setup_scoped();
+
+    let (status, opened) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/open",
+        &h.tab_a1_token,
+        Some(json!({
+            "title": "Team Monitor",
+            "icon": "monitor",
+            "description": "Team telemetry app",
+            "scope": { "kind": "team", "team_id": h.team_a },
+            "html": "<h1>ok</h1>"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "open: {opened}");
+    let app_id = opened["app_id"].as_str().unwrap();
+    let logs_uri = format!("/api/apps/{app_id}/backend-logs?tail=50");
+
+    // Local owner, team member, and Full-access Owner Mesh may read backend logs.
+    for (label, token) in [
+        ("owner", OWNER_TOKEN),
+        ("team_a2", h.tab_a2_token.as_str()),
+        ("owner_mesh", h.owner_mesh_token.as_str()),
+    ] {
+        let (st, body) = send_json(&h.state, Method::GET, &logs_uri, token, None).await;
+        assert_eq!(st, StatusCode::OK, "{label} backend-logs failed: {body}");
+        assert_eq!(body["app_id"], app_id);
+        assert!(body["lines"].is_array());
+    }
+
+    // Foreign-workspace tab (General workspace) cannot inspect project app backend logs.
+    let (st, err) = send_json(&h.state, Method::GET, &logs_uri, &h.tab_gen_token, None).await;
+    assert_eq!(
+        st,
+        StatusCode::FORBIDDEN,
+        "foreign tab should be forbidden: {err}"
+    );
+
+    // Unknown app returns 404.
+    let (st, _) = send_json(
+        &h.state,
+        Method::GET,
+        "/api/apps/app_missing0/backend-logs",
+        OWNER_TOKEN,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}
