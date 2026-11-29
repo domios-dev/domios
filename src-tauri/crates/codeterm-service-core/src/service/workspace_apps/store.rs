@@ -1,0 +1,355 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use super::types::{SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
+use super::validation::{validate_path_segment, validate_slug};
+
+pub const MANIFEST_FILE: &str = "domios-app.json";
+pub const MAX_SAVE_FILES: usize = 500;
+pub const MAX_SAVE_BYTES: u64 = 50 * 1024 * 1024;
+
+pub fn ephemeral_apps_root(data_dir: &Path) -> PathBuf {
+    data_dir.join("runtime").join("apps")
+}
+
+pub fn allocate_ephemeral_dir(data_dir: &Path, app_id: &str) -> Result<PathBuf, WorkspaceAppError> {
+    validate_path_segment(app_id, "app_id")?;
+    let root = ephemeral_apps_root(data_dir);
+    fs::create_dir_all(&root).map_err(|e| {
+        WorkspaceAppError::Internal(format!("create runtime workspace apps root: {e}"))
+    })?;
+    let dir = root.join(app_id);
+    fs::create_dir_all(&dir)
+        .map_err(|e| WorkspaceAppError::Internal(format!("create ephemeral app directory: {e}")))?;
+    Ok(dir)
+}
+
+pub fn is_ephemeral_app_dir(data_dir: &Path, candidate: &Path) -> bool {
+    let root = ephemeral_apps_root(data_dir);
+    let Ok(canonical_root) = root.canonicalize() else {
+        return false;
+    };
+    let Ok(canonical_candidate) = candidate.canonicalize() else {
+        return false;
+    };
+    canonical_candidate.parent() == Some(canonical_root.as_path())
+}
+
+pub fn cleanup_ephemeral_dir(data_dir: &Path, dir: &Path) {
+    let root = ephemeral_apps_root(data_dir);
+    let Ok(canonical_root) = root.canonicalize() else {
+        return;
+    };
+    let Ok(canonical_dir) = dir.canonicalize() else {
+        return;
+    };
+    if canonical_dir.parent() != Some(canonical_root.as_path()) {
+        return;
+    }
+    if let Err(error) = fs::remove_dir_all(&canonical_dir) {
+        log::warn!(
+            "[workspace-apps] failed to remove ephemeral dir {}: {error}",
+            canonical_dir.display()
+        );
+    }
+}
+
+pub fn saved_apps_root(data_dir: &Path, workspace_id: &str) -> Result<PathBuf, WorkspaceAppError> {
+    validate_path_segment(workspace_id, "workspace_id")?;
+    Ok(data_dir.join("workspaces").join(workspace_id).join("apps"))
+}
+
+pub fn saved_app_dir(
+    data_dir: &Path,
+    workspace_id: &str,
+    slug: &str,
+) -> Result<PathBuf, WorkspaceAppError> {
+    validate_slug(slug)?;
+    Ok(saved_apps_root(data_dir, workspace_id)?.join(slug))
+}
+
+fn read_manifest(path: &Path) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
+    let raw = fs::read_to_string(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            WorkspaceAppError::NotFound("Saved workspace app not found".into())
+        } else {
+            WorkspaceAppError::Internal(format!("read app manifest: {e}"))
+        }
+    })?;
+    serde_json::from_str(&raw)
+        .map_err(|e| WorkspaceAppError::Internal(format!("parse app manifest: {e}")))
+}
+
+fn write_manifest(dir: &Path, manifest: &SavedWorkspaceApp) -> Result<(), WorkspaceAppError> {
+    let bytes = serde_json::to_vec_pretty(manifest)
+        .map_err(|e| WorkspaceAppError::Internal(format!("serialize app manifest: {e}")))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)
+        .map_err(|e| WorkspaceAppError::Internal(format!("create manifest temp file: {e}")))?;
+    tmp.write_all(&bytes)
+        .map_err(|e| WorkspaceAppError::Internal(format!("write manifest temp file: {e}")))?;
+    tmp.as_file()
+        .sync_all()
+        .map_err(|e| WorkspaceAppError::Internal(format!("sync manifest temp file: {e}")))?;
+    tmp.persist(dir.join(MANIFEST_FILE))
+        .map_err(|e| WorkspaceAppError::Internal(format!("persist app manifest: {e}")))?;
+    Ok(())
+}
+
+pub fn load_saved_app(
+    data_dir: &Path,
+    workspace_id: &str,
+    slug: &str,
+) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
+    let dir = saved_app_dir(data_dir, workspace_id, slug)?;
+    let manifest = read_manifest(&dir.join(MANIFEST_FILE))?;
+    if manifest.workspace_id != workspace_id || manifest.slug != slug {
+        return Err(WorkspaceAppError::Internal(
+            "Saved app manifest identity does not match storage path".into(),
+        ));
+    }
+    Ok(manifest)
+}
+
+fn scan_workspace_apps(apps_root: &Path, out: &mut Vec<SavedWorkspaceApp>) {
+    let Ok(entries) = fs::read_dir(apps_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let manifest_path = entry.path().join(MANIFEST_FILE);
+        if !manifest_path.is_file() {
+            continue;
+        }
+        match read_manifest(&manifest_path) {
+            Ok(app) => out.push(app),
+            Err(error) => {
+                log::warn!(
+                    "[workspace-apps] skipping invalid manifest {}: {error}",
+                    manifest_path.display()
+                );
+            }
+        }
+    }
+}
+
+pub fn list_saved_apps(data_dir: &Path, workspace_id: Option<&str>) -> Vec<SavedWorkspaceApp> {
+    let mut apps = Vec::new();
+    if let Some(ws) = workspace_id {
+        if let Ok(root) = saved_apps_root(data_dir, ws) {
+            scan_workspace_apps(&root, &mut apps);
+        }
+    } else {
+        let workspaces_dir = data_dir.join("workspaces");
+        if let Ok(entries) = fs::read_dir(workspaces_dir) {
+            for entry in entries.flatten() {
+                let apps_root = entry.path().join("apps");
+                if apps_root.is_dir() {
+                    scan_workspace_apps(&apps_root, &mut apps);
+                }
+            }
+        }
+    }
+    apps.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.slug.cmp(&b.slug))
+    });
+    apps
+}
+
+#[derive(Default)]
+struct CopyStats {
+    files: usize,
+    bytes: u64,
+}
+
+fn copy_dir_bounded(
+    canonical_root: &Path,
+    src_dir: &Path,
+    dst_dir: &Path,
+    stats: &mut CopyStats,
+) -> Result<(), WorkspaceAppError> {
+    fs::create_dir_all(dst_dir)
+        .map_err(|e| WorkspaceAppError::Internal(format!("create saved app dir: {e}")))?;
+    let entries = fs::read_dir(src_dir)
+        .map_err(|e| WorkspaceAppError::Internal(format!("read source app dir: {e}")))?;
+    for entry in entries {
+        let entry = entry
+            .map_err(|e| WorkspaceAppError::Internal(format!("read source app entry: {e}")))?;
+        let name = entry.file_name();
+        if src_dir == canonical_root && name == MANIFEST_FILE {
+            continue;
+        }
+        let src_path = entry.path();
+        let meta = fs::symlink_metadata(&src_path)
+            .map_err(|e| WorkspaceAppError::Internal(format!("inspect source app entry: {e}")))?;
+        if meta.file_type().is_symlink() {
+            let Ok(resolved) = src_path.canonicalize() else {
+                continue;
+            };
+            if !resolved.starts_with(canonical_root) {
+                continue;
+            }
+            let Ok(target_meta) = fs::metadata(&resolved) else {
+                continue;
+            };
+            // Skip directory symlinks to prevent traversal loops during save.
+            if !target_meta.is_file() {
+                continue;
+            }
+            copy_regular_file(&resolved, &dst_dir.join(&name), target_meta.len(), stats)?;
+            continue;
+        }
+        if meta.is_dir() {
+            copy_dir_bounded(canonical_root, &src_path, &dst_dir.join(&name), stats)?;
+        } else if meta.is_file() {
+            copy_regular_file(&src_path, &dst_dir.join(&name), meta.len(), stats)?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_regular_file(
+    src: &Path,
+    dst: &Path,
+    len: u64,
+    stats: &mut CopyStats,
+) -> Result<(), WorkspaceAppError> {
+    stats.files = stats.files.saturating_add(1);
+    if stats.files > MAX_SAVE_FILES {
+        return Err(WorkspaceAppError::BadRequest(format!(
+            "Saved app exceeds the {MAX_SAVE_FILES}-file limit"
+        )));
+    }
+    stats.bytes = stats.bytes.saturating_add(len);
+    if stats.bytes > MAX_SAVE_BYTES {
+        return Err(WorkspaceAppError::BadRequest(format!(
+            "Saved app exceeds the {} MiB size limit",
+            MAX_SAVE_BYTES / (1024 * 1024)
+        )));
+    }
+    fs::copy(src, dst).map_err(|e| {
+        WorkspaceAppError::Internal(format!("copy app file {}: {e}", src.display()))
+    })?;
+    Ok(())
+}
+
+fn clean_display_path(path: &Path) -> String {
+    codeterm_paths::strip_verbatim_prefix(&path.to_string_lossy())
+}
+
+pub fn save_dir_app(
+    data_dir: &Path,
+    source_dir: &Path,
+    entry: &str,
+    mut manifest: SavedWorkspaceApp,
+) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
+    let apps_root = saved_apps_root(data_dir, &manifest.workspace_id)?;
+    let target_dir = saved_app_dir(data_dir, &manifest.workspace_id, &manifest.slug)?;
+    fs::create_dir_all(&apps_root)
+        .map_err(|e| WorkspaceAppError::Internal(format!("create saved apps root: {e}")))?;
+
+    let canonical_source = source_dir.canonicalize().map_err(|e| {
+        WorkspaceAppError::BadRequest(format!("App source directory is unreadable: {e}"))
+    })?;
+    if !canonical_source.is_dir() {
+        return Err(WorkspaceAppError::BadRequest(
+            "App source path is not a directory".into(),
+        ));
+    }
+
+    let same_dir = target_dir
+        .canonicalize()
+        .is_ok_and(|canonical_target| canonical_target == canonical_source);
+
+    manifest.source = WorkspaceAppSource::Dir {
+        path: clean_display_path(&target_dir),
+        entry: entry.to_string(),
+    };
+
+    if same_dir {
+        write_manifest(&target_dir, &manifest)?;
+        return Ok((target_dir, manifest));
+    }
+
+    let staging = apps_root.join(format!(".tmp-save-{}", uuid::Uuid::new_v4()));
+    let mut stats = CopyStats::default();
+    if let Err(error) = copy_dir_bounded(&canonical_source, &canonical_source, &staging, &mut stats)
+    {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    if let Err(error) = write_manifest(&staging, &manifest) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+
+    let backup = if target_dir.exists() {
+        let backup_path = apps_root.join(format!(".tmp-old-{}", uuid::Uuid::new_v4()));
+        fs::rename(&target_dir, &backup_path).map_err(|e| {
+            let _ = fs::remove_dir_all(&staging);
+            WorkspaceAppError::Internal(format!("stage previous saved app: {e}"))
+        })?;
+        Some(backup_path)
+    } else {
+        None
+    };
+
+    if let Err(error) = fs::rename(&staging, &target_dir) {
+        let _ = fs::remove_dir_all(&staging);
+        if let Some(backup_path) = backup {
+            let _ = fs::rename(&backup_path, &target_dir);
+        }
+        return Err(WorkspaceAppError::Internal(format!(
+            "commit saved app directory: {error}"
+        )));
+    }
+    if let Some(backup_path) = backup {
+        let _ = fs::remove_dir_all(&backup_path);
+    }
+    Ok((target_dir, manifest))
+}
+
+pub fn save_url_app(
+    data_dir: &Path,
+    manifest: SavedWorkspaceApp,
+) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
+    let target_dir = saved_app_dir(data_dir, &manifest.workspace_id, &manifest.slug)?;
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| WorkspaceAppError::Internal(format!("create saved app dir: {e}")))?;
+    write_manifest(&target_dir, &manifest)?;
+    Ok(manifest)
+}
+
+pub fn delete_saved_app(
+    data_dir: &Path,
+    workspace_id: &str,
+    slug: &str,
+) -> Result<bool, WorkspaceAppError> {
+    let apps_root = saved_apps_root(data_dir, workspace_id)?;
+    let target_dir = saved_app_dir(data_dir, workspace_id, slug)?;
+    if !target_dir.exists() {
+        return Ok(false);
+    }
+    let canonical_root = apps_root
+        .canonicalize()
+        .map_err(|e| WorkspaceAppError::Internal(format!("canonicalize saved apps root: {e}")))?;
+    let canonical_target = target_dir
+        .canonicalize()
+        .map_err(|e| WorkspaceAppError::Internal(format!("canonicalize saved app dir: {e}")))?;
+    if canonical_target.parent() != Some(canonical_root.as_path()) {
+        return Err(WorkspaceAppError::Forbidden(
+            "Saved app path escaped workspace apps directory".into(),
+        ));
+    }
+    fs::remove_dir_all(&canonical_target)
+        .map_err(|e| WorkspaceAppError::Internal(format!("delete saved app directory: {e}")))?;
+    Ok(true)
+}

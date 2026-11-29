@@ -14,7 +14,8 @@ use super::{
     notification_routes, output_stream, pasteboard_routes, plan_routes, plugin_host_action_routes,
     plugin_tab_menu_routes, pty_routes, services_routes, session_routes, stream_mux,
     surface_routes, tab_agent_routes, tab_routes, team_mission_control_routes, team_spend,
-    theme_routes, updater_routes, usage_routes, web_routes, webhook_routes, workspace_routes,
+    theme_routes, updater_routes, usage_routes, web_routes, webhook_routes, workspace_app_routes,
+    workspace_routes,
 };
 
 mod cors;
@@ -404,6 +405,7 @@ pub(super) fn create_router_with_preview_admission(
         .route("/api/mesh/inventory", get(mesh_inventory::inventory))
         .merge(super::runtime_login::router())
         .merge(super::tab_todo_routes::router())
+        .merge(workspace_app_routes::router())
         .merge(super::client_selection_routes::router())
         .route(
             "/api/tabs/{id}/agent/runtime/retry",

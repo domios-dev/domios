@@ -315,6 +315,7 @@ pub use worker_loss::BUSY_WORKER_CLOSE_REFUSAL_PREFIX;
 pub mod durable_delivery;
 mod worker_persona;
 mod workspace;
+pub mod workspace_apps;
 pub(crate) mod workspace_cwd;
 mod workspace_provision;
 
