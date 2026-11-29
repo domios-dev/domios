@@ -51,6 +51,7 @@ pub struct TranscriptForward {
     pub forward_id: String,
     pub epoch_id: Option<String>,
     pub range: TranscriptRange,
+    pub source_range: TranscriptRange,
     pub at_ms: u64,
     pub target_tab_id: String,
     pub target_title: String,

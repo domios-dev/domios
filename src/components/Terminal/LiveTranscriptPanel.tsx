@@ -19,9 +19,8 @@ import { LiveTranscriptContext, useLiveTranscriptAttachments, useLiveTranscriptG
 import "./LiveTranscriptPanel.css";
 
 const MODES: Record<Trigger, string> = {
-  scout_then_concierge: "Scout then Concierge",
   wake_word: "Wake word",
-  direct_batch: "Direct batch",
+  direct_batch: "Auto",
   manual: "Manual",
 };
 
@@ -32,12 +31,10 @@ const VIEW_OPTIONS: SegmentedOption<PanelView>[] = [
   { value: "settings", label: "Settings" },
 ];
 
-function modeOptions(scoutUnavailable: boolean, scoutReason?: string): DropdownSelectOption[] {
+function modeOptions(): DropdownSelectOption[] {
   return (Object.keys(MODES) as Trigger[]).map(id => ({
     value: id,
     label: MODES[id],
-    description: id === "scout_then_concierge" && scoutUnavailable ? (scoutReason ?? "Scout is unavailable") : undefined,
-    disabled: id === "scout_then_concierge" && scoutUnavailable,
   }));
 }
 
@@ -132,11 +129,8 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
   const chosen = page?.rows.filter(row => row.content.kind === "speech" && selected.has(row.seq)) ?? [];
   const selectedText = chosen.flatMap(row => row.content.kind === "speech" ? [row.content.text] : []).join("\n\n");
   const ownEpoch = status?.binding.target.kind === "attached" ? status.binding.target.epochId : undefined;
-  const scoutUnavailableForMode = view.readiness?.scout === "unavailable" || status?.scout === "unavailable";
-  const scoutUnavailable = status?.scout === "unavailable" || (!status && view.readiness?.scout === "unavailable");
-  const scoutReason = (status?.scoutReason ?? view.readiness?.scoutReason) || undefined;
   const isConfigured = view.readiness?.configured ?? status?.configured ?? true;
-  const defaultTrigger = view.readiness?.defaultTrigger ?? (scoutUnavailableForMode ? "direct_batch" : "scout_then_concierge");
+  const defaultTrigger = view.readiness?.defaultTrigger ?? "direct_batch";
   const defaultMicTap = status?.defaultMicTap ?? view.readiness?.defaultMicTap ?? false;
   const needsSetup = phase === "setup" || view.readiness?.asr.state === "unavailable" ||
     (view.readiness?.concierge ?? status?.concierge) === "unavailable";
@@ -144,8 +138,7 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
   const conciergeReady = Boolean(view.loaded && isConfigured && !needsSetup && conciergeAttached && status?.concierge === "ready");
   const needsConcierge = Boolean(view.loaded && !active && (!isConfigured || !conciergeReady));
   const conciergeNeedsAttachment = Boolean(view.loaded && status?.concierge === "needs_attachment" && !needsSetup);
-  const attachTrigger = status?.trigger && !(scoutUnavailableForMode && status.trigger === "scout_then_concierge")
-    ? status.trigger : defaultTrigger;
+  const attachTrigger = status?.trigger ?? defaultTrigger;
   const routeRange = contiguousSpeechRange(chosen);
 
   function switchView(next: PanelView) {
@@ -271,26 +264,22 @@ export function LiveTranscriptPanel({ api, owner, openCount, autoStartCount = 0,
         switchView("log");
         if (!log || thoughts?.epoch !== ownEpoch) setThoughts({ epoch: ownEpoch });
       } : undefined} />}
-    {((!settings && (needsConcierge || conciergeNeedsAttachment)) || scoutUnavailable || captureError) && <div className="ct-live-controls">
+    {((!settings && (needsConcierge || conciergeNeedsAttachment)) || captureError) && <div className="ct-live-controls">
       {needsConcierge && !settings && <ConciergeSetupGate view={view} api={api} needsSetup={needsSetup}
-        isConfigured={isConfigured} defaultTrigger={defaultTrigger} scoutUnavailable={scoutUnavailableForMode}
-        scoutReason={scoutReason} onSetup={setUpWithGeneral} onConnected={() => { setPendingAutoStart(true); setFeedback(undefined); }} />}
+        isConfigured={isConfigured} defaultTrigger={defaultTrigger}
+        onSetup={setUpWithGeneral} onConnected={() => { setPendingAutoStart(true); setFeedback(undefined); }} />}
       {conciergeNeedsAttachment && !needsConcierge && !settings && <div className="ct-live-callout" role="status" data-testid="live-transcript-needs-attachment">
         Concierge needs attachment before speech can be routed.
         <button type="button" disabled={view.busy} onClick={() => {
           void view.mutate(signal => api.attach({ trigger: attachTrigger }, signal));
         }}>Attach Concierge</button>
       </div>}
-      {scoutUnavailable && !needsConcierge && <div className="ct-live-callout" role="status">
-        {scoutReason ? `Scout is unavailable: ${scoutReason}` : "Scout is unavailable."} Choose Wake word, Direct batch, or Manual to route speech.
-        {!settings && <button type="button" onClick={() => switchView("settings")}>Choose routing mode</button>}
-      </div>}
       {captureError && <p role="alert" className="ct-live-callout">{captureError}</p>}
     </div>}
     <div ref={view.scrollRef} className="ct-live-document" onScroll={view.onScroll} tabIndex={0}
       data-selecting={chosen.length > 0} aria-label={settings ? "Transcript settings" : log ? "Routing timeline" : "Transcript text"}>
       {settings ? <RoutingSettings owner={owner.id} view={view} api={api} autoResume={autoResume}
-        onAutoResume={onAutoResume} scoutUnavailable={scoutUnavailableForMode} scoutReason={scoutReason}
+        onAutoResume={onAutoResume}
         defaultTrigger={defaultTrigger} defaultMicTap={defaultMicTap} isConfigured={isConfigured} needsSetup={needsSetup}
         onApplied={() => switchView("text")} /> : <>
         {!view.loaded && !view.error && <BusyState inline label="Reading transcript…" phase="work" />}
@@ -573,6 +562,7 @@ function ForwardReceipt({ api, forward, expanded, onExpanded, thoughtsOpen, onTh
       <CornerDownRight size={13} aria-hidden />
       <span>Sent to <button type="button" className="ct-live-receipt-target"
         onClick={() => focusTab(forward.targetTabId, workspaceOfTab(store.getState(), forward.targetTabId))}>{title}</button></span>
+      <span>Rows {forward.range.fromSeq}–{forward.range.toSeq}</span>
       <span aria-hidden>·</span>
       <time dateTime={new Date(forward.atMs).toISOString()}>{threadTime(forward.atMs)}</time>
       {markedWrong && <>
@@ -687,14 +677,12 @@ function ConciergeStatusBar({ status, settings, onSettings, thoughtsOpen, onThou
   </div>;
 }
 
-function ConciergeSetupGate({ view, api, needsSetup, isConfigured, defaultTrigger, scoutUnavailable, scoutReason, onSetup, onConnected }: {
+function ConciergeSetupGate({ view, api, needsSetup, isConfigured, defaultTrigger, onSetup, onConnected }: {
   view: ReturnType<typeof useLiveTranscriptPanel>;
   api: LiveTranscriptApi;
   needsSetup: boolean;
   isConfigured: boolean;
   defaultTrigger: Trigger;
-  scoutUnavailable: boolean;
-  scoutReason?: string;
   onSetup: () => void;
   onConnected: () => void;
 }) {
@@ -711,9 +699,9 @@ function ConciergeSetupGate({ view, api, needsSetup, isConfigured, defaultTrigge
     <h2 className="ct-live-gate-title">{needsGeneral ? "Set up Live Transcript" : needsAttachment ? "Attach Concierge" : "Concierge ready"}</h2>
     <p className="ct-live-gate-lead">
       {needsSetup
-        ? "General helps install Parakeet speech recognition and connect Scout and Concierge."
+        ? "General helps install Parakeet speech recognition and connect the local Concierge."
         : !isConfigured
-          ? "General sets up your lightweight Concierge (local LM Studio/Ollama Scout or cloud) so it filters chatter and routes only real requests."
+          ? "General sets up your lightweight Concierge (local rotterdom or cloud) so it filters chatter and routes only real requests."
           : conciergeSummary(router, defaultTrigger)}
     </p>
     {needsGeneral
@@ -728,9 +716,9 @@ function ConciergeSetupGate({ view, api, needsSetup, isConfigured, defaultTrigge
       {manual && <div className="ct-live-manual">
         <div className="ct-live-fields">
           <ConciergePickers selection={selection} onChange={setChoice} />
-          <RoutingModePicker trigger={trigger} scoutUnavailable={scoutUnavailable} scoutReason={scoutReason} onChange={setMode} />
+          <RoutingModePicker trigger={trigger} onChange={setMode} />
         </div>
-        <button type="button" className="ct-live-ghost" disabled={view.busy || !selection.provider || (scoutUnavailable && trigger === "scout_then_concierge")}
+        <button type="button" className="ct-live-ghost" disabled={view.busy || !selection.provider}
           onClick={async () => {
             if (await view.mutate(signal => api.attach({
               trigger, provider: selection.provider, model: selection.model || undefined, configure: true,
@@ -743,8 +731,8 @@ function ConciergeSetupGate({ view, api, needsSetup, isConfigured, defaultTrigge
 
 const GENERAL_SETUP_PROMPT = "Set up Live Transcript for me (clicking Set up with General is my consent to install what dictation needs). Keep it fast: skip `mem search`, `domios docs`, `--help`, `channel list/diff`, `plugin get`, and `domios live-transcript status` (live-transcript status is owner-only); plugin verbs take no `--json`.\n" +
   "1. Speech: `domios plugin channel refresh codeterm-plugins`, then `domios plugin update transcriber` (if it is missing or local, `domios plugin install transcriber --channel codeterm-plugins`). Transcriber must be 0.5.1 or newer. Then `domios plugin transcriber dictation-status`; if it is not ready, run `domios plugin transcriber dictation-install parakeet-tdt-0.6b-v3-int8 --consent`, follow `domios plugin transcriber dictation-progress` until it completes, then `domios plugin transcriber dictation-select parakeet-tdt-0.6b-v3-int8` and `domios plugin transcriber dictation-test parakeet-tdt-0.6b-v3-int8`.\n" +
-  "2. Routing: after checking ASR with dictation-test, help me choose, configure, and verify a Scout (local LM Studio/Ollama or cloud) and a Concierge provider/model. Explain the model size for local routing and any costs for cloud routing. Save my chosen `live_transcript.trigger`, `live_transcript.provider`, and `live_transcript.model` if customized. Once ASR and the chosen routing are ready, run `domios config set live_transcript.configured true`.\n" +
-  "3. Reply concisely in my language: confirm Live Mode is ready (or give the exact error if a step failed), then explain in a few sentences what Live Transcript is and how to use it: open Transcript and click Start Live Mode (or swipe up on the mic); it listens locally, ignores chatter and routes only actionable requests; a floating Orb shows its state; a local Scout model is private but needs disk space, a cloud one costs more. Never touch voice-note settings or existing drafts.";
+  "2. Routing: after checking ASR with dictation-test, install or update `rotterdom` from the codeterm-plugins channel, inspect `domios capabilities` for its setup verbs, and configure and verify its local Concierge model. Prefer provider `local` when ready; otherwise offer an eligible cloud Concierge. Use `direct_batch` (Auto) by default. Explain the model size for local routing and any costs for cloud routing. Save my chosen `live_transcript.trigger`, `live_transcript.provider`, and `live_transcript.model` if customized. Once ASR and the chosen routing are ready, run `domios config set live_transcript.configured true`.\n" +
+  "3. Reply concisely in my language: confirm Live Mode is ready (or give the exact error if a step failed), then explain in a few sentences what Live Transcript is and how to use it: open Transcript and click Start Live Mode (or swipe up on the mic); it listens locally, ignores chatter and routes only actionable requests; a floating Orb shows its state; a local Concierge model is private but needs disk space, a cloud one costs more. Never touch voice-note settings or existing drafts.";
 
 type ConciergeChoice = { provider?: string; model?: string };
 
@@ -780,26 +768,22 @@ function ConciergePickers({ selection, onChange }: {
   </>;
 }
 
-function RoutingModePicker({ trigger, scoutUnavailable, scoutReason, onChange }: {
+function RoutingModePicker({ trigger, onChange }: {
   trigger: Trigger;
-  scoutUnavailable: boolean;
-  scoutReason?: string;
   onChange: (trigger: Trigger) => void;
 }) {
   return <div className="ct-live-field"><span aria-hidden>Routing mode</span>
     <DropdownSelect aria-label="Routing mode" data-testid="live-transcript-routing-mode" selectionIndicator="highlight"
-      options={modeOptions(scoutUnavailable, scoutReason)} value={trigger} onChange={value => onChange(value as Trigger)} />
+      options={modeOptions()} value={trigger} onChange={value => onChange(value as Trigger)} />
   </div>;
 }
 
-function RoutingSettings({ owner, view, api, autoResume, onAutoResume, scoutUnavailable, scoutReason, defaultTrigger, defaultMicTap, isConfigured, needsSetup, onApplied }: {
+function RoutingSettings({ owner, view, api, autoResume, onAutoResume, defaultTrigger, defaultMicTap, isConfigured, needsSetup, onApplied }: {
   owner: string;
   view: ReturnType<typeof useLiveTranscriptPanel>;
   api: LiveTranscriptApi;
   autoResume: boolean;
   onAutoResume: (value: boolean) => void;
-  scoutUnavailable: boolean;
-  scoutReason?: string;
   defaultTrigger: Trigger;
   defaultMicTap: boolean;
   isConfigured: boolean;
@@ -823,7 +807,7 @@ function RoutingSettings({ owner, view, api, autoResume, onAutoResume, scoutUnav
   const reconnect = status?.concierge !== "ready" || Boolean(status?.lastRouteError);
   const canApply = !needsSetup && status &&
     (!isConfigured || reconnect || target?.kind === "detached" || externalTab !== configuredTab || trigger !== status.trigger || conciergeChanged) &&
-    !(scoutUnavailable && trigger === "scout_then_concierge") && (!externalTab || externalTabs.some(tab => tab.id === externalTab));
+    (!externalTab || externalTabs.some(tab => tab.id === externalTab));
   const routeOptions: DropdownSelectOption[] = [
     { value: "", label: "Transcript Concierge", badge: "Built-in" },
     ...(externalTab && !externalTabs.some(tab => tab.id === externalTab)
@@ -832,7 +816,7 @@ function RoutingSettings({ owner, view, api, autoResume, onAutoResume, scoutUnav
   ];
   return <section className="ct-live-settings" aria-label="Routing settings">
     <div className="ct-live-fields">
-      <RoutingModePicker trigger={trigger} scoutUnavailable={scoutUnavailable} scoutReason={scoutReason}
+      <RoutingModePicker trigger={trigger}
         onChange={value => setChoice(choice => ({ ...choice, trigger: value }))} />
       <div className="ct-live-field"><span aria-hidden>Route to</span>
         <DropdownSelect aria-label="Route to" data-testid="live-transcript-route-to" selectionIndicator="highlight"

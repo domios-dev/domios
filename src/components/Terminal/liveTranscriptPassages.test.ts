@@ -8,7 +8,7 @@ function speech(seq: number, atMs: number, text = "Four words per segment"): Tra
 
 function forward(fromSeq: number, toSeq: number): TranscriptForward {
   return {
-    forwardId: String(fromSeq), range: { fromSeq, toSeq }, atMs: 90_000,
+    forwardId: String(fromSeq), range: { fromSeq, toSeq }, sourceRange: { fromSeq, toSeq }, atMs: 90_000,
     targetTabId: "tab", targetTitle: "Fixture", sentText: "Request", sentExcerpt: "Request",
   };
 }

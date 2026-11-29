@@ -8,6 +8,7 @@ use mockito::{Matcher, Mock, Server};
 use serde_json::Value;
 
 use super::super::{BindingTarget, CursorStart};
+use super::training_log::RoutingInput;
 use super::*;
 use crate::{
     multiplexer::state::MultiplexerState,
@@ -61,7 +62,7 @@ impl DecisionModel for LocalAdapter {
     }
 
     fn decide(&self, _: &DecisionRequest, _: Instant) -> Result<DecisionAnswer, DecisionError> {
-        panic!("Local routing must bypass the Scout adapter")
+        panic!("Local routing must bypass the classification adapter")
     }
 }
 
@@ -116,7 +117,7 @@ fn mock_decision(server: &mut Server, body: &str) -> Mock {
             "model": "first-chat", "temperature": 0.0, "max_tokens": 384,
             "response_format": {"type": "json_schema", "json_schema": {
                 "strict": true,
-                "schema": {"required": ["rationale", "action", "targetTabId", "message"]}
+                "schema": {"required": ["rationale", "action", "targetTabId", "message", "sourceRange"]}
             }}
         })))
         .with_status(200)
@@ -204,7 +205,7 @@ fn normalizes_blank_send_to_ignore_and_acknowledges_in_one_call() {
     let (fixture, owner, target) = fixture();
     let svc = &fixture.service;
     let writes = fixture.bind_recorded_agent_recipient(&target, "target-session", "target-nonce");
-    let store = attach(svc, &owner, &server, TranscriptTrigger::ScoutThenConcierge);
+    let store = attach(svc, &owner, &server, TranscriptTrigger::DirectBatch);
     append(&store, &owner, 100, "Thinking aloud");
     let endpoint = mock_decision(
         &mut server,
@@ -579,4 +580,151 @@ fn offline_local_adapter_does_not_block_reads_or_hijack_default_router() {
     );
 
     drop(release_tx);
+}
+
+#[test]
+fn wait_retains_pending_thought_until_new_speech_and_explicit_send_marks_exact_range() {
+    let mut server = Server::new();
+    let (fixture, owner, target) = fixture();
+    let svc = &fixture.service;
+    let store = attach(svc, &owner, &server, TranscriptTrigger::DirectBatch);
+    append(&store, &owner, 1_000, "Pending addressed thought");
+    let wait = mock_decision(
+        &mut server,
+        &json!({
+            "rationale": "The request is unfinished.", "action": "wait",
+            "sourceRange": null, "targetTabId": null, "message": null,
+        })
+        .to_string(),
+    );
+    assert!(process(
+        svc,
+        &store,
+        &owner,
+        TranscriptRange {
+            from_seq: 1,
+            to_seq: 1
+        }
+    )
+    .unwrap());
+    wait.assert();
+    wait.remove();
+    assert_eq!(store.cursor(&store.binding()).unwrap().acked_seq, 0);
+    assert_eq!(store.routing_state().unwrap().attempted_through, 1);
+    assert!(!process(
+        svc,
+        &store,
+        &owner,
+        TranscriptRange {
+            from_seq: 1,
+            to_seq: 1
+        }
+    )
+    .unwrap());
+    assert!(store.forwards().unwrap().is_empty());
+    assert_eq!(summary(&store)["waitCount"], 1);
+    append(&store, &owner, 2_000, "Completion");
+    let send = mock_decision(
+        &mut server,
+        &json!({
+            "rationale": "The request is complete.", "action": "send",
+            "sourceRange": {"fromSeq": 1, "toSeq": 2}, "targetTabId": target,
+            "message": "Completed request",
+        })
+        .to_string(),
+    );
+    let writes = fixture.bind_recorded_agent_recipient(&target, "target-session", "target-nonce");
+    assert!(process(
+        svc,
+        &store,
+        &owner,
+        TranscriptRange {
+            from_seq: 2,
+            to_seq: 2
+        }
+    )
+    .unwrap());
+    send.assert();
+    let forwards = store.forwards().unwrap();
+    assert_eq!(forwards.len(), 1);
+    assert_eq!(writes.texts.lock().len(), 1);
+    assert_eq!(
+        forwards[0].source_range,
+        TranscriptRange {
+            from_seq: 1,
+            to_seq: 2
+        }
+    );
+    assert_eq!(store.cursor(&store.binding()).unwrap().acked_seq, 2);
+    let sample = &summary(&store)["recentSamples"][0];
+    assert_eq!(sample["contextRows"][0]["seq"], 1);
+    assert_eq!(sample["contextRows"][0]["dtMs"], -1_000);
+    assert_eq!(sample["unreadRows"][0]["dtMs"], 0);
+    append(&store, &owner, 3_000, "New speech");
+    let next = RoutingInput::gather(
+        svc,
+        &store,
+        &owner,
+        TranscriptRange {
+            from_seq: 3,
+            to_seq: 3,
+        },
+        2,
+        &forwards,
+    )
+    .unwrap();
+    let next = serde_json::to_value(next).unwrap();
+    assert_eq!(next["contextRows"][0]["sentTo"], target);
+    assert_eq!(next["forwardedRanges"][0]["targetTabId"], target);
+    assert_eq!(next["forwardedRanges"][0]["fromSeq"], 1);
+    assert_eq!(next["forwardedRanges"][0]["toSeq"], 2);
+}
+
+#[test]
+fn selected_range_clamps_falls_back_and_rejects_already_sent_speech() {
+    let input: RoutingInput = serde_json::from_value(json!({
+        "ownerTab": {"id": "owner", "title": "Game", "recentContext": "Dwarf Fortress"},
+        "openTabs": [{"id": "owner", "title": "Game"}],
+        "contextRows": [{"seq": 1, "dtMs": -1000, "text": "Sent", "sentTo": "owner"},
+                        {"seq": 2, "dtMs": -500, "text": "Unsent"}],
+        "unreadRows": [{"seq": 3, "dtMs": 0, "text": "Finish"}],
+        "forwardedRanges": [{"fromSeq": 1, "toSeq": 1, "targetTabId": "owner", "targetTitle": "Game"}]
+    })).unwrap();
+    let fallback = TranscriptRange {
+        from_seq: 2,
+        to_seq: 3,
+    };
+    assert_eq!(
+        input.select_range(
+            Some(TranscriptRange {
+                from_seq: 2,
+                to_seq: 90
+            }),
+            fallback
+        ),
+        Some(fallback)
+    );
+    assert_eq!(
+        input.select_range(
+            Some(TranscriptRange {
+                from_seq: 9,
+                to_seq: 2
+            }),
+            fallback
+        ),
+        Some(fallback)
+    );
+    assert_eq!(input.select_range(None, fallback), Some(fallback));
+    assert_eq!(
+        input.select_range(
+            Some(TranscriptRange {
+                from_seq: 1,
+                to_seq: 3
+            }),
+            fallback
+        ),
+        None
+    );
+    let invalid: super::training_log::Decision = serde_json::from_str(r#"{"rationale":"opaque","action":"send","message":"payload","targetTabId":null,"sourceRange":{"fromSeq":"bad"}}"#).unwrap();
+    assert!(invalid.source_range.is_none());
 }
