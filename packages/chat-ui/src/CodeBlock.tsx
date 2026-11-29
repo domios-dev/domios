@@ -9,6 +9,7 @@ import { themeAwarePrismStyle, SYNTAX_HIGHLIGHT_ROOT_CLASS } from "./syntaxTheme
 import { HIGHLIGHT_LINE_LIMIT, highlightSourceEligible } from "./highlightBudget";
 import { inferCodeLanguage, languageFromInfoString } from "./codeLanguage";
 import {
+  detectMermaidTheme,
   ensureMermaidInitialized,
   ensureMermaidLoaded,
   getCachedMermaidRender,
@@ -17,6 +18,7 @@ import {
   remapMermaidSvgSourceId,
   removeMermaidRenderArtifacts,
   setCachedMermaidRender,
+  type MermaidThemeMode,
 } from "./MermaidBlock";
 import { MermaidCanvas } from "./MermaidCanvas";
 
@@ -225,6 +227,8 @@ export function CodeBlock({
   const [mermaidError, setMermaidError] = useState<string | null>(null);
   const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
   const [mermaidLoading, setMermaidLoading] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [mermaidTheme, setMermaidTheme] = useState<MermaidThemeMode>(() => detectMermaidTheme());
   const mermaidCandidates = useMemo(() => (mermaidMode ? getMermaidRenderCandidates(normalizedText) : []), [mermaidMode, normalizedText]);
   const mermaidRenderKey = mermaidCandidates.join("\u0000");
   const highlightEligible = highlightSourceEligible(normalizedText, richRequested);
@@ -259,17 +263,34 @@ export function CodeBlock({
   }, []);
 
   useEffect(() => {
+    if (!mermaidMode || typeof document === "undefined") return;
+    const sync = () => {
+      const next = detectMermaidTheme(rootRef.current);
+      setMermaidTheme((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-ct-theme", "data-theme", "style"] });
+    const scoped = rootRef.current?.closest?.("[data-theme]");
+    if (scoped && scoped !== document.documentElement) {
+      observer.observe(scoped, { attributes: true, attributeFilter: ["data-theme"] });
+    }
+    return () => observer.disconnect();
+  }, [mermaidMode]);
+
+  useEffect(() => {
     if (!mermaidMode || !expanded || shouldUsePlainRenderer || mermaidCandidates.length === 0) {
       return;
     }
 
     const primaryCandidate = mermaidCandidates[0];
     const cachedSvgCandidate = mermaidCandidates.find((candidate) => {
-      const cached = getCachedMermaidRender(candidate);
+      const cached = getCachedMermaidRender(candidate, mermaidTheme);
       return !!cached?.svg;
     });
     if (cachedSvgCandidate) {
-      const cached = getCachedMermaidRender(cachedSvgCandidate);
+      const cached = getCachedMermaidRender(cachedSvgCandidate, mermaidTheme);
       const cachedSvg = cached!.sourceId
         ? remapMermaidSvgSourceId(cached!.svg as string, cached!.sourceId, mermaidNodeId)
         : cached!.svg;
@@ -280,13 +301,13 @@ export function CodeBlock({
     }
 
     const allCachedErrors = mermaidCandidates.every((candidate) => {
-      const cached = getCachedMermaidRender(candidate);
+      const cached = getCachedMermaidRender(candidate, mermaidTheme);
       return cached !== undefined && cached.svg === null;
     });
     if (allCachedErrors) {
       removeMermaidRenderArtifacts(mermaidNodeId);
       const firstError = mermaidCandidates
-        .map((candidate) => getCachedMermaidRender(candidate)?.error)
+        .map((candidate) => getCachedMermaidRender(candidate, mermaidTheme)?.error)
         .find((value) => value);
       setMermaidLoading(false);
       setMermaidError(firstError ?? "Mermaid parse error");
@@ -303,7 +324,7 @@ export function CodeBlock({
       try {
         await ensureMermaidLoaded();
         if (cancelled) return;
-        ensureMermaidInitialized();
+        ensureMermaidInitialized(mermaidTheme);
         const mermaid = (window as {
           mermaid?: {
             render?: (...args: unknown[]) => unknown;
@@ -314,7 +335,7 @@ export function CodeBlock({
         }
         for (const candidate of mermaidCandidates) {
           if (cancelled) return;
-          const cached = getCachedMermaidRender(candidate);
+          const cached = getCachedMermaidRender(candidate, mermaidTheme);
           if (cached?.svg === null) {
             continue;
           }
@@ -324,7 +345,7 @@ export function CodeBlock({
             removeMermaidRenderArtifacts(mermaidNodeId);
             if (cancelled) return;
             const svg = typeof rendered === "string" ? rendered : rendered.svg;
-            setCachedMermaidRender(candidate, { svg, sourceId: mermaidNodeId });
+            setCachedMermaidRender(candidate, { svg, sourceId: mermaidNodeId }, mermaidTheme);
             setMermaidSvg(svg);
             setMermaidError(null);
             return;
@@ -332,7 +353,7 @@ export function CodeBlock({
             removeMermaidRenderArtifacts(mermaidNodeId);
             const message = candidateError instanceof Error ? candidateError.message : "Mermaid parse error";
             lastError = message;
-            setCachedMermaidRender(candidate, { svg: null, error: message });
+            setCachedMermaidRender(candidate, { svg: null, error: message }, mermaidTheme);
           }
         }
       } catch (error) {
@@ -345,7 +366,7 @@ export function CodeBlock({
             const message = lastError;
             setMermaidError(message);
             if (primaryCandidate) {
-              setCachedMermaidRender(primaryCandidate, { svg: null, error: message });
+              setCachedMermaidRender(primaryCandidate, { svg: null, error: message }, mermaidTheme);
             }
           }
         }
@@ -356,7 +377,7 @@ export function CodeBlock({
       cancelled = true;
       removeMermaidRenderArtifacts(mermaidNodeId);
     };
-  }, [mermaidMode, expanded, shouldUsePlainRenderer, mermaidRenderKey, mermaidNodeId, mermaidCandidates.length]);
+  }, [mermaidMode, expanded, shouldUsePlainRenderer, mermaidRenderKey, mermaidNodeId, mermaidCandidates.length, mermaidTheme]);
 
 
   useEffect(() => {
@@ -382,7 +403,7 @@ export function CodeBlock({
   const suppressMermaidErrorOutput = mermaidMode && !shouldUsePlainRenderer && mermaidError !== null && mermaidSvg === null;
   return (
     <ExpandableReader label={mermaidMode ? "Fullscreen Mermaid diagram" : "Fullscreen code"} openerPlacement="header" onOpen={() => { setExpanded(true); setRichRequested(true); }}>{(fullscreen, opener) => (
-    <div className="min-w-0 w-full max-w-full" data-testid="chat-code-block" data-code-language={language}>
+    <div ref={rootRef} className="min-w-0 w-full max-w-full" data-testid="chat-code-block" data-code-language={language}>
       <div className="ct-reader-surface min-w-0 w-full max-w-full overflow-hidden rounded-md border border-[var(--ct-border)]" style={{ background: "var(--ct-bg)" }}>
         <div data-testid="chat-code-toolbar" className="ct-reader-row flex select-none items-center gap-1.5 px-3 pb-1 pt-2 text-[11px] leading-4" style={{ color: "var(--ct-muted-fg)" }}>
           <span className="inline-flex min-w-0 items-baseline gap-1.5">
