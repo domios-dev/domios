@@ -460,9 +460,17 @@ impl ServiceContext {
                         .clone()
                 }
             };
+            let target_changed = binding.target != previous_target;
             let entering_local = binding.target == super::BindingTarget::Local
                 && previous_target != super::BindingTarget::Local;
-            if entering_local {
+            let skip_backlog = start == super::CursorStart::Latest && target_changed;
+            if skip_backlog {
+                let committed = store.committed_seq();
+                if committed > 0 {
+                    let _ = store.ack(&binding, committed);
+                }
+                state.attempted_through = state.attempted_through.max(committed);
+            } else if entering_local {
                 state.attempted_through = store
                     .cursor(&binding)
                     .map_err(|error| error.to_string())?
@@ -471,7 +479,7 @@ impl ServiceContext {
             if let Some(trigger) = trigger {
                 state.trigger = trigger;
             }
-            if entering_local || trigger.is_some() {
+            if skip_backlog || entering_local || trigger.is_some() {
                 store.save_routing_state(&state)?;
             }
             Ok(binding)
@@ -694,6 +702,18 @@ fn on_commit(
 ) {
     if !receipt.sealed.is_empty() {
         super::maintenance::schedule(svc, store.clone());
+    }
+    if matches!(receipt.row.content, TranscriptContent::Resumed) {
+        if let Ok(mut state) = store.routing_state() {
+            if state.pending.is_none() && receipt.row.seq > state.attempted_through {
+                let binding = store.binding();
+                let _ = store.ack(&binding, receipt.row.seq);
+                state.attempted_through = receipt.row.seq;
+                let _ = store.save_routing_state(&state);
+            }
+        }
+        svc.emit_live_transcript_changed(owner);
+        return;
     }
     if matches!(receipt.row.content, TranscriptContent::Speech { .. }) {
         svc.emit_live_transcript_changed(owner);

@@ -393,6 +393,9 @@ fn inline_speech(
     let mut context = VecDeque::new();
     if let Ok(recent) = store.recent_context(range.from_seq.saturating_sub(1)) {
         for row in recent.into_iter().rev() {
+            if matches!(row.content, TranscriptContent::Paused { .. }) {
+                break;
+            }
             if let TranscriptContent::Speech { text } = row.content {
                 let sent_to = previous
                     .iter()
