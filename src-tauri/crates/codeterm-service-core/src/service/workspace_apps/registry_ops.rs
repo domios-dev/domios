@@ -4,6 +4,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::backend::{start_backend_for_app, ManagedBackend};
+use super::plugin_apps;
 use super::registry::{
     check_control, controlled_by_another_tab, emit_app_message, emit_app_state, emit_app_updated,
     emit_apps_changed, now_epoch_ms, refresh_controller_title, ActiveEntry, WorkspaceAppsRegistry,
@@ -231,6 +232,18 @@ impl WorkspaceAppsRegistry {
             backend_fallback_dir,
         } = params;
         let data_dir = &svc.agent_pad_data_dir;
+        if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &slug) {
+            if let Some(temp_dir) = &created_temp_ephemeral {
+                store::cleanup_ephemeral_dir(data_dir, temp_dir);
+            }
+            return Err(WorkspaceAppError::AppBundledWithPlugin {
+                bundled_by_plugin: desc.plugin_id,
+                message: format!(
+                    "Cannot overwrite an app bundled with installed plugin '{}'",
+                    desc.plugin_display_name
+                ),
+            });
+        }
         let now = now_epoch_ms();
         let existing =
             store::load_saved_app_by_slug(data_dir, &slug, Some(&target.workspace_id)).ok();
@@ -269,6 +282,8 @@ impl WorkspaceAppsRegistry {
             scope: saved_scope,
             installed_scopes,
             bundled_by_team: final_bundled.clone(),
+            bundled_by_plugin: None,
+            bundled_by_plugin_name: None,
             title: title.clone(),
             description: description.clone(),
             icon: icon.clone(),
@@ -366,6 +381,8 @@ impl WorkspaceAppsRegistry {
             workspace_id: target.workspace_id.clone(),
             scope: target.scope,
             bundled_by_team: saved_app.bundled_by_team,
+            bundled_by_plugin: saved_app.bundled_by_plugin,
+            bundled_by_plugin_name: saved_app.bundled_by_plugin_name,
             title: saved_app.title,
             description: saved_app.description,
             icon: saved_app.icon,
@@ -408,6 +425,15 @@ impl WorkspaceAppsRegistry {
         req: SaveWorkspaceAppRequest,
     ) -> Result<SaveWorkspaceAppResponse, WorkspaceAppError> {
         validate_slug(&req.slug)?;
+        if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
+            return Err(WorkspaceAppError::AppBundledWithPlugin {
+                bundled_by_plugin: desc.plugin_id,
+                message: format!(
+                    "Cannot overwrite an app bundled with installed plugin '{}'",
+                    desc.plugin_display_name
+                ),
+            });
+        }
         let current = {
             let guard = self.inner.lock();
             guard
@@ -492,6 +518,8 @@ impl WorkspaceAppsRegistry {
             scope: saved_scope,
             installed_scopes,
             bundled_by_team: final_bundled,
+            bundled_by_plugin: None,
+            bundled_by_plugin_name: None,
             title,
             description,
             icon,
@@ -561,6 +589,14 @@ impl WorkspaceAppsRegistry {
             let mux = svc.mux.read();
             scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?
         };
+        if let Some((_, saved, _)) = plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
+            if matches!(resolved_scope, super::types::AppScope::General) {
+                return Ok(saved);
+            }
+            return Err(WorkspaceAppError::BadRequest(
+                "Plugin-bundled apps are managed by their plugin and can be launched into any scope directly".into(),
+            ));
+        }
         let (dir, mut saved) =
             store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;
         if !saved.installed_scopes.contains(&saved.scope) {
@@ -586,6 +622,15 @@ impl WorkspaceAppsRegistry {
             let mux = svc.mux.read();
             scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?
         };
+        if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
+            return Err(WorkspaceAppError::AppBundledWithPlugin {
+                bundled_by_plugin: desc.plugin_id,
+                message: format!(
+                    "Cannot uninstall an app bundled with installed plugin '{}'",
+                    desc.plugin_display_name
+                ),
+            });
+        }
         let (dir, mut saved) =
             store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;
         if scope::is_bundled_scope(&saved, &resolved_scope) {

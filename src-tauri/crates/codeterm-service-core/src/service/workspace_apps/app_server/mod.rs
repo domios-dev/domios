@@ -13,204 +13,26 @@ use axum::{
     routing::{any, get},
     Router,
 };
-use futures_util::StreamExt;
 use parking_lot::Mutex;
 use url::Url;
 
 use super::types::WorkspaceAppError;
-use super::validation::{
-    resolve_safe_file, validate_local_url, validate_path_segment, PathResolveError,
-};
+use super::validation::{resolve_safe_file, PathResolveError};
 use crate::MeshStateHandle;
 
+mod bridge;
+mod mesh;
+mod secrets_proxy;
+
+pub use bridge::{inject_bridge_script, BRIDGE_JS, BRIDGE_SCRIPT_PATH};
+pub use mesh::proxy_local_url_content;
+pub use secrets_proxy::{
+    forward_secrets_request, secrets_forbidden_response, strip_secrets_proxy_path, SecretsProxySlot,
+};
+
 const STREAM_CHUNK_BYTES: usize = 65536;
-const MAX_PROXY_BODY_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_PROXY_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HTML_INJECT_BYTES: usize = 4 * 1024 * 1024;
-const BRIDGE_SCRIPT_PATH: &str = "/__domios/bridge.js";
-const BRIDGE_SCRIPT_TAG: &str = "<script src=\"/__domios/bridge.js\"></script>";
-
-const BRIDGE_JS: &str = r#"(function () {
-  if (window.domios && window.domios.__bridgeReady) return;
-  var PROTOCOL = "domios.app/1";
-  var pathMatch = /^\/(?:apps|mesh-apps\/[^/]+)\/([^/]+)/.exec(window.location.pathname || "");
-  var appId = pathMatch ? decodeURIComponent(pathMatch[1]) : null;
-  var messageListeners = [];
-  var handleListeners = Object.create(null);
-  var themeListeners = [];
-  var currentTheme = { mode: "dark", vars: {} };
-  var hasTheme = false;
-
-  function ensureHostChromeStyle(mode) {
-    var scheme = mode === "light" ? "light" : "dark";
-    var thumb = scheme === "light" ? "rgba(15, 23, 42, 0.22)" : "rgba(148, 163, 184, 0.24)";
-    var thumbHover = scheme === "light" ? "rgba(15, 23, 42, 0.38)" : "rgba(148, 163, 184, 0.42)";
-    var root = document.documentElement;
-    if (root && root.style) {
-      root.style.colorScheme = scheme;
-    }
-    var styleId = "domios-host-chrome";
-    var css =
-      ":root{color-scheme:" + scheme + ";}" +
-      "*{scrollbar-width:thin;scrollbar-color:" + thumb + " transparent;}" +
-      "::-webkit-scrollbar{width:6px;height:6px;}" +
-      "::-webkit-scrollbar-track{background:transparent;}" +
-      "::-webkit-scrollbar-button{display:none;width:0;height:0;}" +
-      "::-webkit-scrollbar-corner{background:transparent;}" +
-      "::-webkit-scrollbar-thumb{background:" + thumb + ";border-radius:999px;}" +
-      "::-webkit-scrollbar-thumb:hover{background:" + thumbHover + ";}";
-    var el = document.getElementById(styleId);
-    if (!el) {
-      el = document.createElement("style");
-      el.id = styleId;
-      var parent = document.head || document.documentElement;
-      if (parent) parent.appendChild(el);
-    }
-    if (el && el.textContent !== css) {
-      el.textContent = css;
-    }
-  }
-
-  ensureHostChromeStyle("dark");
-
-  function applyTheme(theme) {
-    if (!theme || typeof theme !== "object") return;
-    currentTheme = theme;
-    hasTheme = true;
-    api.theme = currentTheme;
-    var root = document.documentElement;
-    if (root) {
-      if (typeof theme.mode === "string") {
-        root.dataset.domiosTheme = theme.mode;
-        ensureHostChromeStyle(theme.mode);
-      }
-      var vars = theme.vars || theme.cssVars || theme.tokens || theme;
-      if (root.style && vars && typeof vars === "object") {
-        Object.keys(vars).forEach(function (key) {
-          if (key.indexOf("--") === 0 && typeof vars[key] === "string") {
-            root.style.setProperty(key, vars[key]);
-          }
-        });
-      }
-    }
-    themeListeners.slice().forEach(function (cb) {
-      try { cb(currentTheme); } catch (_) {}
-    });
-  }
-
-  function post(message) {
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage(message, "*");
-    }
-  }
-
-  window.addEventListener("message", function (event) {
-    if (event.source !== window.parent) return;
-    var data = event.data;
-    if (!data || typeof data !== "object") return;
-    if (data.protocol && data.protocol !== PROTOCOL) return;
-    if (data.type === "domios:init") {
-      if (typeof data.appId === "string") {
-        appId = data.appId;
-        api.appId = appId;
-      }
-      if (typeof data.title === "string") {
-        api.title = data.title;
-      }
-      if (data.controllerTabId !== undefined) {
-        api.controllerTabId = data.controllerTabId;
-      }
-      if (Array.isArray(data.openHandles)) {
-        api.openHandles = data.openHandles.slice();
-      }
-      if (data.theme && typeof data.theme === "object") {
-        applyTheme(data.theme);
-      }
-    } else if (data.type === "domios:theme") {
-      applyTheme(data.theme);
-    } else if (data.type === "domios:message") {
-      var handleName = typeof data.handle === "string" && data.handle ? data.handle : null;
-      var meta = {
-        handle: handleName,
-        senderTabId: typeof data.sender_tab_id === "string" ? data.sender_tab_id : null,
-        senderTabTitle: typeof data.sender_tab_title === "string" ? data.sender_tab_title : null
-      };
-      messageListeners.slice().forEach(function (cb) {
-        try { cb(data.payload, meta); } catch (_) {}
-      });
-      if (handleName) {
-        var exact = handleListeners[handleName];
-        if (exact) {
-          exact.slice().forEach(function (cb) {
-            try { cb(data.payload, meta); } catch (_) {}
-          });
-        }
-        var wild = handleListeners["*"];
-        if (wild) {
-          wild.slice().forEach(function (cb) {
-            try { cb(data.payload, meta); } catch (_) {}
-          });
-        }
-      }
-    }
-  });
-
-  var api = {
-    __bridgeReady: true,
-    protocol: PROTOCOL,
-    appId: appId,
-    title: null,
-    controllerTabId: null,
-    openHandles: [],
-    theme: currentTheme,
-    ready: function () {
-      post({ protocol: PROTOCOL, type: "domios:ready" });
-    },
-    sendToAgent: function (text) {
-      post({ protocol: PROTOCOL, type: "domios:send", text: String(text) });
-    },
-    action: function (action, payload) {
-      post({ protocol: PROTOCOL, type: "domios:action", action: String(action), payload: payload });
-    },
-    setState: function (state) {
-      post({ protocol: PROTOCOL, type: "domios:state", state: state });
-    },
-    onMessage: function (cb) {
-      if (typeof cb !== "function") return function () {};
-      messageListeners.push(cb);
-      return function () {
-        var idx = messageListeners.indexOf(cb);
-        if (idx >= 0) messageListeners.splice(idx, 1);
-      };
-    },
-    onHandle: function (name, cb) {
-      var key = typeof name === "string" ? name.trim().toLowerCase() : "";
-      if (!key || typeof cb !== "function") return function () {};
-      if (!handleListeners[key]) handleListeners[key] = [];
-      handleListeners[key].push(cb);
-      return function () {
-        var list = handleListeners[key];
-        if (!list) return;
-        var idx = list.indexOf(cb);
-        if (idx >= 0) list.splice(idx, 1);
-        if (list.length === 0) delete handleListeners[key];
-      };
-    },
-    onTheme: function (cb) {
-      if (typeof cb !== "function") return function () {};
-      themeListeners.push(cb);
-      if (hasTheme) {
-        try { cb(currentTheme); } catch (_) {}
-      }
-      return function () {
-        var idx = themeListeners.indexOf(cb);
-        if (idx >= 0) themeListeners.splice(idx, 1);
-      };
-    }
-  };
-
-  window.domios = api;
-})();
-"#;
 
 #[derive(Clone, Debug)]
 pub enum AppServerTarget {
@@ -218,22 +40,40 @@ pub enum AppServerTarget {
         root: PathBuf,
         entry: String,
         backend: Option<(u16, String)>,
+        secrets_proxy_allowed: bool,
     },
     Backend {
         port: u16,
+        secrets_proxy_allowed: bool,
     },
+}
+
+impl AppServerTarget {
+    fn secrets_proxy_allowed(&self) -> bool {
+        match self {
+            Self::Dir {
+                secrets_proxy_allowed,
+                ..
+            }
+            | Self::Backend {
+                secrets_proxy_allowed,
+                ..
+            } => *secrets_proxy_allowed,
+        }
+    }
 }
 
 pub type AppTargetLookup = Arc<dyn Fn(&str) -> Option<AppServerTarget> + Send + Sync>;
 pub type MeshStateSlot = Arc<Mutex<Option<MeshStateHandle>>>;
 
 #[derive(Clone)]
-struct AppServerState {
-    lookup: AppTargetLookup,
-    mesh: MeshStateSlot,
+pub(super) struct AppServerState {
+    pub(super) lookup: AppTargetLookup,
+    pub(super) mesh: MeshStateSlot,
+    pub(super) secrets_proxy: SecretsProxySlot,
 }
 
-static LOOPBACK_PROXY_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+pub(super) static LOOPBACK_PROXY_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .no_proxy()
@@ -265,6 +105,7 @@ pub fn start_app_server(
     rt: &tokio::runtime::Handle,
     lookup: AppTargetLookup,
     mesh: MeshStateSlot,
+    secrets_proxy: SecretsProxySlot,
 ) -> Result<AppServerHandle, WorkspaceAppError> {
     let std_listener = std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .map_err(|e| WorkspaceAppError::Internal(format!("bind isolated app server: {e}")))?;
@@ -280,7 +121,11 @@ pub fn start_app_server(
     let listener = tokio::net::TcpListener::from_std(std_listener)
         .map_err(|e| WorkspaceAppError::Internal(format!("adopt app server listener: {e}")))?;
 
-    let router = build_router(AppServerState { lookup, mesh });
+    let router = build_router(AppServerState {
+        lookup,
+        mesh,
+        secrets_proxy,
+    });
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     rt.spawn(async move {
         let server = axum::serve(listener, router).with_graceful_shutdown(async move {
@@ -299,15 +144,18 @@ pub fn start_app_server(
 
 fn build_router(state: AppServerState) -> Router {
     Router::new()
-        .route(BRIDGE_SCRIPT_PATH, get(serve_bridge_js))
+        .route(BRIDGE_SCRIPT_PATH, get(bridge::serve_bridge_js))
         .route("/apps/{app_id}", any(serve_entry))
         .route("/apps/{app_id}/", any(serve_entry))
         .route("/apps/{app_id}/{*rel_path}", any(serve_asset))
-        .route("/mesh-apps/{peer_id}/{app_id}", get(serve_mesh_entry))
-        .route("/mesh-apps/{peer_id}/{app_id}/", get(serve_mesh_entry))
+        .route("/mesh-apps/{peer_id}/{app_id}", any(mesh::serve_mesh_entry))
+        .route(
+            "/mesh-apps/{peer_id}/{app_id}/",
+            any(mesh::serve_mesh_entry),
+        )
         .route(
             "/mesh-apps/{peer_id}/{app_id}/{*rel_path}",
-            get(serve_mesh_asset),
+            any(mesh::serve_mesh_asset),
         )
         .with_state(state)
 }
@@ -322,21 +170,6 @@ pub fn matches_backend_mount(rel_path: &str, mount: &str) -> bool {
         || rel
             .strip_prefix(prefix)
             .is_some_and(|rest| rest.starts_with('/'))
-}
-
-async fn serve_bridge_js() -> Response {
-    let mut response = (StatusCode::OK, BRIDGE_JS).into_response();
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/javascript; charset=utf-8"),
-    );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    response
 }
 
 async fn serve_entry(
@@ -357,7 +190,7 @@ async fn serve_entry(
             }
             serve_resolved_file(root, entry, method, headers).await
         }
-        AppServerTarget::Backend { port } => {
+        AppServerTarget::Backend { port, .. } => {
             proxy_managed_backend(port, None, uri.query(), method, headers, body, true).await
         }
     }
@@ -374,6 +207,19 @@ async fn serve_asset(
     let Some(target) = (state.lookup)(&app_id) else {
         return text_status(StatusCode::NOT_FOUND, "Workspace app not found");
     };
+    if strip_secrets_proxy_path(&rel_path).is_some() {
+        if !target.secrets_proxy_allowed() {
+            return secrets_forbidden_response();
+        }
+        let Some(router) = state.secrets_proxy.lock().clone() else {
+            return text_status(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Secrets proxy is unavailable",
+            );
+        };
+        return forward_secrets_request(router, &rel_path, &uri, false, method, headers, body)
+            .await;
+    }
     match target {
         AppServerTarget::Dir { root, backend, .. } => {
             if let Some((port, mount)) = backend {
@@ -395,7 +241,7 @@ async fn serve_asset(
             }
             serve_resolved_file(root, rel_path, method, headers).await
         }
-        AppServerTarget::Backend { port } => {
+        AppServerTarget::Backend { port, .. } => {
             proxy_managed_backend(
                 port,
                 Some(&rel_path),
@@ -410,7 +256,7 @@ async fn serve_asset(
     }
 }
 
-fn text_status(status: StatusCode, message: &'static str) -> Response {
+pub(super) fn text_status(status: StatusCode, message: &'static str) -> Response {
     let mut response = (status, message).into_response();
     response
         .headers_mut()
@@ -445,25 +291,6 @@ pub fn content_type_for_path(path: &Path) -> &'static str {
         Some("csv") => "text/csv; charset=utf-8",
         Some("ico") => "image/x-icon",
         _ => "application/octet-stream",
-    }
-}
-
-pub fn inject_bridge_script(html: &str) -> String {
-    if html.contains(BRIDGE_SCRIPT_PATH) {
-        return html.to_string();
-    }
-    let lower = html.to_ascii_lowercase();
-    if let Some(pos) = lower.find("</head>") {
-        let mut out = String::with_capacity(html.len() + BRIDGE_SCRIPT_TAG.len());
-        out.push_str(&html[..pos]);
-        out.push_str(BRIDGE_SCRIPT_TAG);
-        out.push_str(&html[pos..]);
-        out
-    } else {
-        let mut out = String::with_capacity(html.len() + BRIDGE_SCRIPT_TAG.len());
-        out.push_str(BRIDGE_SCRIPT_TAG);
-        out.push_str(html);
-        out
     }
 }
 
@@ -707,14 +534,14 @@ pub async fn serve_dir_content(
     serve_resolved_file(root, rel_path, method, headers).await
 }
 
-fn is_dot_segment(segment: &str) -> bool {
+pub(super) fn is_dot_segment(segment: &str) -> bool {
     matches!(
         segment.to_ascii_lowercase().replace("%2e", ".").as_str(),
         "." | ".."
     )
 }
 
-fn validate_proxy_rel_path(rel_path: &str) -> Result<(), &'static str> {
+pub(super) fn validate_proxy_rel_path(rel_path: &str) -> Result<(), &'static str> {
     if rel_path.contains(['\\', '\0', '@']) || rel_path.chars().any(char::is_control) {
         return Err("Invalid workspace app path");
     }
@@ -730,7 +557,7 @@ fn validate_proxy_rel_path(rel_path: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn encode_path_segment(segment: &str) -> String {
+pub(super) fn encode_path_segment(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for byte in segment.bytes() {
         let unreserved = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
@@ -743,151 +570,13 @@ fn encode_path_segment(segment: &str) -> String {
     out
 }
 
-fn encode_rel_path(rel_path: &str) -> String {
+pub(super) fn encode_rel_path(rel_path: &str) -> String {
     rel_path
         .trim_start_matches('/')
         .split('/')
         .map(encode_path_segment)
         .collect::<Vec<_>>()
         .join("/")
-}
-
-fn extract_forward_range(
-    headers: &HeaderMap,
-) -> Result<Option<String>, (StatusCode, &'static str)> {
-    let ranges: Vec<_> = headers.get_all(header::RANGE).iter().collect();
-    if ranges.len() > 1 {
-        return Err((
-            StatusCode::RANGE_NOT_SATISFIABLE,
-            "Multiple Range headers are unsupported",
-        ));
-    }
-    let Some(value) = ranges.first() else {
-        return Ok(None);
-    };
-    let text = value
-        .to_str()
-        .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid Range header"))?;
-    if text.len() > 128 {
-        return Err((
-            StatusCode::RANGE_NOT_SATISFIABLE,
-            "Range header exceeds limit",
-        ));
-    }
-    Ok(Some(text.to_owned()))
-}
-
-fn copy_upstream_header(
-    from: &reqwest::Response,
-    name: reqwest::header::HeaderName,
-) -> Option<HeaderValue> {
-    from.headers()
-        .get(name)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|text| HeaderValue::from_str(text).ok())
-}
-
-fn build_proxied_response(
-    upstream: reqwest::Response,
-    method: &Method,
-    fence: Option<(MeshStateHandle, String)>,
-) -> Response {
-    let status =
-        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let content_type = copy_upstream_header(&upstream, reqwest::header::CONTENT_TYPE);
-    let content_length = copy_upstream_header(&upstream, reqwest::header::CONTENT_LENGTH);
-    let content_range = copy_upstream_header(&upstream, reqwest::header::CONTENT_RANGE);
-    let accept_ranges =
-        copy_upstream_header(&upstream, reqwest::header::ACCEPT_RANGES).or_else(|| {
-            (status == StatusCode::PARTIAL_CONTENT).then(|| HeaderValue::from_static("bytes"))
-        });
-
-    let body = if *method == Method::HEAD {
-        Body::empty()
-    } else if let Some((mesh, peer_id)) = fence {
-        let blocked = Box::pin(crate::mesh::account_mesh::wait_until_blocked(mesh, peer_id));
-        Body::from_stream(upstream.bytes_stream().take_until(blocked))
-    } else {
-        Body::from_stream(upstream.bytes_stream())
-    };
-
-    let mut out = Response::new(body);
-    *out.status_mut() = status;
-    let out_headers = out.headers_mut();
-    if let Some(value) = content_type {
-        out_headers.insert(header::CONTENT_TYPE, value);
-    }
-    if let Some(value) = content_length {
-        out_headers.insert(header::CONTENT_LENGTH, value);
-    }
-    if let Some(value) = content_range {
-        out_headers.insert(header::CONTENT_RANGE, value);
-    }
-    if let Some(value) = accept_ranges {
-        out_headers.insert(header::ACCEPT_RANGES, value);
-    }
-    out_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    out_headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    out
-}
-
-pub async fn proxy_local_url_content(
-    base_url: &str,
-    rel_path: Option<&str>,
-    query: Option<&str>,
-    forbidden_ports: &[u16],
-    method: Method,
-    headers: HeaderMap,
-) -> Response {
-    let upstream_method = match method {
-        Method::GET => reqwest::Method::GET,
-        Method::HEAD => reqwest::Method::HEAD,
-        _ => return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed"),
-    };
-    let Ok(validated) = validate_local_url(base_url, forbidden_ports) else {
-        return text_status(StatusCode::BAD_REQUEST, "Invalid local app URL");
-    };
-    let Ok(mut target_url) = Url::parse(&validated) else {
-        return text_status(StatusCode::BAD_REQUEST, "Invalid local app URL");
-    };
-    if let Some(rel) = rel_path.filter(|path| !path.is_empty()) {
-        if let Err(msg) = validate_proxy_rel_path(rel) {
-            return text_status(StatusCode::FORBIDDEN, msg);
-        }
-        let encoded = encode_rel_path(rel);
-        target_url.set_path(&format!("/{encoded}"));
-        target_url.set_query(query.filter(|q| !q.is_empty()));
-    } else if let Some(q) = query.filter(|q| !q.is_empty()) {
-        target_url.set_query(Some(q));
-    }
-    target_url.set_fragment(None);
-
-    let range_header = match extract_forward_range(&headers) {
-        Ok(range) => range,
-        Err((status, msg)) => return text_status(status, msg),
-    };
-
-    let mut req = LOOPBACK_PROXY_CLIENT.request(upstream_method, target_url);
-    if let Some(range) = range_header {
-        req = req.header(reqwest::header::RANGE, range);
-    }
-    if let Some(accept) = headers
-        .get(header::ACCEPT)
-        .and_then(|value| value.to_str().ok())
-    {
-        req = req.header(reqwest::header::ACCEPT, accept);
-    }
-
-    match req.send().await {
-        Ok(upstream) => build_proxied_response(upstream, &method, None),
-        Err(_) => text_status(
-            StatusCode::BAD_GATEWAY,
-            "Failed to reach local workspace app server",
-        ),
-    }
 }
 
 fn is_hop_by_hop_header(name: &str) -> bool {
@@ -905,7 +594,7 @@ fn is_hop_by_hop_header(name: &str) -> bool {
     )
 }
 
-fn map_proxy_method(method: &Method) -> Option<reqwest::Method> {
+pub(super) fn map_proxy_method(method: &Method) -> Option<reqwest::Method> {
     match *method {
         Method::GET => Some(reqwest::Method::GET),
         Method::HEAD => Some(reqwest::Method::HEAD),
@@ -1038,140 +727,4 @@ pub async fn proxy_managed_backend(
     *out.status_mut() = status;
     *out.headers_mut() = copied_headers;
     out
-}
-
-async fn serve_mesh_entry(
-    State(state): State<AppServerState>,
-    AxumPath((peer_id, app_id)): AxumPath<(String, String)>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-) -> Response {
-    serve_mesh_content(state, peer_id, app_id, None, method, uri, headers).await
-}
-
-async fn serve_mesh_asset(
-    State(state): State<AppServerState>,
-    AxumPath((peer_id, app_id, rel_path)): AxumPath<(String, String, String)>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-) -> Response {
-    serve_mesh_content(state, peer_id, app_id, Some(rel_path), method, uri, headers).await
-}
-
-async fn serve_mesh_content(
-    state: AppServerState,
-    peer_id: String,
-    app_id: String,
-    rel_path: Option<String>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-) -> Response {
-    let upstream_method = match method {
-        Method::GET => reqwest::Method::GET,
-        Method::HEAD => reqwest::Method::HEAD,
-        _ => return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed"),
-    };
-    if validate_path_segment(&peer_id, "peer_id").is_err()
-        || validate_path_segment(&app_id, "app_id").is_err()
-    {
-        return text_status(StatusCode::BAD_REQUEST, "Invalid mesh app target");
-    }
-    if let Some(rel) = rel_path.as_deref().filter(|path| !path.is_empty()) {
-        if let Err(msg) = validate_proxy_rel_path(rel) {
-            return text_status(StatusCode::FORBIDDEN, msg);
-        }
-    }
-    let range_header = match extract_forward_range(&headers) {
-        Ok(range) => range,
-        Err((status, msg)) => return text_status(status, msg),
-    };
-
-    let Some(mesh_handle) = state.mesh.lock().clone() else {
-        return text_status(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Mesh transport unavailable",
-        );
-    };
-
-    let peer_lookup = peer_id.clone();
-    let mesh_for_client = mesh_handle.clone();
-    let client_result = tokio::task::spawn_blocking(move || {
-        let ((primary, alternatives), (instance_id, private_key)) = {
-            let mesh = mesh_for_client.lock();
-            let Some(paired) = mesh.paired_peers.get(&peer_lookup) else {
-                return Err((StatusCode::NOT_FOUND, "Peer is not paired"));
-            };
-            if !mesh.peer_requests_allowed(&peer_lookup) {
-                return Err((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Peer authentication backoff active",
-                ));
-            }
-            if !crate::mesh::types::is_supported_relay_protocol(paired.relay_protocol_version) {
-                return Err((
-                    StatusCode::UPGRADE_REQUIRED,
-                    "Peer relay protocol requires update",
-                ));
-            }
-            let Some(endpoints) = mesh.peer_route_endpoints(&peer_lookup) else {
-                return Err((StatusCode::BAD_GATEWAY, "Peer has no routable address"));
-            };
-            let Some(credentials) = mesh.signing_credentials() else {
-                return Err((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Mesh signing credentials unavailable",
-                ));
-            };
-            (endpoints, credentials)
-        };
-        let token = crate::mesh::crown::sign_request_with_origin(
-            &private_key,
-            &instance_id,
-            crate::mesh::crown::AuthenticatedOrigin::Owner,
-        )
-        .map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to sign mesh request",
-            )
-        })?;
-        Ok(crate::mesh::transport::PeerClient::new_signed_route(
-            primary,
-            alternatives,
-            &token,
-        ))
-    })
-    .await;
-
-    let client = match client_result {
-        Ok(Ok(client)) => client,
-        Ok(Err((status, msg))) => return text_status(status, msg),
-        Err(_) => {
-            return text_status(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Mesh client lookup failed",
-            )
-        }
-    };
-
-    let encoded_app = encode_path_segment(&app_id);
-    let mut target_path = match rel_path.as_deref().filter(|path| !path.is_empty()) {
-        Some(rel) => format!("/api/apps/{encoded_app}/content/{}", encode_rel_path(rel)),
-        None => format!("/api/apps/{encoded_app}/content"),
-    };
-    if let Some(query) = uri.query().filter(|q| !q.is_empty()) {
-        target_path.push('?');
-        target_path.push_str(query);
-    }
-
-    match client
-        .open_relay_app_content(upstream_method, &target_path, range_header.as_deref())
-        .await
-    {
-        Ok(upstream) => build_proxied_response(upstream, &method, Some((mesh_handle, peer_id))),
-        Err(_) => text_status(StatusCode::GATEWAY_TIMEOUT, "Mesh peer unreachable"),
-    }
 }

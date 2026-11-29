@@ -21,6 +21,8 @@ import { invoke } from "../../lib/bridge";
 import type { AppConfig, PluginActivity, ProviderDescriptor } from "../../lib/types";
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { resolvePluginActivityDisplay, type PluginActivityDisplayMap } from "../../lib/usePluginActivity";
+import { webJson } from "../../lib/webApi";
+import { workspaceAppsSelectionStore, type ActiveAppInstance } from "../../lib/workspaceApps";
 import { useOptionalUpdatePanel } from "../../hooks/useUpdatePanel";
 import { useProviderAccounts } from "../../hooks/useProviderAccounts";
 import { ChannelAddForm } from "../Channels/ChannelParts";
@@ -68,6 +70,8 @@ import {
   type CardStatusKind,
 } from "./storeModel";
 import { StoreSettingsInspector } from "./StoreSettingsInspector";
+import type { StoreAppsData } from "./StoreAppsTab";
+import { useOptionalMuxActions, useOptionalMuxSnapshot } from "./useOptionalMux";
 import type { ChannelRecord } from "./types";
 
 function PluginMeta({
@@ -257,6 +261,7 @@ export function StorePluginsTab({
   addChannelOpen,
   onAddChannelOpenChange,
   onAddChannel,
+  appsData,
 }: {
   entries: readonly CatalogEntry[];
   filter: CatalogFilter;
@@ -285,9 +290,13 @@ export function StorePluginsTab({
   addChannelOpen: boolean;
   onAddChannelOpenChange: (open: boolean) => void;
   onAddChannel: (input: { name: string; url: string }) => Promise<boolean>;
+  appsData?: StoreAppsData;
 }) {
   const updatePanel = useOptionalUpdatePanel();
   const descriptors = useAgentDescriptors();
+  const mux = useOptionalMuxSnapshot();
+  const muxActions = useOptionalMuxActions();
+  const [openingBundledApp, setOpeningBundledApp] = useState(false);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [systemExpanded, setSystemExpanded] = useState(false);
   const [sheetTab, setSheetTab] = useState<DetailSheetTab>("overview");
@@ -579,6 +588,43 @@ export function StorePluginsTab({
         pluginId: selectedEntry.id,
         onClick: () => {
           setGlanceOpenId((cur) => (cur === selectedEntry.id ? null : selectedEntry.id));
+        },
+      };
+    }
+    const bundledSaved = appsData?.response.saved.find(
+      (app) => app.bundled_by_plugin === selectedEntry.id,
+    );
+    const bundledActive = appsData?.response.active.find(
+      (app) => app.bundled_by_plugin === selectedEntry.id || (bundledSaved && app.slug === bundledSaved.slug),
+    );
+    if ((bundledSaved || bundledActive) && !selectedEntry.pendingReload) {
+      return {
+        label: "Open",
+        testId: "store-plugin-open-app",
+        pluginId: selectedEntry.id,
+        disabled: openingBundledApp,
+        onClick: () => {
+          const generalWsId = mux.workspaces.find((ws) => ws.protected)?.id ?? "";
+          if (bundledActive) {
+            const wsId = bundledActive.workspace_id || generalWsId;
+            if (wsId) muxActions?.setActiveWorkspace(wsId);
+            workspaceAppsSelectionStore.openApp(wsId, bundledActive.app_id);
+            return;
+          }
+          if (!bundledSaved?.slug) return;
+          setOpeningBundledApp(true);
+          void webJson<ActiveAppInstance>("POST", "/api/apps/launch", {
+            slug: bundledSaved.slug,
+            scope: { kind: "general" },
+          })
+            .then((launched) => {
+              const wsId = launched.workspace_id || generalWsId;
+              if (wsId) muxActions?.setActiveWorkspace(wsId);
+              workspaceAppsSelectionStore.openApp(wsId, launched.app_id);
+              return appsData?.refresh();
+            })
+            .catch(() => undefined)
+            .finally(() => setOpeningBundledApp(false));
         },
       };
     }

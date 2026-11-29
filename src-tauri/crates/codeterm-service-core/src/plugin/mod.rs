@@ -5,6 +5,7 @@ pub use codeterm_plugin::agent_commands;
 pub use codeterm_plugin::audit;
 pub use codeterm_plugin::bubble;
 pub use codeterm_plugin::bundle_hash;
+pub use codeterm_plugin::bundled_apps;
 pub use codeterm_plugin::capability;
 pub use codeterm_plugin::chatbackend_provider;
 pub use codeterm_plugin::chatpreprocessor;

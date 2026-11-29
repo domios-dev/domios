@@ -43,11 +43,16 @@ impl HotReloadRegistry {
         }
         let had_tab_menu = self.caps.tab_menu.contains(&id);
         let had_agent_commands = self.caps.agent_command.contains(&id);
+        let had_bundled_apps = self.caps.bundled_apps.contains(&id);
         let core = super::super::loader::is_core_plugin(provider.manifest(), provider.trust());
         self.caps
             .register_plugin_with_core(provider.manifest(), provider.vm(), core);
         if self.caps.local_recording.contains(&id) {
             self.notify_local_recording_registered(&id);
+        }
+        let has_bundled_apps = self.caps.bundled_apps.contains(&id);
+        if had_bundled_apps || has_bundled_apps {
+            self.notify_bundled_apps_changed(&id, !has_bundled_apps);
         }
         self.notify_event_sources_changed();
         if had_tab_menu || self.caps.tab_menu.contains(&id) {

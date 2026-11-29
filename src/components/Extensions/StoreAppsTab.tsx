@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bot, Folder, Link2, Shield, Users } from "lucide-react";
+import { Bot, Folder, Link2, Puzzle, Shield, Users } from "lucide-react";
 import { listen } from "../../lib/bridge";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
 import {
@@ -132,6 +132,14 @@ function OwnerGlyph({
 }
 
 function appOriginMeta(item: StoreAppItem) {
+  if (item.bundledByPlugin) {
+    return (
+      <>
+        <Puzzle size={13} strokeWidth={1.8} aria-hidden="true" />
+        <span className="store-meta-text">Bundled with {item.bundledByPluginName ?? item.bundledByPlugin}</span>
+      </>
+    );
+  }
   if (item.bundledByTeam) {
     return (
       <>
@@ -249,12 +257,19 @@ export function StoreAppsTab({
         let targetWorkspaceId = item.instances[0]?.workspaceId ?? item.workspaceId;
         if (!appId && item.slug) {
           try {
-            const launched = await webJson<ActiveAppInstance>("POST", "/api/apps/launch", {
-              workspace_id: item.workspaceId,
+            const launchBody: Record<string, unknown> = {
               slug: item.slug,
-            });
+            };
+            if (item.bundledByPlugin) {
+              launchBody.scope = { kind: "general" };
+              if (item.workspaceId) launchBody.workspace_id = item.workspaceId;
+            } else {
+              launchBody.workspace_id = item.workspaceId;
+            }
+            const launched = await webJson<ActiveAppInstance>("POST", "/api/apps/launch", launchBody);
             appId = launched.app_id;
-            targetWorkspaceId = launched.workspace_id || item.workspaceId;
+            const generalWsId = mux.workspaces.find((ws) => ws.protected)?.id ?? "";
+            targetWorkspaceId = launched.workspace_id || item.workspaceId || generalWsId;
           } catch (err) {
             const conflict = parseAppAlreadyRunningError(err);
             if (conflict) appId = conflict.app_id;
@@ -277,7 +292,7 @@ export function StoreAppsTab({
         setBusyKey(null);
       }
     },
-    [data, onSelectId, openInstance],
+    [data, mux.workspaces, onSelectId, openInstance],
   );
 
   const stopInstance = useCallback(
@@ -312,7 +327,7 @@ export function StoreAppsTab({
 
   const removeAppConfirmed = useCallback(
     async (item: StoreAppItem) => {
-      if (item.bundledByTeam) return;
+      if (item.bundledByTeam || item.bundledByPlugin) return;
       setConfirmRemoveApp(null);
       setBusyKey(`remove:${item.id}`);
       setActionError(null);
@@ -506,7 +521,8 @@ export function StoreAppsTab({
                   "data-testid": "store-app-card",
                   "data-app-id": item.id,
                   "data-app-owner-kind": item.ownerKind,
-                  "data-app-bundled": item.bundledByTeam ? "true" : "false",
+                  "data-app-bundled": item.bundledByTeam || item.bundledByPlugin ? "true" : "false",
+                  "data-app-bundled-plugin": item.bundledByPlugin ?? undefined,
                   "data-app-status": item.status ?? "idle",
                   "data-app-running-count": String(runningCount),
                 }}
@@ -678,7 +694,7 @@ export function StoreAppsTab({
             : null
         }
         footerDangerAction={
-          selected && !selected.bundledByTeam
+          selected && !selected.bundledByTeam && !selected.bundledByPlugin
             ? {
                 label: "Remove",
                 testId: "store-app-remove",
@@ -689,9 +705,11 @@ export function StoreAppsTab({
             : null
         }
         footerNote={
-          selected?.bundledByTeam
-            ? `Bundled with ${selected.bundledByTeamName ?? selected.ownerName} — cannot be removed separately.`
-            : null
+          selected?.bundledByPlugin
+            ? `Bundled with ${selected.bundledByPluginName ?? selected.bundledByPlugin} — uninstall the plugin to remove.`
+            : selected?.bundledByTeam
+              ? `Bundled with ${selected.bundledByTeamName ?? selected.ownerName} — cannot be removed separately.`
+              : null
         }
         dataAttributes={selected ? { "data-app-id": selected.id } : undefined}
       />

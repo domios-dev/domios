@@ -702,6 +702,11 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
     fn local_recording_plugin_registered(&self, plugin_id: &str) {
         self.restore_local_recording_plugin(plugin_id);
     }
+
+    fn plugin_bundled_apps_changed(&self, plugin_id: &str, removed: bool) {
+        self.workspace_apps()
+            .reconcile_plugin_bundled_apps(self, plugin_id, removed);
+    }
 }
 
 fn stored_supporter_token(plugin_id: &str, token_dir: &std::path::Path) -> Option<String> {

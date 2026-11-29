@@ -40,6 +40,8 @@ export interface SavedWorkspaceApp {
   protocol_version: number;
   scope?: AppScope;
   bundled_by_team?: string | null;
+  bundled_by_plugin?: string | null;
+  bundled_by_plugin_name?: string | null;
   installed_scopes?: AppScope[];
   created_at: number;
   updated_at: number;
@@ -62,6 +64,8 @@ export interface ActiveAppInstance {
   controller_tab_title?: string | null;
   scope?: AppScope;
   bundled_by_team?: string | null;
+  bundled_by_plugin?: string | null;
+  bundled_by_plugin_name?: string | null;
   installed_scopes?: AppScope[];
   revision: number;
   state?: unknown;

@@ -86,12 +86,12 @@ pub use provider::JsProvider;
 pub use manifest::{
     manifest_settings_sections, resolve_hook_event_roster, substitute_template,
     unknown_template_placeholder, CommandsConfig, CredentialConfig, CwdEncoding, IntegrationConfig,
-    IntegrationKind, PermissionsConfig, PluginManifest, RuleConfig, SerdeHookEventBinding,
-    SerdeModelInfo, SerdeProviderReadinessStrategy, SerdeReadinessStrategy,
-    SerdeSessionIdInjection, SerdeTaskDelivery, SerdeVerifySubmit, SessionsConfig, SkillsConfig,
-    SpawnConfig, TabMenuAction, TabMenuItem, TrustGrantConfig, UsageConfig, ViewHostAction,
-    ViewInputs, WebhookReceiverCap, WebhookReceiverKind, LAUNCH_TEMPLATE_PLACEHOLDERS,
-    RESUME_TEMPLATE_PLACEHOLDERS,
+    IntegrationKind, PermissionsConfig, PluginBundledAppBackendSpec, PluginBundledAppDescriptor,
+    PluginBundledAppManifest, PluginManifest, RuleConfig, SerdeHookEventBinding, SerdeModelInfo,
+    SerdeProviderReadinessStrategy, SerdeReadinessStrategy, SerdeSessionIdInjection,
+    SerdeTaskDelivery, SerdeVerifySubmit, SessionsConfig, SkillsConfig, SpawnConfig, TabMenuAction,
+    TabMenuItem, TrustGrantConfig, UsageConfig, ViewHostAction, ViewInputs, WebhookReceiverCap,
+    WebhookReceiverKind, LAUNCH_TEMPLATE_PLACEHOLDERS, RESUME_TEMPLATE_PLACEHOLDERS,
 };
 use vm::call_json_strict;
 pub use vm::{call_json, has_method, spawn_blocking, PluginVm, VmError, ASYNC_JOB_TIMEOUT_ERROR};

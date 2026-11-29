@@ -249,6 +249,9 @@ pub fn build_service_context(
     extensions
         .insert::<codeterm_plugin::tab_menu::TabMenuRegistryHandle>(tab_menu_registry.clone());
     extensions.insert::<codeterm_plugin::surfaces::SurfaceRegistryHandle>(surface_registry);
+    extensions.insert::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>(
+        cap_registries.bundled_apps.clone(),
+    );
     extensions.insert::<Arc<crate::service::surface::SurfaceRuntimeRegistry>>(
         crate::service::surface::builtin_runtimes(),
     );

@@ -1015,6 +1015,69 @@ test("Transcriber card/sheet copy parity, duplicate owner disambiguation, single
   );
 });
 
+test("plugin-bundled app shows Bundled with <Plugin>, hides Remove with uninstall note, and launches into general scope", async () => {
+  const pluginAppsResponse = {
+    active: [],
+    saved: [
+      {
+        id: "plugin:bitwarden:bitwarden",
+        slug: "bitwarden",
+        workspace_id: "general",
+        scope: { kind: "general" },
+        installed_scopes: [{ kind: "general" }],
+        bundled_by_plugin: "bitwarden",
+        bundled_by_plugin_name: "Bitwarden",
+        title: "Bitwarden",
+        description: "Browse, reveal, copy, and manage your Bitwarden vault inside Domios.",
+        icon: "shield",
+        source: { kind: "dir", path: "/plugins/bitwarden/app", entry: "index.html" },
+        protocol_version: 1,
+        created_at: 0,
+        updated_at: 0,
+      },
+    ],
+  } as unknown as typeof APPS_RESPONSE;
+
+  const view = await mountStore({ initialSection: "apps", appsResponse: pluginAppsResponse });
+  try {
+    const card = view.host.querySelector<HTMLElement>('[data-testid="store-app-card"]');
+    assert(card, "plugin-bundled app card should render");
+    assert(card.getAttribute("data-app-bundled") === "true", "card should mark data-app-bundled=true");
+    assert(card.getAttribute("data-app-bundled-plugin") === "bitwarden", "card should carry plugin id");
+    assert(
+      card.textContent?.includes("Bundled with Bitwarden"),
+      `card origin footer should say Bundled with Bitwarden, got: ${card.textContent}`,
+    );
+
+    await act(async () => card.click());
+    const removeBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-app-remove"]');
+    assert(removeBtn === null, "Remove button must be hidden for plugin-bundled apps");
+    const sheetText = view.host.textContent ?? "";
+    assert(
+      sheetText.includes("Bundled with Bitwarden — uninstall the plugin to remove."),
+      `Detail sheet footer note missing expected protection text: ${sheetText}`,
+    );
+
+    const openBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-sheet-app-open"]');
+    assert(openBtn, "Open button should render on plugin-bundled app detail sheet");
+    await act(async () => openBtn.click());
+    await flush();
+
+    const launchCall = view.fetchCalls.find((call) => call.method === "POST" && call.url.endsWith("/api/apps/launch"));
+    assert(launchCall, "clicking Open should POST /api/apps/launch");
+    const launchBody = (typeof launchCall.body === "string"
+      ? JSON.parse(launchCall.body)
+      : launchCall.body ?? {}) as { slug?: string; scope?: { kind?: string } };
+    assert(launchBody.slug === "bitwarden", `expected slug bitwarden, got ${launchBody.slug}`);
+    assert(
+      launchBody.scope?.kind === "general",
+      `expected general scope for plugin-bundled launch, got ${JSON.stringify(launchBody.scope)}`,
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
 async function main() {
   const started = performance.now();
   let failed = 0;

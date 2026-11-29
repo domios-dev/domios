@@ -62,6 +62,7 @@ pub(super) fn test_caps() -> CapabilityRegistries {
         local_recording: Arc::new(crate::local_recording::LocalRecordingRegistry::default()),
         tab_menu: Arc::new(crate::tab_menu::TabMenuRegistry::new()),
         surfaces: Arc::new(crate::surfaces::SurfaceRegistry::new()),
+        bundled_apps: Arc::new(crate::bundled_apps::BundledAppRegistry::new()),
         secret: None,
     };
     let _ = capabilities.chatbackend.start_discovery();

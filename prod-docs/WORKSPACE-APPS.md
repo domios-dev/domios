@@ -52,7 +52,7 @@ Quick zero-boilerplate flow when building a fresh app:
 - **Ephemeral (`saved: false`):** Created on demand for immediate work. Closing an unsaved app deletes **only** its managed directory under `<data_dir>/runtime/apps/<app_id>/`; user or workspace directories passed via `--dir` are never deleted.
 - **Global saved catalog (`saved: true`):** Persisted to `<data_dir>/apps/<slug>/` with a `domios-app.json` manifest (`protocol_version: 1`, bounded copy up to 50 MiB and 500 files; slug matches `[a-z0-9][a-z0-9-]{0,63}`, excluding Windows reserved names). Any Team, General, or Tab can install an existing saved app into its own scope with `domios app install <SLUG> --scope <tab|team|general>` and launch instances with `domios app launch <SLUG> --scope <tab|team|general>`.
 - **In-place hot-upgrade & live reload:** Rebuilding or editing an existing saved app and running `domios app open --dir <DIR> --save --slug <EXISTING_SLUG> ...` (or overwriting it with `domios app save <APP_ID> --slug <EXISTING_SLUG>`) automatically upgrades the saved bundle on disk in-place, avoids creating duplicate instances in the target scope, cleanly restarts managed backends, bumps `revision`, and live-reloads **all** running instances of `<EXISTING_SLUG>` across every scope and window mode (tab, docked, floating, and detached OS windows).
-- **Bundled-team protection:** Apps shipped bundled with a team (`--bundled-by-team <TEAM>`) cannot be deleted (`403 app_bundled_with_team`) or uninstalled from their bundled team, though other teams can still install and uninstall them freely.
+- **Bundled-team & plugin-bundled protection:** Apps shipped bundled with a team (`--bundled-by-team <TEAM>`) cannot be deleted (`403 app_bundled_with_team`) or uninstalled from their bundled team, though other teams can still install and uninstall them freely. Apps bundled by an installed plugin (`plugin.json` `"apps": [...]`) register automatically in the catalog with default `general` scope (`GENERAL > APPS`), can be launched by slug into `general`, `team`, or `tab` scope, cannot be deleted separately (`403 app_bundled_with_plugin`), and close automatically when their plugin is uninstalled. For `secretBackend` plugins with `permissions.secrets`, relative `./api/secrets/*` requests route directly to the daemon's vault handlers without exposing `CODETERM_API_TOKEN` (other apps receive `403`).
 - **Loopback URLs (`--url`):** Only `http://127.0.0.1:<port>` or `http://localhost:<port>` are accepted. Domios's own API ports are strictly refused.
 
 ## Managed App Backends
@@ -129,7 +129,7 @@ In `index.html`, call `fetch("./api/ping").then(r => r.json())`.
 For static `--dir` apps, Domios injects `<script src="/__domios/bridge.js"></script>` into HTML entrypoints automatically, exposing `window.domios` and applying Domios `--ct-*` CSS theme tokens to `:root`.
 
 All `postMessage` frames carry `protocol: "domios.app/1"`:
-- **Host to App:** `domios:init` (`appId`, `title`, `controllerTabId`, `openHandles`, `theme`), `domios:theme` (`theme`), `domios:message` (`handle`, `sender_tab_id`, `sender_tab_title`, `payload` from `domios app post`).
+- **Host to App:** `theme` (`theme`: `"light" | "dark"`, `vars` containing all active `--ct-*` CSS tokens — synced onto `:root`, `data-ct-theme`, and `colorScheme` with a `domios-theme-change` CustomEvent and `window.domiosApp.getTheme()`), `domios:init` (`appId`, `title`, `controllerTabId`, `openHandles`, `theme`), `domios:theme` (`theme`), `domios:message` (`handle`, `sender_tab_id`, `sender_tab_title`, `payload` from `domios app post`).
 - **App to Host** (host verifies `event.source === iframe.contentWindow`): `domios:ready`, `domios:state` (`state`), `domios:action` (`action`, `payload`), `domios:send` (`text`).
 
 | API | Purpose |
@@ -178,4 +178,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 6 -->
+<!-- revision: 7 -->

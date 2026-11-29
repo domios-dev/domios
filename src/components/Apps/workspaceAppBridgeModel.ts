@@ -6,9 +6,29 @@ export const APP_THEME_VAR_NAMES = [
   "--ct-bg",
   "--ct-fg",
   "--ct-surface",
+  "--ct-bg-elev",
+  "--ct-bg-hover",
+  "--ct-bg-active",
+  "--ct-bg-selected",
+  "--ct-sidebar-bg",
+  "--ct-titlebar-bg",
   "--ct-border",
+  "--ct-border-subtle",
+  "--ct-border-default",
+  "--ct-input-border",
+  "--ct-hover",
+  "--ct-active",
   "--ct-accent",
+  "--ct-on-accent",
+  "--ct-muted",
   "--ct-muted-fg",
+  "--ct-ok",
+  "--ct-warn",
+  "--ct-err",
+  "--ct-red",
+  "--ct-green",
+  "--ct-yellow",
+  "--ct-blue",
   "--ct-font-ui",
   "--ct-font-mono",
 ] as const;
@@ -34,6 +54,13 @@ export interface DomiosThemeMessage {
   protocol: typeof DOMIOS_APP_PROTOCOL;
   type: "domios:theme";
   theme: DomiosAppTheme;
+}
+
+export interface DomiosThemeSyncMessage {
+  protocol: typeof DOMIOS_APP_PROTOCOL;
+  type: "theme";
+  theme: "light" | "dark";
+  vars: Record<string, string>;
 }
 
 export interface DomiosAppMessageMeta {
@@ -173,7 +200,14 @@ export function collectDomiosTheme(): DomiosAppTheme {
   const root = document.documentElement;
   const computed = getComputedStyle(root);
   const vars: Record<string, string> = {};
+  for (let i = 0; i < root.style.length; i += 1) {
+    const name = root.style.item(i);
+    if (!name.startsWith("--ct-")) continue;
+    const value = root.style.getPropertyValue(name).trim() || computed.getPropertyValue(name).trim();
+    if (value) vars[name] = value;
+  }
   for (const name of APP_THEME_VAR_NAMES) {
+    if (vars[name]) continue;
     const value = computed.getPropertyValue(name).trim();
     if (value) vars[name] = value;
   }
@@ -200,6 +234,16 @@ export function buildDomiosThemeMessage(): DomiosThemeMessage {
     protocol: DOMIOS_APP_PROTOCOL,
     type: "domios:theme",
     theme: collectDomiosTheme(),
+  };
+}
+
+export function buildDomiosThemeSyncMessage(): DomiosThemeSyncMessage {
+  const collected = collectDomiosTheme();
+  return {
+    protocol: DOMIOS_APP_PROTOCOL,
+    type: "theme",
+    theme: collected.mode,
+    vars: collected.vars,
   };
 }
 

@@ -231,6 +231,8 @@ pub trait PluginHostCtx: Send + Sync {
     }
 
     fn local_recording_plugin_registered(&self, _plugin_id: &str) {}
+
+    fn plugin_bundled_apps_changed(&self, _plugin_id: &str, _removed: bool) {}
 }
 
 const RECEIVER_TARGET_UNAVAILABLE: &str = r#"{"error":"receiver_target_unavailable"}"#;
