@@ -15,6 +15,7 @@ import { usePairedWorkspaces } from "../../store/multiplexer/usePairedWorkspaces
 import { workspaceBrowseTarget } from "../../lib/workspaceBrowseTarget";
 import { WebPeerPicker } from "./WebPeerPicker";
 import { applyCloudAvailability } from "../../lib/cloudMachines/availability";
+import { __setCloudMachinesUiEnabledForTest } from "../../lib/cloudMachines/featureFlag";
 
 const peersResponse = vi.fn<() => Promise<unknown>>();
 const healthResponse = vi.fn<() => Promise<unknown>>();
@@ -269,6 +270,7 @@ it.each([true, false])("opens Add machine and Open Mesh in keyboard order (paire
 
 it("renders kind=cloud rows with calm cloud states and never puts a usage meter inside the switcher", async () => {
   // The out-of-hours state names cloud commerce, which shows only while cloud machines are enabled.
+  __setCloudMachinesUiEnabledForTest(true);
   applyCloudAvailability(true);
   peersResponse.mockResolvedValue({
     local_instance_name: "Studio",
@@ -311,6 +313,7 @@ it("renders kind=cloud rows with calm cloud states and never puts a usage meter 
   } finally {
     await chip.unmount();
     applyCloudAvailability(false);
+    __setCloudMachinesUiEnabledForTest(null);
   }
 });
 
@@ -346,10 +349,12 @@ it("shows a visible reconnecting state when switching to a reconnecting peer", a
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    __setCloudMachinesUiEnabledForTest(null);
   }
 });
 
 it("merges an enrolled cloud machine into one online row, persists switching, loads workspaces, and degrades on detach", async () => {
+  __setCloudMachinesUiEnabledForTest(true);
   const peerId = "3efa6b47-cbad-4243-b381-86e57930319a";
   const instId = "e45c9e4ff42143f0bee45f1f75b11a9c";
   const makePeersPayload = (online: boolean) => ({
@@ -485,5 +490,6 @@ it("merges an enrolled cloud machine into one online row, persists switching, lo
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    __setCloudMachinesUiEnabledForTest(null);
   }
 });

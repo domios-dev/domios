@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import {
   cloudSizeOptions,
   formatCreditHours,
@@ -27,8 +28,10 @@ export function CloudMachineSlot({
   onPairComputer,
   onCancel,
 }: CloudMachineSlotProps) {
+  const cloudUiEnabled = useCloudMachinesUiEnabled();
+  const effectiveOnCreateCloud = cloudUiEnabled ? onCreateCloud : undefined;
   const [kind, setKind] = useState<"cloud" | "computer">("cloud");
-  const cloudSelected = Boolean(onCreateCloud) && kind === "cloud";
+  const cloudSelected = Boolean(effectiveOnCreateCloud) && kind === "cloud";
   const sizes = useMemo(() => cloudSizeOptions(usage), [usage]);
   const [selectedSize, setSelectedSize] = useState<string>(() => sizes[0]?.id ?? "small");
   const activeSize = sizes.find((option) => option.id === selectedSize) ?? sizes[0];
@@ -49,11 +52,11 @@ export function CloudMachineSlot({
         : "Managed cloud machine";
 
   const handlePrimary = () => {
-    if (!cloudSelected || !onCreateCloud) {
+    if (!cloudSelected || !effectiveOnCreateCloud) {
       onPairComputer();
       return;
     }
-    onCreateCloud(activeSize?.id ?? "small");
+    effectiveOnCreateCloud(activeSize?.id ?? "small");
   };
 
   return (
@@ -86,7 +89,7 @@ export function CloudMachineSlot({
       </div>
 
       <div role="radiogroup" aria-label="Machine type" className="grid gap-1 px-2 pb-2 pt-0.5">
-        {onCreateCloud && <button
+        {effectiveOnCreateCloud && <button
           type="button"
           role="radio"
           aria-checked={cloudSelected}
@@ -146,7 +149,7 @@ export function CloudMachineSlot({
         className="flex min-h-10 items-center gap-2 border-t px-3.5 pr-2.5 text-[11px] text-[var(--ct-muted-fg)]"
         style={{ borderColor: "color-mix(in srgb, var(--ct-border) 55%, transparent)" }}
       >
-        <span className="min-w-0 flex-1 truncate tabular-nums">{onCreateCloud && footerStatus}</span>
+        <span className="min-w-0 flex-1 truncate tabular-nums">{effectiveOnCreateCloud && footerStatus}</span>
         <div className="flex shrink-0 items-center gap-1.5">
           <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
             Cancel

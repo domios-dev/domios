@@ -56,6 +56,7 @@ vi.mock("../Terminal/RuntimeLoginActions", () => ({
   ),
 }));
 
+import { __setCloudMachinesUiEnabledForTest } from "../../lib/cloudMachines/featureFlag";
 import { CloudBootstrapPanel } from "./CloudBootstrapPanel";
 
 describe("CloudBootstrapPanel", () => {
@@ -63,6 +64,7 @@ describe("CloudBootstrapPanel", () => {
   let root: Root;
 
   beforeEach(() => {
+    __setCloudMachinesUiEnabledForTest(true);
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -77,6 +79,7 @@ describe("CloudBootstrapPanel", () => {
       root.unmount();
     });
     container.remove();
+    __setCloudMachinesUiEnabledForTest(null);
   });
 
   it("mounts existing RuntimeLoginActions for signed-out supported providers and keeps ready/unsupported truthful", async () => {

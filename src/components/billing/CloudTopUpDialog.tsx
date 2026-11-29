@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { ArrowRight, Check, X } from "lucide-react";
 import { cloudPaywallShownEvent } from "../../lib/cloudMachines/analytics";
 import { CloudApiError, createCloudPackCheckout } from "../../lib/cloudMachines/client";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import { recordProductEvent } from "../../lib/productAnalytics";
 import {
   evaluateTopUpSelection,
@@ -53,7 +54,12 @@ export interface CloudTopUpDialogProps {
   openUrl?: (url: string) => Promise<void> | void;
 }
 
-export function CloudTopUpDialog({
+export function CloudTopUpDialog(props: CloudTopUpDialogProps) {
+  if (!useCloudMachinesUiEnabled()) return null;
+  return <CloudTopUpDialogContent {...props} />;
+}
+
+function CloudTopUpDialogContent({
   mode,
   usage,
   currentPlan,

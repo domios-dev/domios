@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import { Check } from "lucide-react";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import { formatCreditHours } from "../../lib/cloudMachines/stateModel";
 import { BusyState } from "../shared/BusyState";
 import { Button } from "../shared/Button";
@@ -14,7 +15,12 @@ export interface CloudTopUpReturnDialogProps {
   onClose: () => void;
 }
 
-export function CloudTopUpReturnDialog({
+export function CloudTopUpReturnDialog(props: CloudTopUpReturnDialogProps) {
+  if (!useCloudMachinesUiEnabled()) return null;
+  return <CloudTopUpReturnDialogContent {...props} />;
+}
+
+function CloudTopUpReturnDialogContent({
   addedHours,
   newBalance,
   rolloverSentence,
