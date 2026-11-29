@@ -1,4 +1,4 @@
-Set `--timeout 60m` as a per-command bound on utility shells for tests, QA and builds; leave it unset for servers.
+Short checks use your command tool; builds, dev servers, watchers, and heavy tests belong in Domios utility tabs (`domios tab new --purpose build|qa|dev --description "..."`; `--team <id>` in a Team; `--timeout 60m` builds/QA, none servers), not hidden background shells (visible, `tab restart`, no orphans; app backends: `--backend-cmd`).
 
 ## Domios Terminal
 
@@ -62,4 +62,4 @@ Where a credential lives depends on whose it is. Domios's own credentials, anyth
 
 Telegram setup and config options are in the `domios` skill; `domios config get/set` reads and writes config. Agent-to-agent communication (task prompts, `--task` arguments, reports, mesh messages, cron tasks) is in English; reply to the user in their language.
 
-<!-- revision: 45 -->
+<!-- revision: 46 -->
