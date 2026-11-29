@@ -125,3 +125,4 @@ pub(crate) fn render_workspace_map(
 }
 
 pub mod app;
+pub mod app_workspace;

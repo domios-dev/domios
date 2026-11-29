@@ -532,13 +532,74 @@ Show recorded consent, queue size and delivery counters
 
 #### `domios app`
 
-Control the exact local native application and server lifecycle
+Workspace Apps and exact local application lifecycle
+
+#### `domios app close`
+
+Close a running Workspace App (wipes managed ephemeral directories when unsaved)
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+
+#### `domios app launch`
+
+Launch a saved Workspace App by slug
+
+- `<slug>` — Saved Workspace App slug
+- `--workspace` — Owning workspace ID (defaults to the calling tab's workspace)
+
+#### `domios app list`
+
+List active running apps and saved Workspace Apps
+
+- `--workspace` — Filter by workspace ID (defaults to the caller's workspace)
+
+#### `domios app open`
+
+Open an ephemeral or saved Workspace App from a directory or local URL
+
+- `--description` — Optional short description of the app
+- `--dir` — Directory containing static web assets (resolved to an absolute path; omitted allocates a managed ephemeral directory)
+- `--entry` — HTML entry file inside the app directory (default: index.html)
+- `--icon` — Optional icon key (e.g. gamepad, box, film, sparkles, layout)
+- `--save` — Persist the app into the workspace's saved Apps shelf immediately
+- `--slug` — Stable lowercase slug ([a-z0-9-]) for a saved Workspace App
+- `--title` — Display title shown in the Workspace sidebar and app header
+- `--url` — Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>)
+- `--workspace` — Owning workspace ID (defaults to the calling tab's workspace)
+
+#### `domios app post`
+
+Deliver a JSON message payload to a running Workspace App via window.domios.onMessage
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `<payload>` — JSON payload string delivered to the app
 
 #### `domios app quit`
 
 Quit the exact local application after successful server cleanup and observed exits
 
 - `--exact`
+
+#### `domios app reload`
+
+Trigger a cache-busted reload of a running Workspace App iframe
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+
+#### `domios app save`
+
+Save a running ephemeral Workspace App into the workspace's persistent Apps shelf
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--description` — Optional description override
+- `--slug` — Optional slug override ([a-z0-9-])
+- `--title` — Optional display title override
+
+#### `domios app state`
+
+Read the latest JSON state snapshot published by a running Workspace App
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 
 #### `domios appearance`
 

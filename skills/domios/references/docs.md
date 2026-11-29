@@ -32,6 +32,7 @@ Read one whole document with the command below. The installed CLI lists the curr
 - `domios docs TAB-LIFECYCLE` — Tab lifecycle journal (telemetry) and unconditional restore.
 - `domios docs API-LIFECYCLE` — Exact application Quit receipt for cold install and update shutdown.
 - `domios docs SURFACES` — Plugin surface tabs: declaring, opening and closing app tabs.
+- `domios docs WORKSPACE-APPS` — Workspace Apps: `domios app` CLI, exclusive controller protocol, and `window.domios` JS bridge.
 - `domios docs MESH` — Peer discovery, trust, and remote routing.
 - `domios docs MESH-SERVICES` — Mesh service registry, health, and peer management.
 - `domios docs MEMORY` — Persistent memory, search, and graph behavior.
@@ -59,4 +60,4 @@ Read one whole document with the command below. The installed CLI lists the curr
 - `domios docs TEAM-FORMAT` — Agentic Team Protocol package format: forms, fields, roles and validation.
 - `domios docs TEAMS` — Starting, previewing, baking and sharing Team templates.
 
-<!-- revision: 11 -->
+<!-- revision: 12 -->

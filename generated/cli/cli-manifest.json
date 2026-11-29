@@ -2340,10 +2340,200 @@
     },
     {
       "name": "app",
-      "about": "Control the exact local native application and server lifecycle",
+      "about": "Workspace Apps and exact local application lifecycle",
       "aliases": [],
       "args": [],
       "subcommands": [
+        {
+          "name": "close",
+          "about": "Close a running Workspace App (wipes managed ephemeral directories when unsaved)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "launch",
+          "about": "Launch a saved Workspace App by slug",
+          "aliases": [],
+          "args": [
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Saved Workspace App slug",
+              "aliases": []
+            },
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Owning workspace ID (defaults to the calling tab's workspace)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "list",
+          "about": "List active running apps and saved Workspace Apps",
+          "aliases": [],
+          "args": [
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Filter by workspace ID (defaults to the caller's workspace)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "open",
+          "about": "Open an ephemeral or saved Workspace App from a directory or local URL",
+          "aliases": [],
+          "args": [
+            {
+              "name": "description",
+              "positional": false,
+              "required": false,
+              "value_name": "DESC",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional short description of the app",
+              "aliases": []
+            },
+            {
+              "name": "dir",
+              "positional": false,
+              "required": false,
+              "value_name": "DIR",
+              "possible_values": [],
+              "default": null,
+              "help": "Directory containing static web assets (resolved to an absolute path; omitted allocates a managed ephemeral directory)",
+              "aliases": []
+            },
+            {
+              "name": "entry",
+              "positional": false,
+              "required": false,
+              "value_name": "FILE",
+              "possible_values": [],
+              "default": null,
+              "help": "HTML entry file inside the app directory (default: index.html)",
+              "aliases": []
+            },
+            {
+              "name": "icon",
+              "positional": false,
+              "required": false,
+              "value_name": "ICON",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional icon key (e.g. gamepad, box, film, sparkles, layout)",
+              "aliases": []
+            },
+            {
+              "name": "save",
+              "positional": false,
+              "required": false,
+              "value_name": "SAVE",
+              "possible_values": [],
+              "default": null,
+              "help": "Persist the app into the workspace's saved Apps shelf immediately",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": false,
+              "required": false,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Stable lowercase slug ([a-z0-9-]) for a saved Workspace App",
+              "aliases": []
+            },
+            {
+              "name": "title",
+              "positional": false,
+              "required": true,
+              "value_name": "TITLE",
+              "possible_values": [],
+              "default": null,
+              "help": "Display title shown in the Workspace sidebar and app header",
+              "aliases": []
+            },
+            {
+              "name": "url",
+              "positional": false,
+              "required": false,
+              "value_name": "LOCAL_URL",
+              "possible_values": [],
+              "default": null,
+              "help": "Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>)",
+              "aliases": []
+            },
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Owning workspace ID (defaults to the calling tab's workspace)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "post",
+          "about": "Deliver a JSON message payload to a running Workspace App via window.domios.onMessage",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            },
+            {
+              "name": "payload",
+              "positional": true,
+              "required": true,
+              "value_name": "JSON",
+              "possible_values": [],
+              "default": null,
+              "help": "JSON payload string delivered to the app",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
         {
           "name": "quit",
           "about": "Quit the exact local application after successful server cleanup and observed exits",
@@ -2357,6 +2547,90 @@
               "possible_values": [],
               "default": null,
               "help": null,
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "reload",
+          "about": "Trigger a cache-busted reload of a running Workspace App iframe",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "save",
+          "about": "Save a running ephemeral Workspace App into the workspace's persistent Apps shelf",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            },
+            {
+              "name": "description",
+              "positional": false,
+              "required": false,
+              "value_name": "DESC",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional description override",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": false,
+              "required": false,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional slug override ([a-z0-9-])",
+              "aliases": []
+            },
+            {
+              "name": "title",
+              "positional": false,
+              "required": false,
+              "value_name": "TITLE",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional display title override",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "state",
+          "about": "Read the latest JSON state snapshot published by a running Workspace App",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
               "aliases": []
             }
           ],
