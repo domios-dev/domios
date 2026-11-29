@@ -21,6 +21,7 @@ import { lockedDimClass, lockedView } from "../billing/freeLimitModel";
 import { LiveWorkspaceNavigationActions, WorkspaceNavigationActions } from "./WorkspaceNavigationActions";
 import { workspaceAppsSelectionStore } from "../../lib/workspaceApps";
 import { WorkspaceAppsSidebarList } from "../Apps/WorkspaceAppsSidebarList";
+import { sameIds } from "./SidebarPlanPeerPair";
 import type { TabStatus, Workspace } from "../../lib/types";
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
@@ -53,6 +54,7 @@ interface WorkspaceItemProps {
   touchMode?: boolean;
   countActiveJobs?: boolean;
   uiFontScale?: number;
+  workspaceTabIds?: readonly string[];
 }
 
 function WorkspaceItemInner({
@@ -82,6 +84,7 @@ function WorkspaceItemInner({
   touchMode = false,
   countActiveJobs = false,
   uiFontScale,
+  workspaceTabIds,
 }: WorkspaceItemProps) {
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(workspace.name);
@@ -421,7 +424,13 @@ function WorkspaceItemInner({
     {detailHeader && (onOpenMap || onOpenAutomation || onOpenApps) && (countActiveJobs && onOpenAutomation
       ? <LiveWorkspaceNavigationActions scope={{ workspaceId: workspace.id, teamId: null }} workspaceId={workspace.id} workspaceName={workspace.name} onOpenMap={onOpenMap ? () => onOpenMap() : undefined} onOpenJobs={onOpenAutomation ? () => onOpenAutomation() : undefined} onOpenApps={readOnly ? undefined : handleOpenApps} touchMode={touchMode} />
       : <WorkspaceNavigationActions workspaceId={workspace.id} workspaceName={workspace.name} onOpenMap={onOpenMap ? () => onOpenMap() : undefined} onOpenJobs={onOpenAutomation ? () => onOpenAutomation() : undefined} onOpenApps={readOnly ? undefined : handleOpenApps} touchMode={touchMode} />)}
-    {detailHeader && !readOnly && <WorkspaceAppsSidebarList workspaceId={workspace.id} touchMode={touchMode} />}
+    {detailHeader && !readOnly && (
+      <WorkspaceAppsSidebarList
+        workspaceId={workspace.id}
+        workspaceTabIds={workspaceTabIds ?? workspace.tabs}
+        touchMode={touchMode}
+      />
+    )}
   </>;
 }
 
@@ -448,7 +457,7 @@ function workspacePropsEqual(prev: WorkspaceItemProps, next: WorkspaceItemProps)
     prev.workspace.name === next.workspace.name &&
     prev.workspace.cwd === next.workspace.cwd &&
     prev.workspace.locked === next.workspace.locked &&
-    prev.workspace.tabs.length === next.workspace.tabs.length
+    sameIds(prev.workspaceTabIds ?? prev.workspace.tabs, next.workspaceTabIds ?? next.workspace.tabs)
   );
 }
 

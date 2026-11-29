@@ -1,5 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { DragEndEvent } from "@dnd-kit/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { clearRelayTarget, setRelayTarget, WebApiError } from "../../lib/webApi";
@@ -7,12 +8,26 @@ import {
   __resetWorkspaceAppsStoreForTest,
   __seedWorkspaceAppsForTest,
   __setWorkspaceAppsClientForTest,
+  partitionWorkspaceAppsByController,
+  reorderApps,
+  workspaceAppsOrderStore,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type SavedWorkspaceApp,
   type WorkspaceAppsClient,
 } from "../../lib/workspaceApps";
+import {
+  APP_OWNER_DROP_PREFIX,
+  APP_PREFIX,
+  TAB_PREFIX,
+  commitSidebarDrag,
+  type ReorderHandlers,
+  type SortableGroupData,
+} from "../Sidebar/sidebarReorderModel";
+import { sameGroupCollision } from "../Sidebar/sortable";
+import { SurfaceOwnerBlock } from "../Sidebar/SurfaceAttachments";
 import { WorkspaceNavigationActions } from "../Sidebar/WorkspaceNavigationActions";
+import { WorkspaceAppAttachmentRow } from "./WorkspaceAppAttachmentRow";
 import { WorkspaceAppsPanel } from "./WorkspaceAppsPanel";
 import { WorkspaceAppsSidebarList } from "./WorkspaceAppsSidebarList";
 import { WorkspaceAppView } from "./WorkspaceAppView";
@@ -137,7 +152,7 @@ describe("Workspace Apps sidebar surfaces", () => {
     expect(opened).toEqual(["apps:ws-1"]);
   });
 
-  it("renders top-level active App rows with bound/owner badges and quick close", async () => {
+  it("renders only owner/unbound apps in top list without Owner or Bound pills and respects custom order", async () => {
     const closeSpy = vi.fn(async () => undefined);
     __setWorkspaceAppsClientForTest({
       list: vi.fn(async () => ({ active: [], saved: [] })),
@@ -145,23 +160,33 @@ describe("Workspace Apps sidebar surfaces", () => {
     });
     const boundApp = makeActiveApp({ app_id: "app-bound", title: "Shader Lab", controller_tab_id: "tab-1", controller_tab_title: "Main" });
     const ownerApp = makeActiveApp({ app_id: "app-owner", title: "Color Picker", controller_tab_id: null, controller_tab_title: null });
-    __seedWorkspaceAppsForTest("ws-1", { active: [boundApp, ownerApp], saved: [] });
+    const orphanApp = makeActiveApp({ app_id: "app-orphan", title: "Orphan Tool", controller_tab_id: "tab-gone", controller_tab_title: "Gone" });
+    __seedWorkspaceAppsForTest("ws-1", { active: [boundApp, ownerApp, orphanApp], saved: [] });
 
-    const host = await renderNode(<WorkspaceAppsSidebarList workspaceId="ws-1" />);
-    const rows = host.querySelectorAll('[data-testid="workspace-app-sidebar-row"]');
-    expect(rows.length).toBe(2);
-    expect(rows[0].textContent).toContain("Shader Lab");
-    expect(rows[0].textContent).toContain("Bound: Main");
-    expect(rows[1].textContent).toContain("Color Picker");
-    expect(rows[1].textContent).toContain("Owner");
+    const host = await renderNode(<WorkspaceAppsSidebarList workspaceId="ws-1" workspaceTabIds={["tab-1"]} />);
+    const rows = [...host.querySelectorAll('[data-testid="workspace-app-sidebar-row"]')];
+    expect(rows.map((row) => row.getAttribute("data-app-id"))).toEqual(["app-owner", "app-orphan"]);
+    expect(rows[0].textContent).toContain("Color Picker");
+    expect(rows[1].textContent).toContain("Orphan Tool");
+    expect(host.textContent).not.toContain("Shader Lab");
+    expect(host.textContent).not.toContain("Owner");
+    expect(host.textContent).not.toContain("Bound:");
+    expect(host.querySelector(".workspace-app-controller-pill")).toBeNull();
 
-    const openBound = host.querySelector<HTMLButtonElement>('button[aria-label="Shader Lab, Bound: Main"]');
     await act(async () => {
-      openBound?.click();
+      reorderApps("ws-1", ["app-orphan", "app-owner"]);
+    });
+    const reorderedRows = [...host.querySelectorAll('[data-testid="workspace-app-sidebar-row"]')];
+    expect(reorderedRows.map((row) => row.getAttribute("data-app-id"))).toEqual(["app-orphan", "app-owner"]);
+    expect(workspaceAppsOrderStore.get("ws-1")).toEqual(["app-orphan", "app-owner"]);
+
+    const openOwner = host.querySelector<HTMLButtonElement>('button[aria-label="Color Picker"]');
+    await act(async () => {
+      openOwner?.click();
     });
     expect(workspaceAppsSelectionStore.get()).toEqual({
       appsPanelWorkspaceId: null,
-      activeAppId: "app-bound",
+      activeAppId: "app-owner",
       activeAppWorkspaceId: "ws-1",
     });
 
@@ -170,6 +195,199 @@ describe("Workspace Apps sidebar surfaces", () => {
       closeOwner?.click();
     });
     expect(closeSpy).toHaveBeenCalledWith("app-owner");
+  });
+
+  it("renders agent-bound apps tethered inside SurfaceOwnerBlock under their controlling tab without Bound pills", async () => {
+    const boundApp = makeActiveApp({ app_id: "app-bound", title: "Shader Lab", controller_tab_id: "tab-1", controller_tab_title: "Main" });
+    const ownerApp = makeActiveApp({ app_id: "app-owner", title: "Color Picker", controller_tab_id: null, controller_tab_title: null });
+    const { ownerApps, boundByTab } = partitionWorkspaceAppsByController([boundApp, ownerApp], ["tab-1"]);
+    expect(ownerApps.map((app) => app.app_id)).toEqual(["app-owner"]);
+    expect(boundByTab.get("tab-1")?.map((app) => app.app_id)).toEqual(["app-bound"]);
+
+    const closeSpy = vi.fn();
+    const host = await renderNode(
+      <SurfaceOwnerBlock
+        ownerId="tab-1"
+        attachments={[]}
+        extraAttachments={[
+          {
+            id: `${APP_PREFIX}${boundApp.app_id}`,
+            node: (
+              <WorkspaceAppAttachmentRow
+                app={boundApp}
+                workspaceId="ws-1"
+                isActive={false}
+                insetPx={30}
+                onOpen={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId)}
+                onClose={closeSpy}
+              />
+            ),
+          },
+        ]}
+        compact={false}
+        renderOwner={() => (
+          <div data-testid="owner-row">
+            <span data-testid="tab-tab-icon" />
+            <span>Main</span>
+          </div>
+        )}
+        renderAttachment={() => null}
+      />,
+    );
+
+    const attachment = host.querySelector('[data-tether-attachment="app:app-bound"]');
+    expect(attachment).not.toBeNull();
+    expect(attachment?.querySelector('[data-testid="tab-tab-icon"]')).not.toBeNull();
+    expect(attachment?.textContent).toContain("Shader Lab");
+    expect(attachment?.textContent).not.toContain("Bound");
+    expect(attachment?.textContent).not.toContain("Owner");
+
+    const openBtn = attachment?.querySelector<HTMLButtonElement>('button[aria-label="Shader Lab"]');
+    await act(async () => {
+      openBtn?.click();
+    });
+    expect(workspaceAppsSelectionStore.get()).toEqual({
+      appsPanelWorkspaceId: null,
+      activeAppId: "app-bound",
+      activeAppWorkspaceId: "ws-1",
+    });
+
+    const closeBtn = attachment?.querySelector<HTMLButtonElement>('button[aria-label="Close app Shader Lab"]');
+    await act(async () => {
+      closeBtn?.click();
+    });
+    expect(closeSpy).toHaveBeenCalledWith("app-bound");
+  });
+
+  it("handles app drag reorder, drag-onto-tab bind, and drag-onto-owner-zone unbind via commitSidebarDrag", () => {
+    const reorderAppsSpy = vi.fn();
+    const bindAppSpy = vi.fn();
+    const handlers: ReorderHandlers = {
+      reorderWorkspaces: vi.fn(),
+      reorderTabs: vi.fn(),
+      reorderDisplay: vi.fn(),
+      reorderApps: reorderAppsSpy,
+      onBindApp: bindAppSpy,
+    };
+
+    const makeDrag = (
+      activeId: string,
+      activeData: SortableGroupData & { sortable?: { items: string[] } },
+      overId: string,
+      overData: SortableGroupData,
+    ): DragEndEvent => ({
+      active: { id: activeId, data: { current: activeData } },
+      over: { id: overId, data: { current: overData } },
+    }) as unknown as DragEndEvent;
+
+    // 1. Reorder within Owner apps list
+    commitSidebarDrag(
+      makeDrag(
+        `${APP_PREFIX}a1`,
+        {
+          group: "app",
+          groupKey: "owner:ws-1",
+          workspaceId: "ws-1",
+          controllerTabId: null,
+          sortable: { items: [`${APP_PREFIX}a1`, `${APP_PREFIX}a2`] },
+        },
+        `${APP_PREFIX}a2`,
+        { group: "app", groupKey: "owner:ws-1", workspaceId: "ws-1", controllerTabId: null },
+      ),
+      handlers,
+    );
+    expect(reorderAppsSpy).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      controllerTabId: null,
+      orderedAppIds: ["a2", "a1"],
+    });
+    expect(bindAppSpy).not.toHaveBeenCalled();
+
+    // 2. Drag Owner app onto Tab row -> bind to that tab
+    commitSidebarDrag(
+      makeDrag(
+        `${APP_PREFIX}a1`,
+        { group: "app", groupKey: "owner:ws-1", workspaceId: "ws-1", controllerTabId: null },
+        `${TAB_PREFIX}tab-coder`,
+        { group: "team", groupKey: "team-1:1", workspaceId: "ws-1" },
+      ),
+      handlers,
+    );
+    expect(bindAppSpy).toHaveBeenCalledWith("ws-1", "a1", "tab-coder");
+
+    // 3. Drag Owner app onto an app bound to tab-coder -> bind to tab-coder
+    bindAppSpy.mockClear();
+    commitSidebarDrag(
+      makeDrag(
+        `${APP_PREFIX}a1`,
+        { group: "app", groupKey: "owner:ws-1", workspaceId: "ws-1", controllerTabId: null },
+        `${APP_PREFIX}b1`,
+        { group: "app", groupKey: "tab:ws-1:tab-coder", workspaceId: "ws-1", controllerTabId: "tab-coder" },
+      ),
+      handlers,
+    );
+    expect(bindAppSpy).toHaveBeenCalledWith("ws-1", "a1", "tab-coder");
+
+    // 4. Drag Bound app onto Owner Apps drop zone -> unbind (controllerTabId = null)
+    bindAppSpy.mockClear();
+    commitSidebarDrag(
+      makeDrag(
+        `${APP_PREFIX}b1`,
+        { group: "app", groupKey: "tab:ws-1:tab-coder", workspaceId: "ws-1", controllerTabId: "tab-coder" },
+        `${APP_OWNER_DROP_PREFIX}ws-1`,
+        { group: "app-owner-drop", groupKey: "ws-1", workspaceId: "ws-1", controllerTabId: null },
+      ),
+      handlers,
+    );
+    expect(bindAppSpy).toHaveBeenCalledWith("ws-1", "b1", null);
+
+    // 5. Drag Bound app onto Owner app -> unbind (controllerTabId = null)
+    bindAppSpy.mockClear();
+    commitSidebarDrag(
+      makeDrag(
+        `${APP_PREFIX}b1`,
+        { group: "app", groupKey: "tab:ws-1:tab-coder", workspaceId: "ws-1", controllerTabId: "tab-coder" },
+        `${APP_PREFIX}a1`,
+        { group: "app", groupKey: "owner:ws-1", workspaceId: "ws-1", controllerTabId: null },
+      ),
+      handlers,
+    );
+    expect(bindAppSpy).toHaveBeenCalledWith("ws-1", "b1", null);
+
+    // 6. Collision detection picks tab row for app drag over tab and owner drop zone when hovering top
+    const activeApp = {
+      id: `${APP_PREFIX}b1`,
+      data: { current: { group: "app", groupKey: "tab:ws-1:tab-coder", workspaceId: "ws-1", controllerTabId: "tab-coder" } },
+    };
+    const ownerDropContainer = {
+      id: `${APP_OWNER_DROP_PREFIX}ws-1`,
+      disabled: false,
+      data: { current: { group: "app-owner-drop", groupKey: "ws-1", workspaceId: "ws-1", controllerTabId: null } },
+    };
+    const tabContainer = {
+      id: `${TAB_PREFIX}tab-reviewer`,
+      disabled: false,
+      data: { current: { group: "team", groupKey: "team-1:1", workspaceId: "ws-1" } },
+    };
+    const rects = new Map([
+      [ownerDropContainer.id, { top: 0, bottom: 32 }],
+      [tabContainer.id, { top: 80, bottom: 112 }],
+    ]);
+    const hitOwner = sameGroupCollision({
+      active: activeApp,
+      droppableContainers: [ownerDropContainer, tabContainer],
+      droppableRects: rects,
+      pointerCoordinates: { x: 20, y: 16 },
+    } as unknown as Parameters<typeof sameGroupCollision>[0]);
+    expect(hitOwner.map((c) => c.id)).toEqual([`${APP_OWNER_DROP_PREFIX}ws-1`]);
+
+    const hitTab = sameGroupCollision({
+      active: activeApp,
+      droppableContainers: [ownerDropContainer, tabContainer],
+      droppableRects: rects,
+      pointerCoordinates: { x: 20, y: 96 },
+    } as unknown as Parameters<typeof sameGroupCollision>[0]);
+    expect(hitTab.map((c) => c.id)).toEqual([`${TAB_PREFIX}tab-reviewer`]);
   });
 });
 
