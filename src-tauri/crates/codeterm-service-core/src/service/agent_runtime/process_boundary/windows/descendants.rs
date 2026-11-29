@@ -8,12 +8,12 @@ use windows_sys::Win32::{
 pub(in crate::service::agent_runtime::process_boundary) struct Descendant {
     pub(in crate::service::agent_runtime::process_boundary) pid: u32,
     pub(in crate::service::agent_runtime::process_boundary) parent: u32,
-    pub(in crate::service::agent_runtime::process_boundary) member: Member,
+    pub(in crate::service::agent_runtime::process_boundary) member: std::sync::Arc<Member>,
 }
 
 pub(in crate::service::agent_runtime::process_boundary) fn capture(
     boundary: &Boundary,
-) -> Result<Vec<Member>, String> {
+) -> Result<Vec<std::sync::Arc<Member>>, String> {
     Ok(tree(boundary)?
         .into_iter()
         .map(|descendant| descendant.member)
@@ -84,7 +84,7 @@ fn below(
                 next.push(Descendant {
                     pid,
                     parent: parent_pid,
-                    member: child,
+                    member: std::sync::Arc::new(child),
                 });
             }
         }

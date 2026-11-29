@@ -7,6 +7,7 @@ pub struct OutstandingRequest {
 }
 
 pub struct Session {
+    pub(in crate::service::agent_runtime) recovery: super::recovery::Control,
     pub(in crate::service::agent_runtime) capacity_retry:
         Mutex<super::super::capacity_retry::RetryState>,
     pub(in crate::service::agent_runtime) update_generation: std::sync::atomic::AtomicU64,

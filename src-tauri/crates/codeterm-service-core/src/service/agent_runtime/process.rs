@@ -182,6 +182,20 @@ impl Process {
             .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?
     }
 
+    pub(super) async fn recheck_owned_cleanup(&self) -> Result<(), RuntimeFailure> {
+        #[cfg(windows)]
+        if let Some(boundary) = self
+            .boundary
+            .clone()
+            .filter(|boundary| boundary.cleanup_pending())
+        {
+            tokio::task::spawn_blocking(move || boundary.recheck_owned_cleanup())
+                .await
+                .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))??;
+        }
+        Ok(())
+    }
+
     #[cfg(windows)]
     pub(super) async fn capture_background(
         &self,

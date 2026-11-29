@@ -846,6 +846,7 @@ fn assert_fresh_history_ready(auth: RuntimeAuthState, remote_history: bool) {
             &serde_json::json!({}),
             &session,
             None,
+            false,
         )
         .await;
         if result.is_err() {

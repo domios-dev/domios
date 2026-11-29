@@ -223,6 +223,12 @@ fn interrupt_pressed(
     press: Option<StopPress>,
 ) -> Result<InterruptOutcome, String> {
     super::super::capacity_retry::cancel(svc, tab)?;
+    if engine::for_tab(tab).is_some_and(|session| {
+        session.recovery.cancel_for_stop()
+            || (press.is_none() && !matches!(session.state.lock().phase, RuntimePhase::Ready))
+    }) {
+        return Ok(InterruptOutcome::NoTurn);
+    }
     crate::async_runtime::block_on(async {
         let session = engine::ensure(svc, tab).await?;
         let Ok(permit) = tokio::time::timeout(super::GATE_WAIT, session.gate.acquire()).await
