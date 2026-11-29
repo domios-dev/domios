@@ -209,13 +209,11 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
     <section
       data-testid="file-diff-card"
       data-tool-status={event.status}
+      data-expanded={expanded}
       aria-label={cardLabel}
-      className="ct-card min-w-0 overflow-hidden rounded-md"
-      style={{
-        background: "color-mix(in srgb, var(--ct-surface) 60%, transparent)",
-      }}
+      className="ct-card ct-command-inline min-w-0 overflow-hidden rounded-md"
     >
-      <div className="ct-card__header flex min-w-0 items-center gap-2 py-1.5 pl-3 text-[12px]">
+      <div className="ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-[12px]">
       <button
         type="button"
         data-testid="file-diff-toggle"
@@ -236,8 +234,10 @@ function FileEditCard({ event, diff, initiallyExpanded, renderHunkActions, rawCo
       </button>
       {opener}
       {event.durationMs !== undefined && <span data-testid="file-diff-duration" aria-label={`Duration ${event.durationMs} milliseconds`} title={`${event.durationMs}ms`} className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{toolDurationLabel(event.durationMs)}</span>}
-      <span data-testid="file-diff-status" role="status" aria-label={outcome.label} className="flex size-4 shrink-0 items-center justify-center" style={{ color: outcome.color }}><OutcomeGlyph aria-hidden size={14} /></span>
-      <span className="ct-tool-status-slot"><ChatCardMenu label={`Actions for ${name}`} items={[...readerItems, ...menu]} joinRow /></span>
+      <span className="ct-tool-status-slot">
+        <span data-testid="file-diff-status" role="status" aria-label={outcome.label} className="ct-tool-status-icon flex size-4 shrink-0 items-center justify-center" style={{ color: outcome.color }}><OutcomeGlyph aria-hidden size={14} /></span>
+        <ChatCardMenu label={`Actions for ${name}`} items={[...readerItems, ...menu]} joinRow />
+      </span>
       <CardChevron expanded={expanded} label={`${expanded ? "Collapse" : "Expand"} diff for ${name}`} onToggle={() => setExpanded(!expanded)} />
       </div>
       <div id={regionId} role="region" aria-label={`Diff for ${name}`} hidden={!expanded && !fullscreen} className="overflow-x-auto pb-1.5">
