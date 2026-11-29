@@ -20,7 +20,7 @@ Every saved Workspace App stores a manifest at `<data_dir>/workspaces/<workspace
 
 - **Ephemeral (`saved: false`):** Created on demand for immediate work. Managed ephemeral directories live under `<data_dir>/runtime/apps/<app_id>/`. Closing an unsaved app deletes ONLY its managed ephemeral directory under `runtime/apps/` (never arbitrary workspace folders).
 - **Saved (`saved: true`):** Explicitly saved into `<data_dir>/workspaces/<workspace_id>/apps/<slug>/` (bounded copy <= 50 MiB, <= 500 files). Persists across daemon restarts and appears in the Workspace `Apps` shelf beside `Map` and `Jobs`.
-- **Singleton per Saved App:** At most one active instance per `(workspace_id, slug)` may run at a time. A second launch attempt returns `409 Conflict` (`app_already_running`) naming the active `app_id`, `controller_tab_id`, and `controller_tab_title`.
+- **Multi-Instance & 1:N Ownership:** Any tab (including an orchestrator or the Owner) may own and control multiple running apps simultaneously, and multiple independent instances of the same saved `(workspace_id, slug)` may run concurrently — each with its own `app_id`, `controller_tab_id`, and runtime `state`. Exclusive control still applies per `app_id` so one agent cannot mutate another agent's running instance.
 
 ## 3. Security & Origin Isolation Boundary
 

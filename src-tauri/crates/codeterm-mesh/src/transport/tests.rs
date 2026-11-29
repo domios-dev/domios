@@ -148,7 +148,7 @@ async fn read_http_request(socket: &mut tokio::net::TcpStream) -> Vec<u8> {
                     .then(|| value.trim().parse::<usize>().ok())
                     .flatten()
             })
-            .expect("request content length");
+            .unwrap_or(0);
         if request.len() >= header_end + content_length {
             return request;
         }

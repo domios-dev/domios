@@ -765,7 +765,7 @@ mod tests {
         assert_eq!(saved["saved"], true);
         assert_eq!(saved["slug"], "sandbox");
 
-        let (status, conflict) = send_json(
+        let (status, second) = send_json(
             &h.state,
             Method::POST,
             "/api/apps/launch",
@@ -773,11 +773,11 @@ mod tests {
             Some(json!({ "workspace_id": h.ws_id, "slug": "sandbox" })),
         )
         .await;
-        assert_eq!(status, StatusCode::CONFLICT);
-        assert_eq!(conflict["error"], "app_already_running");
-        assert_eq!(conflict["app_id"], app_id);
-        assert_eq!(conflict["controller_tab_id"], h.tab_a);
-        assert_eq!(conflict["controller_tab_title"], "Builder");
+        assert_eq!(status, StatusCode::OK, "second launch failed: {second}");
+        assert_ne!(second["app_id"], app_id);
+        assert_eq!(second["slug"], "sandbox");
+        assert_eq!(second["controller_tab_id"], h.tab_b);
+        assert_eq!(second["controller_tab_title"], "Reviewer");
 
         let (status, state_updated) = send_json(
             &h.state,

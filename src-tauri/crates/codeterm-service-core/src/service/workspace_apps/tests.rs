@@ -266,15 +266,32 @@ async fn isolated_server_serves_bridge_injected_html_range_206_and_refuses_trave
         .unwrap();
     assert_eq!(bad_range_res.status(), 416);
 
-    let traversal_res = client
-        .get(format!(
-            "http://127.0.0.1:{port}/apps/{}/sub/%2e%2e/%2e%2e/secret.txt",
-            instance.app_id
-        ))
-        .send()
+    let traversal_status = raw_http_status(
+        port,
+        &format!("/apps/{}/sub/%2e%2e/%2e%2e/secret.txt", instance.app_id),
+    )
+    .await;
+    assert_eq!(traversal_status, 403);
+}
+
+async fn raw_http_status(port: u16, raw_path: &str) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
-        .unwrap();
-    assert_eq!(traversal_res.status(), 403);
+        .expect("connect to app server");
+    let req = format!("GET {raw_path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(req.as_bytes())
+        .await
+        .expect("write request");
+    let mut buf = [0u8; 256];
+    let n = stream.read(&mut buf).await.expect("read status line");
+    let head = std::str::from_utf8(&buf[..n]).expect("utf-8 status line");
+    head.lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .expect("http status code")
 }
 
 #[test]
@@ -504,7 +521,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
     )
     .expect("save board");
 
-    let conflict = apps
+    let second = apps
         .launch(
             &fixture.service,
             Some(&tab_b),
@@ -514,15 +531,29 @@ fn exclusive_control_singleton_launch_bind_and_events() {
             },
             7686,
         )
-        .unwrap_err();
-    assert!(matches!(
-        conflict,
-        WorkspaceAppError::AppAlreadyRunning {
-            ref app_id,
-            controller_tab_id: Some(ref id),
-            controller_tab_title: Some(ref title)
-        } if app_id == &opened.app_id && id == &tab_a && title == "Alpha"
-    ));
+        .expect("second tab can launch its own independent instance of the same saved app");
+    assert_ne!(second.app_id, opened.app_id);
+    assert_eq!(second.slug.as_deref(), Some("board"));
+    assert_eq!(second.controller_tab_id.as_deref(), Some(tab_b.as_str()));
+    assert_eq!(second.controller_tab_title.as_deref(), Some("Beta"));
+
+    let alpha_second = apps
+        .launch(
+            &fixture.service,
+            Some(&tab_a),
+            LaunchWorkspaceAppRequest {
+                workspace_id: Some(ws_id.clone()),
+                slug: "board".into(),
+            },
+            7686,
+        )
+        .expect("one agent can control multiple running instances simultaneously");
+    assert_ne!(alpha_second.app_id, opened.app_id);
+    assert_ne!(alpha_second.app_id, second.app_id);
+    assert_eq!(
+        alpha_second.controller_tab_id.as_deref(),
+        Some(tab_a.as_str())
+    );
 
     let rebound = apps
         .bind(
@@ -707,14 +738,16 @@ async fn mesh_apps_isolated_proxy_streams_range_206_with_owner_signature_and_blo
     assert!(resp.headers().get("set-cookie").is_none());
     assert_eq!(resp.bytes().await.unwrap().as_ref(), b"2345");
 
-    let traversal = client
-        .get(format!(
-            "{origin}/mesh-apps/peer-blackstar/app_remote/%2e%2e/secret.txt"
-        ))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(traversal.status(), 403);
+    let origin_port: u16 = origin
+        .rsplit_once(':')
+        .and_then(|(_, p)| p.parse().ok())
+        .expect("origin port");
+    let traversal_status = raw_http_status(
+        origin_port,
+        "/mesh-apps/peer-blackstar/app_remote/%2e%2e/secret.txt",
+    )
+    .await;
+    assert_eq!(traversal_status, 403);
 
     let unknown_peer = client
         .get(format!(

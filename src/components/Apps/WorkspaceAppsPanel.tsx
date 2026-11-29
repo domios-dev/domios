@@ -74,11 +74,7 @@ export function WorkspaceAppsPanel({
     }
   };
 
-  const handleLaunchSaved = async (savedApp: SavedWorkspaceApp, runningInstance?: ActiveAppInstance) => {
-    if (runningInstance) {
-      openRunningApp(runningInstance.app_id);
-      return;
-    }
+  const handleLaunchSaved = async (savedApp: SavedWorkspaceApp) => {
     setBusyKey(`launch:${savedApp.slug}`);
     setActionError(null);
     try {
@@ -294,7 +290,8 @@ export function WorkspaceAppsPanel({
                 </h3>
                 <div className="workspace-apps-grid">
                   {saved.map((savedApp) => {
-                    const runningInstance = active.find((item) => item.slug === savedApp.slug);
+                    const runningInstances = active.filter((item) => item.slug === savedApp.slug);
+                    const runningInstance = runningInstances[0];
                     const runningController = runningInstance
                       ? controllerTabLabel(runningInstance, tabTitles)
                       : null;
@@ -326,9 +323,11 @@ export function WorkspaceAppsPanel({
                             <span className="workspace-app-badge is-accent">
                               <span className="workspace-app-live-dot" aria-hidden="true" />
                               <span>
-                                {runningController
-                                  ? `Running · Bound to ${runningController}`
-                                  : "Running · Owner only"}
+                                {runningInstances.length > 1
+                                  ? `${runningInstances.length} running`
+                                  : runningController
+                                    ? `Running · Bound to ${runningController}`
+                                    : "Running · Owner only"}
                               </span>
                             </span>
                           </div>
@@ -359,15 +358,25 @@ export function WorkspaceAppsPanel({
                           </div>
                         ) : (
                           <div className="workspace-app-card-actions">
+                            {runningInstance && (
+                              <button
+                                type="button"
+                                className="workspace-app-btn"
+                                onClick={() => openRunningApp(runningInstance.app_id)}
+                              >
+                                <ExternalLink size={12} aria-hidden="true" />
+                                <span>Open</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               data-testid={`saved-app-launch-${savedApp.slug}`}
                               className="workspace-app-btn is-primary"
                               disabled={busyKey === `launch:${savedApp.slug}`}
-                              onClick={() => void handleLaunchSaved(savedApp, runningInstance)}
+                              onClick={() => void handleLaunchSaved(savedApp)}
                             >
                               <Play size={12} aria-hidden="true" />
-                              <span>{runningInstance ? "Open" : "Launch"}</span>
+                              <span>{runningInstance ? "New instance" : "Launch"}</span>
                             </button>
                             <button
                               type="button"

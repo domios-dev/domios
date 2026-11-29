@@ -44,7 +44,7 @@ Quick zero-boilerplate flow when building a fresh app:
 - **Exclusive ownership:** Each running instance holds `controller_tab_id: Option<String>`:
   - **`Bound(tab_id)`:** Created by a local agent tab (`open`/`launch`) or bound by the Owner UI. Only that owning tab and the Owner UI may call `post`, `reload`, `save`, or `close`. Any other agent receives `403` (`app_controlled_by_another_tab`).
   - **`OwnerOnly (null)`:** Opened/launched from the Owner UI or unbound in the App header. All agents are refused `403` until the owner binds one.
-- **Singleton saved apps:** At most one active instance per `(workspace_id, slug)` may run at a time. Calling `domios app launch <SLUG>` while it is already running returns `409 Conflict` (`app_already_running`) naming the active `app_id` and controller — agents cannot steal an active app.
+- **Multi-instance & 1:N ownership:** One agent tab can own and control multiple apps simultaneously, and calling `domios app launch <SLUG>` spawns a new independent instance with its own `app_id`, `state`, and `controller_tab_id` — while exclusive ownership still protects each running `app_id` from other tabs (`403 app_controlled_by_another_tab`).
 - **Owner-only actions:** Binding, transferring, unbinding a controller, and deleting saved apps are restricted to the Owner UI (agents receive `403`).
 
 ## `window.domios` JS bridge (`domios.app/1`)
@@ -98,4 +98,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 1 -->
+<!-- revision: 2 -->

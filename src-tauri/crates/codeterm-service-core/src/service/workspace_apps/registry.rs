@@ -504,34 +504,6 @@ impl WorkspaceAppsRegistry {
         let saved =
             store::load_saved_app(&svc.agent_pad_data_dir, &caller_ctx.workspace_id, &req.slug)?;
 
-        let existing_conflict = {
-            let guard = self.inner.lock();
-            guard.active.values().find_map(|entry| {
-                if entry.instance.workspace_id == caller_ctx.workspace_id
-                    && entry.instance.slug.as_deref() == Some(req.slug.as_str())
-                {
-                    Some((
-                        entry.instance.app_id.clone(),
-                        entry.instance.controller_tab_id.clone(),
-                        entry.instance.controller_tab_title.clone(),
-                    ))
-                } else {
-                    None
-                }
-            })
-        };
-        if let Some((app_id, controller_tab_id, stored_title)) = existing_conflict {
-            let controller_tab_title = controller_tab_id
-                .as_deref()
-                .and_then(|id| svc.mux.read().get_tab(id).map(|t| t.title.clone()))
-                .or(stored_title);
-            return Err(WorkspaceAppError::AppAlreadyRunning {
-                app_id,
-                controller_tab_id,
-                controller_tab_title,
-            });
-        }
-
         let app_id = new_app_id();
         let (source, serve_url) = match saved.source {
             WorkspaceAppSource::Dir { path, entry } => {
@@ -575,40 +547,16 @@ impl WorkspaceAppsRegistry {
             created_at: now_epoch_ms(),
         };
 
-        // Re-check singleton under the lock to prevent concurrent launch races.
-        let race_conflict = {
+        {
             let mut guard = self.inner.lock();
-            if let Some(existing) = guard.active.values().find(|entry| {
-                entry.instance.workspace_id == instance.workspace_id
-                    && entry.instance.slug == instance.slug
-            }) {
-                Some((
-                    existing.instance.app_id.clone(),
-                    existing.instance.controller_tab_id.clone(),
-                    existing.instance.controller_tab_title.clone(),
-                ))
-            } else {
-                guard.order.push(app_id.clone());
-                guard.active.insert(
-                    app_id,
-                    ActiveEntry {
-                        instance: instance.clone(),
-                        ephemeral_dir: None,
-                    },
-                );
-                None
-            }
-        };
-        if let Some((app_id, controller_tab_id, stored_title)) = race_conflict {
-            let controller_tab_title = controller_tab_id
-                .as_deref()
-                .and_then(|id| svc.mux.read().get_tab(id).map(|t| t.title.clone()))
-                .or(stored_title);
-            return Err(WorkspaceAppError::AppAlreadyRunning {
+            guard.order.push(app_id.clone());
+            guard.active.insert(
                 app_id,
-                controller_tab_id,
-                controller_tab_title,
-            });
+                ActiveEntry {
+                    instance: instance.clone(),
+                    ephemeral_dir: None,
+                },
+            );
         }
 
         emit_apps_changed(svc, &caller_ctx.workspace_id);
@@ -623,42 +571,17 @@ impl WorkspaceAppsRegistry {
         req: SaveWorkspaceAppRequest,
     ) -> Result<SaveWorkspaceAppResponse, WorkspaceAppError> {
         validate_slug(&req.slug)?;
-        let snapshot = {
+        let current = {
             let guard = self.inner.lock();
-            let entry = guard
+            guard
                 .active
                 .get(app_id)
-                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
-            let conflict = guard.active.values().find_map(|other| {
-                if other.instance.app_id != app_id
-                    && other.instance.workspace_id == entry.instance.workspace_id
-                    && other.instance.slug.as_deref() == Some(req.slug.as_str())
-                {
-                    Some((
-                        other.instance.app_id.clone(),
-                        other.instance.controller_tab_id.clone(),
-                        other.instance.controller_tab_title.clone(),
-                    ))
-                } else {
-                    None
-                }
-            });
-            (entry.instance.clone(), conflict)
+                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
+                .instance
+                .clone()
         };
 
-        let (current, conflict) = snapshot;
         check_controller(svc, caller_tab_id, &current)?;
-        if let Some((running_id, controller_tab_id, stored_title)) = conflict {
-            let controller_tab_title = controller_tab_id
-                .as_deref()
-                .and_then(|id| svc.mux.read().get_tab(id).map(|t| t.title.clone()))
-                .or(stored_title);
-            return Err(WorkspaceAppError::AppAlreadyRunning {
-                app_id: running_id,
-                controller_tab_id,
-                controller_tab_title,
-            });
-        }
 
         let title = match req.title {
             Some(title) => normalize_title(Some(title))?,
