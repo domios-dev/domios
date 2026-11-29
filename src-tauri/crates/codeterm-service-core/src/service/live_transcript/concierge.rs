@@ -93,9 +93,18 @@ pub enum ConciergeStatus {
     Unavailable,
 }
 
+fn deserialize_routing_trigger<'de, D>(deserializer: D) -> Result<TranscriptTrigger, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    Ok(default_trigger(&raw))
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct RoutingState {
+    #[serde(default, deserialize_with = "deserialize_routing_trigger")]
     trigger: TranscriptTrigger,
     attempted_through: u64,
     pending: Option<delivery::PendingAction>,
