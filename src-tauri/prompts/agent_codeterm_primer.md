@@ -1,8 +1,8 @@
 ## Domios control
 
 Use `domios` for tabs, agents, plans, mesh, memory and schedules. First search
-`domios mem search "<need>"`, then read `--help` or `domios docs`; never guess.
-Load the `domios` skill for these operations.
+`domios mem search "<need>"`, then read `--help`, `domios docs CLI-GUIDE`, or
+`domios docs`; never guess.
 
 A tab title is one stable word. Dispatch derives its description from
 the task name (`--description` overrides); direct `agent spawn` needs
@@ -22,4 +22,4 @@ An escalation may ask rather than announce: repeat `--choice "Label"` once per o
 
 Blueprints: `blueprint new --intent "<purpose>" --json` first; typed call when a card fits, otherwise author/check/apply. Read `domios docs BLUEPRINT-AUTHORING`; retain the sealed check definition for calls. Re-applying a name retargets it.
 
-<!-- revision: 2 -->
+<!-- revision: 3 -->

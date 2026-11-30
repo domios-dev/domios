@@ -172,6 +172,27 @@ fn generated_cli_reference_is_an_extra_command_chunk_corpus() {
 }
 
 #[test]
+fn cli_guide_and_child_pty_are_embedded_and_searchable() {
+    for name in ["CLI-GUIDE", "CHILD-PTY"] {
+        let doc = DOCS
+            .iter()
+            .find(|doc| doc.name == name)
+            .unwrap_or_else(|| panic!("{name} must be registered in docs_source::DOCS"));
+        assert!(!doc.body.trim().is_empty(), "{name} body must not be empty");
+    }
+    let cli_hits = search("CLI-GUIDE capability map hard invariants", 5);
+    assert!(
+        cli_hits.iter().any(|hit| hit.doc_name == "CLI-GUIDE"),
+        "expected CLI-GUIDE hit, got: {cli_hits:?}"
+    );
+    let pty_hits = search("CHILD-PTY interactive child PTY recovery startup-hold", 5);
+    assert!(
+        pty_hits.iter().any(|hit| hit.doc_name == "CHILD-PTY"),
+        "expected CHILD-PTY hit, got: {pty_hits:?}"
+    );
+}
+
+#[test]
 fn query_tokenization_is_case_insensitive() {
     assert_eq!(terms("Unlock Secret"), terms("unlock secret"));
 }

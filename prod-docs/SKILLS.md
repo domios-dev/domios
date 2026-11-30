@@ -7,14 +7,13 @@ Shell profiles are available through `domios tab new --list-shells`; select one 
 
 ## Installation
 
-Domios installs its control skill automatically on every start; register other skills through `domios mem skill` and find them with `domios mem search`. A skill copy whose `<!-- revision: N -->` is strictly newer than the bundled one is never downgraded; the provider copies are generated, so edit the canonical skill rather than a mirror.
+Domios installs its slim `domios` control skill automatically on every start and prunes owned legacy `codeterm` copies; register other skills through `domios mem skill` and find them with `domios mem search`. A skill copy whose `<!-- revision: N -->` is strictly newer than the bundled one is never downgraded; the provider copies are generated, so edit the canonical skill rather than a mirror.
 
 ## Available Skills
 
-### `codeterm` — Core terminal control
-- Create tabs, manage workspaces
-- Send commands to other tabs
-- List tabs
+### `domios` — Core terminal control
+- Lightweight routing stub pointing to `domios docs CLI-GUIDE`, `domios docs CHILD-PTY`, and `domios docs` for full on-demand documentation
+- Core invariants for tabs, workspaces, utility shells, Agent Pad, process safety, and secrets
 
 ## How it works
 
@@ -143,4 +142,4 @@ For `send --every --mesh` and `delayed create/edit --every --mesh`, the peer mus
 
 See `domios docs CHAT-BLOCKS` for sharing files with another tab's chat.
 
-<!-- revision: 99 -->
+<!-- revision: 100 -->

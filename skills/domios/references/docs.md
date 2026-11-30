@@ -59,5 +59,7 @@ Read one whole document with the command below. The installed CLI lists the curr
 - `domios docs ESSENCE-MAP` — Source-backed essence map generation and validation.
 - `domios docs TEAM-FORMAT` — Agentic Team Protocol package format: forms, fields, roles and validation.
 - `domios docs TEAMS` — Starting, previewing, baking and sharing Team templates.
+- `domios docs CLI-GUIDE` — Domios CLI capability map, environment contract, and hard invariants.
+- `domios docs CHILD-PTY` — Interactive child PTY recovery procedure for prompt-bound or missing-ACK launches.
 
-<!-- revision: 12 -->
+<!-- revision: 13 -->
