@@ -515,10 +515,8 @@ async fn close_team_inner(
         svc.remote_workers.forget_orchestrator(tab_id);
     }
     svc.dispose_closed_surface_runtimes();
-    let service = svc.clone();
-    let closed_tabs = cleanup.agent_providers;
-    let pty_ids = cleanup.pty_ids;
-    let chat_backings = cleanup.chat_backings;
+    let (service, closed_tabs) = (svc.clone(), cleanup.agent_providers);
+    let (pty_ids, chat_backings) = (cleanup.pty_ids, cleanup.chat_backings);
     let backing_cleanup = tokio::task::spawn_blocking(move || {
         service.kill_ptys(&pty_ids);
         for tab_id in &member_tab_ids {
@@ -553,8 +551,11 @@ async fn close_team_inner(
             lane.hold_reason = Some("Team runtime retirement could not be verified".into());
         }
     }
-    let closed_team = team_id.to_string();
+    let (closed_team, apps_svc) = (team_id.to_string(), svc.clone());
     match tokio::task::spawn_blocking(move || {
+        apps_svc
+            .workspace_apps()
+            .close_team_apps(&apps_svc, &closed_team);
         codeterm_service_core::service::team_template_payload::forget_team(&closed_team)
     })
     .await
@@ -562,8 +563,7 @@ async fn close_team_inner(
         Ok(Ok(())) => {}
         other => log::warn!("[team-close] team={team_id} payload residue not removed: {other:?}"),
     }
-    let service = svc.clone();
-    let member_tab_ids = cleanup.member_tab_ids.clone();
+    let (service, member_tab_ids) = (svc.clone(), cleanup.member_tab_ids.clone());
     let lane_cleanup = tokio::task::spawn_blocking(move || {
         let inventory = finish_team_lane_cleanup(
             &service.plan_store,
