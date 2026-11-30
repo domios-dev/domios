@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::{
     clean_display_path, emit_app_updated, emit_apps_changed, now_epoch_ms,
-    refresh_controller_title, watch, WorkspaceAppsRegistry,
+    refresh_controller_title, watch, ActiveEntry, WorkspaceAppsRegistry,
 };
 use crate::service::workspace_apps::backend::{start_backend_for_app, ManagedBackend};
 use crate::service::workspace_apps::builtin_apps;
@@ -18,7 +18,68 @@ use crate::service::workspace_apps::types::{
 use crate::service::workspace_apps::validation::is_path_within;
 use crate::service::ServiceContext;
 
+fn entry_matches_saved_dir(
+    id: &str,
+    entry: &ActiveEntry,
+    slug: &str,
+    canonical_saved: Option<&Path>,
+    extra_app_id: Option<&str>,
+) -> bool {
+    let matches_slug = entry.instance.slug.as_deref() == Some(slug);
+    let matches_extra = extra_app_id == Some(id);
+    let matches_dir = canonical_saved.is_some_and(|saved_root| {
+        let base_match = entry
+            .backend_base_dir
+            .as_deref()
+            .is_some_and(|dir| is_path_within(dir, saved_root));
+        let source_match = match &entry.instance.source {
+            WorkspaceAppSource::Dir { path, .. } => is_path_within(Path::new(path), saved_root),
+            _ => false,
+        };
+        base_match || source_match
+    });
+    matches_slug || matches_extra || matches_dir
+}
+
 impl WorkspaceAppsRegistry {
+    pub(crate) fn stop_backends_for_saved_dir(
+        &self,
+        slug: &str,
+        saved_dir: &Path,
+        extra_app_id: Option<&str>,
+    ) {
+        let canonical_saved = saved_dir.canonicalize().ok();
+        let (matched_ids, backends): (Vec<String>, Vec<Arc<ManagedBackend>>) = {
+            let mut guard = self.inner.lock();
+            let mut ids = Vec::new();
+            let mut backends = Vec::new();
+            for (id, entry) in guard.active.iter_mut() {
+                if !entry_matches_saved_dir(
+                    id,
+                    entry,
+                    slug,
+                    canonical_saved.as_deref(),
+                    extra_app_id,
+                ) {
+                    continue;
+                }
+                entry.watch_generation = entry.watch_generation.saturating_add(1);
+                ids.push(id.clone());
+                if let Some(backend) = entry.backend.take() {
+                    backends.push(backend);
+                }
+            }
+            (ids, backends)
+        };
+        for id in &matched_ids {
+            self.unregister_app_watch(id);
+        }
+        self.unregister_watches_under(saved_dir);
+        for backend in backends {
+            backend.stop();
+        }
+    }
+
     pub(crate) fn attach_backend_exit_listener(
         &self,
         svc: &ServiceContext,
@@ -74,58 +135,58 @@ impl WorkspaceAppsRegistry {
         extra_app_id: Option<&str>,
     ) {
         let canonical_saved = saved_dir.canonicalize().ok();
-        let candidates: Vec<(
-            String,
-            Option<String>,
-            crate::service::workspace_apps::types::AppBackendSpec,
-            Option<PathBuf>,
-            Option<PathBuf>,
-        )> = {
+        let (candidates, watch_only): (
+            Vec<(
+                String,
+                Option<String>,
+                crate::service::workspace_apps::types::AppBackendSpec,
+                Option<PathBuf>,
+                Option<PathBuf>,
+            )>,
+            Vec<(String, WorkspaceAppSource)>,
+        ) = {
             let guard = self.inner.lock();
-            guard
-                .active
-                .iter()
-                .filter_map(|(id, entry)| {
-                    if entry.backend.is_some() {
-                        return None;
-                    }
-                    let spec = entry.instance.backend.as_ref()?;
-                    let matches_slug = entry.instance.slug.as_deref() == Some(slug);
-                    let matches_extra = extra_app_id == Some(id.as_str());
-                    let matches_dir = canonical_saved.as_deref().is_some_and(|saved_root| {
-                        let base_match = entry
-                            .backend_base_dir
-                            .as_deref()
-                            .is_some_and(|dir| is_path_within(dir, saved_root));
-                        let source_match = match &entry.instance.source {
-                            WorkspaceAppSource::Dir { path, .. } => {
-                                is_path_within(Path::new(path), saved_root)
-                            }
-                            _ => false,
-                        };
-                        base_match || source_match
-                    });
-                    if !(matches_slug || matches_extra || matches_dir) {
-                        return None;
-                    }
-                    let app_dir = match &entry.instance.source {
-                        WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
-                        WorkspaceAppSource::Backend => entry
-                            .backend_base_dir
-                            .clone()
-                            .or_else(|| Some(saved_dir.to_path_buf())),
-                        WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Builtin { .. } => None,
-                    };
-                    Some((
-                        id.clone(),
-                        entry.instance.slug.clone(),
-                        spec.clone(),
-                        app_dir,
-                        entry.backend_base_dir.clone(),
-                    ))
-                })
-                .collect()
+            let mut candidates = Vec::new();
+            let mut watch_only = Vec::new();
+            for (id, entry) in &guard.active {
+                if !entry_matches_saved_dir(
+                    id,
+                    entry,
+                    slug,
+                    canonical_saved.as_deref(),
+                    extra_app_id,
+                ) {
+                    continue;
+                }
+                if entry.backend.is_some() {
+                    continue;
+                }
+                let Some(spec) = entry.instance.backend.as_ref() else {
+                    watch_only.push((id.clone(), entry.instance.source.clone()));
+                    continue;
+                };
+                let app_dir = match &entry.instance.source {
+                    WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
+                    WorkspaceAppSource::Backend => entry
+                        .backend_base_dir
+                        .clone()
+                        .or_else(|| Some(saved_dir.to_path_buf())),
+                    WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Builtin { .. } => None,
+                };
+                candidates.push((
+                    id.clone(),
+                    entry.instance.slug.clone(),
+                    spec.clone(),
+                    app_dir,
+                    entry.backend_base_dir.clone(),
+                ));
+            }
+            (candidates, watch_only)
         };
+
+        for (id, source) in watch_only {
+            self.sync_app_watch(svc, &id, &source);
+        }
 
         let mut touched_workspaces: Vec<String> = Vec::new();
         for (id, inst_slug, spec, app_dir, fallback_base) in candidates {

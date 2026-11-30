@@ -613,6 +613,7 @@ impl WorkspaceAppsRegistry {
                             ephemeral_dir,
                             backend: managed_backend,
                             backend_base_dir: resolved_base_dir,
+                            watch_generation: 1,
                         },
                     );
                     if !touched_workspaces.contains(&ws_id) {

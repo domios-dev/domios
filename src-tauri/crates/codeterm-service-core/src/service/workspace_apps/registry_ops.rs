@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::backend::{start_backend_for_app, ManagedBackend};
+use super::backend::start_backend_for_app;
 use super::builtin_apps;
 use super::plugin_apps;
 use super::registry::{
@@ -20,9 +20,8 @@ use super::types::{
     WorkspaceAppSource, WorkspaceAppStateResponse, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 use super::validation::{
-    is_path_within, normalize_bundled_by_team, normalize_title, validate_backend_spec,
-    validate_open_handles, validate_post_handle, validate_required_description,
-    validate_required_icon, validate_slug,
+    normalize_bundled_by_team, normalize_title, validate_backend_spec, validate_open_handles,
+    validate_post_handle, validate_required_description, validate_required_icon, validate_slug,
 };
 use crate::service::ServiceContext;
 
@@ -115,48 +114,6 @@ fn check_bundled_by_team_for_caller(
 }
 
 impl WorkspaceAppsRegistry {
-    pub(super) fn stop_backends_for_saved_dir(
-        &self,
-        slug: &str,
-        saved_dir: &Path,
-        extra_app_id: Option<&str>,
-    ) {
-        let canonical_saved = saved_dir.canonicalize().ok();
-        let backends: Vec<Arc<ManagedBackend>> = {
-            let mut guard = self.inner.lock();
-            guard
-                .active
-                .iter_mut()
-                .filter_map(|(id, entry)| {
-                    let matches_slug = entry.instance.slug.as_deref() == Some(slug);
-                    let matches_extra = extra_app_id == Some(id.as_str());
-                    let matches_dir = canonical_saved.as_deref().is_some_and(|saved_root| {
-                        let base_match = entry
-                            .backend_base_dir
-                            .as_deref()
-                            .is_some_and(|dir| is_path_within(dir, saved_root));
-                        let source_match = match &entry.instance.source {
-                            WorkspaceAppSource::Dir { path, .. } => {
-                                is_path_within(Path::new(path), saved_root)
-                            }
-                            _ => false,
-                        };
-                        base_match || source_match
-                    });
-                    if matches_slug || matches_extra || matches_dir {
-                        entry.backend.take()
-                    } else {
-                        None
-                    }
-                })
-                .collect()
-        };
-        self.unregister_watches_under(saved_dir);
-        for backend in backends {
-            backend.stop();
-        }
-    }
-
     fn serve_url_for_source(
         &self,
         svc: &ServiceContext,
@@ -216,6 +173,7 @@ impl WorkspaceAppsRegistry {
                 entry.instance.backend = saved_app.backend.clone();
                 entry.instance.serve_url = new_serve_url;
                 entry.instance.revision = entry.instance.revision.saturating_add(1);
+                entry.watch_generation = entry.watch_generation.saturating_add(1);
                 let prev_fallback = entry.backend_base_dir.clone();
                 if saved_app.backend.is_none() {
                     entry.instance.backend_runtime = None;
@@ -226,6 +184,7 @@ impl WorkspaceAppsRegistry {
                 (old_backend, old_ephemeral, prev_fallback)
             };
 
+            self.unregister_app_watch(id);
             if let Some(old) = old_backend {
                 old.stop();
             }
@@ -530,6 +489,7 @@ impl WorkspaceAppsRegistry {
                     ephemeral_dir: None,
                     backend: managed_backend,
                     backend_base_dir,
+                    watch_generation: 1,
                 },
             );
         }
