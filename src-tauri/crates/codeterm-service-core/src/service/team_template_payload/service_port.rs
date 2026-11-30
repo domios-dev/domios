@@ -81,22 +81,14 @@ fn is_stripped_app_file(name: &str) -> bool {
 
 pub(super) struct AppTreeScan {
     pub files: Vec<(String, Vec<u8>)>,
-    pub stripped_node_modules: bool,
-    pub stripped_venv: bool,
 }
 
 /// Reads an app directory for portable packaging, stripping dependency/build/VCS artifacts,
 /// runtime state/secret files, and host-local `domios-app.json`.
 pub(super) fn read_app_tree(root: &Path) -> Result<AppTreeScan, String> {
     let mut out = Vec::new();
-    let mut stripped_node_modules = false;
-    let mut stripped_venv = false;
     if !root.is_dir() {
-        return Ok(AppTreeScan {
-            files: out,
-            stripped_node_modules: false,
-            stripped_venv: false,
-        });
+        return Ok(AppTreeScan { files: out });
     }
     codeterm_util::safe_tree::refuse_linked_ancestors(root)?;
     let mut pending = vec![(root.to_path_buf(), String::new())];
@@ -109,14 +101,6 @@ pub(super) fn read_app_tree(root: &Path) -> Result<AppTreeScan, String> {
             }
             let name = entry.file_name().to_string_lossy().into_owned();
             if metadata.is_dir() {
-                if name == "node_modules" {
-                    stripped_node_modules = true;
-                    continue;
-                }
-                if name == ".venv" || name == "venv" {
-                    stripped_venv = true;
-                    continue;
-                }
                 if STRIPPED_APP_DIRS.contains(&name.as_str()) {
                     continue;
                 }
@@ -151,17 +135,10 @@ pub(super) fn read_app_tree(root: &Path) -> Result<AppTreeScan, String> {
         }
     }
     out.sort_by(|left, right| left.0.cmp(&right.0));
-    Ok(AppTreeScan {
-        files: out,
-        stripped_node_modules,
-        stripped_venv,
-    })
+    Ok(AppTreeScan { files: out })
 }
 
 fn inferred_node_setup(scan: &AppTreeScan) -> Option<AppSetupSpec> {
-    if !scan.stripped_node_modules {
-        return None;
-    }
     let pkg_json = scan
         .files
         .iter()
@@ -191,14 +168,17 @@ fn inferred_node_setup(scan: &AppTreeScan) -> Option<AppSetupSpec> {
 }
 
 fn inferred_python_setup(scan: &AppTreeScan) -> Option<AppSetupSpec> {
-    if !scan.stripped_venv {
-        return None;
-    }
-    let has_requirements = scan
+    let requirements = scan
         .files
         .iter()
-        .any(|(path, _)| path == "requirements.txt");
-    if !has_requirements {
+        .find(|(path, _)| path == "requirements.txt")
+        .map(|(_, bytes)| bytes.as_slice())?;
+    let text = std::str::from_utf8(requirements).ok()?;
+    let has_dep = text.lines().any(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !trimmed.starts_with('#')
+    });
+    if !has_dep {
         return None;
     }
     Some(AppSetupSpec {

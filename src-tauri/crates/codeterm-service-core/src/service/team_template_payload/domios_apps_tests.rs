@@ -429,12 +429,13 @@ fn malformed_x_domios_never_leaks_apps_files_into_team_knowledge() {
 
     let mut package = package_with_apps(&[sample_app("bad-meta", false, false)], None);
     // Corrupt x-domios so parse_x_domios_apps fails, and add one legitimate knowledge file.
-    package.extensions.insert(
-        X_DOMIOS_KEY.into(),
-        ExtensionValue::Scalar {
+    set_extension(
+        &mut package.extensions,
+        X_DOMIOS_KEY,
+        Some(ExtensionValue::Scalar {
             text: "broken".into(),
             plain: true,
-        },
+        }),
     );
     package.document.files.push(PackageFile {
         path: "notes/ok.md".into(),

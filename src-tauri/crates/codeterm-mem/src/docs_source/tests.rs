@@ -180,7 +180,10 @@ fn cli_guide_and_child_pty_are_embedded_and_searchable() {
             .unwrap_or_else(|| panic!("{name} must be registered in docs_source::DOCS"));
         assert!(!doc.body.trim().is_empty(), "{name} body must not be empty");
     }
-    let cli_hits = search("CLI-GUIDE capability map hard invariants", 5);
+    let cli_hits = search(
+        "CLI-GUIDE Domios CLI reference discovery habit workspace inheritance team containment",
+        5,
+    );
     assert!(
         cli_hits.iter().any(|hit| hit.doc_name == "CLI-GUIDE"),
         "expected CLI-GUIDE hit, got: {cli_hits:?}"
