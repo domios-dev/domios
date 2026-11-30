@@ -237,11 +237,21 @@ impl WorkspaceAppsRegistry {
                 ) {
                     Ok((new_backend, resolved_base)) => {
                         let runtime = new_backend.runtime_info();
-                        let mut guard = self.inner.lock();
-                        if let Some(entry) = guard.active.get_mut(id) {
-                            entry.backend = Some(new_backend);
-                            entry.backend_base_dir = Some(resolved_base);
-                            entry.instance.backend_runtime = Some(runtime);
+                        let attached = {
+                            let mut guard = self.inner.lock();
+                            if let Some(entry) = guard.active.get_mut(id) {
+                                entry.backend = Some(Arc::clone(&new_backend));
+                                entry.backend_base_dir = Some(resolved_base);
+                                entry.instance.backend_runtime = Some(runtime);
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if attached {
+                            self.attach_backend_exit_listener(svc, id, &new_backend);
+                        } else {
+                            new_backend.stop();
                         }
                     }
                     Err(err) => {
@@ -390,12 +400,13 @@ impl WorkspaceAppsRegistry {
 
         let saved_dir = store::global_saved_app_dir(data_dir, &slug)?;
         let persist_result = match &source {
-            WorkspaceAppSource::Dir { path, entry } => store::save_dir_app_with_before_commit(
+            WorkspaceAppSource::Dir { path, entry } => store::save_dir_app_with_hooks(
                 data_dir,
                 Path::new(path),
                 entry,
                 base_manifest,
                 || self.stop_backends_for_saved_dir(&slug, &saved_dir, None),
+                || self.recover_stopped_backends_for_saved_dir(svc, &slug, &saved_dir, None),
             )
             .map(|(_, saved)| saved),
             WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Backend => {
@@ -492,11 +503,12 @@ impl WorkspaceAppsRegistry {
             created_at: now_epoch_ms(),
         };
 
+        let backend_for_watch = managed_backend.clone();
         {
             let mut guard = self.inner.lock();
             guard.order.push(new_app_id.clone());
             guard.active.insert(
-                new_app_id,
+                new_app_id.clone(),
                 ActiveEntry {
                     instance: instance.clone(),
                     ephemeral_dir: None,
@@ -504,6 +516,9 @@ impl WorkspaceAppsRegistry {
                     backend_base_dir,
                 },
             );
+        }
+        if let Some(backend) = backend_for_watch {
+            self.attach_backend_exit_listener(svc, &new_app_id, &backend);
         }
 
         emit_apps_changed(svc, &target.workspace_id);
@@ -646,12 +661,20 @@ impl WorkspaceAppsRegistry {
         let saved_dir = store::global_saved_app_dir(&svc.agent_pad_data_dir, &req.slug)?;
         let saved_app = match &current.source {
             WorkspaceAppSource::Dir { path, entry } => {
-                let (_, saved) = store::save_dir_app_with_before_commit(
+                let (_, saved) = store::save_dir_app_with_hooks(
                     &svc.agent_pad_data_dir,
                     Path::new(path),
                     entry,
                     base_manifest,
                     || self.stop_backends_for_saved_dir(&req.slug, &saved_dir, Some(app_id)),
+                    || {
+                        self.recover_stopped_backends_for_saved_dir(
+                            svc,
+                            &req.slug,
+                            &saved_dir,
+                            Some(app_id),
+                        )
+                    },
                 )?;
                 saved
             }
@@ -1042,12 +1065,18 @@ impl WorkspaceAppsRegistry {
             None
         };
 
+        let backend_for_watch = restarted.as_ref().map(|(backend, _)| Arc::clone(backend));
         let mut updated = {
             let mut guard = self.inner.lock();
-            let entry = guard
-                .active
-                .get_mut(app_id)
-                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
+            let Some(entry) = guard.active.get_mut(app_id) else {
+                drop(guard);
+                if let Some((backend, _)) = restarted {
+                    backend.stop();
+                }
+                return Err(WorkspaceAppError::NotFound(format!(
+                    "App '{app_id}' not found"
+                )));
+            };
             if let Some((backend, resolved_base)) = restarted {
                 entry.instance.backend_runtime = Some(backend.runtime_info());
                 entry.backend = Some(backend);
@@ -1056,6 +1085,9 @@ impl WorkspaceAppsRegistry {
             entry.instance.revision = entry.instance.revision.saturating_add(1);
             entry.instance.clone()
         };
+        if let Some(backend) = backend_for_watch {
+            self.attach_backend_exit_listener(svc, app_id, &backend);
+        }
         refresh_controller_title(svc, &mut updated);
         emit_app_updated(svc, &updated);
         emit_apps_changed(svc, &updated.workspace_id);
