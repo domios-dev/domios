@@ -262,7 +262,7 @@ impl AgentPad {
         }
     }
 
-    pub(super) fn inbox_directory(&self) -> Result<PathBuf, String> {
+    pub fn inbox_directory(&self) -> Result<PathBuf, String> {
         let inbox = self.path.join("inbox");
         fs::create_dir_all(&inbox).map_err(|e| format!("create AgentPad inbox: {e}"))?;
         let root = self

@@ -310,21 +310,43 @@ fn local_image_paths_keep_screenshot_bytes_out_of_claims_and_hook_arguments() {
 fn inline_audio_keeps_its_original_bytes_and_mime_type() {
     use base64::Engine;
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("audio.wav");
-    std::fs::write(&path, vec![1; 1_600_000]).unwrap();
-    let text = format!(
+    let small_path = dir.path().join("small-audio.wav");
+    std::fs::write(&small_path, vec![1; 128 * 1024]).unwrap();
+    let small_text = format!(
         "<domios type=\"attachment\" kind=\"voice\" path=\"{}\" />",
-        path.display()
+        small_path.display()
     );
-    let input = prepare_image_input(super::turn_input(&text), false).unwrap();
+    let input = prepare_image_input(super::turn_input(&small_text), false).unwrap();
     let attachment = &input.attachments[0];
     assert_eq!(attachment.mime_type, "audio/wav");
-    assert_eq!(attachment.path.as_deref(), path.to_str());
+    assert_eq!(attachment.path.as_deref(), small_path.to_str());
     assert_eq!(
         base64::prelude::BASE64_STANDARD
             .decode(attachment.data.as_ref().unwrap())
             .unwrap(),
-        std::fs::read(path).unwrap()
+        std::fs::read(&small_path).unwrap()
+    );
+
+    let large_path = dir.path().join("large-audio.wav");
+    std::fs::write(&large_path, vec![2; 1_600_000]).unwrap();
+    let large_text = format!(
+        "<domios type=\"attachment\" kind=\"voice\" path=\"{}\" />",
+        large_path.display()
+    );
+    let large_input = prepare_image_input(super::turn_input(&large_text), false).unwrap();
+    assert_eq!(large_input.attachments[0].mime_type, "audio/wav");
+    assert!(large_input.attachments[0].data.is_none());
+    assert_eq!(
+        large_input.attachments[0].path.as_deref(),
+        large_path.to_str()
+    );
+
+    let local_audio = prepare_image_input(super::turn_input(&large_text), true).unwrap();
+    assert_eq!(local_audio.attachments[0].mime_type, "audio/wav");
+    assert!(local_audio.attachments[0].data.is_none());
+    assert_eq!(
+        local_audio.attachments[0].path.as_deref(),
+        large_path.to_str()
     );
 }
 
