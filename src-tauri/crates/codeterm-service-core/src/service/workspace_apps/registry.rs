@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 
 use super::app_server::{
-    start_app_server, AppServerHandle, AppServerTarget, MeshStateSlot, SecretsProxySlot,
+    start_app_server, AppServerHandle, AppServerTarget, BackendProxyTarget, MeshStateSlot,
 };
 use super::backend::{start_backend_for_app, ManagedBackend};
 use super::plugin_apps;
@@ -44,7 +44,6 @@ pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
-    secrets_proxy: SecretsProxySlot,
 }
 
 impl Drop for WorkspaceAppsRegistry {
@@ -223,28 +222,6 @@ impl WorkspaceAppsRegistry {
         self.server.lock().as_ref().map(AppServerHandle::port)
     }
 
-    pub fn set_secrets_proxy_router(&self, router: axum::Router) {
-        *self.secrets_proxy.lock() = Some(router);
-    }
-
-    pub fn is_secrets_proxy_allowed(&self, svc: &ServiceContext, app_id: &str) -> bool {
-        let (plugin_id, slug) = {
-            let guard = self.inner.lock();
-            let Some(entry) = guard.active.get(app_id) else {
-                return false;
-            };
-            (
-                entry.instance.bundled_by_plugin.clone(),
-                entry.instance.slug.clone(),
-            )
-        };
-        let Some(plugin_id) = plugin_id else {
-            return false;
-        };
-        let registry = svc.try_ext::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>();
-        plugin_apps::plugin_secrets_proxy_allowed(registry, &plugin_id, slug.as_deref())
-    }
-
     pub fn reconcile_plugin_bundled_apps(
         &self,
         svc: &ServiceContext,
@@ -319,15 +296,28 @@ impl WorkspaceAppsRegistry {
     pub fn resolve_content_target(
         &self,
         app_id: &str,
-    ) -> Option<(WorkspaceAppSource, Option<(u16, String)>)> {
-        let (source, backend) = {
+    ) -> Option<(WorkspaceAppSource, Option<BackendProxyTarget>)> {
+        let (source, backend, spec_mount, runtime_err) = {
             let guard = self.inner.lock();
             let entry = guard.active.get(app_id)?;
-            (entry.instance.source.clone(), entry.backend.clone())
+            (
+                entry.instance.source.clone(),
+                entry.backend.clone(),
+                entry.instance.backend.as_ref().map(|b| b.mount.clone()),
+                entry
+                    .instance
+                    .backend_runtime
+                    .as_ref()
+                    .and_then(|r| r.error.clone()),
+            )
         };
-        let target = backend
-            .as_ref()
-            .and_then(|b| b.active_port().map(|p| (p, b.mount().to_string())));
+        let target = match backend {
+            Some(b) => Some(b.proxy_target()),
+            None => spec_mount.map(|mount| BackendProxyTarget::Unavailable {
+                mount,
+                error: runtime_err,
+            }),
+        };
         Some((source, target))
     }
 
@@ -350,52 +340,44 @@ impl WorkspaceAppsRegistry {
             return Ok(handle.port());
         }
         let inner = Arc::clone(&self.inner);
-        let bundled_apps = svc
-            .try_ext::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>()
-            .cloned();
         let lookup = Arc::new(move |app_id: &str| {
-            let (source, backend, bundled_by_plugin, slug) = {
+            let (source, backend, spec_mount, runtime_err) = {
                 let guard = inner.lock();
                 let entry = guard.active.get(app_id)?;
                 (
                     entry.instance.source.clone(),
                     entry.backend.clone(),
-                    entry.instance.bundled_by_plugin.clone(),
-                    entry.instance.slug.clone(),
+                    entry.instance.backend.as_ref().map(|b| b.mount.clone()),
+                    entry
+                        .instance
+                        .backend_runtime
+                        .as_ref()
+                        .and_then(|r| r.error.clone()),
                 )
             };
-            let secrets_proxy_allowed = bundled_by_plugin.as_deref().is_some_and(|plugin_id| {
-                plugin_apps::plugin_secrets_proxy_allowed(
-                    bundled_apps.as_ref(),
-                    plugin_id,
-                    slug.as_deref(),
-                )
-            });
+            let proxy_target = match backend {
+                Some(b) => Some(b.proxy_target()),
+                None => spec_mount.map(|mount| BackendProxyTarget::Unavailable {
+                    mount,
+                    error: runtime_err,
+                }),
+            };
             match source {
                 WorkspaceAppSource::Dir { path, entry } => Some(AppServerTarget::Dir {
                     root: PathBuf::from(path),
                     entry,
-                    backend: backend
-                        .as_ref()
-                        .and_then(|b| b.active_port().map(|p| (p, b.mount().to_string()))),
-                    secrets_proxy_allowed,
+                    backend: proxy_target,
                 }),
-                WorkspaceAppSource::Backend => {
-                    let port = backend.as_ref().and_then(|b| b.active_port())?;
-                    Some(AppServerTarget::Backend {
-                        port,
-                        secrets_proxy_allowed,
-                    })
-                }
+                WorkspaceAppSource::Backend => Some(AppServerTarget::Backend {
+                    backend: proxy_target.unwrap_or_else(|| BackendProxyTarget::Unavailable {
+                        mount: "/".to_string(),
+                        error: None,
+                    }),
+                }),
                 WorkspaceAppSource::Url { .. } => None,
             }
         });
-        let handle = start_app_server(
-            &svc.rt,
-            lookup,
-            Arc::clone(&self.mesh),
-            Arc::clone(&self.secrets_proxy),
-        )?;
+        let handle = start_app_server(&svc.rt, lookup, Arc::clone(&self.mesh))?;
         let port = handle.port();
         *slot = Some(handle);
         Ok(port)
@@ -757,11 +739,12 @@ impl WorkspaceAppsRegistry {
             created_at: now_epoch_ms(),
         };
 
+        let backend_for_watch = managed_backend.clone();
         {
             let mut guard = self.inner.lock();
             guard.order.push(app_id.clone());
             guard.active.insert(
-                app_id,
+                app_id.clone(),
                 ActiveEntry {
                     instance: instance.clone(),
                     ephemeral_dir,
@@ -769,6 +752,9 @@ impl WorkspaceAppsRegistry {
                     backend_base_dir,
                 },
             );
+        }
+        if let Some(backend) = backend_for_watch {
+            self.attach_backend_exit_listener(svc, &app_id, &backend);
         }
 
         emit_apps_changed(svc, &target.workspace_id);
@@ -936,11 +922,12 @@ impl WorkspaceAppsRegistry {
             created_at: now_epoch_ms(),
         };
 
+        let backend_for_watch = managed_backend.clone();
         {
             let mut guard = self.inner.lock();
             guard.order.push(app_id.clone());
             guard.active.insert(
-                app_id,
+                app_id.clone(),
                 ActiveEntry {
                     instance: instance.clone(),
                     ephemeral_dir: None,
@@ -948,6 +935,9 @@ impl WorkspaceAppsRegistry {
                     backend_base_dir,
                 },
             );
+        }
+        if let Some(backend) = backend_for_watch {
+            self.attach_backend_exit_listener(svc, &app_id, &backend);
         }
 
         emit_apps_changed(svc, &target.workspace_id);
@@ -1077,3 +1067,8 @@ impl WorkspaceAppsRegistry {
         Ok(())
     }
 }
+
+mod lifecycle;
+
+#[cfg(test)]
+mod tests;

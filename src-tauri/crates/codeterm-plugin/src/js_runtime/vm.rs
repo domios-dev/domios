@@ -439,10 +439,6 @@ impl PluginVm {
         self.sandbox.local_recording_allowed()
     }
 
-    pub fn secrets_allowed(&self) -> bool {
-        self.sandbox.secrets_allowed()
-    }
-
     /// How many sandbox capabilities this plugin has been denied. Snapshot it
     /// around a plugin call: a rise means the call failed because the plugin is
     /// confined, which is a state a user has to be told about rather than a

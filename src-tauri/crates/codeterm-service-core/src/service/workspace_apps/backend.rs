@@ -1,19 +1,32 @@
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use wait_timeout::ChildExt;
 
+use super::app_server::BackendProxyTarget;
 use super::types::{
     AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, WorkspaceAppError,
     DEFAULT_BACKEND_STARTUP_TIMEOUT_MS, MAX_BACKEND_STARTUP_TIMEOUT_MS,
 };
 use super::validation::resolve_backend_cwd;
+
+pub(crate) const SCRUBBED_CONTROL_ENV_VARS: &[&str] = &[
+    "CODETERM_API_TOKEN",
+    "CODETERM_API_URL",
+    "CODETERM_TAB_ID",
+    "CODETERM_DEV_INSTANCE",
+    "CODETERM_DEV_API_PORT",
+    "CODETERM_DATA_DIR",
+    "CODETERM_SOCKET_PATH",
+];
 
 const MAX_LOG_LINES: usize = 200;
 const MAX_LOG_BYTES: usize = 64 * 1024;
@@ -166,12 +179,36 @@ fn truncate_utf8(input: &str, max_bytes: usize) -> String {
     format!("{}...", &input[..end])
 }
 
+type ExitCallback = Arc<dyn Fn() + Send + Sync>;
+
+fn signal_flag(flag: &(Mutex<bool>, Condvar)) {
+    *flag.0.lock() = true;
+    flag.1.notify_all();
+}
+
+fn wait_flag(flag: &(Mutex<bool>, Condvar), timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    let mut done = flag.0.lock();
+    while !*done {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let _ = flag.1.wait_for(&mut done, remaining);
+    }
+    *done
+}
+
 pub struct ManagedBackend {
     port: u16,
     mount: String,
+    pid: u32,
     state: Mutex<AppBackendRuntimeInfo>,
     logs: Arc<Mutex<LogRing>>,
-    child: Mutex<Option<Child>>,
+    fallback_child: Mutex<Option<Child>>,
+    stopping: AtomicBool,
+    reaped: Arc<(Mutex<bool>, Condvar)>,
+    on_exit: Mutex<Option<ExitCallback>>,
     #[cfg(windows)]
     job: Mutex<Option<codeterm_util::windows_job::Job>>,
     #[cfg(unix)]
@@ -193,13 +230,23 @@ impl ManagedBackend {
             let (mut child, platform_handle) = spawn_backend_process(spec, ctx, port)?;
 
             let logs = Arc::new(Mutex::new(LogRing::default()));
+            let stderr_eof = Arc::new((Mutex::new(false), Condvar::new()));
             if let Some(stdout) = child.stdout.take() {
-                let _ = spawn_log_reader(stdout, Arc::clone(&logs), false, ctx.app_id);
+                let _ = spawn_log_reader(stdout, Arc::clone(&logs), false, ctx.app_id, None);
             }
-            let stderr_handle = child
-                .stderr
-                .take()
-                .and_then(|stderr| spawn_log_reader(stderr, Arc::clone(&logs), true, ctx.app_id));
+            let stderr_handle = match child.stderr.take() {
+                Some(stderr) => spawn_log_reader(
+                    stderr,
+                    Arc::clone(&logs),
+                    true,
+                    ctx.app_id,
+                    Some(Arc::clone(&stderr_eof)),
+                ),
+                None => {
+                    signal_flag(&stderr_eof);
+                    None
+                }
+            };
 
             let ready = wait_until_ready(
                 &mut child,
@@ -208,35 +255,48 @@ impl ManagedBackend {
                 Duration::from_millis(timeout_ms),
             );
 
-            let backend = Arc::new(Self {
-                port,
-                mount: spec.mount.clone(),
-                state: Mutex::new(AppBackendRuntimeInfo {
-                    status: AppBackendStatus::Starting,
-                    port: None,
-                    exit_code: None,
-                    error: None,
-                }),
-                logs: Arc::clone(&logs),
-                child: Mutex::new(Some(child)),
-                #[cfg(windows)]
-                job: Mutex::new(platform_handle),
-                #[cfg(unix)]
-                pgid: platform_handle,
-            });
-
             match ready {
                 Ok(()) => {
-                    *backend.state.lock() = AppBackendRuntimeInfo {
-                        status: AppBackendStatus::Running,
-                        port: Some(port),
-                        exit_code: None,
-                        error: None,
-                    };
+                    let pid = child.id();
+                    let reaped = Arc::new((Mutex::new(false), Condvar::new()));
+                    let backend = Arc::new(Self {
+                        port,
+                        mount: spec.mount.clone(),
+                        pid,
+                        state: Mutex::new(AppBackendRuntimeInfo {
+                            status: AppBackendStatus::Running,
+                            port: Some(port),
+                            exit_code: None,
+                            error: None,
+                        }),
+                        logs,
+                        fallback_child: Mutex::new(None),
+                        stopping: AtomicBool::new(false),
+                        reaped: Arc::clone(&reaped),
+                        on_exit: Mutex::new(None),
+                        #[cfg(windows)]
+                        job: Mutex::new(platform_handle),
+                        #[cfg(unix)]
+                        pgid: platform_handle,
+                    });
+                    if let Err(returned_child) = spawn_exit_waiter(
+                        child,
+                        Arc::downgrade(&backend),
+                        reaped,
+                        stderr_eof,
+                        ctx.app_id,
+                    ) {
+                        *backend.fallback_child.lock() = Some(returned_child);
+                        signal_flag(&backend.reaped);
+                    }
                     return Ok(backend);
                 }
                 Err(failure) => {
-                    backend.stop();
+                    #[cfg(windows)]
+                    stop_windows(Some(child), platform_handle);
+                    #[cfg(unix)]
+                    stop_unix(Some(child), platform_handle);
+
                     if let Some(handle) = stderr_handle {
                         let _ = handle.join();
                     }
@@ -259,15 +319,6 @@ impl ManagedBackend {
                             &logs,
                         ),
                     };
-                    *backend.state.lock() = AppBackendRuntimeInfo {
-                        status: AppBackendStatus::Failed,
-                        port: None,
-                        exit_code: match failure {
-                            ReadinessFailure::EarlyExit(code) => code,
-                            ReadinessFailure::TimedOut => None,
-                        },
-                        error: Some(message.clone()),
-                    };
                     return Err(WorkspaceAppError::BackendStartFailed(message));
                 }
             }
@@ -280,8 +331,18 @@ impl ManagedBackend {
         &self.mount
     }
 
+    pub fn set_on_exit(&self, callback: ExitCallback) {
+        if self.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        *self.on_exit.lock() = Some(callback);
+        if self.runtime_info().status == AppBackendStatus::Exited {
+            self.fire_on_exit();
+        }
+    }
+
     pub fn runtime_info(&self) -> AppBackendRuntimeInfo {
-        self.poll_exit();
+        self.poll_fallback_exit();
         self.state.lock().clone()
     }
 
@@ -290,13 +351,56 @@ impl ManagedBackend {
         (info.status == AppBackendStatus::Running).then_some(self.port)
     }
 
+    pub fn proxy_target(&self) -> BackendProxyTarget {
+        let info = self.runtime_info();
+        if info.status == AppBackendStatus::Running {
+            BackendProxyTarget::Running {
+                port: self.port,
+                mount: self.mount.clone(),
+            }
+        } else {
+            let error = info.error.or_else(|| self.logs.lock().stderr_summary());
+            BackendProxyTarget::Unavailable {
+                mount: self.mount.clone(),
+                error,
+            }
+        }
+    }
+
     pub fn tail_logs(&self, count: usize) -> Vec<String> {
         self.logs.lock().tail(count)
     }
 
-    fn poll_exit(&self) {
+    fn record_exit(&self, exit_code: Option<i32>) {
+        let error = self
+            .logs
+            .lock()
+            .stderr_summary()
+            .or_else(|| match exit_code {
+                Some(code) => Some(format!("Backend exited with code {code}")),
+                None => Some("Backend process exited".to_string()),
+            });
+        let mut state = self.state.lock();
+        if state.status == AppBackendStatus::Running || state.status == AppBackendStatus::Starting {
+            state.status = AppBackendStatus::Exited;
+            state.port = None;
+            state.exit_code = exit_code;
+            state.error = error;
+        }
+    }
+
+    fn fire_on_exit(&self) {
+        if self.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(callback) = self.on_exit.lock().take() {
+            callback();
+        }
+    }
+
+    fn poll_fallback_exit(&self) {
         let exited = {
-            let mut guard = self.child.lock();
+            let mut guard = self.fallback_child.lock();
             match guard.as_mut() {
                 Some(child) => match child.try_wait() {
                     Ok(Some(status)) => {
@@ -309,36 +413,30 @@ impl ManagedBackend {
             }
         };
         if let Some(exit_code) = exited {
-            let error = self
-                .logs
-                .lock()
-                .stderr_summary()
-                .or_else(|| match exit_code {
-                    Some(code) => Some(format!("Backend exited with code {code}")),
-                    None => Some("Backend process exited".to_string()),
-                });
-            let mut state = self.state.lock();
-            if state.status == AppBackendStatus::Running
-                || state.status == AppBackendStatus::Starting
-            {
-                state.status = AppBackendStatus::Exited;
-                state.port = None;
-                state.exit_code = exit_code;
-                state.error = error;
-            }
+            self.record_exit(exit_code);
+            self.fire_on_exit();
         }
     }
 
     pub fn stop(&self) {
-        let child = self.child.lock().take();
+        self.stopping.store(true, Ordering::Release);
+        let _ = self.on_exit.lock().take();
+
+        let fallback_child = self.fallback_child.lock().take();
         #[cfg(windows)]
         let job = self.job.lock().take();
 
-        #[cfg(windows)]
-        stop_windows(child, job);
-
-        #[cfg(unix)]
-        stop_unix(child, self.pgid);
+        if fallback_child.is_some() {
+            #[cfg(windows)]
+            stop_windows(fallback_child, job);
+            #[cfg(unix)]
+            stop_unix(fallback_child, self.pgid);
+        } else {
+            #[cfg(windows)]
+            stop_windows_watched(self.pid, job, &self.reaped);
+            #[cfg(unix)]
+            stop_unix_watched(self.pid, self.pgid, &self.reaped);
+        }
 
         let mut state = self.state.lock();
         if state.status == AppBackendStatus::Running || state.status == AppBackendStatus::Starting {
@@ -351,6 +449,45 @@ impl ManagedBackend {
 impl Drop for ManagedBackend {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+fn spawn_exit_waiter(
+    mut child: Child,
+    weak: Weak<ManagedBackend>,
+    reaped: Arc<(Mutex<bool>, Condvar)>,
+    stderr_eof: Arc<(Mutex<bool>, Condvar)>,
+    app_id: &str,
+) -> Result<(), Child> {
+    let thread_name = format!("app-backend-wait-{app_id}");
+    // Keep the child in an Option so spawn error can return it to the caller cleanly.
+    let child_slot = Arc::new(Mutex::new(Some(child)));
+    let thread_slot = Arc::clone(&child_slot);
+    match std::thread::Builder::new()
+        .name(thread_name)
+        .spawn(move || {
+            let Some(mut owned) = thread_slot.lock().take() else {
+                signal_flag(&reaped);
+                return;
+            };
+            let exit_code = owned.wait().ok().and_then(|status| status.code());
+            let _ = wait_flag(&stderr_eof, Duration::from_millis(100));
+            if let Some(backend) = weak.upgrade() {
+                backend.record_exit(exit_code);
+                signal_flag(&reaped);
+                backend.fire_on_exit();
+            } else {
+                signal_flag(&reaped);
+            }
+        }) {
+        Ok(_) => Ok(()),
+        Err(_) => {
+            child = child_slot
+                .lock()
+                .take()
+                .expect("child slot still holds child");
+            Err(child)
+        }
     }
 }
 
@@ -367,7 +504,7 @@ fn allocate_loopback_port() -> Result<u16, WorkspaceAppError> {
     Ok(port)
 }
 
-fn resolve_command_path(command: &str, cwd: &Path) -> PathBuf {
+fn resolve_command_path(command: &str, cwd: &Path, search_path: Option<&OsStr>) -> PathBuf {
     let path = Path::new(command);
     if path.is_absolute() {
         return path.to_path_buf();
@@ -379,6 +516,11 @@ fn resolve_command_path(command: &str, cwd: &Path) -> PathBuf {
         }
         return path.to_path_buf();
     }
+    if let Some(paths) = search_path {
+        if let Ok(found) = which::which_in(command, Some(paths), cwd) {
+            return found;
+        }
+    }
     which::which(command).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -387,7 +529,8 @@ fn build_backend_command(
     ctx: &BackendLaunchContext<'_>,
     port: u16,
 ) -> Command {
-    let program = resolve_command_path(&spec.command, ctx.cwd);
+    let merged_path = codeterm_plugin::js_runtime::merged_search_path_with_extra_dirs(&[]);
+    let program = resolve_command_path(&spec.command, ctx.cwd, merged_path.as_deref());
     let mut cmd = Command::new(program);
     cmd.args(&spec.args)
         .current_dir(ctx.cwd)
@@ -395,6 +538,12 @@ fn build_backend_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
+    for key in SCRUBBED_CONTROL_ENV_VARS {
+        cmd.env_remove(key);
+    }
+    if let Some(path) = merged_path {
+        cmd.env("PATH", path);
+    }
     for (key, value) in &spec.env {
         cmd.env(key, value);
     }
@@ -460,14 +609,12 @@ fn spawn_backend_process(
 
     let mut cmd = build_backend_command(spec, ctx, port);
     // Isolate into its own process group so stop() tears down the full subtree cleanly.
+    // No PR_SET_PDEATHSIG: Linux fires it when the spawning thread exits, and spawns run on
+    // short-lived tokio::task::spawn_blocking threads.
     unsafe {
         cmd.pre_exec(|| {
             if libc::setpgid(0, 0) != 0 {
                 return Err(std::io::Error::last_os_error());
-            }
-            #[cfg(target_os = "linux")]
-            {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             }
             Ok(())
         });
@@ -513,6 +660,35 @@ fn stop_windows(mut child: Option<Child>, job: Option<codeterm_util::windows_job
     }
 }
 
+#[cfg(windows)]
+fn stop_windows_watched(
+    pid: u32,
+    job: Option<codeterm_util::windows_job::Job>,
+    reaped: &(Mutex<bool>, Condvar),
+) {
+    use std::os::windows::process::CommandExt;
+
+    if let Some(job) = job {
+        if job.terminate_and_wait(Duration::from_millis(1500)).is_err() {
+            job.terminate();
+        }
+        let _ = wait_flag(reaped, Duration::from_millis(1500));
+        drop(job);
+        return;
+    }
+
+    if !*reaped.0.lock() {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = wait_flag(reaped, Duration::from_millis(1500));
+    }
+}
+
 #[cfg(unix)]
 fn stop_unix(child: Option<Child>, pgid: i32) {
     let Some(mut child) = child else {
@@ -536,11 +712,46 @@ fn stop_unix(child: Option<Child>, pgid: i32) {
     let _ = child.wait();
 }
 
+#[cfg(unix)]
+fn stop_unix_watched(pid: u32, pgid: i32, reaped: &(Mutex<bool>, Condvar)) {
+    if *reaped.0.lock() {
+        return;
+    }
+    if pgid > 0 {
+        unsafe {
+            libc::kill(-pgid, libc::SIGTERM);
+        }
+    } else if let Ok(raw_pid) = i32::try_from(pid) {
+        if raw_pid > 0 {
+            unsafe {
+                libc::kill(raw_pid, libc::SIGTERM);
+            }
+        }
+    }
+    if wait_flag(reaped, Duration::from_millis(500)) {
+        return;
+    }
+    if pgid > 0 {
+        unsafe {
+            libc::kill(-pgid, libc::SIGKILL);
+        }
+    }
+    if let Ok(raw_pid) = i32::try_from(pid) {
+        if raw_pid > 0 {
+            unsafe {
+                libc::kill(raw_pid, libc::SIGKILL);
+            }
+        }
+    }
+    let _ = wait_flag(reaped, Duration::from_millis(1500));
+}
+
 fn spawn_log_reader<R: Read + Send + 'static>(
     reader: R,
     logs: Arc<Mutex<LogRing>>,
     is_stderr: bool,
     app_id: &str,
+    on_eof: Option<Arc<(Mutex<bool>, Condvar)>>,
 ) -> Option<std::thread::JoinHandle<()>> {
     let stream_name = if is_stderr { "stderr" } else { "stdout" };
     let thread_name = format!("app-backend-{stream_name}-{app_id}");
@@ -561,6 +772,9 @@ fn spawn_log_reader<R: Read + Send + 'static>(
                         logs.lock().push(text, is_stderr);
                     }
                 }
+            }
+            if let Some(eof) = on_eof {
+                signal_flag(&eof);
             }
         })
         .ok()

@@ -85,9 +85,6 @@ pub(super) fn create_router_with_preview_admission(
     preview_check_admission: std::sync::Arc<super::local_preview_routes::Admission>,
 ) -> Router {
     state.svc.install_live_transcript_capture();
-    state.svc.workspace_apps().set_secrets_proxy_router(
-        workspace_app_routes::app_secrets_proxy_router(state.clone()),
-    );
     let router = Router::new()
         .route(
             "/api/tabs/{id}/preview/prepare",

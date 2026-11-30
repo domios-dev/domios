@@ -48,7 +48,6 @@ fn valid_bundled_app_parses_and_resolves_inside_plugin_dir() {
     assert_eq!(desc.icon, "shield");
     assert_eq!(desc.entry, "index.html");
     assert_eq!(desc.open_handles, vec!["vault_refresh"]);
-    assert!(desc.secrets_proxy_allowed);
     assert_eq!(desc.dir, app_dir.canonicalize().unwrap());
 }
 
@@ -134,25 +133,4 @@ fn manifest_apps_rejects_duplicate_slugs_and_invalid_metadata() {
     )
     .unwrap();
     assert!(PluginManifest::load(&manifest_path).is_err());
-}
-
-#[test]
-fn non_secret_backend_plugin_never_sets_secrets_proxy_allowed() {
-    let tmp = tempfile::tempdir().unwrap();
-    let plugin_root = tmp.path().join("plain");
-    let app_dir = plugin_root.join("app");
-    fs::create_dir_all(&app_dir).unwrap();
-    fs::write(app_dir.join("index.html"), "<h1>Plain</h1>").unwrap();
-    let manifest_path = plugin_root.join("plugin.json");
-    fs::write(
-        &manifest_path,
-        minimal_manifest_with_apps(
-            r#"[{"slug": "plain-app", "title": "Plain", "description": "Ordinary plugin app", "icon": "box", "dir": "app"}]"#,
-            r#""capabilities": { "view": true }, "permissions": { "secrets": true },"#,
-        ),
-    )
-    .unwrap();
-
-    let manifest = PluginManifest::load(&manifest_path).unwrap();
-    assert!(!manifest.resolved_apps[0].secrets_proxy_allowed);
 }

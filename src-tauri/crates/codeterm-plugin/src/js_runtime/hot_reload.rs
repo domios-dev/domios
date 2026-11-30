@@ -241,16 +241,8 @@ impl CapabilityRegistries {
             self.surfaces.register(id.clone(), Arc::new(renderable));
         }
         if !manifest.resolved_apps.is_empty() {
-            let apps: Vec<crate::bundled_apps::PluginBundledAppDescriptor> = manifest
-                .resolved_apps
-                .iter()
-                .cloned()
-                .map(|mut app| {
-                    app.secrets_proxy_allowed = app.secrets_proxy_allowed && vm.secrets_allowed();
-                    app
-                })
-                .collect();
-            self.bundled_apps.register(id.clone(), Arc::new(apps));
+            self.bundled_apps
+                .register(id.clone(), Arc::new(manifest.resolved_apps.clone()));
         }
         if vm.agent_commands_allowed() {
             self.agent_command.register(

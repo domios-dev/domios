@@ -22,45 +22,36 @@ use crate::MeshStateHandle;
 
 mod bridge;
 mod mesh;
-mod secrets_proxy;
 
 pub use bridge::{inject_bridge_script, BRIDGE_JS, BRIDGE_SCRIPT_PATH};
 pub use mesh::proxy_local_url_content;
-pub use secrets_proxy::{
-    forward_secrets_request, secrets_forbidden_response, strip_secrets_proxy_path, SecretsProxySlot,
-};
 
 const STREAM_CHUNK_BYTES: usize = 65536;
 pub(super) const MAX_PROXY_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HTML_INJECT_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackendProxyTarget {
+    Running {
+        port: u16,
+        mount: String,
+    },
+    Unavailable {
+        mount: String,
+        error: Option<String>,
+    },
+}
 
 #[derive(Clone, Debug)]
 pub enum AppServerTarget {
     Dir {
         root: PathBuf,
         entry: String,
-        backend: Option<(u16, String)>,
-        secrets_proxy_allowed: bool,
+        backend: Option<BackendProxyTarget>,
     },
     Backend {
-        port: u16,
-        secrets_proxy_allowed: bool,
+        backend: BackendProxyTarget,
     },
-}
-
-impl AppServerTarget {
-    fn secrets_proxy_allowed(&self) -> bool {
-        match self {
-            Self::Dir {
-                secrets_proxy_allowed,
-                ..
-            }
-            | Self::Backend {
-                secrets_proxy_allowed,
-                ..
-            } => *secrets_proxy_allowed,
-        }
-    }
 }
 
 pub type AppTargetLookup = Arc<dyn Fn(&str) -> Option<AppServerTarget> + Send + Sync>;
@@ -70,7 +61,6 @@ pub type MeshStateSlot = Arc<Mutex<Option<MeshStateHandle>>>;
 pub(super) struct AppServerState {
     pub(super) lookup: AppTargetLookup,
     pub(super) mesh: MeshStateSlot,
-    pub(super) secrets_proxy: SecretsProxySlot,
 }
 
 pub(super) static LOOPBACK_PROXY_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -105,7 +95,6 @@ pub fn start_app_server(
     rt: &tokio::runtime::Handle,
     lookup: AppTargetLookup,
     mesh: MeshStateSlot,
-    secrets_proxy: SecretsProxySlot,
 ) -> Result<AppServerHandle, WorkspaceAppError> {
     let std_listener = std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .map_err(|e| WorkspaceAppError::Internal(format!("bind isolated app server: {e}")))?;
@@ -121,11 +110,7 @@ pub fn start_app_server(
     let listener = tokio::net::TcpListener::from_std(std_listener)
         .map_err(|e| WorkspaceAppError::Internal(format!("adopt app server listener: {e}")))?;
 
-    let router = build_router(AppServerState {
-        lookup,
-        mesh,
-        secrets_proxy,
-    });
+    let router = build_router(AppServerState { lookup, mesh });
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     rt.spawn(async move {
         let server = axum::serve(listener, router).with_graceful_shutdown(async move {
@@ -190,9 +175,14 @@ async fn serve_entry(
             }
             serve_resolved_file(root, entry, method, headers).await
         }
-        AppServerTarget::Backend { port, .. } => {
-            proxy_managed_backend(port, None, uri.query(), method, headers, body, true).await
-        }
+        AppServerTarget::Backend { backend } => match backend {
+            BackendProxyTarget::Running { port, .. } => {
+                proxy_managed_backend(port, None, uri.query(), method, headers, body, true).await
+            }
+            BackendProxyTarget::Unavailable { error, .. } => {
+                backend_unavailable_response(error.as_deref())
+            }
+        },
     }
 }
 
@@ -207,23 +197,12 @@ async fn serve_asset(
     let Some(target) = (state.lookup)(&app_id) else {
         return text_status(StatusCode::NOT_FOUND, "Workspace app not found");
     };
-    if strip_secrets_proxy_path(&rel_path).is_some() {
-        if !target.secrets_proxy_allowed() {
-            return secrets_forbidden_response();
-        }
-        let Some(router) = state.secrets_proxy.lock().clone() else {
-            return text_status(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Secrets proxy is unavailable",
-            );
-        };
-        return forward_secrets_request(router, &rel_path, &uri, false, method, headers, body)
-            .await;
-    }
     match target {
         AppServerTarget::Dir { root, backend, .. } => {
-            if let Some((port, mount)) = backend {
-                if matches_backend_mount(&rel_path, &mount) {
+            match backend {
+                Some(BackendProxyTarget::Running { port, mount })
+                    if matches_backend_mount(&rel_path, &mount) =>
+                {
                     return proxy_managed_backend(
                         port,
                         Some(&rel_path),
@@ -235,25 +214,51 @@ async fn serve_asset(
                     )
                     .await;
                 }
+                Some(BackendProxyTarget::Unavailable { mount, error })
+                    if matches_backend_mount(&rel_path, &mount) =>
+                {
+                    return backend_unavailable_response(error.as_deref());
+                }
+                _ => {}
             }
             if method != Method::GET && method != Method::HEAD {
                 return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
             }
             serve_resolved_file(root, rel_path, method, headers).await
         }
-        AppServerTarget::Backend { port, .. } => {
-            proxy_managed_backend(
-                port,
-                Some(&rel_path),
-                uri.query(),
-                method,
-                headers,
-                body,
-                true,
-            )
-            .await
-        }
+        AppServerTarget::Backend { backend } => match backend {
+            BackendProxyTarget::Running { port, .. } => {
+                proxy_managed_backend(
+                    port,
+                    Some(&rel_path),
+                    uri.query(),
+                    method,
+                    headers,
+                    body,
+                    true,
+                )
+                .await
+            }
+            BackendProxyTarget::Unavailable { error, .. } => {
+                backend_unavailable_response(error.as_deref())
+            }
+        },
     }
+}
+
+pub fn backend_unavailable_response(error: Option<&str>) -> Response {
+    let body = match error.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(detail) => format!("Managed app backend is unavailable: {detail}"),
+        None => "Managed app backend is not running".to_string(),
+    };
+    let mut response = (StatusCode::BAD_GATEWAY, body).into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
 }
 
 pub(super) fn text_status(status: StatusCode, message: &'static str) -> Response {
@@ -594,6 +599,10 @@ fn is_hop_by_hop_header(name: &str) -> bool {
     )
 }
 
+fn is_stripped_backend_response_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("set-cookie") || name.eq_ignore_ascii_case("service-worker-allowed")
+}
+
 pub(super) fn map_proxy_method(method: &Method) -> Option<reqwest::Method> {
     match *method {
         Method::GET => Some(reqwest::Method::GET),
@@ -680,6 +689,7 @@ pub async fn proxy_managed_backend(
     for (name, value) in upstream.headers() {
         let lower = name.as_str();
         if is_hop_by_hop_header(lower)
+            || is_stripped_backend_response_header(lower)
             || (should_inject && matches!(lower, "content-length" | "content-encoding"))
         {
             continue;
@@ -728,3 +738,6 @@ pub async fn proxy_managed_backend(
     *out.headers_mut() = copied_headers;
     out
 }
+
+#[cfg(test)]
+mod tests;

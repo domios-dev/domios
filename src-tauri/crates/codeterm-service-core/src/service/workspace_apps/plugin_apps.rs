@@ -95,22 +95,3 @@ pub(super) fn find_plugin_app_by_slug(
     let dir = desc.dir.clone();
     Some((dir, saved, desc))
 }
-
-pub(super) fn plugin_secrets_proxy_allowed(
-    registry: Option<&BundledAppRegistryHandle>,
-    plugin_id: &str,
-    slug: Option<&str>,
-) -> bool {
-    let Some(registry) = registry else {
-        return false;
-    };
-    let Some(apps) = registry.get(plugin_id) else {
-        return false;
-    };
-    match slug {
-        Some(target_slug) => apps
-            .iter()
-            .any(|app| app.slug == target_slug && app.secrets_proxy_allowed),
-        None => apps.iter().any(|app| app.secrets_proxy_allowed),
-    }
-}
