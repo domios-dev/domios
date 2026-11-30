@@ -406,6 +406,7 @@ export function WorkspaceAppHostLayer({
         onDetachedDraggingChange: setDetachedDragging,
         onSnapPreviewChange: handleSnapPreviewChange,
         flushDetachedBounds,
+        onEnsureWorkspaceView: () => onClearOverlaysRef.current(),
       });
     }).then((unsub) => {
       if (cancelled) unsub();

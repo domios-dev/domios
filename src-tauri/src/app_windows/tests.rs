@@ -324,4 +324,250 @@ fn project_detached_drag_maps_physical_coords_into_main_logical_viewport() {
     assert_eq!(fallback.width, MIN_WIDTH);
     assert_eq!(fallback.height, MIN_HEIGHT);
     assert!(!fallback.main_visible);
+
+    // Negative multi-monitor main offset at 125% DPI projects accurately into logical coordinates.
+    let multi_monitor = project_detached_drag_to_main_logical(
+        "app-3",
+        DetachedDragProjectionInput {
+            phase: DetachedAppWindowDragPhase::Move,
+            cursor_phys: (-1600.0, 250.0),
+            detached_phys_pos: (-1850.0, 125.0),
+            detached_phys_size: (1000.0, 750.0),
+            main_inner_phys_pos: (-1920.0, 0.0),
+            main_scale: 1.25,
+            main_visible: true,
+        },
+    );
+    assert_eq!(multi_monitor.cursor_x, 256.0);
+    assert_eq!(multi_monitor.cursor_y, 200.0);
+    assert_eq!(multi_monitor.x, 56.0);
+    assert_eq!(multi_monitor.y, 100.0);
+    assert_eq!(multi_monitor.width, 800.0);
+    assert_eq!(multi_monitor.height, 600.0);
+}
+
+#[test]
+fn resolve_detached_drag_end_phase_distinguishes_escape_cancel_from_drop_and_return_to_origin() {
+    // Esc reverts window to start_pos while last_moving_pos was elsewhere -> Cancel.
+    assert_eq!(
+        resolve_detached_drag_end_phase(Some((100, 200)), Some((420, 310)), Some((100, 200))),
+        DetachedAppWindowDragPhase::Cancel
+    );
+    // Normal release at moved position -> End.
+    assert_eq!(
+        resolve_detached_drag_end_phase(Some((100, 200)), Some((420, 310)), Some((420, 310))),
+        DetachedAppWindowDragPhase::End
+    );
+    // User explicitly dragged back onto start_pos -> last_moving_pos == start_pos -> End.
+    assert_eq!(
+        resolve_detached_drag_end_phase(Some((100, 200)), Some((100, 200)), Some((100, 200))),
+        DetachedAppWindowDragPhase::End
+    );
+    // Missing start_pos never falsely reports Cancel.
+    assert_eq!(
+        resolve_detached_drag_end_phase(None, Some((420, 310)), Some((420, 310))),
+        DetachedAppWindowDragPhase::End
+    );
+}
+
+#[test]
+fn aero_snap_suppression_tracks_main_window_bounds_visibility_and_resize_state() {
+    let main_rect = PhysicalRect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    };
+    // Moving with pointer inside main window or right on its edge suppresses Aero Snap.
+    assert!(should_suppress_aero_snap(AeroSnapCheckInput {
+        moving: true,
+        sizing: false,
+        cursor_phys: (1919, 360),
+        main_rect_phys: Some(main_rect),
+        main_visible: true,
+    }));
+    assert!(should_suppress_aero_snap(AeroSnapCheckInput {
+        moving: true,
+        sizing: false,
+        cursor_phys: (1920, 0),
+        main_rect_phys: Some(main_rect),
+        main_visible: true,
+    }));
+    // Outside main window (e.g. second monitor) keeps normal OS Aero Snap.
+    assert!(!should_suppress_aero_snap(AeroSnapCheckInput {
+        moving: true,
+        sizing: false,
+        cursor_phys: (2100, 360),
+        main_rect_phys: Some(main_rect),
+        main_visible: true,
+    }));
+    // Hidden/minimized main window keeps normal OS Aero Snap.
+    assert!(!should_suppress_aero_snap(AeroSnapCheckInput {
+        moving: true,
+        sizing: false,
+        cursor_phys: (500, 360),
+        main_rect_phys: Some(main_rect),
+        main_visible: false,
+    }));
+    // Active resize or non-move never suppresses styles.
+    assert!(!should_suppress_aero_snap(AeroSnapCheckInput {
+        moving: true,
+        sizing: true,
+        cursor_phys: (500, 360),
+        main_rect_phys: Some(main_rect),
+        main_visible: true,
+    }));
+    assert!(!should_suppress_aero_snap(AeroSnapCheckInput {
+        moving: false,
+        sizing: false,
+        cursor_phys: (500, 360),
+        main_rect_phys: Some(main_rect),
+        main_visible: true,
+    }));
+}
+
+#[test]
+fn aero_snap_style_transition_strips_and_restores_only_present_style_bits() {
+    let base_style: u32 = 0x1000_0000 | AERO_SNAP_STYLE_MASK | 0x0002_0000;
+    let entered = compute_aero_snap_style_transition(base_style, 0, true);
+    assert!(entered.changed);
+    assert_eq!(entered.next_style & AERO_SNAP_STYLE_MASK, 0);
+    assert_eq!(entered.next_suppressed, AERO_SNAP_STYLE_MASK);
+
+    // Repeating while suppressed is a no-op and retains remembered bits.
+    let steady =
+        compute_aero_snap_style_transition(entered.next_style, entered.next_suppressed, true);
+    assert!(!steady.changed);
+    assert_eq!(steady.next_suppressed, AERO_SNAP_STYLE_MASK);
+
+    // Leaving main window restores the exact original style.
+    let left = compute_aero_snap_style_transition(steady.next_style, steady.next_suppressed, false);
+    assert!(left.changed);
+    assert_eq!(left.next_style, base_style);
+    assert_eq!(left.next_suppressed, 0);
+
+    // Window without WS_MAXIMIZEBOX only restores WS_THICKFRAME.
+    let thick_only: u32 = 0x1000_0000 | 0x0004_0000;
+    let stripped = compute_aero_snap_style_transition(thick_only, 0, true);
+    assert_eq!(stripped.next_suppressed, 0x0004_0000);
+    let restored =
+        compute_aero_snap_style_transition(stripped.next_style, stripped.next_suppressed, false);
+    assert_eq!(restored.next_style, thick_only);
+}
+
+#[test]
+fn window_pos_resize_guard_blocks_snap_resize_over_main_without_blocking_moves_or_dpi_changes() {
+    // Half-screen snap resize while suppressed -> blocked.
+    assert!(should_block_snap_window_pos_resize(
+        true,
+        false,
+        0,
+        (960, 1040),
+        Some((640, 480)),
+    ));
+    // Pure move (SWP_NOSIZE set) -> allowed.
+    assert!(!should_block_snap_window_pos_resize(
+        true,
+        false,
+        0x0001,
+        (960, 1040),
+        Some((640, 480)),
+    ));
+    // Same size -> allowed.
+    assert!(!should_block_snap_window_pos_resize(
+        true,
+        false,
+        0,
+        (640, 480),
+        Some((640, 480)),
+    ));
+    // Cross-monitor DPI scale change -> allowed.
+    assert!(!should_block_snap_window_pos_resize(
+        true,
+        true,
+        0,
+        (800, 600),
+        Some((640, 480)),
+    ));
+    // Outside main window (not suppressed) -> normal OS Aero Snap allowed.
+    assert!(!should_block_snap_window_pos_resize(
+        false,
+        false,
+        0,
+        (960, 1040),
+        Some((640, 480)),
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn win32_set_window_subclass_rejects_cross_thread_and_succeeds_on_owning_thread() {
+    use std::ptr;
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, WS_MAXIMIZEBOX, WS_POPUP, WS_THICKFRAME,
+            },
+        },
+    };
+
+    unsafe extern "system" fn noop_subclass(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        subclass_id: usize,
+        _ref_data: usize,
+    ) -> LRESULT {
+        if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
+            RemoveWindowSubclass(hwnd, Some(noop_subclass), subclass_id);
+        }
+        DefSubclassProc(hwnd, msg, wparam, lparam)
+    }
+
+    let class_name: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let title: Vec<u16> = "domios-subclass-test\0".encode_utf16().collect();
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP | WS_THICKFRAME | WS_MAXIMIZEBOX,
+            0,
+            0,
+            400,
+            300,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null(),
+        )
+    };
+    assert!(!hwnd.is_null(), "expected hidden test HWND");
+    let raw_addr = hwnd as usize;
+
+    // Cross-thread SetWindowSubclass (what async open_workspace_app_window previously did) fails.
+    let cross_thread_installed = std::thread::spawn(move || unsafe {
+        SetWindowSubclass(raw_addr as HWND, Some(noop_subclass), 0x4354_9999, 0)
+    })
+    .join()
+    .expect("cross-thread probe panicked");
+    assert_eq!(
+        cross_thread_installed, 0,
+        "Win32 SetWindowSubclass must fail when called off the HWND's owning thread"
+    );
+
+    // Owning-thread SetWindowSubclass (dispatched via run_on_main_thread) succeeds.
+    let owning_thread_installed =
+        unsafe { SetWindowSubclass(hwnd, Some(noop_subclass), 0x4354_9999, 0) };
+    assert_ne!(
+        owning_thread_installed, 0,
+        "Win32 SetWindowSubclass must succeed on the HWND's owning thread"
+    );
+
+    unsafe {
+        DestroyWindow(hwnd);
+    }
 }

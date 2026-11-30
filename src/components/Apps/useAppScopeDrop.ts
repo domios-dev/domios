@@ -3,7 +3,7 @@ import { useDndContext, useDroppable } from "@dnd-kit/core";
 import { appScopeKey, type AppScope } from "../../lib/workspaceApps";
 import type { SortableGroupData } from "../Sidebar/sidebarReorderModel";
 import { appCardTarget, isAppCardDrag } from "./appCardDropModel";
-import { detachedAppDragStore, useDetachedAppDrag } from "./detachedAppDragStore";
+import { detachedAppDragStore, detachedOwnerTarget, useDetachedAppDrag } from "./detachedAppDragStore";
 import "./appCardDrag.css";
 
 export function useAppScopeDrop(scope: AppScope, workspaceId: string, disabled = false, onAppCardDrop?: () => void) {
@@ -21,7 +21,7 @@ export function useAppScopeDrop(scope: AppScope, workspaceId: string, disabled =
     !disabled &&
     detachedDrag.active &&
     Boolean(detachedDrag.source) &&
-    Boolean(appCardTarget("scope", scopeData, detachedDrag.source ?? undefined));
+    Boolean(detachedOwnerTarget("scope", scopeData));
 
   const { setNodeRef, isOver } = useDroppable({
     id: targetId,

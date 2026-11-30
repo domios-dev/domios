@@ -8,6 +8,9 @@ use std::sync::OnceLock;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
+mod drag_hook;
+pub(crate) use drag_hook::*;
+
 pub(crate) const APP_WINDOW_PREFIX: &str = "appwin-";
 pub(crate) const EVENT_APP_WINDOW_BOUNDS: &str = "workspace-app-window-bounds";
 pub(crate) const EVENT_APP_WINDOW_CLOSED: &str = "workspace-app-window-closed";
@@ -36,60 +39,6 @@ pub(crate) struct DetachedAppWindowInfo {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct DetachedAppWindowClosedPayload {
     pub(crate) app_id: String,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum DetachedAppWindowDragPhase {
-    Move,
-    End,
-    Cancel,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub(crate) struct DetachedAppWindowDragPayload {
-    pub(crate) app_id: String,
-    pub(crate) phase: DetachedAppWindowDragPhase,
-    pub(crate) cursor_x: f64,
-    pub(crate) cursor_y: f64,
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) width: f64,
-    pub(crate) height: f64,
-    pub(crate) main_visible: bool,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DetachedDragProjectionInput {
-    pub(crate) phase: DetachedAppWindowDragPhase,
-    pub(crate) cursor_phys: (f64, f64),
-    pub(crate) detached_phys_pos: (f64, f64),
-    pub(crate) detached_phys_size: (f64, f64),
-    pub(crate) main_inner_phys_pos: (f64, f64),
-    pub(crate) main_scale: f64,
-    pub(crate) main_visible: bool,
-}
-
-pub(crate) fn project_detached_drag_to_main_logical(
-    app_id: &str,
-    input: DetachedDragProjectionInput,
-) -> DetachedAppWindowDragPayload {
-    let scale = if input.main_scale.is_finite() && input.main_scale > 0.0 {
-        input.main_scale
-    } else {
-        1.0
-    };
-    DetachedAppWindowDragPayload {
-        app_id: app_id.to_owned(),
-        phase: input.phase,
-        cursor_x: (input.cursor_phys.0 - input.main_inner_phys_pos.0) / scale,
-        cursor_y: (input.cursor_phys.1 - input.main_inner_phys_pos.1) / scale,
-        x: (input.detached_phys_pos.0 - input.main_inner_phys_pos.0) / scale,
-        y: (input.detached_phys_pos.1 - input.main_inner_phys_pos.1) / scale,
-        width: (input.detached_phys_size.0 / scale).max(MIN_WIDTH),
-        height: (input.detached_phys_size.1 / scale).max(MIN_HEIGHT),
-        main_visible: input.main_visible,
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -530,6 +479,7 @@ pub(crate) async fn open_workspace_app_window(
         if existing.title().ok().as_deref() != Some(window_title.as_str()) {
             let _ = existing.set_title(&window_title);
         }
+        ensure_detached_drag_hook(&app, &app_id, &existing).await;
         return Ok(read_webview_window_info(&app_id, &existing));
     }
 
@@ -573,7 +523,7 @@ pub(crate) async fn open_workspace_app_window(
         .build()
         .map_err(|error| format!("Failed to create detached app window '{label}': {error}"))?;
     crate::startup::setup_window_styling(&created);
-    install_detached_drag_hook(&app_id, &created);
+    ensure_detached_drag_hook(&app, &app_id, &created).await;
 
     Ok(read_webview_window_info(&app_id, &created))
 }
@@ -678,207 +628,6 @@ pub(crate) fn handle_detached_window_event(window: &Window, event: &tauri::Windo
         _ => {}
     }
 }
-
-#[cfg(windows)]
-fn emit_detached_drag_event(
-    app_id: &str,
-    window: &WebviewWindow,
-    phase: DetachedAppWindowDragPhase,
-    cursor_phys: (f64, f64),
-    detached_phys_pos: (f64, f64),
-    detached_phys_size: (f64, f64),
-) {
-    let app = window.app_handle();
-    let Some(main_window) = app.get_webview_window("main") else {
-        return;
-    };
-    let main_visible =
-        main_window.is_visible().unwrap_or(false) && !main_window.is_minimized().unwrap_or(false);
-    let main_scale = main_window.scale_factor().unwrap_or(1.0);
-    let main_inner = main_window
-        .inner_position()
-        .or_else(|_| main_window.outer_position())
-        .map(|pos| (f64::from(pos.x), f64::from(pos.y)))
-        .unwrap_or((0.0, 0.0));
-    let payload = project_detached_drag_to_main_logical(
-        app_id,
-        DetachedDragProjectionInput {
-            phase,
-            cursor_phys,
-            detached_phys_pos,
-            detached_phys_size,
-            main_inner_phys_pos: main_inner,
-            main_scale,
-            main_visible,
-        },
-    );
-    if let Err(error) = app.emit_to("main", EVENT_APP_WINDOW_DRAG, payload) {
-        log::debug!("[app-windows] failed to emit drag event for '{app_id}': {error}");
-    }
-}
-
-#[cfg(windows)]
-fn install_detached_drag_hook(app_id: &str, window: &WebviewWindow) {
-    use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        UI::{
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::{
-                GetCursorPos, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVING, WM_NCDESTROY, WM_SIZING,
-            },
-        },
-    };
-
-    const DETACHED_DRAG_SUBCLASS_ID: usize = 0x4354_4447;
-
-    struct DetachedDragHookState {
-        app_id: String,
-        window: WebviewWindow,
-        in_size_move: bool,
-        saw_moving: bool,
-        saw_sizing: bool,
-        start_pos: Option<(i32, i32)>,
-        last_moving_pos: Option<(i32, i32)>,
-        last_emitted_cursor: Option<(i32, i32)>,
-    }
-
-    unsafe extern "system" fn detached_drag_subclass_proc(
-        hwnd: HWND,
-        message: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-        subclass_id: usize,
-        state_ptr: usize,
-    ) -> LRESULT {
-        let state = &mut *(state_ptr as *mut DetachedDragHookState);
-        match message {
-            WM_ENTERSIZEMOVE => {
-                state.in_size_move = true;
-                state.saw_moving = false;
-                state.saw_sizing = false;
-                state.start_pos = state.window.outer_position().ok().map(|p| (p.x, p.y));
-                state.last_moving_pos = state.start_pos;
-                state.last_emitted_cursor = None;
-            }
-            WM_SIZING => {
-                state.saw_sizing = true;
-            }
-            WM_MOVING => {
-                if state.in_size_move
-                    && !state.saw_sizing
-                    && !CLOSING_ALL_FOR_QUIT.load(Ordering::Acquire)
-                    && lparam != 0
-                {
-                    state.saw_moving = true;
-                    let rect = *(lparam as *const RECT);
-                    state.last_moving_pos = Some((rect.left, rect.top));
-                    let mut pt = POINT { x: 0, y: 0 };
-                    if GetCursorPos(&mut pt) != 0 && state.last_emitted_cursor != Some((pt.x, pt.y))
-                    {
-                        state.last_emitted_cursor = Some((pt.x, pt.y));
-                        emit_detached_drag_event(
-                            &state.app_id,
-                            &state.window,
-                            DetachedAppWindowDragPhase::Move,
-                            (f64::from(pt.x), f64::from(pt.y)),
-                            (f64::from(rect.left), f64::from(rect.top)),
-                            (
-                                f64::from((rect.right - rect.left).max(1)),
-                                f64::from((rect.bottom - rect.top).max(1)),
-                            ),
-                        );
-                    }
-                }
-            }
-            WM_EXITSIZEMOVE => {
-                let was_moving = state.in_size_move && state.saw_moving && !state.saw_sizing;
-                state.in_size_move = false;
-                state.saw_moving = false;
-                state.saw_sizing = false;
-                state.last_emitted_cursor = None;
-                if was_moving && !CLOSING_ALL_FOR_QUIT.load(Ordering::Acquire) {
-                    let final_pos = state.window.outer_position().ok().map(|p| (p.x, p.y));
-                    let cancelled = state.start_pos.is_some()
-                        && final_pos == state.start_pos
-                        && state.last_moving_pos != state.start_pos;
-                    let phase = if cancelled {
-                        DetachedAppWindowDragPhase::Cancel
-                    } else {
-                        DetachedAppWindowDragPhase::End
-                    };
-                    let mut pt = POINT { x: 0, y: 0 };
-                    let cursor = if GetCursorPos(&mut pt) != 0 {
-                        (f64::from(pt.x), f64::from(pt.y))
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    let pos = final_pos
-                        .map(|(x, y)| (f64::from(x), f64::from(y)))
-                        .unwrap_or((0.0, 0.0));
-                    let size = state
-                        .window
-                        .inner_size()
-                        .map(|s| (f64::from(s.width), f64::from(s.height)))
-                        .unwrap_or((DEFAULT_WIDTH, DEFAULT_HEIGHT));
-                    emit_detached_drag_event(
-                        &state.app_id,
-                        &state.window,
-                        phase,
-                        cursor,
-                        pos,
-                        size,
-                    );
-                }
-            }
-            WM_NCDESTROY => {
-                if state.in_size_move && state.saw_moving && !state.saw_sizing {
-                    emit_detached_drag_event(
-                        &state.app_id,
-                        &state.window,
-                        DetachedAppWindowDragPhase::Cancel,
-                        (0.0, 0.0),
-                        (0.0, 0.0),
-                        (DEFAULT_WIDTH, DEFAULT_HEIGHT),
-                    );
-                }
-                RemoveWindowSubclass(hwnd, Some(detached_drag_subclass_proc), subclass_id);
-                drop(Box::from_raw(state_ptr as *mut DetachedDragHookState));
-            }
-            _ => {}
-        }
-        DefSubclassProc(hwnd, message, wparam, lparam)
-    }
-
-    let Ok(raw_hwnd) = window.hwnd() else {
-        return;
-    };
-    let hwnd = raw_hwnd.0 as HWND;
-    let state = Box::into_raw(Box::new(DetachedDragHookState {
-        app_id: app_id.to_owned(),
-        window: window.clone(),
-        in_size_move: false,
-        saw_moving: false,
-        saw_sizing: false,
-        start_pos: None,
-        last_moving_pos: None,
-        last_emitted_cursor: None,
-    }));
-    let installed = unsafe {
-        SetWindowSubclass(
-            hwnd,
-            Some(detached_drag_subclass_proc),
-            DETACHED_DRAG_SUBCLASS_ID,
-            state as usize,
-        )
-    };
-    if installed == 0 {
-        unsafe { drop(Box::from_raw(state)) };
-        log::debug!("[app-windows] failed to install Windows detached drag hook for '{app_id}'");
-    }
-}
-
-#[cfg(not(windows))]
-fn install_detached_drag_hook(_app_id: &str, _window: &WebviewWindow) {}
 
 #[cfg(test)]
 mod tests;

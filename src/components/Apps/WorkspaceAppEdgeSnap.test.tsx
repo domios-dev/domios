@@ -642,4 +642,157 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
     expect(workspaceAppWindowStore.isDetached(app.app_id)).toBe(false);
     expect(teamZone.hasAttribute("data-app-card-target")).toBe(false);
   });
+
+  it("returns a detached app dragged back onto its own current owner, clears highlights outside main, and reveals docked apps from overlays", async () => {
+    const mockNative = createMockNativeDragAdapter();
+    __setNativeAppWindowsAdapterForTest(mockNative.adapter);
+    const app = makeApp({
+      app_id: "app-same-owner",
+      title: "Beacon",
+      controller_tab_id: "tab-1",
+      scope: { kind: "tab", tab_id: "tab-1" },
+    });
+    const bindSpy = vi.fn(async () => app);
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [app], saved: [] })),
+      bind: bindSpy,
+    });
+    __seedAllAppsForTest({ active: [app], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
+    workspaceAppWindowStore.detachToOsWindow(app.app_id, "ws-1");
+
+    const onClearOverlays = vi.fn();
+    const SameTabDropTarget = () => {
+      const dropProps = useAppScopeDrop({ kind: "tab", tab_id: "tab-1" }, "ws-1");
+      return (
+        <div {...dropProps} data-testid="same-tab-drop-zone">
+          Twain
+        </div>
+      );
+    };
+
+    const host = await renderNode(
+      <>
+        <SameTabDropTarget />
+        <WorkspaceAppHostLayer
+          mainView="store"
+          navigationReady
+          workspaces={[makeWorkspace()]}
+          activeWorkspaceId="ws-1"
+          tabs={{ "tab-1": makeTab("tab-1", "Twain") }}
+          onActivateWorkspace={vi.fn()}
+          onClearOverlays={onClearOverlays}
+        >
+          <div>Store</div>
+        </WorkspaceAppHostLayer>
+      </>,
+    );
+    mockShellRect(host, { left: 260, top: 38, width: 1020, height: 762 });
+    const tabZone = host.querySelector<HTMLElement>('[data-testid="same-tab-drop-zone"]')!;
+    vi.spyOn(tabZone, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 120,
+      width: 240,
+      height: 44,
+      right: 240,
+      bottom: 164,
+      x: 0,
+      y: 120,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    // Moving outside main window keeps sidebar owners calm and snap preview absent.
+    await act(async () => {
+      mockNative.fireDrag({
+        app_id: app.app_id,
+        phase: "move",
+        cursor_x: 1600,
+        cursor_y: 200,
+        x: 1480,
+        y: 180,
+        width: 480,
+        height: 380,
+        main_visible: true,
+      });
+    });
+    expect(detachedAppDragStore.get().active).toBe(false);
+    expect(tabZone.hasAttribute("data-app-card-target")).toBe(false);
+    expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')).toBeNull();
+
+    // Moving over the detached app's own owner highlights it as "over".
+    await act(async () => {
+      mockNative.fireDrag({
+        app_id: app.app_id,
+        phase: "move",
+        cursor_x: 90,
+        cursor_y: 140,
+        x: 20,
+        y: 120,
+        width: 480,
+        height: 380,
+        main_visible: true,
+      });
+    });
+    expect(detachedAppDragStore.get().active).toBe(true);
+    expect(tabZone.getAttribute("data-app-card-target")).toBe("over");
+
+    // Cancel phase clears active drag state without closing the OS window.
+    await act(async () => {
+      mockNative.fireDrag({
+        app_id: app.app_id,
+        phase: "cancel",
+        cursor_x: 90,
+        cursor_y: 140,
+        x: 20,
+        y: 120,
+        width: 480,
+        height: 380,
+        main_visible: true,
+      });
+    });
+    expect(detachedAppDragStore.get().active).toBe(false);
+    expect(tabZone.hasAttribute("data-app-card-target")).toBe(false);
+    expect(mockNative.closeWindow).not.toHaveBeenCalled();
+
+    // Releasing on its own owner returns it inside Domios, clears overlays, and closes the OS window.
+    await act(async () => {
+      mockNative.fireDrag({
+        app_id: app.app_id,
+        phase: "end",
+        cursor_x: 90,
+        cursor_y: 140,
+        x: 20,
+        y: 120,
+        width: 480,
+        height: 380,
+        main_visible: true,
+      });
+    });
+    expect(bindSpy).not.toHaveBeenCalled();
+    expect(onClearOverlays).toHaveBeenCalled();
+    expect(mockNative.closeWindow).toHaveBeenCalledWith(app.app_id);
+    expect(workspaceAppWindowStore.isDetached(app.app_id)).toBe(false);
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe(app.app_id);
+
+    // Re-detach and drop onto the right edge while Store overlay is open -> docks right and clears overlays.
+    onClearOverlays.mockClear();
+    mockNative.closeWindow.mockClear();
+    await act(async () => {
+      workspaceAppWindowStore.detachToOsWindow(app.app_id, "ws-1");
+      mockNative.fireDrag({
+        app_id: app.app_id,
+        phase: "end",
+        cursor_x: 1276,
+        cursor_y: 280,
+        x: 900,
+        y: 220,
+        width: 480,
+        height: 380,
+        main_visible: true,
+      });
+    });
+    expect(onClearOverlays).toHaveBeenCalled();
+    expect(mockNative.closeWindow).toHaveBeenCalledWith(app.app_id);
+    expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("docked");
+  });
 });
