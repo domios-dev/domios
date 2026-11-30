@@ -94,11 +94,15 @@ it("keeps an available Update operable beside the keyboard-accessible phone over
     overflow.focus();
     await act(async () => overflow.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
     const menu = document.querySelector('[role="menu"][aria-label="More actions"]')!;
+    const firstItem = menu.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
+    expect(firstItem.textContent).toContain("Apps");
+    expect(document.activeElement).toBe(firstItem);
+    expect(menu.textContent).toContain("Apps");
+    expect(menu.textContent).toContain("Plugins");
+    expect(menu.textContent).toContain("Analytics");
+    expect(menu.textContent).toContain("Settings");
     const analytics = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')]
       .find(item => item.textContent?.includes("Analytics"))!;
-    expect(document.activeElement).toBe(analytics);
-    expect(menu.textContent).toContain("Extensions");
-    expect(menu.textContent).toContain("Settings");
     await act(async () => analytics.click());
     expect(onAnalytics).toHaveBeenCalledOnce();
     expect(update.getAttribute("aria-expanded")).toBe("false");
