@@ -32,6 +32,10 @@ import { usageTrackingEnabled, tabUsageSource } from "./usageTracking";
 import { configureRemoteTabTransport } from "../../lib/remoteTabTransport";
 import { useHeaderTabMenu } from "./useHeaderTabMenu";
 import { SurfaceTabHost } from "./SurfaceTabHost";
+import { SurfaceIcon } from "../Surface/surfaceIcon";
+import { displayTitleForTab } from "../../store/multiplexer/tree";
+import { FloatingTabCompactHeader, useTabWindowContext } from "./TabWindowChrome";
+import { Lock } from "lucide-react";
 import { RemoteTaskTab, RemoteTaskUnavailable } from "./RemoteTaskTab";
 import { surfaceBacking } from "../../lib/surfaceTab";
 import { hasSleepingTranscript } from "../../lib/tabSleep";
@@ -104,11 +108,25 @@ export function TabContent({
     }
   }, [tab?.id, tab?.close_restore?.record_id]);
 
+  const tabWindow = useTabWindowContext();
+  const showCompactWindowHeader = tabWindow !== null && tabWindow.mode !== "full";
+
   if (!tab) return null;
   if (!isTabVisible(tab)) return null;
   if (lock.locked) return <TabWrapper tabId={tab.id} isVisible={isVisible}>
-    <LockBadge view={lock} />
-    <LockedOverlay view={lock} onActivate={() => openLockedPlans(lock)} />
+    <div className="flex h-full flex-col">
+      {showCompactWindowHeader && (
+        <FloatingTabCompactHeader
+          title={displayTitleForTab(tab)}
+          icon={<Lock size={16} strokeWidth={1.8} />}
+          chrome={tabWindow}
+        />
+      )}
+      <div className="relative min-h-0 flex-1">
+        <LockBadge view={lock} />
+        <LockedOverlay view={lock} onActivate={() => openLockedPlans(lock)} />
+      </div>
+    </div>
   </TabWrapper>;
   const sleepingTranscript = (hasSleepingTranscript(tab) || hasCachedTranscript) && restore.phase !== "ready";
   const loadRefused = runtimeSessionUnavailable(tab.agent_runtime_state);
@@ -128,7 +146,18 @@ export function TabContent({
   if (isFirstRunGeneralTab(tab) && !tab.remote_peer_id) {
     return (
       <TabWrapper tabId={tab.id} isVisible={isVisible}>
-        <FirstRunGeneralPicker providers={providers} providersLoading={loading} providersError={providersError} home={workspaceId ? { workspaceId, tabId: tab.id } : undefined} />
+        <div className="flex h-full flex-col">
+          {showCompactWindowHeader && (
+            <FloatingTabCompactHeader
+              title={displayTitleForTab(tab)}
+              icon={<SurfaceIcon backing={null} size={16} />}
+              chrome={tabWindow}
+            />
+          )}
+          <div className="min-h-0 flex-1">
+            <FirstRunGeneralPicker providers={providers} providersLoading={loading} providersError={providersError} home={workspaceId ? { workspaceId, tabId: tab.id } : undefined} />
+          </div>
+        </div>
       </TabWrapper>
     );
   }
@@ -138,6 +167,13 @@ export function TabContent({
     return (
       <TabWrapper tabId={tab.id} isVisible={isVisible}>
         <div className="flex h-full flex-col">
+          {showCompactWindowHeader && (
+            <FloatingTabCompactHeader
+              title={displayTitleForTab(tab)}
+              icon={<SurfaceIcon backing={surface} size={16} />}
+              chrome={tabWindow}
+            />
+          )}
           <div className="min-h-0 flex-1"><SurfaceTabHost tab={tab} backing={surface} api={api} isVisible={isVisible} /></div>
         </div>
       </TabWrapper>
@@ -207,6 +243,7 @@ export function TabContent({
           watcherLastStatus={tab.watcher?.last_status ?? null}
           tabMenu={headerTabMenu ?? undefined}
           isActive={isVisible}
+          isFocused={isFocused}
           restore={headerRestore}
         />
         <div className="ct-tab-content-body relative flex min-h-0 flex-1 flex-col" style={{ background: theme.background }}>

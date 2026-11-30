@@ -1,0 +1,149 @@
+/* Floating and docked tab surfaces share appWindowMotion.css tokens and geometry. */
+
+.ct-tab-window-surface {
+  container: tab-window-surface / inline-size;
+  background: var(--ct-bg);
+}
+
+.ct-tab-window-surface.is-docked {
+  overflow: hidden;
+  border-left: 1px solid var(--ct-border-subtle);
+}
+
+.ct-tab-window-surface .ct-tab-top-bar[data-window-header="true"] {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.ct-tab-window-surface .ct-tab-top-bar[data-window-header="true"][data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.ct-tab-window-sep {
+  width: 1px;
+  height: 16px;
+  align-self: center;
+  background: var(--ct-border-subtle);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.ct-tab-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ct-tab-top-bar__usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ct-tab-top-bar__usage:empty {
+  display: none;
+}
+
+@container tab-window-surface (width < 560px) {
+  .ct-tab-top-bar[data-window-header="true"] .ct-bar-pill-group {
+    display: none;
+  }
+}
+
+@container tab-window-surface (width < 460px) {
+  .ct-tab-top-bar[data-window-header="true"] .ct-tab-top-bar__usage {
+    display: none;
+  }
+}
+
+.ct-tab-compact-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 34px;
+  padding: 0 6px 0 12px;
+  flex-shrink: 0;
+  background: var(--ct-titlebar-bg, var(--ct-surface, var(--ct-bg)));
+  border-bottom: 1px solid var(--ct-border-subtle);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.ct-tab-compact-header[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.ct-tab-compact-header__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ct-tab-compact-header__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--ct-muted-fg);
+}
+
+.ct-tab-compact-header__title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ct-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Cross-fade between sidebar row snapshot and app-card preview when dragging past 8px. */
+.ct-tab-drag-crossfade {
+  position: relative;
+  pointer-events: none;
+}
+
+.ct-tab-drag-crossfade__layer {
+  transition: opacity 120ms ease;
+}
+
+.ct-tab-drag-crossfade__layer--card {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.ct-tab-drag-crossfade[data-detached="true"] .ct-tab-drag-crossfade__layer--row {
+  opacity: 0;
+}
+
+.ct-tab-drag-crossfade[data-detached="false"] .ct-tab-drag-crossfade__layer--card {
+  opacity: 0;
+}
+
+.ct-tab-drag-crossfade[data-detached="true"] .ct-tab-drag-crossfade__layer--card {
+  opacity: 1;
+}
+
+.ct-tab-drag-crossfade[data-detached="false"] .ct-tab-drag-crossfade__layer--row {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .ct-tab-drag-crossfade__layer {
+    transition: opacity 120ms ease;
+  }
+
+  .ct-tab-drag-crossfade__layer--card .app-card-drag-preview {
+    transform: none;
+    animation: none;
+  }
+}

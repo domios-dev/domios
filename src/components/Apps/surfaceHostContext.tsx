@@ -1,0 +1,136 @@
+import { createContext, useContext, useSyncExternalStore } from "react";
+import {
+  DEFAULT_SPLIT_WIDTH,
+  DEFAULT_VIEWPORT,
+  shellBoundsFromViewport,
+  type ShellBounds,
+  type SurfaceWindowMode,
+} from "./surfaceWindowModel";
+import {
+  edgeSnapResultsEqual,
+  type EdgeSnapResult,
+} from "./workspaceAppEdgeSnapModel";
+import type { DockedSurfaceSlot } from "../Terminal/tabWindowModel";
+
+const NO_SNAP: EdgeSnapResult = { kind: "none" };
+const EMPTY_SLOTS: ReadonlyMap<string, DockedSurfaceSlot> = new Map();
+
+export interface SurfaceHostShellValue {
+  shellBounds: ShellBounds;
+  getShellBounds: () => ShellBounds;
+  splitWidth: number;
+  dockedCount: number;
+  dockedSlotsByKey: ReadonlyMap<string, DockedSurfaceSlot>;
+  dockedVisible: boolean;
+  pointerShieldActive: boolean;
+  onSnapPreviewChange: (snap: EdgeSnapResult) => void;
+  onInteractionChange: (active: boolean) => void;
+}
+
+const DEFAULT_SHELL_VALUE: SurfaceHostShellValue = {
+  shellBounds: shellBoundsFromViewport(DEFAULT_VIEWPORT),
+  getShellBounds: () =>
+    shellBoundsFromViewport(
+      typeof window === "undefined"
+        ? DEFAULT_VIEWPORT
+        : {
+            width: window.innerWidth || DEFAULT_VIEWPORT.width,
+            height: window.innerHeight || DEFAULT_VIEWPORT.height,
+          },
+    ),
+  splitWidth: DEFAULT_SPLIT_WIDTH,
+  dockedCount: 0,
+  dockedSlotsByKey: EMPTY_SLOTS,
+  dockedVisible: false,
+  pointerShieldActive: false,
+  onSnapPreviewChange: () => {},
+  onInteractionChange: () => {},
+};
+
+export const SurfaceHostShellContext = createContext<SurfaceHostShellValue>(DEFAULT_SHELL_VALUE);
+
+export function useSurfaceHostShell(): SurfaceHostShellValue {
+  return useContext(SurfaceHostShellContext);
+}
+
+interface TabFocusActivation {
+  tabId: string;
+  seq: number;
+}
+
+let tabFocusSeq = 0;
+const tabFocusListeners = new Set<(activation: TabFocusActivation) => void>();
+
+export const tabSurfaceFocusStore = {
+  requestFocus(tabId: string): void {
+    tabFocusSeq += 1;
+    const activation: TabFocusActivation = { tabId, seq: tabFocusSeq };
+    for (const listener of tabFocusListeners) listener(activation);
+  },
+  subscribe(listener: (activation: TabFocusActivation) => void): () => void {
+    tabFocusListeners.add(listener);
+    return () => {
+      tabFocusListeners.delete(listener);
+    };
+  },
+};
+
+export interface SurfaceDragOverlayState {
+  snap: EdgeSnapResult;
+  dragActive: boolean;
+}
+
+let dragOverlayState: SurfaceDragOverlayState = { snap: NO_SNAP, dragActive: false };
+let hostShellBoundsGetter: (() => ShellBounds) | null = null;
+const dragOverlayListeners = new Set<() => void>();
+
+function emitDragOverlay(): void {
+  for (const listener of dragOverlayListeners) listener();
+}
+
+export const surfaceDragOverlayStore = {
+  get(): SurfaceDragOverlayState {
+    return dragOverlayState;
+  },
+  subscribe(listener: () => void): () => void {
+    dragOverlayListeners.add(listener);
+    return () => {
+      dragOverlayListeners.delete(listener);
+    };
+  },
+  setSnap(snap: EdgeSnapResult, dragActive: boolean): void {
+    if (
+      dragOverlayState.dragActive === dragActive &&
+      edgeSnapResultsEqual(dragOverlayState.snap, snap)
+    ) {
+      return;
+    }
+    dragOverlayState = { snap, dragActive };
+    emitDragOverlay();
+  },
+  clear(): void {
+    surfaceDragOverlayStore.setSnap(NO_SNAP, false);
+  },
+  registerShellBoundsGetter(getter: (() => ShellBounds) | null): () => void {
+    hostShellBoundsGetter = getter;
+    return () => {
+      if (hostShellBoundsGetter === getter) {
+        hostShellBoundsGetter = null;
+      }
+    };
+  },
+  getShellBounds(): ShellBounds {
+    if (hostShellBoundsGetter) return hostShellBoundsGetter();
+    return DEFAULT_SHELL_VALUE.getShellBounds();
+  },
+};
+
+export function useSurfaceDragOverlay(): SurfaceDragOverlayState {
+  return useSyncExternalStore(
+    surfaceDragOverlayStore.subscribe,
+    surfaceDragOverlayStore.get,
+    surfaceDragOverlayStore.get,
+  );
+}
+
+export type SurfaceFocusMode = Extract<SurfaceWindowMode, "docked" | "floating">;

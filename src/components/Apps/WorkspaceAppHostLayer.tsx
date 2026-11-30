@@ -24,7 +24,6 @@ import { Loader } from "../shared/Loader";
 import type { WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import {
   WorkspaceAppSurface,
-  type DockedSlotLayout,
   type WorkspaceAppSurfaceProps,
 } from "./WorkspaceAppSurface";
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
@@ -55,6 +54,7 @@ import {
 } from "./workspaceAppNativeWindows";
 import {
   canPruneWorkspaceApps,
+  canPruneWorkspaceSurfaces,
   clampSplitWidth,
   DEFAULT_VIEWPORT,
   DOCKED_STACK_DIVIDER_HEIGHT,
@@ -62,8 +62,8 @@ import {
   MAX_SPLIT_WIDTH,
   MIN_SPLIT_WIDTH,
   minDockedRatioForHeight,
-  normalizeDockedRatios,
   resizeDockedStackRatios,
+  tabSurface,
   type DockMoveDirection,
   type DockRightPosition,
   type FloatingAppRect,
@@ -71,6 +71,13 @@ import {
   type ViewportSize,
   type WorkspaceAppWindowMode,
 } from "./workspaceAppWindowModel";
+import {
+  SurfaceHostShellContext,
+  surfaceDragOverlayStore,
+  useSurfaceDragOverlay,
+  type SurfaceHostShellValue,
+} from "./surfaceHostContext";
+import { computeDockedSurfaceSlots } from "../Terminal/tabWindowModel";
 import {
   useWorkspaceAppWindowState,
   workspaceAppWindowStore,
@@ -145,10 +152,15 @@ export function WorkspaceAppHostLayer({
   const boundsSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const pendingBoundsRef = useRef<Map<string, DetachedAppWindowInfo>>(new Map());
   const pruneGateOpenRef = useRef(false);
+  const tabPruneGateOpenRef = useRef(false);
 
-  const [shellSize, setShellSize] = useState<ViewportSize>(() => currentViewport());
+  const [shellBounds, setShellBounds] = useState<ShellBounds>(() =>
+    shellBoundsFromViewport(currentViewport()),
+  );
+  const shellSize: ViewportSize = { width: shellBounds.width, height: shellBounds.height };
   const [extraFeeds, setExtraFeeds] = useState<Record<string, ExtraWorkspaceSnapshot>>({});
   const [snapPreview, setSnapPreview] = useState<EdgeSnapResult>(NO_SNAP);
+  const externalDragOverlay = useSurfaceDragOverlay();
   const [floatingInteractingCount, setFloatingInteractingCount] = useState(0);
   const [detachedDragging, setDetachedDragging] = useState(false);
   const [resizingSplit, setResizingSplit] = useState(false);
@@ -161,6 +173,10 @@ export function WorkspaceAppHostLayer({
     }
     return shellBoundsFromViewport(currentViewport());
   }, []);
+
+  useEffect(() => {
+    return surfaceDragOverlayStore.registerShellBoundsGetter(getShellBounds);
+  }, [getShellBounds]);
 
   const handleSnapPreviewChange = useCallback((next: EdgeSnapResult) => {
     setSnapPreview((prev) => (edgeSnapResultsEqual(prev, next) ? prev : next));
@@ -497,21 +513,49 @@ export function WorkspaceAppHostLayer({
   }, [navigationReady, targetWorkspaceId, workspaces, allAppsFeed.active, selection.activeAppId]);
 
   useEffect(() => {
+    if (!navigationReady) return;
+    const allLiveTabIds = Object.keys(tabs);
+    const gate = canPruneWorkspaceSurfaces({
+      loaded: navigationReady,
+      loading: false,
+      activeSurfaceIds: allLiveTabIds,
+      restoredSurfaceIds: workspaceAppWindowStore.getRestoredSurfaceIds("tab"),
+      hasPruneGateOpened: tabPruneGateOpenRef.current,
+    });
+    tabPruneGateOpenRef.current = gate.nextGateOpen;
+    if (!gate.allowed) return;
+    const workspaceIds = new Set(workspaces.map((ws) => ws.id));
+    for (const ws of workspaces) {
+      workspaceAppWindowStore.pruneWorkspaceSurfaces("tab", ws.id, ws.tabs);
+    }
+    for (const entry of Object.values(workspaceAppWindowStore.get().entries)) {
+      if (
+        entry.surfaceKind === "tab" &&
+        !tabs[entry.surfaceId] &&
+        (!entry.workspaceId || !workspaceIds.has(entry.workspaceId))
+      ) {
+        workspaceAppWindowStore.removeSurface(tabSurface(entry.surfaceId));
+      }
+    }
+  }, [navigationReady, tabs, workspaces]);
+
+  useEffect(() => {
     const syncViewport = () => {
       const rect = shellRef.current?.getBoundingClientRect();
       const vp = currentViewport();
-      const nextWidth = rect && rect.width > 0 ? rect.width : vp.width;
-      const nextHeight = rect && rect.height > 0 ? rect.height : vp.height;
-      const shellBounds: ShellBounds =
+      const nextBounds: ShellBounds =
         rect && rect.width > 0 && rect.height > 0
           ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
           : shellBoundsFromViewport(vp);
-      setShellSize((prev) =>
-        prev.width === nextWidth && prev.height === nextHeight
+      setShellBounds((prev) =>
+        prev.left === nextBounds.left &&
+        prev.top === nextBounds.top &&
+        prev.width === nextBounds.width &&
+        prev.height === nextBounds.height
           ? prev
-          : { width: nextWidth, height: nextHeight },
+          : nextBounds,
       );
-      workspaceAppWindowStore.clampToViewport(vp, shellBounds);
+      workspaceAppWindowStore.clampToViewport(vp, nextBounds);
     };
 
     syncViewport();
@@ -632,57 +676,45 @@ export function WorkspaceAppHostLayer({
     return map;
   }, [workspaces, tabs]);
 
-  const visibleDockedApps = useMemo(() => {
+  const visibleDockedSurfaceKeys = useMemo(() => {
     if (!navigationReady || mainView !== "workspace") return [];
-    const ordered: ActiveAppInstance[] = [];
+    const ordered: string[] = [];
     for (const key of windowState.dockedRightOrder) {
       const entry = windowState.entries[key];
-      if (!entry || entry.surfaceKind !== "app" || entry.mode !== "docked") continue;
-      const app = activeAppsById.get(entry.surfaceId);
-      if (app) ordered.push(app);
+      if (!entry || entry.mode !== "docked") continue;
+      if (entry.surfaceKind === "app" && activeAppsById.has(entry.surfaceId)) {
+        ordered.push(key);
+      } else if (entry.surfaceKind === "tab" && Boolean(tabs[entry.surfaceId])) {
+        ordered.push(key);
+      }
     }
     return ordered;
   }, [
     activeAppsById,
     mainView,
     navigationReady,
+    tabs,
     windowState.dockedRightOrder,
     windowState.entries,
   ]);
 
-  const hasVisibleDockedApp = visibleDockedApps.length > 0;
+  const hasVisibleDockedApp = visibleDockedSurfaceKeys.length > 0;
   const clampedSplitWidth = clampSplitWidth(windowState.splitWidth, shellSize.width);
   const maxSplitWidth = Math.max(
     MIN_SPLIT_WIDTH,
     Math.min(MAX_SPLIT_WIDTH, Math.floor(shellSize.width * MAX_SPLIT_VIEWPORT_RATIO)),
   );
 
-  const dockedStackMetrics = useMemo(() => {
-    const count = visibleDockedApps.length;
-    const ratios = normalizeDockedRatios(windowState.dockedRightRatios, count, shellSize.height);
-    const totalDividerPx = Math.max(0, count - 1) * DOCKED_STACK_DIVIDER_HEIGHT;
-    const slotsByAppId = new Map<string, DockedSlotLayout>();
-    const dividerTops: string[] = [];
-
-    let prefix = 0;
-    for (let i = 0; i < count; i += 1) {
-      const app = visibleDockedApps[i];
-      const ratio = ratios[i] ?? 1 / Math.max(1, count);
-      const topCss =
-        i === 0
-          ? "0px"
-          : `calc((100% - ${totalDividerPx}px) * ${prefix} + ${i * DOCKED_STACK_DIVIDER_HEIGHT}px)`;
-      const heightCss = `calc((100% - ${totalDividerPx}px) * ${ratio})`;
-      slotsByAppId.set(app.app_id, { index: i, count, topCss, heightCss });
-      prefix += ratio;
-      if (i < count - 1) {
-        dividerTops.push(
-          `calc((100% - ${totalDividerPx}px) * ${prefix} + ${i * DOCKED_STACK_DIVIDER_HEIGHT}px)`,
-        );
-      }
-    }
-    return { ratios, slotsByAppId, dividerTops };
-  }, [shellSize.height, visibleDockedApps, windowState.dockedRightRatios]);
+  const dockedStackMetrics = useMemo(
+    () =>
+      computeDockedSurfaceSlots(
+        visibleDockedSurfaceKeys,
+        windowState.dockedRightRatios,
+        shellBounds,
+        clampedSplitWidth,
+      ),
+    [clampedSplitWidth, shellBounds, visibleDockedSurfaceKeys, windowState.dockedRightRatios],
+  );
 
   // Flat sorted order keeps React from reparenting iframes across mode and stack-order transitions.
   const mountedSurfaces = useMemo(() => {
@@ -970,9 +1002,40 @@ export function WorkspaceAppHostLayer({
 
   const pointerShieldActive =
     resizingSplit || resizingStackDivider !== null || floatingInteractingCount > 0;
-  const minStackRatio = minDockedRatioForHeight(visibleDockedApps.length, shellSize.height);
+  const minStackRatio = minDockedRatioForHeight(visibleDockedSurfaceKeys.length, shellSize.height);
+  const activeSnapPreview =
+    snapPreview.kind !== "none" ? snapPreview : externalDragOverlay.snap;
+  const anySnapDragActive =
+    floatingInteractingCount > 0 || detachedDragging || externalDragOverlay.dragActive;
+
+  const hostShellContextValue = useMemo<SurfaceHostShellValue>(
+    () => ({
+      shellBounds,
+      getShellBounds,
+      splitWidth: clampedSplitWidth,
+      dockedCount: visibleDockedSurfaceKeys.length,
+      dockedSlotsByKey: dockedStackMetrics.slotsByKey,
+      dockedVisible: navigationReady && mainView === "workspace",
+      pointerShieldActive,
+      onSnapPreviewChange: handleSnapPreviewChange,
+      onInteractionChange: handleFloatingInteractionChange,
+    }),
+    [
+      clampedSplitWidth,
+      dockedStackMetrics.slotsByKey,
+      getShellBounds,
+      handleFloatingInteractionChange,
+      handleSnapPreviewChange,
+      mainView,
+      navigationReady,
+      pointerShieldActive,
+      shellBounds,
+      visibleDockedSurfaceKeys.length,
+    ],
+  );
 
   return (
+    <SurfaceHostShellContext.Provider value={hostShellContextValue}>
     <div ref={shellRef} className="workspace-app-host-shell" data-testid="workspace-app-host-shell">
       {extraWorkspaceIds.map((wsId) => (
         <ExtraWorkspaceAppsFeed key={wsId} workspaceId={wsId} onSnapshot={handleExtraSnapshot} />
@@ -1012,7 +1075,7 @@ export function WorkspaceAppHostLayer({
             />
             <div
               data-testid="workspace-app-docked-slot"
-              data-docked-count={String(visibleDockedApps.length)}
+              data-docked-count={String(visibleDockedSurfaceKeys.length)}
               className="workspace-app-docked-slot"
               style={{ width: `${clampedSplitWidth}px` }}
             />
@@ -1021,8 +1084,8 @@ export function WorkspaceAppHostLayer({
       </div>
 
       <WorkspaceAppSnapPreview
-        snap={snapPreview}
-        dragActive={floatingInteractingCount > 0 || detachedDragging}
+        snap={activeSnapPreview}
+        dragActive={anySnapDragActive}
       />
 
       <div className="workspace-app-surfaces-layer" data-testid="workspace-app-surfaces-layer">
@@ -1037,8 +1100,8 @@ export function WorkspaceAppHostLayer({
             floating={floating}
             edgeAnchor={edgeAnchor}
             hasVisibleDockedApp={hasVisibleDockedApp}
-            dockedCount={visibleDockedApps.length}
-            dockedSlot={mode === "docked" ? dockedStackMetrics.slotsByAppId.get(app.app_id) ?? null : null}
+            dockedCount={visibleDockedSurfaceKeys.length}
+            dockedSlot={mode === "docked" ? dockedStackMetrics.slotsByKey.get(app.app_id) ?? null : null}
             splitWidth={clampedSplitWidth}
             pointerShieldActive={pointerShieldActive}
             getShellBounds={getShellBounds}
@@ -1085,5 +1148,6 @@ export function WorkspaceAppHostLayer({
         })}
       </div>
     </div>
+    </SurfaceHostShellContext.Provider>
   );
 }
