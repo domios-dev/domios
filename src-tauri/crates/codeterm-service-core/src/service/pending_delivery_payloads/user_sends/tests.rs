@@ -678,11 +678,15 @@ fn deferred_image_prep_uses_atomic_final_suffix_and_recovers_from_persist_failur
         assert!(!final_prepared.exists());
         assert_eq!(reopened.base_prepared(&recovered[0]).unwrap(), "opaque-raw");
 
-        // Retry after failure commits cleanly to <send_id>.prepared_final and removes <send_id>.prepared.
+        // Retry after restart: carry recovered record onto the reopened epoch, then commit cleanly.
+        let carried = reopened
+            .carry_held_send(&recovered[0], recovered[0].authority.clone())
+            .unwrap()
+            .unwrap();
         assert_eq!(
             reopened
                 .complete_deferred_image_prep(
-                    &recovered[0],
+                    &carried,
                     "opaque-finalized",
                     None,
                     Some("opaque-follow-up".into()),

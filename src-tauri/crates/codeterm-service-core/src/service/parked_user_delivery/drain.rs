@@ -187,11 +187,17 @@ impl super::super::ServiceContext {
                     }
                 }
                 let base_text = store.base_prepared(&head)?;
+                let mut cleanup_guard = None;
                 let commit =
                     match self.prepare_deferred_pty_image_send(tab_id, base_text, &head.send_id) {
                         DeferredImagePrep::AuthorityChanged => continue,
                         DeferredImagePrep::Rejected(error) => DeferredPrepCommit::Rejected(error),
-                        DeferredImagePrep::Ready(prepared, returned) => {
+                        DeferredImagePrep::Ready {
+                            prepared,
+                            pad_file: returned,
+                            cleanup,
+                        } => {
+                            cleanup_guard = Some(cleanup);
                             let body = match returned
                                 .as_ref()
                                 .map(|path| self.capture_prepared_user_body(tab_id, path))
@@ -218,7 +224,16 @@ impl super::super::ServiceContext {
                         }
                     };
                 match commit {
-                    DeferredPrepCommit::Committed | DeferredPrepCommit::Stale => continue,
+                    DeferredPrepCommit::Committed => {
+                        if let Some(cleanup) = cleanup_guard.as_mut() {
+                            cleanup.disarm();
+                        }
+                        continue;
+                    }
+                    DeferredPrepCommit::Stale => {
+                        drop(self.chat_send_ledger.take_user_submit_claim(&head.send_id));
+                        continue;
+                    }
                     DeferredPrepCommit::Rejected(error) => {
                         self.settle_rejected_deferred_user_send(store, &head, &error)?;
                         continue;

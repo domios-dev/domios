@@ -27,11 +27,21 @@ impl UserSendStore {
         Ok(self.load(&tab, &mut data)?.index.dismissals.clone())
     }
 
+    #[cfg(test)]
     pub(crate) fn cancel_or_dismiss(
         &self,
         tab_id: &str,
-        mut dismissal: UserSendDismissal,
+        dismissal: UserSendDismissal,
     ) -> Result<UserSendDismissal, String> {
+        self.cancel_or_dismiss_queued(tab_id, dismissal)
+            .map(|(receipt, _)| receipt)
+    }
+
+    pub(crate) fn cancel_or_dismiss_queued(
+        &self,
+        tab_id: &str,
+        mut dismissal: UserSendDismissal,
+    ) -> Result<(UserSendDismissal, bool), String> {
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
@@ -42,7 +52,7 @@ impl UserSendStore {
             item.send_id == dismissal.send_id
                 || item.send.correlation_id == dismissal.send.correlation_id
         }) {
-            return Ok(existing.clone());
+            return Ok((existing.clone(), false));
         }
         if loaded.index.dismissals.len() >= MAX_DISMISSALS
             || dismissal.send.content.len() > MAX_PREPARED_BYTES
@@ -65,6 +75,7 @@ impl UserSendStore {
         let cancelled = matching.filter(|record| {
             record.state == UserSendState::Queued && record.handoff_session.is_none()
         });
+        let was_cancelled = cancelled.is_some();
         if let Some(record) = &cancelled {
             next.records.retain(|item| item.send_id != record.send_id);
             continuity::retain_receipt(&mut next, record, continuity::ReceiptState::Failed);
@@ -79,7 +90,7 @@ impl UserSendStore {
         if let Some(record) = cancelled {
             self.cleanup_dismissed_payload(&record);
         }
-        Ok(dismissal)
+        Ok((dismissal, was_cancelled))
     }
     pub(super) fn cleanup_dismissed_payload(&self, record: &UserSendRecord) {
         let tab = self.tab(&record.authority.tab_id);

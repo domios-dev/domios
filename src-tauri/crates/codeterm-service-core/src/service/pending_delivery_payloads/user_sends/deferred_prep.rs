@@ -101,6 +101,7 @@ impl UserSendStore {
         };
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
+        tab.check_available()?;
         let mut next = loaded.index.clone();
         let Some(current) = next
             .records

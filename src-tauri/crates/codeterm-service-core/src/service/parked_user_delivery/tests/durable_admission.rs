@@ -889,3 +889,120 @@ fn small_send_queued_behind_deferred_large_image_preserves_admission_order() {
     assert_eq!(c2[0].send_id, second.status.send_id);
     await_owner_idle(&fixture, &tab);
 }
+
+#[test]
+fn pty_ready_deferred_image_dismissed_mid_conversion_releases_submit_claim_and_cleans_artifacts() {
+    let (fixture, tab) = queue_fixture(false, None);
+    mark_ready(&fixture, &tab);
+    let pty_id = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .and_then(|tab| tab.pty_id.clone())
+        .unwrap();
+    let source = fixture.temp.path().join("dismiss-mid-prep.png");
+    image::RgbImage::from_pixel(2200, 20, image::Rgb([40, 120, 220]))
+        .save(&source)
+        .unwrap();
+    let payload = format!(
+        "opaque-dismiss <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
+        source.display()
+    );
+
+    let dismissed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let dismissed_flag = dismissed.clone();
+    let _dismiss_hook = DeferredModelRecordBoundary::install(
+        &tab,
+        Arc::new(move |service, tab_id, send_id| {
+            if !dismissed_flag.swap(true, Ordering::AcqRel) {
+                let dismissal =
+                    crate::service::pending_delivery_payloads::user_sends::UserSendDismissal {
+                        send_id: send_id.to_string(),
+                        send: crate::service::pending_delivery_payloads::user_sends::dismissal::DismissedBubble {
+                            id: send_id.to_string(),
+                            correlation_id: "client-dismiss-mid".into(),
+                            content: "opaque-dismiss".into(),
+                            sent_at_ms: 1,
+                            echo: None,
+                        },
+                    };
+                service.delete_chat_send(tab_id, dismissal).unwrap();
+            }
+        }),
+    );
+
+    let (writes_tx, writes_rx) = mpsc::channel();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, text| {
+            writes_tx
+                .send((record.send_id.clone(), text.to_string()))
+                .unwrap();
+            Ok(())
+        }),
+    );
+    let reservation = fixture
+        .service
+        .reserve_user_send(&tab, Some("client-dismiss-mid".into()))
+        .unwrap();
+    let _admitted = fixture
+        .service
+        .prepare_and_admit_user_send(
+            reservation,
+            crate::service::messenger::HumanInput::composer(payload),
+            false,
+        )
+        .unwrap();
+    await_owner_idle(&fixture, &tab);
+
+    assert!(dismissed.load(Ordering::Acquire));
+    assert!(matches!(
+        writes_rx.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    assert!(fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .records(&tab)
+        .unwrap()
+        .is_empty());
+
+    // Pre-claimed submit reservation must be released after mid-conversion dismissal.
+    let command = crate::service::pty_io::submit_transaction::reserve_command_input(
+        &pty_id,
+        std::time::Instant::now() + std::time::Duration::from_millis(200),
+    );
+    assert!(
+        command.is_ok(),
+        "model command reservation must succeed after mid-conversion dismissal: {:?}",
+        command.err()
+    );
+
+    // Recorded -model.jpg copy and authority receipt must be cleaned up on Stale.
+    let inbox = fixture
+        .temp
+        .path()
+        .join("runtime")
+        .join("agent-pads")
+        .join(&tab)
+        .join("inbox");
+    if inbox.exists() {
+        let model_copies: Vec<_> = std::fs::read_dir(&inbox)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with("-model.jpg"))
+            .collect();
+        assert!(model_copies.is_empty());
+    }
+    let receipt_dir = fixture
+        .temp
+        .path()
+        .join("runtime")
+        .join("model-preview-authority")
+        .join(&tab);
+    if receipt_dir.exists() {
+        assert!(std::fs::read_dir(&receipt_dir).unwrap().next().is_none());
+    }
+}

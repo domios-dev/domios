@@ -408,8 +408,51 @@ fn restore_unlocked(data_dir: &Path, tab_id: &str, role: AgentPadRole) -> Result
     AgentPad::open(data_dir, tab_id).or_else(|_| AgentPad::create(data_dir, tab_id, role))
 }
 
+pub(crate) struct DeferredPrepCleanup {
+    pad_path: Option<PathBuf>,
+    model_copies: Vec<PathBuf>,
+    pad_file: Option<PathBuf>,
+    armed: bool,
+}
+
+impl DeferredPrepCleanup {
+    fn new(pad_path: Option<PathBuf>) -> Self {
+        Self {
+            pad_path,
+            model_copies: Vec::new(),
+            pad_file: None,
+            armed: true,
+        }
+    }
+
+    pub(crate) fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for DeferredPrepCleanup {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        for copy in &self.model_copies {
+            if let Some(pad_path) = &self.pad_path {
+                let _ = super::local_preview::model_copies::retire(pad_path, copy);
+            }
+            let _ = fs::remove_file(copy);
+        }
+        if let Some(pad_file) = &self.pad_file {
+            let _ = fs::remove_file(pad_file);
+        }
+    }
+}
+
 pub(crate) enum DeferredImagePrep {
-    Ready(String, Option<PathBuf>),
+    Ready {
+        prepared: String,
+        pad_file: Option<PathBuf>,
+        cleanup: DeferredPrepCleanup,
+    },
     AuthorityChanged,
     Rejected(String),
 }
@@ -513,16 +556,8 @@ impl super::ServiceContext {
             Err(_) => return DeferredImagePrep::AuthorityChanged,
         };
         let mut authority_changed = false;
-        let mut recorded_copies: Vec<PathBuf> = Vec::new();
-        let cleanup_copies = |copies: &[PathBuf]| {
-            let pad = self.ensure_agent_pad(tab_id).ok();
-            for copy in copies {
-                if let Some(pad) = &pad {
-                    let _ = super::local_preview::model_copies::retire(&pad.path, copy);
-                }
-                let _ = fs::remove_file(copy);
-            }
-        };
+        let pad_path = self.ensure_agent_pad(tab_id).ok().map(|pad| pad.path);
+        let mut cleanup = DeferredPrepCleanup::new(pad_path);
         let prepared = super::image_attachments::prepare(
             text,
             || self.ensure_agent_pad(tab_id)?.inbox_directory(),
@@ -533,7 +568,7 @@ impl super::ServiceContext {
                 );
                 match super::local_preview::model_copies::record(self, &authority, path) {
                     Ok(()) => {
-                        recorded_copies.push(path.to_path_buf());
+                        cleanup.model_copies.push(path.to_path_buf());
                         Ok(())
                     }
                     Err(error)
@@ -551,22 +586,22 @@ impl super::ServiceContext {
             },
         );
         if authority_changed {
-            cleanup_copies(&recorded_copies);
             return DeferredImagePrep::AuthorityChanged;
         }
         let text = match prepared {
             Ok(text) => text,
-            Err(error) => {
-                cleanup_copies(&recorded_copies);
-                return DeferredImagePrep::Rejected(error);
-            }
+            Err(error) => return DeferredImagePrep::Rejected(error),
         };
         match self.substitute_paste_limited_body(tab_id, text.clone(), text.len()) {
-            Ok((prepared, pad_file)) => DeferredImagePrep::Ready(prepared, pad_file),
-            Err(error) => {
-                cleanup_copies(&recorded_copies);
-                DeferredImagePrep::Rejected(error)
+            Ok((prepared, pad_file)) => {
+                cleanup.pad_file = pad_file.clone();
+                DeferredImagePrep::Ready {
+                    prepared,
+                    pad_file,
+                    cleanup,
+                }
             }
+            Err(error) => DeferredImagePrep::Rejected(error),
         }
     }
 

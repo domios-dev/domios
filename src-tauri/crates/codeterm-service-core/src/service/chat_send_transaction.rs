@@ -572,8 +572,8 @@ impl ChatSendLedger {
             let status = state.by_id.get(send_id).cloned()?;
             Self::with_retention_window(&state, status)
         };
-        // Drop any pre-claimed submit reservation so model commands are never blocked after failure.
-        self.submit_claims.lock().remove(send_id);
+        // Drop any pre-claimed submit reservation outside the submit_claims lock.
+        drop(self.take_user_submit_claim(send_id));
         Some(status)
     }
 
