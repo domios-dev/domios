@@ -100,13 +100,26 @@ describe("receiver_target_mark", () => {
     cleanup(root, host);
   });
 
-  it("receiver_target_mark uses the honest puzzle fallback when sanitized icon data is unavailable", () => {
-    const menu = menuState({ "real-receiver": "tab-a" });
+  it("receiver_target_mark uses the plugin monogram or known-mark fallback when sanitized icon data is unavailable", () => {
+    const menu = menuState({ "real-receiver": "tab-a", lark: "tab-a" });
     menu.items[0] = { ...menu.items[0], iconSvg: null, iconColor: null };
+    menu.items.push({
+      pluginId: "lark",
+      itemId: "receiver-target",
+      label: "Receive events here",
+      action: "receiverTarget",
+      iconSvg: null,
+      iconColor: null,
+    });
     const { host, root } = renderSurface(menu);
-    const mark = host.querySelector("button[data-receiver-plugin-id]");
-    expect(mark?.querySelector("svg")).not.toBeNull();
-    expect(mark?.getAttribute("aria-label")).toBe("Show real-receiver receiver status");
+    const customMark = host.querySelector('button[data-receiver-plugin-id="real-receiver"]');
+    const monogram = customMark?.querySelector<HTMLElement>('[aria-hidden="true"]');
+    expect(monogram?.textContent).toBe("R");
+    expect(customMark?.getAttribute("aria-label")).toBe("Show real-receiver receiver status");
+
+    const knownMark = host.querySelector('button[data-receiver-plugin-id="lark"]');
+    expect(knownMark?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(knownMark?.getAttribute("aria-label")).toBe("Show lark receiver status");
     cleanup(root, host);
   });
 

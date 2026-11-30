@@ -77,7 +77,7 @@ function ReceiverTargetMarkButton({ entry, tabId, surface, supportsBubble }: {
         className={`ct-liquid-interactive relative inline-flex h-7 items-center justify-center rounded-full border ${metric ? "gap-1.5 px-2" : "w-7"}`}
         style={{ color: entry.iconColor ?? "var(--ct-accent, #58a6ff)", borderColor: "color-mix(in srgb, currentColor 34%, transparent)", background: "color-mix(in srgb, currentColor 10%, transparent)" }}
       >
-        <PluginIcon plugin={{ icon_svg: entry.iconSvg, icon_color: entry.iconColor }} size={16} />
+        <PluginIcon plugin={{ id: entry.pluginId, icon_svg: entry.iconSvg, icon_color: entry.iconColor }} size={16} />
         {metric && <span className="text-[11px] font-medium leading-none tabular-nums" style={{ color: "var(--ct-fg)" }}>{metric}</span>}
         {(bubble?.tone === "warn" || bubble?.tone === "danger") && (
           <span role="status" aria-label={bubble.tooltip ?? "Receiver needs attention"} className="absolute right-0 top-0 h-1.5 w-1.5 rounded-full" style={{ background: "var(--ct-err, #ef4444)", boxShadow: "0 0 0 2px var(--ct-bg-elev)" }} />
