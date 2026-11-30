@@ -400,3 +400,178 @@ fn refused_durable_service_admission_never_publishes_acceptance_or_evicts_first(
         FIRST_PAYLOAD
     );
 }
+
+#[test]
+fn pty_large_png_admission_defers_conversion_off_admission_and_delivers_with_exact_evidence() {
+    let (fixture, tab) = queue_fixture(false, None);
+    let source = fixture.temp.path().join("oversized.png");
+    let small_png = fixture.temp.path().join("small.png");
+    let small_jpg = fixture.temp.path().join("small.jpg");
+    let pdf = fixture.temp.path().join("sample.pdf");
+    let txt = fixture.temp.path().join("notes.txt");
+    let wav = fixture.temp.path().join("large.wav");
+
+    // 2200x20 valid PNG triggers ImagePlan::Jpeg conversion off admission.
+    image::RgbImage::from_pixel(2200, 20, image::Rgb([12, 80, 190]))
+        .save(&source)
+        .unwrap();
+    image::RgbImage::from_pixel(64, 64, image::Rgb([200, 10, 10]))
+        .save(&small_png)
+        .unwrap();
+    image::RgbImage::from_pixel(64, 64, image::Rgb([10, 200, 10]))
+        .save(&small_jpg)
+        .unwrap();
+    std::fs::write(&pdf, b"%PDF-1.4\nopaque\n").unwrap();
+    std::fs::write(&txt, b"opaque-notes\n").unwrap();
+    std::fs::write(&wav, vec![0u8; 1_200_000]).unwrap();
+
+    let payload = format!(
+        "opaque-body\n\n<domios type=\"attachment\" kind=\"image\" path=\"{}\" />\n<domios type=\"attachment\" kind=\"image\" path=\"{}\" />\n<domios type=\"attachment\" kind=\"image\" path=\"{}\" />\n<domios type=\"attachment\" kind=\"file\" path=\"{}\" />\n<domios type=\"attachment\" kind=\"file\" path=\"{}\" />\n<domios type=\"attachment\" kind=\"voice\" path=\"{}\" />",
+        source.display(),
+        small_png.display(),
+        small_jpg.display(),
+        pdf.display(),
+        txt.display(),
+        wav.display(),
+    );
+
+    let reservation = fixture
+        .service
+        .reserve_user_send(&tab, Some("client-deferred-ok".into()))
+        .unwrap();
+    let started = std::time::Instant::now();
+    let admitted = fixture
+        .service
+        .prepare_and_admit_user_send(
+            reservation,
+            crate::service::messenger::HumanInput::composer(payload),
+            false,
+        )
+        .unwrap();
+    let admit_elapsed = started.elapsed();
+    assert!(
+        admit_elapsed < std::time::Duration::from_millis(500),
+        "admission took {admit_elapsed:?}, expected < 500ms"
+    );
+
+    // Held before readiness: record must carry deferred_image_prep=true and zero -model.jpg on disk.
+    let records = fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .records(&tab)
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert!(records[0].deferred_image_prep);
+    assert!(!fixture
+        .temp
+        .path()
+        .join("runtime")
+        .join("model-preview-authority")
+        .exists());
+
+    let (writes_tx, writes_rx) = mpsc::channel();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, text| {
+            writes_tx
+                .send((record.send_id.clone(), text.to_string()))
+                .unwrap();
+            Err(DeliveryError::SubmitUnconfirmed {
+                tab: record.authority.tab_id.clone(),
+                detail: "opaque-awaiting-evidence".into(),
+            })
+        }),
+    );
+    mark_ready(&fixture, &tab);
+    fixture.service.wake_parked_user_send(&tab);
+
+    let (written_id, written_text) = writes_rx.recv_timeout(TEST_DEADLINE).unwrap();
+    assert_eq!(written_id, admitted.status.send_id);
+    assert!(
+        written_text.contains("-model.jpg"),
+        "deferred drain must rewrite large image to model copy before PTY write"
+    );
+    assert!(written_text.contains(&small_png.display().to_string()));
+    assert!(written_text.contains(&wav.display().to_string()));
+
+    // Exact own-session turn evidence matches the finalized written payload.
+    append_turn(&fixture, &written_text);
+    let confirmed = live_turn(
+        &fixture,
+        &tab,
+        "opaque-session",
+        "opaque-current-nonce",
+        "deferred-turn",
+        &written_text,
+    );
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].send_id, admitted.status.send_id);
+    assert_eq!(confirmed[0].state, ChatSendState::Sent);
+    await_owner_idle(&fixture, &tab);
+}
+
+#[test]
+fn pty_deferred_image_decode_failure_settles_failed_with_zero_writes() {
+    let (fixture, tab) = queue_fixture(false, None);
+    let broken = fixture.temp.path().join("corrupt-body.png");
+    let mut header_only = Vec::new();
+    image::RgbImage::from_pixel(2200, 20, image::Rgb([1, 2, 3]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut header_only),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    header_only.truncate(33);
+    header_only.resize(4096, 0xff);
+    std::fs::write(&broken, &header_only).unwrap();
+
+    let payload = format!(
+        "opaque-body <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
+        broken.display()
+    );
+    let reservation = fixture
+        .service
+        .reserve_user_send(&tab, Some("client-deferred-err".into()))
+        .unwrap();
+    let admitted = fixture
+        .service
+        .prepare_and_admit_user_send(
+            reservation,
+            crate::service::messenger::HumanInput::composer(payload),
+            false,
+        )
+        .unwrap();
+
+    let (writes_tx, writes_rx) = mpsc::channel();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, text| {
+            writes_tx
+                .send((record.send_id.clone(), text.to_string()))
+                .unwrap();
+            Ok(())
+        }),
+    );
+    mark_ready(&fixture, &tab);
+    fixture.service.wake_parked_user_send(&tab);
+    await_owner_idle(&fixture, &tab);
+
+    assert!(
+        matches!(writes_rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+        "decode failure must never write to PTY"
+    );
+    let status = fixture
+        .service
+        .chat_send_ledger
+        .status(&admitted.status.send_id)
+        .unwrap();
+    assert_eq!(status.state, ChatSendState::Failed);
+    assert!(fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .records(&tab)
+        .unwrap()
+        .is_empty());
+}

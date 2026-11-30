@@ -18,6 +18,7 @@ mod runtime_observers;
 pub use admission_evidence::UserAdmissionEvidence;
 use runtime_observers::RuntimeAdmission;
 pub(crate) mod continuity;
+mod deferred_prep;
 pub(crate) mod ended_launch;
 mod handoff;
 pub mod queue;
@@ -104,6 +105,8 @@ pub struct UserSendRecord {
     edit: Option<queue::UserSendEdit>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     queue_claimed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) deferred_image_prep: bool,
     original_digest: String,
     original_bytes: usize,
     prepared_digest: String,
@@ -438,6 +441,7 @@ impl UserSendStore {
             composer_preview,
             edit: None,
             queue_claimed: false,
+            deferred_image_prep: runtime.deferred_image_prep,
             original_digest: digest(original.as_bytes()),
             original_bytes: original.len(),
             prepared_digest: digest(prepared.as_bytes()),

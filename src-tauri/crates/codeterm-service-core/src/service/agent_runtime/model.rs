@@ -647,7 +647,16 @@ fn attachment_inputs_match(
 ) -> bool {
     observed.len() == expected.len()
         && observed.iter().zip(expected).all(|(observed, expected)| {
-            observed.mime_type == expected.mime_type
+            // Path-only wire attachments (e.g. localImage) carry no MIME field on the wire,
+            // so the exact file path and absent inline/URL payloads are the wire identity.
+            let path_only =
+                expected.path.is_some() && expected.data.is_none() && expected.url.is_none();
+            let mime_matches = if path_only {
+                !observed.mime_type.is_empty()
+            } else {
+                observed.mime_type == expected.mime_type
+            };
+            mime_matches
                 && observed.path == expected.path
                 && observed.data == expected.data
                 && observed.url == expected.url

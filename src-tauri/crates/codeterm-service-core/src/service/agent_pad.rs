@@ -459,6 +459,58 @@ impl super::ServiceContext {
         self.substitute_paste_limited_body(tab_id, text.clone(), text.len())
     }
 
+    /// Fast admission preparation: validates attachment headers/limits before acceptance and
+    /// defers heavy PTY image conversion off the HTTP admission path to the delivery owner.
+    pub(crate) fn prepare_chat_send_text_for_admission(
+        &self,
+        tab_id: &str,
+        text: String,
+        run_stages: bool,
+        send_id: &str,
+    ) -> Result<(String, Option<PathBuf>, bool), String> {
+        let is_chat_backend = self
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .is_some_and(|tab| tab.is_chat_backend());
+        let text = if run_stages {
+            self.run_outbound_stages(tab_id, text)
+        } else {
+            text
+        };
+        if !is_chat_backend && super::image_attachments::inspect_for_admission(&text)? {
+            return Ok((text, None, true));
+        }
+        let text = if is_chat_backend {
+            text
+        } else {
+            let authority = super::local_preview::model_copies::capture(self, tab_id, send_id)?;
+            super::image_attachments::prepare(
+                text,
+                || self.ensure_agent_pad(tab_id)?.inbox_directory(),
+                |path| super::local_preview::model_copies::record(self, &authority, path),
+            )?
+        };
+        let (prepared, pad_file) =
+            self.substitute_paste_limited_body(tab_id, text.clone(), text.len())?;
+        Ok((prepared, pad_file, false))
+    }
+
+    pub(crate) fn prepare_deferred_pty_image_send(
+        &self,
+        tab_id: &str,
+        text: String,
+        send_id: &str,
+    ) -> Result<(String, Option<PathBuf>), String> {
+        let authority = super::local_preview::model_copies::capture(self, tab_id, send_id)?;
+        let text = super::image_attachments::prepare(
+            text,
+            || self.ensure_agent_pad(tab_id)?.inbox_directory(),
+            |path| super::local_preview::model_copies::record(self, &authority, path),
+        )?;
+        self.substitute_paste_limited_body(tab_id, text.clone(), text.len())
+    }
+
     pub fn ensure_agent_pad(&self, tab_id: &str) -> Result<AgentPad, String> {
         let root = self.agent_pad_data_dir.join("runtime").join("agent-pads");
         let gate = pad_gate(&root, tab_id);

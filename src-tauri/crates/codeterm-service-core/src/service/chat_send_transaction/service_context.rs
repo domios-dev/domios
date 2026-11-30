@@ -259,7 +259,7 @@ impl crate::service::ServiceContext {
         if capture.is_none() && reservation.client_token.is_some() {
             reservation.composer_pipeline = Some(run_stages);
         }
-        let (prepared, returned) = self.prepare_chat_send_text_for_send(
+        let (prepared, returned, deferred_image_prep) = self.prepare_chat_send_text_for_admission(
             &reservation.authority.tab_id,
             original.clone(),
             run_stages,
@@ -285,7 +285,13 @@ impl crate::service::ServiceContext {
             )?;
         }
         let send_id = reservation.send_id.clone();
-        let result = self.admit_prepared_user_send(reservation, &original, &prepared, body);
+        let result = self.admit_prepared_user_send_with_deferred_images(
+            reservation,
+            &original,
+            &prepared,
+            body,
+            deferred_image_prep,
+        );
         if result
             .as_ref()
             .err()
@@ -296,7 +302,7 @@ impl crate::service::ServiceContext {
         result.map(|(status, owned)| super::super::agent_pad::chat_send_result(status, owned))
     }
 
-    fn capture_prepared_user_body(
+    pub(crate) fn capture_prepared_user_body(
         &self,
         tab_id: &str,
         returned: &std::path::Path,
@@ -361,6 +367,23 @@ impl crate::service::ServiceContext {
         prepared: &str,
         body: Option<PreparedUserBody>,
     ) -> Result<(ChatSendStatus, Option<std::path::PathBuf>), String> {
+        self.admit_prepared_user_send_with_deferred_images(
+            reservation,
+            original,
+            prepared,
+            body,
+            false,
+        )
+    }
+
+    fn admit_prepared_user_send_with_deferred_images(
+        &self,
+        reservation: UserReservation,
+        original: &str,
+        prepared: &str,
+        body: Option<PreparedUserBody>,
+        deferred_image_prep: bool,
+    ) -> Result<(ChatSendStatus, Option<std::path::PathBuf>), String> {
         if reservation.wait_existing()? {
             let status = self
                 .chat_send_ledger
@@ -373,13 +396,14 @@ impl crate::service::ServiceContext {
         let follow_up =
             self.user_send_follow_up(&reservation.authority.provider_id, &final_transport);
         let held_before_readiness = !self.user_authority_is_ready(&reservation.authority);
-        let record = store.admit_with_follow_up(
+        let record = store.admit_with_follow_up_deferred(
             &reservation,
             original,
             prepared,
             body,
             follow_up,
             held_before_readiness,
+            deferred_image_prep,
         )?;
         let status = self.chat_send_ledger.admit_user(&record);
         self.record_product_event(codeterm_analytics::Event::ChatMessageSubmitted {});
