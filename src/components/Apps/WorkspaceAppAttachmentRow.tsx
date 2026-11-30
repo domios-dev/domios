@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { ExternalLink } from "lucide-react";
 import { resolveAppScope, type ActiveAppInstance } from "../../lib/workspaceApps";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import { DropdownMenu } from "../shared/DropdownMenu";
@@ -7,6 +8,8 @@ import { ActiveTabPill } from "../Sidebar/ActiveTabPill";
 import { APP_PREFIX, SortableRow } from "../Sidebar/sortable";
 import { AppIcon } from "./appIcons";
 import { buildRunningAppMenuItems, stopSidebarMenuEvent } from "./sidebarAppMenu";
+import { useWorkspaceAppWindowMode } from "./workspaceAppWindowStore";
+import "./appWindowMotion.css";
 import "./workspaceApps.css";
 
 export interface WorkspaceAppAttachmentRowProps {
@@ -34,6 +37,8 @@ export function WorkspaceAppAttachmentRow({
 }: WorkspaceAppAttachmentRowProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const windowMode = useWorkspaceAppWindowMode(app.app_id);
+  const isDetached = windowMode === "detached";
   const tabText = pickUiFontScaleValue(uiFontScale, ["text-[10px]", "text-[10.5px]", "text-xs", "text-sm"]);
   const resolvedScope = resolveAppScope(app);
   const controllerTabId = resolvedScope.kind === "tab" ? resolvedScope.tab_id : app.controller_tab_id;
@@ -49,7 +54,9 @@ export function WorkspaceAppAttachmentRow({
       data-testid="workspace-app-attachment-row"
       data-app-id={app.app_id}
       data-variant="attachment"
+      data-detached={isDetached ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined}
+      aria-description={isDetached ? "Open in its own window" : undefined}
       style={{ paddingLeft: insetPx }}
       className={`sidebar-tab sidebar-tab--attachment workspace-app-attachment-row group flex items-center justify-between cursor-pointer transition-colors relative ${
         touchMode ? "sidebar-tab-touch is-touch min-h-9 pr-2 py-1" : "min-h-7 pr-4 py-0.5"
@@ -60,7 +67,8 @@ export function WorkspaceAppAttachmentRow({
         type="button"
         aria-current={isActive ? "page" : undefined}
         aria-label={app.title}
-        title={app.title}
+        aria-description={isDetached ? "Open in its own window" : undefined}
+        title={isDetached ? undefined : app.title}
         onClick={() => onOpen(app.workspace_id || workspaceId, app.app_id)}
         className={`sidebar-tab-activation flex flex-1 items-center min-w-0 relative z-[1] border-0 bg-transparent p-0 text-left text-inherit font-inherit cursor-pointer ${
           touchMode ? "gap-2.5" : "gap-2"
@@ -84,16 +92,36 @@ export function WorkspaceAppAttachmentRow({
           </span>
         </div>
       </button>
+      {!touchMode && (
+        <span
+          className="workspace-app-detached-glyph is-attachment-overlay"
+          data-testid="workspace-app-detached-glyph"
+          data-visible={isDetached ? "true" : "false"}
+          aria-hidden="true"
+        >
+          <ExternalLink size={12} strokeWidth={1.8} />
+        </span>
+      )}
       <div
         className={
           touchMode
-            ? "workspace-app-attachment-menu is-touch relative z-[2] shrink-0 flex items-center"
+            ? "workspace-app-attachment-menu is-touch relative z-[2] shrink-0 flex items-center gap-1"
             : "sidebar-tab-kebab workspace-app-attachment-menu"
         }
         onMouseDown={stopSidebarMenuEvent}
         onTouchStart={stopSidebarMenuEvent}
         onClick={stopSidebarMenuEvent}
       >
+        {touchMode && (
+          <span
+            className="workspace-app-detached-glyph is-touch"
+            data-testid="workspace-app-detached-glyph"
+            data-visible={isDetached ? "true" : "false"}
+            aria-hidden="true"
+          >
+            <ExternalLink size={12} strokeWidth={1.8} />
+          </span>
+        )}
         <DropdownMenu
           items={menuItems}
           menuLabel={`App actions for ${app.title}`}

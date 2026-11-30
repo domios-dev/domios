@@ -64,7 +64,7 @@ import { OPEN_JOB_EVENT, type OpenJobDetail } from "./components/Jobs/openJobEve
 import { jobsEntryFilter, jobsOpenEntry, type JobsOpenScope } from "./components/Jobs/jobsLayout";
 import { cronSelectionStore, useCronSelection } from "./components/Cron/cronSelectionStore";
 import { useWorkspaceAppsSelection, workspaceAppsSelectionStore } from "./lib/workspaceApps";
-import { WorkspaceAppHostLayer } from "./components/Apps/WorkspaceAppHostLayer";
+import { WorkspaceAppHostLayer, useWorkspaceAppWindowState } from "./components/Apps/WorkspaceAppHostLayer";
 import { PageDataProvider } from "./hooks/PageDataProvider";
 import { useConfig } from "./hooks/useConfig";
 import { useAppearanceMotion } from "./hooks/useAppearanceMotion";
@@ -237,9 +237,10 @@ function AppInner() {
   }, [setMainView]);
   useBackDismissal(mainView === "analytics" && analyticsAvailable, closeAnalytics);
   const activeViewTab = state.active_workspace_id ? state.activeTabIds[state.active_workspace_id] ?? undefined : undefined;
-  const appsSelection = useWorkspaceAppsSelection();
+  const appsSelection = useWorkspaceAppsSelection(), appWindowState = useWorkspaceAppWindowState();
   const workspaceAppsOpen = appsSelection.appsPanelWorkspaceId !== null || appsSelection.activeAppId !== null;
-  const lab = useAppearanceLabSession(mainView === "workspace" && !pluginViewId && !automationWorkspaceId && !workspaceMapWorkspaceId && !workspaceAppsOpen, activeViewTab, machineAppearance.peerId);
+  const workspaceAppsCoverMain = appsSelection.appsPanelWorkspaceId !== null || (appsSelection.activeAppId !== null && (appWindowState.entries[appsSelection.activeAppId]?.mode ?? "full") === "full");
+  const lab = useAppearanceLabSession(mainView === "workspace" && !pluginViewId && !automationWorkspaceId && !workspaceMapWorkspaceId && !workspaceAppsCoverMain, activeViewTab, machineAppearance.peerId);
   const enterLab = useCallback((showWallpaper = false, proposal?: OpenAppearance) => {
     if (lockedRef.current) return;
     const main = generalAgentTab(state);
@@ -1127,7 +1128,7 @@ function AppInner() {
                 data-appearance-lab-chat={isVisible ? "" : undefined}
                 data-motion={isVisible ? undefined : "paused"}
                 data-layer-hidden={isVisible ? undefined : "true"}
-                inert={!isVisible || !!automationWorkspaceId || workspaceAppsOpen || undefined}
+                inert={!isVisible || !!automationWorkspaceId || workspaceAppsCoverMain || undefined}
                 style={{
                   zIndex: isVisible ? 1 : 0,
                   opacity: isVisible ? 1 : 0,

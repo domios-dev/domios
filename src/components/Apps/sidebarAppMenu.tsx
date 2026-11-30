@@ -1,5 +1,5 @@
 import type { SyntheticEvent } from "react";
-import { Copy, ExternalLink, PanelRight, Play, RotateCw, Square, Trash2 } from "lucide-react";
+import { ArrowDownLeft, Copy, ExternalLink, PanelRight, Play, RotateCw, Square, Trash2 } from "lucide-react";
 import { relayTarget } from "../../lib/webApi";
 import {
   closeWorkspaceApp,
@@ -15,6 +15,7 @@ import type { DropdownMenuEntry } from "../shared/DropdownMenu";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 import {
   closeWorkspaceAppWindow,
+  focusWorkspaceAppWindow,
   getRememberedDetachedApp,
   isNativeDesktopAppWindowsSupported,
   markRememberedDetachedState,
@@ -122,6 +123,31 @@ function stopWorkspaceApp(appId: string): void {
     .catch(() => undefined);
 }
 
+function showDetachedWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
+  const targetWorkspaceId = app.workspace_id || workspaceId;
+  void focusWorkspaceAppWindow(app.app_id)
+    .then((focused) => {
+      if (!focused) {
+        markRememberedDetachedState(app.app_id, false);
+        workspaceAppWindowStore.undockToTab(app.app_id, targetWorkspaceId);
+        workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id);
+      }
+    })
+    .catch(() => {
+      markRememberedDetachedState(app.app_id, false);
+      workspaceAppWindowStore.undockToTab(app.app_id, targetWorkspaceId);
+      workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id);
+    });
+}
+
+function returnDetachedAppToDomios(app: ActiveAppInstance, workspaceId: string): void {
+  const targetWorkspaceId = app.workspace_id || workspaceId;
+  markRememberedDetachedState(app.app_id, false);
+  workspaceAppWindowStore.undockToTab(app.app_id, targetWorkspaceId);
+  workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id);
+  void closeWorkspaceAppWindow(app.app_id).catch(() => undefined);
+}
+
 export function buildRunningAppMenuItems({
   app,
   workspaceId,
@@ -132,6 +158,7 @@ export function buildRunningAppMenuItems({
   onStop?: (appId: string) => void;
 }): DropdownMenuEntry[] {
   const targetWorkspaceId = app.workspace_id || workspaceId;
+  const isDetached = workspaceAppWindowStore.isDetached(app.app_id);
   const items: DropdownMenuEntry[] = [
     {
       label: "Open in split",
@@ -141,7 +168,22 @@ export function buildRunningAppMenuItems({
     },
   ];
 
-  if (isNativeDesktopAppWindowsSupported()) {
+  if (isDetached) {
+    items.push(
+      {
+        label: "Show window",
+        icon: <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />,
+        "data-testid": "app-menu-show-window",
+        onClick: () => showDetachedWorkspaceApp(app, targetWorkspaceId),
+      },
+      {
+        label: "Return to Domios",
+        icon: <ArrowDownLeft size={12} strokeWidth={1.8} aria-hidden="true" />,
+        "data-testid": "app-menu-return-domios",
+        onClick: () => returnDetachedAppToDomios(app, targetWorkspaceId),
+      },
+    );
+  } else if (isNativeDesktopAppWindowsSupported()) {
     items.push({
       label: "Pop out to window",
       icon: <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />,

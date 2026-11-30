@@ -1,5 +1,6 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDndContext, useDroppable } from "@dnd-kit/core";
+import { ExternalLink } from "lucide-react";
 import {
   appScopeKey,
   buildScopedAppItems,
@@ -30,11 +31,14 @@ import {
 } from "../Sidebar/sortable";
 import { AppIcon } from "./appIcons";
 import { appCardTarget, isAppCardDrag, type AppCardDragData } from "./appCardDropModel";
+import { detachedAppDragStore, useDetachedAppDrag } from "./detachedAppDragStore";
 import {
   buildRunningAppMenuItems,
   buildSavedAppMenuItems,
   stopSidebarMenuEvent,
 } from "./sidebarAppMenu";
+import { useWorkspaceAppWindowMode } from "./workspaceAppWindowStore";
+import "./appWindowMotion.css";
 import "./workspaceApps.css";
 
 const APPS_DISCLOSURE_STORAGE_KEY = "codeterm.sidebar.apps-disclosures.v1";
@@ -117,6 +121,8 @@ function ScopedAppRow({
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const windowMode = useWorkspaceAppWindowMode(item.activeInstance?.app_id ?? "");
+  const isDetached = Boolean(item.activeInstance && windowMode === "detached");
 
   const menuItems = item.activeInstance
     ? buildRunningAppMenuItems({
@@ -137,7 +143,9 @@ function ScopedAppRow({
       data-app-id={item.activeInstance?.app_id}
       data-app-slug={item.slug ?? undefined}
       data-running={item.running ? "true" : "false"}
+      data-detached={isDetached ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined}
+      aria-description={isDetached ? "Open in its own window" : undefined}
       className={`scoped-app-row${isSelected ? " is-active" : ""}${menuOpen ? " is-menu-open" : ""}${touchMode ? " is-touch" : ""}`}
     >
       <button
@@ -145,7 +153,8 @@ function ScopedAppRow({
         className="scoped-app-row-main"
         aria-current={isSelected ? "page" : undefined}
         aria-label={item.running ? `${item.title}, running` : item.title}
-        title={item.title}
+        aria-description={isDetached ? "Open in its own window" : undefined}
+        title={isDetached ? undefined : item.title}
         disabled={!item.running && launching}
         onClick={onActivate}
       >
@@ -161,25 +170,35 @@ function ScopedAppRow({
         )}
       </button>
       <div
-        className="scoped-app-row-menu"
+        className={`scoped-app-row-trailing${touchMode ? " is-touch" : ""}`}
         onMouseDown={stopSidebarMenuEvent}
         onTouchStart={stopSidebarMenuEvent}
         onClick={stopSidebarMenuEvent}
       >
-        <DropdownMenu
-          items={menuItems}
-          menuLabel={`App actions for ${item.title}`}
-          placement="bottom-end"
-          contextMenuTargetRef={rowRef}
-          onOpenChange={setMenuOpen}
-          trigger={
-            <RowMenuButton
-              label={`App actions for ${item.title}`}
-              title="App actions"
-              touchMode={touchMode}
-            />
-          }
-        />
+        <span
+          className={`workspace-app-detached-glyph${touchMode ? " is-touch" : " is-scoped-overlay"}`}
+          data-testid="workspace-app-detached-glyph"
+          data-visible={isDetached ? "true" : "false"}
+          aria-hidden="true"
+        >
+          <ExternalLink size={12} strokeWidth={1.8} />
+        </span>
+        <div className="scoped-app-row-menu">
+          <DropdownMenu
+            items={menuItems}
+            menuLabel={`App actions for ${item.title}`}
+            placement="bottom-end"
+            contextMenuTargetRef={rowRef}
+            onOpenChange={setMenuOpen}
+            trigger={
+              <RowMenuButton
+                label={`App actions for ${item.title}`}
+                title="App actions"
+                touchMode={touchMode}
+              />
+            }
+          />
+        </div>
       </div>
     </div>
   );
@@ -231,6 +250,7 @@ export function ScopedAppsSidebarSection({
   );
 
   const { active: activeDrag } = useDndContext();
+  const detachedDrag = useDetachedAppDrag();
   const dragData = activeDrag?.data?.current as SortableGroupData | AppCardDragData | undefined;
   const isDraggingForeignApp = Boolean(
     isAppCardDrag(dragData)
@@ -238,6 +258,7 @@ export function ScopedAppsSidebarSection({
       : dragData?.group === "app" && (!dragData.appScope || !sameAppScope(dragData.appScope, scope)),
   );
 
+  const targetId = `${APP_SCOPE_DROP_PREFIX}${scopeKey}`;
   const dropData: SortableGroupData = useMemo(
     () => ({
       group: "app-scope-drop",
@@ -249,12 +270,58 @@ export function ScopedAppsSidebarSection({
     }),
     [scopeKey, workspaceId, scope],
   );
+  const detachedTarget = Boolean(
+    detachedDrag.active &&
+      detachedDrag.source &&
+      appCardTarget("scope", dropData, detachedDrag.source),
+  );
   const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: `${APP_SCOPE_DROP_PREFIX}${scopeKey}`,
+    id: targetId,
     data: dropData,
   });
 
-  if (items.length === 0 && !isDraggingForeignApp) return null;
+  const sectionNodeRef = useRef<HTMLElement | null>(null);
+  const unregisterRef = useRef<(() => void) | null>(null);
+  const dropDataRef = useRef(dropData);
+  dropDataRef.current = dropData;
+
+  useEffect(() => {
+    const el = sectionNodeRef.current;
+    unregisterRef.current?.();
+    unregisterRef.current = null;
+    if (el) {
+      unregisterRef.current = detachedAppDragStore.registerTarget({
+        targetId,
+        data: dropData,
+        element: el,
+        onDropCallback: dropData.onAppCardDrop,
+      });
+    }
+    return () => {
+      unregisterRef.current?.();
+      unregisterRef.current = null;
+    };
+  }, [targetId, dropData]);
+
+  const mergedDropRef = useCallback(
+    (node: HTMLElement | null) => {
+      sectionNodeRef.current = node;
+      setDropRef(node);
+      unregisterRef.current?.();
+      unregisterRef.current = null;
+      if (node) {
+        unregisterRef.current = detachedAppDragStore.registerTarget({
+          targetId,
+          data: dropDataRef.current,
+          element: node,
+          onDropCallback: dropDataRef.current.onAppCardDrop,
+        });
+      }
+    },
+    [setDropRef, targetId],
+  );
+
+  if (items.length === 0 && !isDraggingForeignApp && !detachedTarget) return null;
 
   const expanded = defaultAppsSectionExpanded(items.length, userExpanded);
   const openTargetApp = (targetWorkspaceId: string, appId: string) => {
@@ -295,16 +362,26 @@ export function ScopedAppsSidebarSection({
     .map((item) => `${APP_PREFIX}${item.activeInstance.app_id}`);
 
   const dropHighlight = isDraggingForeignApp && isOver;
+  const appCardTargetAttr =
+    isAppCardDrag(dragData) && isDraggingForeignApp
+      ? isOver
+        ? "over"
+        : "ready"
+      : detachedTarget
+        ? detachedDrag.overTargetId === targetId
+          ? "over"
+          : "ready"
+        : undefined;
 
   return (
     <section
-      ref={setDropRef}
+      ref={mergedDropRef}
       aria-label={sectionLabel}
       data-testid={testId}
       data-app-scope={scopeKey}
       data-drop-over={dropHighlight ? "true" : undefined}
-      data-app-card-target={isAppCardDrag(dragData) && isDraggingForeignApp ? (isOver ? "over" : "ready") : undefined}
-      className={`sidebar-team-section scoped-apps-section min-w-0${isDraggingForeignApp ? " is-drop-ready" : ""}${dropHighlight ? " is-drop-over" : ""}`}
+      data-app-card-target={appCardTargetAttr}
+      className={`sidebar-team-section scoped-apps-section min-w-0${isDraggingForeignApp || detachedTarget ? " is-drop-ready" : ""}${dropHighlight ? " is-drop-over" : ""}`}
     >
       {items.length > 0 && (
         <SidebarSectionHeader

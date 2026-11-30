@@ -17,6 +17,7 @@ export const MAX_REMEMBERED_DETACHED_APPS = 32;
 export const EVENT_APP_WINDOW_BOUNDS = "workspace-app-window-bounds";
 export const EVENT_APP_WINDOW_CLOSED = "workspace-app-window-closed";
 export const EVENT_APP_WINDOW_REDOCK = "workspace-app-redock";
+export const EVENT_APP_WINDOW_DRAG = "workspace-app-window-drag";
 
 export const MIN_DETACHED_WIDTH = 360;
 export const MIN_DETACHED_HEIGHT = 280;
@@ -46,6 +47,20 @@ export interface DetachedAppRedockEvent {
   app_id: string;
   workspace_id: string;
   target_mode?: DetachedAppRedockTarget;
+}
+
+export type DetachedAppWindowDragPhase = "move" | "end" | "cancel";
+
+export interface DetachedAppWindowDragEvent {
+  app_id: string;
+  phase: DetachedAppWindowDragPhase;
+  cursor_x: number;
+  cursor_y: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  main_visible: boolean;
 }
 
 export interface OpenWorkspaceAppWindowParams {
@@ -83,6 +98,7 @@ export interface NativeAppWindowsAdapter {
   listenBounds(handler: (info: DetachedAppWindowInfo) => void): Promise<() => void>;
   listenClosed(handler: (event: DetachedAppWindowClosedEvent) => void): Promise<() => void>;
   listenRedock(handler: (event: DetachedAppRedockEvent) => void): Promise<() => void>;
+  listenDrag?(handler: (event: DetachedAppWindowDragEvent) => void): Promise<() => void>;
 }
 
 let adapterOverride: NativeAppWindowsAdapter | null = null;
@@ -413,6 +429,27 @@ export async function subscribeWorkspaceAppWindowClosed(
   return listen<DetachedAppWindowClosedEvent>(EVENT_APP_WINDOW_CLOSED, (event) => {
     if (event.payload && typeof event.payload.app_id === "string") {
       handler(event.payload);
+    }
+  });
+}
+
+export async function subscribeWorkspaceAppWindowDrag(
+  handler: (event: DetachedAppWindowDragEvent) => void,
+): Promise<() => void> {
+  if (!isNativeDesktopAppWindowsSupported()) return () => {};
+  if (adapterOverride) {
+    return adapterOverride.listenDrag ? adapterOverride.listenDrag(handler) : () => {};
+  }
+  return listen<DetachedAppWindowDragEvent>(EVENT_APP_WINDOW_DRAG, (event) => {
+    const payload = event.payload;
+    if (
+      payload &&
+      typeof payload.app_id === "string" &&
+      (payload.phase === "move" || payload.phase === "end" || payload.phase === "cancel") &&
+      typeof payload.cursor_x === "number" &&
+      typeof payload.cursor_y === "number"
+    ) {
+      handler(payload);
     }
   });
 }

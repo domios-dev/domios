@@ -476,11 +476,25 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
+export interface WorkspaceAppActivationEvent {
+  workspaceId: string;
+  appId: string;
+  seq: number;
+}
+
 let selection: WorkspaceAppsSelection = EMPTY_SELECTION;
+let activationSeq = 0;
 const selectionListeners = new Set<() => void>();
+const activationListeners = new Set<(event: WorkspaceAppActivationEvent) => void>();
 
 function emitSelection(): void {
   for (const listener of selectionListeners) listener();
+}
+
+function emitActivation(workspaceId: string, appId: string): void {
+  activationSeq += 1;
+  const event: WorkspaceAppActivationEvent = { workspaceId, appId, seq: activationSeq };
+  for (const listener of activationListeners) listener(event);
 }
 
 export const workspaceAppsSelectionStore = {
@@ -490,15 +504,15 @@ export const workspaceAppsSelectionStore = {
     emitSelection();
   },
   openApp(workspaceId: string, appId: string) {
-    if (
-      selection.activeAppId === appId &&
-      selection.activeAppWorkspaceId === workspaceId &&
-      selection.appsPanelWorkspaceId === null
-    ) {
-      return;
+    const changed =
+      selection.activeAppId !== appId ||
+      selection.activeAppWorkspaceId !== workspaceId ||
+      selection.appsPanelWorkspaceId !== null;
+    if (changed) {
+      selection = { appsPanelWorkspaceId: null, activeAppId: appId, activeAppWorkspaceId: workspaceId };
+      emitSelection();
     }
-    selection = { appsPanelWorkspaceId: null, activeAppId: appId, activeAppWorkspaceId: workspaceId };
-    emitSelection();
+    emitActivation(workspaceId, appId);
   },
   close() {
     if (selection.appsPanelWorkspaceId === null && selection.activeAppId === null) return;
@@ -513,10 +527,19 @@ export const workspaceAppsSelectionStore = {
   get(): WorkspaceAppsSelection {
     return selection;
   },
+  getActivationSeq(): number {
+    return activationSeq;
+  },
   subscribe(listener: () => void): () => void {
     selectionListeners.add(listener);
     return () => {
       selectionListeners.delete(listener);
+    };
+  },
+  subscribeActivation(listener: (event: WorkspaceAppActivationEvent) => void): () => void {
+    activationListeners.add(listener);
+    return () => {
+      activationListeners.delete(listener);
     };
   },
 };
