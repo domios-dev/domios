@@ -5,6 +5,7 @@ import type {
   SavedWorkspaceApp,
 } from "../../lib/workspaceAppsTypes";
 import type {
+  TranscriptAttach,
   TranscriptOverview,
   TranscriptRange,
   TranscriptReadiness,
@@ -39,6 +40,7 @@ export interface LiveTranscriptExternalTabOption {
 
 export interface LiveTranscriptSnapshot {
   kind: "snapshot";
+  snapshotVersion?: number;
   ownerTabId: string;
   ownerName: string;
   loaded: boolean;
@@ -194,4 +196,122 @@ export async function subscribeDetachedLiveTranscriptEvents(): Promise<() => voi
   return () => {
     for (const unsub of unsubs) unsub();
   };
+}
+
+const VALID_TRIGGERS: ReadonlySet<string> = new Set(["wake_word", "direct_batch", "manual"]);
+
+function asPayloadObject(rawPayload: unknown): Record<string, unknown> {
+  return rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+    ? (rawPayload as Record<string, unknown>)
+    : {};
+}
+
+function parseTrigger(value: unknown): Trigger | undefined {
+  return typeof value === "string" && VALID_TRIGGERS.has(value) ? (value as Trigger) : undefined;
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
+function positiveInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+export interface MappedAttachBridgeAction {
+  body: TranscriptAttach;
+  autostart: boolean;
+}
+
+export function mapAttachBridgePayload(rawPayload: unknown): MappedAttachBridgeAction | null {
+  const payload = asPayloadObject(rawPayload);
+  const autostart = payload.autostart === true;
+  const trigger = parseTrigger(payload.trigger);
+  const defaultMicTap =
+    typeof payload.defaultMicTap === "boolean" ? payload.defaultMicTap : undefined;
+
+  if (payload.modeOnly === true) {
+    if (trigger === undefined && defaultMicTap === undefined) return null;
+    const body: Extract<TranscriptAttach, { modeOnly: true }> = { modeOnly: true };
+    if (trigger !== undefined) body.trigger = trigger;
+    if (defaultMicTap !== undefined) body.defaultMicTap = defaultMicTap;
+    return { body, autostart };
+  }
+
+  if (trigger === undefined) return null;
+  const body: Extract<TranscriptAttach, { trigger: Trigger }> = { trigger };
+  const externalTab = nonEmptyString(payload.externalTab);
+  const provider = nonEmptyString(payload.provider);
+  const model = nonEmptyString(payload.model);
+  if (externalTab !== undefined) body.externalTab = externalTab;
+  if (provider !== undefined) body.provider = provider;
+  if (model !== undefined) body.model = model;
+  if (typeof payload.configure === "boolean") body.configure = payload.configure;
+  if (defaultMicTap !== undefined) body.defaultMicTap = defaultMicTap;
+  return { body, autostart };
+}
+
+export function mapRouteBridgePayload(rawPayload: unknown): TranscriptRange | null {
+  const payload = asPayloadObject(rawPayload);
+  const range = asPayloadObject(payload.range);
+  const fromSeq = positiveInt(range.fromSeq);
+  const toSeq = positiveInt(range.toSeq);
+  if (fromSeq === undefined || toSeq === undefined || fromSeq > toSeq) return null;
+  return { fromSeq, toSeq };
+}
+
+export function mapFeedbackBridgePayload(
+  rawPayload: unknown,
+): { forwardId: string; verdict: "wrong_send" | "good_send" } | null {
+  const payload = asPayloadObject(rawPayload);
+  const forwardId = nonEmptyString(payload.forwardId);
+  if (!forwardId) return null;
+  if (payload.verdict !== "wrong_send" && payload.verdict !== "good_send") return null;
+  return { forwardId, verdict: payload.verdict };
+}
+
+export function mapSaveBridgePayload(
+  rawPayload: unknown,
+): { title: string; text: string } | null {
+  const payload = asPayloadObject(rawPayload);
+  const text = typeof payload.text === "string" ? payload.text : "";
+  if (!text) return null;
+  const title = nonEmptyString(payload.title) ?? "Live Transcript selection";
+  return { title, text };
+}
+
+export function mapLoadThoughtsBridgePayload(
+  rawPayload: unknown,
+): { epoch: string; offset: number } | null {
+  const payload = asPayloadObject(rawPayload);
+  const epoch = nonEmptyString(payload.epoch);
+  if (!epoch) return null;
+  const rawOffset = payload.offset;
+  const offset =
+    typeof rawOffset === "number" && Number.isSafeInteger(rawOffset) && rawOffset >= 0
+      ? rawOffset
+      : 0;
+  return { epoch, offset };
+}
+
+export function mapStartBridgePayload(rawPayload: unknown): { resume?: boolean } {
+  const payload = asPayloadObject(rawPayload);
+  return typeof payload.resume === "boolean" ? { resume: payload.resume } : {};
+}
+
+export function mapMoveHistoryBridgePayload(rawPayload: unknown): { from: number | null } {
+  const payload = asPayloadObject(rawPayload);
+  const from = positiveInt(payload.from);
+  return { from: from ?? null };
+}
+
+export function mapFocusTabBridgePayload(rawPayload: unknown): { tabId: string } | null {
+  const payload = asPayloadObject(rawPayload);
+  const tabId = nonEmptyString(payload.tabId);
+  return tabId ? { tabId } : null;
+}
+
+export function mapSetAutoResumeBridgePayload(rawPayload: unknown): { enabled: boolean } {
+  const payload = asPayloadObject(rawPayload);
+  return { enabled: Boolean(payload.enabled) };
 }

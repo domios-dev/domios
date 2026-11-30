@@ -25,6 +25,7 @@
 
   var state = {
     snapshot: null,
+    lastSnapshotVersion: 0,
     view: "text",
     selected: new Set(),
     expandedRemarks: new Set(),
@@ -1037,6 +1038,10 @@
   function handlePayload(payload) {
     if (!payload || typeof payload !== "object") return;
     if (payload.kind === "snapshot") {
+      if (typeof payload.snapshotVersion === "number") {
+        if (payload.snapshotVersion < state.lastSnapshotVersion) return;
+        state.lastSnapshotVersion = payload.snapshotVersion;
+      }
       state.snapshot = payload;
       if (payload.feedback) state.localFeedback = null;
       render();

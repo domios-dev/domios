@@ -73,11 +73,13 @@ export function createDictationTransport(session: string, tabId: string) {
     return { update: result, stopReason: result.stopReason };
   }
   return {
-    async start() {
+    async start(signal?: AbortSignal) {
       const payload: DictationStart = target.remotePeerId
         ? { session, tabId: target.tabId, remotePeerId: target.remotePeerId }
         : { session, tabId: target.tabId };
-      return await post<DictationStartResult>("/api/dictation/start", JSON.stringify(payload), AbortSignal.timeout(20_000));
+      const timeout = AbortSignal.timeout(20_000);
+      const startSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      return await post<DictationStartResult>("/api/dictation/start", JSON.stringify(payload), startSignal);
     },
     frame(sequence: number, audio: ArrayBuffer, signal: AbortSignal) {
       return update(sequence, audio, false, signal);

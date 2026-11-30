@@ -1,12 +1,16 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Tab, Workspace } from "../../lib/types";
+import { createDictationTransport } from "../../lib/transport/dictation";
 import {
   createLiveTranscriptApi,
   type LiveTranscriptApi,
   type TranscriptOverview,
   type TranscriptReadiness,
+  type TranscriptRow,
 } from "../../lib/transport/liveTranscript";
 import {
   __resetWorkspaceAppsStoreForTest,
@@ -19,6 +23,7 @@ import {
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
+import { DraftStorageFixture } from "../../test/draftStorage.testdata";
 import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
 import { WorkspaceAppHostLayer } from "../Apps/WorkspaceAppHostLayer";
 import {
@@ -26,11 +31,13 @@ import {
   type NativeAppWindowsAdapter,
 } from "../Apps/workspaceAppNativeWindows";
 import { workspaceAppWindowStore } from "../Apps/workspaceAppWindowStore";
+import { ChatComposer } from "./ChatComposer";
 import { ComposerActionButton } from "./ComposerActionButton";
 import {
   DOMIOS_APP_PROTOCOL,
 } from "../Apps/workspaceAppBridgeModel";
 import {
+  dispatchLiveTranscriptAction,
   LIVE_TRANSCRIPT_HANDLE,
   LIVE_TRANSCRIPT_SLUG,
   type LiveTranscriptSnapshot,
@@ -43,7 +50,10 @@ import type { LiveDictation } from "./voice/useLiveDictation";
 import type { useLiveTranscriptCapture } from "./voice/useLiveTranscriptCapture";
 
 const bridgeMocks = vi.hoisted(() => ({
-  invoke: vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(async () => ({})),
+  invoke: vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(async (cmd) => {
+    if (cmd === "list_agent_providers" || cmd === "delayed_send_list") return [];
+    return {};
+  }),
   listen: vi.fn<
     (event: string, handler: (event: { payload: unknown }) => void) => Promise<() => void>
   >(async () => () => {}),
@@ -58,6 +68,12 @@ vi.mock("../../lib/webApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/webApi")>()),
   webRequestContext: () => 1,
   relayTarget: () => null,
+}));
+
+vi.mock("../../lib/transport/dictation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/transport/dictation")>()),
+  remoteDictationUnavailable: () => null,
+  createDictationTransport: vi.fn(),
 }));
 
 vi.mock("../../lib/transport/liveTranscript", async (importOriginal) => ({
@@ -625,5 +641,406 @@ describe("Live Transcript built-in Workspace App", () => {
     expect(attachmentRow).not.toBeNull();
     expect(captureControls.byTab.get("tab-a")?.phase).toBe("idle");
     expect(attachmentRow?.querySelector('[data-testid="live-transcript-row-dot"]')).toBeNull();
+  });
+
+  it("opens Live Transcript via swipe-up through real ChatComposer & ComposerActionButton into the window store even when pointer capture drops and dictation start is in flight", async () => {
+    const originalAudioContext = globalThis.AudioContext;
+    class StubAudioContext {
+      audioWorklet = { addModule: async () => {} };
+      destination = {};
+      close = async () => {};
+      resume = async () => {};
+      createMediaStreamSource = () => ({ connect: () => {}, disconnect: () => {} });
+    }
+    vi.stubGlobal("AudioContext", StubAudioContext);
+
+    try {
+      for (const pointerType of ["mouse", "touch"] as const) {
+        workspaceAppWindowStore.reset();
+        workspaceAppsSelectionStore.close();
+        clearRememberedLiveTranscriptRect();
+        __resetWorkspaceAppsStoreForTest();
+
+        let startAborted = false;
+        const cancelMock = vi.fn(async () => {});
+        vi.mocked(createDictationTransport).mockImplementation(() => ({
+          start: (signal?: AbortSignal) =>
+            new Promise((_resolve, reject) => {
+              signal?.addEventListener("abort", () => {
+                startAborted = true;
+                reject(new DOMException("Aborted", "AbortError"));
+              });
+            }),
+          frame: vi.fn(),
+          finish: vi.fn(),
+          cancel: cancelMock,
+        }) as unknown as ReturnType<typeof createDictationTransport>);
+
+        const activeApps: ActiveAppInstance[] = [];
+        __setWorkspaceAppsClientForTest({
+          list: vi.fn(async () => ({ active: [...activeApps], saved: [] })),
+          launch: vi.fn(async (slug, scope, workspaceId) => {
+            const tabId = scope.kind === "tab" ? scope.tab_id : "";
+            const inst: ActiveAppInstance = {
+              app_id: `app_lt_composer_${pointerType}`,
+              slug,
+              workspace_id: workspaceId ?? "ws-1",
+              title: "Live Transcript",
+              description: "Live speech transcript bound to its owner tab",
+              icon: "audio-lines",
+              open_handles: [LIVE_TRANSCRIPT_HANDLE],
+              saved: true,
+              source: { kind: "builtin", id: LIVE_TRANSCRIPT_SLUG },
+              serve_url: `http://127.0.0.1:49999/apps/app_lt_composer_${pointerType}/index.html`,
+              controller_tab_id: tabId,
+              controller_tab_title: "Shell",
+              scope,
+              revision: 1,
+              created_at: Date.now(),
+            };
+            activeApps.push(inst);
+            return inst;
+          }),
+          post: vi.fn(async () => {}),
+          close: vi.fn(async () => {}),
+        });
+        vi.mocked(createLiveTranscriptApi).mockImplementation((tabId) => makeTranscriptApi(tabId));
+
+        const tabA = makeTab("tab-a", "Shell");
+        const ws = makeWorkspace([tabA.id]);
+        const muxState = {
+          tabs: { [tabA.id]: tabA },
+          workspaces: [ws],
+          teams: [],
+          active_workspace_id: ws.id,
+          focused_tab_id: tabA.id,
+          notifications: [],
+          tabStatuses: {},
+          toasts: [],
+          activeTabIds: { [ws.id]: tabA.id },
+          generation: 1,
+          pendingCloses: [],
+        } as unknown as ExtendedState;
+        const store = createMuxStateStore(() => muxState);
+
+        host = document.createElement("div");
+        document.body.append(host);
+        root = createRoot(host);
+
+        await act(async () => {
+          root?.render(
+            <DraftStorageFixture>
+              <MuxStateStoreContext.Provider value={store}>
+                <LiveTranscriptHost>
+                  <WorkspaceAppHostLayer
+                    mainView="workspace"
+                    navigationReady
+                    workspaces={[ws]}
+                    activeWorkspaceId={ws.id}
+                    tabs={muxState.tabs}
+                    onActivateWorkspace={() => {}}
+                    onClearOverlays={() => {}}
+                  >
+                    <ChatComposer
+                      tabId={tabA.id}
+                      tabProvider={null}
+                      pendingPrompt={null}
+                      attachments={[]}
+                      addAttachments={() => {}}
+                      removeAttachment={() => {}}
+                      clearAttachments={() => {}}
+                      handlePasteEvent={() => {}}
+                      onWillSendMessage={() => {}}
+                      addOptimistic={() => "opt-1"}
+                      updateOptimistic={() => {}}
+                      observeChatSendStatus={() => {}}
+                      showComposerError={() => {}}
+                    />
+                  </WorkspaceAppHostLayer>
+                </LiveTranscriptHost>
+              </MuxStateStoreContext.Provider>
+            </DraftStorageFixture>,
+          );
+        });
+
+        const button = document.querySelector<HTMLButtonElement>('[data-testid="composer-voice-button"]');
+        expect(button).not.toBeNull();
+
+        await act(async () => {
+          button!.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              bubbles: true,
+              cancelable: true,
+              pointerId: 11,
+              pointerType,
+              isPrimary: true,
+              button: 0,
+              clientX: 300,
+              clientY: 500,
+            }),
+          );
+          button!.dispatchEvent(
+            new PointerEvent("lostpointercapture", {
+              bubbles: true,
+              pointerId: 11,
+              pointerType,
+              isPrimary: true,
+              clientX: 300,
+              clientY: 485,
+            }),
+          );
+          document.body.dispatchEvent(
+            new PointerEvent("pointermove", {
+              bubbles: true,
+              pointerId: 11,
+              pointerType,
+              isPrimary: true,
+              clientX: 300,
+              clientY: 410,
+            }),
+          );
+          document.body.dispatchEvent(
+            new PointerEvent("pointerup", {
+              bubbles: true,
+              pointerId: 11,
+              pointerType,
+              isPrimary: true,
+              clientX: 300,
+              clientY: 410,
+            }),
+          );
+        });
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 0));
+        });
+
+        expect(startAborted).toBe(true);
+        expect(cancelMock).toHaveBeenCalledOnce();
+        expect(activeApps).toHaveLength(1);
+        const appId = activeApps[0].app_id;
+        expect(workspaceAppWindowStore.get().entries[appId]?.mode).toBe("floating");
+        const surface = document.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${appId}"]`);
+        expect(surface?.dataset.windowMode).toBe("floating");
+        expect(surface?.dataset.liveTranscript).toBe("true");
+
+        await act(async () => {
+          root?.unmount();
+        });
+        root = null;
+        host.remove();
+        host = null;
+      }
+    } finally {
+      if (originalAudioContext) vi.stubGlobal("AudioContext", originalAudioContext);
+      else vi.unstubAllGlobals();
+    }
+  });
+
+  it("maps bridge actions to exact API bodies with no unknown fields and auto-starts after Start Live Mode attach", async () => {
+    const h = await mountWorkspaceHarness();
+    let attached = false;
+    const api = makeTranscriptApi("tab-a");
+    vi.mocked(api.overview).mockImplementation(async () => ({
+      status: {
+        committedSeq: 0,
+        trigger: "manual",
+        concierge: attached ? "ready" : "needs_attachment",
+        configured: true,
+        binding: {
+          ownerTabId: "tab-a",
+          revision: attached ? 1 : 0,
+          target: attached ? { kind: "local" } : { kind: "detached" },
+        },
+        router: { provider: "local", model: "qwen2.5-3b-instruct-q4_k_m", activity: "idle" },
+      },
+      cursor: { ackedSeq: 0, seenSeq: 0 },
+    }));
+    vi.mocked(api.attach).mockImplementation(async () => {
+      attached = true;
+    });
+    vi.mocked(createLiveTranscriptApi).mockReturnValue(api);
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="open-idle"]')?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const appId = h.activeApps[0].app_id;
+    expect(captureControls.byTab.get("tab-a")?.phase).toBe("idle");
+
+    // Start Live Mode sends { trigger, autostart: true } — host must strip autostart and any rogue keys.
+    await act(async () => {
+      dispatchLiveTranscriptAction(appId, "live_transcript:attach", {
+        trigger: "manual",
+        autostart: true,
+        unexpectedKey: "must-not-reach-api",
+      });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(api.attach).toHaveBeenCalledTimes(1);
+    const firstBody = vi.mocked(api.attach).mock.calls[0][0];
+    expect(firstBody).toEqual({ trigger: "manual" });
+    expect(Object.keys(firstBody)).toEqual(["trigger"]);
+    expect(captureControls.byTab.get("tab-a")?.phase).toBe("recording");
+
+    // modeOnly and route also map strictly to exact API shapes.
+    await act(async () => {
+      dispatchLiveTranscriptAction(appId, "live_transcript:attach", {
+        modeOnly: true,
+        trigger: "manual",
+        defaultMicTap: true,
+        externalTab: "dropped",
+        autostart: true,
+      });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(vi.mocked(api.attach).mock.calls[1][0]).toEqual({
+      modeOnly: true,
+      trigger: "manual",
+      defaultMicTap: true,
+    });
+
+    await act(async () => {
+      dispatchLiveTranscriptAction(appId, "live_transcript:route", {
+        range: { fromSeq: 1, toSeq: 2, rogue: true },
+        extra: "dropped",
+      });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(api.route).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.route).mock.calls[0][0]).toEqual({ fromSeq: 1, toSeq: 2 });
+    expect(Object.keys(vi.mocked(api.route).mock.calls[0][0])).toEqual(["fromSeq", "toSeq"]);
+
+    // Invalid feedback verdict is dropped; valid feedback forwards exact args.
+    await act(async () => {
+      dispatchLiveTranscriptAction(appId, "live_transcript:feedback", {
+        forwardId: "f-1",
+        verdict: "invalid",
+      });
+      dispatchLiveTranscriptAction(appId, "live_transcript:feedback", {
+        forwardId: "f-1",
+        verdict: "wrong_send",
+        extra: "dropped",
+      });
+    });
+    expect(api.feedback).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.feedback).mock.calls[0].slice(0, 2)).toEqual(["f-1", "wrong_send"]);
+  });
+
+  it("pushes newly committed passages to the app, renders them in app.js, and ignores stale snapshots", async () => {
+    let notifyChanged: (() => void) | null = null;
+    let committedRows: TranscriptRow[] = [];
+
+    const api = makeTranscriptApi("tab-a");
+    vi.mocked(api.subscribeChanges).mockImplementation((cb) => {
+      notifyChanged = cb;
+      return () => {
+        notifyChanged = null;
+      };
+    });
+    vi.mocked(api.overview).mockImplementation(async () => ({
+      status: {
+        committedSeq: committedRows.length,
+        trigger: "manual",
+        concierge: "ready",
+        configured: true,
+        binding: { ownerTabId: "tab-a", revision: 1, target: { kind: "local" } },
+        router: { provider: "local", model: "qwen2.5-3b-instruct-q4_k_m", activity: "idle" },
+      },
+      cursor: { ackedSeq: 0, seenSeq: 0 },
+    }));
+    vi.mocked(api.history).mockImplementation(async () => ({
+      rows: committedRows,
+      gaps: [],
+      nextFromSeq: null,
+    }));
+
+    const h = await mountWorkspaceHarness();
+    vi.mocked(createLiveTranscriptApi).mockReturnValue(api);
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="open-idle"]')?.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    const appId = h.activeApps[0].app_id;
+    const snapshots = () =>
+      h.postedMessages
+        .filter((m) => m.appId === appId && (m.payload as LiveTranscriptSnapshot)?.kind === "snapshot")
+        .map((m) => m.payload as LiveTranscriptSnapshot);
+
+    const initialList = snapshots();
+    const initialSnap = initialList[initialList.length - 1]!;
+    expect(initialSnap.rows).toHaveLength(0);
+    expect(initialSnap.items).toHaveLength(0);
+    expect(typeof initialSnap.snapshotVersion).toBe("number");
+
+    // Simulate committed speech arriving from live capture on the server.
+    committedRows = [
+      {
+        seq: 1,
+        atMs: 1_796_064_500_000,
+        content: { kind: "speech", text: "A small blue lantern sits beside the kitchen window." },
+      },
+    ];
+    await act(async () => {
+      notifyChanged?.();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    const committedList = snapshots();
+    const committedSnap = committedList[committedList.length - 1]!;
+    expect(committedSnap.rows).toHaveLength(1);
+    expect(committedSnap.items).toHaveLength(1);
+    expect((committedSnap.snapshotVersion ?? 0) > (initialSnap.snapshotVersion ?? 0)).toBe(true);
+
+    // Execute the real builtin live_transcript/app.js against the pushed snapshots.
+    const appContainer = document.createElement("div");
+    appContainer.id = "app";
+    document.body.append(appContainer);
+    const handleCbs: Array<(payload: unknown) => void> = [];
+    const origDomios = (window as unknown as { domios?: unknown }).domios;
+    (window as unknown as { domios: unknown }).domios = {
+      onHandle: (name: string, cb: (payload: unknown) => void) => {
+        if (name === LIVE_TRANSCRIPT_HANDLE) handleCbs.push(cb);
+      },
+      onMessage: () => {},
+      ready: () => {},
+      action: () => {},
+    };
+    try {
+      const appJsPath = path.resolve(
+        process.cwd(),
+        "src-tauri/crates/codeterm-service-core/src/service/workspace_apps/builtin_apps/live_transcript/app.js",
+      );
+      const appSource = readFileSync(appJsPath, "utf8");
+      new Function(appSource)();
+      expect(handleCbs).toHaveLength(1);
+
+      // Deliver committed snapshot -> passage renders with spoken text.
+      handleCbs[0](committedSnap);
+      expect(appContainer.querySelectorAll("article.lt-passage")).toHaveLength(1);
+      expect(appContainer.textContent).toContain("A small blue lantern sits beside the kitchen window.");
+
+      // Out-of-order older snapshot must NOT wipe the rendered committed passage.
+      handleCbs[0](initialSnap);
+      expect(appContainer.querySelectorAll("article.lt-passage")).toHaveLength(1);
+      expect(appContainer.textContent).toContain("A small blue lantern sits beside the kitchen window.");
+    } finally {
+      if (origDomios === undefined) delete (window as unknown as { domios?: unknown }).domios;
+      else (window as unknown as { domios: unknown }).domios = origDomios;
+      appContainer.remove();
+    }
   });
 });
