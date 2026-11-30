@@ -385,7 +385,7 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
     await act(async () => {
       moreBtn?.click();
     });
-    const menuItems = Array.from(host.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
+    const menuItems = Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
     expect(menuItems.some((text) => text?.includes("Copy URL"))).toBe(true);
     expect(menuItems.some((text) => text?.includes("Open handles"))).toBe(true);
     expect(menuItems.some((text) => text?.includes("Stop app"))).toBe(true);
@@ -595,7 +595,7 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
       host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')?.click();
     });
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-stop-item"]')?.click();
+      document.querySelector<HTMLButtonElement>('[data-testid="workspace-app-stop-item"]')?.click();
     });
     expect(closeSpy).toHaveBeenCalledWith(app.app_id);
     expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
@@ -1073,7 +1073,7 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
       surface(app3.app_id)?.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')?.click();
     });
     await act(async () => {
-      surface(app3.app_id)?.querySelector<HTMLButtonElement>('[data-testid="workspace-app-dock-top-item"]')?.click();
+      document.querySelector<HTMLButtonElement>('[data-testid="workspace-app-dock-top-item"]')?.click();
     });
     expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-three", "app-one", "app-two"]);
     expect(host.querySelector('[data-testid="workspace-app-dock-stack-divider-0"]')).not.toBeNull();

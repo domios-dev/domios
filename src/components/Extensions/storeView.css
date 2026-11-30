@@ -417,10 +417,6 @@
 }
 
 .store-status-tooltip {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 25;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -436,15 +432,6 @@
   line-height: 1.4;
   white-space: nowrap;
   pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 80ms ease;
-}
-
-.store-status-inline.has-tooltip:hover .store-status-tooltip,
-.store-status-inline.has-tooltip:focus-within .store-status-tooltip {
-  opacity: 1;
-  visibility: visible;
 }
 
 .store-status-tooltip-line {

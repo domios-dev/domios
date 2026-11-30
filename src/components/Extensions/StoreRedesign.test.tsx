@@ -640,11 +640,21 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
     assert(officeCards.length === 1, "multi-instance app must aggregate into ONE card");
     const bundledCard = officeCards[0];
     assert(bundledCard.textContent?.includes("2 running"), "2-instance card should show '2 running'");
-    const tooltipLines = Array.from(bundledCard.querySelectorAll('[data-testid="store-status-tooltip"] .store-status-tooltip-line')).map((el) => el.textContent);
+    const statusBadge = bundledCard.querySelector<HTMLElement>('[role="status"]');
+    assert(statusBadge, "2-instance card should render a status badge");
+    await act(async () => {
+      statusBadge.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
+    });
+    const tooltipLines = Array.from(
+      document.querySelectorAll('[data-testid="store-status-tooltip"] .store-status-tooltip-line'),
+    ).map((el) => el.textContent);
     assert(
       JSON.stringify(tooltipLines) === JSON.stringify(["Domios Media", "Atlas"]),
       `instant tooltip should list owners one per line, got ${JSON.stringify(tooltipLines)}`,
     );
+    await act(async () => {
+      statusBadge.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true }));
+    });
     assert(bundledCard.textContent?.includes("Bundled with Atlas"), "footer left shows bundle provenance");
     assert(bundledCard.querySelector('[data-testid="store-app-stop-btn"]') === null, "2+ running instances must NOT render Stop button on card");
 

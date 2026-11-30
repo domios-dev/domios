@@ -38,6 +38,7 @@ import {
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { relayTarget } from "../../lib/webApi";
+import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { Button } from "../shared/Button";
 import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { AppIcon, controllerTabLabel } from "./appIcons";
@@ -115,6 +116,7 @@ export function WorkspaceAppView({
   const [bindMenuOpen, setBindMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [saveFromMore, setSaveFromMore] = useState(false);
   const [handlesOpen, setHandlesOpen] = useState(false);
   const [stalePopoverOpen, setStalePopoverOpen] = useState(false);
   const [saveTitle, setSaveTitle] = useState(app.title);
@@ -247,57 +249,6 @@ export function WorkspaceAppView({
   useEffect(() => {
     setHandlesDraft((app.open_handles ?? []).join(", "));
   }, [app.app_id, openHandlesSignature]);
-
-  useEffect(() => {
-    if (!bindMenuOpen && !moreMenuOpen && !saveOpen && !handlesOpen && !stalePopoverOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (bindMenuOpen && bindAnchorRef.current && target && !bindAnchorRef.current.contains(target)) {
-        setBindMenuOpen(false);
-      }
-      if (
-        (moreMenuOpen || handlesOpen) &&
-        moreAnchorRef.current &&
-        target &&
-        !moreAnchorRef.current.contains(target)
-      ) {
-        setMoreMenuOpen(false);
-        setHandlesOpen(false);
-      }
-      if (
-        saveOpen &&
-        saveAnchorRef.current &&
-        target &&
-        !saveAnchorRef.current.contains(target) &&
-        (!moreAnchorRef.current || !moreAnchorRef.current.contains(target))
-      ) {
-        setSaveOpen(false);
-      }
-      if (
-        stalePopoverOpen &&
-        staleAnchorRef.current &&
-        target &&
-        !staleAnchorRef.current.contains(target)
-      ) {
-        setStalePopoverOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setBindMenuOpen(false);
-        setMoreMenuOpen(false);
-        setSaveOpen(false);
-        setHandlesOpen(false);
-        setStalePopoverOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [bindMenuOpen, moreMenuOpen, saveOpen, handlesOpen, stalePopoverOpen]);
 
   const closeAllMenus = () => {
     setBindMenuOpen(false);
@@ -500,11 +451,17 @@ export function WorkspaceAppView({
               <span className="workspace-app-owner-label">{scopeLabel}</span>
               <ChevronDown size={12} aria-hidden="true" />
             </button>
-            {bindMenuOpen && (
+            <AnchoredPopover
+              open={bindMenuOpen}
+              anchor={bindAnchorRef}
+              placement="bottom-start"
+              gap={6}
+              onClose={() => setBindMenuOpen(false)}
+            >
               <div
                 role="menu"
                 aria-label="Bind app controller"
-                className="workspace-app-popover is-align-left"
+                className="workspace-app-popover"
               >
                 {agentTabs.map((tab) => {
                   const selected = app.controller_tab_id === tab.id;
@@ -533,7 +490,7 @@ export function WorkspaceAppView({
                   </button>
                 )}
               </div>
-            )}
+            </AnchoredPopover>
           </div>
 
           {failedReload && (
@@ -554,12 +511,18 @@ export function WorkspaceAppView({
                 <span className="app-frame-stale-dot" aria-hidden="true" />
                 <span>Not updated</span>
               </button>
-              {stalePopoverOpen && (
+              <AnchoredPopover
+                open={stalePopoverOpen}
+                anchor={staleAnchorRef}
+                placement="bottom-start"
+                gap={6}
+                onClose={() => setStalePopoverOpen(false)}
+              >
                 <div
                   role="dialog"
                   data-testid="workspace-app-stale-popover"
                   aria-label="Reload failed"
-                  className="workspace-app-popover is-align-left app-frame-stale-popover"
+                  className="workspace-app-popover app-frame-stale-popover"
                   onPointerDown={(event) => event.stopPropagation()}
                 >
                   <p className="app-frame-stale-message">
@@ -584,7 +547,7 @@ export function WorkspaceAppView({
                     <pre className="app-frame-stale-pre">{failedReload.detail}</pre>
                   </details>
                 </div>
-              )}
+              </AnchoredPopover>
             </div>
           )}
 
@@ -845,53 +808,63 @@ export function WorkspaceAppView({
                   onClick={() => {
                     const next = !saveOpen;
                     closeAllMenus();
+                    setSaveFromMore(false);
                     setSaveOpen(next);
                   }}
                 >
                   <BookmarkPlus size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
-                {saveOpen && (
-                  <form
-                    className="workspace-app-popover"
-                    aria-label="Save app to workspace"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void handleSave();
-                    }}
-                  >
-                    <input
-                      type="text"
-                      className="workspace-app-input"
-                      aria-label="Save app title"
-                      value={saveTitle}
-                      onChange={(event) => setSaveTitle(event.target.value)}
-                    />
-                    <input
-                      type="text"
-                      className="workspace-app-input"
-                      aria-label="Save app slug"
-                      value={saveSlug}
-                      onChange={(event) => setSaveSlug(event.target.value)}
-                    />
-                    <div className="workspace-app-card-actions">
-                      <button
-                        type="submit"
-                        className="workspace-app-btn is-primary"
-                        disabled={busyAction === "save"}
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className="workspace-app-btn"
-                        onClick={() => setSaveOpen(false)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                )}
               </div>
+            )}
+
+            {!app.saved && (
+              <AnchoredPopover
+                open={saveOpen}
+                anchor={saveFromMore || isFloating ? moreAnchorRef : saveAnchorRef}
+                placement="bottom-end"
+                gap={6}
+                onClose={() => setSaveOpen(false)}
+              >
+                <form
+                  className="workspace-app-popover"
+                  aria-label="Save app to workspace"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void handleSave();
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="workspace-app-input"
+                    aria-label="Save app title"
+                    value={saveTitle}
+                    onChange={(event) => setSaveTitle(event.target.value)}
+                  />
+                  <input
+                    type="text"
+                    className="workspace-app-input"
+                    aria-label="Save app slug"
+                    value={saveSlug}
+                    onChange={(event) => setSaveSlug(event.target.value)}
+                  />
+                  <div className="workspace-app-card-actions">
+                    <button
+                      type="submit"
+                      className="workspace-app-btn is-primary"
+                      disabled={busyAction === "save"}
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      className="workspace-app-btn"
+                      onClick={() => setSaveOpen(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              </AnchoredPopover>
             )}
 
             <div ref={moreAnchorRef} className="workspace-app-popover-anchor">
@@ -911,193 +884,206 @@ export function WorkspaceAppView({
               >
                 <MoreVertical size={14} strokeWidth={2} aria-hidden="true" />
               </button>
-                {moreMenuOpen && (
-                  <div
-                    role="menu"
-                    aria-label="App more actions"
-                    className="workspace-app-popover"
-                  >
-                    {mode === "full" && dockedCount > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="workspace-app-dock-top-item"
-                          className="workspace-app-menu-item"
-                          onClick={() => triggerDockRight("top")}
-                        >
-                          <span className="workspace-app-menu-item-label">
-                            <ArrowUp size={13} aria-hidden="true" />
-                            <span>Dock right (top)</span>
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="workspace-app-dock-bottom-item"
-                          className="workspace-app-menu-item"
-                          onClick={() => triggerDockRight("bottom")}
-                        >
-                          <span className="workspace-app-menu-item-label">
-                            <ArrowDown size={13} aria-hidden="true" />
-                            <span>Dock right (bottom)</span>
-                          </span>
-                        </button>
-                      </>
-                    )}
-                    {isStackedDock && (
-                      <>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="workspace-app-move-up-item"
-                          className="workspace-app-menu-item"
-                          disabled={!canMoveUp}
-                          onClick={() => {
-                            setMoreMenuOpen(false);
-                            onMoveDocked?.("up");
-                          }}
-                        >
-                          <span className="workspace-app-menu-item-label">
-                            <ArrowUp size={13} aria-hidden="true" />
-                            <span>Move up</span>
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="workspace-app-move-down-item"
-                          className="workspace-app-menu-item"
-                          disabled={!canMoveDown}
-                          onClick={() => {
-                            setMoreMenuOpen(false);
-                            onMoveDocked?.("down");
-                          }}
-                        >
-                          <span className="workspace-app-menu-item-label">
-                            <ArrowDown size={13} aria-hidden="true" />
-                            <span>Move down</span>
-                          </span>
-                        </button>
-                      </>
-                    )}
-                    {isDetached && (
+              <AnchoredPopover
+                open={moreMenuOpen}
+                anchor={moreAnchorRef}
+                placement="bottom-end"
+                gap={6}
+                onClose={() => setMoreMenuOpen(false)}
+              >
+                <div
+                  role="menu"
+                  aria-label="App more actions"
+                  className="workspace-app-popover"
+                >
+                  {mode === "full" && dockedCount > 0 && (
+                    <>
                       <button
                         type="button"
                         role="menuitem"
-                        data-testid="workspace-app-redock-right-item"
-                        className="workspace-app-menu-item workspace-app-narrow-only-item"
-                        onClick={() => {
-                          closeAllMenus();
-                          onRedockRightInDomios?.();
-                        }}
+                        data-testid="workspace-app-dock-top-item"
+                        className="workspace-app-menu-item"
+                        onClick={() => triggerDockRight("top")}
                       >
                         <span className="workspace-app-menu-item-label">
-                          <PanelRight size={13} aria-hidden="true" />
-                          <span>Dock right in Domios</span>
+                          <ArrowUp size={13} aria-hidden="true" />
+                          <span>Dock right (top)</span>
                         </span>
                       </button>
-                    )}
-                    {!app.saved && (
                       <button
                         type="button"
                         role="menuitem"
+                        data-testid="workspace-app-dock-bottom-item"
                         className="workspace-app-menu-item"
+                        onClick={() => triggerDockRight("bottom")}
+                      >
+                        <span className="workspace-app-menu-item-label">
+                          <ArrowDown size={13} aria-hidden="true" />
+                          <span>Dock right (bottom)</span>
+                        </span>
+                      </button>
+                    </>
+                  )}
+                  {isStackedDock && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="workspace-app-move-up-item"
+                        className="workspace-app-menu-item"
+                        disabled={!canMoveUp}
                         onClick={() => {
                           setMoreMenuOpen(false);
-                          setSaveOpen(true);
+                          onMoveDocked?.("up");
                         }}
                       >
                         <span className="workspace-app-menu-item-label">
-                          <BookmarkPlus size={13} aria-hidden="true" />
-                          <span>Save to workspace</span>
+                          <ArrowUp size={13} aria-hidden="true" />
+                          <span>Move up</span>
                         </span>
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="workspace-app-move-down-item"
+                        className="workspace-app-menu-item"
+                        disabled={!canMoveDown}
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          onMoveDocked?.("down");
+                        }}
+                      >
+                        <span className="workspace-app-menu-item-label">
+                          <ArrowDown size={13} aria-hidden="true" />
+                          <span>Move down</span>
+                        </span>
+                      </button>
+                    </>
+                  )}
+                  {isDetached && (
                     <button
                       type="button"
                       role="menuitem"
-                      className="workspace-app-menu-item"
-                      onClick={() => void handleCopyUrl()}
+                      data-testid="workspace-app-redock-right-item"
+                      className="workspace-app-menu-item workspace-app-narrow-only-item"
+                      onClick={() => {
+                        closeAllMenus();
+                        onRedockRightInDomios?.();
+                      }}
                     >
                       <span className="workspace-app-menu-item-label">
-                        <Copy size={13} aria-hidden="true" />
-                        <span>Copy URL</span>
+                        <PanelRight size={13} aria-hidden="true" />
+                        <span>Dock right in Domios</span>
                       </span>
                     </button>
+                  )}
+                  {!app.saved && (
                     <button
                       type="button"
                       role="menuitem"
                       className="workspace-app-menu-item"
                       onClick={() => {
                         setMoreMenuOpen(false);
-                        setHandlesOpen(true);
+                        setSaveFromMore(true);
+                        setSaveOpen(true);
                       }}
                     >
                       <span className="workspace-app-menu-item-label">
-                        <Link2 size={13} aria-hidden="true" />
-                        <span>Open handles</span>
-                      </span>
-                      <span className="workspace-app-menu-item-meta">
-                        {(app.open_handles ?? []).length}
+                        <BookmarkPlus size={13} aria-hidden="true" />
+                        <span>Save to workspace</span>
                       </span>
                     </button>
-                    <div className="workspace-app-menu-divider" role="separator" />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="workspace-app-stop-item"
-                      className="workspace-app-menu-item"
-                      style={{ color: "var(--ct-red)" }}
-                      disabled={busyAction === "stop"}
-                      onClick={() => void handleStop()}
-                    >
-                      <span className="workspace-app-menu-item-label">
-                        <Square size={13} aria-hidden="true" />
-                        <span>Stop app</span>
-                      </span>
-                    </button>
-                  </div>
-                )}
-                {handlesOpen && (
-                  <form
-                    className="workspace-app-popover"
-                    aria-label="Edit app open handles"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void handleSaveHandles();
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="workspace-app-menu-item"
+                    onClick={() => void handleCopyUrl()}
+                  >
+                    <span className="workspace-app-menu-item-label">
+                      <Copy size={13} aria-hidden="true" />
+                      <span>Copy URL</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="workspace-app-menu-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setHandlesOpen(true);
                     }}
                   >
-                    <label className="workspace-app-popover-label" htmlFor={`handles-${app.app_id}`}>
-                      Open handles (comma-separated)
-                    </label>
-                    <input
-                      id={`handles-${app.app_id}`}
-                      type="text"
-                      className="workspace-app-input"
-                      aria-label="Open handles"
-                      placeholder="e.g. alert, checkin"
-                      value={handlesDraft}
-                      onChange={(event) => setHandlesDraft(event.target.value)}
-                    />
-                    <div className="workspace-app-card-actions">
-                      <button
-                        type="submit"
-                        className="workspace-app-btn is-primary"
-                        disabled={busyAction === "handles"}
-                      >
-                        Apply
-                      </button>
-                      <button
-                        type="button"
-                        className="workspace-app-btn"
-                        onClick={() => setHandlesOpen(false)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                )}
+                    <span className="workspace-app-menu-item-label">
+                      <Link2 size={13} aria-hidden="true" />
+                      <span>Open handles</span>
+                    </span>
+                    <span className="workspace-app-menu-item-meta">
+                      {(app.open_handles ?? []).length}
+                    </span>
+                  </button>
+                  <div className="workspace-app-menu-divider" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="workspace-app-stop-item"
+                    className="workspace-app-menu-item"
+                    style={{ color: "var(--ct-red)" }}
+                    disabled={busyAction === "stop"}
+                    onClick={() => void handleStop()}
+                  >
+                    <span className="workspace-app-menu-item-label">
+                      <Square size={13} aria-hidden="true" />
+                      <span>Stop app</span>
+                    </span>
+                  </button>
+                </div>
+              </AnchoredPopover>
+              <AnchoredPopover
+                open={handlesOpen}
+                anchor={moreAnchorRef}
+                placement="bottom-end"
+                gap={6}
+                onClose={() => setHandlesOpen(false)}
+              >
+                <form
+                  className="workspace-app-popover"
+                  aria-label="Edit app open handles"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void handleSaveHandles();
+                  }}
+                >
+                  <label className="workspace-app-popover-label" htmlFor={`handles-${app.app_id}`}>
+                    Open handles (comma-separated)
+                  </label>
+                  <input
+                    id={`handles-${app.app_id}`}
+                    type="text"
+                    className="workspace-app-input"
+                    aria-label="Open handles"
+                    placeholder="e.g. alert, checkin"
+                    value={handlesDraft}
+                    onChange={(event) => setHandlesDraft(event.target.value)}
+                  />
+                  <div className="workspace-app-card-actions">
+                    <button
+                      type="submit"
+                      className="workspace-app-btn is-primary"
+                      disabled={busyAction === "handles"}
+                    >
+                      Apply
+                    </button>
+                    <button
+                      type="button"
+                      className="workspace-app-btn"
+                      onClick={() => setHandlesOpen(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              </AnchoredPopover>
             </div>
 
             {!isDetached && mode !== "full" && (
