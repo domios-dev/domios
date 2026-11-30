@@ -27,7 +27,9 @@ import {
   type WorkspaceAppSurfaceProps,
 } from "./WorkspaceAppSurface";
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
+import { WorkspaceAppDragCardOverlay } from "./WorkspaceAppDragCardOverlay";
 import { detachedAppDragStore, processDetachedWindowDragEvent } from "./detachedAppDragStore";
+import { ensureMainWindowMetricsSubscribed } from "./mainWindowMetrics";
 import { useWorkspaceAppFocus } from "./useWorkspaceAppFocus";
 import {
   edgeSnapResultsEqual,
@@ -175,6 +177,7 @@ export function WorkspaceAppHostLayer({
   }, []);
 
   useEffect(() => {
+    ensureMainWindowMetricsSubscribed();
     return surfaceDragOverlayStore.registerShellBoundsGetter(getShellBounds);
   }, [getShellBounds]);
 
@@ -874,6 +877,19 @@ export function WorkspaceAppHostLayer({
     [handleModeChange],
   );
 
+  const activeAppsByIdRef = useRef(activeAppsById);
+  activeAppsByIdRef.current = activeAppsById;
+
+  useEffect(() => {
+    return surfaceDragOverlayStore.registerAppTearOffHandler((appId, bounds) => {
+      const targetApp =
+        activeAppsByIdRef.current.get(appId) ?? lastKnownAppsRef.current.get(appId) ?? null;
+      if (!targetApp) return false;
+      handlePopOut(targetApp, bounds);
+      return true;
+    });
+  }, [handlePopOut]);
+
   const handleBringToFront = useCallback((appId: string) => {
     workspaceAppWindowStore.bringToFront(appId);
   }, []);
@@ -1088,6 +1104,8 @@ export function WorkspaceAppHostLayer({
         snap={activeSnapPreview}
         dragActive={anySnapDragActive}
       />
+
+      <WorkspaceAppDragCardOverlay />
 
       <div className="workspace-app-surfaces-layer" data-testid="workspace-app-surfaces-layer">
         {mountedSurfaces.map(({ app, mode, floating, edgeAnchor, visible }) => (

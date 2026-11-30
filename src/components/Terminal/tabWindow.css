@@ -109,6 +109,12 @@
 .ct-tab-drag-crossfade {
   position: relative;
   pointer-events: none;
+  opacity: 1;
+  transition: opacity 120ms ease;
+}
+
+.ct-tab-drag-crossfade[data-tear-off-armed="true"] {
+  opacity: 0.85;
 }
 
 .ct-tab-drag-crossfade__layer {

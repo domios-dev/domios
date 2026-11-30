@@ -11,19 +11,13 @@ import {
 import type { ActiveAppInstance } from "../../lib/workspaceApps";
 import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { saveRememberedLiveTranscriptRect } from "../Terminal/liveTranscriptWindowModel";
+import { useWorkspaceAppHeaderDrag } from "./useWorkspaceAppHeaderDrag";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
-import {
-  computeTearOffDetachedBounds,
-  computeUnsnapFloatingRect,
-  resolveEdgeSnap,
-  shouldTearOffToDetachedWindow,
-  UNSNAP_DRAG_THRESHOLD_PX,
-  type DockSnapContext,
-  type EdgeSnapResult,
-  type ShellBounds,
-  type StickyEdgeAnchor,
+import type {
+  EdgeSnapResult,
+  ShellBounds,
+  StickyEdgeAnchor,
 } from "./workspaceAppEdgeSnapModel";
-import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
 import {
   DEFAULT_VIEWPORT,
   SPLIT_DIVIDER_WIDTH,
@@ -37,7 +31,6 @@ import {
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
 
 const KEYBOARD_STEP_PX = 24;
-const NO_SNAP: EdgeSnapResult = { kind: "none" };
 
 function currentViewport(): ViewportSize {
   if (typeof window === "undefined") return DEFAULT_VIEWPORT;
@@ -45,11 +38,6 @@ function currentViewport(): ViewportSize {
     width: window.innerWidth || DEFAULT_VIEWPORT.width,
     height: window.innerHeight || DEFAULT_VIEWPORT.height,
   };
-}
-
-function isInteractiveTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return Boolean(target.closest("button, input, textarea, select, a, [role='menu'], form"));
 }
 
 export interface DockedSlotLayout {
@@ -114,15 +102,36 @@ export function WorkspaceAppSurface({
   onClose,
   onStop,
 }: WorkspaceAppSurfaceProps) {
-  const [dragging, setDragging] = useState(false);
   const [exiting, setExiting] = useState(false);
   const isLiveTranscript = isLiveTranscriptApp(app);
-  const cleanupRef = useRef<(() => void) | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
   const surfaceNodeRef = useRef<HTMLDivElement | null>(null);
   const appRef = useRef(app);
   appRef.current = app;
   const getShellBoundsRef = useRef(getShellBounds);
   getShellBoundsRef.current = getShellBounds;
+
+  const {
+    dragging,
+    tearOffArmed,
+    morphingToCard,
+    morphRestoring,
+    clearMorphRestoring,
+    handleHeaderPointerDown,
+  } = useWorkspaceAppHeaderDrag({
+    app,
+    mode,
+    floating,
+    edgeAnchor,
+    surfaceNodeRef,
+    getShellBounds,
+    onBringToFront,
+    onDockRight,
+    onStickFloating,
+    onTearOffToDetached,
+    onSnapPreviewChange,
+    onInteractionChange,
+  });
 
   useEffect(() => {
     setExiting(false);
@@ -130,8 +139,8 @@ export function WorkspaceAppSurface({
 
   useEffect(() => {
     return () => {
-      cleanupRef.current?.();
-      cleanupRef.current = null;
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
     };
   }, []);
 
@@ -141,423 +150,6 @@ export function WorkspaceAppSurface({
       onSurfaceRef?.(app.app_id, node);
     },
     [app.app_id, onSurfaceRef],
-  );
-
-  const readLiveDockContext = useCallback((): DockSnapContext => {
-    const snap = workspaceAppWindowStore.get();
-    return {
-      splitWidth: snap.splitWidth,
-      dockedCount: snap.dockedRightOrder.length,
-      dockedRatios: snap.dockedRightRatios,
-    };
-  }, []);
-
-  const handleHeaderPointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLElement>) => {
-      if (
-        (mode !== "floating" && mode !== "docked") ||
-        event.button !== 0 ||
-        isInteractiveTarget(event.target)
-      ) {
-        return;
-      }
-
-      const startX = event.clientX;
-      const startY = event.clientY;
-      const startFloatingW = floating.width;
-      const startFloatingH = floating.height;
-      const headerEl = event.currentTarget;
-      const pointerId = event.pointerId;
-      const releaseCapture = () => {
-        try {
-          if (headerEl.hasPointerCapture?.(pointerId)) {
-            headerEl.releasePointerCapture?.(pointerId);
-          }
-        } catch {
-          // Ignore synthetic pointer events in tests.
-        }
-      };
-      const acquireCapture = () => {
-        try {
-          headerEl.setPointerCapture?.(pointerId);
-        } catch {
-          // Ignore synthetic pointer events in tests.
-        }
-      };
-      const screenPointFrom = (ev: PointerEvent) => {
-        const hasScreen =
-          typeof ev.screenX === "number" &&
-          typeof ev.screenY === "number" &&
-          (ev.screenX !== 0 || ev.screenY !== 0);
-        return hasScreen
-          ? { x: ev.screenX, y: ev.screenY }
-          : { x: (window.screenX || 0) + ev.clientX, y: (window.screenY || 0) + ev.clientY };
-      };
-
-      if (mode === "floating") {
-        event.preventDefault();
-        acquireCapture();
-        onBringToFront(app.app_id);
-
-        const originX = floating.x;
-        const originY = floating.y;
-        const grabOffsetX = Math.max(0, Math.min(startFloatingW, startX - originX));
-        const grabOffsetY = Math.max(0, startY - originY);
-        let lastRect: FloatingAppRect = {
-          x: originX,
-          y: originY,
-          width: startFloatingW,
-          height: startFloatingH,
-        };
-        let tornOff = false;
-
-        setDragging(true);
-        onInteractionChange(true);
-
-        const tearOffNow = (ev: PointerEvent) => {
-          tornOff = true;
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-          window.removeEventListener("pointercancel", onCancel);
-          releaseCapture();
-          cleanupRef.current = null;
-          setDragging(false);
-          onInteractionChange(false);
-          onSnapPreviewChange(NO_SNAP);
-          onTearOffToDetached(
-            appRef.current,
-            computeTearOffDetachedBounds({
-              pointerScreen: screenPointFrom(ev),
-              grabOffsetX,
-              grabOffsetY,
-              floatingSize: { width: startFloatingW, height: startFloatingH },
-            }),
-          );
-        };
-
-        const onMove = (moveEvent: PointerEvent) => {
-          if (tornOff) return;
-          const vp = currentViewport();
-          if (
-            shouldTearOffToDetachedWindow({
-              pointer: { x: moveEvent.clientX, y: moveEvent.clientY },
-              viewport: vp,
-              nativeWindowsSupported: isNativeDesktopAppWindowsSupported(),
-            })
-          ) {
-            tearOffNow(moveEvent);
-            return;
-          }
-          const shellRect = getShellBoundsRef.current();
-          const nextRect: FloatingAppRect = {
-            x: originX + (moveEvent.clientX - startX),
-            y: originY + (moveEvent.clientY - startY),
-            width: startFloatingW,
-            height: startFloatingH,
-          };
-          lastRect = nextRect;
-          workspaceAppWindowStore.updateFloatingRect(app.app_id, nextRect, vp, {
-            persist: false,
-            edgeAnchor: null,
-            shellRect,
-          });
-          const liveRect = workspaceAppWindowStore.get().entries[app.app_id]?.floating ?? nextRect;
-          const snap = resolveEdgeSnap({
-            pointer: { x: moveEvent.clientX, y: moveEvent.clientY },
-            windowRect: liveRect,
-            shellRect,
-            dock: readLiveDockContext(),
-            source: "floating",
-          });
-          onSnapPreviewChange(snap);
-        };
-
-        const finish = (endEvent: PointerEvent, commitSnap: boolean) => {
-          if (tornOff) return;
-          const vp = currentViewport();
-          if (
-            commitSnap &&
-            shouldTearOffToDetachedWindow({
-              pointer: { x: endEvent.clientX, y: endEvent.clientY },
-              viewport: vp,
-              nativeWindowsSupported: isNativeDesktopAppWindowsSupported(),
-            })
-          ) {
-            tearOffNow(endEvent);
-            return;
-          }
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-          window.removeEventListener("pointercancel", onCancel);
-          releaseCapture();
-          cleanupRef.current = null;
-          setDragging(false);
-          onInteractionChange(false);
-          onSnapPreviewChange(NO_SNAP);
-
-          const shellRect = getShellBoundsRef.current();
-          const finalRect: FloatingAppRect = {
-            x: originX + (endEvent.clientX - startX),
-            y: originY + (endEvent.clientY - startY),
-            width: startFloatingW,
-            height: startFloatingH,
-          };
-          const liveRect =
-            workspaceAppWindowStore.get().entries[app.app_id]?.floating ?? lastRect ?? finalRect;
-          const snap = commitSnap
-            ? resolveEdgeSnap({
-                pointer: { x: endEvent.clientX, y: endEvent.clientY },
-                windowRect: liveRect,
-                shellRect,
-                dock: readLiveDockContext(),
-                source: "floating",
-              })
-            : NO_SNAP;
-
-          if (snap.kind === "dock-right") {
-            onDockRight(appRef.current, snap.position);
-          } else if (snap.kind === "stick") {
-            onStickFloating(appRef.current, snap.rect, snap.anchor);
-          } else {
-            workspaceAppWindowStore.updateFloatingRect(app.app_id, finalRect, vp, {
-              persist: true,
-              edgeAnchor: null,
-              shellRect,
-            });
-            workspaceAppWindowStore.persistLayout();
-            if (isLiveTranscriptApp(appRef.current)) {
-              const saved = workspaceAppWindowStore.get().entries[app.app_id]?.floating ?? finalRect;
-              saveRememberedLiveTranscriptRect(saved);
-            }
-          }
-        };
-
-        const onUp = (upEvent: PointerEvent) => finish(upEvent, true);
-        const onCancel = (cancelEvent: PointerEvent) => finish(cancelEvent, false);
-
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-        window.addEventListener("pointercancel", onCancel);
-        cleanupRef.current = () => {
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-          window.removeEventListener("pointercancel", onCancel);
-          releaseCapture();
-          setDragging(false);
-          onInteractionChange(false);
-          onSnapPreviewChange(NO_SNAP);
-        };
-        return;
-      }
-
-      // Docked pane header: un-snap to floating only after moving past UNSNAP_DRAG_THRESHOLD_PX.
-      const surfaceBounds = surfaceNodeRef.current?.getBoundingClientRect();
-      const grabRelativeX =
-        surfaceBounds && surfaceBounds.width > 0
-          ? Math.max(0, Math.min(1, (startX - surfaceBounds.left) / surfaceBounds.width))
-          : 0.5;
-      const grabOffsetY = surfaceBounds ? Math.max(0, startY - surfaceBounds.top) : 16;
-
-      let unsnapped = false;
-      let tornOff = false;
-      let lastRect: FloatingAppRect = {
-        x: floating.x,
-        y: floating.y,
-        width: startFloatingW,
-        height: startFloatingH,
-      };
-
-      const tearOffDockedNow = (ev: PointerEvent) => {
-        tornOff = true;
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onCancel);
-        releaseCapture();
-        cleanupRef.current = null;
-        setDragging(false);
-        onInteractionChange(false);
-        onSnapPreviewChange(NO_SNAP);
-        onTearOffToDetached(
-          appRef.current,
-          computeTearOffDetachedBounds({
-            pointerScreen: screenPointFrom(ev),
-            grabOffsetX: grabRelativeX * startFloatingW,
-            grabOffsetY,
-            floatingSize: { width: startFloatingW, height: startFloatingH },
-          }),
-        );
-      };
-
-      const onMove = (moveEvent: PointerEvent) => {
-        if (tornOff) return;
-        const dx = moveEvent.clientX - startX;
-        const dy = moveEvent.clientY - startY;
-        const vp = currentViewport();
-        const shellRect = getShellBoundsRef.current();
-
-        if (!unsnapped) {
-          if (Math.hypot(dx, dy) < UNSNAP_DRAG_THRESHOLD_PX) return;
-          unsnapped = true;
-          acquireCapture();
-          if (
-            shouldTearOffToDetachedWindow({
-              pointer: { x: moveEvent.clientX, y: moveEvent.clientY },
-              viewport: vp,
-              nativeWindowsSupported: isNativeDesktopAppWindowsSupported(),
-            })
-          ) {
-            tearOffDockedNow(moveEvent);
-            return;
-          }
-          const nextRect = computeUnsnapFloatingRect(
-            { x: moveEvent.clientX, y: moveEvent.clientY },
-            grabRelativeX,
-            grabOffsetY,
-            { width: startFloatingW, height: startFloatingH },
-            shellRect,
-          );
-          lastRect = nextRect;
-          workspaceAppWindowStore.unsnapDockedToFloating(
-            app.app_id,
-            app.workspace_id,
-            nextRect,
-            vp,
-            { persist: false },
-          );
-          setDragging(true);
-          onInteractionChange(true);
-        } else {
-          if (
-            shouldTearOffToDetachedWindow({
-              pointer: { x: moveEvent.clientX, y: moveEvent.clientY },
-              viewport: vp,
-              nativeWindowsSupported: isNativeDesktopAppWindowsSupported(),
-            })
-          ) {
-            tearOffDockedNow(moveEvent);
-            return;
-          }
-          const nextRect = computeUnsnapFloatingRect(
-            { x: moveEvent.clientX, y: moveEvent.clientY },
-            grabRelativeX,
-            grabOffsetY,
-            { width: startFloatingW, height: startFloatingH },
-            shellRect,
-          );
-          lastRect = nextRect;
-          workspaceAppWindowStore.updateFloatingRect(app.app_id, nextRect, vp, {
-            persist: false,
-            edgeAnchor: null,
-            shellRect,
-          });
-        }
-
-        const liveRect = workspaceAppWindowStore.get().entries[app.app_id]?.floating ?? lastRect;
-        const snap = resolveEdgeSnap({
-          pointer: { x: moveEvent.clientX, y: moveEvent.clientY },
-          windowRect: liveRect,
-          shellRect,
-          dock: readLiveDockContext(),
-          source: "floating",
-        });
-        onSnapPreviewChange(snap);
-      };
-
-      const finish = (endEvent: PointerEvent, commitSnap: boolean) => {
-        if (tornOff) return;
-        const vp = currentViewport();
-        if (
-          unsnapped &&
-          commitSnap &&
-          shouldTearOffToDetachedWindow({
-            pointer: { x: endEvent.clientX, y: endEvent.clientY },
-            viewport: vp,
-            nativeWindowsSupported: isNativeDesktopAppWindowsSupported(),
-          })
-        ) {
-          tearOffDockedNow(endEvent);
-          return;
-        }
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onCancel);
-        releaseCapture();
-        cleanupRef.current = null;
-
-        if (!unsnapped) return;
-
-        setDragging(false);
-        onInteractionChange(false);
-        onSnapPreviewChange(NO_SNAP);
-
-        const shellRect = getShellBoundsRef.current();
-        const finalRect = computeUnsnapFloatingRect(
-          { x: endEvent.clientX, y: endEvent.clientY },
-          grabRelativeX,
-          grabOffsetY,
-          { width: startFloatingW, height: startFloatingH },
-          shellRect,
-        );
-        const liveRect =
-          workspaceAppWindowStore.get().entries[app.app_id]?.floating ?? lastRect ?? finalRect;
-        const snap = commitSnap
-          ? resolveEdgeSnap({
-              pointer: { x: endEvent.clientX, y: endEvent.clientY },
-              windowRect: liveRect,
-              shellRect,
-              dock: readLiveDockContext(),
-              source: "floating",
-            })
-          : NO_SNAP;
-
-        if (snap.kind === "dock-right") {
-          onDockRight(appRef.current, snap.position);
-        } else if (snap.kind === "stick") {
-          onStickFloating(appRef.current, snap.rect, snap.anchor);
-        } else {
-          workspaceAppWindowStore.updateFloatingRect(app.app_id, finalRect, vp, {
-            persist: true,
-            edgeAnchor: null,
-            shellRect,
-          });
-          workspaceAppWindowStore.persistLayout();
-        }
-      };
-
-      const onUp = (upEvent: PointerEvent) => finish(upEvent, true);
-      const onCancel = (cancelEvent: PointerEvent) => finish(cancelEvent, false);
-
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onCancel);
-      cleanupRef.current = () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onCancel);
-        releaseCapture();
-        if (unsnapped) {
-          setDragging(false);
-          onInteractionChange(false);
-          onSnapPreviewChange(NO_SNAP);
-        }
-      };
-    },
-    [
-      app.app_id,
-      app.workspace_id,
-      floating.height,
-      floating.width,
-      floating.x,
-      floating.y,
-      mode,
-      onBringToFront,
-      onDockRight,
-      onInteractionChange,
-      onSnapPreviewChange,
-      onStickFloating,
-      onTearOffToDetached,
-      readLiveDockContext,
-    ],
   );
 
   const handleResizePointerDown = useCallback(
@@ -596,7 +188,7 @@ export function WorkspaceAppSurface({
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
-        cleanupRef.current = null;
+        resizeCleanupRef.current = null;
         onInteractionChange(false);
         workspaceAppWindowStore.persistLayout();
         if (isLiveTranscriptApp(appRef.current)) {
@@ -608,7 +200,7 @@ export function WorkspaceAppSurface({
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
-      cleanupRef.current = finish;
+      resizeCleanupRef.current = finish;
     },
     [
       app.app_id,
@@ -739,11 +331,19 @@ export function WorkspaceAppSurface({
       data-live-transcript={isLiveTranscript ? "true" : undefined}
       data-exiting={exiting ? "true" : undefined}
       data-dragging={dragging ? "true" : undefined}
+      data-tear-off-armed={tearOffArmed ? "true" : undefined}
+      data-morph-card={morphingToCard ? "true" : undefined}
+      data-morph-restore={morphRestoring ? "true" : undefined}
       data-edge-anchor={mode === "floating" && edgeAnchor ? edgeAnchor : undefined}
       data-dock-index={dockedSlot ? String(dockedSlot.index) : undefined}
       className={`workspace-app-surface is-${mode}`}
       style={surfaceStyle}
       onPointerDown={mode === "floating" ? () => onBringToFront(app.app_id) : undefined}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget && event.animationName === "app-surface-morph-restore") {
+          clearMorphRestoring();
+        }
+      }}
     >
       <WorkspaceAppView
         app={app}

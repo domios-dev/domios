@@ -31,7 +31,7 @@ import {
 } from "../Sidebar/sortable";
 import { AppIcon } from "./appIcons";
 import { appCardTarget, isAppCardDrag, type AppCardDragData } from "./appCardDropModel";
-import { detachedAppDragStore, useDetachedAppDrag } from "./detachedAppDragStore";
+import { detachedAppDragStore, detachedOwnerTarget, useDetachedAppDrag } from "./detachedAppDragStore";
 import {
   buildRunningAppMenuItems,
   buildSavedAppMenuItems,
@@ -274,7 +274,9 @@ export function ScopedAppsSidebarSection({
   const detachedTarget = Boolean(
     detachedDrag.active &&
       detachedDrag.source &&
-      appCardTarget("scope", dropData, detachedDrag.source),
+      (detachedDrag.allowSameScope
+        ? detachedOwnerTarget("scope", dropData)
+        : appCardTarget("scope", dropData, detachedDrag.source)),
   );
   const { setNodeRef: setDropRef, isOver } = useDroppable({
     id: targetId,

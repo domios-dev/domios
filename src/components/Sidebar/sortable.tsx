@@ -25,6 +25,11 @@ import {
 import { sidebarDropEdge, sidebarDropTarget } from "./sidebarDropGeometry";
 import { trackComposerMentionDrop } from "./composerMentionDrop";
 import {
+  startAppSidebarDragOut,
+  appSidebarDragOutStore,
+  type AppSidebarDragTracker,
+} from "./appSidebarDragOut";
+import {
   startTabSidebarDragOut,
   tabSidebarDragOutStore,
   type TabSidebarDragTracker,
@@ -74,7 +79,11 @@ export function SortableRow({
     !hidden &&
     detachedDrag.active &&
     Boolean(detachedDrag.source) &&
-    Boolean(detachedOwnerTarget(id, data));
+    Boolean(
+      detachedDrag.allowSameScope
+        ? detachedOwnerTarget(id, data)
+        : appCardTarget(id, data, detachedDrag.source ?? undefined),
+    );
 
   const nodeRef = useRef<HTMLDivElement | null>(null);
   const unregisterRef = useRef<(() => void) | null>(null);
@@ -210,9 +219,11 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
   );
   const finishMentionDrop = useRef<ReturnType<typeof trackComposerMentionDrop> | null>(null);
   const tabDragOut = useRef<TabSidebarDragTracker | null>(null);
+  const appDragOut = useRef<AppSidebarDragTracker | null>(null);
   useEffect(() => () => {
     finishMentionDrop.current?.();
     tabDragOut.current?.cancel();
+    appDragOut.current?.cancel();
   }, []);
 
   const onDragEnd = useMemo(
@@ -226,9 +237,11 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
       const tabId = String(event.active.id).startsWith("tab:") ? rawId(String(event.active.id)) : undefined;
       const dropped = finishMentionDrop.current?.(tabId);
       finishMentionDrop.current = null;
-      const draggedOut = tabDragOut.current?.finish(!dropped) ?? false;
+      const draggedOutTab = tabDragOut.current?.finish(!dropped) ?? false;
       tabDragOut.current = null;
-      if (!dropped && !draggedOut && handlersRef.current) commitSidebarDrag(event, handlersRef.current);
+      const draggedOutApp = appDragOut.current?.finish(!dropped) ?? false;
+      appDragOut.current = null;
+      if (!dropped && !draggedOutTab && !draggedOutApp && handlersRef.current) commitSidebarDrag(event, handlersRef.current);
     },
     [handlersRef],
   );
@@ -243,6 +256,7 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
       onDragStart={event => {
         finishMentionDrop.current?.();
         tabDragOut.current?.cancel();
+        appDragOut.current?.cancel();
         const activeData = event.active.data.current as SortableGroupData | undefined;
         const appCard = isAppCardDrag(activeData);
         finishMentionDrop.current = appCard ? null : trackComposerMentionDrop();
@@ -250,12 +264,17 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
         tabDragOut.current = !appCard && activeId.startsWith(TAB_PREFIX)
           ? startTabSidebarDragOut({ tabId: rawId(activeId), workspaceId: activeData?.workspaceId ?? "" })
           : null;
+        appDragOut.current = !appCard && activeId.startsWith(APP_PREFIX)
+          ? startAppSidebarDragOut({ appId: rawId(activeId), workspaceId: activeData?.workspaceId ?? "" })
+          : null;
       }}
       onDragCancel={() => {
         finishMentionDrop.current?.();
         finishMentionDrop.current = null;
         tabDragOut.current?.cancel();
         tabDragOut.current = null;
+        appDragOut.current?.cancel();
+        appDragOut.current = null;
       }}
     >
       {children}
@@ -264,10 +283,13 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
   );
 }
 
-/** Tab rows travel only vertically inside the sidebar; crossing 8px past its right edge releases horizontal travel. */
+/** Tab and app rows travel only vertically inside the sidebar; crossing 8px past its right edge releases horizontal travel. */
 export const lockListRowsToVerticalAxis: Modifier = ({ active, transform }) => {
   if (isAppCardDrag(active?.data.current)) return transform;
   if (active && String(active.id).startsWith(TAB_PREFIX) && tabSidebarDragOutStore.get().detachedFromSidebar) {
+    return transform;
+  }
+  if (active && String(active.id).startsWith(APP_PREFIX) && appSidebarDragOutStore.get().detachedFromSidebar) {
     return transform;
   }
   const group = (active?.data.current as SortableGroupData | undefined)?.group;
@@ -372,6 +394,9 @@ export const sameGroupCollision: CollisionDetection = (args) => {
     }).slice(0, 1);
   }
   const activeData = args.active.data.current as SortableGroupData | undefined;
+  if (String(args.active.id).startsWith(APP_PREFIX) && appSidebarDragOutStore.get().detachedFromSidebar) {
+    return [];
+  }
   if (activeData?.group === "app") return appDragCollision(args, activeData);
   if (String(args.active.id).startsWith(TAB_PREFIX) && tabSidebarDragOutStore.get().detachedFromSidebar) {
     return [];
@@ -398,6 +423,9 @@ export const sameGroupCollision: CollisionDetection = (args) => {
 export const keepBelowPinnedRows: Modifier = ({ active, activeNodeRect, transform }) => {
   if (isAppCardDrag(active?.data.current)) return transform;
   if (active && String(active.id).startsWith(TAB_PREFIX) && tabSidebarDragOutStore.get().detachedFromSidebar) {
+    return transform;
+  }
+  if (active && String(active.id).startsWith(APP_PREFIX) && appSidebarDragOutStore.get().detachedFromSidebar) {
     return transform;
   }
   const data = active?.data.current as SortableGroupData | undefined;

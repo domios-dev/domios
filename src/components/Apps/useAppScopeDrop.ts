@@ -21,7 +21,11 @@ export function useAppScopeDrop(scope: AppScope, workspaceId: string, disabled =
     !disabled &&
     detachedDrag.active &&
     Boolean(detachedDrag.source) &&
-    Boolean(detachedOwnerTarget("scope", scopeData));
+    Boolean(
+      detachedDrag.allowSameScope
+        ? detachedOwnerTarget("scope", scopeData)
+        : appCardTarget("scope", scopeData, detachedDrag.source ?? undefined),
+    );
 
   const { setNodeRef, isOver } = useDroppable({
     id: targetId,

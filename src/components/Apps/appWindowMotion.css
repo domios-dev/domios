@@ -39,13 +39,56 @@
 
 .workspace-app-surface.is-floating {
   box-shadow: var(--ct-shadow-md);
-  transition: box-shadow 120ms ease;
+  transition: box-shadow 120ms ease, opacity 120ms ease;
   opacity: 1;
 }
 
 .workspace-app-surface.is-floating[data-dragging="true"] {
   box-shadow: var(--ct-shadow-xl);
   opacity: 1;
+}
+
+.workspace-app-surface.is-floating[data-tear-off-armed="true"] {
+  box-shadow: var(--ct-shadow-xl);
+  opacity: 0.85;
+  transition: opacity 120ms ease;
+}
+
+.workspace-app-surface.is-floating[data-morph-card="true"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.workspace-app-surface.is-floating[data-morph-restore="true"] {
+  animation: app-surface-morph-restore 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes app-surface-morph-restore {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.workspace-app-drag-card-overlay {
+  position: fixed;
+  z-index: 70;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: app-snap-ghost-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.workspace-app-drag-card-overlay[data-state="exiting"] {
+  opacity: 0;
+}
+
+.workspace-app-drag-card-overlay[data-tear-off-armed="true"] {
+  opacity: 0.85;
+  transition: opacity 120ms ease;
 }
 
 .workspace-app-surface.is-floating[data-live-transcript="true"] {
@@ -99,6 +142,11 @@
 
 .workspace-app-surface.is-floating[data-edge-anchor="bottom-left"] {
   border-radius: 0 12px 0 0;
+}
+
+.workspace-app-header[data-dragging="true"] {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .workspace-app-header.is-docked {
@@ -207,7 +255,24 @@
   }
 
   .workspace-app-surface.is-floating {
-    transition: none;
+    transition: opacity 120ms ease;
+  }
+
+  .workspace-app-surface.is-floating[data-morph-card="true"] {
+    transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .workspace-app-surface.is-floating[data-morph-restore="true"] {
+    animation: app-surface-morph-restore 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .workspace-app-drag-card-overlay {
+    transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    animation: app-snap-ghost-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .workspace-app-drag-card-overlay[data-tear-off-armed="true"] {
+    transition: opacity 120ms ease;
   }
 
   .workspace-app-surface.is-floating[data-live-transcript="true"] {
