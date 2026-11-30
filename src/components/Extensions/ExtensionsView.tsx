@@ -351,24 +351,16 @@ export function ExtensionsView({
       ? busy === "refresh-channel" || snapshotState.refreshing
       : appsData.loading;
 
-  const hasOpenSheet = Boolean(
-    (section === "plugins" && (selectedPluginId || selectedChannel)) ||
-      (section === "apps" && selectedAppId) ||
-      (section === "teams" && selectedTeamId),
-  );
-
   return (
     <div
       className="store-pane"
       data-testid="extensions-view"
       data-store-section={section}
-      data-sheet-open={hasOpenSheet ? "true" : undefined}
     >
       <StoreSheetHostContext.Provider value={sheetHost}>
         <div
           ref={scrollContainerRef}
           className="store-scroll"
-          data-sheet-open={hasOpenSheet ? "true" : undefined}
           onScroll={(event) => {
             const next = event.currentTarget.scrollTop > 0;
             if (next !== scrolled) setScrolled(next);
