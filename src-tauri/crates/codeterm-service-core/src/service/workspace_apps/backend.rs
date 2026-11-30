@@ -18,7 +18,11 @@ use super::validation::resolve_backend_cwd;
 const MAX_LOG_LINES: usize = 200;
 const MAX_LOG_BYTES: usize = 64 * 1024;
 const MAX_LINE_BYTES: usize = 4096;
+const MAX_STDERR_HEAD: usize = 4;
 const MAX_STDERR_TAIL: usize = 12;
+const STDERR_SUMMARY_TAIL_LINES: usize = 4;
+const MAX_STDERR_SUMMARY_BYTES: usize = 768;
+const MAX_PORT_BIND_ATTEMPTS: usize = 3;
 const PROBE_CONNECT_TIMEOUT: Duration = Duration::from_millis(150);
 const PROBE_IO_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -38,17 +42,28 @@ pub struct BackendLaunchContext<'a> {
 struct LogRing {
     lines: VecDeque<String>,
     total_bytes: usize,
-    stderr_tail: VecDeque<String>,
+    stderr_count: usize,
+    stderr_head: Vec<(usize, String)>,
+    stderr_tail: VecDeque<(usize, String)>,
 }
 
 impl LogRing {
     fn push(&mut self, line: String, is_stderr: bool) {
         let bounded = truncate_utf8(&line, MAX_LINE_BYTES);
         if is_stderr {
-            if self.stderr_tail.len() >= MAX_STDERR_TAIL {
-                self.stderr_tail.pop_front();
+            let trimmed = bounded.trim();
+            if !trimmed.is_empty() {
+                let seq = self.stderr_count;
+                self.stderr_count = self.stderr_count.saturating_add(1);
+                let entry = trimmed.to_string();
+                if self.stderr_head.len() < MAX_STDERR_HEAD {
+                    self.stderr_head.push((seq, entry.clone()));
+                }
+                if self.stderr_tail.len() >= MAX_STDERR_TAIL {
+                    self.stderr_tail.pop_front();
+                }
+                self.stderr_tail.push_back((seq, entry));
             }
-            self.stderr_tail.push_back(bounded.clone());
         }
         let formatted = if is_stderr {
             format!("[stderr] {bounded}")
@@ -76,23 +91,68 @@ impl LogRing {
     }
 
     fn stderr_summary(&self) -> Option<String> {
-        if self.stderr_tail.is_empty() {
+        if self.stderr_head.is_empty() && self.stderr_tail.is_empty() {
             return None;
         }
-        let joined = self
+        let head_last_seq = self.stderr_head.last().map(|(seq, _)| *seq);
+        let tail_slice: Vec<&(usize, String)> = self
             .stderr_tail
             .iter()
             .rev()
-            .take(6)
+            .take(STDERR_SUMMARY_TAIL_LINES)
             .collect::<Vec<_>>()
             .into_iter()
             .rev()
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(" | ");
+            .filter(|(seq, _)| head_last_seq.is_none_or(|last| *seq > last))
+            .collect();
+
+        let mut parts: Vec<&str> = self
+            .stderr_head
+            .iter()
+            .map(|(_, line)| line.as_str())
+            .collect();
+        if let (Some(last_head), Some((first_tail, _))) = (head_last_seq, tail_slice.first()) {
+            if *first_tail > last_head + 1 {
+                parts.push("...");
+            }
+        }
+        parts.extend(tail_slice.iter().map(|(_, line)| line.as_str()));
+
+        let joined = parts.join(" | ");
         let trimmed = joined.trim();
-        (!trimmed.is_empty()).then(|| truncate_utf8(trimmed, 512))
+        (!trimmed.is_empty()).then(|| truncate_utf8(trimmed, MAX_STDERR_SUMMARY_BYTES))
     }
+
+    fn has_port_bind_conflict(&self) -> bool {
+        if self
+            .stderr_summary()
+            .as_deref()
+            .is_some_and(is_port_bind_conflict)
+        {
+            return true;
+        }
+        self.lines.iter().any(|line| {
+            line.strip_prefix("[stderr] ")
+                .is_some_and(is_port_bind_conflict)
+        })
+    }
+}
+
+pub(crate) fn is_port_bind_conflict(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("eaddrinuse")
+        || lower.contains("address already in use")
+        || lower.contains("eacces")
+        || lower.contains("cannot assign requested address")
+        || lower.contains("only one usage of each socket address")
+        || lower.contains("os error 10048")
+        || lower.contains("os error 10013")
+        || lower.contains("winerror 10048")
+        || lower.contains("winerror 10013")
+    {
+        return true;
+    }
+    lower.contains("bind") && (lower.contains("failed") || lower.contains("listen"))
 }
 
 fn truncate_utf8(input: &str, max_bytes: usize) -> String {
@@ -123,82 +183,97 @@ impl ManagedBackend {
         spec: &AppBackendSpec,
         ctx: &BackendLaunchContext<'_>,
     ) -> Result<Arc<Self>, WorkspaceAppError> {
-        let port = allocate_loopback_port()?;
-        let (mut child, platform_handle) = spawn_backend_process(spec, ctx, port)?;
-
-        let logs = Arc::new(Mutex::new(LogRing::default()));
-        if let Some(stdout) = child.stdout.take() {
-            let _ = spawn_log_reader(stdout, Arc::clone(&logs), false, ctx.app_id);
-        }
-        let stderr_handle = child
-            .stderr
-            .take()
-            .and_then(|stderr| spawn_log_reader(stderr, Arc::clone(&logs), true, ctx.app_id));
-
         let timeout_ms = spec
             .startup_timeout_ms
             .unwrap_or(DEFAULT_BACKEND_STARTUP_TIMEOUT_MS)
             .min(MAX_BACKEND_STARTUP_TIMEOUT_MS);
-        let ready = wait_until_ready(
-            &mut child,
-            port,
-            spec.health_path.as_deref(),
-            Duration::from_millis(timeout_ms),
-        );
 
-        let backend = Arc::new(Self {
-            port,
-            mount: spec.mount.clone(),
-            state: Mutex::new(AppBackendRuntimeInfo {
-                status: AppBackendStatus::Starting,
-                port: None,
-                exit_code: None,
-                error: None,
-            }),
-            logs: Arc::clone(&logs),
-            child: Mutex::new(Some(child)),
-            #[cfg(windows)]
-            job: Mutex::new(platform_handle),
-            #[cfg(unix)]
-            pgid: platform_handle,
-        });
+        for attempt in 1..=MAX_PORT_BIND_ATTEMPTS {
+            let port = allocate_loopback_port()?;
+            let (mut child, platform_handle) = spawn_backend_process(spec, ctx, port)?;
 
-        match ready {
-            Ok(()) => {
-                *backend.state.lock() = AppBackendRuntimeInfo {
-                    status: AppBackendStatus::Running,
-                    port: Some(port),
+            let logs = Arc::new(Mutex::new(LogRing::default()));
+            if let Some(stdout) = child.stdout.take() {
+                let _ = spawn_log_reader(stdout, Arc::clone(&logs), false, ctx.app_id);
+            }
+            let stderr_handle = child
+                .stderr
+                .take()
+                .and_then(|stderr| spawn_log_reader(stderr, Arc::clone(&logs), true, ctx.app_id));
+
+            let ready = wait_until_ready(
+                &mut child,
+                port,
+                spec.health_path.as_deref(),
+                Duration::from_millis(timeout_ms),
+            );
+
+            let backend = Arc::new(Self {
+                port,
+                mount: spec.mount.clone(),
+                state: Mutex::new(AppBackendRuntimeInfo {
+                    status: AppBackendStatus::Starting,
+                    port: None,
                     exit_code: None,
                     error: None,
-                };
-                Ok(backend)
-            }
-            Err(failure) => {
-                backend.stop();
-                if let Some(handle) = stderr_handle {
-                    let _ = handle.join();
+                }),
+                logs: Arc::clone(&logs),
+                child: Mutex::new(Some(child)),
+                #[cfg(windows)]
+                job: Mutex::new(platform_handle),
+                #[cfg(unix)]
+                pgid: platform_handle,
+            });
+
+            match ready {
+                Ok(()) => {
+                    *backend.state.lock() = AppBackendRuntimeInfo {
+                        status: AppBackendStatus::Running,
+                        port: Some(port),
+                        exit_code: None,
+                        error: None,
+                    };
+                    return Ok(backend);
                 }
-                let message = match failure {
-                    ReadinessFailure::EarlyExit(code) => format_early_exit(code, &logs),
-                    ReadinessFailure::TimedOut => format_timeout_error(
-                        port,
-                        spec.health_path.as_deref(),
-                        Duration::from_millis(timeout_ms),
-                        &logs,
-                    ),
-                };
-                *backend.state.lock() = AppBackendRuntimeInfo {
-                    status: AppBackendStatus::Failed,
-                    port: None,
-                    exit_code: match failure {
-                        ReadinessFailure::EarlyExit(code) => code,
-                        ReadinessFailure::TimedOut => None,
-                    },
-                    error: Some(message.clone()),
-                };
-                Err(WorkspaceAppError::BackendStartFailed(message))
+                Err(failure) => {
+                    backend.stop();
+                    if let Some(handle) = stderr_handle {
+                        let _ = handle.join();
+                    }
+                    if matches!(failure, ReadinessFailure::EarlyExit(_))
+                        && attempt < MAX_PORT_BIND_ATTEMPTS
+                        && logs.lock().has_port_bind_conflict()
+                    {
+                        log::debug!(
+                            "[workspace-apps] backend '{}' port {port} bind conflict on attempt {attempt}/{MAX_PORT_BIND_ATTEMPTS}; retrying with a fresh loopback port",
+                            ctx.app_id
+                        );
+                        continue;
+                    }
+                    let message = match failure {
+                        ReadinessFailure::EarlyExit(code) => format_early_exit(code, &logs),
+                        ReadinessFailure::TimedOut => format_timeout_error(
+                            port,
+                            spec.health_path.as_deref(),
+                            Duration::from_millis(timeout_ms),
+                            &logs,
+                        ),
+                    };
+                    *backend.state.lock() = AppBackendRuntimeInfo {
+                        status: AppBackendStatus::Failed,
+                        port: None,
+                        exit_code: match failure {
+                            ReadinessFailure::EarlyExit(code) => code,
+                            ReadinessFailure::TimedOut => None,
+                        },
+                        error: Some(message.clone()),
+                    };
+                    return Err(WorkspaceAppError::BackendStartFailed(message));
+                }
             }
         }
+
+        unreachable!("MAX_PORT_BIND_ATTEMPTS is at least 1")
     }
 
     pub fn mount(&self) -> &str {
@@ -624,3 +699,6 @@ fn format_timeout_error(
         None => format!("Managed backend did not become ready at {target} within {secs:.1}s"),
     }
 }
+
+#[cfg(test)]
+mod tests;
