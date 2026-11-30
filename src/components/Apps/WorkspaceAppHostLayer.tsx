@@ -22,7 +22,6 @@ import {
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { Loader } from "../shared/Loader";
-import { WorkspaceAppsPanel } from "./WorkspaceAppsPanel";
 import type { WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import {
   WorkspaceAppSurface,
@@ -342,14 +341,12 @@ export function WorkspaceAppHostLayer({
     });
   }, [allAppsFeed.loaded, allAppsFeed.loading]);
 
-  const targetWorkspaceId = selection.appsPanelWorkspaceId ?? selection.activeAppWorkspaceId;
+  const targetWorkspaceId = selection.activeAppWorkspaceId;
 
   useEffect(() => {
     const key = selection.activeAppId
       ? `app:${selection.activeAppWorkspaceId ?? ""}:${selection.activeAppId}`
-      : selection.appsPanelWorkspaceId
-        ? `panel:${selection.appsPanelWorkspaceId}`
-        : null;
+      : null;
     if (key && key !== lastSelectionKeyRef.current) {
       if (selection.activeAppId) {
         const selectedAppId = selection.activeAppId;
@@ -398,7 +395,6 @@ export function WorkspaceAppHostLayer({
   }, [
     selection.activeAppId,
     selection.activeAppWorkspaceId,
-    selection.appsPanelWorkspaceId,
     targetWorkspaceId,
     workspaces,
     onActivateWorkspace,
@@ -408,10 +404,10 @@ export function WorkspaceAppHostLayer({
   useEffect(() => {
     const wasWorkspace = prevMainViewRef.current === "workspace";
     prevMainViewRef.current = mainView;
-    if (wasWorkspace && mainView !== "workspace" && (selection.activeAppId || selection.appsPanelWorkspaceId)) {
+    if (wasWorkspace && mainView !== "workspace" && selection.activeAppId) {
       workspaceAppsSelectionStore.close();
     }
-  }, [mainView, selection.activeAppId, selection.appsPanelWorkspaceId]);
+  }, [mainView, selection.activeAppId]);
 
   useEffect(() => {
     if (!navigationReady || !targetWorkspaceId) return;
@@ -538,14 +534,6 @@ export function WorkspaceAppHostLayer({
     for (const ws of workspaces) map.set(ws.id, ws);
     return map;
   }, [workspaces]);
-
-  const tabTitles = useMemo(() => {
-    const result: Record<string, string | undefined> = {};
-    for (const [id, tab] of Object.entries(tabs)) {
-      result[id] = displayTitleForTab(tab);
-    }
-    return result;
-  }, [tabs]);
 
   const agentTabsByWorkspace = useMemo(() => {
     const map = new Map<string, WorkspaceAppAgentTab[]>();
@@ -871,9 +859,6 @@ export function WorkspaceAppHostLayer({
 
   const pointerShieldActive =
     resizingSplit || resizingStackDivider !== null || floatingInteractingCount > 0;
-  const panelWorkspace = selection.appsPanelWorkspaceId
-    ? workspaceMap.get(selection.appsPanelWorkspaceId) ?? null
-    : null;
   const minStackRatio = minDockedRatioForHeight(visibleDockedApps.length, shellSize.height);
 
   return (
@@ -885,17 +870,6 @@ export function WorkspaceAppHostLayer({
       <div className="workspace-app-host-workspace">
         <div className="workspace-app-host-main">
           {children}
-
-          {navigationReady && mainView === "workspace" && selection.appsPanelWorkspaceId && (
-            <div className="absolute inset-0" style={{ zIndex: 26 }}>
-              <WorkspaceAppsPanel
-                workspaceId={selection.appsPanelWorkspaceId}
-                workspaceName={panelWorkspace?.name}
-                tabTitles={tabTitles}
-                onClose={() => workspaceAppsSelectionStore.close()}
-              />
-            </div>
-          )}
 
           {navigationReady &&
             mainView === "workspace" &&

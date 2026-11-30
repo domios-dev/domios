@@ -1,6 +1,7 @@
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { Square } from "lucide-react";
 import { AgentIcon } from "../AgentIcon";
+import type { AppCardDragBinding } from "../Apps/AppDragCard";
 import { BusyState } from "../shared/BusyState";
 import type { CardStatusKind, LiveTeamMember } from "./storeModel";
 import { monogramFor } from "./storeModel";
@@ -185,6 +186,7 @@ export function HubCard({
   stopAction,
   selected = false,
   onSelect,
+  drag,
   dataAttributes,
 }: {
   title: string;
@@ -202,13 +204,31 @@ export function HubCard({
   stopAction?: CardStopAction | null;
   selected?: boolean;
   onSelect: () => void;
+  drag?: AppCardDragBinding | null;
   dataAttributes?: Record<string, string | undefined>;
 }) {
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (drag) {
+      if (drag.isDragging || event.code === "Space") {
+        drag.onKeyDown(event);
+        return;
+      }
+      if (event.code === "Enter") {
+        event.preventDefault();
+        onSelect();
+      }
+      return;
+    }
     if (event.code === "Enter" || event.code === "Space") {
       event.preventDefault();
       onSelect();
     }
+  };
+
+  const handleClick = () => {
+    if (drag?.consumeSuppressedClick()) return;
+    onSelect();
   };
 
   const handleActionClick = (event: MouseEvent<HTMLButtonElement>) => {
@@ -220,11 +240,18 @@ export function HubCard({
 
   return (
     <div
+      ref={drag?.ref}
       role="button"
       tabIndex={0}
       aria-pressed={selected}
-      className={`store-card${selected ? " is-selected" : ""}`}
-      onClick={onSelect}
+      aria-roledescription={drag?.attributes["aria-roledescription"]}
+      aria-describedby={drag?.attributes["aria-describedby"]}
+      data-dnd-id={drag?.id}
+      data-card-dragging={drag?.isDragging || undefined}
+      className={`store-card${selected ? " is-selected" : ""}${drag ? ` ${drag.className}` : ""}`}
+      onClick={handleClick}
+      onMouseDown={drag?.onMouseDown}
+      onTouchStart={drag?.onTouchStart}
       onKeyDown={handleKeyDown}
       {...dataAttributes}
     >

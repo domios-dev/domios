@@ -1,7 +1,13 @@
-.workspace-app-drag-card { cursor: grab; transition: opacity 160ms ease, box-shadow 160ms ease; }
+.workspace-app-drag-card, .store-card.workspace-app-drag-card {
+  cursor: grab;
+  transition: background 120ms ease, opacity 160ms ease, box-shadow 160ms ease;
+}
 .workspace-app-drag-card button { cursor: pointer; }
 .workspace-app-drag-card:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 3px; }
-.workspace-app-drag-card[data-card-dragging] { opacity: .35; cursor: grabbing; }
+.workspace-app-drag-card[data-card-dragging], .store-card.workspace-app-drag-card[data-card-dragging] {
+  opacity: .35;
+  cursor: grabbing;
+}
 .app-card-drag-preview {
   display: flex; align-items: center; gap: 12px; width: max-content; max-width: 240px;
   padding: 12px 18px 12px 12px; border: 1px solid var(--ct-border-subtle);
@@ -37,5 +43,5 @@
 @media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
   .app-card-drag-preview { transform: none; animation: none; }
   .workspace-app-attachment-row[data-app-arrived], .scoped-app-row[data-app-arrived] { animation: none; }
-  [data-app-card-target], .workspace-app-drag-card { transition: none; }
+  [data-app-card-target], .workspace-app-drag-card, .store-card.workspace-app-drag-card { transition: none; }
 }
