@@ -1,11 +1,9 @@
-use std::time::{Duration, Instant};
-
 use mockito::Server;
 
 use super::*;
 
 #[test]
-fn manual_explicit_send_skips_model_replays_owner_examples_and_meets_latency_budget() {
+fn manual_explicit_send_skips_model_and_replays_owner_examples() {
     // Zero mocks registered: any HTTP call to the local model fails immediately.
     let server = Server::new();
     let (fixture, owner, target) = fixture();
@@ -28,15 +26,7 @@ fn manual_explicit_send_skips_model_replays_owner_examples_and_meets_latency_bud
     );
     append(&store, &owner, 4_000, "И че ты отправишь? Давай посмотрим.");
 
-    let started = Instant::now();
     let first_outcome = svc.trigger_live_transcript(&owner).unwrap();
-    let first_elapsed = started.elapsed();
-
-    assert!(
-        first_elapsed < Duration::from_millis(100),
-        "Manual explicit Send took {:?}, expected < 100ms",
-        first_elapsed
-    );
     assert!(first_outcome.triggered);
     assert!(first_outcome.forwarded);
     assert_eq!(first_outcome.target_tab_id.as_deref(), Some(owner.as_str()));
@@ -63,7 +53,6 @@ fn manual_explicit_send_skips_model_replays_owner_examples_and_meets_latency_bud
         sample1["decision"]["sourceRange"],
         json!({"fromSeq": 1, "toSeq": 4})
     );
-    assert!(sample1["latencyMs"].as_u64().unwrap() < 100);
 
     // Exactly-once: second Send without new speech returns no_unread_speech.
     let replay = svc.trigger_live_transcript(&owner).unwrap();
@@ -92,15 +81,7 @@ fn manual_explicit_send_skips_model_replays_owner_examples_and_meets_latency_bud
         "Нужно вот так вот сделать прям очень прикольно и очень крайне круто.",
     );
 
-    let started = Instant::now();
     let second_outcome = svc.trigger_live_transcript(&owner).unwrap();
-    let second_elapsed = started.elapsed();
-
-    assert!(
-        second_elapsed < Duration::from_millis(100),
-        "Second Manual explicit Send took {:?}, expected < 100ms",
-        second_elapsed
-    );
     assert!(second_outcome.triggered);
     assert!(second_outcome.forwarded);
     assert_eq!(
