@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ComponentProps } from "react";
 import { Bot, Folder, Link2, Puzzle, Shield, Users } from "lucide-react";
 import { listen } from "../../lib/bridge";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
@@ -9,6 +9,8 @@ import {
 } from "../../lib/workspaceApps";
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { AppIcon } from "../Apps/appIcons";
+import { useAppCardDrag } from "../Apps/AppDragCard";
+import { storeAppCardSource } from "../Apps/appCardDropModel";
 import { ProviderGlyph } from "../ProviderGlyph";
 import { DropdownSelect } from "../shared/DropdownMenu";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
@@ -154,6 +156,26 @@ function appOriginMeta(item: StoreAppItem) {
   return <span className="store-meta-text">Ephemeral</span>;
 }
 
+function StoreAppCard({
+  item,
+  workspaceId,
+  onDragError,
+  ...cardProps
+}: Omit<ComponentProps<typeof HubCard>, "drag"> & {
+  item: StoreAppItem;
+  workspaceId: string;
+  onDragError: (message: string | null) => void;
+}) {
+  const source = useMemo(() => storeAppCardSource(item), [item]);
+  const drag = useAppCardDrag({
+    dragId: item.key,
+    source,
+    workspaceId,
+    onError: onDragError,
+  });
+  return <HubCard {...cardProps} drag={drag} />;
+}
+
 export function StoreAppsTab({
   data,
   filter,
@@ -175,6 +197,7 @@ export function StoreAppsTab({
   const muxActions = useOptionalMuxActions();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [dragError, setDragError] = useState<string | null>(null);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
   const [confirmRemoveApp, setConfirmRemoveApp] = useState<StoreAppItem | null>(null);
   const [stoppedSnapshots, setStoppedSnapshots] = useState<ReadonlyMap<string, StoreAppItem>>(() => new Map());
@@ -232,6 +255,7 @@ export function StoreAppsTab({
   useEffect(() => {
     setInstallNotice(null);
     setActionError(null);
+    setDragError(null);
     setConfirmRemoveApp(null);
   }, [selectedId]);
 
@@ -418,6 +442,10 @@ export function StoreAppsTab({
   }, [mux.teams, mux.workspaces, selected]);
 
   const error = actionError ?? data.error;
+  const generalWorkspaceId = useMemo(
+    () => mux.workspaces.find((ws) => ws.protected)?.id ?? "",
+    [mux.workspaces],
+  );
 
   const sheetSecondaryActions: SheetAction[] = useMemo(() => {
     if (!selected || selected.instances.length !== 1) return [];
@@ -447,6 +475,15 @@ export function StoreAppsTab({
       {data.loading && !data.loaded && (
         <div className="store-empty-copy" data-testid="store-apps-loading">
           Loading apps…
+        </div>
+      )}
+      {dragError && (
+        <div data-testid="store-apps-drag-error">
+          <InlineErrorNotice
+            role="alert"
+            description={{ title: dragError, cause: "", actions: [], raw: "" }}
+            actions={[{ label: "Dismiss", onClick: () => setDragError(null) }]}
+          />
         </div>
       )}
       {error && (
@@ -506,8 +543,11 @@ export function StoreAppsTab({
                 : undefined;
 
             return (
-              <HubCard
+              <StoreAppCard
                 key={item.key}
+                item={item}
+                workspaceId={item.workspaceId || generalWorkspaceId}
+                onDragError={setDragError}
                 title={item.title}
                 description={item.description}
                 icon={<AppIcon icon={item.icon} size={22} />}

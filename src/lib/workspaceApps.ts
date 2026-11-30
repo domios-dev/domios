@@ -32,7 +32,6 @@ const EMPTY_SNAPSHOT: WorkspaceAppsSnapshot = {
 };
 
 const EMPTY_SELECTION: WorkspaceAppsSelection = {
-  appsPanelWorkspaceId: null,
   activeAppId: null,
   activeAppWorkspaceId: null,
 };
@@ -484,24 +483,18 @@ function emitSelection(): void {
 }
 
 export const workspaceAppsSelectionStore = {
-  openPanel(workspaceId: string) {
-    if (selection.appsPanelWorkspaceId === workspaceId && selection.activeAppId === null) return;
-    selection = { appsPanelWorkspaceId: workspaceId, activeAppId: null, activeAppWorkspaceId: null };
-    emitSelection();
-  },
   openApp(workspaceId: string, appId: string) {
     if (
       selection.activeAppId === appId &&
-      selection.activeAppWorkspaceId === workspaceId &&
-      selection.appsPanelWorkspaceId === null
+      selection.activeAppWorkspaceId === workspaceId
     ) {
       return;
     }
-    selection = { appsPanelWorkspaceId: null, activeAppId: appId, activeAppWorkspaceId: workspaceId };
+    selection = { activeAppId: appId, activeAppWorkspaceId: workspaceId };
     emitSelection();
   },
   close() {
-    if (selection.appsPanelWorkspaceId === null && selection.activeAppId === null) return;
+    if (selection.activeAppId === null) return;
     selection = EMPTY_SELECTION;
     emitSelection();
   },

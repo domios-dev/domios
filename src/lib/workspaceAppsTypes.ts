@@ -175,7 +175,6 @@ export interface WorkspaceAppsSnapshot {
 }
 
 export interface WorkspaceAppsSelection {
-  appsPanelWorkspaceId: string | null;
   activeAppId: string | null;
   activeAppWorkspaceId: string | null;
 }
