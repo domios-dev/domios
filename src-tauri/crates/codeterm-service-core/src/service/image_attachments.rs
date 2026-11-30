@@ -156,7 +156,19 @@ fn encode_jpeg(decoded: &image::DynamicImage, output: impl std::io::Write) -> Re
         .map_err(|error| error.to_string())
 }
 
-fn jpeg_copy(source: &Path, destination: &Path, bytes: u64) -> Result<Option<PathBuf>, String> {
+#[derive(Debug, PartialEq, Eq)]
+enum JpegCopy {
+    Original,
+    Model(PathBuf),
+    FallbackFilePath,
+}
+
+fn jpeg_copy(
+    source: &Path,
+    destination: &Path,
+    bytes: u64,
+    model_bytes: u64,
+) -> Result<JpegCopy, String> {
     let extension = extension(source);
     let header = headers::inspect(source, &extension);
     match attachment_plan(
@@ -165,8 +177,8 @@ fn jpeg_copy(source: &Path, destination: &Path, bytes: u64) -> Result<Option<Pat
         header.map(|value| value.0),
         header.is_some_and(|value| value.1),
     ) {
-        ImagePlan::Path | ImagePlan::Original => return Ok(None),
-        ImagePlan::SystemJpeg => return system_copy(source, destination).map(Some),
+        ImagePlan::Path | ImagePlan::Original => return Ok(JpegCopy::Original),
+        ImagePlan::SystemJpeg => return system_copy(source, destination, model_bytes),
         ImagePlan::Refuse => return Err("Attachment exceeds the safe image size limit".into()),
         _ => {}
     }
@@ -180,7 +192,7 @@ fn jpeg_copy(source: &Path, destination: &Path, bytes: u64) -> Result<Option<Pat
         .into_dimensions()
         .map_err(|error| format!("Cannot read image dimensions: {error}"))?;
     match attachment_plan(&extension, bytes, Some(dimensions), false) {
-        ImagePlan::Original => return Ok(None),
+        ImagePlan::Original => return Ok(JpegCopy::Original),
         ImagePlan::Refuse => return Err("Image dimensions exceed the safe decoding limit".into()),
         _ => {}
     }
@@ -200,17 +212,17 @@ fn jpeg_copy(source: &Path, destination: &Path, bytes: u64) -> Result<Option<Pat
         .metadata()
         .map_err(|error| error.to_string())?
         .len()
-        > MODEL_BYTES
+        > model_bytes
     {
-        return Err("The model-sized JPEG exceeds 4 MiB".into());
+        return Ok(JpegCopy::FallbackFilePath);
     }
     let target = destination.join(format!("{}-model.jpg", uuid::Uuid::new_v4().simple()));
     file.persist(&target).map_err(|error| error.to_string())?;
-    Ok(Some(target))
+    Ok(JpegCopy::Model(target))
 }
 
 #[cfg(target_os = "macos")]
-fn system_copy(source: &Path, destination: &Path) -> Result<PathBuf, String> {
+fn system_copy(source: &Path, destination: &Path, model_bytes: u64) -> Result<JpegCopy, String> {
     let output = tempfile::Builder::new()
         .suffix(".jpg")
         .tempfile_in(destination)
@@ -245,23 +257,41 @@ fn system_copy(source: &Path, destination: &Path) -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())?
         .into_dimensions()
         .map_err(|error| error.to_string())?;
+    if size > model_bytes
+        && size <= MAX_SOURCE_BYTES
+        && dimensions.0 > 0
+        && dimensions.1 > 0
+        && dimensions.0 <= MODEL_EDGE
+        && dimensions.1 <= MODEL_EDGE
+    {
+        return Ok(JpegCopy::FallbackFilePath);
+    }
     if attachment_plan("jpg", size, Some(dimensions), false) != ImagePlan::Original {
         return Err("macOS did not produce a model-sized JPEG".into());
     }
     let target = destination.join(format!("{}-model.jpg", uuid::Uuid::new_v4().simple()));
     output.persist(&target).map_err(|error| error.to_string())?;
-    Ok(target)
+    Ok(JpegCopy::Model(target))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn system_copy(_source: &Path, _destination: &Path) -> Result<PathBuf, String> {
+fn system_copy(_source: &Path, _destination: &Path, _model_bytes: u64) -> Result<JpegCopy, String> {
     Err("This host cannot create a model preview for this image format; use the original file path or attach a JPEG or PNG".into())
 }
 
 pub(super) fn prepare(
     text: String,
     destination: impl Fn() -> Result<PathBuf, String>,
+    generated: impl FnMut(&Path) -> Result<(), String>,
+) -> Result<String, String> {
+    prepare_with_model_bytes(text, destination, generated, MODEL_BYTES)
+}
+
+fn prepare_with_model_bytes(
+    text: String,
+    destination: impl Fn() -> Result<PathBuf, String>,
     mut generated: impl FnMut(&Path) -> Result<(), String>,
+    model_bytes: u64,
 ) -> Result<String, String> {
     let mut result = String::new();
     let mut cursor = 0;
@@ -286,7 +316,7 @@ pub(super) fn prepare(
             continue;
         }
         let size = crate::attachments::validate_complete_file(source, MAX_SOURCE_BYTES)?;
-        let converted = jpeg_copy(source, &destination()?, size);
+        let converted = jpeg_copy(source, &destination()?, size, model_bytes);
         #[cfg(not(target_os = "macos"))]
         if let Err(error) = &converted {
             if plan == ImagePlan::SystemJpeg {
@@ -301,16 +331,23 @@ pub(super) fn prepare(
         }
         let converted = converted
             .map_err(|error| format!("Image was not sent: {error}. Original kept at {path}"))?;
-        let Some(model) = converted else {
-            continue;
-        };
-        let model = codeterm_paths::simplified_path(&model);
-        generated(&model)?;
-        result.push_str(&text[cursor..item.span.start]);
-        result.push_str(&marker("file", source, Some("original")));
-        result.push(' ');
-        result.push_str(&marker("image", &model, label.as_deref()));
-        cursor = item.span.end;
+        match converted {
+            JpegCopy::Original => continue,
+            JpegCopy::FallbackFilePath => {
+                result.push_str(&text[cursor..item.span.start]);
+                result.push_str(&marker("file", source, label.as_deref()));
+                cursor = item.span.end;
+            }
+            JpegCopy::Model(model) => {
+                let model = codeterm_paths::simplified_path(&model);
+                generated(&model)?;
+                result.push_str(&text[cursor..item.span.start]);
+                result.push_str(&marker("file", source, Some("original")));
+                result.push(' ');
+                result.push_str(&marker("image", &model, label.as_deref()));
+                cursor = item.span.end;
+            }
+        }
     }
     if cursor == 0 {
         return Ok(text);

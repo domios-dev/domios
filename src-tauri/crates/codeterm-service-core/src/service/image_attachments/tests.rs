@@ -180,3 +180,45 @@ fn unavailable_camera_decoder_delivers_original_with_an_explanation() {
     assert!(output.contains("Model preview unavailable"));
     assert_eq!(std::fs::read(path).unwrap(), b"opaque-camera-original");
 }
+
+#[test]
+fn oversized_model_jpeg_falls_back_to_original_file_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("dense.png");
+    let image = image::RgbImage::from_pixel(2200, 20, image::Rgb([5, 30, 200]));
+    image.save(&source).unwrap();
+    let original = std::fs::read(&source).unwrap();
+    let text = format!("before {} after", marker("image", &source, Some("image1")));
+    let prepared = prepare_with_model_bytes(
+        text,
+        || Ok(dir.path().canonicalize().unwrap()),
+        |_| panic!("fallback must not register a model copy"),
+        16,
+    )
+    .unwrap();
+    let attachments: Vec<_> = codeterm_wire::envelope::parse_envelope(&prepared)
+        .into_iter()
+        .filter_map(|segment| match segment {
+            MessageSegment::Attachment {
+                kind, path, label, ..
+            } => Some((kind, path, label)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        attachments,
+        vec![(
+            "file".into(),
+            source.to_string_lossy().into_owned(),
+            Some("image1".into()),
+        )]
+    );
+    assert!(prepared.starts_with("before ") && prepared.ends_with(" after"));
+    let generated_jpegs: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with("-model.jpg"))
+        .collect();
+    assert!(generated_jpegs.is_empty());
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+}
