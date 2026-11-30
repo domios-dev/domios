@@ -430,17 +430,32 @@ impl super::ServiceContext {
         run_stages: bool,
         send_id: &str,
     ) -> Result<(String, Option<PathBuf>), String> {
-        let authority = super::local_preview::model_copies::capture(self, tab_id, send_id)?;
+        let is_chat_backend = self
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .is_some_and(|tab| tab.is_chat_backend());
+        let authority = if is_chat_backend {
+            None
+        } else {
+            Some(super::local_preview::model_copies::capture(
+                self, tab_id, send_id,
+            )?)
+        };
         let text = if run_stages {
             self.run_outbound_stages(tab_id, text)
         } else {
             text
         };
-        let text = super::image_attachments::prepare(
-            text,
-            || self.ensure_agent_pad(tab_id)?.inbox_directory(),
-            |path| super::local_preview::model_copies::record(self, &authority, path),
-        )?;
+        let text = if let Some(authority) = authority {
+            super::image_attachments::prepare(
+                text,
+                || self.ensure_agent_pad(tab_id)?.inbox_directory(),
+                |path| super::local_preview::model_copies::record(self, &authority, path),
+            )?
+        } else {
+            text
+        };
         self.substitute_paste_limited_body(tab_id, text.clone(), text.len())
     }
 
