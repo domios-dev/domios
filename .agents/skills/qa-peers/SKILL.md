@@ -130,6 +130,10 @@ The native macOS DEV window is a WKWebView; its missing CDP port does not establ
 5. Wait for the instance's settled account event and read back identity, pending state, billing authority and Mesh enrollment. Retain only aliases, equality booleans, permitted identity hashes, error enums and App Check success/header-presence booleans. An HTTP 200 from Firebase alone is not accepted desktop identity. On refusal, retain the allowlisted Firebase error code and stop; never replay a pending or uncertain login.
 6. Remove the initialization script, close only the disposable Chrome process, finish the captured login child and remove only its verified fresh temporary profile and driver files. Preserve DEV roots and failed-attempt evidence. Never copy cookies or touch PROD, RC or an owner's browser.
 
+#### Windows peers without Chrome
+
+The procedure above is proven with Chrome on Windows. A disposable Edge run with the same flags and init script is not a working substitute yet: the script ran before page scripts with the correct vault token, but `exchangeDebugToken` was never called and App Check timed out before credentials. Until Edge is proven, sign such a peer in through a disposable Chrome install or have the owner sign in; never retry a refused sign-in.
+
 Before changing a shared QA password, pull the local vault with the supported secret-store sync and run the re-provisioning skill's `check` and selected alias's `prove`. A reset can invalidate other installations' sign-in sessions. Coordinate one reset and successful local save, then have the other machines sync their own vault and re-sign in; do not alternate resets or transfer credentials over Mesh. Require the skill's current overwrite-safe save procedure before any authorized reset.
 
 ### Frontend recovery
