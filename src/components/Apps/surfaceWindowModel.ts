@@ -964,6 +964,28 @@ export function removeSurfaceWindow(
   };
 }
 
+export function setSurfaceWorkspace(
+  state: SurfaceWindowState,
+  surface: SurfaceRef,
+  workspaceId: string,
+): SurfaceWindowState {
+  if (!workspaceId) return state;
+  const key = surfaceKey(surface);
+  const existing = state.entries[key];
+  if (!existing || existing.workspaceId === workspaceId) return state;
+  return {
+    ...state,
+    entries: {
+      ...state.entries,
+      [key]: {
+        ...existing,
+        workspaceId,
+        updatedAt: nextTimestamp(),
+      },
+    },
+  };
+}
+
 export function pruneClosedSurfaceWindows(
   state: SurfaceWindowState,
   kind: SurfaceKind,

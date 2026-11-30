@@ -1,5 +1,6 @@
 import type { SyntheticEvent } from "react";
 import { ArrowDownLeft, Copy, ExternalLink, PanelRight, Play, RotateCw, Square, Trash2 } from "lucide-react";
+import { publishNotice } from "../../lib/notices";
 import { relayTarget } from "../../lib/webApi";
 import {
   closeWorkspaceApp,
@@ -112,15 +113,46 @@ async function copyWorkspaceAppUrl(app: ActiveAppInstance): Promise<void> {
   }
 }
 
-function stopWorkspaceApp(appId: string): void {
-  void closeWorkspaceApp(appId)
-    .then(() => {
-      markRememberedDetachedState(appId, false);
-      workspaceAppWindowStore.removeApp(appId);
-      workspaceAppsSelectionStore.closeApp(appId);
-      void closeWorkspaceAppWindow(appId).catch(() => undefined);
-    })
-    .catch(() => undefined);
+export function formatStopAppError(title: string | undefined, err: unknown): string {
+  const name = title?.trim() || "app";
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (
+    !clean ||
+    /^failed to fetch$/i.test(clean) ||
+    /networkerror|load failed|connection refused|econnrefused|reconnect/i.test(clean)
+  ) {
+    return `Could not stop ${name} while reconnecting to Domios.`;
+  }
+  const sentence = /[.!?]$/.test(clean) ? clean : `${clean}.`;
+  return `Could not stop ${name}: ${sentence}`;
+}
+
+export async function stopWorkspaceAppById(
+  appId: string,
+  title?: string,
+  closeFn: (id: string) => Promise<void> = closeWorkspaceApp,
+): Promise<boolean> {
+  try {
+    await closeFn(appId);
+    markRememberedDetachedState(appId, false);
+    workspaceAppWindowStore.removeApp(appId);
+    workspaceAppsSelectionStore.closeApp(appId);
+    void closeWorkspaceAppWindow(appId).catch(() => undefined);
+    return true;
+  } catch (err) {
+    publishNotice({
+      kind: "toast",
+      severity: "Error",
+      id: `workspace-app-stop:${appId}`,
+      title: formatStopAppError(title, err),
+    });
+    return false;
+  }
+}
+
+function stopWorkspaceApp(appId: string, title?: string): void {
+  void stopWorkspaceAppById(appId, title);
 }
 
 function showDetachedWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
@@ -217,7 +249,7 @@ export function buildRunningAppMenuItems({
       "data-testid": "app-menu-stop",
       onClick: () => {
         if (onStop) onStop(app.app_id);
-        else stopWorkspaceApp(app.app_id);
+        else stopWorkspaceApp(app.app_id, app.title);
       },
     },
   );

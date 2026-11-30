@@ -191,6 +191,19 @@ impl LiveCaptureSessions {
         }
     }
 
+    pub fn cancel_owner(&self, owner: &str) -> bool {
+        if let Some(recording) = self
+            .0
+            .lock()
+            .as_ref()
+            .filter(|r| r.identity.tab_id == owner && !*r.cancel.borrow())
+        {
+            recording.cancel.send_replace(true);
+            return true;
+        }
+        false
+    }
+
     pub async fn frame(
         &self,
         client: Uuid,

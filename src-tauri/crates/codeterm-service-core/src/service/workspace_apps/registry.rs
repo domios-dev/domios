@@ -878,10 +878,10 @@ impl WorkspaceAppsRegistry {
         api_port: u16,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
         validate_slug(&req.slug)?;
-        let mut builtin_tab_only = false;
+        let mut builtin_desc: Option<&'static builtin_apps::BuiltinAppDescriptor> = None;
         let (saved_dir, saved) = match builtin_apps::find_builtin_app_by_slug(svc, &req.slug) {
             Some((saved, desc)) => {
-                builtin_tab_only = desc.tab_only;
+                builtin_desc = Some(desc);
                 (PathBuf::new(), saved)
             }
             None => match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
@@ -900,24 +900,19 @@ impl WorkspaceAppsRegistry {
             req.workspace_id.as_deref(),
             &saved,
         )?;
-        if builtin_tab_only {
-            if !matches!(target.scope, super::types::AppScope::Tab { .. }) {
+        if let Some(desc) = builtin_desc {
+            if desc.tab_only && !matches!(target.scope, super::types::AppScope::Tab { .. }) {
                 return Err(WorkspaceAppError::BadRequest(format!(
                     "Built-in app '{}' must be bound to a tab",
                     saved.slug
                 )));
             }
-            if let Some(mut existing) = {
-                let guard = self.inner.lock();
-                guard.order.iter().find_map(|id| {
-                    let entry = guard.active.get(id)?;
-                    (entry.instance.slug.as_deref() == Some(saved.slug.as_str())
-                        && entry.instance.scope == target.scope)
-                        .then(|| entry.instance.clone())
-                })
-            } {
-                refresh_controller_title(svc, &mut existing);
-                return Ok(existing);
+            if desc.singleton {
+                if let Some(moved) =
+                    self.reuse_or_move_singleton_builtin(svc, desc.id, &saved.slug, &target)
+                {
+                    return Ok(moved);
+                }
             }
         }
         let backend_spec = saved
@@ -1068,6 +1063,7 @@ impl WorkspaceAppsRegistry {
         };
 
         self.unregister_app_watch(app_id);
+        self.stop_capture_for_closed_builtin(svc, &entry.instance);
         if let Some(backend) = entry.backend {
             backend.stop();
         }

@@ -23,6 +23,7 @@ import {
   setDockedRightRatios,
   setSplitWidth,
   setSurfaceWindowMode,
+  setSurfaceWorkspace,
   stickFloatingSurface,
   surfaceKey,
   undockSurfaceToFull,
@@ -443,6 +444,9 @@ export const workspaceAppWindowStore = {
   },
   clampToViewport(viewport = currentViewport(), shellRect?: ShellBounds): void {
     commit(clampAllWindowGeometry(state, viewport, shellRect), { persist: false });
+  },
+  setAppWorkspace(appId: string, workspaceId: string): void {
+    commit(setSurfaceWorkspace(state, appSurface(appId), workspaceId), { persist: true });
   },
   removeSurface(surface: SurfaceRef): void {
     if (surface.kind === "tab") restoredTabIds.delete(surface.id);

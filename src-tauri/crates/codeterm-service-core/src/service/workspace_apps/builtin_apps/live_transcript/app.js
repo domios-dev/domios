@@ -25,6 +25,7 @@
 
   var state = {
     snapshot: null,
+    snapshotEpoch: null,
     lastSnapshotVersion: 0,
     view: "text",
     selected: new Set(),
@@ -263,10 +264,17 @@
     }
   }
 
-  function openThoughts(epoch, offset) {
+  function thoughtsCacheKey(epoch, forwardId) {
+    return forwardId ? epoch + ":" + forwardId : epoch;
+  }
+
+  function openThoughts(epoch, offset, forwardId) {
     var off = typeof offset === "number" ? offset : 0;
-    state.thoughtsData[epoch] = { loading: true, offset: off, items: [], nextOffset: null, error: null };
-    sendAction("load_thoughts", { epoch: epoch, offset: off });
+    var key = thoughtsCacheKey(epoch, forwardId);
+    state.thoughtsData[key] = { loading: true, offset: off, items: [], nextOffset: null, error: null };
+    var payload = { epoch: epoch, offset: off };
+    if (forwardId) payload.forwardId = forwardId;
+    sendAction("load_thoughts", payload);
     render();
   }
 
@@ -288,15 +296,16 @@
     ]);
   }
 
-  function renderThoughts(epoch, rationale, onClose) {
-    var data = state.thoughtsData[epoch] || { loading: true, offset: 0, items: [], nextOffset: null, error: null };
+  function renderThoughts(epoch, rationale, onClose, forwardId) {
+    var key = thoughtsCacheKey(epoch, forwardId);
+    var data = state.thoughtsData[key] || { loading: true, offset: 0, items: [], nextOffset: null, error: null };
     var header = el("div", { className: "lt-toolbar" }, [
-      el("strong", { text: "Thoughts" }),
+      el("strong", { text: epoch === "local" ? "Concierge decisions" : "Thoughts" }),
       el("button", {
         type: "button",
         className: "lt-ghost",
         text: "Refresh Thoughts",
-        onClick: function () { openThoughts(epoch, data.offset); }
+        onClick: function () { openThoughts(epoch, data.offset, forwardId); }
       }),
       el("button", {
         type: "button",
@@ -311,17 +320,22 @@
       body.appendChild(el("p", { className: "lt-muted", text: "Reading Thoughts\u2026" }));
     } else if (data.error) {
       body.appendChild(el("p", { role: "status", className: "lt-muted", text: "Reasoning unavailable. " + data.error }));
+    } else if (epoch === "local" && data.items.length === 0) {
+      body.appendChild(el("p", { role: "status", className: "lt-muted", text: "No Concierge decisions recorded yet." }));
     } else {
-      var hasThinking = data.items.some(function (item) {
-        return item.type === "thinking" && item.content && item.content.trim();
+      var hasInsight = data.items.some(function (item) {
+        return (item.type === "thinking" || item.type === "decision") && item.content && item.content.trim();
       });
-      if (!hasThinking) {
+      if (!hasInsight) {
         body.appendChild(el("p", { role: "status", className: "lt-muted", text: "Provider-published reasoning is unavailable on this page." }));
       }
       data.items.forEach(function (item) {
         var card = el("div", { className: "lt-thought-card" });
         card.appendChild(el("span", { className: "lt-thought-label", text: item.label || item.type }));
-        card.appendChild(el("span", { text: item.content || item.summary || "" }));
+        if (item.summary && item.content && item.summary !== item.content) {
+          card.appendChild(el("span", { className: "lt-muted", text: item.summary }));
+        }
+        card.appendChild(el("span", { className: "lt-thought-body", text: item.content || item.summary || "" }));
         body.appendChild(card);
       });
     }
@@ -338,24 +352,26 @@
           className: "lt-ghost",
           disabled: data.offset === 0,
           text: "Previous Thoughts",
-          onClick: function () { openThoughts(epoch, Math.max(0, data.offset - pageSize)); }
+          onClick: function () { openThoughts(epoch, Math.max(0, data.offset - pageSize), forwardId); }
         }),
         el("button", {
           type: "button",
           className: "lt-ghost",
           disabled: data.nextOffset === null,
           text: "Next Thoughts",
-          onClick: function () { if (data.nextOffset !== null) openThoughts(epoch, data.nextOffset); }
+          onClick: function () { if (data.nextOffset !== null) openThoughts(epoch, data.nextOffset, forwardId); }
         })
       ]));
     }
     return section;
   }
 
-  function renderReceipt(fwd) {
+  function renderReceipt(fwd, isLocal) {
     var expanded = state.expandedDetails === fwd.forwardId;
     var thoughtsOpen = state.receiptThoughts === fwd.forwardId;
     var markedWrong = fwd.feedback === "wrong_send";
+    var receiptEpoch = fwd.epochId || (isLocal ? "local" : null);
+    var receiptForwardId = fwd.epochId ? null : fwd.forwardId;
     var line = el("div", { className: "lt-receipt" }, [
       ICONS.corner(),
       el("span", null, [
@@ -413,7 +429,7 @@
       ]);
 
       var footer = el("div", { className: "lt-receipt-footer" });
-      if (fwd.epochId) {
+      if (receiptEpoch) {
         footer.appendChild(el("button", {
           type: "button",
           className: "lt-disclosure",
@@ -424,7 +440,7 @@
               render();
             } else {
               state.receiptThoughts = fwd.forwardId;
-              openThoughts(fwd.epochId, 0);
+              openThoughts(receiptEpoch, 0, receiptForwardId);
             }
           }
         }, ["Thoughts ", thoughtsOpen ? ICONS.chevDown() : ICONS.chevRight()]));
@@ -441,18 +457,18 @@
         }
       }));
       details.appendChild(footer);
-      if (fwd.epochId && thoughtsOpen) {
-        details.appendChild(renderThoughts(fwd.epochId, null, function () {
+      if (receiptEpoch && thoughtsOpen) {
+        details.appendChild(renderThoughts(receiptEpoch, null, function () {
           state.receiptThoughts = null;
           render();
-        }));
+        }, receiptForwardId));
       }
       wrap.appendChild(details);
     }
     return wrap;
   }
 
-  function renderPassage(passage, latestPendingId, statusLine) {
+  function renderPassage(passage, latestPendingId, statusLine, isLocal) {
     var segments = passage.segments || [];
     var first = segments[0];
     var last = segments[segments.length - 1];
@@ -493,7 +509,9 @@
     var content = el("div", { className: "lt-passage-content" }, [body]);
     var receipts = passage.forwards || (passage.forward ? [passage.forward] : []);
     if (receipts.length) {
-      content.appendChild(el("div", { className: "lt-receipts" }, receipts.map(renderReceipt)));
+      content.appendChild(el("div", { className: "lt-receipts" }, receipts.map(function (fwd) {
+        return renderReceipt(fwd, isLocal);
+      })));
     }
     if (latestPendingId === passage.id && statusLine) {
       content.appendChild(statusLine);
@@ -717,6 +735,8 @@
     var ownEpoch = status && status.binding && status.binding.target && status.binding.target.kind === "attached"
       ? status.binding.target.epochId
       : null;
+    var isLocalConcierge = Boolean(status && status.binding && status.binding.target && status.binding.target.kind === "local");
+    var thoughtsEpoch = ownEpoch || (isLocalConcierge ? "local" : null);
 
     var barIdentity = "Concierge";
     var barActivity = "detached";
@@ -756,20 +776,20 @@
         el("span", { text: barIdentity })
       ]),
       el("span", { role: "status", className: "lt-concierge-activity", text: ACTIVITY_LABEL[barActivity] || barActivity }),
-      ownEpoch ? el("button", {
+      thoughtsEpoch ? el("button", {
         type: "button",
         className: "lt-ghost",
         "aria-label": "Open current Concierge thoughts",
-        "aria-expanded": String(!settings && state.panelThoughts === ownEpoch),
+        "aria-expanded": String(!settings && state.panelThoughts === thoughtsEpoch),
         text: "Thoughts",
         onClick: function () {
           if (settings) state.view = "text";
-          if (state.panelThoughts === ownEpoch) {
+          if (state.panelThoughts === thoughtsEpoch) {
             state.panelThoughts = null;
             render();
           } else {
-            state.panelThoughts = ownEpoch;
-            openThoughts(ownEpoch, 0);
+            state.panelThoughts = thoughtsEpoch;
+            openThoughts(thoughtsEpoch, 0);
           }
         }
       }) : null,
@@ -871,7 +891,7 @@
       var thread = el("div", { className: "lt-thread" });
       items.forEach(function (item) {
         if (item.kind === "passage") {
-          thread.appendChild(renderPassage(item, latestPendingId, statusLine));
+          thread.appendChild(renderPassage(item, latestPendingId, statusLine, isLocalConcierge));
         } else if (item.kind === "collapsed_not_sent") {
           var expanded = state.expandedRemarks.has(item.id);
           thread.appendChild(el("button", {
@@ -886,7 +906,7 @@
           }, [item.passages.length + " remarks not sent ", expanded ? ICONS.chevDown() : ICONS.chevRight()]));
           if (expanded) {
             item.passages.forEach(function (p) {
-              thread.appendChild(renderPassage(p, latestPendingId, statusLine));
+              thread.appendChild(renderPassage(p, latestPendingId, statusLine, isLocalConcierge));
             });
           }
         } else {
@@ -1000,10 +1020,15 @@
         type: "button",
         className: "lt-cta lt-send",
         "data-ready": snap.hasUnread ? "true" : undefined,
-        disabled: !snap.canTrigger,
-        title: "Send latest thought (" + TRIGGER_HOTKEY + ")",
+        "aria-disabled": !snap.canTrigger ? "true" : undefined,
+        title: !snap.canTrigger && snap.triggerBlockedReason
+          ? snap.triggerBlockedReason
+          : "Send latest thought (" + TRIGGER_HOTKEY + ")",
         onClick: function () {
-          state.localFeedback = null;
+          state.localFeedback = !snap.canTrigger && snap.triggerBlockedReason
+            ? snap.triggerBlockedReason
+            : null;
+          if (state.localFeedback) render();
           sendAction("trigger", {});
         }
       }, [
@@ -1038,15 +1063,42 @@
   function handlePayload(payload) {
     if (!payload || typeof payload !== "object") return;
     if (payload.kind === "snapshot") {
+      var prevSnap = state.snapshot;
+      var ownerChanged = Boolean(prevSnap && prevSnap.ownerTabId !== payload.ownerTabId);
+      var epochChanged = Boolean(payload.snapshotEpoch && state.snapshotEpoch && payload.snapshotEpoch !== state.snapshotEpoch);
+      if (ownerChanged || epochChanged) {
+        state.lastSnapshotVersion = 0;
+        state.selected.clear();
+        state.panelThoughts = null;
+        state.receiptThoughts = null;
+        state.thoughtsData = Object.create(null);
+        state.localFeedback = null;
+      }
+      if (payload.snapshotEpoch) state.snapshotEpoch = payload.snapshotEpoch;
       if (typeof payload.snapshotVersion === "number") {
         if (payload.snapshotVersion < state.lastSnapshotVersion) return;
         state.lastSnapshotVersion = payload.snapshotVersion;
       }
       state.snapshot = payload;
       if (payload.feedback) state.localFeedback = null;
+      var prevReviewing = Boolean(prevSnap && (prevSnap.reviewing || prevSnap.busy));
+      var nextReviewing = Boolean(payload.reviewing || payload.busy);
+      var prevAcked = prevSnap && typeof prevSnap.ackedSeq === "number" ? prevSnap.ackedSeq : -1;
+      var nextAcked = typeof payload.ackedSeq === "number" ? payload.ackedSeq : -1;
+      var prevForwards = prevSnap && typeof prevSnap.forwardCount === "number" ? prevSnap.forwardCount : -1;
+      var nextForwards = typeof payload.forwardCount === "number" ? payload.forwardCount : -1;
+      if (!ownerChanged && state.panelThoughts && (
+        (prevReviewing && !nextReviewing) ||
+        (prevAcked >= 0 && nextAcked !== prevAcked) ||
+        (prevForwards >= 0 && nextForwards !== prevForwards)
+      )) {
+        openThoughts(state.panelThoughts, 0);
+        return;
+      }
       render();
     } else if (payload.kind === "thoughts" && typeof payload.epoch === "string") {
-      state.thoughtsData[payload.epoch] = {
+      var key = thoughtsCacheKey(payload.epoch, payload.forwardId || null);
+      state.thoughtsData[key] = {
         loading: false,
         offset: payload.offset || 0,
         items: Array.isArray(payload.items) ? payload.items : [],
@@ -1060,9 +1112,15 @@
   window.addEventListener("keydown", function (event) {
     if (event.code !== "Enter" || !event.shiftKey || event.altKey) return;
     var mod = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    if (!mod || !state.snapshot || !state.snapshot.canTrigger) return;
+    if (!mod || !state.snapshot) return;
     event.preventDefault();
     event.stopPropagation();
+    if (!state.snapshot.canTrigger && state.snapshot.triggerBlockedReason) {
+      state.localFeedback = state.snapshot.triggerBlockedReason;
+      render();
+    } else {
+      state.localFeedback = null;
+    }
     sendAction("trigger", {});
   }, true);
 

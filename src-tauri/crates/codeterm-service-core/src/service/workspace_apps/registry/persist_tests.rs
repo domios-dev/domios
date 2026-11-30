@@ -548,3 +548,91 @@ fn save_rename_persists_updated_title_and_revision_across_restart() {
     assert_eq!(list.active[0].revision, 2);
     restored_storage.shutdown().wait(DEADLINE).unwrap();
 }
+
+#[test]
+fn restore_deduplicates_persisted_live_transcript_singletons() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    let storage_root = tmp.path().join("storage-root");
+
+    let mut mux = MultiplexerState::empty();
+    let general_ws = mux.create_workspace("General".into(), None);
+    mux.set_workspace_protected(&general_ws.id, true);
+    let ws = mux.create_workspace("Work".into(), None);
+    let tab_a = mux.create_tab(&ws.id).expect("tab a");
+    let tab_b = mux.create_tab(&ws.id).expect("tab b");
+    let (fixture, storage) = open_fixture_with_storage(mux, &data_dir, &storage_root);
+
+    let mk_row = |app_id: &str, tab_id: &str, created_at: u64| DeskWorkspaceApp {
+        app_id: app_id.into(),
+        slug: Some("live-transcript".into()),
+        workspace_id: ws.id.clone(),
+        scope_json: serde_json::to_string(&AppScope::Tab {
+            tab_id: tab_id.into(),
+        })
+        .unwrap(),
+        bundled_by_team: None,
+        bundled_by_plugin: None,
+        bundled_by_plugin_name: None,
+        title: "Live Transcript".into(),
+        description: "Live speech transcript bound to its owner tab".into(),
+        icon: "audio-lines".into(),
+        open_handles_json: serde_json::to_string(&vec!["live_transcript"]).unwrap(),
+        saved: true,
+        source_json: serde_json::to_string(&WorkspaceAppSource::Builtin {
+            id: "live-transcript".into(),
+        })
+        .unwrap(),
+        backend_spec_json: None,
+        backend_base_dir: None,
+        controller_tab_id: Some(tab_id.into()),
+        controller_tab_title: Some("Tab".into()),
+        revision: 1,
+        state_json: None,
+        created_at,
+    };
+
+    // Seed two stale persisted Live Transcript rows (older on tab_a, newer on tab_b).
+    storage
+        .desk()
+        .upsert_workspace_app(mk_row("app_lt_old", &tab_a, 1_000))
+        .wait(DEADLINE)
+        .unwrap();
+    storage
+        .desk()
+        .upsert_workspace_app(mk_row("app_lt_new", &tab_b, 2_000))
+        .wait(DEADLINE)
+        .unwrap();
+    storage.desk().flush().wait(DEADLINE).unwrap();
+
+    let restored = fixture
+        .service
+        .workspace_apps()
+        .restore_from_storage(&fixture.service);
+    assert_eq!(restored, 1);
+
+    let active = fixture
+        .service
+        .workspace_apps()
+        .list(&fixture.service, &ListAppsFilter::default())
+        .expect("list")
+        .active;
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].app_id, "app_lt_new");
+    assert_eq!(active[0].controller_tab_id.as_deref(), Some(tab_b.as_str()));
+
+    // Wait briefly for the async delete of the duplicate row to flush.
+    fixture.service.rt.block_on(async {
+        tokio::task::yield_now().await;
+    });
+    storage.desk().flush().wait(DEADLINE).unwrap();
+    let persisted = storage
+        .desk()
+        .list_workspace_apps()
+        .wait(DEADLINE)
+        .unwrap()
+        .value;
+    assert_eq!(persisted.len(), 1);
+    assert_eq!(persisted[0].app_id, "app_lt_new");
+    storage.shutdown().wait(DEADLINE).unwrap();
+}

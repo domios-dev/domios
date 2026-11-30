@@ -744,6 +744,15 @@ body {
   background: color-mix(in srgb, var(--ct-accent) 26%, transparent);
 }
 
+.lt-send[aria-disabled="true"] {
+  opacity: 0.52;
+}
+
+.lt-thought-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .lt-kbd {
   padding: 1px 5px;
   font-family: var(--ct-font-ui, inherit);

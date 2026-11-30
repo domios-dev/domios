@@ -12,6 +12,7 @@ import type { PlanIndexEntry } from "../Canvas/plansApi";
 import { resolveTabTabActivity } from "../Canvas/tabTabActivity";
 import { surfaceOwnerTitle } from "../../lib/surfaceTab";
 import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
+import { stopWorkspaceAppById } from "../Apps/sidebarAppMenu";
 import { sameIds, sameTabItemRow, SidebarSingleTabRow, type SidebarSingleTabRowProps, type SidebarTabItemRowProps } from "./SidebarPlanPeerPair";
 import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachments";
 import { attachmentInset, ownerRowInset, type OwnerRowContext } from "./surfaceAttachmentModel";
@@ -135,7 +136,8 @@ export const SidebarOwnerTabRow = memo(function SidebarOwnerTabRow({
     workspaceAppsSelectionStore.openApp(workspaceId, appId);
   });
   const closeBoundApp = onCloseApp ?? ((appId: string) => {
-    void closeWorkspaceApp(appId).catch(() => undefined);
+    const title = orderedBoundApps.find((item) => item.app_id === appId)?.title;
+    void stopWorkspaceAppById(appId, title, closeWorkspaceApp);
   });
   const extraAttachments: ExtraSurfaceAttachment[] = orderedBoundApps.map((app) => ({
     id: `${APP_PREFIX}${app.app_id}`,

@@ -18,6 +18,7 @@ pub struct BuiltinAppDescriptor {
     pub description: &'static str,
     pub icon: &'static str,
     pub tab_only: bool,
+    pub singleton: bool,
 }
 
 const BUILTIN_APPS: &[BuiltinAppDescriptor] = &[BuiltinAppDescriptor {
@@ -27,6 +28,7 @@ const BUILTIN_APPS: &[BuiltinAppDescriptor] = &[BuiltinAppDescriptor {
     description: "Live speech transcript bound to its owner tab",
     icon: "audio-lines",
     tab_only: true,
+    singleton: true,
 }];
 
 pub fn find_descriptor_by_slug(slug: &str) -> Option<&'static BuiltinAppDescriptor> {
@@ -47,6 +49,21 @@ pub fn builtin_exists(id: &str) -> bool {
 
 pub fn is_tab_only_source(source: &WorkspaceAppSource) -> bool {
     matches!(source, WorkspaceAppSource::Builtin { id } if find_descriptor_by_id(id).is_some_and(|d| d.tab_only))
+}
+
+pub fn is_singleton_source(source: &WorkspaceAppSource) -> bool {
+    matches!(source, WorkspaceAppSource::Builtin { id } if find_descriptor_by_id(id).is_some_and(|d| d.singleton))
+}
+
+pub fn singleton_builtin_id(source: &WorkspaceAppSource) -> Option<&str> {
+    match source {
+        WorkspaceAppSource::Builtin { id }
+            if find_descriptor_by_id(id).is_some_and(|d| d.singleton) =>
+        {
+            Some(id.as_str())
+        }
+        _ => None,
+    }
 }
 
 pub fn forbid_builtin_mutation(

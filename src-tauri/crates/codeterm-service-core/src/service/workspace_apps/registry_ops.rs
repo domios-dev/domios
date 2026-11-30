@@ -864,7 +864,11 @@ impl WorkspaceAppsRegistry {
         };
 
         self.persist_app(svc, app_id);
+        emit_app_updated(svc, &updated);
         emit_apps_changed(svc, &updated.workspace_id);
+        if current.workspace_id != updated.workspace_id {
+            emit_apps_changed(svc, &current.workspace_id);
+        }
         Ok(updated)
     }
 

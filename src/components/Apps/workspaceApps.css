@@ -731,6 +731,19 @@
   border-color: color-mix(in srgb, var(--ct-yellow, #d29922) 55%, var(--ct-border));
 }
 
+.workspace-app-action-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ct-fg);
+  background: color-mix(in srgb, var(--ct-red, #e5534b) 12%, var(--ct-surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--ct-red, #e5534b) 40%, var(--ct-border));
+}
+
 .workspace-app-popover-anchor {
   position: relative;
 }
