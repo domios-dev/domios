@@ -1,6 +1,14 @@
 export type WorkspaceAppWindowMode = "full" | "docked" | "floating" | "detached";
 export type DockRightPosition = "top" | "bottom";
 export type DockMoveDirection = "up" | "down";
+export type StickyEdgeAnchor = "left" | "top" | "bottom" | "top-left" | "bottom-left";
+
+export interface ShellBounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
 
 export interface DetachedAppBounds {
   x?: number;
@@ -25,6 +33,8 @@ export interface WorkspaceAppWindowEntry {
   workspaceId: string;
   mode: WorkspaceAppWindowMode;
   floating: FloatingWindowState;
+  edgeAnchor: StickyEdgeAnchor | null;
+  updatedAt: number;
 }
 
 export interface ViewportSize {
@@ -37,6 +47,19 @@ export interface PersistedDockedStack {
   ratios?: number[];
 }
 
+export interface PersistedAppWindowEntry {
+  appId: string;
+  workspaceId: string;
+  mode: WorkspaceAppWindowMode;
+  floating: FloatingAppRect;
+  edgeAnchor: StickyEdgeAnchor | null;
+  updatedAt: number;
+}
+
+export interface PersistedWindowLayout {
+  entries: PersistedAppWindowEntry[];
+}
+
 export interface WorkspaceAppWindowState {
   entries: Record<string, WorkspaceAppWindowEntry>;
   dockedRightOrder: string[];
@@ -47,8 +70,36 @@ export interface WorkspaceAppWindowState {
 }
 
 export const MAX_DOCKED_RIGHT_APPS = 3;
+export const MAX_PERSISTED_APP_LAYOUTS = 32;
 export const MIN_DOCKED_PANE_HEIGHT = 140;
 export const DOCKED_STACK_DIVIDER_HEIGHT = 5;
+
+const VALID_WINDOW_MODES = new Set<string>(["full", "docked", "floating", "detached"]);
+const VALID_STICKY_ANCHORS = new Set<string>(["left", "top", "bottom", "top-left", "bottom-left"]);
+
+let logicalClock = 1;
+function nextTimestamp(explicitNow?: number): number {
+  if (typeof explicitNow === "number" && Number.isFinite(explicitNow)) {
+    logicalClock = Math.max(logicalClock, explicitNow);
+    return explicitNow;
+  }
+  const now = Date.now();
+  logicalClock = Math.max(logicalClock + 1, now);
+  return logicalClock;
+}
+
+export function isStickyEdgeAnchor(value: unknown): value is StickyEdgeAnchor {
+  return typeof value === "string" && VALID_STICKY_ANCHORS.has(value);
+}
+
+export function shellBoundsFromViewport(viewport: ViewportSize): ShellBounds {
+  return {
+    left: 0,
+    top: 0,
+    width: Math.max(1, finiteOr(viewport.width, DEFAULT_VIEWPORT.width)),
+    height: Math.max(1, finiteOr(viewport.height, DEFAULT_VIEWPORT.height)),
+  };
+}
 
 export const MIN_FLOATING_WIDTH = 320;
 export const MIN_FLOATING_HEIGHT = 240;
@@ -237,6 +288,55 @@ export function clampFloatingRect(
   return { x, y, width, height };
 }
 
+export function computeFlushFloatingRect(
+  rect: FloatingAppRect,
+  anchor: StickyEdgeAnchor,
+  shellRect: ShellBounds,
+): FloatingAppRect {
+  const shellLeft = Math.round(finiteOr(shellRect.left, 0));
+  const shellTop = Math.round(finiteOr(shellRect.top, 0));
+  const shellW = Math.max(MIN_FLOATING_WIDTH, Math.round(finiteOr(shellRect.width, DEFAULT_VIEWPORT.width)));
+  const shellH = Math.max(MIN_FLOATING_HEIGHT, Math.round(finiteOr(shellRect.height, DEFAULT_VIEWPORT.height)));
+
+  const width = Math.max(
+    MIN_FLOATING_WIDTH,
+    Math.min(shellW, Math.round(finiteOr(rect.width, DEFAULT_FLOATING_WIDTH))),
+  );
+  const height = Math.max(
+    MIN_FLOATING_HEIGHT,
+    Math.min(shellH, Math.round(finiteOr(rect.height, DEFAULT_FLOATING_HEIGHT))),
+  );
+
+  const maxX = Math.max(shellLeft, shellLeft + shellW - width);
+  const maxY = Math.max(shellTop, shellTop + shellH - height);
+  let x = Math.max(shellLeft, Math.min(maxX, Math.round(finiteOr(rect.x, shellLeft))));
+  let y = Math.max(shellTop, Math.min(maxY, Math.round(finiteOr(rect.y, shellTop))));
+
+  if (anchor === "left" || anchor === "top-left" || anchor === "bottom-left") {
+    x = shellLeft;
+  }
+  if (anchor === "top" || anchor === "top-left") {
+    y = shellTop;
+  }
+  if (anchor === "bottom" || anchor === "bottom-left") {
+    y = maxY;
+  }
+
+  return { x, y, width, height };
+}
+
+export function clampFloatingRectForAnchor(
+  rect: FloatingAppRect,
+  anchor: StickyEdgeAnchor | null,
+  viewport: ViewportSize,
+  shellRect?: ShellBounds,
+): FloatingAppRect {
+  if (anchor) {
+    return computeFlushFloatingRect(rect, anchor, shellRect ?? shellBoundsFromViewport(viewport));
+  }
+  return clampFloatingRect(rect, viewport);
+}
+
 export function shouldSnapToRightDock(pointerX: number, viewportWidth: number): boolean {
   if (!Number.isFinite(pointerX) || !Number.isFinite(viewportWidth) || viewportWidth <= 0) {
     return false;
@@ -268,13 +368,117 @@ export function defaultFloatingRect(
   );
 }
 
+export function parsePersistedWindowLayout(raw: unknown): PersistedWindowLayout | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.entries)) return null;
+  const deduped = new Map<string, PersistedAppWindowEntry>();
+  for (const item of obj.entries) {
+    if (!item || typeof item !== "object") continue;
+    const candidate = item as Record<string, unknown>;
+    if (typeof candidate.appId !== "string" || !candidate.appId) continue;
+    if (typeof candidate.mode !== "string" || !VALID_WINDOW_MODES.has(candidate.mode)) continue;
+    const floatingRaw = candidate.floating;
+    if (!floatingRaw || typeof floatingRaw !== "object") continue;
+    const f = floatingRaw as Record<string, unknown>;
+    if (
+      typeof f.x !== "number" ||
+      !Number.isFinite(f.x) ||
+      typeof f.y !== "number" ||
+      !Number.isFinite(f.y) ||
+      typeof f.width !== "number" ||
+      !Number.isFinite(f.width) ||
+      typeof f.height !== "number" ||
+      !Number.isFinite(f.height)
+    ) {
+      continue;
+    }
+    const edgeAnchor = isStickyEdgeAnchor(candidate.edgeAnchor) ? candidate.edgeAnchor : null;
+    const updatedAt =
+      typeof candidate.updatedAt === "number" && Number.isFinite(candidate.updatedAt)
+        ? candidate.updatedAt
+        : 0;
+    const entry: PersistedAppWindowEntry = {
+      appId: candidate.appId,
+      workspaceId: typeof candidate.workspaceId === "string" ? candidate.workspaceId : "",
+      mode: candidate.mode as WorkspaceAppWindowMode,
+      floating: {
+        x: Math.round(f.x),
+        y: Math.round(f.y),
+        width: Math.round(f.width),
+        height: Math.round(f.height),
+      },
+      edgeAnchor,
+      updatedAt,
+    };
+    const existing = deduped.get(entry.appId);
+    if (!existing || entry.updatedAt >= existing.updatedAt) {
+      deduped.set(entry.appId, entry);
+    }
+  }
+  const entries = Array.from(deduped.values())
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_PERSISTED_APP_LAYOUTS);
+  return { entries };
+}
+
+export function serializePersistedWindowLayout(
+  state: WorkspaceAppWindowState,
+): PersistedWindowLayout {
+  const entries: PersistedAppWindowEntry[] = Object.values(state.entries)
+    .map((entry) => ({
+      appId: entry.appId,
+      workspaceId: entry.workspaceId,
+      mode: entry.mode,
+      floating: {
+        x: Math.round(entry.floating.x),
+        y: Math.round(entry.floating.y),
+        width: Math.round(entry.floating.width),
+        height: Math.round(entry.floating.height),
+      },
+      edgeAnchor: entry.edgeAnchor,
+      updatedAt: entry.updatedAt,
+    }))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_PERSISTED_APP_LAYOUTS);
+  return { entries };
+}
+
 export function createInitialWindowState(
   splitWidth = DEFAULT_SPLIT_WIDTH,
   persistedDocked?: PersistedDockedStack | null,
   viewport: ViewportSize = DEFAULT_VIEWPORT,
+  persistedLayout?: PersistedWindowLayout | null,
+  shellRect?: ShellBounds,
 ): WorkspaceAppWindowState {
   const entries: Record<string, WorkspaceAppWindowEntry> = {};
   const dockedRightOrder: string[] = [];
+  let nextZIndex = FLOATING_BASE_Z_INDEX;
+
+  if (persistedLayout?.entries) {
+    const ordered = [...persistedLayout.entries]
+      .sort((a, b) => a.updatedAt - b.updatedAt)
+      .slice(-MAX_PERSISTED_APP_LAYOUTS);
+    for (const item of ordered) {
+      if (!item || typeof item.appId !== "string" || !item.appId) continue;
+      const edgeAnchor = item.mode === "floating" && isStickyEdgeAnchor(item.edgeAnchor)
+        ? item.edgeAnchor
+        : null;
+      const clampedRect = clampFloatingRectForAnchor(item.floating, edgeAnchor, viewport, shellRect);
+      const zIndex = item.mode === "floating" ? nextZIndex++ : FLOATING_BASE_Z_INDEX;
+      entries[item.appId] = {
+        appId: item.appId,
+        workspaceId: typeof item.workspaceId === "string" ? item.workspaceId : "",
+        mode: item.mode,
+        floating: {
+          ...clampedRect,
+          zIndex,
+        },
+        edgeAnchor,
+        updatedAt: item.updatedAt,
+      };
+    }
+  }
 
   if (persistedDocked?.order) {
     const seen = new Set<string>();
@@ -283,15 +487,34 @@ export function createInitialWindowState(
       if (dockedRightOrder.length >= MAX_DOCKED_RIGHT_APPS) break;
       seen.add(item.appId);
       dockedRightOrder.push(item.appId);
+      const existing = entries[item.appId];
       entries[item.appId] = {
         appId: item.appId,
-        workspaceId: typeof item.workspaceId === "string" ? item.workspaceId : "",
+        workspaceId:
+          typeof item.workspaceId === "string" && item.workspaceId
+            ? item.workspaceId
+            : existing?.workspaceId ?? "",
         mode: "docked",
-        floating: {
-          ...defaultFloatingRect(viewport, 0),
-          zIndex: FLOATING_BASE_Z_INDEX,
-        },
+        floating: existing
+          ? { ...clampFloatingRect(existing.floating, viewport), zIndex: FLOATING_BASE_Z_INDEX }
+          : {
+              ...defaultFloatingRect(viewport, 0),
+              zIndex: FLOATING_BASE_Z_INDEX,
+            },
+        edgeAnchor: null,
+        updatedAt: existing?.updatedAt ?? 0,
       };
+    }
+  }
+
+  // Reconcile any docked entries from persistedLayout that weren't in persistedDocked.
+  for (const entry of Object.values(entries)) {
+    if (entry.mode !== "docked") continue;
+    if (dockedRightOrder.includes(entry.appId)) continue;
+    if (dockedRightOrder.length < MAX_DOCKED_RIGHT_APPS) {
+      dockedRightOrder.push(entry.appId);
+    } else {
+      entries[entry.appId] = { ...entry, mode: "full" };
     }
   }
 
@@ -301,13 +524,15 @@ export function createInitialWindowState(
     viewport.height,
   );
 
+  const compacted = compactFloatingZIndices(entries, nextZIndex);
+
   return {
-    entries,
+    entries: compacted.entries,
     dockedRightOrder,
     dockedRightRatios,
     detachedBounds: {},
     splitWidth: clampSplitWidth(splitWidth, viewport.width),
-    nextZIndex: FLOATING_BASE_Z_INDEX,
+    nextZIndex: compacted.nextZIndex,
   };
 }
 
@@ -361,6 +586,8 @@ export function dockAppRight(
       ...baseFloating,
       zIndex: existing?.floating.zIndex ?? FLOATING_BASE_Z_INDEX,
     },
+    edgeAnchor: null,
+    updatedAt: nextTimestamp(),
   };
 
   const currentOrder = [...state.dockedRightOrder];
@@ -513,6 +740,8 @@ export function setAppWindowMode(
         ...baseRect,
         zIndex: nextZIndex,
       },
+      edgeAnchor: existing?.mode === "floating" ? existing.edgeAnchor : null,
+      updatedAt: nextTimestamp(),
     };
     nextZIndex += 1;
   } else {
@@ -524,6 +753,8 @@ export function setAppWindowMode(
         ...baseRect,
         zIndex: existing?.floating.zIndex ?? FLOATING_BASE_Z_INDEX,
       },
+      edgeAnchor: null,
+      updatedAt: nextTimestamp(),
     };
   }
 
@@ -562,15 +793,23 @@ export function updateFloatingRect(
   appId: string,
   rect: FloatingAppRect,
   viewport: ViewportSize = DEFAULT_VIEWPORT,
+  options?: {
+    edgeAnchor?: StickyEdgeAnchor | null;
+    shellRect?: ShellBounds;
+    now?: number;
+  },
 ): WorkspaceAppWindowState {
   const existing = state.entries[appId];
   if (!existing) return state;
-  const clamped = clampFloatingRect(rect, viewport);
+  const nextAnchor =
+    options && "edgeAnchor" in options ? (options.edgeAnchor ?? null) : existing.edgeAnchor;
+  const clamped = clampFloatingRectForAnchor(rect, nextAnchor, viewport, options?.shellRect);
   if (
     existing.floating.x === clamped.x &&
     existing.floating.y === clamped.y &&
     existing.floating.width === clamped.width &&
-    existing.floating.height === clamped.height
+    existing.floating.height === clamped.height &&
+    existing.edgeAnchor === nextAnchor
   ) {
     return state;
   }
@@ -584,8 +823,102 @@ export function updateFloatingRect(
           ...existing.floating,
           ...clamped,
         },
+        edgeAnchor: nextAnchor,
+        updatedAt: nextTimestamp(options?.now),
       },
     },
+  };
+}
+
+export function stickFloatingApp(
+  state: WorkspaceAppWindowState,
+  appId: string,
+  workspaceId: string,
+  rect: FloatingAppRect,
+  anchor: StickyEdgeAnchor,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+  shellRect?: ShellBounds,
+  now?: number,
+): WorkspaceAppWindowState {
+  const dockedIdx = state.dockedRightOrder.indexOf(appId);
+  const nextDockedOrder =
+    dockedIdx >= 0
+      ? state.dockedRightOrder.filter((id) => id !== appId)
+      : state.dockedRightOrder;
+  const nextDockedRatios =
+    dockedIdx >= 0
+      ? removeRatioAt(state.dockedRightRatios, dockedIdx, nextDockedOrder.length, viewport.height)
+      : state.dockedRightRatios;
+
+  const flush = computeFlushFloatingRect(
+    rect,
+    anchor,
+    shellRect ?? shellBoundsFromViewport(viewport),
+  );
+  const nextEntries: Record<string, WorkspaceAppWindowEntry> = {
+    ...state.entries,
+    [appId]: {
+      appId,
+      workspaceId: workspaceId || state.entries[appId]?.workspaceId || "",
+      mode: "floating",
+      floating: {
+        ...flush,
+        zIndex: state.nextZIndex,
+      },
+      edgeAnchor: anchor,
+      updatedAt: nextTimestamp(now),
+    },
+  };
+  const compacted = compactFloatingZIndices(nextEntries, state.nextZIndex + 1);
+  return {
+    ...state,
+    entries: compacted.entries,
+    dockedRightOrder: nextDockedOrder,
+    dockedRightRatios: nextDockedRatios,
+    nextZIndex: compacted.nextZIndex,
+  };
+}
+
+export function unsnapDockedAppToFloating(
+  state: WorkspaceAppWindowState,
+  appId: string,
+  workspaceId: string,
+  rect: FloatingAppRect,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+  now?: number,
+): WorkspaceAppWindowState {
+  const dockedIdx = state.dockedRightOrder.indexOf(appId);
+  const nextDockedOrder =
+    dockedIdx >= 0
+      ? state.dockedRightOrder.filter((id) => id !== appId)
+      : state.dockedRightOrder;
+  const nextDockedRatios =
+    dockedIdx >= 0
+      ? removeRatioAt(state.dockedRightRatios, dockedIdx, nextDockedOrder.length, viewport.height)
+      : state.dockedRightRatios;
+
+  const clamped = clampFloatingRect(rect, viewport);
+  const nextEntries: Record<string, WorkspaceAppWindowEntry> = {
+    ...state.entries,
+    [appId]: {
+      appId,
+      workspaceId: workspaceId || state.entries[appId]?.workspaceId || "",
+      mode: "floating",
+      floating: {
+        ...clamped,
+        zIndex: state.nextZIndex,
+      },
+      edgeAnchor: null,
+      updatedAt: nextTimestamp(now),
+    },
+  };
+  const compacted = compactFloatingZIndices(nextEntries, state.nextZIndex + 1);
+  return {
+    ...state,
+    entries: compacted.entries,
+    dockedRightOrder: nextDockedOrder,
+    dockedRightRatios: nextDockedRatios,
+    nextZIndex: compacted.nextZIndex,
   };
 }
 
@@ -610,6 +943,7 @@ export function bringFloatingToFront(
         ...existing.floating,
         zIndex: state.nextZIndex,
       },
+      updatedAt: nextTimestamp(),
     },
   };
   const compacted = compactFloatingZIndices(nextEntries, state.nextZIndex + 1);
@@ -718,15 +1052,39 @@ export function pruneClosedAppWindows(
   };
 }
 
+export function canPruneWorkspaceApps(input: {
+  loaded: boolean;
+  loading: boolean;
+  activeAppIds: readonly string[];
+  restoredAppIds: ReadonlySet<string>;
+  hasPruneGateOpened: boolean;
+}): { allowed: boolean; nextGateOpen: boolean } {
+  if (!input.loaded || input.loading) {
+    return { allowed: false, nextGateOpen: input.hasPruneGateOpened };
+  }
+  if (input.hasPruneGateOpened) {
+    return { allowed: true, nextGateOpen: true };
+  }
+  if (input.activeAppIds.length === 0) {
+    return { allowed: false, nextGateOpen: false };
+  }
+  if (input.restoredAppIds.size > 0) {
+    const includesRestored = input.activeAppIds.some((id) => input.restoredAppIds.has(id));
+    return { allowed: includesRestored, nextGateOpen: includesRestored };
+  }
+  return { allowed: true, nextGateOpen: true };
+}
+
 export function clampAllWindowGeometry(
   state: WorkspaceAppWindowState,
   viewport: ViewportSize,
+  shellRect?: ShellBounds,
 ): WorkspaceAppWindowState {
-  const nextSplit = clampSplitWidth(state.splitWidth, viewport.width);
+  const nextSplit = clampSplitWidth(state.splitWidth, shellRect?.width ?? viewport.width);
   const nextRatios = normalizeDockedRatios(
     state.dockedRightRatios,
     state.dockedRightOrder.length,
-    viewport.height,
+    shellRect?.height ?? viewport.height,
   );
   const ratiosChanged =
     nextRatios.length !== state.dockedRightRatios.length ||
@@ -734,7 +1092,12 @@ export function clampAllWindowGeometry(
   let changed = nextSplit !== state.splitWidth || ratiosChanged;
   const nextEntries: Record<string, WorkspaceAppWindowEntry> = {};
   for (const [appId, entry] of Object.entries(state.entries)) {
-    const clamped = clampFloatingRect(entry.floating, viewport);
+    const clamped = clampFloatingRectForAnchor(
+      entry.floating,
+      entry.mode === "floating" ? entry.edgeAnchor : null,
+      viewport,
+      shellRect,
+    );
     if (
       clamped.x !== entry.floating.x ||
       clamped.y !== entry.floating.y ||

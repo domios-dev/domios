@@ -12,6 +12,7 @@ import {
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { DetachedAppWindow } from "./DetachedAppWindow";
+import { WorkspaceAppAttachmentRow } from "./WorkspaceAppAttachmentRow";
 import { WorkspaceAppHostLayer } from "./WorkspaceAppHostLayer";
 import { WorkspaceAppView } from "./WorkspaceAppView";
 import {
@@ -496,7 +497,8 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
     });
     const snapPreview = host.querySelector('[data-testid="workspace-app-snap-preview"]');
     expect(snapPreview).not.toBeNull();
-    expect(snapPreview?.textContent).toContain("Drop here to dock right");
+    expect(snapPreview?.textContent).toBe("");
+    expect(snapPreview?.getAttribute("data-snap-kind")).toBe("dock-right");
 
     // Release inside snap zone -> immediately transitions to docked with same iframe & clears shield!
     await act(async () => {
@@ -1130,5 +1132,40 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
     });
     expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-one"]);
     expect(host.querySelector('[data-testid="workspace-app-dock-stack-divider-0"]')).toBeNull();
+  });
+
+  it("keeps docked mode with aria-current on sidebar click, opens full apps full, and unsnaps docked header on drag past threshold", async () => {
+    const dockedApp = makeActiveApp({ app_id: "app-docked", title: "Docked App" });
+    const fullApp = makeActiveApp({ app_id: "app-full", title: "Full App" });
+    __seedAllAppsForTest({ active: [dockedApp, fullApp], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [dockedApp, fullApp], saved: [] });
+    workspaceAppWindowStore.dockRight(dockedApp.app_id, "ws-1", "bottom", { width: 1280, height: 800 });
+
+    const Harness = () => {
+      const activeId = workspaceAppsSelectionStore.get().activeAppId;
+      return (
+        <>
+          <WorkspaceAppAttachmentRow app={dockedApp} workspaceId="ws-1" isActive={activeId === dockedApp.app_id} insetPx={0} sortable={false} onOpen={(ws, id) => workspaceAppsSelectionStore.openApp(ws, id)} onClose={vi.fn()} />
+          <WorkspaceAppAttachmentRow app={fullApp} workspaceId="ws-1" isActive={activeId === fullApp.app_id} insetPx={0} sortable={false} onOpen={(ws, id) => workspaceAppsSelectionStore.openApp(ws, id)} onClose={vi.fn()} />
+          <WorkspaceAppHostLayer mainView="workspace" navigationReady workspaces={[makeWorkspace()]} activeWorkspaceId="ws-1" tabs={{ "tab-dante": makeAgentTab() }} onActivateWorkspace={vi.fn()} onClearOverlays={vi.fn()}><div>Chat</div></WorkspaceAppHostLayer>
+        </>
+      );
+    };
+    const host = await renderNode(<Harness />);
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Docked App"]')?.click(); });
+    await renderNode(<Harness />);
+    expect(workspaceAppWindowStore.get().entries[dockedApp.app_id]?.mode).toBe("docked");
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Docked App"]')?.getAttribute("aria-current")).toBe("page");
+    expect(host.querySelector(`[data-testid="workspace-app-surface-${dockedApp.app_id}"]`)?.getAttribute("data-app-focus-highlight")).toBe("true");
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Full App"]')?.click(); });
+    await renderNode(<Harness />);
+    expect(host.querySelector(`[data-testid="workspace-app-surface-${fullApp.app_id}"]`)?.getAttribute("data-window-mode")).toBe("full");
+
+    // Docked header click (<8px) does nothing; drag >= 8px unsnaps to floating at previous floating size.
+    const dockedHeader = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${dockedApp.app_id}"] [data-testid="workspace-app-header"]`)!;
+    await act(async () => { dispatchPointer(dockedHeader, "pointerdown", { clientX: 1000, clientY: 20 }); dispatchPointer(window, "pointermove", { clientX: 1003, clientY: 22 }); dispatchPointer(window, "pointerup", { clientX: 1003, clientY: 22 }); });
+    expect(workspaceAppWindowStore.get().entries[dockedApp.app_id]?.mode).toBe("docked");
+    await act(async () => { dispatchPointer(dockedHeader, "pointerdown", { clientX: 1000, clientY: 20 }); dispatchPointer(window, "pointermove", { clientX: 900, clientY: 160 }); dispatchPointer(window, "pointerup", { clientX: 900, clientY: 160 }); });
+    expect(workspaceAppWindowStore.get().entries[dockedApp.app_id]?.mode).toBe("floating");
   });
 });

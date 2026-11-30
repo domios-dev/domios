@@ -283,3 +283,45 @@ fn detached_windows_survive_main_close_to_tray_and_close_on_shutdown() {
     assert!(!should_close_detached_windows_on_main_destroyed(false));
     assert!(should_close_detached_windows_on_main_destroyed(true));
 }
+
+#[test]
+fn project_detached_drag_maps_physical_coords_into_main_logical_viewport() {
+    let payload = project_detached_drag_to_main_logical(
+        "app-1",
+        DetachedDragProjectionInput {
+            phase: DetachedAppWindowDragPhase::Move,
+            cursor_phys: (2025.0, 525.0),
+            detached_phys_pos: (1650.0, 450.0),
+            detached_phys_size: (900.0, 600.0),
+            main_inner_phys_pos: (150.0, 75.0),
+            main_scale: 1.5,
+            main_visible: true,
+        },
+    );
+    assert_eq!(payload.app_id, "app-1");
+    assert_eq!(payload.phase, DetachedAppWindowDragPhase::Move);
+    assert_eq!(payload.cursor_x, 1250.0);
+    assert_eq!(payload.cursor_y, 300.0);
+    assert_eq!(payload.x, 1000.0);
+    assert_eq!(payload.y, 250.0);
+    assert_eq!(payload.width, 600.0);
+    assert_eq!(payload.height, 400.0);
+    assert!(payload.main_visible);
+
+    // Invalid scale safely falls back to 1.0 and enforces minimum size.
+    let fallback = project_detached_drag_to_main_logical(
+        "app-2",
+        DetachedDragProjectionInput {
+            phase: DetachedAppWindowDragPhase::End,
+            cursor_phys: (100.0, 200.0),
+            detached_phys_pos: (50.0, 60.0),
+            detached_phys_size: (100.0, 100.0),
+            main_inner_phys_pos: (0.0, 0.0),
+            main_scale: 0.0,
+            main_visible: false,
+        },
+    );
+    assert_eq!(fallback.width, MIN_WIDTH);
+    assert_eq!(fallback.height, MIN_HEIGHT);
+    assert!(!fallback.main_visible);
+}

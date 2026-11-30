@@ -1,8 +1,9 @@
 import { APP_OWNER_DROP_PREFIX, APP_PREFIX, APP_SCOPE_DROP_PREFIX, commitSidebarDrag, rawId, TAB_PREFIX, type ReorderHandlers, type SortableGroupData } from "./sidebarReorderModel";
 export { APP_OWNER_DROP_PREFIX, APP_PREFIX, APP_SCOPE_DROP_PREFIX, commitSidebarDrag, rawId, sortByOrder, WS_PREFIX, TAB_PREFIX, TEAM_PREFIX, type ReorderHandlers, type SortableGroupData } from "./sidebarReorderModel";
-import { useContext, useEffect, useMemo, useRef, type MutableRefObject, type ComponentProps, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, type MutableRefObject, type ComponentProps, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { SharedSidebarHandlers, SharedSidebarProvider, SharedSidebarRegistration } from "./sharedSidebarDnd";
 import { appCardTarget, isAppCardDrag } from "../Apps/appCardDropModel";
+import { detachedAppDragStore, useDetachedAppDrag } from "../Apps/detachedAppDragStore";
 import { appCardKeyboardCoordinates } from "../Apps/appCardKeyboardCoordinates";
 import {
   type CollisionDetection,
@@ -58,11 +59,57 @@ export function SortableRow({
   children: ReactNode;
 }) {
   const { active, over } = useDndContext();
+  const detachedDrag = useDetachedAppDrag();
   const card = active?.data.current;
   const cardDrag = isAppCardDrag(card);
   const { setNodeRef, attributes, listeners, isDragging, items } =
     useSortable({ id, data, disabled: { draggable: disabled || hidden, droppable: hidden || (disabled && !cardDrag) } });
   const cardTarget = cardDrag && Boolean(appCardTarget(id, data, cardDrag ? card.source : undefined));
+  const detachedTarget =
+    !hidden &&
+    detachedDrag.active &&
+    Boolean(detachedDrag.source) &&
+    Boolean(appCardTarget(id, data, detachedDrag.source ?? undefined));
+
+  const nodeRef = useRef<HTMLDivElement | null>(null);
+  const unregisterRef = useRef<(() => void) | null>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const canAcceptDetached = !hidden && Boolean(appCardTarget(id, data));
+
+  useEffect(() => {
+    const el = nodeRef.current;
+    unregisterRef.current?.();
+    unregisterRef.current = null;
+    if (canAcceptDetached && el) {
+      unregisterRef.current = detachedAppDragStore.registerTarget({
+        targetId: id,
+        data,
+        element: el,
+      });
+    }
+    return () => {
+      unregisterRef.current?.();
+      unregisterRef.current = null;
+    };
+  }, [canAcceptDetached, id, data]);
+
+  const mergedRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      nodeRef.current = node;
+      setNodeRef(node);
+      unregisterRef.current?.();
+      unregisterRef.current = null;
+      if (canAcceptDetached && node) {
+        unregisterRef.current = detachedAppDragStore.registerTarget({
+          targetId: id,
+          data: dataRef.current,
+          element: node,
+        });
+      }
+    },
+    [canAcceptDetached, id, setNodeRef],
+  );
   const activeData = active?.data?.current as SortableGroupData | undefined;
   const edge = !cardDrag && active && over?.id === id
     ? sidebarDropEdge(items.map(String), String(active.id), id) : null;
@@ -75,16 +122,25 @@ export function SortableRow({
       || (data.group === "app" && activeData?.groupKey !== data.groupKey && (activeData?.controllerTabId ?? null) !== (data.controllerTabId ?? null))
     ),
   );
+  const appCardTargetAttr = cardTarget
+    ? over?.id === id
+      ? "over"
+      : "ready"
+    : detachedTarget
+      ? detachedDrag.overTargetId === id
+        ? "over"
+        : "ready"
+      : undefined;
   return (
     <div
-      ref={setNodeRef}
+      ref={mergedRef}
       hidden={hidden}
       data-dnd-id={id}
       data-dnd-group={`${data.group}:${data.groupKey}`}
       data-dnd-dragging={isDragging ? "true" : undefined}
       data-dnd-disabled={disabled ? "true" : undefined}
       data-dnd-app-drop-target={isAppDropTarget ? "true" : undefined}
-      data-app-card-target={cardTarget ? (over?.id === id ? "over" : "ready") : undefined}
+      data-app-card-target={appCardTargetAttr}
       style={{
         ...layoutStyle,
         touchAction: "auto",

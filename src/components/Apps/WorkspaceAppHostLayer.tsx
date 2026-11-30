@@ -8,7 +8,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { PanelRight } from "lucide-react";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { nativeBridge } from "../../lib/nativeBridge";
 import type { Tab, Workspace } from "../../lib/types";
@@ -28,6 +27,16 @@ import {
   type DockedSlotLayout,
   type WorkspaceAppSurfaceProps,
 } from "./WorkspaceAppSurface";
+import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
+import { detachedAppDragStore, processDetachedWindowDragEvent } from "./detachedAppDragStore";
+import { useWorkspaceAppFocus } from "./useWorkspaceAppFocus";
+import {
+  edgeSnapResultsEqual,
+  shellBoundsFromViewport,
+  type EdgeSnapResult,
+  type ShellBounds,
+  type StickyEdgeAnchor,
+} from "./workspaceAppEdgeSnapModel";
 import {
   closeWorkspaceAppWindow,
   focusWorkspaceAppWindow,
@@ -39,11 +48,13 @@ import {
   subscribeWorkspaceAppRedock,
   subscribeWorkspaceAppWindowBounds,
   subscribeWorkspaceAppWindowClosed,
+  subscribeWorkspaceAppWindowDrag,
   updateRememberedDetachedBounds,
   upsertRememberedDetachedApp,
   type DetachedAppWindowInfo,
 } from "./workspaceAppNativeWindows";
 import {
+  canPruneWorkspaceApps,
   clampSplitWidth,
   DEFAULT_VIEWPORT,
   DOCKED_STACK_DIVIDER_HEIGHT,
@@ -55,6 +66,7 @@ import {
   resizeDockedStackRatios,
   type DockMoveDirection,
   type DockRightPosition,
+  type FloatingAppRect,
   type FloatingWindowState,
   type ViewportSize,
   type WorkspaceAppWindowMode,
@@ -65,10 +77,11 @@ import {
 } from "./workspaceAppWindowStore";
 import "./workspaceApps.css";
 
-export { WorkspaceAppSurface, type WorkspaceAppSurfaceProps };
+export { WorkspaceAppSurface, useWorkspaceAppWindowState, type WorkspaceAppSurfaceProps };
 
 const EMPTY_AGENT_TABS: readonly WorkspaceAppAgentTab[] = [];
 const KEYBOARD_STEP_PX = 24;
+const NO_SNAP: EdgeSnapResult = { kind: "none" };
 
 function currentViewport(): ViewportSize {
   if (typeof window === "undefined") return DEFAULT_VIEWPORT;
@@ -131,13 +144,43 @@ export function WorkspaceAppHostLayer({
   const mountedRef = useRef(true);
   const boundsSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const pendingBoundsRef = useRef<Map<string, DetachedAppWindowInfo>>(new Map());
+  const pruneGateOpenRef = useRef(false);
 
   const [shellSize, setShellSize] = useState<ViewportSize>(() => currentViewport());
   const [extraFeeds, setExtraFeeds] = useState<Record<string, ExtraWorkspaceSnapshot>>({});
-  const [snapPreviewVisible, setSnapPreviewVisible] = useState(false);
+  const [snapPreview, setSnapPreview] = useState<EdgeSnapResult>(NO_SNAP);
   const [floatingInteractingCount, setFloatingInteractingCount] = useState(0);
+  const [detachedDragging, setDetachedDragging] = useState(false);
   const [resizingSplit, setResizingSplit] = useState(false);
   const [resizingStackDivider, setResizingStackDivider] = useState<number | null>(null);
+
+  const getShellBounds = useCallback((): ShellBounds => {
+    const rect = shellRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    }
+    return shellBoundsFromViewport(currentViewport());
+  }, []);
+
+  const handleSnapPreviewChange = useCallback((next: EdgeSnapResult) => {
+    setSnapPreview((prev) => (edgeSnapResultsEqual(prev, next) ? prev : next));
+  }, []);
+
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
+  const onActivateWorkspaceRef = useRef(onActivateWorkspace);
+  onActivateWorkspaceRef.current = onActivateWorkspace;
+  const onClearOverlaysRef = useRef(onClearOverlays);
+  onClearOverlaysRef.current = onClearOverlays;
+
+  const { registerSurfaceElement, flushPendingFocus } = useWorkspaceAppFocus({
+    onFocusDockedOrFloating: useCallback((wsId: string) => {
+      if (wsId && workspacesRef.current.some((ws) => ws.id === wsId)) {
+        onActivateWorkspaceRef.current(wsId);
+      }
+      onClearOverlaysRef.current();
+    }, []),
+  });
 
   const primaryWorkspaceId = selection.activeAppWorkspaceId ?? activeWorkspaceId ?? null;
   const primaryFeed = useWorkspaceApps(primaryWorkspaceId, Boolean(primaryWorkspaceId));
@@ -199,6 +242,15 @@ export function WorkspaceAppHostLayer({
   useEffect(() => {
     if (!primaryWorkspaceId || !primaryFeed.loaded || primaryFeed.loading) return;
     const activeIds = new Set(primaryFeed.active.map((item) => item.app_id));
+    const gate = canPruneWorkspaceApps({
+      loaded: primaryFeed.loaded,
+      loading: primaryFeed.loading,
+      activeAppIds: Array.from(activeIds),
+      restoredAppIds: workspaceAppWindowStore.getRestoredAppIds(),
+      hasPruneGateOpened: pruneGateOpenRef.current,
+    });
+    pruneGateOpenRef.current = gate.nextGateOpen;
+    if (!gate.allowed) return;
     const currentEntries = workspaceAppWindowStore.get().entries;
     for (const entry of Object.values(currentEntries)) {
       if (
@@ -218,6 +270,15 @@ export function WorkspaceAppHostLayer({
   useEffect(() => {
     if (!allAppsFeed.loaded || allAppsFeed.loading) return;
     const allLiveIds = new Set(allAppsFeed.active.map((item) => item.app_id));
+    const gate = canPruneWorkspaceApps({
+      loaded: allAppsFeed.loaded,
+      loading: allAppsFeed.loading,
+      activeAppIds: Array.from(allLiveIds),
+      restoredAppIds: workspaceAppWindowStore.getRestoredAppIds(),
+      hasPruneGateOpened: pruneGateOpenRef.current,
+    });
+    pruneGateOpenRef.current = gate.nextGateOpen;
+    if (!gate.allowed) return;
     const primaryLiveIds = new Set(primaryFeed.active.map((item) => item.app_id));
     const currentEntries = workspaceAppWindowStore.get().entries;
     for (const entry of Object.values(currentEntries)) {
@@ -242,6 +303,7 @@ export function WorkspaceAppHostLayer({
   ]);
 
   useEffect(() => {
+    if (!pruneGateOpenRef.current) return;
     for (const wsId of extraWorkspaceIds) {
       const feed = extraFeeds[wsId];
       if (feed && feed.loaded && !feed.loading) {
@@ -313,12 +375,31 @@ export function WorkspaceAppHostLayer({
       else unsubs.push(unsub);
     });
 
+    void subscribeWorkspaceAppWindowDrag((event) => {
+      if (cancelled) return;
+      processDetachedWindowDragEvent(event, {
+        findApp: (appId) =>
+          allAppsFeedRef.current.active.find((item) => item.app_id === appId) ??
+          lastKnownAppsRef.current.get(appId) ??
+          null,
+        getShellBounds,
+        getViewport: currentViewport,
+        onDetachedDraggingChange: setDetachedDragging,
+        onSnapPreviewChange: handleSnapPreviewChange,
+        flushDetachedBounds,
+      });
+    }).then((unsub) => {
+      if (cancelled) unsub();
+      else unsubs.push(unsub);
+    });
+
     return () => {
       cancelled = true;
+      detachedAppDragStore.cancelDrag();
       flushDetachedBounds();
       for (const unsub of unsubs) unsub();
     };
-  }, [flushDetachedBounds]);
+  }, [flushDetachedBounds, getShellBounds, handleSnapPreviewChange]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -378,13 +459,6 @@ export function WorkspaceAppHostLayer({
             });
           return;
         }
-        if (currentMode === "docked" || currentMode === "floating") {
-          workspaceAppWindowStore.undockToTab(
-            selectedAppId,
-            selectedWorkspaceId,
-            currentViewport(),
-          );
-        }
       }
       if (targetWorkspaceId && workspaces.some((workspace) => workspace.id === targetWorkspaceId)) {
         onActivateWorkspace(targetWorkspaceId);
@@ -425,12 +499,16 @@ export function WorkspaceAppHostLayer({
       const vp = currentViewport();
       const nextWidth = rect && rect.width > 0 ? rect.width : vp.width;
       const nextHeight = rect && rect.height > 0 ? rect.height : vp.height;
+      const shellBounds: ShellBounds =
+        rect && rect.width > 0 && rect.height > 0
+          ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+          : shellBoundsFromViewport(vp);
       setShellSize((prev) =>
         prev.width === nextWidth && prev.height === nextHeight
           ? prev
           : { width: nextWidth, height: nextHeight },
       );
-      workspaceAppWindowStore.clampToViewport(vp);
+      workspaceAppWindowStore.clampToViewport(vp, shellBounds);
     };
 
     syncViewport();
@@ -623,6 +701,7 @@ export function WorkspaceAppHostLayer({
       app: ActiveAppInstance;
       mode: WorkspaceAppWindowMode;
       floating: FloatingWindowState;
+      edgeAnchor: StickyEdgeAnchor | null;
       visible: boolean;
     }> = [];
 
@@ -639,16 +718,23 @@ export function WorkspaceAppHostLayer({
         height: 400,
         zIndex: 45,
       };
+      const edgeAnchor: StickyEdgeAnchor | null = entry?.edgeAnchor ?? null;
       const visible =
         mode === "floating"
           ? true
           : mode === "docked"
             ? navigationReady && mainView === "workspace"
             : navigationReady && mainView === "workspace" && selection.activeAppId === app.app_id;
-      items.push({ app, mode, floating, visible });
+      items.push({ app, mode, floating, edgeAnchor, visible });
     }
     return items;
   }, [activeAppsById, fullSelectedApp, mainView, navigationReady, selection.activeAppId, windowState.entries]);
+
+  useEffect(() => {
+    for (const item of mountedSurfaces) {
+      flushPendingFocus(item.app.app_id, item.mode, item.visible);
+    }
+  }, [mountedSurfaces, flushPendingFocus]);
 
   const handleModeChange = useCallback((app: ActiveAppInstance, nextMode: WorkspaceAppWindowMode) => {
     workspaceAppWindowStore.setMode(app.app_id, app.workspace_id, nextMode, currentViewport());
@@ -664,22 +750,37 @@ export function WorkspaceAppHostLayer({
     workspaceAppsSelectionStore.closeApp(app.app_id);
   }, []);
 
+  const handleStickFloating = useCallback(
+    (app: ActiveAppInstance, rect: FloatingAppRect, anchor: StickyEdgeAnchor) => {
+      workspaceAppWindowStore.stickFloating(
+        app.app_id,
+        app.workspace_id,
+        rect,
+        anchor,
+        currentViewport(),
+        getShellBounds(),
+      );
+      workspaceAppsSelectionStore.closeApp(app.app_id);
+    },
+    [getShellBounds],
+  );
+
   const handleMoveDocked = useCallback((appId: string, direction: DockMoveDirection) => {
     workspaceAppWindowStore.moveDockedRight(appId, direction);
   }, []);
 
   const handlePopOut = useCallback(
-    (app: ActiveAppInstance) => {
+    (app: ActiveAppInstance, overrideBounds?: FloatingAppRect) => {
       if (!isNativeDesktopAppWindowsSupported()) {
         handleModeChange(app, "floating");
         return;
       }
       const remembered = getRememberedDetachedApp(app);
       const cachedBounds = workspaceAppWindowStore.getDetachedBounds(app.app_id);
-      const x = cachedBounds?.x ?? remembered?.x;
-      const y = cachedBounds?.y ?? remembered?.y;
-      const width = cachedBounds?.width ?? remembered?.width;
-      const height = cachedBounds?.height ?? remembered?.height;
+      const x = overrideBounds?.x ?? cachedBounds?.x ?? remembered?.x;
+      const y = overrideBounds?.y ?? cachedBounds?.y ?? remembered?.y;
+      const width = overrideBounds?.width ?? cachedBounds?.width ?? remembered?.width;
+      const height = overrideBounds?.height ?? cachedBounds?.height ?? remembered?.height;
 
       workspaceAppWindowStore.detachToOsWindow(app.app_id, app.workspace_id, currentViewport());
       workspaceAppsSelectionStore.closeApp(app.app_id);
@@ -768,7 +869,7 @@ export function WorkspaceAppHostLayer({
 
       const onMove = (moveEvent: PointerEvent) => {
         const nextWidth = startWidth + (startX - moveEvent.clientX);
-        workspaceAppWindowStore.setSplitWidth(nextWidth, measuredShellWidth);
+        workspaceAppWindowStore.setSplitWidth(nextWidth, measuredShellWidth, { persist: false });
       };
 
       const finish = () => {
@@ -777,6 +878,7 @@ export function WorkspaceAppHostLayer({
         window.removeEventListener("pointercancel", finish);
         splitCleanupRef.current = null;
         setResizingSplit(false);
+        workspaceAppWindowStore.persistLayout();
       };
 
       window.addEventListener("pointermove", onMove);
@@ -817,7 +919,7 @@ export function WorkspaceAppHostLayer({
           moveEvent.clientY - startY,
           measuredHeight,
         );
-        workspaceAppWindowStore.setDockedRightRatios(nextRatios, measuredHeight);
+        workspaceAppWindowStore.setDockedRightRatios(nextRatios, measuredHeight, { persist: false });
       };
 
       const finish = () => {
@@ -826,6 +928,7 @@ export function WorkspaceAppHostLayer({
         window.removeEventListener("pointercancel", finish);
         stackCleanupRef.current = null;
         setResizingStackDivider(null);
+        workspaceAppWindowStore.persistLayout();
       };
 
       window.addEventListener("pointermove", onMove);
@@ -875,7 +978,7 @@ export function WorkspaceAppHostLayer({
             mainView === "workspace" &&
             selection.activeAppId &&
             selection.activeAppWorkspaceId &&
-            windowState.entries[selection.activeAppId]?.mode !== "detached" &&
+            (windowState.entries[selection.activeAppId]?.mode ?? "full") === "full" &&
             !fullSelectedApp && (
               <div className="absolute inset-0" style={{ zIndex: 26 }}>
                 <Loader variant="region" label="Loading app" />
@@ -909,20 +1012,13 @@ export function WorkspaceAppHostLayer({
         )}
       </div>
 
-      {snapPreviewVisible && (
-        <div
-          data-testid="workspace-app-snap-preview"
-          className="workspace-app-snap-zone"
-          aria-hidden="true"
-        >
-          <PanelRight size={18} strokeWidth={1.8} />
-          <strong>Drop here to dock right</strong>
-          <span>Side-by-side split pane</span>
-        </div>
-      )}
+      <WorkspaceAppSnapPreview
+        snap={snapPreview}
+        dragActive={floatingInteractingCount > 0 || detachedDragging}
+      />
 
       <div className="workspace-app-surfaces-layer" data-testid="workspace-app-surfaces-layer">
-        {mountedSurfaces.map(({ app, mode, floating, visible }) => (
+        {mountedSurfaces.map(({ app, mode, floating, edgeAnchor, visible }) => (
           <WorkspaceAppSurface
             key={app.app_id}
             app={app}
@@ -931,18 +1027,23 @@ export function WorkspaceAppHostLayer({
             mode={mode}
             visible={visible}
             floating={floating}
+            edgeAnchor={edgeAnchor}
             hasVisibleDockedApp={hasVisibleDockedApp}
             dockedCount={visibleDockedApps.length}
             dockedSlot={mode === "docked" ? dockedStackMetrics.slotsByAppId.get(app.app_id) ?? null : null}
             splitWidth={clampedSplitWidth}
             pointerShieldActive={pointerShieldActive}
+            getShellBounds={getShellBounds}
             onModeChange={handleModeChange}
             onDockRight={handleDockRight}
+            onStickFloating={handleStickFloating}
+            onTearOffToDetached={handlePopOut}
             onMoveDocked={handleMoveDocked}
             onPopOut={handlePopOut}
             onBringToFront={handleBringToFront}
-            onSnapPreviewChange={setSnapPreviewVisible}
+            onSnapPreviewChange={handleSnapPreviewChange}
             onInteractionChange={handleFloatingInteractionChange}
+            onSurfaceRef={registerSurfaceElement}
             onClose={handleDismissAppView}
             onStop={handleStopApp}
           />

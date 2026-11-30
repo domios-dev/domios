@@ -1,0 +1,184 @@
+/* Quiet magnetic snap ghost, un-snap lift, edge-flush corners, and emergent focus ring. */
+
+.workspace-app-snap-ghost {
+  position: fixed;
+  z-index: 44;
+  pointer-events: none;
+  box-sizing: border-box;
+  outline: 1px solid color-mix(in srgb, var(--ct-accent) 45%, transparent);
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--ct-accent) 6%, transparent);
+  opacity: 1;
+  transition:
+    left 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    top 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    height 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-radius 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 120ms ease;
+  animation: app-snap-ghost-in 120ms ease both;
+}
+
+.workspace-app-snap-ghost[data-state="exiting"] {
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+@keyframes app-snap-ghost-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.workspace-app-surface:focus {
+  outline: none;
+}
+
+.workspace-app-surface.is-floating {
+  box-shadow: var(--ct-shadow-md);
+  transition: box-shadow 120ms ease;
+  opacity: 1;
+}
+
+.workspace-app-surface.is-floating[data-dragging="true"] {
+  box-shadow: var(--ct-shadow-xl);
+  opacity: 1;
+}
+
+/* Flush floating surfaces keep square corners on the side touching the shell edge. */
+.workspace-app-surface.is-floating[data-edge-anchor="left"] {
+  border-radius: 0 12px 12px 0;
+}
+
+.workspace-app-surface.is-floating[data-edge-anchor="top"] {
+  border-radius: 0 0 12px 12px;
+}
+
+.workspace-app-surface.is-floating[data-edge-anchor="bottom"] {
+  border-radius: 12px 12px 0 0;
+}
+
+.workspace-app-surface.is-floating[data-edge-anchor="top-left"] {
+  border-radius: 0 0 12px 0;
+}
+
+.workspace-app-surface.is-floating[data-edge-anchor="bottom-left"] {
+  border-radius: 0 12px 0 0;
+}
+
+.workspace-app-header.is-docked {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.workspace-app-header.is-docked[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+/* One-shot emergent focus ring on sidebar / Apps card activation (hold 120ms, fade 480ms = 600ms). */
+.workspace-app-surface[data-app-focus-highlight="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 20;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ct-accent) 60%, transparent);
+  animation: app-surface-focus-ring 600ms ease-out both;
+}
+
+@keyframes app-surface-focus-ring {
+  0%,
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Detached sidebar row indicator: ExternalLink 12px muted, cross-fading to kebab over 120ms. */
+.scoped-app-row-trailing {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.scoped-app-row-trailing.is-inline {
+  gap: 4px;
+}
+
+.workspace-app-detached-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ct-muted);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.workspace-app-detached-glyph[data-visible="true"] {
+  opacity: 1;
+}
+
+.workspace-app-detached-glyph.is-scoped-overlay {
+  position: absolute;
+  inset: 0;
+  padding-right: 4px;
+}
+
+.workspace-app-detached-glyph.is-attachment-overlay {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  z-index: 1;
+}
+
+.workspace-app-detached-glyph.is-inline[data-visible="false"] {
+  width: 0;
+  overflow: hidden;
+}
+
+.scoped-app-row:hover .workspace-app-detached-glyph.is-scoped-overlay,
+.scoped-app-row:focus-within .workspace-app-detached-glyph.is-scoped-overlay,
+.scoped-app-row.is-menu-open .workspace-app-detached-glyph.is-scoped-overlay,
+.workspace-app-attachment-row:hover .workspace-app-detached-glyph.is-attachment-overlay,
+.workspace-app-attachment-row:focus-within .workspace-app-detached-glyph.is-attachment-overlay,
+.workspace-app-attachment-row.is-menu-open .workspace-app-detached-glyph.is-attachment-overlay {
+  opacity: 0;
+}
+
+@media (hover: none) {
+  .workspace-app-detached-glyph.is-scoped-overlay,
+  .workspace-app-detached-glyph.is-attachment-overlay {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .workspace-app-snap-ghost {
+    transition: opacity 120ms ease;
+  }
+
+  .workspace-app-snap-ghost[data-state="exiting"] {
+    transition: opacity 100ms ease;
+  }
+
+  .workspace-app-surface.is-floating {
+    transition: none;
+  }
+
+  .workspace-app-detached-glyph {
+    transition: none;
+  }
+}
