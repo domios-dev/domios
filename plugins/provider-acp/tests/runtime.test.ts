@@ -638,6 +638,80 @@ console.log("✓ ACP unsupported attachments refuse with actionable reasons befo
 }
 console.log("✓ ACP path-backed images emit resource_link across image capability modes without duplicating seenPaths");
 
+{
+  for (const [label, capabilities] of [
+    ["audio=true", {promptCapabilities:{audio:true}}],
+    ["audio=false", {promptCapabilities:{audio:false}}],
+    ["audio=undeclared", {}],
+  ] as const) {
+    const instance=loadHooks();
+    const audioCtx={...fixture.context,tabId:`audio-link-${label}`};
+    const initPlan=instance.runtimePlan(audioCtx,init);
+    instance.runtimeResponse(audioCtx,init,initPlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:capabilities,authMethods:[]}});
+    const openPlan=instance.runtimePlan(audioCtx,open);
+    instance.runtimeResponse(audioCtx,open,openPlan.state,{kind:"success",value:{sessionId:"own"}});
+    const audioBound={...audioCtx,threadId:"own"};
+    const text='Listen <domios type="attachment" kind="voice" path="/pad/inbox/large.wav" /> and read '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/report.pdf" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/notes.txt" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/bundle.zip" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/config.json" /> '
+      + '<domios type="attachment" kind="text" path="/pad/inbox/snippet.txt" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/report.pdf" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/large.wav" />';
+    const plan=instance.runtimePlan(audioBound,{
+      kind:"submitTurn",
+      threadId:"own",
+      sendId:"audio-link-send",
+      input:{
+        text,
+        attachments:[
+          {id:"small-voice",mimeType:"audio/webm",data:"T2dn",path:"/opaque/small.webm"},
+          {id:"large-voice",mimeType:"audio/wav",path:"/pad/inbox/large.wav"},
+          {id:"remote-voice",mimeType:"audio/mpeg",url:"https://example.invalid/note.mp3"},
+        ],
+      },
+      settings:{},
+    });
+    assert.equal(plan.action.kind,"request",`path-backed audio succeeds for ${label}`);
+    if (plan.action.kind === "request") {
+      const prompt=(plan.action.call.params as {prompt:JsonValue[]}).prompt;
+      const expectedFirst=label === "audio=true"
+        ? {type:"audio",data:"T2dn",mimeType:"audio/webm"}
+        : {type:"resource_link",uri:"file:///opaque/small.webm",name:"small.webm",mimeType:"audio/webm"};
+      assert.deepEqual(plain(prompt),[
+        {type:"text",text:"Startup instructions"},
+        {type:"text",text},
+        expectedFirst,
+        {type:"resource_link",uri:"file:///pad/inbox/large.wav",name:"large.wav",mimeType:"audio/wav"},
+        {type:"resource_link",uri:"https://example.invalid/note.mp3",name:"remote-voice",mimeType:"audio/mpeg"},
+        {type:"resource_link",uri:"file:///pad/inbox/report.pdf",name:"report.pdf"},
+        {type:"resource_link",uri:"file:///pad/inbox/notes.txt",name:"notes.txt"},
+        {type:"resource_link",uri:"file:///pad/inbox/bundle.zip",name:"bundle.zip"},
+        {type:"resource_link",uri:"file:///pad/inbox/config.json",name:"config.json"},
+        {type:"resource_link",uri:"file:///pad/inbox/snippet.txt",name:"snippet.txt"},
+      ],`audio and non-media resource_link blocks match for ${label}`);
+    }
+
+    const refusalInput=label === "audio=true"
+      ? {text:"Listen",attachments:[{id:"missing-bytes",mimeType:"audio/webm"}]}
+      : {text:"Listen",attachments:[{id:"no-path-audio",mimeType:"audio/webm",data:"T2dn"}]};
+    const expectedRefusal=label === "audio=true"
+      ? "Audio attachment bytes are unavailable. The message was not sent."
+      : "This ACP agent did not declare audio support. Remove audio attachments before sending.";
+    const refused=instance.runtimePlan(audioBound,{
+      kind:"submitTurn",
+      threadId:"own",
+      sendId:"audio-refuse-send",
+      input:refusalInput,
+      settings:{},
+    });
+    assertPlanRefusal(refused);
+    assert.equal(refused.action.kind === "refused" ? refused.action.reason : "", expectedRefusal);
+  }
+}
+console.log("✓ ACP path-backed audio and non-media files emit resource_link without duplicating seenPaths, and path-less audio refuses cleanly");
+
 for (const offered of [false,true]) {
   const instance=loadHooks();
   const context={...fixture.context,tabId:`no-replay-${offered}`,...(offered ? {hostMcp:{name:"domios",command:"/trusted/domios",args:[],env:{CODETERM_API_TOKEN:"<credential-placeholder>"}}} : {})};

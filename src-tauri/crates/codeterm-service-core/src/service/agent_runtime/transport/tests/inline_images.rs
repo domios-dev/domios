@@ -524,7 +524,302 @@ async fn mesh_ingested_large_png_stages_into_target_pad_and_reaches_acp_as_resou
     assert!(prompt[1]["uri"].as_str().unwrap().contains("/inbox/"));
 }
 
+fn voice_marker(path: &Path) -> String {
+    format!(
+        "<domios type=\"attachment\" kind=\"voice\" path=\"{}\" />",
+        path.display()
+    )
+}
+
+fn file_marker(kind: &str, path: &Path) -> String {
+    format!(
+        "<domios type=\"attachment\" kind=\"{kind}\" path=\"{}\" />",
+        path.display()
+    )
+}
+
+#[tokio::test]
+async fn small_audio_is_inlined_and_reaches_acp_as_audio_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("pad").join("inbox");
+    let path = dir.path().join("memo.wav");
+    let audio_bytes: Vec<u8> = (0..64 * 1024).map(|i| (i % 251) as u8).collect();
+    assert!(audio_bytes.len() <= 512 * 1024);
+    std::fs::write(&path, &audio_bytes).unwrap();
+
+    let text = format!("Listen to {}", voice_marker(&path));
+    let (unbound, mut context) = runtime_contexts(dir.path());
+    let input = prepare_image_input(
+        turn_input(&text),
+        false,
+        context.clone(),
+        THREAD,
+        SEND,
+        Some(&inbox),
+    )
+    .unwrap();
+
+    assert_eq!(input.text, text);
+    assert_eq!(input.attachments.len(), 1);
+    let attachment = &input.attachments[0];
+    assert_eq!(attachment.mime_type, "audio/wav");
+    assert_eq!(attachment.path.as_deref(), path.to_str());
+    assert_eq!(
+        BASE64_STANDARD
+            .decode(attachment.data.as_deref().unwrap())
+            .unwrap(),
+        audio_bytes
+    );
+    assert!(
+        !inbox.exists(),
+        "small inlined audio must not stage into inbox"
+    );
+
+    add_claim(&mut context, input.clone());
+    let operation = submit_operation(&context, THREAD, SEND, input.clone());
+    validate_runtime_size(&(&context, &operation), MAX_RUNTIME_VALUE_BYTES).unwrap();
+
+    let adapter = open_session_with_caps(&unbound, json!({"image": true, "audio": true})).await;
+    let plan = adapter.runtime_plan(&context, &operation).await.unwrap();
+    let RuntimeAction::Request { call } = &plan.action else {
+        panic!("submit did not produce an ACP request: {:?}", plan.action);
+    };
+    let prompt = call.params["prompt"].as_array().unwrap();
+    assert_eq!(prompt.len(), 2);
+    assert_eq!(prompt[0], json!({"type": "text", "text": text}));
+    assert_eq!(
+        prompt[1],
+        json!({"type": "audio", "mimeType": "audio/wav", "data": input.attachments[0].data})
+    );
+}
+
+#[tokio::test]
+async fn large_audio_stages_losslessly_into_pad_inbox_and_reaches_acp_as_resource_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("pad").join("inbox");
+    let source = dir.path().join("meeting recording.wav");
+    let audio_bytes: Vec<u8> = (0..1_700_000).map(|i| ((i * 31) % 256) as u8).collect();
+    std::fs::write(&source, &audio_bytes).unwrap();
+
+    let quoted = format!("`{}`", voice_marker(&source));
+    let text = format!(
+        "Transcribe <domios type=\"attachment\" kind=\"voice\" path=\"{}\" transcript=\"hello\" /> and keep {quoted}",
+        source.display()
+    );
+    let (unbound, mut context) = runtime_contexts(dir.path());
+    let input = prepare_image_input(
+        turn_input(&text),
+        false,
+        context.clone(),
+        THREAD,
+        SEND,
+        Some(&inbox),
+    )
+    .unwrap();
+
+    assert_eq!(input.attachments.len(), 1);
+    let attachment = &input.attachments[0];
+    assert!(attachment.data.is_none());
+    assert_eq!(attachment.mime_type, "audio/wav");
+    let staged_path = attachment.path.as_deref().unwrap();
+    assert_in_inbox(staged_path, &inbox);
+    assert_ne!(staged_path, source.to_str().unwrap());
+    assert!(staged_path.ends_with(".wav"));
+    assert_eq!(std::fs::read(staged_path).unwrap(), audio_bytes);
+    assert_eq!(std::fs::read(&source).unwrap(), audio_bytes);
+    assert!(
+        input.text.contains(&quoted),
+        "quoted example must stay intact"
+    );
+    assert!(input.text.contains("transcript=\"hello\""));
+
+    let segments = parse_envelope(&input.text);
+    let found: Vec<_> = segments
+        .into_iter()
+        .filter_map(|segment| match segment {
+            MessageSegment::Attachment { kind, path, .. } => Some((kind, path)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found, vec![("voice".into(), staged_path.into())]);
+
+    add_claim(&mut context, input.clone());
+    let operation = submit_operation(&context, THREAD, SEND, input.clone());
+    validate_runtime_size(&(&context, &operation), MAX_RUNTIME_VALUE_BYTES).unwrap();
+
+    for prompt_caps in [
+        json!({"image": true, "audio": true}),
+        json!({"image": true, "audio": false}),
+    ] {
+        let adapter = open_session_with_caps(&unbound, prompt_caps).await;
+        let plan = adapter.runtime_plan(&context, &operation).await.unwrap();
+        let RuntimeAction::Request { call } = &plan.action else {
+            panic!("submit did not produce an ACP request: {:?}", plan.action);
+        };
+        assert_eq!(call.method, "session/prompt");
+        let prompt = call.params["prompt"].as_array().unwrap();
+        assert_eq!(prompt.len(), 2);
+        assert_eq!(prompt[0], json!({"type": "text", "text": input.text}));
+        let block = &prompt[1];
+        assert_eq!(block["type"], "resource_link");
+        assert_eq!(block["mimeType"], "audio/wav");
+        let uri = block["uri"].as_str().unwrap();
+        assert!(uri.starts_with("file:///"), "unexpected URI: {uri}");
+        assert!(uri.contains("/inbox/"), "URI must target inbox: {uri}");
+        assert_eq!(
+            block["name"].as_str().unwrap(),
+            Path::new(staged_path)
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+        );
+    }
+
+    // Reusing an audio file already inside <pad>/inbox/ avoids duplicating it.
+    let reuse_text = format!("Reuse {}", voice_marker(Path::new(staged_path)));
+    let reused = prepare_image_input(
+        turn_input(&reuse_text),
+        false,
+        context.clone(),
+        THREAD,
+        SEND,
+        Some(&inbox),
+    )
+    .unwrap();
+    assert!(reused.attachments[0].data.is_none());
+    let inbox_entries: Vec<_> = std::fs::read_dir(&inbox).unwrap().collect();
+    assert_eq!(
+        inbox_entries.len(),
+        1,
+        "already-staged inbox audio must be reused without duplicating"
+    );
+    assert_eq!(
+        Path::new(reused.attachments[0].path.as_deref().unwrap())
+            .canonicalize()
+            .unwrap(),
+        Path::new(staged_path).canonicalize().unwrap()
+    );
+
+    // Tight dynamic inline budget overflows even <=512 KiB audio cleanly to pad staging.
+    let mut tight_context = RuntimeContext {
+        thread_id: Some(THREAD.into()),
+        ..unbound.clone()
+    };
+    tight_context.claimed_sends.push(ClaimedSend {
+        send_id: "heavy".into(),
+        thread_id: THREAD.into(),
+        input: TurnInput {
+            text: "x".repeat(MAX_RUNTIME_VALUE_BYTES - 700_000),
+            attachments: Vec::new(),
+        },
+    });
+    let medium_audio = dir.path().join("medium-voice.ogg");
+    let medium_bytes = vec![7u8; 320_000];
+    std::fs::write(&medium_audio, &medium_bytes).unwrap();
+    let overflow_input = prepare_image_input(
+        turn_input(&format!("Tight audio {}", voice_marker(&medium_audio))),
+        false,
+        tight_context.clone(),
+        THREAD,
+        SEND,
+        Some(&inbox),
+    )
+    .unwrap();
+    assert!(overflow_input.attachments[0].data.is_none());
+    let overflow_staged = overflow_input.attachments[0].path.as_deref().unwrap();
+    assert_in_inbox(overflow_staged, &inbox);
+    assert_eq!(std::fs::read(overflow_staged).unwrap(), medium_bytes);
+    add_claim(&mut tight_context, overflow_input.clone());
+    let overflow_op = submit_operation(&tight_context, THREAD, SEND, overflow_input);
+    validate_runtime_size(&(&tight_context, &overflow_op), MAX_RUNTIME_VALUE_BYTES).unwrap();
+}
+
+#[tokio::test]
+async fn non_media_files_pass_through_untouched_and_reach_acp_as_resource_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("pad").join("inbox");
+    std::fs::create_dir_all(&inbox).unwrap();
+
+    let pdf = inbox.join("11223344-spec.pdf");
+    let txt = inbox.join("22334455-notes.txt");
+    let json_file = inbox.join("33445566-config.json");
+    let zip = inbox.join("44556677-bundle.zip");
+    let text_kind = dir.path().join("inline-snippet.txt");
+    for (file, bytes) in [
+        (&pdf, b"%PDF-1.7\n" as &[u8]),
+        (&txt, b"notes body"),
+        (&json_file, br#"{"ok":true}"#),
+        (&zip, b"PK\x03\x04archive"),
+        (&text_kind, b"pasted text snippet"),
+    ] {
+        std::fs::write(file, bytes).unwrap();
+    }
+
+    let text = format!(
+        "Review {} {} {} {} and {}",
+        file_marker("file", &pdf),
+        file_marker("file", &txt),
+        file_marker("file", &json_file),
+        file_marker("file", &zip),
+        file_marker("text", &text_kind),
+    );
+    let (unbound, mut context) = runtime_contexts(dir.path());
+    let input = prepare_image_input(
+        turn_input(&text),
+        false,
+        context.clone(),
+        THREAD,
+        SEND,
+        Some(&inbox),
+    )
+    .unwrap();
+
+    assert_eq!(input.text, text);
+    assert!(
+        input.attachments.is_empty(),
+        "non-image/non-audio markers stay out of TurnInput.attachments"
+    );
+
+    add_claim(&mut context, input.clone());
+    let operation = submit_operation(&context, THREAD, SEND, input.clone());
+    validate_runtime_size(&(&context, &operation), MAX_RUNTIME_VALUE_BYTES).unwrap();
+
+    let adapter = open_image_session(&unbound).await;
+    let plan = adapter.runtime_plan(&context, &operation).await.unwrap();
+    let RuntimeAction::Request { call } = &plan.action else {
+        panic!("submit did not produce an ACP request: {:?}", plan.action);
+    };
+    let prompt = call.params["prompt"].as_array().unwrap();
+    assert_eq!(prompt.len(), 6);
+    assert_eq!(prompt[0], json!({"type": "text", "text": text}));
+    let expected_names = [
+        "11223344-spec.pdf",
+        "22334455-notes.txt",
+        "33445566-config.json",
+        "44556677-bundle.zip",
+        "inline-snippet.txt",
+    ];
+    for (block, expected_name) in prompt[1..].iter().zip(expected_names) {
+        assert_eq!(block["type"], "resource_link");
+        assert_eq!(block["name"], expected_name);
+        let uri = block["uri"].as_str().unwrap();
+        assert!(uri.starts_with("file:///"), "unexpected URI: {uri}");
+        assert!(
+            uri.ends_with(expected_name),
+            "URI {uri} must end with {expected_name}"
+        );
+    }
+}
+
 async fn open_image_session(unbound: &RuntimeContext) -> JsProvider {
+    open_session_with_caps(unbound, json!({"image": true})).await
+}
+
+async fn open_session_with_caps(
+    unbound: &RuntimeContext,
+    prompt_caps: serde_json::Value,
+) -> JsProvider {
     let plugin = crate::test_support::fixture_manifest_dir().join("../../../plugins/provider-acp");
     let manifest = PluginManifest::from_json_str(
         &std::fs::read_to_string(plugin.join("plugin.json")).unwrap(),
@@ -539,7 +834,7 @@ async fn open_image_session(unbound: &RuntimeContext) -> JsProvider {
     for (operation, reply) in [
         (
             RuntimeOperation::Initialize,
-            json!({"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}},"authMethods":[]}),
+            json!({"protocolVersion":1,"agentCapabilities":{"promptCapabilities":prompt_caps},"authMethods":[]}),
         ),
         (
             RuntimeOperation::OpenThread {

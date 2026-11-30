@@ -12,7 +12,7 @@ use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
 
-pub(super) const MAX_INLINE_IMAGE_BYTES: usize = 512 * 1024;
+pub(super) const MAX_INLINE_MEDIA_BYTES: usize = 512 * 1024;
 // The response hook also takes plan state and an RPC reply.
 const RESPONSE_HEADROOM: usize = MAX_RUNTIME_STATE_BYTES + 64 * 1024;
 // Covers `,"data":""` JSON key/punctuation overhead per inlined attachment.
@@ -51,7 +51,7 @@ pub(super) fn prepare_image_input(
     } else {
         MAX_RUNTIME_VALUE_BYTES as u64
     };
-    let mut image_source_bytes = MAX_SOURCE_BYTES;
+    let mut media_source_bytes = MAX_SOURCE_BYTES;
     let mut inline_candidates = Vec::new();
     let mut stage_indices = Vec::new();
 
@@ -64,26 +64,9 @@ pub(super) fn prepare_image_input(
         let label = if audio { "Audio" } else { "Image" };
         let fail = |reason| RuntimeFailure::Refused(format!("{label} was not sent: {reason}"));
 
-        if audio {
-            if attachment.data.is_some() {
-                continue;
-            }
-            let path = attachment.path.as_deref().map(Path::new).ok_or_else(|| {
-                RuntimeFailure::Refused("Audio attachment path is unavailable".into())
-            })?;
-            if local_paths {
-                remaining -= validate_complete_file(path, remaining).map_err(fail)?;
-            } else {
-                let bytes = read_complete_file(path, remaining).map_err(fail)?;
-                remaining -= bytes.len() as u64;
-                attachment.data = Some(BASE64_STANDARD.encode(bytes));
-            }
-            continue;
-        }
-
         if local_paths {
             if let Some(encoded) = attachment.data.as_deref() {
-                if base64_decoded_len(encoded) > MAX_INLINE_IMAGE_BYTES && attachment.path.is_some()
+                if base64_decoded_len(encoded) > MAX_INLINE_MEDIA_BYTES && attachment.path.is_some()
                 {
                     attachment.data = None;
                     let path = Path::new(attachment.path.as_deref().unwrap_or_default());
@@ -92,7 +75,7 @@ pub(super) fn prepare_image_input(
                 continue;
             }
             let path = attachment.path.as_deref().map(Path::new).ok_or_else(|| {
-                RuntimeFailure::Refused("Image attachment path is unavailable".into())
+                RuntimeFailure::Refused(format!("{label} attachment path is unavailable"))
             })?;
             remaining -= validate_complete_file(path, remaining).map_err(fail)?;
             continue;
@@ -104,10 +87,10 @@ pub(super) fn prepare_image_input(
                 continue;
             }
             let raw_len = base64_decoded_len(&encoded);
-            if raw_len > MAX_INLINE_IMAGE_BYTES {
+            if raw_len > MAX_INLINE_MEDIA_BYTES {
                 let path = Path::new(attachment.path.as_deref().unwrap_or_default());
-                image_source_bytes -=
-                    validate_complete_file(path, image_source_bytes).map_err(fail)?;
+                media_source_bytes -=
+                    validate_complete_file(path, media_source_bytes).map_err(fail)?;
                 stage_indices.push(index);
             } else {
                 let encoded_len = encoded.len();
@@ -121,15 +104,15 @@ pub(super) fn prepare_image_input(
         }
 
         let path = attachment.path.as_deref().map(Path::new).ok_or_else(|| {
-            RuntimeFailure::Refused("Image attachment path is unavailable".into())
+            RuntimeFailure::Refused(format!("{label} attachment path is unavailable"))
         })?;
         let small_file = std::fs::metadata(path).ok().is_some_and(|meta| {
-            meta.is_file() && meta.len() > 0 && meta.len() <= MAX_INLINE_IMAGE_BYTES as u64
+            meta.is_file() && meta.len() > 0 && meta.len() <= MAX_INLINE_MEDIA_BYTES as u64
         });
         if small_file {
-            let limit = image_source_bytes.min(MAX_INLINE_IMAGE_BYTES as u64);
+            let limit = media_source_bytes.min(MAX_INLINE_MEDIA_BYTES as u64);
             let bytes = read_complete_file(path, limit).map_err(fail)?;
-            image_source_bytes -= bytes.len() as u64;
+            media_source_bytes -= bytes.len() as u64;
             let encoded_len = base64_encoded_len(bytes.len());
             inline_candidates.push(InlineCandidate {
                 index,
@@ -137,11 +120,11 @@ pub(super) fn prepare_image_input(
                 source: InlineSource::Raw(bytes),
             });
         } else {
-            let size = validate_complete_file(path, image_source_bytes).map_err(fail)?;
-            image_source_bytes -= size;
-            if size <= MAX_INLINE_IMAGE_BYTES as u64 {
+            let size = validate_complete_file(path, media_source_bytes).map_err(fail)?;
+            media_source_bytes -= size;
+            if size <= MAX_INLINE_MEDIA_BYTES as u64 {
                 let bytes =
-                    read_complete_file(path, MAX_INLINE_IMAGE_BYTES as u64).map_err(fail)?;
+                    read_complete_file(path, MAX_INLINE_MEDIA_BYTES as u64).map_err(fail)?;
                 let encoded_len = base64_encoded_len(bytes.len());
                 inline_candidates.push(InlineCandidate {
                     index,
@@ -161,7 +144,7 @@ pub(super) fn prepare_image_input(
 
     if !inline_candidates.is_empty() {
         let mut budget = dynamic_inline_budget(&input, &context, thread, send_id);
-        // Inline smallest originals first so as many small images fit as possible.
+        // Inline smallest originals first so as many small attachments fit as possible.
         inline_candidates.sort_unstable_by_key(|candidate| candidate.encoded_len);
         let mut inlined_indices = Vec::new();
         let mut overflow_indices = Vec::new();
@@ -182,13 +165,13 @@ pub(super) fn prepare_image_input(
         }
         if !overflow_indices.is_empty() {
             stage_attachments(&mut input, &overflow_indices, pad_inbox, &mut staged_map);
-            while !inlined_indices.is_empty()
-                && exceeds_combined_budget(&input, &context, thread, send_id)
-            {
-                if let Some(idx) = inlined_indices.pop() {
-                    input.attachments[idx].data = None;
-                    stage_attachments(&mut input, &[idx], pad_inbox, &mut staged_map);
-                }
+        }
+        while !inlined_indices.is_empty()
+            && exceeds_combined_budget(&input, &context, thread, send_id)
+        {
+            if let Some(idx) = inlined_indices.pop() {
+                input.attachments[idx].data = None;
+                stage_attachments(&mut input, &[idx], pad_inbox, &mut staged_map);
             }
         }
     }
@@ -255,17 +238,22 @@ fn stage_attachments(
         let Some(old_path) = input.attachments[index].path.clone() else {
             continue;
         };
+        let prefix = if input.attachments[index].mime_type.starts_with("audio/") {
+            "audio"
+        } else {
+            "image"
+        };
         let target_path = if let Some(existing) = staged_map.get(&old_path) {
             existing.clone()
         } else {
-            match stage_file_into_inbox(Path::new(&old_path), inbox) {
+            match stage_file_into_inbox(Path::new(&old_path), inbox, prefix) {
                 Ok(staged) => {
                     staged_map.insert(old_path.clone(), staged.clone());
                     staged
                 }
                 Err(error) => {
                     log::warn!(
-                        "[image-input] failed to stage {} into Agent Pad inbox {}: {error}; falling back to original path",
+                        "[media-input] failed to stage {} into Agent Pad inbox {}: {error}; falling back to original path",
                         old_path,
                         inbox.display()
                     );
@@ -283,7 +271,7 @@ fn stage_attachments(
     }
 }
 
-fn stage_file_into_inbox(source: &Path, inbox: &Path) -> Result<String, String> {
+fn stage_file_into_inbox(source: &Path, inbox: &Path, prefix: &str) -> Result<String, String> {
     std::fs::create_dir_all(inbox).map_err(|error| error.to_string())?;
     let canonical_inbox = inbox.canonicalize().map_err(|error| error.to_string())?;
     let canonical_source = source.canonicalize().map_err(|error| error.to_string())?;
@@ -293,7 +281,7 @@ fn stage_file_into_inbox(source: &Path, inbox: &Path) -> Result<String, String> 
             .to_string_lossy()
             .into_owned());
     }
-    let name = staged_filename(source);
+    let name = staged_filename(source, prefix);
     let target = canonical_inbox.join(&name);
     let mut src = std::fs::File::open(&canonical_source).map_err(|error| error.to_string())?;
     let mut temp =
@@ -308,11 +296,11 @@ fn stage_file_into_inbox(source: &Path, inbox: &Path) -> Result<String, String> 
         .into_owned())
 }
 
-fn staged_filename(source: &Path) -> String {
+fn staged_filename(source: &Path, prefix: &str) -> String {
     let raw_stem = source
         .file_stem()
         .and_then(|value| value.to_str())
-        .unwrap_or("image");
+        .unwrap_or(prefix);
     let mut stem = String::new();
     let mut prev_dash = false;
     for ch in raw_stem.chars() {
@@ -328,7 +316,7 @@ fn staged_filename(source: &Path) -> String {
         }
     }
     let stem = stem.trim_matches(['-', '_']);
-    let stem = if stem.is_empty() { "image" } else { stem };
+    let stem = if stem.is_empty() { prefix } else { stem };
 
     let raw_ext = source
         .extension()
@@ -343,9 +331,9 @@ fn staged_filename(source: &Path) -> String {
 
     let id = uuid::Uuid::new_v4().simple();
     if ext.is_empty() {
-        format!("image-{id}-{stem}")
+        format!("{prefix}-{id}-{stem}")
     } else {
-        format!("image-{id}-{stem}.{ext}")
+        format!("{prefix}-{id}-{stem}.{ext}")
     }
 }
 
@@ -354,7 +342,7 @@ fn rewrite_attachment_paths(text: &str, rewrites: &HashMap<String, String>) -> S
     let mut cursor = 0;
     for item in parse_envelope_spans(text) {
         match item.segment {
-            MessageSegment::Attachment { kind, path, .. } if kind == "image" => {
+            MessageSegment::Attachment { kind, path, .. } if kind == "image" || kind == "voice" => {
                 let Some(new_path) = rewrites.get(&path) else {
                     continue;
                 };
