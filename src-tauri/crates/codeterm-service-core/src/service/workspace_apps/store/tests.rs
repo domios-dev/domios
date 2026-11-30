@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 use crate::service::workspace_apps::types::{
-    AppScope, SavedWorkspaceApp, WorkspaceAppSource, WORKSPACE_APP_PROTOCOL_VERSION,
+    AppBackendSpec, AppScope, SavedWorkspaceApp, WorkspaceAppSource, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 
 fn sample_manifest(slug: &str) -> SavedWorkspaceApp {
@@ -136,5 +137,156 @@ fn save_dir_app_with_hooks_triggers_on_commit_failed_when_commit_fails() {
     assert!(
         failed_cb.load(Ordering::SeqCst),
         "on_commit_failed must run when commit fails after before_commit"
+    );
+}
+
+fn sample_backend_manifest(slug: &str) -> SavedWorkspaceApp {
+    let mut manifest = sample_manifest(slug);
+    manifest.backend = Some(AppBackendSpec {
+        command: "node".into(),
+        args: vec!["server.mjs".into()],
+        cwd: Some(".".into()),
+        env: BTreeMap::new(),
+        mount: "/api".into(),
+        health_path: Some("/api/health".into()),
+        startup_timeout_ms: None,
+    });
+    manifest
+}
+
+#[test]
+fn save_dir_app_preserves_runtime_deps_for_backend_apps_under_separate_budget() {
+    let data = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+
+    fs::write(src.path().join("index.html"), "<h1>Backend App</h1>").unwrap();
+    fs::write(src.path().join("server.mjs"), "console.log('ready');").unwrap();
+    fs::write(src.path().join(".DS_Store"), "junk").unwrap();
+    fs::write(src.path().join("Thumbs.db"), "junk").unwrap();
+
+    let pkg = src.path().join("node_modules").join("pkg");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(pkg.join("index.js"), "module.exports = 'ok';").unwrap();
+    fs::write(pkg.join(".DS_Store"), "nested junk").unwrap();
+    fs::create_dir_all(pkg.join("__pycache__")).unwrap();
+    fs::write(pkg.join("__pycache__").join("b.pyc"), "bytecode").unwrap();
+
+    // Put > MAX_SAVE_FILES inside node_modules to verify runtime deps use their own budget.
+    let bulk = src.path().join("node_modules").join("bulk");
+    fs::create_dir_all(&bulk).unwrap();
+    for i in 0..=MAX_SAVE_FILES {
+        fs::write(bulk.join(format!("f{i}.js")), "module.exports = 1;").unwrap();
+    }
+
+    let venv_bin = src.path().join(".venv").join("bin");
+    fs::create_dir_all(&venv_bin).unwrap();
+    fs::write(venv_bin.join("python"), "#!/usr/bin/env python3\n").unwrap();
+
+    let alt_venv = src.path().join("venv").join("lib");
+    fs::create_dir_all(&alt_venv).unwrap();
+    fs::write(alt_venv.join("helper.py"), "x = 1\n").unwrap();
+
+    for skipped_dir in ["__pycache__", ".git", "target"] {
+        let dir = src.path().join(skipped_dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("artifact.dat"), "ignored").unwrap();
+    }
+
+    let (saved_dir, _manifest) = save_dir_app(
+        data.path(),
+        src.path(),
+        "index.html",
+        sample_backend_manifest("backend-app"),
+    )
+    .expect("backend save should preserve runtime deps under separate budget");
+
+    assert!(saved_dir.join("index.html").is_file());
+    assert!(saved_dir.join("server.mjs").is_file());
+    assert_eq!(
+        fs::read_to_string(saved_dir.join("node_modules").join("pkg").join("index.js")).unwrap(),
+        "module.exports = 'ok';"
+    );
+    assert!(saved_dir
+        .join("node_modules")
+        .join("bulk")
+        .join(format!("f{MAX_SAVE_FILES}.js"))
+        .is_file());
+    assert!(saved_dir.join(".venv").join("bin").join("python").is_file());
+    assert!(saved_dir
+        .join("venv")
+        .join("lib")
+        .join("helper.py")
+        .is_file());
+
+    assert!(!saved_dir.join(".DS_Store").exists());
+    assert!(!saved_dir.join("Thumbs.db").exists());
+    assert!(!saved_dir
+        .join("node_modules")
+        .join("pkg")
+        .join(".DS_Store")
+        .exists());
+    assert!(!saved_dir
+        .join("node_modules")
+        .join("pkg")
+        .join("__pycache__")
+        .exists());
+    for skipped_dir in ["__pycache__", ".git", "target"] {
+        assert!(
+            !saved_dir.join(skipped_dir).exists(),
+            "expected '{skipped_dir}' to remain skipped for backend save"
+        );
+    }
+}
+
+#[test]
+fn copy_regular_file_enforces_runtime_dep_budget_independently_from_source_budget() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src.js");
+    fs::write(&src, "x").unwrap();
+
+    let mut dep_file_limit = CopyStats {
+        preserve_runtime_deps: true,
+        runtime_dep_files: MAX_RUNTIME_DEP_FILES,
+        ..CopyStats::default()
+    };
+    assert!(matches!(
+        copy_regular_file(
+            &src,
+            &tmp.path().join("d1.js"),
+            1,
+            true,
+            &mut dep_file_limit
+        ),
+        Err(WorkspaceAppError::BadRequest(_))
+    ));
+
+    let mut dep_byte_limit = CopyStats {
+        preserve_runtime_deps: true,
+        runtime_dep_bytes: MAX_RUNTIME_DEP_BYTES,
+        ..CopyStats::default()
+    };
+    assert!(matches!(
+        copy_regular_file(
+            &src,
+            &tmp.path().join("d2.js"),
+            1,
+            true,
+            &mut dep_byte_limit
+        ),
+        Err(WorkspaceAppError::BadRequest(_))
+    ));
+
+    let mut source_full = CopyStats {
+        preserve_runtime_deps: true,
+        files: MAX_SAVE_FILES,
+        ..CopyStats::default()
+    };
+    assert!(matches!(
+        copy_regular_file(&src, &tmp.path().join("s1.js"), 1, false, &mut source_full),
+        Err(WorkspaceAppError::BadRequest(_))
+    ));
+    assert!(
+        copy_regular_file(&src, &tmp.path().join("d3.js"), 1, true, &mut source_full).is_ok(),
+        "source file count must not block runtime dependency copies"
     );
 }

@@ -88,6 +88,7 @@ pub(crate) fn build_system_tray(
             "retry-daemon" => super::frontend_shell::retry(app),
             "show" => super::desktop_lifecycle::activate(app),
             "quit" => {
+                crate::app_windows::close_all_app_windows(app);
                 app.exit(0);
             }
             _ => {}

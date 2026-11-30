@@ -9,6 +9,8 @@ use super::validation::{validate_path_segment, validate_slug};
 pub const MANIFEST_FILE: &str = "domios-app.json";
 pub const MAX_SAVE_FILES: usize = 500;
 pub const MAX_SAVE_BYTES: u64 = 50 * 1024 * 1024;
+pub const MAX_RUNTIME_DEP_FILES: usize = 10_000;
+pub const MAX_RUNTIME_DEP_BYTES: u64 = 250 * 1024 * 1024;
 
 pub fn ephemeral_apps_root(data_dir: &Path) -> PathBuf {
     data_dir.join("runtime").join("apps")
@@ -229,41 +231,40 @@ pub fn list_all_saved_apps(data_dir: &Path) -> Vec<SavedWorkspaceApp> {
 
 #[derive(Default)]
 struct CopyStats {
+    preserve_runtime_deps: bool,
     files: usize,
     bytes: u64,
+    runtime_dep_files: usize,
+    runtime_dep_bytes: u64,
 }
 
-const SKIPPED_SAVE_DIR_NAMES: &[&str] = &[
-    "node_modules",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".git",
-    "target",
-];
-
+const ALWAYS_SKIPPED_SAVE_DIR_NAMES: &[&str] = &["__pycache__", ".git", "target"];
+const RUNTIME_DEP_DIR_NAMES: &[&str] = &["node_modules", ".venv", "venv"];
 const SKIPPED_SAVE_FILE_NAMES: &[&str] = &[".ds_store", "thumbs.db", ".git"];
 
-fn should_skip_save_dir(name: &std::ffi::OsStr) -> bool {
-    name.to_str().is_some_and(|text| {
-        SKIPPED_SAVE_DIR_NAMES
-            .iter()
-            .any(|skip| text.eq_ignore_ascii_case(skip))
-    })
+fn matches_name_ignore_ascii_case(name: &std::ffi::OsStr, names: &[&str]) -> bool {
+    name.to_str()
+        .is_some_and(|text| names.iter().any(|skip| text.eq_ignore_ascii_case(skip)))
+}
+
+fn is_runtime_dep_dir(name: &std::ffi::OsStr) -> bool {
+    matches_name_ignore_ascii_case(name, RUNTIME_DEP_DIR_NAMES)
+}
+
+fn should_skip_save_dir(name: &std::ffi::OsStr, preserve_runtime_deps: bool) -> bool {
+    matches_name_ignore_ascii_case(name, ALWAYS_SKIPPED_SAVE_DIR_NAMES)
+        || (!preserve_runtime_deps && is_runtime_dep_dir(name))
 }
 
 fn should_skip_save_file(name: &std::ffi::OsStr) -> bool {
-    name.to_str().is_some_and(|text| {
-        SKIPPED_SAVE_FILE_NAMES
-            .iter()
-            .any(|skip| text.eq_ignore_ascii_case(skip))
-    })
+    matches_name_ignore_ascii_case(name, SKIPPED_SAVE_FILE_NAMES)
 }
 
 fn copy_dir_bounded(
     canonical_root: &Path,
     src_dir: &Path,
     dst_dir: &Path,
+    in_runtime_deps: bool,
     stats: &mut CopyStats,
 ) -> Result<(), WorkspaceAppError> {
     fs::create_dir_all(dst_dir)
@@ -281,7 +282,9 @@ fn copy_dir_bounded(
         let meta = fs::symlink_metadata(&src_path)
             .map_err(|e| WorkspaceAppError::Internal(format!("inspect source app entry: {e}")))?;
         if meta.file_type().is_symlink() {
-            if should_skip_save_dir(&name) || should_skip_save_file(&name) {
+            if should_skip_save_dir(&name, stats.preserve_runtime_deps)
+                || should_skip_save_file(&name)
+            {
                 continue;
             }
             let Ok(resolved) = src_path.canonicalize() else {
@@ -297,19 +300,38 @@ fn copy_dir_bounded(
             if !target_meta.is_file() {
                 continue;
             }
-            copy_regular_file(&resolved, &dst_dir.join(&name), target_meta.len(), stats)?;
+            copy_regular_file(
+                &resolved,
+                &dst_dir.join(&name),
+                target_meta.len(),
+                in_runtime_deps,
+                stats,
+            )?;
             continue;
         }
         if meta.is_dir() {
-            if should_skip_save_dir(&name) {
+            if should_skip_save_dir(&name, stats.preserve_runtime_deps) {
                 continue;
             }
-            copy_dir_bounded(canonical_root, &src_path, &dst_dir.join(&name), stats)?;
+            let child_in_runtime_deps = in_runtime_deps || is_runtime_dep_dir(&name);
+            copy_dir_bounded(
+                canonical_root,
+                &src_path,
+                &dst_dir.join(&name),
+                child_in_runtime_deps,
+                stats,
+            )?;
         } else if meta.is_file() {
             if should_skip_save_file(&name) {
                 continue;
             }
-            copy_regular_file(&src_path, &dst_dir.join(&name), meta.len(), stats)?;
+            copy_regular_file(
+                &src_path,
+                &dst_dir.join(&name),
+                meta.len(),
+                in_runtime_deps,
+                stats,
+            )?;
         }
     }
     Ok(())
@@ -319,20 +341,37 @@ fn copy_regular_file(
     src: &Path,
     dst: &Path,
     len: u64,
+    in_runtime_deps: bool,
     stats: &mut CopyStats,
 ) -> Result<(), WorkspaceAppError> {
-    stats.files = stats.files.saturating_add(1);
-    if stats.files > MAX_SAVE_FILES {
-        return Err(WorkspaceAppError::BadRequest(format!(
-            "Saved app exceeds the {MAX_SAVE_FILES}-file limit"
-        )));
-    }
-    stats.bytes = stats.bytes.saturating_add(len);
-    if stats.bytes > MAX_SAVE_BYTES {
-        return Err(WorkspaceAppError::BadRequest(format!(
-            "Saved app exceeds the {} MiB size limit",
-            MAX_SAVE_BYTES / (1024 * 1024)
-        )));
+    if in_runtime_deps {
+        stats.runtime_dep_files = stats.runtime_dep_files.saturating_add(1);
+        if stats.runtime_dep_files > MAX_RUNTIME_DEP_FILES {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Saved app runtime dependencies exceed the {MAX_RUNTIME_DEP_FILES}-file limit"
+            )));
+        }
+        stats.runtime_dep_bytes = stats.runtime_dep_bytes.saturating_add(len);
+        if stats.runtime_dep_bytes > MAX_RUNTIME_DEP_BYTES {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Saved app runtime dependencies exceed the {} MiB size limit",
+                MAX_RUNTIME_DEP_BYTES / (1024 * 1024)
+            )));
+        }
+    } else {
+        stats.files = stats.files.saturating_add(1);
+        if stats.files > MAX_SAVE_FILES {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Saved app exceeds the {MAX_SAVE_FILES}-file limit"
+            )));
+        }
+        stats.bytes = stats.bytes.saturating_add(len);
+        if stats.bytes > MAX_SAVE_BYTES {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Saved app exceeds the {} MiB size limit",
+                MAX_SAVE_BYTES / (1024 * 1024)
+            )));
+        }
     }
     fs::copy(src, dst).map_err(|e| {
         WorkspaceAppError::Internal(format!("copy app file {}: {e}", src.display()))
@@ -404,9 +443,17 @@ pub fn save_dir_app_with_hooks(
     }
 
     let staging = apps_root.join(format!(".tmp-save-{}", uuid::Uuid::new_v4()));
-    let mut stats = CopyStats::default();
-    if let Err(error) = copy_dir_bounded(&canonical_source, &canonical_source, &staging, &mut stats)
-    {
+    let mut stats = CopyStats {
+        preserve_runtime_deps: manifest.backend.is_some(),
+        ..CopyStats::default()
+    };
+    if let Err(error) = copy_dir_bounded(
+        &canonical_source,
+        &canonical_source,
+        &staging,
+        false,
+        &mut stats,
+    ) {
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
