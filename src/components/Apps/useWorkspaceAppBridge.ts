@@ -49,6 +49,8 @@ export function useWorkspaceAppBridge(
   onPendingReadyRef.current = options?.onPendingReady;
   const onActiveReadyRef = useRef(options?.onActiveReady);
   onActiveReadyRef.current = options?.onActiveReady;
+  const readySeenRef = useRef(false);
+  const messageListenerReadyRef = useRef(false);
 
   const [notice, setNotice] = useState<BridgeNotice | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -106,6 +108,7 @@ export function useWorkspaceAppBridge(
     let alive = true;
     let unlisten: UnlistenFn | undefined;
     const appId = app.app_id;
+    messageListenerReadyRef.current = false;
     listen<WorkspaceAppMessageEvent>("workspace-app-message", (event) => {
       if (!alive || event.payload?.app_id !== appId) return;
       postToIframe(
@@ -117,12 +120,20 @@ export function useWorkspaceAppBridge(
       );
     })
       .then((release) => {
-        if (alive) unlisten = release;
-        else release();
+        if (!alive) {
+          release();
+          return;
+        }
+        unlisten = release;
+        messageListenerReadyRef.current = true;
+        if (readySeenRef.current && isLiveTranscriptApp(appRef.current)) {
+          notifyLiveTranscriptReady(appRef.current.app_id);
+        }
       })
       .catch(() => undefined);
     return () => {
       alive = false;
+      messageListenerReadyRef.current = false;
       unlisten?.();
     };
   }, [app.app_id, postToIframe]);
@@ -138,7 +149,15 @@ export function useWorkspaceAppBridge(
       const pendingWindow = pendingIframeRef?.current?.contentWindow;
       if (pendingWindow && event.source === pendingWindow) {
         if (type === "domios:ready") {
+          readySeenRef.current = true;
           onPendingReadyRef.current?.();
+          pendingWindow.postMessage(
+            buildDomiosInitMessage(appRef.current),
+            appTargetOrigin(appRef.current.serve_url),
+          );
+          if (isLiveTranscriptApp(appRef.current)) {
+            notifyLiveTranscriptReady(appRef.current.app_id);
+          }
         }
         return;
       }
@@ -147,9 +166,10 @@ export function useWorkspaceAppBridge(
       if (!frameWindow || event.source !== frameWindow) return;
 
       if (type === "domios:ready") {
+        readySeenRef.current = true;
         onActiveReadyRef.current?.();
         sendInit();
-        if (isLiveTranscriptApp(appRef.current)) {
+        if (isLiveTranscriptApp(appRef.current) && messageListenerReadyRef.current) {
           notifyLiveTranscriptReady(appRef.current.app_id);
         }
         return;

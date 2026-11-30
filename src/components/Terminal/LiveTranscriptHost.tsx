@@ -32,6 +32,15 @@ import {
   isLiveTranscriptApp,
   LIVE_TRANSCRIPT_HANDLE,
   LIVE_TRANSCRIPT_SLUG,
+  mapAttachBridgePayload,
+  mapFeedbackBridgePayload,
+  mapFocusTabBridgePayload,
+  mapLoadThoughtsBridgePayload,
+  mapMoveHistoryBridgePayload,
+  mapRouteBridgePayload,
+  mapSaveBridgePayload,
+  mapSetAutoResumeBridgePayload,
+  mapStartBridgePayload,
   registerLiveTranscriptController,
   subscribeDetachedLiveTranscriptEvents,
   type LiveTranscriptSnapshot,
@@ -110,7 +119,12 @@ function revealLiveTranscriptApp(
     void focusWorkspaceAppWindow(app.app_id).catch(() => {});
     return;
   }
-  if (existingMode === "docked" || existingMode === "floating") {
+  if (existingMode === "floating") {
+    workspaceAppWindowStore.bringToFront(app.app_id);
+    workspaceAppsSelectionStore.closeApp(app.app_id);
+    return;
+  }
+  if (existingMode === "docked") {
     workspaceAppsSelectionStore.openApp(app.workspace_id, app.app_id);
     return;
   }
@@ -547,11 +561,42 @@ function LiveTranscriptAppController({
 
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+  const snapshotVersionRef = useRef(0);
+  const pushInFlightRef = useRef(false);
+  const pushPendingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const pushSnapshot = useCallback(() => {
-    void postWorkspaceAppMessage(app.app_id, snapshotRef.current, LIVE_TRANSCRIPT_HANDLE).catch(
-      () => {},
-    );
+    if (pushInFlightRef.current) {
+      pushPendingRef.current = true;
+      return;
+    }
+    pushInFlightRef.current = true;
+    const drain = () => {
+      const version = ++snapshotVersionRef.current;
+      const envelope: LiveTranscriptSnapshot = {
+        ...snapshotRef.current,
+        snapshotVersion: version,
+      };
+      void postWorkspaceAppMessage(app.app_id, envelope, LIVE_TRANSCRIPT_HANDLE)
+        .catch(() => {})
+        .finally(() => {
+          if (pushPendingRef.current && mountedRef.current) {
+            pushPendingRef.current = false;
+            drain();
+          } else {
+            pushInFlightRef.current = false;
+          }
+        });
+    };
+    drain();
   }, [app.app_id]);
 
   useEffect(() => {
@@ -560,12 +605,10 @@ function LiveTranscriptAppController({
 
   const handleActionRef = useRef<(action: string, payload: unknown) => void>(() => {});
   handleActionRef.current = (action: string, rawPayload: unknown) => {
-    const payload = (rawPayload && typeof rawPayload === "object"
-      ? rawPayload
-      : {}) as Record<string, unknown>;
     switch (action) {
       case "start": {
-        const resume = typeof payload.resume === "boolean" ? payload.resume : canResume;
+        const mapped = mapStartBridgePayload(rawPayload);
+        const resume = mapped.resume ?? canResume;
         void capture.start(resume);
         return;
       }
@@ -582,7 +625,7 @@ function LiveTranscriptAppController({
         return;
       }
       case "set_auto_resume": {
-        setAutoResume(Boolean(payload.enabled));
+        setAutoResume(mapSetAutoResumeBridgePayload(rawPayload).enabled);
         return;
       }
       case "focus_owner": {
@@ -591,22 +634,22 @@ function LiveTranscriptAppController({
         return;
       }
       case "focus_tab": {
-        if (typeof payload.tabId === "string" && payload.tabId) {
-          focusTab(payload.tabId, workspaceOfTab(store.getState(), payload.tabId));
+        const mapped = mapFocusTabBridgePayload(rawPayload);
+        if (mapped) {
+          focusTab(mapped.tabId, workspaceOfTab(store.getState(), mapped.tabId));
           void nativeBridge.window?.focus().catch(() => {});
         }
         return;
       }
       case "move_history": {
-        const from = typeof payload.from === "number" ? payload.from : null;
-        view.moveHistory(from);
+        view.moveHistory(mapMoveHistoryBridgePayload(rawPayload).from);
         return;
       }
       case "attach": {
-        const autostart = payload.autostart === true;
-        const binding = payload as unknown as Parameters<LiveTranscriptApi["attach"]>[0];
-        void view.mutate((signal) => api.attach(binding, signal)).then((ok) => {
-          if (ok && autostart) {
+        const mapped = mapAttachBridgePayload(rawPayload);
+        if (!mapped) return;
+        void view.mutate((signal) => api.attach(mapped.body, signal)).then((ok) => {
+          if (ok && mapped.autostart) {
             setFeedback(null);
             setPendingAutoStart(true);
           }
@@ -614,26 +657,24 @@ function LiveTranscriptAppController({
         return;
       }
       case "route": {
-        const range = payload.range as TranscriptRange | undefined;
+        const range = mapRouteBridgePayload(rawPayload);
         if (!range || status?.trigger !== "manual") return;
         setManualRoute({ range, bindingRevision: status.binding.revision });
         void view.mutate((signal) => api.route(range, signal));
         return;
       }
       case "save": {
-        const title = typeof payload.title === "string" ? payload.title : "Live Transcript selection";
-        const text = typeof payload.text === "string" ? payload.text : "";
-        if (!text) return;
-        void view.mutate((signal) => api.save(title, text, signal)).then((ok) => {
+        const mapped = mapSaveBridgePayload(rawPayload);
+        if (!mapped) return;
+        void view.mutate((signal) => api.save(mapped.title, mapped.text, signal)).then((ok) => {
           if (ok) setFeedback("Selection saved to Memory.");
         });
         return;
       }
       case "feedback": {
-        const forwardId = typeof payload.forwardId === "string" ? payload.forwardId : "";
-        const verdict = payload.verdict === "wrong_send" ? "wrong_send" : "good_send";
-        if (!forwardId) return;
-        void view.mutate((signal) => api.feedback(forwardId, verdict, signal));
+        const mapped = mapFeedbackBridgePayload(rawPayload);
+        if (!mapped) return;
+        void view.mutate((signal) => api.feedback(mapped.forwardId, mapped.verdict, signal));
         return;
       }
       case "setup_with_general": {
@@ -642,22 +683,21 @@ function LiveTranscriptAppController({
         return;
       }
       case "load_thoughts": {
-        const epoch = typeof payload.epoch === "string" ? payload.epoch : "";
-        const offset = typeof payload.offset === "number" ? payload.offset : 0;
-        if (!epoch) return;
+        const mapped = mapLoadThoughtsBridgePayload(rawPayload);
+        if (!mapped) return;
         thoughtsAbortRef.current?.abort();
         const controller = new AbortController();
         thoughtsAbortRef.current = controller;
         void api
-          .epoch(epoch, offset, controller.signal)
+          .epoch(mapped.epoch, mapped.offset, controller.signal)
           .then((response) => {
             if (controller.signal.aborted) return;
             const out: LiveTranscriptThoughtsPayload = {
               kind: "thoughts",
-              epoch,
-              offset,
+              epoch: mapped.epoch,
+              offset: mapped.offset,
               nextOffset: response.nextOffset,
-              items: scopedThoughtItems(response.rows.slice(0, THOUGHTS_PAGE_SIZE), epoch),
+              items: scopedThoughtItems(response.rows.slice(0, THOUGHTS_PAGE_SIZE), mapped.epoch),
               error: null,
             };
             void postWorkspaceAppMessage(app.app_id, out, LIVE_TRANSCRIPT_HANDLE).catch(() => {});
@@ -666,8 +706,8 @@ function LiveTranscriptAppController({
             if (controller.signal.aborted) return;
             const out: LiveTranscriptThoughtsPayload = {
               kind: "thoughts",
-              epoch,
-              offset,
+              epoch: mapped.epoch,
+              offset: mapped.offset,
               nextOffset: null,
               items: [],
               error: errorText(failure),

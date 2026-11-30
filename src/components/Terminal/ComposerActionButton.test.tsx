@@ -450,3 +450,23 @@ test("Live Transcript preference still dictates and sends on hold release, and c
   expect(open).toHaveBeenCalledOnce();
   expect(finishThen).toHaveBeenCalledOnce();
 });
+
+test("swipe-up opens Live Transcript for mouse and touch even when pointer capture is lost mid-drag", async () => {
+  for (const pointerType of ["mouse", "touch"] as const) {
+    const open = vi.fn();
+    const cancel = vi.fn();
+    const { button, root } = await renderButton(voiceHandle({ mainIsSend: false }), {
+      dictation: dictationHandle({ cancel }),
+      onOpenLiveTranscript: open,
+    });
+    await act(async () => {
+      button.dispatchEvent(pointerEvent("pointerdown", { pointerType, clientX: 100, clientY: 200 }, 5000));
+      button.dispatchEvent(pointerEvent("lostpointercapture", { pointerType, clientX: 100, clientY: 185 }, 5010));
+      document.body.dispatchEvent(pointerEvent("pointermove", { pointerType, clientX: 100, clientY: 120 }, 5020));
+      document.body.dispatchEvent(pointerEvent("pointerup", { pointerType, clientX: 100, clientY: 120 }, 5030));
+    });
+    expect(open).toHaveBeenCalledOnce();
+    expect(cancel).not.toHaveBeenCalled();
+    await act(async () => { root.unmount(); });
+  }
+});
