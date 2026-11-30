@@ -39,6 +39,7 @@ export function WorkspaceAppAttachmentRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const windowMode = useWorkspaceAppWindowMode(app.app_id);
   const isDetached = windowMode === "detached";
+  const inlineGlyph = touchMode || isActive;
   const tabText = pickUiFontScaleValue(uiFontScale, ["text-[10px]", "text-[10.5px]", "text-xs", "text-sm"]);
   const resolvedScope = resolveAppScope(app);
   const controllerTabId = resolvedScope.kind === "tab" ? resolvedScope.tab_id : app.controller_tab_id;
@@ -92,7 +93,7 @@ export function WorkspaceAppAttachmentRow({
           </span>
         </div>
       </button>
-      {!touchMode && (
+      {!inlineGlyph && (
         <span
           className="workspace-app-detached-glyph is-attachment-overlay"
           data-testid="workspace-app-detached-glyph"
@@ -106,15 +107,15 @@ export function WorkspaceAppAttachmentRow({
         className={
           touchMode
             ? "workspace-app-attachment-menu is-touch relative z-[2] shrink-0 flex items-center gap-1"
-            : "sidebar-tab-kebab workspace-app-attachment-menu"
+            : `sidebar-tab-kebab workspace-app-attachment-menu${inlineGlyph ? " gap-1" : ""}`
         }
         onMouseDown={stopSidebarMenuEvent}
         onTouchStart={stopSidebarMenuEvent}
         onClick={stopSidebarMenuEvent}
       >
-        {touchMode && (
+        {inlineGlyph && (
           <span
-            className="workspace-app-detached-glyph is-touch"
+            className="workspace-app-detached-glyph is-inline"
             data-testid="workspace-app-detached-glyph"
             data-visible={isDetached ? "true" : "false"}
             aria-hidden="true"

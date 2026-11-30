@@ -123,6 +123,7 @@ function ScopedAppRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const windowMode = useWorkspaceAppWindowMode(item.activeInstance?.app_id ?? "");
   const isDetached = Boolean(item.activeInstance && windowMode === "detached");
+  const inlineGlyph = touchMode || isSelected;
 
   const menuItems = item.activeInstance
     ? buildRunningAppMenuItems({
@@ -170,13 +171,13 @@ function ScopedAppRow({
         )}
       </button>
       <div
-        className={`scoped-app-row-trailing${touchMode ? " is-touch" : ""}`}
+        className={`scoped-app-row-trailing${inlineGlyph ? " is-inline" : ""}`}
         onMouseDown={stopSidebarMenuEvent}
         onTouchStart={stopSidebarMenuEvent}
         onClick={stopSidebarMenuEvent}
       >
         <span
-          className={`workspace-app-detached-glyph${touchMode ? " is-touch" : " is-scoped-overlay"}`}
+          className={`workspace-app-detached-glyph${inlineGlyph ? " is-inline" : " is-scoped-overlay"}`}
           data-testid="workspace-app-detached-glyph"
           data-visible={isDetached ? "true" : "false"}
           aria-hidden="true"

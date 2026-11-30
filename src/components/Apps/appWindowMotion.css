@@ -110,7 +110,7 @@
   flex-shrink: 0;
 }
 
-.scoped-app-row-trailing.is-touch {
+.scoped-app-row-trailing.is-inline {
   gap: 4px;
 }
 
@@ -144,18 +144,16 @@
   z-index: 1;
 }
 
-.workspace-app-detached-glyph.is-touch[data-visible="false"] {
+.workspace-app-detached-glyph.is-inline[data-visible="false"] {
   width: 0;
   overflow: hidden;
 }
 
 .scoped-app-row:hover .workspace-app-detached-glyph.is-scoped-overlay,
 .scoped-app-row:focus-within .workspace-app-detached-glyph.is-scoped-overlay,
-.scoped-app-row.is-active .workspace-app-detached-glyph.is-scoped-overlay,
 .scoped-app-row.is-menu-open .workspace-app-detached-glyph.is-scoped-overlay,
 .workspace-app-attachment-row:hover .workspace-app-detached-glyph.is-attachment-overlay,
 .workspace-app-attachment-row:focus-within .workspace-app-detached-glyph.is-attachment-overlay,
-.workspace-app-attachment-row.is-active .workspace-app-detached-glyph.is-attachment-overlay,
 .workspace-app-attachment-row.is-menu-open .workspace-app-detached-glyph.is-attachment-overlay {
   opacity: 0;
 }
