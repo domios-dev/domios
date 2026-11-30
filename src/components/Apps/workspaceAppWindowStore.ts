@@ -1,40 +1,50 @@
 import { useSyncExternalStore } from "react";
 import {
-  bringFloatingToFront,
+  appSurface,
+  bringSurfaceFloatingToFront,
   clampAllWindowGeometry,
   clampSplitWidth,
   createInitialWindowState,
   DEFAULT_SPLIT_WIDTH,
   DEFAULT_VIEWPORT,
-  detachAppToOsWindow,
-  dockAppRight,
-  MAX_DOCKED_RIGHT_APPS,
-  moveDockedAppRight,
+  detachSurfaceToOsWindow,
+  dockSurfaceRight,
+  getSurfaceEntry,
+  moveDockedSurfaceRight,
+  parsePersistedDockedStack,
   parsePersistedWindowLayout,
-  pruneClosedAppWindows,
-  removeAppWindow,
+  pruneClosedSurfaceWindows,
+  removeSurfaceWindow,
   resizeDockedStackDivider,
+  serializePersistedDockedStack,
   serializePersistedWindowLayout,
-  setAppWindowMode,
-  setDetachedWindowBounds,
+  setDetachedSurfaceBounds,
   setDockedRightRatios,
   setSplitWidth,
-  stickFloatingApp,
-  undockAppToTab,
-  unsnapDockedAppToFloating,
-  updateFloatingRect,
+  setSurfaceWindowMode,
+  stickFloatingSurface,
+  surfaceKey,
+  undockSurfaceToFull,
+  unsnapDockedSurfaceToFloating,
+  updateSurfaceFloatingRect,
   type DetachedAppBounds,
   type DockMoveDirection,
   type DockRightPosition,
   type FloatingAppRect,
+  type FloatingSurfaceRect,
   type PersistedDockedStack,
   type PersistedWindowLayout,
   type ShellBounds,
   type StickyEdgeAnchor,
+  type SurfaceKind,
+  type SurfaceRef,
+  type SurfaceWindowEntry,
+  type SurfaceWindowMode,
+  type SurfaceWindowState,
   type ViewportSize,
   type WorkspaceAppWindowMode,
   type WorkspaceAppWindowState,
-} from "./workspaceAppWindowModel";
+} from "./surfaceWindowModel";
 
 export const SPLIT_WIDTH_STORAGE_KEY = "codeterm.workspaceAppSplitWidth.v2";
 export const DOCKED_RIGHT_STACK_STORAGE_KEY = "codeterm.workspaceAppDockedStack.v2";
@@ -75,44 +85,20 @@ function readPersistedDockedStack(): PersistedDockedStack | null {
   try {
     const raw = localStorage.getItem(DOCKED_RIGHT_STACK_STORAGE_KEY);
     if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return null;
-    const obj = parsed as Record<string, unknown>;
-    if (!Array.isArray(obj.order)) return null;
-    const order: Array<{ appId: string; workspaceId: string }> = [];
-    for (const item of obj.order) {
-      if (!item || typeof item !== "object") continue;
-      const candidate = item as Record<string, unknown>;
-      if (typeof candidate.appId !== "string" || !candidate.appId) continue;
-      order.push({
-        appId: candidate.appId,
-        workspaceId: typeof candidate.workspaceId === "string" ? candidate.workspaceId : "",
-      });
-      if (order.length >= MAX_DOCKED_RIGHT_APPS) break;
-    }
-    const ratios = Array.isArray(obj.ratios)
-      ? obj.ratios.filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0)
-      : undefined;
-    return { order, ratios };
+    return parsePersistedDockedStack(JSON.parse(raw));
   } catch {
     return null;
   }
 }
 
-function persistDockedStack(next: WorkspaceAppWindowState): void {
+function persistDockedStack(next: SurfaceWindowState): void {
   if (typeof localStorage === "undefined") return;
   try {
     if (next.dockedRightOrder.length === 0) {
       localStorage.removeItem(DOCKED_RIGHT_STACK_STORAGE_KEY);
       return;
     }
-    const payload: PersistedDockedStack = {
-      order: next.dockedRightOrder.map((appId) => ({
-        appId,
-        workspaceId: next.entries[appId]?.workspaceId ?? "",
-      })),
-      ratios: next.dockedRightRatios.map((value) => Number(value.toFixed(4))),
-    };
+    const payload = serializePersistedDockedStack(next);
     localStorage.setItem(DOCKED_RIGHT_STACK_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore storage quota or privacy-mode failures.
@@ -130,7 +116,7 @@ function readPersistedWindowLayout(): PersistedWindowLayout | null {
   }
 }
 
-function persistWindowLayout(next: WorkspaceAppWindowState): void {
+function persistWindowLayout(next: SurfaceWindowState): void {
   if (typeof localStorage === "undefined") return;
   try {
     const payload = serializePersistedWindowLayout(next);
@@ -145,8 +131,9 @@ function persistWindowLayout(next: WorkspaceAppWindowState): void {
 }
 
 function hydrateState(viewport = currentViewport(), shellRect?: ShellBounds): {
-  hydrated: WorkspaceAppWindowState;
-  restoredIds: Set<string>;
+  hydrated: SurfaceWindowState;
+  restoredAppIds: Set<string>;
+  restoredTabIds: Set<string>;
 } {
   const hydrated = createInitialWindowState(
     readPersistedSplitWidth(),
@@ -155,15 +142,19 @@ function hydrateState(viewport = currentViewport(), shellRect?: ShellBounds): {
     readPersistedWindowLayout(),
     shellRect,
   );
-  return {
-    hydrated,
-    restoredIds: new Set(Object.keys(hydrated.entries)),
-  };
+  const restoredAppIds = new Set<string>();
+  const restoredTabIds = new Set<string>();
+  for (const entry of Object.values(hydrated.entries)) {
+    if (entry.surfaceKind === "tab") restoredTabIds.add(entry.surfaceId);
+    else restoredAppIds.add(entry.surfaceId);
+  }
+  return { hydrated, restoredAppIds, restoredTabIds };
 }
 
 const initial = hydrateState();
-let state: WorkspaceAppWindowState = initial.hydrated;
-let restoredAppIds: Set<string> = initial.restoredIds;
+let state: SurfaceWindowState = initial.hydrated;
+let restoredAppIds: Set<string> = initial.restoredAppIds;
+let restoredTabIds: Set<string> = initial.restoredTabIds;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -171,8 +162,13 @@ function emit(): void {
 }
 
 function commit(
-  next: WorkspaceAppWindowState,
-  options: { persist?: boolean; persistSplit?: boolean; persistStack?: boolean; persistEntries?: boolean } = {},
+  next: SurfaceWindowState,
+  options: {
+    persist?: boolean;
+    persistSplit?: boolean;
+    persistStack?: boolean;
+    persistEntries?: boolean;
+  } = {},
 ): void {
   if (next === state) return;
   const shouldPersist = options.persist ?? true;
@@ -194,8 +190,14 @@ export const workspaceAppWindowStore = {
   get(): WorkspaceAppWindowState {
     return state;
   },
+  getSurfaceEntry(surface: SurfaceRef): SurfaceWindowEntry | undefined {
+    return getSurfaceEntry(state, surface);
+  },
   getRestoredAppIds(): ReadonlySet<string> {
     return restoredAppIds;
+  },
+  getRestoredSurfaceIds(kind: SurfaceKind): ReadonlySet<string> {
+    return kind === "tab" ? restoredTabIds : restoredAppIds;
   },
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
@@ -211,8 +213,17 @@ export const workspaceAppWindowStore = {
   rehydrateFromStorage(viewport = currentViewport(), shellRect?: ShellBounds): void {
     const next = hydrateState(viewport, shellRect);
     state = next.hydrated;
-    restoredAppIds = next.restoredIds;
+    restoredAppIds = next.restoredAppIds;
+    restoredTabIds = next.restoredTabIds;
     emit();
+  },
+  setSurfaceMode(
+    surface: SurfaceRef,
+    workspaceId: string,
+    mode: SurfaceWindowMode,
+    viewport = currentViewport(),
+  ): void {
+    commit(setSurfaceWindowMode(state, surface, workspaceId, mode, viewport), { persist: true });
   },
   setMode(
     appId: string,
@@ -220,7 +231,17 @@ export const workspaceAppWindowStore = {
     mode: WorkspaceAppWindowMode,
     viewport = currentViewport(),
   ): void {
-    commit(setAppWindowMode(state, appId, workspaceId, mode, viewport), { persist: true });
+    commit(setSurfaceWindowMode(state, appSurface(appId), workspaceId, mode, viewport), {
+      persist: true,
+    });
+  },
+  dockSurfaceRight(
+    surface: SurfaceRef,
+    workspaceId: string,
+    position?: DockRightPosition,
+    viewport = currentViewport(),
+  ): void {
+    commit(dockSurfaceRight(state, surface, workspaceId, position, viewport), { persist: true });
   },
   dockRight(
     appId: string,
@@ -228,24 +249,42 @@ export const workspaceAppWindowStore = {
     position?: DockRightPosition,
     viewport = currentViewport(),
   ): void {
-    commit(dockAppRight(state, appId, workspaceId, position, viewport), { persist: true });
+    commit(dockSurfaceRight(state, appSurface(appId), workspaceId, position, viewport), {
+      persist: true,
+    });
+  },
+  moveDockedSurfaceRight(surface: SurfaceRef, direction: DockMoveDirection): void {
+    commit(moveDockedSurfaceRight(state, surface, direction), { persist: true });
   },
   moveDockedRight(appId: string, direction: DockMoveDirection): void {
-    commit(moveDockedAppRight(state, appId, direction), { persist: true });
+    commit(moveDockedSurfaceRight(state, appSurface(appId), direction), { persist: true });
   },
-  undockToTab(
-    appId: string,
+  undockSurfaceToFull(
+    surface: SurfaceRef,
     workspaceId?: string,
     viewport = currentViewport(),
   ): void {
-    commit(undockAppToTab(state, appId, workspaceId, viewport), { persist: true });
+    commit(undockSurfaceToFull(state, surface, workspaceId, viewport), { persist: true });
   },
-  detachToOsWindow(
-    appId: string,
-    workspaceId?: string,
+  undockToTab(appId: string, workspaceId?: string, viewport = currentViewport()): void {
+    commit(undockSurfaceToFull(state, appSurface(appId), workspaceId, viewport), { persist: true });
+  },
+  detachToOsWindow(appId: string, workspaceId?: string, viewport = currentViewport()): void {
+    commit(detachSurfaceToOsWindow(state, appSurface(appId), workspaceId, viewport), {
+      persist: true,
+    });
+  },
+  stickFloatingSurface(
+    surface: SurfaceRef,
+    workspaceId: string,
+    rect: FloatingSurfaceRect,
+    anchor: StickyEdgeAnchor,
     viewport = currentViewport(),
+    shellRect?: ShellBounds,
   ): void {
-    commit(detachAppToOsWindow(state, appId, workspaceId, viewport), { persist: true });
+    commit(stickFloatingSurface(state, surface, workspaceId, rect, anchor, viewport, shellRect), {
+      persist: true,
+    });
   },
   stickFloating(
     appId: string,
@@ -255,8 +294,28 @@ export const workspaceAppWindowStore = {
     viewport = currentViewport(),
     shellRect?: ShellBounds,
   ): void {
-    commit(stickFloatingApp(state, appId, workspaceId, rect, anchor, viewport, shellRect), {
-      persist: true,
+    commit(
+      stickFloatingSurface(
+        state,
+        appSurface(appId),
+        workspaceId,
+        rect,
+        anchor,
+        viewport,
+        shellRect,
+      ),
+      { persist: true },
+    );
+  },
+  unsnapDockedSurfaceToFloating(
+    surface: SurfaceRef,
+    workspaceId: string,
+    rect: FloatingSurfaceRect,
+    viewport = currentViewport(),
+    options?: { persist?: boolean },
+  ): void {
+    commit(unsnapDockedSurfaceToFloating(state, surface, workspaceId, rect, viewport), {
+      persist: options?.persist ?? false,
     });
   },
   unsnapDockedToFloating(
@@ -266,7 +325,7 @@ export const workspaceAppWindowStore = {
     viewport = currentViewport(),
     options?: { persist?: boolean },
   ): void {
-    commit(unsnapDockedAppToFloating(state, appId, workspaceId, rect, viewport), {
+    commit(unsnapDockedSurfaceToFloating(state, appSurface(appId), workspaceId, rect, viewport), {
       persist: options?.persist ?? false,
     });
   },
@@ -286,9 +345,9 @@ export const workspaceAppWindowStore = {
   ): void {
     commit(resizeDockedStackDivider(state, dividerIndex, deltaPx, stackHeight), { persist: true });
   },
-  updateFloatingRect(
-    appId: string,
-    rect: FloatingAppRect,
+  updateSurfaceFloatingRect(
+    surface: SurfaceRef,
+    rect: FloatingSurfaceRect,
     viewport = currentViewport(),
     options?: {
       persist?: boolean;
@@ -303,12 +362,27 @@ export const workspaceAppWindowStore = {
             ...(options.shellRect ? { shellRect: options.shellRect } : {}),
           }
         : undefined;
-    commit(updateFloatingRect(state, appId, rect, viewport, modelOpts), {
+    commit(updateSurfaceFloatingRect(state, surface, rect, viewport, modelOpts), {
       persist: options?.persist ?? false,
     });
   },
+  updateFloatingRect(
+    appId: string,
+    rect: FloatingAppRect,
+    viewport = currentViewport(),
+    options?: {
+      persist?: boolean;
+      edgeAnchor?: StickyEdgeAnchor | null;
+      shellRect?: ShellBounds;
+    },
+  ): void {
+    workspaceAppWindowStore.updateSurfaceFloatingRect(appSurface(appId), rect, viewport, options);
+  },
+  bringSurfaceToFront(surface: SurfaceRef): void {
+    commit(bringSurfaceFloatingToFront(state, surface), { persist: false });
+  },
   bringToFront(appId: string): void {
-    commit(bringFloatingToFront(state, appId), { persist: false });
+    commit(bringSurfaceFloatingToFront(state, appSurface(appId)), { persist: false });
   },
   setSplitWidth(
     width: number,
@@ -320,28 +394,41 @@ export const workspaceAppWindowStore = {
     });
   },
   setDetachedBounds(appId: string, bounds: DetachedAppBounds): void {
-    commit(setDetachedWindowBounds(state, appId, bounds), { persist: false });
+    commit(setDetachedSurfaceBounds(state, appSurface(appId), bounds), { persist: false });
   },
   getDetachedBounds(appId: string): DetachedAppBounds | undefined {
-    return state.detachedBounds[appId];
+    return state.detachedBounds[surfaceKey(appSurface(appId))];
   },
   isDetached(appId: string): boolean {
-    return state.entries[appId]?.mode === "detached";
+    return getSurfaceEntry(state, appSurface(appId))?.mode === "detached";
   },
   getDetachedAppIds(): string[] {
     return Object.values(state.entries)
-      .filter((entry) => entry.mode === "detached")
-      .map((entry) => entry.appId);
+      .filter((entry) => entry.surfaceKind === "app" && entry.mode === "detached")
+      .map((entry) => entry.surfaceId);
   },
   clampToViewport(viewport = currentViewport(), shellRect?: ShellBounds): void {
     commit(clampAllWindowGeometry(state, viewport, shellRect), { persist: false });
   },
+  removeSurface(surface: SurfaceRef): void {
+    if (surface.kind === "tab") restoredTabIds.delete(surface.id);
+    else restoredAppIds.delete(surface.id);
+    commit(removeSurfaceWindow(state, surface), { persist: true });
+  },
   removeApp(appId: string): void {
-    restoredAppIds.delete(appId);
-    commit(removeAppWindow(state, appId), { persist: true });
+    workspaceAppWindowStore.removeSurface(appSurface(appId));
+  },
+  pruneWorkspaceSurfaces(
+    kind: SurfaceKind,
+    workspaceId: string,
+    activeSurfaceIds: readonly string[],
+  ): void {
+    commit(pruneClosedSurfaceWindows(state, kind, workspaceId, activeSurfaceIds), {
+      persist: true,
+    });
   },
   pruneWorkspaceApps(workspaceId: string, activeAppIds: readonly string[]): void {
-    commit(pruneClosedAppWindows(state, workspaceId, activeAppIds), { persist: true });
+    workspaceAppWindowStore.pruneWorkspaceSurfaces("app", workspaceId, activeAppIds);
   },
   reset(): void {
     if (typeof localStorage !== "undefined") {
@@ -354,10 +441,13 @@ export const workspaceAppWindowStore = {
       }
     }
     restoredAppIds = new Set();
+    restoredTabIds = new Set();
     state = createInitialWindowState(DEFAULT_SPLIT_WIDTH);
     emit();
   },
 };
+
+export const surfaceWindowStore = workspaceAppWindowStore;
 
 export function useWorkspaceAppWindowState(): WorkspaceAppWindowState {
   return useSyncExternalStore(
@@ -367,7 +457,13 @@ export function useWorkspaceAppWindowState(): WorkspaceAppWindowState {
   );
 }
 
+export const useSurfaceWindowState = useWorkspaceAppWindowState;
+
+export function useSurfaceWindowMode(surface: SurfaceRef): SurfaceWindowMode {
+  const snapshot = useSurfaceWindowState();
+  return getSurfaceEntry(snapshot, surface)?.mode ?? "full";
+}
+
 export function useWorkspaceAppWindowMode(appId: string): WorkspaceAppWindowMode {
-  const snapshot = useWorkspaceAppWindowState();
-  return snapshot.entries[appId]?.mode ?? "full";
+  return useSurfaceWindowMode(appSurface(appId));
 }

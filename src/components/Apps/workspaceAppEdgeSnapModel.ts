@@ -13,10 +13,12 @@ import {
   normalizeDockedRatios,
   RIGHT_DOCK_SNAP_EDGE_PX,
   shellBoundsFromViewport,
+  surfaceSupportsDetachedWindow,
   type DockRightPosition,
   type FloatingAppRect,
   type ShellBounds,
   type StickyEdgeAnchor,
+  type SurfaceKind,
 } from "./workspaceAppWindowModel";
 
 export {
@@ -294,8 +296,10 @@ export function shouldTearOffToDetachedWindow(input: {
   pointer: SnapPointer;
   viewport: { width: number; height: number };
   nativeWindowsSupported: boolean;
+  surfaceKind?: SurfaceKind;
 }): boolean {
   if (!input.nativeWindowsSupported) return false;
+  if (!surfaceSupportsDetachedWindow(input.surfaceKind ?? "app")) return false;
   const { pointer, viewport } = input;
   if (
     !Number.isFinite(pointer.x) ||

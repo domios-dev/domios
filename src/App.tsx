@@ -1,4 +1,3 @@
-import { WorkspacePaneState } from "./components/shared/FolderPaneState";
 import { SharedSidebarDnd } from "./components/Sidebar/sortable";
 import { firstRunLocked, firstRunSelection } from "./lib/firstRunGate";
 import { FirstRunGeneralPicker } from "./components/AgentPicker/FirstRunGeneralPicker";
@@ -12,7 +11,7 @@ import { emitFeatureUsed } from "./lib/productAnalytics";
 import { localJson } from "./lib/webApi";
 import { frontendBootDiagnostic } from "./lib/frontendBootDiagnostic";
 import { useFrontendApp } from "./lib/frontendUpdate/useFrontendApp";
-import { memo, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, type ComponentProps } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { invoke, IS_WEB } from "./lib/bridge";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { buildTeamActions } from "./lib/teamActions";
@@ -24,10 +23,9 @@ import { Titlebar } from "./components/Titlebar/Titlebar";
 import { Sidebar } from "./components/Sidebar/Sidebar";
 import { SidebarDrawer } from "./components/Sidebar/SidebarDrawer";
 import { NewSessionPickerHost } from "./components/Terminal/NewSessionPickerHost";
-import { TabContent } from "./components/Terminal/TabContent";
+import { WorkspaceTabLayer, useWorkspaceTabPrewarm } from "./components/Terminal/WorkspaceTabLayer";
 import { ChatWallpaperContext, useChatWallpaperAssetLease } from "./components/Terminal/ChatWallpaperBackdrop";
 import { LiveTranscriptHost } from "./components/Terminal/LiveTranscriptPanel";
-import { useLiveTranscriptHost } from "./components/Terminal/useLiveTranscriptPanel";
 import { LocalRecordingCaptureStatus } from "./components/Terminal/voice/LocalRecordingCaptureStatus";
 import { LocalRecordingSetup } from "./components/Terminal/voice/LocalRecordingSetup";
 import { useLocalRecordingCapture } from "./components/Terminal/voice/useLocalRecordingCapture";
@@ -71,8 +69,6 @@ import { useAppearanceMotion } from "./hooks/useAppearanceMotion";
 import { useNotificationSound } from "./hooks/useNotificationSound";
 import { useKeyboardInset } from "./hooks/useKeyboardInset";
 import { useSidebarViewport } from "./hooks/useSidebarViewport";
-import { useTabPrewarm } from "./hooks/terminal/useTabPrewarm";
-import { needsBackendPrewarm, workspacePrewarmInput } from "./hooks/terminal/workspacePrewarmModel";
 import { usageTrackingOverrides } from "./components/Terminal/usageTracking";
 import { useAgentProviderCachePublisher, useAgentProviders } from "./hooks/useAgentProviders";
 import { usePluginProviderMetaSync } from "./hooks/usePluginProviderMeta";
@@ -133,12 +129,6 @@ const EssenceMapCanvas = deferredComponent(async () => ({ default: (await import
 const JobsView = deferredComponent(async () => ({ default: (await import("./components/Jobs/JobsView")).JobsView }));
 const CronWorkspaceView = deferredComponent(async () => ({ default: (await import("./components/Cron/CronWorkspaceView")).CronWorkspaceView }));
 
-/** Selects its own tab, so live telemetry re-renders this tab's content and never the app shell. */
-const MountedTabContent = memo(function MountedTabContent({ tabId, ...props }: Omit<ComponentProps<typeof TabContent>, "tab"> & { tabId: string }) {
-  const tab = useMuxSelector(useCallback((state: ExtendedState) => state.tabs[tabId], [tabId]));
-  return <TabContent tab={tab} {...props} />;
-});
-
 function jsonEquals<T>(a: T, b: T): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -184,7 +174,6 @@ function AppInner() {
   });
   const { inset: keyboardInset, keyboardOpen } = useKeyboardInset();
   const backendState = useMuxSelector(selectWholeState, appShellStateEqual);
-  const transcriptOwner = useLiveTranscriptHost()?.ownerId;
   const { config, updateConfig, ready: configReady, loading: configLoading } = useConfig();
   const machineAppearance = useMachineAppearance(config, configReady);
   const nextWallpaperAsset = useWallpaperAssetResult(machineAppearance.peerId,
@@ -581,23 +570,12 @@ function AppInner() {
     closePluginView();
     setMainView("analytics");
   }, [closeAnalytics, closePluginView, mainView, setMainView]);
-  const prewarmBackendTab = useCallback(async (tabId: string) => {
-    const current = stateRef.current;
-    const tab = current.tabs[tabId];
-    if (!needsBackendPrewarm(tab)) return;
-    await invoke("spawn_pty", {
-      tabId: tab.id,
-      cwd: tab.cwd ?? undefined,
-      cols: 120,
-      rows: 30,
-    }).catch((error) => {
-      console.warn(`[prewarm] failed to activate backend for tab ${tabId}:`, error);
-    });
-  }, []);
-  const prewarmTabIds = useTabPrewarm({
-    ...workspacePrewarmInput(locked ? undefined : activeWs, activeTab?.id ?? null, state.tabs),
-    liveTabIds: state.workspaces.flatMap((ws) => ws.tabs),
-    prewarmTab: prewarmBackendTab,
+  const prewarmTabIds = useWorkspaceTabPrewarm({
+    locked,
+    activeWorkspace: activeWs,
+    activeTabId: activeTab?.id ?? null,
+    workspaces: state.workspaces,
+    tabs: state.tabs,
   });
   const showWorkspaceCanvas =
     initialRouteReady(state.generation) && mainView === "workspace" && !pluginViewId && activeWs != null && !activeTab;
@@ -691,14 +669,6 @@ function AppInner() {
       closeTab(activeWs.id, activeTab.id);
     }
   }, [activeWs, activeTab, closeTab]);
-
-  const handlePtySpawned = useCallback(
-    (tabId: string, ptyId: string) => {
-      invoke("mux_link_pty", { tabId, ptyId }).catch(() => {});
-      setTabPty(tabId, ptyId);
-    },
-    [setTabPty],
-  );
 
   const { pickFolder, folderPicker } = useFolderPicker();
   const handleNewWorkspace = useCallback(async () => {
@@ -1110,51 +1080,25 @@ function AppInner() {
           {state.storageUnavailable ? (
             <div className="absolute inset-0" data-testid="storage-unavailable-empty" />
           ) : state.workspaces.length > 0 ? (
-            state.workspaces.map((ws) => <WorkspacePaneState key={ws.id} workspace={ws} visible={mainView === "workspace" && !pluginViewId && ws.id === state.active_workspace_id}>
-              {ws.tabs.map((tabId) => {
-                const tab = state.tabs[tabId];
-                if (!tab) return null;
-                const isActiveTab = ws.id === state.active_workspace_id && tabId === state.activeTabIds[ws.id];
-                // lazy — mount it on boot so its chat/SSE state is live.
-                const isMainTab =
-                  ws.protected === true && tab.protected === true;
-                const shouldMountTab = isActiveTab || isMainTab || prewarmTabIds.has(tabId) || transcriptOwner === tabId;
-                if (!shouldMountTab) return null;
-                const isVisible = mainView === "workspace" && !pluginViewId && isActiveTab && !workspaceCanvasVisible;
-                return (
-              <div
-                key={tabId}
-                className="absolute inset-0"
-                data-appearance-lab-chat={isVisible ? "" : undefined}
-                data-motion={isVisible ? undefined : "paused"}
-                data-layer-hidden={isVisible ? undefined : "true"}
-                inert={!isVisible || !!automationWorkspaceId || workspaceAppsCoverMain || undefined}
-                style={{
-                  zIndex: isVisible ? 1 : 0,
-                  opacity: isVisible ? 1 : 0,
-                  pointerEvents: isVisible ? "auto" : "none",
-                  visibility: isVisible ? "visible" : "hidden",
-                }}
-              >
-                <MountedTabContent
-                  tabId={tabId}
-                  isFocused={state.focused_tab_id === tabId}
-                  onFocusTab={setFocusedTab}
-                  onPtySpawned={handlePtySpawned}
-                  theme={stableTheme}
-                  fontConfig={stableFontConfig}
-                  terminalConfig={stableTerminalConfig}
-                  usageEnabledByProvider={usageEnabledByProvider}
-                  api={stableApiConfig}
-                  workspaceCwd={ws.cwd ?? null}
-                  workspaceId={ws.id}
-                  uiFontScale={uiFontScale}
-                  isVisible={isVisible}
-                />
-              </div>
-                );
-              })}</WorkspacePaneState>
-            )
+            <WorkspaceTabLayer
+              workspaces={state.workspaces}
+              tabs={state.tabs}
+              activeWorkspaceId={state.active_workspace_id}
+              activeTabIds={state.activeTabIds}
+              focusedTabId={state.focused_tab_id}
+              prewarmTabIds={prewarmTabIds}
+              workspaceViewActive={mainView === "workspace" && !pluginViewId}
+              workspaceCanvasVisible={workspaceCanvasVisible}
+              coveredByOverlay={!!automationWorkspaceId || workspaceAppsCoverMain}
+              onFocusTab={setFocusedTab}
+              onTabPty={setTabPty}
+              theme={stableTheme}
+              fontConfig={stableFontConfig}
+              terminalConfig={stableTerminalConfig}
+              usageEnabledByProvider={usageEnabledByProvider}
+              api={stableApiConfig}
+              uiFontScale={uiFontScale}
+            />
           ) : mainView === "workspace" ? (
             <CanvasView mode="workspace" api={stableApiConfig} />
           ) : null}

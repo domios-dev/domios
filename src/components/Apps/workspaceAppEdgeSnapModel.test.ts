@@ -10,16 +10,35 @@ import {
 } from "./workspaceAppEdgeSnapModel";
 import { resolveDetachedOwnerHit } from "./detachedAppDragStore";
 import {
+  appSurface,
+  bringSurfaceFloatingToFront,
   canPruneWorkspaceApps,
   clampAllWindowGeometry,
   createInitialWindowState,
+  detachSurfaceToOsWindow,
   DOCKED_STACK_DIVIDER_HEIGHT,
+  dockSurfaceRight,
+  getSurfaceEntry,
+  MAX_DOCKED_RIGHT_SURFACES,
   MAX_PERSISTED_APP_LAYOUTS,
+  moveDockedSurfaceRight,
+  parsePersistedDockedStack,
   parsePersistedWindowLayout,
+  pruneClosedAppWindows,
+  pruneClosedSurfaceWindows,
+  serializePersistedDockedStack,
   serializePersistedWindowLayout,
+  setDetachedSurfaceBounds,
+  setSurfaceWindowMode,
   stickFloatingApp,
+  stickFloatingSurface,
+  surfaceKey,
+  surfaceSupportsDetachedWindow,
+  tabSurface,
   unsnapDockedAppToFloating,
+  unsnapDockedSurfaceToFloating,
   updateFloatingRect,
+  updateSurfaceFloatingRect,
   type FloatingAppRect,
 } from "./workspaceAppWindowModel";
 
@@ -451,5 +470,234 @@ describe("workspaceAppWindowModel sticky anchors & persistence", () => {
         hasPruneGateOpened: true,
       }),
     ).toEqual({ allowed: true, nextGateOpen: true });
+  });
+});
+
+describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
+  it("applies identical sticky edge geometry, resize flushness, and drag-away un-anchor to tab surfaces", () => {
+    const vp = { width: 1280, height: 800 };
+    const initialRect: FloatingAppRect = { x: 300, y: 300, width: 460, height: 380 };
+    const tab = tabSurface("tab-chat-1");
+    const app = appSurface("app-1");
+
+    let state = createInitialWindowState();
+    state = stickFloatingSurface(state, app, "ws-1", initialRect, "bottom-left", vp, OFFSET_SHELL, 100);
+    state = stickFloatingSurface(state, tab, "ws-1", initialRect, "bottom-left", vp, OFFSET_SHELL, 101);
+
+    const appEntry = getSurfaceEntry(state, app);
+    const tabEntry = getSurfaceEntry(state, tab);
+    expect(tabEntry).toMatchObject({
+      surfaceKind: "tab",
+      surfaceId: "tab-chat-1",
+      workspaceId: "ws-1",
+      mode: "floating",
+      edgeAnchor: "bottom-left",
+    });
+    expect(tabEntry?.appId).toBeUndefined();
+    expect({
+      x: tabEntry?.floating.x,
+      y: tabEntry?.floating.y,
+      width: tabEntry?.floating.width,
+      height: tabEntry?.floating.height,
+    }).toEqual({
+      x: appEntry?.floating.x,
+      y: appEntry?.floating.y,
+      width: appEntry?.floating.width,
+      height: appEntry?.floating.height,
+    });
+
+    const resizedShell: ShellBounds = { left: 220, top: 38, width: 1180, height: 862 };
+    state = clampAllWindowGeometry(state, { width: 1400, height: 900 }, resizedShell);
+    expect(getSurfaceEntry(state, tab)?.floating).toMatchObject({
+      x: 220,
+      y: 520,
+      width: 460,
+      height: 380,
+    });
+
+    state = updateSurfaceFloatingRect(
+      state,
+      tab,
+      { x: 520, y: 210, width: 460, height: 380 },
+      { width: 1400, height: 900 },
+      { edgeAnchor: null, shellRect: resizedShell, now: 102 },
+    );
+    expect(getSurfaceEntry(state, tab)?.edgeAnchor).toBeNull();
+    expect(getSurfaceEntry(state, tab)?.floating).toMatchObject({ x: 520, y: 210 });
+  });
+
+  it("shares one right-dock stack, un-snap flow, and floating z-order across app and tab surfaces", () => {
+    const vp = { width: 1280, height: 800 };
+    const app1 = appSurface("app-1");
+    const tab1 = tabSurface("tab-1");
+    const tab2 = tabSurface("tab-2");
+    const app2 = appSurface("app-2");
+
+    let state = createInitialWindowState();
+    state = dockSurfaceRight(state, app1, "ws-1", "bottom", vp);
+    state = dockSurfaceRight(state, tab1, "ws-1", "bottom", vp);
+    state = dockSurfaceRight(state, tab2, "ws-1", "top", vp);
+
+    expect(state.dockedRightOrder).toEqual([surfaceKey(tab2), surfaceKey(app1), surfaceKey(tab1)]);
+    expect(state.dockedRightOrder).toHaveLength(MAX_DOCKED_RIGHT_SURFACES);
+    expect(state.dockedRightRatios.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
+
+    state = moveDockedSurfaceRight(state, tab2, "down");
+    expect(state.dockedRightOrder).toEqual([surfaceKey(app1), surfaceKey(tab2), surfaceKey(tab1)]);
+
+    state = dockSurfaceRight(state, app2, "ws-1", "bottom", vp);
+    expect(state.dockedRightOrder).toEqual([surfaceKey(app1), surfaceKey(tab2), surfaceKey(app2)]);
+    expect(getSurfaceEntry(state, tab1)?.mode).toBe("full");
+
+    state = unsnapDockedSurfaceToFloating(
+      state,
+      tab2,
+      "ws-1",
+      { x: 540, y: 140, width: 480, height: 360 },
+      vp,
+      200,
+    );
+    expect(state.dockedRightOrder).toEqual([surfaceKey(app1), surfaceKey(app2)]);
+    expect(state.dockedRightRatios.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
+    expect(getSurfaceEntry(state, tab2)).toMatchObject({
+      mode: "floating",
+      edgeAnchor: null,
+      floating: { x: 540, y: 140, width: 480, height: 360 },
+    });
+
+    state = setSurfaceWindowMode(state, app1, "ws-1", "floating", vp);
+    expect(getSurfaceEntry(state, app1)!.floating.zIndex).toBeGreaterThan(
+      getSurfaceEntry(state, tab2)!.floating.zIndex,
+    );
+    state = bringSurfaceFloatingToFront(state, tab2);
+    expect(getSurfaceEntry(state, tab2)!.floating.zIndex).toBeGreaterThan(
+      getSurfaceEntry(state, app1)!.floating.zIndex,
+    );
+  });
+
+  it("refuses OS tear-off and detached mode for tab surfaces while keeping app tear-off intact", () => {
+    const vp = { width: 1280, height: 800 };
+    expect(surfaceSupportsDetachedWindow("app")).toBe(true);
+    expect(surfaceSupportsDetachedWindow("tab")).toBe(false);
+    expect(
+      shouldTearOffToDetachedWindow({
+        pointer: { x: 1400, y: 200 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        surfaceKind: "app",
+      }),
+    ).toBe(true);
+    expect(
+      shouldTearOffToDetachedWindow({
+        pointer: { x: 1400, y: 200 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        surfaceKind: "tab",
+      }),
+    ).toBe(false);
+
+    const tab = tabSurface("tab-no-detach");
+    const base = setSurfaceWindowMode(createInitialWindowState(), tab, "ws-1", "floating", vp);
+    expect(setSurfaceWindowMode(base, tab, "ws-1", "detached", vp)).toBe(base);
+    expect(detachSurfaceToOsWindow(base, tab, "ws-1", vp)).toBe(base);
+    expect(setDetachedSurfaceBounds(base, tab, { x: 100, y: 100, width: 800, height: 600 })).toBe(
+      base,
+    );
+
+    const parsed = parsePersistedWindowLayout({
+      entries: [
+        {
+          surfaceKind: "tab",
+          surfaceId: "tab-no-detach",
+          workspaceId: "ws-1",
+          mode: "detached",
+          floating: { x: 100, y: 100, width: 460, height: 400 },
+          edgeAnchor: null,
+          updatedAt: 500,
+        },
+        {
+          surfaceKind: "tab",
+          surfaceId: "tab-valid",
+          workspaceId: "ws-1",
+          mode: "floating",
+          floating: { x: 260, y: 100, width: 460, height: 400 },
+          edgeAnchor: "left",
+          updatedAt: 501,
+        },
+      ],
+    });
+    expect(parsed?.entries).toHaveLength(1);
+    expect(parsed?.entries[0]).toMatchObject({
+      surfaceKind: "tab",
+      surfaceId: "tab-valid",
+      mode: "floating",
+      edgeAnchor: "left",
+    });
+  });
+
+  it("isolates same raw IDs across app and tab kinds, persists mixed layouts and docked stacks, and prunes each kind independently", () => {
+    const vp = { width: 1280, height: 800 };
+    const sharedApp = appSurface("shared-1");
+    const sharedTab = tabSurface("shared-1");
+    const dockedTab = tabSurface("tab-docked");
+
+    let state = createInitialWindowState();
+    state = stickFloatingSurface(
+      state,
+      sharedApp,
+      "ws-1",
+      { x: 260, y: 120, width: 440, height: 340 },
+      "left",
+      vp,
+      OFFSET_SHELL,
+      1000,
+    );
+    state = stickFloatingSurface(
+      state,
+      sharedTab,
+      "ws-1",
+      { x: 520, y: 40, width: 480, height: 360 },
+      "top",
+      vp,
+      OFFSET_SHELL,
+      1001,
+    );
+    state = dockSurfaceRight(state, dockedTab, "ws-1", "bottom", vp);
+
+    const layoutRoundTrip = parsePersistedWindowLayout(
+      JSON.parse(JSON.stringify(serializePersistedWindowLayout(state))),
+    );
+    const dockedRoundTrip = parsePersistedDockedStack(
+      JSON.parse(JSON.stringify(serializePersistedDockedStack(state))),
+    );
+    const restored = createInitialWindowState(460, dockedRoundTrip, vp, layoutRoundTrip, OFFSET_SHELL);
+
+    expect(getSurfaceEntry(restored, sharedApp)).toMatchObject({
+      surfaceKind: "app",
+      surfaceId: "shared-1",
+      appId: "shared-1",
+      mode: "floating",
+      edgeAnchor: "left",
+    });
+    expect(getSurfaceEntry(restored, sharedTab)).toMatchObject({
+      surfaceKind: "tab",
+      surfaceId: "shared-1",
+      mode: "floating",
+      edgeAnchor: "top",
+    });
+    expect(getSurfaceEntry(restored, sharedTab)?.appId).toBeUndefined();
+    expect(restored.dockedRightOrder).toEqual([surfaceKey(dockedTab)]);
+    expect(getSurfaceEntry(restored, dockedTab)?.mode).toBe("docked");
+
+    const afterAppPrune = pruneClosedAppWindows(restored, "ws-1", []);
+    expect(getSurfaceEntry(afterAppPrune, sharedApp)).toBeUndefined();
+    expect(getSurfaceEntry(afterAppPrune, sharedTab)).toBeDefined();
+    expect(getSurfaceEntry(afterAppPrune, dockedTab)).toBeDefined();
+
+    const afterTabPrune = pruneClosedSurfaceWindows(restored, "tab", "ws-1", []);
+    expect(getSurfaceEntry(afterTabPrune, sharedApp)).toBeDefined();
+    expect(getSurfaceEntry(afterTabPrune, sharedTab)).toBeUndefined();
+    expect(getSurfaceEntry(afterTabPrune, dockedTab)).toBeUndefined();
+    expect(afterTabPrune.dockedRightOrder).toEqual([]);
   });
 });
