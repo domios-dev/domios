@@ -196,7 +196,16 @@ fn live_image_evidence_matches_content_without_projection_ids() {
     assert!(validated_evidence(&[pair], &ordered).is_empty());
 
     for changed in [
-        "path", "missing", "mime", "data", "url", "text", "item", "thread", "send", "turn",
+        "path",
+        "missing",
+        "empty_mime",
+        "data",
+        "url",
+        "text",
+        "item",
+        "thread",
+        "send",
+        "turn",
     ] {
         let mut changed_events = events.clone();
         let AgentRuntimeEvent::ChatItem { thread_id, item } = &mut changed_events[0] else {
@@ -207,7 +216,7 @@ fn live_image_evidence_matches_content_without_projection_ids() {
                 item.attachments.as_mut().unwrap()[0].path = Some("C:/images/other.png".into())
             }
             "missing" => item.attachments = None,
-            "mime" => item.attachments.as_mut().unwrap()[0].mime_type = "image/jpeg".into(),
+            "empty_mime" => item.attachments.as_mut().unwrap()[0].mime_type.clear(),
             "data" => item.attachments.as_mut().unwrap()[0].data = Some("different".into()),
             "url" => {
                 item.attachments.as_mut().unwrap()[0].url =
@@ -235,6 +244,122 @@ fn live_image_evidence_matches_content_without_projection_ids() {
             validated_evidence(&[claim.clone()], &changed_events).is_empty(),
             "{changed}"
         );
+    }
+}
+
+#[test]
+fn path_only_attachments_confirm_without_wire_mime_while_inline_and_url_require_exact_mime() {
+    use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, ClaimedSend, TurnInput};
+    use codeterm_types::agent::chat_types::ChatAttachment;
+
+    let path_attachment = |id: &str, mime: &str, path: &str| ChatAttachment {
+        id: id.into(),
+        mime_type: mime.into(),
+        path: Some(path.into()),
+        ..Default::default()
+    };
+    let expected = vec![
+        path_attachment("attachment:a", "image/png", "/opaque/inbox/a.png"),
+        path_attachment("attachment:b", "image/jpeg", "/opaque/inbox/b.jpg"),
+        path_attachment("attachment:c", "audio/wav", "/opaque/inbox/c.wav"),
+    ];
+    let observed = vec![
+        path_attachment("row-0", "image/png", "/opaque/inbox/a.png"),
+        path_attachment("row-1", "image/png", "/opaque/inbox/b.jpg"),
+        path_attachment("row-2", "image/png", "/opaque/inbox/c.wav"),
+    ];
+    let claim = ClaimedSend {
+        send_id: "send-opaque".into(),
+        thread_id: "thread-opaque".into(),
+        input: TurnInput {
+            text: "opaque-body".into(),
+            attachments: expected,
+        },
+    };
+    let events = vec![
+        AgentRuntimeEvent::ChatItem {
+            thread_id: "thread-opaque".into(),
+            item: ChatMsg {
+                id: "item-opaque".into(),
+                kind: "user".into(),
+                content: "opaque-body".into(),
+                attachments: Some(observed),
+                ..Default::default()
+            },
+        },
+        AgentRuntimeEvent::SendEvidence {
+            thread_id: "thread-opaque".into(),
+            send_id: "send-opaque".into(),
+            turn_id: "turn-opaque".into(),
+            item_id: Some("item-opaque".into()),
+        },
+    ];
+    let receipt = ("send-opaque".into(), Some("item-opaque".into()));
+    assert!(validated_evidence(&[claim.clone()], &events).contains(&receipt));
+
+    // Changing any path or order on path-only attachments still fails exact validation.
+    let mut wrong_path = events.clone();
+    if let AgentRuntimeEvent::ChatItem { item, .. } = &mut wrong_path[0] {
+        item.attachments.as_mut().unwrap()[1].path = Some("/opaque/inbox/other.jpg".into());
+    }
+    assert!(validated_evidence(&[claim.clone()], &wrong_path).is_empty());
+
+    let mut swapped = events.clone();
+    if let AgentRuntimeEvent::ChatItem { item, .. } = &mut swapped[0] {
+        item.attachments.as_mut().unwrap().swap(1, 2);
+    }
+    assert!(validated_evidence(&[claim], &swapped).is_empty());
+
+    // Inline data-backed and URL-backed attachments still require exact MIME match.
+    for (data, url) in [
+        (Some("b3BhcXVl".to_string()), None),
+        (None, Some("file:///opaque/b.jpg".to_string())),
+    ] {
+        let mut typed_claim = ClaimedSend {
+            send_id: "send-typed".into(),
+            thread_id: "thread-typed".into(),
+            input: TurnInput {
+                text: "opaque-typed".into(),
+                attachments: vec![ChatAttachment {
+                    id: "att-1".into(),
+                    mime_type: "image/jpeg".into(),
+                    data: data.clone(),
+                    url: url.clone(),
+                    ..Default::default()
+                }],
+            },
+        };
+        let mut typed_events = vec![
+            AgentRuntimeEvent::ChatItem {
+                thread_id: "thread-typed".into(),
+                item: ChatMsg {
+                    id: "item-typed".into(),
+                    kind: "user".into(),
+                    content: "opaque-typed".into(),
+                    attachments: Some(vec![ChatAttachment {
+                        id: "row-0".into(),
+                        mime_type: "image/png".into(),
+                        data,
+                        url,
+                        ..Default::default()
+                    }]),
+                    ..Default::default()
+                },
+            },
+            AgentRuntimeEvent::SendEvidence {
+                thread_id: "thread-typed".into(),
+                send_id: "send-typed".into(),
+                turn_id: "turn-typed".into(),
+                item_id: Some("item-typed".into()),
+            },
+        ];
+        assert!(validated_evidence(&[typed_claim.clone()], &typed_events).is_empty());
+        if let AgentRuntimeEvent::ChatItem { item, .. } = &mut typed_events[0] {
+            item.attachments.as_mut().unwrap()[0].mime_type = "image/jpeg".into();
+        }
+        typed_claim.input.attachments[0].mime_type = "image/jpeg".into();
+        assert!(validated_evidence(&[typed_claim], &typed_events)
+            .contains(&("send-typed".into(), Some("item-typed".into()))));
     }
 }
 

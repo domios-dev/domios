@@ -2,8 +2,10 @@ use codeterm_wire::{
     domios::build_opening_tag,
     envelope::{parse_envelope_spans, MessageSegment},
 };
-use image::ImageReader;
+use image::{ImageDecoder, ImageReader};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 mod headers;
 
@@ -11,6 +13,72 @@ const MODEL_EDGE: u32 = 2000;
 const MODEL_BYTES: u64 = 4 * 1024 * 1024;
 pub(super) const MAX_SOURCE_BYTES: u64 = 150 * 1024 * 1024;
 const MAX_DECODE_PIXELS: u64 = 100_000_000;
+const MAX_CONCURRENT_CONVERSIONS: usize = 2;
+
+fn conversion_gate() -> &'static (Mutex<usize>, Condvar) {
+    static GATE: OnceLock<(Mutex<usize>, Condvar)> = OnceLock::new();
+    GATE.get_or_init(|| (Mutex::new(0), Condvar::new()))
+}
+
+struct ConversionPermit;
+
+impl ConversionPermit {
+    fn acquire() -> Self {
+        let (lock, condvar) = conversion_gate();
+        let mut active = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        while *active >= MAX_CONCURRENT_CONVERSIONS {
+            active = condvar
+                .wait(active)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        *active += 1;
+        Self
+    }
+}
+
+impl Drop for ConversionPermit {
+    fn drop(&mut self) {
+        let (lock, condvar) = conversion_gate();
+        let mut active = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *active = active.saturating_sub(1);
+        condvar.notify_one();
+    }
+}
+
+struct BoundedVecWriter {
+    bytes: Vec<u8>,
+    limit: usize,
+    overflowed: bool,
+}
+
+impl BoundedVecWriter {
+    fn new(limit: u64) -> Self {
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+        Self {
+            bytes: Vec::with_capacity(limit.min(256 * 1024)),
+            limit,
+            overflowed: false,
+        }
+    }
+}
+
+impl Write for BoundedVecWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.bytes.len().saturating_add(buf.len()) > self.limit {
+            self.overflowed = true;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "model_bytes_exceeded",
+            ));
+        }
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 enum ImagePlan {
@@ -111,14 +179,12 @@ pub(super) fn preview(
         return Err("A host thumbnail is unavailable for this format; use the file path".into());
     }
     let bytes = load()?;
-    let reader = || {
-        ImageReader::new(Cursor::new(&bytes))
-            .with_guessed_format()
-            .map_err(|error| error.to_string())
-    };
-    let dimensions = reader()?
-        .into_dimensions()
+    let decoder = ImageReader::new(Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?
+        .into_decoder()
         .map_err(|error| error.to_string())?;
+    let dimensions = decoder.dimensions();
     if attachment_plan(
         &extension(source),
         bytes.len() as u64,
@@ -128,12 +194,10 @@ pub(super) fn preview(
     {
         return Err("Image dimensions exceed the safe decoding limit".into());
     }
-    let decoded = reader()?.decode().map_err(|error| error.to_string())?;
-    let mut jpeg = Vec::new();
-    encode_thumbnail(decoded, &mut jpeg)?;
-    if jpeg.len() as u64 > MODEL_BYTES {
+    let decoded = image::DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+    let Some(jpeg) = encode_thumbnail_bounded(decoded, MODEL_BYTES)? else {
         return Err("Image thumbnail exceeds its size limit".into());
-    }
+    };
     Ok(codeterm_wire::api_contracts::LocalPreviewFile {
         data: format!(
             "data:image/jpeg;base64,{}",
@@ -147,12 +211,30 @@ fn encode_thumbnail(
     decoded: image::DynamicImage,
     output: impl std::io::Write,
 ) -> Result<(), String> {
-    encode_jpeg(&decoded.thumbnail(MODEL_EDGE, MODEL_EDGE), output)
+    let sized = if decoded.width() > MODEL_EDGE || decoded.height() > MODEL_EDGE {
+        decoded.thumbnail(MODEL_EDGE, MODEL_EDGE)
+    } else {
+        decoded
+    };
+    encode_jpeg(sized, output)
 }
 
-fn encode_jpeg(decoded: &image::DynamicImage, output: impl std::io::Write) -> Result<(), String> {
+fn encode_thumbnail_bounded(
+    decoded: image::DynamicImage,
+    model_bytes: u64,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut writer = BoundedVecWriter::new(model_bytes);
+    match encode_thumbnail(decoded, &mut writer) {
+        Ok(()) => Ok(Some(writer.bytes)),
+        Err(_) if writer.overflowed => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn encode_jpeg(decoded: image::DynamicImage, output: impl std::io::Write) -> Result<(), String> {
+    let rgb = decoded.into_rgb8();
     image::codecs::jpeg::JpegEncoder::new_with_quality(output, 80)
-        .encode_image(&decoded.to_rgb8())
+        .encode_image(&rgb)
         .map_err(|error| error.to_string())
 }
 
@@ -178,44 +260,43 @@ fn jpeg_copy(
         header.is_some_and(|value| value.1),
     ) {
         ImagePlan::Path | ImagePlan::Original => return Ok(JpegCopy::Original),
-        ImagePlan::SystemJpeg => return system_copy(source, destination, model_bytes),
+        ImagePlan::SystemJpeg => {
+            let _permit = ConversionPermit::acquire();
+            return system_copy(source, destination, model_bytes);
+        }
         ImagePlan::Refuse => return Err("Attachment exceeds the safe image size limit".into()),
         _ => {}
     }
-    let reader = || {
-        ImageReader::open(source)
-            .map_err(|error| error.to_string())?
-            .with_guessed_format()
-            .map_err(|error| error.to_string())
-    };
-    let dimensions = reader()?
-        .into_dimensions()
+    let mut decoder = ImageReader::open(source)
+        .map_err(|error| error.to_string())?
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?
+        .into_decoder()
         .map_err(|error| format!("Cannot read image dimensions: {error}"))?;
+    let dimensions = decoder.dimensions();
     match attachment_plan(&extension, bytes, Some(dimensions), false) {
         ImagePlan::Original => return Ok(JpegCopy::Original),
         ImagePlan::Refuse => return Err("Image dimensions exceed the safe decoding limit".into()),
         _ => {}
     }
-    let mut decoded = reader()?.decode().map_err(|error| error.to_string())?;
-    let orientation = reader()?.into_decoder().ok().and_then(|mut decoder| {
-        use image::ImageDecoder;
-        decoder.orientation().ok()
-    });
-    if let Some(orientation) = orientation {
-        decoded.apply_orientation(orientation);
-    }
+    let orientation = decoder.orientation().ok();
+    let jpeg = {
+        let _permit = ConversionPermit::acquire();
+        let mut decoded =
+            image::DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+        if let Some(orientation) = orientation {
+            decoded.apply_orientation(orientation);
+        }
+        encode_thumbnail_bounded(decoded, model_bytes)?
+    };
+    let Some(jpeg) = jpeg else {
+        return Ok(JpegCopy::FallbackFilePath);
+    };
     let mut file =
         tempfile::NamedTempFile::new_in(destination).map_err(|error| error.to_string())?;
-    encode_thumbnail(decoded, file.as_file_mut())?;
-    if file
-        .as_file()
-        .metadata()
-        .map_err(|error| error.to_string())?
-        .len()
-        > model_bytes
-    {
-        return Ok(JpegCopy::FallbackFilePath);
-    }
+    file.as_file_mut()
+        .write_all(&jpeg)
+        .map_err(|error| error.to_string())?;
     let target = destination.join(format!("{}-model.jpg", uuid::Uuid::new_v4().simple()));
     file.persist(&target).map_err(|error| error.to_string())?;
     Ok(JpegCopy::Model(target))
@@ -277,6 +358,64 @@ fn system_copy(source: &Path, destination: &Path, model_bytes: u64) -> Result<Jp
 #[cfg(not(target_os = "macos"))]
 fn system_copy(_source: &Path, _destination: &Path, _model_bytes: u64) -> Result<JpegCopy, String> {
     Err("This host cannot create a model preview for this image format; use the original file path or attach a JPEG or PNG".into())
+}
+
+pub(super) fn inspect_for_admission(text: &str) -> Result<bool, String> {
+    let mut needs_deferred = false;
+    for item in parse_envelope_spans(text) {
+        let MessageSegment::Attachment { kind, path, .. } = item.segment else {
+            continue;
+        };
+        if !matches!(kind.as_str(), "image" | "file") {
+            continue;
+        }
+        let source = Path::new(&path);
+        let ext = extension(source);
+        if attachment_plan(&ext, 1, None, false) == ImagePlan::Path {
+            continue;
+        }
+        let size = crate::attachments::validate_complete_file(source, MAX_SOURCE_BYTES)?;
+        let header = headers::inspect(source, &ext);
+        match attachment_plan(
+            &ext,
+            size,
+            header.map(|value| value.0),
+            header.is_some_and(|value| value.1),
+        ) {
+            ImagePlan::Path | ImagePlan::Original => continue,
+            ImagePlan::Jpeg | ImagePlan::SystemJpeg => {
+                needs_deferred = true;
+                continue;
+            }
+            ImagePlan::Refuse => {
+                return Err(format!(
+                    "Image was not sent: Attachment exceeds the safe image size limit. Original kept at {path}"
+                ));
+            }
+            ImagePlan::Inspect => {}
+        }
+        let dimensions = ImageReader::open(source)
+            .map_err(|error| format!("Image was not sent: {error}. Original kept at {path}"))?
+            .with_guessed_format()
+            .map_err(|error| format!("Image was not sent: {error}. Original kept at {path}"))?
+            .into_dimensions()
+            .map_err(|error| {
+                format!("Image was not sent: Cannot read image dimensions: {error}. Original kept at {path}")
+            })?;
+        match attachment_plan(&ext, size, Some(dimensions), false) {
+            ImagePlan::Original => {}
+            ImagePlan::Refuse => {
+                return Err(format!(
+                    "Image was not sent: Image dimensions exceed the safe decoding limit. Original kept at {path}"
+                ));
+            }
+            ImagePlan::Jpeg | ImagePlan::SystemJpeg => {
+                needs_deferred = true;
+            }
+            ImagePlan::Path | ImagePlan::Inspect => {}
+        }
+    }
+    Ok(needs_deferred)
 }
 
 pub(super) fn prepare(

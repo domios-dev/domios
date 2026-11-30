@@ -81,6 +81,7 @@ impl UserSendRecord {
             && self.state == UserSendState::Queued
             && self.handoff_session.is_none()
             && !self.queue_claimed
+            && !self.deferred_image_prep
     }
 
     pub(super) fn queue_version(&self) -> u32 {
@@ -180,7 +181,7 @@ impl UserSendStore {
         })
     }
 
-    fn queue_edit_target(
+    pub(super) fn queue_edit_target(
         &self,
         tab_id: &str,
         key: &QueuedSendKey,

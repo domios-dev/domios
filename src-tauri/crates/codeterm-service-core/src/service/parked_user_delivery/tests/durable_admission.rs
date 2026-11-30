@@ -400,3 +400,609 @@ fn refused_durable_service_admission_never_publishes_acceptance_or_evicts_first(
         FIRST_PAYLOAD
     );
 }
+
+#[test]
+fn pty_large_png_admission_defers_conversion_off_admission_and_delivers_with_exact_evidence() {
+    let (fixture, tab) = queue_fixture(false, None);
+    let source = fixture.temp.path().join("oversized.png");
+    let small_png = fixture.temp.path().join("small.png");
+    let small_jpg = fixture.temp.path().join("small.jpg");
+    let pdf = fixture.temp.path().join("sample.pdf");
+    let txt = fixture.temp.path().join("notes.txt");
+    let wav = fixture.temp.path().join("large.wav");
+
+    // 2200x20 valid PNG triggers ImagePlan::Jpeg conversion off admission.
+    image::RgbImage::from_pixel(2200, 20, image::Rgb([12, 80, 190]))
+        .save(&source)
+        .unwrap();
+    image::RgbImage::from_pixel(64, 64, image::Rgb([200, 10, 10]))
+        .save(&small_png)
+        .unwrap();
+    image::RgbImage::from_pixel(64, 64, image::Rgb([10, 200, 10]))
+        .save(&small_jpg)
+        .unwrap();
+    std::fs::write(&pdf, b"%PDF-1.4\nopaque\n").unwrap();
+    std::fs::write(&txt, b"opaque-notes\n").unwrap();
+    std::fs::write(&wav, vec![0u8; 1_200_000]).unwrap();
+
+    let payload = format!(
+        "opaque-body\n\n<domios type=\"attachment\" kind=\"image\" path=\"{}\" />\n<domios type=\"attachment\" kind=\"image\" path=\"{}\" />\n<domios type=\"attachment\" kind=\"image\" path=\"{}\" />\n<domios type=\"attachment\" kind=\"file\" path=\"{}\" />\n<domios type=\"attachment\" kind=\"file\" path=\"{}\" />\n<domios type=\"attachment\" kind=\"voice\" path=\"{}\" />",
+        source.display(),
+        small_png.display(),
+        small_jpg.display(),
+        pdf.display(),
+        txt.display(),
+        wav.display(),
+    );
+
+    let reservation = fixture
+        .service
+        .reserve_user_send(&tab, Some("client-deferred-ok".into()))
+        .unwrap();
+    let admitted = fixture
+        .service
+        .prepare_and_admit_user_send(
+            reservation,
+            crate::service::messenger::HumanInput::composer(payload),
+            false,
+        )
+        .unwrap();
+
+    // Held before readiness: record must carry deferred_image_prep=true and zero -model.jpg on disk.
+    let records = fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .records(&tab)
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert!(records[0].deferred_image_prep);
+    assert!(!fixture
+        .temp
+        .path()
+        .join("runtime")
+        .join("model-preview-authority")
+        .exists());
+
+    let (writes_tx, writes_rx) = mpsc::channel();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, text| {
+            writes_tx
+                .send((record.send_id.clone(), text.to_string()))
+                .unwrap();
+            Err(DeliveryError::SubmitUnconfirmed {
+                tab: record.authority.tab_id.clone(),
+                detail: "opaque-awaiting-evidence".into(),
+            })
+        }),
+    );
+    mark_ready(&fixture, &tab);
+    fixture.service.wake_parked_user_send(&tab);
+
+    let (written_id, written_text) = writes_rx.recv_timeout(TEST_DEADLINE).unwrap();
+    assert_eq!(written_id, admitted.status.send_id);
+    assert!(
+        written_text.contains("-model.jpg"),
+        "deferred drain must rewrite large image to model copy before PTY write"
+    );
+    assert!(written_text.contains(&small_png.display().to_string()));
+    assert!(written_text.contains(&wav.display().to_string()));
+
+    // Exact own-session turn evidence matches the finalized written payload.
+    append_turn(&fixture, &written_text);
+    let confirmed = live_turn(
+        &fixture,
+        &tab,
+        "opaque-session",
+        "opaque-current-nonce",
+        "deferred-turn",
+        &written_text,
+    );
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].send_id, admitted.status.send_id);
+    assert_eq!(confirmed[0].state, ChatSendState::Sent);
+    await_owner_idle(&fixture, &tab);
+}
+
+#[test]
+fn pty_deferred_image_decode_failure_settles_failed_with_zero_writes() {
+    let (fixture, tab) = queue_fixture(false, None);
+    let broken = fixture.temp.path().join("corrupt-body.png");
+    let mut header_only = Vec::new();
+    image::RgbImage::from_pixel(2200, 20, image::Rgb([1, 2, 3]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut header_only),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    header_only.truncate(33);
+    header_only.resize(4096, 0xff);
+    std::fs::write(&broken, &header_only).unwrap();
+
+    let payload = format!(
+        "opaque-body <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
+        broken.display()
+    );
+    let reservation = fixture
+        .service
+        .reserve_user_send(&tab, Some("client-deferred-err".into()))
+        .unwrap();
+    let admitted = fixture
+        .service
+        .prepare_and_admit_user_send(
+            reservation,
+            crate::service::messenger::HumanInput::composer(payload),
+            false,
+        )
+        .unwrap();
+
+    let (writes_tx, writes_rx) = mpsc::channel();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, text| {
+            writes_tx
+                .send((record.send_id.clone(), text.to_string()))
+                .unwrap();
+            Ok(())
+        }),
+    );
+    mark_ready(&fixture, &tab);
+    fixture.service.wake_parked_user_send(&tab);
+    await_owner_idle(&fixture, &tab);
+
+    assert!(
+        matches!(writes_rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+        "decode failure must never write to PTY"
+    );
+    let status = fixture
+        .service
+        .chat_send_ledger
+        .status(&admitted.status.send_id)
+        .unwrap();
+    assert_eq!(status.state, ChatSendState::Failed);
+    assert!(fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .records(&tab)
+        .unwrap()
+        .is_empty());
+}
+
+fn write_corrupt_oversized_png(path: &std::path::Path) {
+    let mut header_only = Vec::new();
+    image::RgbImage::from_pixel(2200, 20, image::Rgb([1, 2, 3]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut header_only),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    header_only.truncate(33);
+    header_only.resize(4096, 0xff);
+    std::fs::write(path, &header_only).unwrap();
+}
+
+#[test]
+fn pty_ready_deferred_image_failure_releases_submit_claim_for_model_commands() {
+    let (fixture, tab) = queue_fixture(false, None);
+    mark_ready(&fixture, &tab);
+    let pty_id = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .and_then(|tab| tab.pty_id.clone())
+        .unwrap();
+    let broken = fixture.temp.path().join("ready-corrupt.png");
+    write_corrupt_oversized_png(&broken);
+    let payload = format!(
+        "opaque-body <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
+        broken.display()
+    );
+
+    let (writes_tx, writes_rx) = mpsc::channel();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, text| {
+            writes_tx
+                .send((record.send_id.clone(), text.to_string()))
+                .unwrap();
+            Ok(())
+        }),
+    );
+    let reservation = fixture
+        .service
+        .reserve_user_send(&tab, Some("client-ready-err".into()))
+        .unwrap();
+    let admitted = fixture
+        .service
+        .prepare_and_admit_user_send(
+            reservation,
+            crate::service::messenger::HumanInput::composer(payload),
+            false,
+        )
+        .unwrap();
+    await_owner_idle(&fixture, &tab);
+
+    assert!(matches!(
+        writes_rx.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&admitted.status.send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Failed
+    );
+    // Pre-claimed submit reservation must be released so model commands are not blocked.
+    let command = crate::service::pty_io::submit_transaction::reserve_command_input(
+        &pty_id,
+        std::time::Instant::now() + std::time::Duration::from_millis(200),
+    );
+    assert!(
+        command.is_ok(),
+        "model command reservation must succeed after deferred prep failure: {:?}",
+        command.err()
+    );
+}
+
+#[test]
+fn pty_lazy_first_turn_deferred_image_failure_preserves_permit_for_second_send() {
+    let (fixture, tab) = queue_fixture_with_session_mode(false, None, true);
+    super::lazy_session::mark_lazy_composer_ready(&fixture, &tab);
+    let broken = fixture.temp.path().join("lazy-corrupt.png");
+    write_corrupt_oversized_png(&broken);
+    let bad_payload = format!(
+        "opaque-first <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
+        broken.display()
+    );
+
+    let (writes_tx, writes_rx) = mpsc::channel();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, text| {
+            writes_tx
+                .send((record.send_id.clone(), text.to_string()))
+                .unwrap();
+            Err(DeliveryError::SubmitUnconfirmed {
+                tab: record.authority.tab_id.clone(),
+                detail: "opaque-awaiting-evidence".into(),
+            })
+        }),
+    );
+
+    let first_res = fixture
+        .service
+        .reserve_user_send(&tab, Some("lazy-first-fail".into()))
+        .unwrap();
+    let first = fixture
+        .service
+        .prepare_and_admit_user_send(
+            first_res,
+            crate::service::messenger::HumanInput::composer(bad_payload),
+            false,
+        )
+        .unwrap();
+    await_owner_idle(&fixture, &tab);
+
+    assert!(matches!(
+        writes_rx.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&first.status.send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Failed
+    );
+    assert!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .provisional_launch
+            .as_ref()
+            .unwrap()
+            .first_turn_admitted_send_id
+            .is_none(),
+        "failed deferred first image send must not burn lazy first-turn permit"
+    );
+
+    let second_res = fixture
+        .service
+        .reserve_user_send(&tab, Some("lazy-second-ok".into()))
+        .unwrap();
+    let second = fixture
+        .service
+        .prepare_and_admit_user_send(
+            second_res,
+            crate::service::messenger::HumanInput::composer(SECOND_PAYLOAD),
+            false,
+        )
+        .unwrap();
+    let (written_id, written_text) = writes_rx.recv_timeout(TEST_DEADLINE).unwrap();
+    assert_eq!(written_id, second.status.send_id);
+    assert_eq!(written_text, SECOND_PAYLOAD);
+    await_owner_idle(&fixture, &tab);
+}
+
+#[test]
+fn pty_deferred_image_retries_after_cwd_drift_during_conversion_and_delivers() {
+    let (fixture, tab) = queue_fixture(false, None);
+    let source = fixture.temp.path().join("cwd-drift.png");
+    image::RgbImage::from_pixel(2200, 20, image::Rgb([15, 110, 210]))
+        .save(&source)
+        .unwrap();
+    let payload = format!(
+        "opaque-cwd <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
+        source.display()
+    );
+
+    let drifted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let drifted_flag = drifted.clone();
+    let _drift_hook = DeferredModelRecordBoundary::install(
+        &tab,
+        Arc::new(move |service, tab_id, _send_id| {
+            if !drifted_flag.swap(true, Ordering::AcqRel) {
+                service.mux.write().get_tab_mut(tab_id).unwrap().cwd =
+                    Some("/opaque/osc7-updated-cwd".into());
+            }
+        }),
+    );
+
+    let (writes_tx, writes_rx) = mpsc::channel();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, text| {
+            writes_tx
+                .send((record.send_id.clone(), text.to_string()))
+                .unwrap();
+            Err(DeliveryError::SubmitUnconfirmed {
+                tab: record.authority.tab_id.clone(),
+                detail: "opaque-awaiting-evidence".into(),
+            })
+        }),
+    );
+    mark_ready(&fixture, &tab);
+    let reservation = fixture
+        .service
+        .reserve_user_send(&tab, Some("client-cwd-drift".into()))
+        .unwrap();
+    let admitted = fixture
+        .service
+        .prepare_and_admit_user_send(
+            reservation,
+            crate::service::messenger::HumanInput::composer(payload),
+            false,
+        )
+        .unwrap();
+
+    let (written_id, written_text) = writes_rx.recv_timeout(TEST_DEADLINE).unwrap();
+    assert!(drifted.load(Ordering::Acquire));
+    assert_eq!(written_id, admitted.status.send_id);
+    assert!(written_text.contains("-model.jpg"));
+    append_turn(&fixture, &written_text);
+    let confirmed = live_turn(
+        &fixture,
+        &tab,
+        "opaque-session",
+        "opaque-current-nonce",
+        "cwd-drift-turn",
+        &written_text,
+    );
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].send_id, admitted.status.send_id);
+    assert_eq!(confirmed[0].state, ChatSendState::Sent);
+    await_owner_idle(&fixture, &tab);
+}
+
+#[test]
+fn small_send_queued_behind_deferred_large_image_preserves_admission_order() {
+    let (fixture, tab) = queue_fixture(false, None);
+    let source = fixture.temp.path().join("order-large.png");
+    image::RgbImage::from_pixel(2200, 20, image::Rgb([30, 140, 200]))
+        .save(&source)
+        .unwrap();
+    let first_payload = format!(
+        "opaque-first <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
+        source.display()
+    );
+
+    let first_res = fixture
+        .service
+        .reserve_user_send(&tab, Some("client-order-1".into()))
+        .unwrap();
+    let first = fixture
+        .service
+        .prepare_and_admit_user_send(
+            first_res,
+            crate::service::messenger::HumanInput::composer(first_payload),
+            false,
+        )
+        .unwrap();
+    let second_res = fixture
+        .service
+        .reserve_user_send(&tab, Some("client-order-2".into()))
+        .unwrap();
+    let second = fixture
+        .service
+        .prepare_and_admit_user_send(
+            second_res,
+            crate::service::messenger::HumanInput::composer(SECOND_PAYLOAD),
+            false,
+        )
+        .unwrap();
+
+    let (writes_tx, writes_rx) = mpsc::channel();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, text| {
+            writes_tx
+                .send((record.send_id.clone(), text.to_string()))
+                .unwrap();
+            Err(DeliveryError::SubmitUnconfirmed {
+                tab: record.authority.tab_id.clone(),
+                detail: "opaque-awaiting-evidence".into(),
+            })
+        }),
+    );
+    mark_ready(&fixture, &tab);
+    fixture.service.wake_parked_user_send(&tab);
+
+    let (first_written_id, first_written_text) = writes_rx.recv_timeout(TEST_DEADLINE).unwrap();
+    assert_eq!(first_written_id, first.status.send_id);
+    assert!(first_written_text.contains("-model.jpg"));
+    let (second_written_id, second_written_text) = writes_rx.recv_timeout(TEST_DEADLINE).unwrap();
+    assert_eq!(second_written_id, second.status.send_id);
+    assert!(second_written_text.ends_with(SECOND_PAYLOAD));
+
+    append_turn(&fixture, &first_written_text);
+    let c1 = live_turn(
+        &fixture,
+        &tab,
+        "opaque-session",
+        "opaque-current-nonce",
+        "order-turn-1",
+        &first_written_text,
+    );
+    assert_eq!(c1.len(), 1);
+    assert_eq!(c1[0].send_id, first.status.send_id);
+    append_turn(&fixture, &second_written_text);
+    let c2 = live_turn(
+        &fixture,
+        &tab,
+        "opaque-session",
+        "opaque-current-nonce",
+        "order-turn-2",
+        &second_written_text,
+    );
+    assert_eq!(c2.len(), 1);
+    assert_eq!(c2[0].send_id, second.status.send_id);
+    await_owner_idle(&fixture, &tab);
+}
+
+#[test]
+fn pty_ready_deferred_image_dismissed_mid_conversion_releases_submit_claim_and_cleans_artifacts() {
+    let (fixture, tab) = queue_fixture(false, None);
+    mark_ready(&fixture, &tab);
+    let pty_id = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .and_then(|tab| tab.pty_id.clone())
+        .unwrap();
+    let source = fixture.temp.path().join("dismiss-mid-prep.png");
+    image::RgbImage::from_pixel(2200, 20, image::Rgb([40, 120, 220]))
+        .save(&source)
+        .unwrap();
+    let payload = format!(
+        "opaque-dismiss <domios type=\"attachment\" kind=\"image\" path=\"{}\" />",
+        source.display()
+    );
+
+    let dismissed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let dismissed_flag = dismissed.clone();
+    let _dismiss_hook = DeferredModelRecordBoundary::install(
+        &tab,
+        Arc::new(move |service, tab_id, send_id| {
+            if !dismissed_flag.swap(true, Ordering::AcqRel) {
+                let dismissal =
+                    crate::service::pending_delivery_payloads::user_sends::UserSendDismissal {
+                        send_id: send_id.to_string(),
+                        send: crate::service::pending_delivery_payloads::user_sends::dismissal::DismissedBubble {
+                            id: send_id.to_string(),
+                            correlation_id: "client-dismiss-mid".into(),
+                            content: "opaque-dismiss".into(),
+                            sent_at_ms: 1,
+                            echo: None,
+                        },
+                    };
+                service.delete_chat_send(tab_id, dismissal).unwrap();
+            }
+        }),
+    );
+
+    let (writes_tx, writes_rx) = mpsc::channel();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, text| {
+            writes_tx
+                .send((record.send_id.clone(), text.to_string()))
+                .unwrap();
+            Ok(())
+        }),
+    );
+    let reservation = fixture
+        .service
+        .reserve_user_send(&tab, Some("client-dismiss-mid".into()))
+        .unwrap();
+    let _admitted = fixture
+        .service
+        .prepare_and_admit_user_send(
+            reservation,
+            crate::service::messenger::HumanInput::composer(payload),
+            false,
+        )
+        .unwrap();
+    await_owner_idle(&fixture, &tab);
+
+    assert!(dismissed.load(Ordering::Acquire));
+    assert!(matches!(
+        writes_rx.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    assert!(fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .records(&tab)
+        .unwrap()
+        .is_empty());
+
+    // Pre-claimed submit reservation must be released after mid-conversion dismissal.
+    let command = crate::service::pty_io::submit_transaction::reserve_command_input(
+        &pty_id,
+        std::time::Instant::now() + std::time::Duration::from_millis(200),
+    );
+    assert!(
+        command.is_ok(),
+        "model command reservation must succeed after mid-conversion dismissal: {:?}",
+        command.err()
+    );
+
+    // Recorded -model.jpg copy and authority receipt must be cleaned up on Stale.
+    let inbox = fixture
+        .temp
+        .path()
+        .join("runtime")
+        .join("agent-pads")
+        .join(&tab)
+        .join("inbox");
+    if inbox.exists() {
+        let model_copies: Vec<_> = std::fs::read_dir(&inbox)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with("-model.jpg"))
+            .collect();
+        assert!(model_copies.is_empty());
+    }
+    let receipt_dir = fixture
+        .temp
+        .path()
+        .join("runtime")
+        .join("model-preview-authority")
+        .join(&tab);
+    if receipt_dir.exists() {
+        assert!(std::fs::read_dir(&receipt_dir).unwrap().next().is_none());
+    }
+}

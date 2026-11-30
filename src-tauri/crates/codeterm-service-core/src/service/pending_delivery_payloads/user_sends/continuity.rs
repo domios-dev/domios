@@ -146,7 +146,7 @@ impl UserSendStore {
         tab.unsettled
             .store(unsettled_count(&loaded.index), Ordering::Release);
         let cleanup = (|| {
-            for suffix in ["original", "prepared", "body"] {
+            for suffix in ["original", "prepared", "prepared_final", "body"] {
                 let path = tab.payload_path(&record.send_id, suffix)?;
                 match fs::remove_file(path) {
                     Ok(()) => (),
@@ -184,7 +184,7 @@ impl UserSendStore {
             .store(unsettled_count(&loaded.index), Ordering::Release);
         drop(data);
         for record in &ended {
-            for suffix in ["original", "prepared", "body"] {
+            for suffix in ["original", "prepared", "prepared_final", "body"] {
                 let path = tab.payload_path(&record.send_id, suffix)?;
                 if let Err(error) = fs::remove_file(path) {
                     if error.kind() != std::io::ErrorKind::NotFound {
