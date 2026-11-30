@@ -1,15 +1,22 @@
 import type { WorkspaceClosePreview } from "../../../gen/WorkspaceClosePreview";
 import { baseDaemonTransport } from "../../lib/daemonBootstrap";
 import type { TransportClient } from "../../lib/transportClient";
+import type { Tab } from "../../lib/types";
 import { assertWebRequestContext, webRequestContext } from "../../lib/webApi";
 import type { TeamCloseResource } from "./teamCloseResources";
+import type { WorkspaceCloseAgent } from "./WorkspaceCloseConfirmDialog";
 
 export async function readTeamClosePlanMetadata(
   workspaceId: string,
   teamId: string | null,
   signal?: AbortSignal,
   transport: Pick<TransportClient, "localJson" | "currentToken"> = baseDaemonTransport(),
-): Promise<{ agentTitles: string[]; blueprints: string[]; teams: TeamCloseResource[] }> {
+): Promise<{
+  agentTitles: string[];
+  agentTabs?: Array<{ tabId: string; title: string }>;
+  blueprints: string[];
+  teams: TeamCloseResource[];
+}> {
   const context = webRequestContext();
   const token = transport.currentToken?.();
   const query = new URLSearchParams({ resources_only: "true" });
@@ -38,9 +45,63 @@ export async function readTeamClosePlanMetadata(
       .sort((left, right) => left.localeCompare(right)),
   }));
   const teamMemberIds = new Set(teams.flatMap(team => team.members.map(member => member.tabId)));
+  const standaloneTabs = preview.agent_tabs
+    .filter(tab => !teamMemberIds.has(tab.tab_id))
+    .map(tab => ({ tabId: tab.tab_id, title: tab.title }));
   return {
-    agentTitles: preview.agent_tabs.filter(tab => !teamMemberIds.has(tab.tab_id)).map(tab => tab.title),
+    agentTitles: standaloneTabs.map(tab => tab.title),
+    agentTabs: standaloneTabs,
     blueprints: preview.blueprints,
     teams,
+  };
+}
+
+type TabMeta = Pick<Tab, "id" | "title" | "agent_type" | "role" | "role_profile">;
+
+export function enrichTeamsWithTabMeta(
+  teams: readonly TeamCloseResource[],
+  tabsById: ReadonlyMap<string, TabMeta>,
+): TeamCloseResource[] {
+  return teams.map((team) => ({
+    ...team,
+    members: team.members.map((member) => ({
+      ...member,
+      agentType: member.agentType ?? tabsById.get(member.tabId)?.agent_type ?? null,
+    })),
+  }));
+}
+
+function resolveWorkspaceCloseAgents(
+  agentTitles: readonly string[],
+  agentTabs: readonly { tabId: string; title: string }[] | undefined,
+  tabsById: ReadonlyMap<string, TabMeta>,
+): WorkspaceCloseAgent[] {
+  if (agentTabs) {
+    return agentTabs.map((entry) => {
+      const tab = tabsById.get(entry.tabId);
+      return { title: entry.title, agentType: tab?.agent_type ?? null, role: tab?.role ?? null, roleProfile: tab?.role_profile ?? null };
+    });
+  }
+  const byTitle = new Map<string, TabMeta>();
+  for (const tab of tabsById.values()) {
+    if (!byTitle.has(tab.title)) byTitle.set(tab.title, tab);
+  }
+  return agentTitles.map((title) => {
+    const tab = byTitle.get(title);
+    return { title, agentType: tab?.agent_type ?? null, role: tab?.role ?? null, roleProfile: tab?.role_profile ?? null };
+  });
+}
+
+export function enrichWorkspaceCloseTargets(
+  teams: readonly TeamCloseResource[],
+  agentTitles: readonly string[],
+  agentTabs: readonly { tabId: string; title: string }[] | undefined,
+  tabs: Iterable<TabMeta>,
+): { teams: TeamCloseResource[]; agents: WorkspaceCloseAgent[] } {
+  const tabsById = new Map<string, TabMeta>();
+  for (const tab of tabs) tabsById.set(tab.id, tab);
+  return {
+    teams: enrichTeamsWithTabMeta(teams, tabsById),
+    agents: resolveWorkspaceCloseAgents(agentTitles, agentTabs, tabsById),
   };
 }

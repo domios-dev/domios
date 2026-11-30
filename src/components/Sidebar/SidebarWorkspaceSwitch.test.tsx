@@ -881,7 +881,10 @@ it("closes the selected online remote workspace from its accessible read-only he
   await closeFromHeader();
   let dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Close Peer home on BLACKSTAR"]');
   expect(dialog).not.toBeNull();
-  expect(dialog?.textContent).toContain("Other agent tabs (2)");
+  expect(dialog?.querySelector('[data-testid="close-group-other-agents"]')?.getAttribute("data-count")).toBe("2");
+  expect(dialog?.textContent).toContain("Other agents");
+  expect(dialog?.textContent).toContain("peer-lead");
+  expect(dialog?.textContent).toContain("other-worker");
   expect(remoteCloseCalls.requested).toEqual([{ peerId, workspaceId: remoteId, availability: "online", protected: false }]);
   await act(async () => dialog?.querySelector<HTMLButtonElement>("button")?.click());
   expect(remoteCloseCalls.confirmed).toEqual([]);

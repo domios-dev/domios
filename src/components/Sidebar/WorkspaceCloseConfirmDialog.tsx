@@ -1,9 +1,46 @@
+import { CloseConfirmDialog } from "../shared/CloseConfirmDialog";
+import {
+  type CloseConfirmGroup,
+  type CloseConfirmRow,
+  closeMemberKindLabel,
+  LANES_CAPTION,
+  sortCloseMembers,
+  summarizeTeamResources,
+} from "../shared/closeConfirmModel";
 import type { TeamCloseResource } from "./teamCloseResources";
+
+export interface WorkspaceCloseAgent {
+  title: string;
+  agentType?: string | null;
+  role?: string | null;
+  roleProfile?: string | null;
+}
+
+function workspaceConsequence(tabCount: number | undefined, hasAgents: boolean): string {
+  if (tabCount !== undefined && tabCount > 0) {
+    const base = tabCount === 1 ? "Its tab closes" : `Its ${tabCount} tabs close`;
+    return hasAgents ? `${base} and running agents stop.` : `${base}.`;
+  }
+  return hasAgents ? "Its tabs close and running agents stop." : "Its tabs close.";
+}
+
+function standaloneAgentRow(agent: WorkspaceCloseAgent, index: number): CloseConfirmRow {
+  return {
+    id: `agent-${index}-${agent.title}`,
+    name: agent.title,
+    kind: agent.role || agent.roleProfile ? closeMemberKindLabel({ role: agent.role ?? null, roleProfile: agent.roleProfile ?? null }) : "Agent",
+    icon: "agent",
+    providerId: agent.agentType,
+  };
+}
 
 export function WorkspaceCloseConfirmDialog({
   workspaceName,
   machineName,
+  machineKind,
+  tabCount,
   agentTitles,
+  agents,
   crons = [],
   blueprints = [],
   teams,
@@ -13,7 +50,10 @@ export function WorkspaceCloseConfirmDialog({
 }: {
   workspaceName: string;
   machineName?: string;
+  machineKind?: string | null;
+  tabCount?: number;
   agentTitles: string[];
+  agents?: readonly WorkspaceCloseAgent[];
   crons?: readonly string[];
   blueprints?: readonly string[];
   teams: readonly TeamCloseResource[];
@@ -21,81 +61,124 @@ export function WorkspaceCloseConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const standaloneAgents: readonly WorkspaceCloseAgent[] =
+    agents ?? agentTitles.map((title) => ({ title }));
+  const hasAgents = standaloneAgents.length > 0 || teams.length > 0;
+  const isSimple =
+    warnings.length === 0 && teams.length === 0 && crons.length === 0 && blueprints.length === 0 && standaloneAgents.length === 1;
+
+  const groups: CloseConfirmGroup[] = [];
+  if (isSimple) {
+    groups.push({
+      id: "other-agents",
+      rows: [standaloneAgentRow(standaloneAgents[0], 0)],
+      testId: "close-group-other-agents",
+      count: 1,
+    });
+  } else {
+    let lastLaneGroupIndex = -1;
+    for (const team of teams) {
+      const sortedMembers = sortCloseMembers(team.members);
+      const rows: CloseConfirmRow[] = [
+        ...sortedMembers.map((member) => ({
+          id: member.tabId,
+          name: member.title,
+          kind: closeMemberKindLabel(member),
+          icon: "agent" as const,
+          providerId: member.agentType,
+        })),
+        ...team.crons.map((cron, index) => ({
+          id: `${team.id}-job-${index}-${cron}`,
+          name: cron,
+          kind: "Job",
+          icon: "job" as const,
+        })),
+        ...team.blueprints.map((blueprint, index) => ({
+          id: `${team.id}-blueprint-${index}-${blueprint}`,
+          name: blueprint,
+          kind: "Blueprint",
+          icon: "blueprint" as const,
+        })),
+        ...team.lanes.map((lane, index) => ({
+          id: `${team.id}-lane-${index}-${lane}`,
+          name: lane,
+          kind: "Lane",
+          icon: "lane" as const,
+        })),
+      ];
+      if (rows.length === 0) continue;
+      if (team.lanes.length > 0) lastLaneGroupIndex = groups.length;
+      groups.push({
+        id: `team-${team.id}`,
+        header: team.name,
+        summary: summarizeTeamResources({
+          agents: sortedMembers.length,
+          jobs: team.crons.length,
+          blueprints: team.blueprints.length,
+          lanes: team.lanes.length,
+        }),
+        rows,
+        testId: `close-group-team-${team.id}`,
+        count: rows.length,
+      });
+    }
+    if (lastLaneGroupIndex >= 0) {
+      groups[lastLaneGroupIndex] = { ...groups[lastLaneGroupIndex], caption: LANES_CAPTION };
+    }
+    if (standaloneAgents.length > 0) {
+      groups.push({
+        id: "other-agents",
+        header: "Other agents",
+        summary: String(standaloneAgents.length),
+        rows: standaloneAgents.map(standaloneAgentRow),
+        testId: "close-group-other-agents",
+        count: standaloneAgents.length,
+      });
+    }
+    if (crons.length > 0) {
+      groups.push({
+        id: "jobs",
+        header: "Jobs",
+        summary: String(crons.length),
+        rows: crons.map((cron, index) => ({
+          id: `job-${index}-${cron}`,
+          name: cron,
+          icon: "job",
+        })),
+        testId: "close-group-jobs",
+        count: crons.length,
+      });
+    }
+    if (blueprints.length > 0) {
+      groups.push({
+        id: "blueprints",
+        header: "Blueprints",
+        summary: String(blueprints.length),
+        rows: blueprints.map((blueprint, index) => ({
+          id: `blueprint-${index}-${blueprint}`,
+          name: blueprint,
+          icon: "blueprint",
+        })),
+        testId: "close-group-blueprints",
+        count: blueprints.length,
+      });
+    }
+  }
+
   return (
-    <>
-      <div className="fixed inset-0 z-50 bg-black/40" onClick={onCancel} />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Close ${workspaceName}${machineName ? ` on ${machineName}` : ""}`}
-        className="fixed z-50 top-1/2 left-1/2 w-[min(480px,calc(100vw-2rem))] max-h-[80vh] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-[var(--ct-border)] bg-[var(--ct-surface)] shadow-2xl"
-      >
-        <div className="px-4 pt-4 pb-2 text-[13px] font-medium text-[var(--ct-fg)]">
-          Close workspace?
-        </div>
-        {machineName && <div className="px-4 pb-2 text-[12px] text-[var(--ct-muted-fg)]">{workspaceName} · {machineName}</div>}
-        <div className="max-h-[60vh] overflow-y-auto px-4 py-1 text-[12px] text-[var(--ct-muted-fg)]">
-          <div>Teams ({teams.length})</div>
-          {teams.map((team) => (
-            <section key={team.id} className="py-2 text-[var(--ct-fg)]">
-              <div className="font-medium">{team.name}</div>
-              <div className="pt-1 text-[var(--ct-muted-fg)]">Team members ({team.members.length})</div>
-              <ul className="pl-3">
-                {team.members.map((member) => (
-                  <li key={member.tabId}>
-                    {member.title}{member.role ? ` (${member.role})` : ""}
-                  </li>
-                ))}
-              </ul>
-              <div className="pt-1 text-[var(--ct-muted-fg)]">Crons ({team.crons.length})</div>
-              <ul className="pl-3">
-                {team.crons.map((cron, index) => <li key={`${cron}-${index}`}>{cron}</li>)}
-              </ul>
-              <div className="pt-1 text-[var(--ct-muted-fg)]">Running Blueprints ({team.blueprints.length})</div>
-              <ul className="pl-3">{team.blueprints.map((blueprint) => <li key={blueprint}>{blueprint}</li>)}</ul>
-              <div className="pt-1 text-[var(--ct-muted-fg)]">Lanes ({team.lanes.length})</div>
-              <ul className="pl-3">
-                {team.lanes.map((lane) => <li key={lane}>{lane}</li>)}
-              </ul>
-            </section>
-          ))}
-          <div className="pt-1">Other agent tabs ({agentTitles.length})</div>
-          <ul className="px-3 py-1 text-[var(--ct-fg)]">
-            {agentTitles.map((title, index) => <li key={`${title}-${index}`}>{title}</li>)}
-          </ul>
-          {crons.length > 0 && (
-            <section className="pt-2">
-              <div>Workspace crons ({crons.length})</div>
-              <ul className="px-3 py-1 text-[var(--ct-fg)]">{crons.map((cron, index) => <li key={`${cron}-${index}`}>{cron}</li>)}</ul>
-            </section>
-          )}
-          <div className="pt-1">Running tab-owned Blueprints ({blueprints.length})</div>
-          <ul className="px-3 py-1 text-[var(--ct-fg)]">{blueprints.map((blueprint) => <li key={blueprint}>{blueprint}</li>)}</ul>
-          {warnings.length > 0 && (
-            <section aria-label="Workspace close warnings" className="pt-2">
-              <div>Warnings ({warnings.length})</div>
-              <ul className="px-3 py-1 text-[var(--ct-fg)]">
-                {warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}
-              </ul>
-            </section>
-          )}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-[var(--ct-border)] px-4 py-3">
-          <button
-            onClick={onCancel}
-            className="rounded-md px-3 py-1.5 text-[11px] text-[var(--ct-muted-fg)] hover:bg-[var(--ct-hover)] hover:text-[var(--ct-fg)]"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={onConfirm}
-            className="rounded-md px-4 py-1.5 text-[11px] font-medium text-white"
-            style={{ background: "var(--ct-red)" }}
-          >
-            Close workspace
-          </button>
-        </div>
-      </div>
-    </>
+    <CloseConfirmDialog
+      title={`Close ${workspaceName}?`}
+      subtitleKind="Workspace"
+      machineName={machineName}
+      machineKind={machineKind}
+      consequence={workspaceConsequence(tabCount, hasAgents)}
+      warnings={warnings}
+      warningsAriaLabel="Workspace close warnings"
+      groups={groups}
+      confirmLabel="Close workspace"
+      ariaLabel={`Close ${workspaceName}${machineName ? ` on ${machineName}` : ""}`}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
   );
 }

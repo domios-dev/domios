@@ -1,7 +1,7 @@
 
 import React from "react";
 
-export type ButtonVariant = "primary" | "outline" | "ghost" | "accent" | "danger" | "icon" | "capsule" | "capsuleAdd";
+export type ButtonVariant = "primary" | "outline" | "ghost" | "accent" | "danger" | "dangerSolid" | "icon" | "capsule" | "capsuleAdd";
 export type ButtonSize = "sm" | "md" | "lg" | "compact";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -20,6 +20,7 @@ const VARIANT_CLASS: Record<ButtonVariant, string> = {
   ghost: "ct-btn ct-btn-ghost",
   accent: "ct-btn ct-btn-accent",
   danger: "ct-btn ct-btn-danger",
+  dangerSolid: "ct-btn ct-btn-danger-solid",
   icon: "ct-btn ct-btn-icon ct-btn-ghost",
   capsule: "ct-btn ct-btn-capsule",
   capsuleAdd: "ct-btn ct-btn-capsule-add",

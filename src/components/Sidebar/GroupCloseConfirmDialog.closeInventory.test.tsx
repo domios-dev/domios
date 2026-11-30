@@ -6,7 +6,7 @@ import { GroupCloseConfirmDialog } from "./GroupCloseConfirmDialog";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe("Team close confirmation inventory", () => {
-  it("lists Team members, crons, and lanes", async () => {
+  it("lists Team members, Jobs, and Lanes while suppressing empty groups", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -24,11 +24,20 @@ describe("Team close confirmation inventory", () => {
           />,
         );
       });
-      expect(host.textContent).toContain("API Worker (Worker)");
-      expect(host.textContent).toContain("Crons (1)");
-      expect(host.textContent).toContain("Daily check");
-      expect(host.textContent).toContain("Lanes (1)");
-      expect(host.textContent).toContain("API plan: Add route");
+      const dialog = document.body.querySelector<HTMLElement>('[data-testid="group-close-confirm"]');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.querySelector('[data-testid="close-group-agents"]')?.getAttribute("data-count")).toBe("1");
+      expect(dialog?.querySelector('[data-testid="close-group-jobs"]')?.getAttribute("data-count")).toBe("1");
+      expect(dialog?.querySelector('[data-testid="close-group-lanes"]')?.getAttribute("data-count")).toBe("1");
+      expect(dialog?.querySelector('[data-testid="close-group-blueprints"]')).toBeNull();
+      const workerRow = dialog?.querySelector('[data-kind="Worker"]');
+      expect(workerRow?.textContent).toContain("API Worker");
+      expect(workerRow?.textContent).not.toContain("(Worker)");
+      expect(dialog?.textContent).toContain("Daily check");
+      expect(dialog?.textContent).toContain("API plan: Add route");
+      expect(dialog?.textContent).toContain("Clean lanes are removed. Lanes with unmerged work are kept.");
+      expect(dialog?.textContent).not.toContain("Running Blueprints (0)");
+      expect(dialog?.textContent).not.toContain("Crons (");
     } finally {
       await act(async () => root.unmount());
       host.remove();

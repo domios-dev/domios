@@ -179,6 +179,7 @@ export function WorkspaceBrowseSection({
               title: tab.title || "Tab",
               role: tab.role ?? null,
               roleProfile: tab.role_profile ?? null,
+              agentType: tab.agent_type ?? null,
             })),
           }
         : null;

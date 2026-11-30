@@ -37,9 +37,24 @@ function useStableTop(dialog: RefObject<HTMLFormElement | null>, enabled: boolea
   return enabled ? top : null;
 }
 
-export function FormDialog({ titleId, descriptionId, onCancel, onSubmit, children, style, className = "max-w-sm", stacked = false, fullscreen = false }: {
+export function FormDialog({
+  titleId,
+  descriptionId,
+  ariaLabel,
+  onCancel,
+  onSubmit,
+  children,
+  style,
+  className = "max-w-sm",
+  stacked = false,
+  fullscreen = false,
+  flush = false,
+  initialFocusRef,
+  "data-testid": testId,
+}: {
   titleId: string;
   descriptionId?: string;
+  ariaLabel?: string;
   onCancel: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   children: ReactNode;
@@ -47,19 +62,26 @@ export function FormDialog({ titleId, descriptionId, onCancel, onSubmit, childre
   style?: CSSProperties;
   stacked?: boolean;
   fullscreen?: boolean;
+  flush?: boolean;
+  initialFocusRef?: RefObject<HTMLElement | null>;
+  "data-testid"?: string;
 }) {
-  const dialog = useDialogFocus<HTMLFormElement>();
+  const dialog = useDialogFocus<HTMLFormElement>(undefined, initialFocusRef);
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
   useBackDismissal(true, onCancel);
   const explicitlyAnchored = style?.bottom !== undefined || style?.top !== undefined;
   const top = useStableTop(dialog, !fullscreen && !explicitlyAnchored);
   const anchored = top === null ? style : { ...style, marginTop: top, maxHeight: `calc(100dvh - ${top}px - 2rem)` };
+  const frameClass = fullscreen
+    ? "h-[100dvh] overflow-hidden"
+    : `max-h-[calc(100dvh-2rem)] ${flush ? "overflow-hidden" : "overflow-auto"} rounded-lg border border-[var(--ct-border)]`;
+  const spacingClass = flush ? "" : "gap-3 p-4";
   return createPortal(
     <div className={`fixed inset-0 z-[1000] grid ${top === null ? "place-items-center" : "items-start justify-items-center"} ${stacked ? STACKED_SCRIM : SCRIM} ${fullscreen ? "" : "p-4"}`} data-stacked={stacked || undefined}
       onMouseDown={(event) => { if (event.target === event.currentTarget) cancel.current(); }}>
-      <form style={anchored} ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}
-        className={`flex w-full ${className} ${fullscreen ? "h-[100dvh] overflow-hidden" : "max-h-[calc(100dvh-2rem)] overflow-auto rounded-lg border border-[var(--ct-border)]"} flex-col gap-3 bg-[var(--ct-surface)] p-4 text-[var(--ct-fg)] shadow-xl`}
+      <form style={anchored} ref={dialog} role="dialog" aria-modal="true" aria-label={ariaLabel} aria-labelledby={ariaLabel ? undefined : titleId} aria-describedby={descriptionId} data-testid={testId}
+        className={`flex w-full ${className} ${frameClass} flex-col ${spacingClass} bg-[var(--ct-surface)] text-[var(--ct-fg)] shadow-xl`}
         onSubmit={onSubmit}
         onKeyDown={(event) => {
           event.stopPropagation();
