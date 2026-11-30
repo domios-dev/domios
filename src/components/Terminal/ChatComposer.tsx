@@ -84,6 +84,7 @@ import { DICTATION_ACTION } from "../../lib/mentionSources/actions";
 import { canonicalMentionSlice, replaceMentionRange } from "./composerMentionTokens";
 import type { ComposerMention, MentionQuery } from "../../lib/composerMentions";
 import { LIVE_TRANSCRIPT_FILES, useLiveTranscriptHost, type LiveTranscriptFiles } from "./useLiveTranscriptPanel";
+import "./liveTranscriptComposer.css";
 import { tabActivity } from "../../lib/tabActivity";
 import { useCoarsePointer, usePromptSuggestion } from "./usePromptSuggestion";
 import { PromptSuggestionOverlay } from "./PromptSuggestionOverlay";
@@ -771,13 +772,14 @@ function ChatComposerImpl({
 
   const openLiveTranscript = useLatestCallback(() => {
     if (!transcript || liveLocked) return;
+    const anchorRect = shellRef.current?.getBoundingClientRect() ?? null;
     if (dictation.active()) {
       void Promise.resolve(dictation.cancel()).finally(() => {
-        transcript.open(tabId, { autostart: true });
+        transcript.open(tabId, { autostart: true, anchorRect });
       });
       return;
     }
-    transcript.open(tabId, { autostart: true });
+    transcript.open(tabId, { autostart: true, anchorRect });
   }, [liveLocked, tabId, transcript]);
 
   if (replacement) return <ComposerDock mode={composerLayout.mode} ref={shellRef}>{replacement}</ComposerDock>;
@@ -812,7 +814,11 @@ function ChatComposerImpl({
             <span className="ct-live-lock-title">Live Transcript is listening</span>
             <span className="ct-live-lock-hint hidden sm:inline">Drop or paste files here</span>
           </span>
-          <button type="button" className="ct-live-lock-open" onClick={() => transcript.open(tabId)}>
+          <button
+            type="button"
+            className="ct-live-lock-open"
+            onClick={() => transcript.open(tabId, { anchorRect: shellRef.current?.getBoundingClientRect() ?? null })}
+          >
             <AudioLines size={13} aria-hidden="true" />Open Transcript
           </button>
         </div>

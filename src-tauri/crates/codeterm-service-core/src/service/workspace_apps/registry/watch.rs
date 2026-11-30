@@ -55,7 +55,8 @@ pub(super) fn watch_root_for_source(source: &WorkspaceAppSource) -> Option<PathB
         WorkspaceAppSource::Url {
             watch_path: None, ..
         }
-        | WorkspaceAppSource::Backend => None,
+        | WorkspaceAppSource::Backend
+        | WorkspaceAppSource::Builtin { .. } => None,
     }
 }
 

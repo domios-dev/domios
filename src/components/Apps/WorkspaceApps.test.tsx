@@ -340,7 +340,7 @@ describe("Scoped Apps sidebar surfaces", () => {
   });
 
   it("renders all expanded app icon keys without fallback collision", async () => {
-    expect(APP_ICON_KEYS.length).toBe(28);
+    expect(APP_ICON_KEYS.length).toBe(29);
     const host = await renderNode(
       <div>
         {APP_ICON_KEYS.map((key) => (
@@ -350,7 +350,7 @@ describe("Scoped Apps sidebar surfaces", () => {
         ))}
       </div>,
     );
-    expect(host.querySelectorAll("svg")).toHaveLength(28);
+    expect(host.querySelectorAll("svg")).toHaveLength(29);
   });
 
   it("renders agent-bound apps tethered inside SurfaceOwnerBlock under their controlling tab without Bound pills", async () => {

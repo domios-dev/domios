@@ -6,6 +6,7 @@ import {
   detachSurfaceToOsWindow,
   dockSurfaceRight,
   moveDockedSurfaceRight,
+  openSurfaceFloatingWithDefaultRect,
   pruneClosedSurfaceWindows,
   removeSurfaceWindow,
   setDetachedSurfaceBounds,
@@ -53,6 +54,24 @@ export function setAppWindowMode(
   viewport: ViewportSize = DEFAULT_VIEWPORT,
 ): WorkspaceAppWindowState {
   return setSurfaceWindowMode(state, appSurface(appId), workspaceId, mode, viewport);
+}
+
+export function openAppFloatingWithDefaultRect(
+  state: WorkspaceAppWindowState,
+  appId: string,
+  workspaceId: string,
+  defaultRect: FloatingAppRect,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+  shellRect?: ShellBounds,
+): { state: WorkspaceAppWindowState; mode: WorkspaceAppWindowMode; created: boolean } {
+  return openSurfaceFloatingWithDefaultRect(
+    state,
+    appSurface(appId),
+    workspaceId,
+    defaultRect,
+    viewport,
+    shellRect,
+  );
 }
 
 export function undockAppToTab(

@@ -11,6 +11,7 @@ import {
   dockSurfaceRight,
   getSurfaceEntry,
   moveDockedSurfaceRight,
+  openSurfaceFloatingWithDefaultRect,
   parsePersistedDockedStack,
   parsePersistedWindowLayout,
   pruneClosedSurfaceWindows,
@@ -242,6 +243,39 @@ export const workspaceAppWindowStore = {
     viewport = currentViewport(),
   ): void {
     commit(dockSurfaceRight(state, surface, workspaceId, position, viewport), { persist: true });
+  },
+  openSurfaceFloatingWithDefaultRect(
+    surface: SurfaceRef,
+    workspaceId: string,
+    defaultRect: FloatingSurfaceRect,
+    viewport = currentViewport(),
+    shellRect?: ShellBounds,
+  ): SurfaceWindowMode {
+    const result = openSurfaceFloatingWithDefaultRect(
+      state,
+      surface,
+      workspaceId,
+      defaultRect,
+      viewport,
+      shellRect,
+    );
+    commit(result.state, { persist: result.created });
+    return result.mode;
+  },
+  openFloatingWithDefaultRect(
+    appId: string,
+    workspaceId: string,
+    defaultRect: FloatingAppRect,
+    viewport = currentViewport(),
+    shellRect?: ShellBounds,
+  ): WorkspaceAppWindowMode {
+    return workspaceAppWindowStore.openSurfaceFloatingWithDefaultRect(
+      appSurface(appId),
+      workspaceId,
+      defaultRect,
+      viewport,
+      shellRect,
+    );
   },
   dockRight(
     appId: string,

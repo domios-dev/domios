@@ -241,6 +241,25 @@
   flex-shrink: 0;
 }
 
+.workspace-app-attachment-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ct-muted);
+  flex-shrink: 0;
+}
+
+.workspace-app-attachment-live-dot[data-live="true"] {
+  background: var(--ct-green);
+  animation: ct-run-breathe 1.6s var(--ct-ease-liquid-breathe, cubic-bezier(0.42, 0, 0.58, 1)) infinite;
+}
+
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .workspace-app-attachment-live-dot[data-live="true"] {
+    animation: none;
+  }
+}
+
 .workspace-app-attachment-row:hover .workspace-app-attachment-menu,
 .workspace-app-attachment-row:focus-within .workspace-app-attachment-menu,
 .workspace-app-attachment-row.is-active .workspace-app-attachment-menu,

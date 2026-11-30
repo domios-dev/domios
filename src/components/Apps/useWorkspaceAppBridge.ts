@@ -6,6 +6,11 @@ import {
   type WorkspaceAppMessageEvent,
 } from "../../lib/workspaceApps";
 import {
+  dispatchLiveTranscriptAction,
+  isLiveTranscriptApp,
+  notifyLiveTranscriptReady,
+} from "../Terminal/liveTranscriptBridge";
+import {
   appTargetOrigin,
   buildDomiosInitMessage,
   buildDomiosPayloadMessage,
@@ -144,6 +149,9 @@ export function useWorkspaceAppBridge(
       if (type === "domios:ready") {
         onActiveReadyRef.current?.();
         sendInit();
+        if (isLiveTranscriptApp(appRef.current)) {
+          notifyLiveTranscriptReady(appRef.current.app_id);
+        }
         return;
       }
 
@@ -160,6 +168,12 @@ export function useWorkspaceAppBridge(
 
       if (type === "domios:send" || type === "domios:action") {
         const current = appRef.current;
+        if (isLiveTranscriptApp(current)) {
+          if (type === "domios:action" && typeof data.action === "string") {
+            dispatchLiveTranscriptAction(current.app_id, data.action, data.payload);
+          }
+          return;
+        }
         const text = formatAppOutboundMessage(current, data);
         if (!text) return;
         if (!current.controller_tab_id) {

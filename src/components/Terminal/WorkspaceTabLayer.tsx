@@ -472,7 +472,7 @@ export function WorkspaceTabLayer({
   api,
   uiFontScale,
 }: WorkspaceTabLayerProps) {
-  const transcriptOwner = useLiveTranscriptHost()?.ownerId;
+  const liveTranscript = useLiveTranscriptHost();
   const windowState = useSurfaceWindowState();
   const { registerSurfaceByKey, requestSurfaceFocus, flushPendingSurfaceFocus } =
     useSurfaceWindowFocus();
@@ -487,7 +487,6 @@ export function WorkspaceTabLayer({
       });
     });
   }, [requestSurfaceFocus]);
-
   const handlePtySpawned = useCallback(
     (tabId: string, ptyId: string) => {
       invoke("mux_link_pty", { tabId, ptyId }).catch(() => {});
@@ -519,7 +518,9 @@ export function WorkspaceTabLayer({
                 isActiveTab,
                 isMainTab,
                 prewarmed: prewarmTabIds.has(tabId),
-                isTranscriptOwner: transcriptOwner === tabId,
+                isTranscriptOwner: Boolean(
+                  liveTranscript?.hasSession?.(tabId) || liveTranscript?.ownerId === tabId,
+                ),
                 isWindowed,
               })
             ) {

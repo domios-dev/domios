@@ -31,6 +31,13 @@ export const APP_THEME_VAR_NAMES = [
   "--ct-blue",
   "--ct-font-ui",
   "--ct-font-mono",
+  "--ct-font-size-sm",
+  "--ct-font-size-meta",
+  "--ct-font-size-lg",
+  "--ct-ease-liquid-breathe",
+  "--ct-ease-decel",
+  "--ct-duration-fast",
+  "--ct-duration-normal",
 ] as const;
 
 export const MAX_APP_MESSAGE_CHARS = 4000;
@@ -146,6 +153,20 @@ function extractAppEntryAndQuery(
       fromUrl = fromUrl.replace(/^\/+/, "");
     }
     return { entry: fromUrl, search, hash };
+  }
+
+  if (app.source.kind === "builtin") {
+    const appPrefix = `/apps/${encodeURIComponent(app.app_id)}/`;
+    const rawPrefix = `/apps/${app.app_id}/`;
+    let fromUrl = parsedPath;
+    if (fromUrl.startsWith(appPrefix)) {
+      fromUrl = fromUrl.slice(appPrefix.length);
+    } else if (fromUrl.startsWith(rawPrefix)) {
+      fromUrl = fromUrl.slice(rawPrefix.length);
+    } else {
+      fromUrl = fromUrl.replace(/^\/+/, "");
+    }
+    return { entry: fromUrl || "index.html", search, hash };
   }
 
   return { entry: parsedPath.replace(/^\/+/, ""), search, hash };

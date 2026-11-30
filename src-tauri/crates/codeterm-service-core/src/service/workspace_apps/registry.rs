@@ -11,6 +11,7 @@ use super::app_server::{
     start_app_server, AppServerHandle, AppServerTarget, BackendProxyTarget, MeshStateSlot,
 };
 use super::backend::{start_backend_for_app, ManagedBackend};
+use super::builtin_apps;
 use super::plugin_apps;
 use super::scope;
 use super::store;
@@ -383,6 +384,7 @@ impl WorkspaceAppsRegistry {
                         error: None,
                     }),
                 }),
+                WorkspaceAppSource::Builtin { id } => Some(AppServerTarget::Builtin { id }),
                 WorkspaceAppSource::Url { .. } => None,
             }
         });
@@ -418,14 +420,19 @@ impl WorkspaceAppsRegistry {
             active.push(instance);
         }
 
+        let builtin_saved = builtin_apps::list_builtin_saved_apps(svc);
         let plugin_saved = plugin_apps::list_plugin_saved_apps(svc);
-        let plugin_slugs: std::collections::HashSet<&str> =
-            plugin_saved.iter().map(|app| app.slug.as_str()).collect();
+        let reserved_slugs: std::collections::HashSet<&str> = builtin_saved
+            .iter()
+            .chain(plugin_saved.iter())
+            .map(|app| app.slug.as_str())
+            .collect();
         let mut combined_saved = store::list_all_saved_apps(&svc.agent_pad_data_dir)
             .into_iter()
-            .filter(|app| !plugin_slugs.contains(app.slug.as_str()))
+            .filter(|app| !reserved_slugs.contains(app.slug.as_str()))
             .collect::<Vec<_>>();
         combined_saved.extend(plugin_saved);
+        combined_saved.extend(builtin_saved);
 
         let saved = combined_saved
             .into_iter()
@@ -661,6 +668,11 @@ impl WorkspaceAppsRegistry {
                         Some(canonical_dir),
                     )
                 }
+                Some(WorkspaceAppSource::Builtin { .. }) => {
+                    return Err(WorkspaceAppError::BadRequest(
+                        "Built-in apps must be launched via /api/apps/launch".into(),
+                    ));
+                }
                 None => {
                     let entry = validate_entry(entry_override.as_deref().unwrap_or("index.html"))?;
                     let ephemeral = store::allocate_ephemeral_dir(data_dir, &app_id)?;
@@ -866,13 +878,20 @@ impl WorkspaceAppsRegistry {
         api_port: u16,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
         validate_slug(&req.slug)?;
-        let (saved_dir, saved) = match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
-            Some((dir, saved, _)) => (dir, saved),
-            None => store::load_saved_app_with_dir(
-                &svc.agent_pad_data_dir,
-                &req.slug,
-                req.workspace_id.as_deref(),
-            )?,
+        let mut builtin_tab_only = false;
+        let (saved_dir, saved) = match builtin_apps::find_builtin_app_by_slug(svc, &req.slug) {
+            Some((saved, desc)) => {
+                builtin_tab_only = desc.tab_only;
+                (PathBuf::new(), saved)
+            }
+            None => match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
+                Some((dir, saved, _)) => (dir, saved),
+                None => store::load_saved_app_with_dir(
+                    &svc.agent_pad_data_dir,
+                    &req.slug,
+                    req.workspace_id.as_deref(),
+                )?,
+            },
         };
         let target = scope::resolve_launch_target(
             svc,
@@ -881,6 +900,26 @@ impl WorkspaceAppsRegistry {
             req.workspace_id.as_deref(),
             &saved,
         )?;
+        if builtin_tab_only {
+            if !matches!(target.scope, super::types::AppScope::Tab { .. }) {
+                return Err(WorkspaceAppError::BadRequest(format!(
+                    "Built-in app '{}' must be bound to a tab",
+                    saved.slug
+                )));
+            }
+            if let Some(mut existing) = {
+                let guard = self.inner.lock();
+                guard.order.iter().find_map(|id| {
+                    let entry = guard.active.get(id)?;
+                    (entry.instance.slug.as_deref() == Some(saved.slug.as_str())
+                        && entry.instance.scope == target.scope)
+                        .then(|| entry.instance.clone())
+                })
+            } {
+                refresh_controller_title(svc, &mut existing);
+                return Ok(existing);
+            }
+        }
         let backend_spec = saved
             .backend
             .as_ref()
@@ -931,6 +970,11 @@ impl WorkspaceAppsRegistry {
                 let port = self.ensure_server_port(svc)?;
                 let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/");
                 (WorkspaceAppSource::Backend, serve_url, Some(saved_dir))
+            }
+            WorkspaceAppSource::Builtin { id } => {
+                let port = self.ensure_server_port(svc)?;
+                let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/index.html");
+                (WorkspaceAppSource::Builtin { id }, serve_url, None)
             }
         };
 
@@ -1053,6 +1097,12 @@ impl WorkspaceAppsRegistry {
             validate_path_segment(ws, "workspace_id")?;
         }
         validate_slug(slug)?;
+
+        if builtin_apps::is_builtin_slug(slug) {
+            return Err(WorkspaceAppError::Forbidden(
+                "Cannot delete a built-in system app".into(),
+            ));
+        }
 
         if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, slug) {
             return Err(WorkspaceAppError::AppBundledWithPlugin {

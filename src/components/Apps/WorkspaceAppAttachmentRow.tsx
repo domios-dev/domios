@@ -6,6 +6,8 @@ import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { ActiveTabPill } from "../Sidebar/ActiveTabPill";
 import { APP_PREFIX, SortableRow } from "../Sidebar/sortable";
+import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
+import { useLiveTranscriptHost } from "../Terminal/useLiveTranscriptPanel";
 import { AppIcon } from "./appIcons";
 import { buildRunningAppMenuItems, stopSidebarMenuEvent } from "./sidebarAppMenu";
 import { useWorkspaceAppWindowMode } from "./workspaceAppWindowStore";
@@ -43,6 +45,13 @@ export function WorkspaceAppAttachmentRow({
   const tabText = pickUiFontScaleValue(uiFontScale, ["text-[10px]", "text-[10.5px]", "text-xs", "text-sm"]);
   const resolvedScope = resolveAppScope(app);
   const controllerTabId = resolvedScope.kind === "tab" ? resolvedScope.tab_id : app.controller_tab_id;
+  const transcript = useLiveTranscriptHost();
+  const isLiveTranscript = isLiveTranscriptApp(app);
+  const liveIndicator =
+    isLiveTranscript && controllerTabId
+      ? (transcript?.indicatorState?.(controllerTabId) ??
+        (transcript?.locked && transcript.ownerId === controllerTabId ? "listening" : "off"))
+      : "off";
   const menuItems = buildRunningAppMenuItems({
     app,
     workspaceId: app.workspace_id || workspaceId,
@@ -90,6 +99,14 @@ export function WorkspaceAppAttachmentRow({
             >
               {app.title}
             </span>
+            {liveIndicator !== "off" && (
+              <span
+                className="workspace-app-attachment-live-dot"
+                data-testid="live-transcript-row-dot"
+                data-live={liveIndicator === "listening" ? "true" : "false"}
+                aria-hidden="true"
+              />
+            )}
           </span>
         </div>
       </button>

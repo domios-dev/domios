@@ -671,6 +671,32 @@ export function setSurfaceWindowMode(
   };
 }
 
+export function openSurfaceFloatingWithDefaultRect(
+  state: SurfaceWindowState,
+  surface: SurfaceRef,
+  workspaceId: string,
+  defaultRect: FloatingSurfaceRect,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+  shellRect?: ShellBounds,
+): { state: SurfaceWindowState; mode: SurfaceWindowMode; created: boolean } {
+  const key = surfaceKey(surface);
+  const existing = state.entries[key];
+  if (existing) {
+    return {
+      state:
+        existing.mode === "floating" ? bringSurfaceFloatingToFront(state, surface) : state,
+      mode: existing.mode,
+      created: false,
+    };
+  }
+  const floatingState = setSurfaceWindowMode(state, surface, workspaceId, "floating", viewport);
+  const placed = updateSurfaceFloatingRect(floatingState, surface, defaultRect, viewport, {
+    edgeAnchor: null,
+    ...(shellRect ? { shellRect } : {}),
+  });
+  return { state: placed, mode: "floating", created: true };
+}
+
 export function undockSurfaceToFull(
   state: SurfaceWindowState,
   surface: SurfaceRef,

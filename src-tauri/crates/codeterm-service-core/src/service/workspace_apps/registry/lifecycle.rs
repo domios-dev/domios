@@ -113,7 +113,7 @@ impl WorkspaceAppsRegistry {
                             .backend_base_dir
                             .clone()
                             .or_else(|| Some(saved_dir.to_path_buf())),
-                        WorkspaceAppSource::Url { .. } => None,
+                        WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Builtin { .. } => None,
                     };
                     Some((
                         id.clone(),

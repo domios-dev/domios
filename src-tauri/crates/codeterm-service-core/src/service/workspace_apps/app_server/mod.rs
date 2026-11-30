@@ -16,6 +16,7 @@ use axum::{
 use parking_lot::Mutex;
 use url::Url;
 
+use super::builtin_apps;
 use super::types::WorkspaceAppError;
 use super::validation::{resolve_safe_file, PathResolveError};
 use crate::MeshStateHandle;
@@ -51,6 +52,9 @@ pub enum AppServerTarget {
     },
     Backend {
         backend: BackendProxyTarget,
+    },
+    Builtin {
+        id: String,
     },
 }
 
@@ -183,6 +187,7 @@ async fn serve_entry(
                 backend_unavailable_response(error.as_deref())
             }
         },
+        AppServerTarget::Builtin { id } => serve_builtin_content(&id, None, method),
     }
 }
 
@@ -243,7 +248,46 @@ async fn serve_asset(
                 backend_unavailable_response(error.as_deref())
             }
         },
+        AppServerTarget::Builtin { id } => serve_builtin_content(&id, Some(&rel_path), method),
     }
+}
+
+pub fn serve_builtin_content(id: &str, rel_path: Option<&str>, method: Method) -> Response {
+    if method != Method::GET && method != Method::HEAD {
+        return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
+    }
+    let Some((content_type, raw_bytes, is_html)) =
+        builtin_apps::resolve_builtin_asset(id, rel_path)
+    else {
+        return text_status(StatusCode::NOT_FOUND, "File not found");
+    };
+    let payload: Vec<u8> = if is_html {
+        match std::str::from_utf8(raw_bytes) {
+            Ok(html) => inject_bridge_script(html).into_bytes(),
+            Err(_) => raw_bytes.to_vec(),
+        }
+    } else {
+        raw_bytes.to_vec()
+    };
+    let len = payload.len();
+    let body = if method == Method::HEAD {
+        Body::empty()
+    } else {
+        Body::from(payload)
+    };
+    let mut response = Response::new(body);
+    *response.status_mut() = StatusCode::OK;
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    if let Ok(len_val) = HeaderValue::from_str(&len.to_string()) {
+        headers.insert(header::CONTENT_LENGTH, len_val);
+    }
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
 }
 
 pub fn backend_unavailable_response(error: Option<&str>) -> Response {

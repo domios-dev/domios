@@ -39,6 +39,7 @@ import {
 } from "../../lib/workspaceApps";
 import { relayTarget } from "../../lib/webApi";
 import { Button } from "../shared/Button";
+import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { AppIcon, controllerTabLabel } from "./appIcons";
 import { useSeamlessAppFrame } from "./useSeamlessAppFrame";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
@@ -519,15 +520,17 @@ export function WorkspaceAppView({
                     </button>
                   );
                 })}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={`workspace-app-menu-item${app.controller_tab_id === null ? " is-selected" : ""}`}
-                  onClick={() => void handleBind(null)}
-                >
-                  <span>Owner only (unbind)</span>
-                  {app.controller_tab_id === null && <Check size={12} aria-hidden="true" />}
-                </button>
+                {!isLiveTranscriptApp(app) && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`workspace-app-menu-item${app.controller_tab_id === null ? " is-selected" : ""}`}
+                    onClick={() => void handleBind(null)}
+                  >
+                    <span>Owner only (unbind)</span>
+                    {app.controller_tab_id === null && <Check size={12} aria-hidden="true" />}
+                  </button>
+                )}
               </div>
             )}
           </div>

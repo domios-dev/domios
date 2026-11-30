@@ -1,5 +1,6 @@
 import {
   AppWindow,
+  AudioLines,
   BarChart3,
   Bot,
   Box,
@@ -66,6 +67,7 @@ export const APP_ICON_KEYS = [
   "headphones",
   "folder",
   "zap",
+  "audio-lines",
 ] as const;
 
 export type AppIconKey = (typeof APP_ICON_KEYS)[number];
@@ -130,6 +132,8 @@ export function AppIcon({ icon, size = 14, className }: AppIconProps) {
       return <Folder {...props} />;
     case "zap":
       return <Zap {...props} />;
+    case "audio-lines":
+      return <AudioLines {...props} />;
     default:
       return <AppWindow {...props} />;
   }

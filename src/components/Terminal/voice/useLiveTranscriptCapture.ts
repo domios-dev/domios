@@ -70,6 +70,7 @@ interface CaptureOptions {
   identity: string;
   enabled: boolean;
   autoResume?: boolean;
+  suppressBlurPause?: () => boolean;
 }
 
 interface Recording {
@@ -328,7 +329,7 @@ export function useLiveTranscriptCapture(options: CaptureOptions) {
 
   function eligible() {
     return latest.current.enabled && mounted.current &&
-      (!latest.current.autoResume || (document.visibilityState !== "hidden" && document.hasFocus()));
+      (!latest.current.autoResume || latest.current.suppressBlurPause?.() || (document.visibilityState !== "hidden" && document.hasFocus()));
   }
 
   const resumeOnFocus = useLatestCallback(() => {
@@ -348,7 +349,11 @@ export function useLiveTranscriptCapture(options: CaptureOptions) {
       } else resumeOnFocus();
     };
     const pageHide = () => { void pause("hidden"); };
-    const blur = () => { if (latest.current.autoResume) void pause("focusLost"); };
+    const blur = () => {
+      if (latest.current.autoResume && !latest.current.suppressBlurPause?.()) {
+        void pause("focusLost");
+      }
+    };
     window.addEventListener("blur", blur);
     window.addEventListener("focus", resumeOnFocus);
     window.addEventListener("pagehide", pageHide);
