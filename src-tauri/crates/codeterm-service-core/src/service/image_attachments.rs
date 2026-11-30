@@ -383,7 +383,7 @@ pub(super) fn inspect_for_admission(text: &str) -> Result<bool, String> {
             header.is_some_and(|value| value.1),
         ) {
             ImagePlan::Path | ImagePlan::Original => continue,
-            ImagePlan::SystemJpeg => {
+            ImagePlan::Jpeg | ImagePlan::SystemJpeg => {
                 needs_deferred = true;
                 continue;
             }
@@ -392,7 +392,7 @@ pub(super) fn inspect_for_admission(text: &str) -> Result<bool, String> {
                     "Image was not sent: Attachment exceeds the safe image size limit. Original kept at {path}"
                 ));
             }
-            ImagePlan::Inspect | ImagePlan::Jpeg => {}
+            ImagePlan::Inspect => {}
         }
         let dimensions = ImageReader::open(source)
             .map_err(|error| format!("Image was not sent: {error}. Original kept at {path}"))?
