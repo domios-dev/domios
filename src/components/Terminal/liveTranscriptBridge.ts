@@ -1,5 +1,5 @@
-import { emitTo } from "@tauri-apps/api/event";
-import { listen, type UnlistenFn } from "../../lib/bridge";
+import { emitTo, listen as tauriListen } from "@tauri-apps/api/event";
+import type { UnlistenFn } from "../../lib/bridge";
 import type {
   ActiveAppInstance,
   SavedWorkspaceApp,
@@ -9,6 +9,7 @@ import type {
   TranscriptOverview,
   TranscriptRange,
   TranscriptReadiness,
+  TranscriptRoutingSample,
   TranscriptRow,
   Trigger,
 } from "../../lib/transport/liveTranscript";
@@ -41,6 +42,7 @@ export interface LiveTranscriptExternalTabOption {
 export interface LiveTranscriptSnapshot {
   kind: "snapshot";
   snapshotVersion?: number;
+  snapshotEpoch?: string;
   ownerTabId: string;
   ownerName: string;
   loaded: boolean;
@@ -64,6 +66,9 @@ export interface LiveTranscriptSnapshot {
   reviewing: boolean;
   hasUnread: boolean;
   canTrigger: boolean;
+  triggerBlockedReason?: string | null;
+  ackedSeq?: number;
+  forwardCount?: number;
   autoResume: boolean;
   externalTargetTitle: string | null;
   externalTabs: LiveTranscriptExternalTabOption[];
@@ -92,6 +97,7 @@ export interface LiveTranscriptThoughtItem {
 export interface LiveTranscriptThoughtsPayload {
   kind: "thoughts";
   epoch: string;
+  forwardId?: string | null;
   offset: number;
   nextOffset: number | null;
   items: LiveTranscriptThoughtItem[];
@@ -113,10 +119,26 @@ export interface LiveTranscriptControllerHandlers {
   onAction: (action: string, payload: unknown) => void;
 }
 
+export interface LiveTranscriptDetachedBus {
+  emitTo: (target: string, event: string, payload: unknown) => Promise<void>;
+  listen: <T>(event: string, handler: (event: { payload: T }) => void) => Promise<UnlistenFn>;
+}
+
 const controllers = new Map<string, LiveTranscriptControllerHandlers>();
+let detachedBusOverride: LiveTranscriptDetachedBus | null = null;
+
+export function __setLiveTranscriptDetachedBusForTest(
+  bus: LiveTranscriptDetachedBus | null,
+): void {
+  detachedBusOverride = bus;
+}
 
 function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  return Boolean(detachedBusOverride) || (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
+}
+
+function detachedBus(): LiveTranscriptDetachedBus {
+  return detachedBusOverride ?? { emitTo, listen: tauriListen };
 }
 
 export function registerLiveTranscriptController(
@@ -139,7 +161,7 @@ export function notifyLiveTranscriptReady(appId: string): void {
   }
   if (isTauriRuntime()) {
     const payload: LiveTranscriptReadyEnvelope = { app_id: appId };
-    void emitTo("main", EVENT_LIVE_TRANSCRIPT_READY, payload).catch(() => {});
+    void detachedBus().emitTo("main", EVENT_LIVE_TRANSCRIPT_READY, payload).catch(() => {});
   }
 }
 
@@ -162,15 +184,17 @@ export function dispatchLiveTranscriptAction(
       action: normalized,
       payload,
     };
-    void emitTo("main", EVENT_LIVE_TRANSCRIPT_ACTION, envelope).catch(() => {});
+    void detachedBus().emitTo("main", EVENT_LIVE_TRANSCRIPT_ACTION, envelope).catch(() => {});
   }
 }
 
 export async function subscribeDetachedLiveTranscriptEvents(): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const bus = detachedBus();
   const unsubs: UnlistenFn[] = [];
   try {
     unsubs.push(
-      await listen<LiveTranscriptReadyEnvelope>(EVENT_LIVE_TRANSCRIPT_READY, (event) => {
+      await bus.listen<LiveTranscriptReadyEnvelope>(EVENT_LIVE_TRANSCRIPT_READY, (event) => {
         const appId = event.payload?.app_id;
         if (typeof appId === "string") {
           controllers.get(appId)?.onReady();
@@ -182,7 +206,7 @@ export async function subscribeDetachedLiveTranscriptEvents(): Promise<() => voi
   }
   try {
     unsubs.push(
-      await listen<LiveTranscriptActionEnvelope>(EVENT_LIVE_TRANSCRIPT_ACTION, (event) => {
+      await bus.listen<LiveTranscriptActionEnvelope>(EVENT_LIVE_TRANSCRIPT_ACTION, (event) => {
         const appId = event.payload?.app_id;
         const action = event.payload?.action;
         if (typeof appId === "string" && typeof action === "string") {
@@ -196,6 +220,96 @@ export async function subscribeDetachedLiveTranscriptEvents(): Promise<() => voi
   return () => {
     for (const unsub of unsubs) unsub();
   };
+}
+
+export interface TriggerReadinessInput {
+  loaded: boolean;
+  needsSetup: boolean;
+  isConfigured: boolean;
+  conciergeAttached: boolean;
+  conciergeStatus?: string | null;
+  reviewing: boolean;
+  busy: boolean;
+  hasUnread: boolean;
+  active: boolean;
+}
+
+export function triggerBlockedReason(input: TriggerReadinessInput): string | null {
+  if (!input.loaded) return "Still loading transcript.";
+  if (input.needsSetup) return "Finish Live Transcript setup before sending.";
+  if (!input.isConfigured) return "Connect a Concierge before sending.";
+  if (!input.conciergeAttached || input.conciergeStatus !== "ready") {
+    return "Concierge is not ready yet.";
+  }
+  if (input.reviewing) return "Concierge is already reviewing.";
+  if (input.busy) return "Wait for the current request to finish.";
+  if (!input.hasUnread && !input.active) return "Nothing new to send.";
+  return null;
+}
+
+export function formatTriggerFailure(failure: unknown): string {
+  const raw = failure instanceof Error ? failure.message : String(failure ?? "");
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (!clean || /^failed to fetch$/i.test(clean) || /networkerror|load failed/i.test(clean)) {
+    return "Could not reach Domios to send speech.";
+  }
+  return /[.!?]$/.test(clean) ? clean : `${clean}.`;
+}
+
+export function trainingLogToThoughtItems(
+  samples: readonly TranscriptRoutingSample[],
+  tabTitles: Readonly<Record<string, string>>,
+  forwardId?: string | null,
+): LiveTranscriptThoughtItem[] {
+  const filtered = forwardId
+    ? samples.filter((sample) => sample.forwardId === forwardId)
+    : samples;
+  const list = filtered.length > 0 ? filtered : forwardId ? [] : samples;
+  return list.map((sample) => {
+    const action = (sample.decision.action || "ignore").toUpperCase();
+    const model = sample.model || sample.provider || "local";
+    const latency =
+      typeof sample.latencyMs === "number"
+        ? ` · ${sample.latencyMs >= 1000 ? `${(sample.latencyMs / 1000).toFixed(1)}s` : `${sample.latencyMs}ms`}`
+        : "";
+    const label = `${action} · ${model}${latency}`;
+    const rangeLabel = `Rows ${sample.range.fromSeq}–${sample.range.toSeq}`;
+    const targetTitle = sample.decision.targetTabId
+      ? (tabTitles[sample.decision.targetTabId] ?? sample.decision.targetTabId)
+      : null;
+    const summary = targetTitle
+      ? `${rangeLabel} → ${targetTitle}`
+      : rangeLabel;
+
+    const lines: string[] = [];
+    const unread = sample.unreadRows ?? [];
+    const context = (sample.contextRows ?? []).filter((row) => !row.sentTo);
+    if (unread.length > 0 || context.length > 0) {
+      lines.push("Sent to router:");
+      for (const row of context) {
+        lines.push(`[${row.seq}] (earlier) ${row.text}`);
+      }
+      for (const row of unread) {
+        lines.push(`[${row.seq}] ${row.text}`);
+      }
+    }
+    const decisionDetail = targetTitle
+      ? `${sample.decision.action} → ${targetTitle}`
+      : sample.decision.action;
+    lines.push(
+      `Decision: ${decisionDetail}${sample.decision.rationale ? ` — ${sample.decision.rationale}` : ""}`,
+    );
+    if (sample.decision.message) {
+      lines.push(`Message: ${sample.decision.message}`);
+    }
+    return {
+      id: sample.sampleId,
+      type: "decision",
+      label,
+      summary,
+      content: lines.join("\n"),
+    };
+  });
 }
 
 const VALID_TRIGGERS: ReadonlySet<string> = new Set(["wake_word", "direct_batch", "manual"]);
@@ -282,7 +396,7 @@ export function mapSaveBridgePayload(
 
 export function mapLoadThoughtsBridgePayload(
   rawPayload: unknown,
-): { epoch: string; offset: number } | null {
+): { epoch: string; offset: number; forwardId?: string } | null {
   const payload = asPayloadObject(rawPayload);
   const epoch = nonEmptyString(payload.epoch);
   if (!epoch) return null;
@@ -291,7 +405,8 @@ export function mapLoadThoughtsBridgePayload(
     typeof rawOffset === "number" && Number.isSafeInteger(rawOffset) && rawOffset >= 0
       ? rawOffset
       : 0;
-  return { epoch, offset };
+  const forwardId = nonEmptyString(payload.forwardId);
+  return forwardId ? { epoch, offset, forwardId } : { epoch, offset };
 }
 
 export function mapStartBridgePayload(rawPayload: unknown): { resume?: boolean } {

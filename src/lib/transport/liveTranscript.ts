@@ -111,6 +111,35 @@ export interface TriggerOutcome {
   reason?: string;
 }
 
+export interface TranscriptRoutingSample {
+  sampleId: string;
+  ts: number;
+  source: string;
+  provider: string;
+  model?: string | null;
+  ownerTab?: { id: string; title: string; recentContext?: string | null };
+  contextRows?: Array<{ seq: number; dtMs: number; text: string; sentTo?: string | null }>;
+  unreadRows?: Array<{ seq: number; dtMs: number; text: string }>;
+  range: TranscriptRange;
+  decision: {
+    rationale: string;
+    action: string;
+    targetTabId?: string | null;
+    message?: string | null;
+    sourceRange?: TranscriptRange | null;
+  };
+  forwardId?: string | null;
+  latencyMs?: number | null;
+}
+
+export interface TranscriptTrainingLogSummary {
+  totalSamples: number;
+  sendCount: number;
+  ignoreCount: number;
+  waitCount: number;
+  recentSamples: TranscriptRoutingSample[];
+}
+
 export interface TranscriptTriggerEvent {
   ownerTabId?: string;
   source?: string;
@@ -172,6 +201,10 @@ export function createLiveTranscriptApi(owner: string) {
     epoch: (id: string, offset: number, signal: AbortSignal) =>
       request<{ rows: ChatMsg[]; nextOffset: number | null }>(
         "GET", `${base}/epochs/${encodeURIComponent(id)}?offset=${offset}&limit=${THOUGHTS_PAGE_SIZE}`, signal,
+      ),
+    trainingLog: (limit: number, signal: AbortSignal) =>
+      request<TranscriptTrainingLogSummary>(
+        "GET", `${base}/training-log?limit=${limit}`, signal,
       ),
     attach: (binding: TranscriptAttach, signal: AbortSignal) => request("POST", `${base}/attach`, signal, binding),
     route: (range: TranscriptRange, signal: AbortSignal) => request("POST", `${base}/route`, signal, range),

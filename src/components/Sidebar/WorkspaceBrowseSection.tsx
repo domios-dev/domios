@@ -31,6 +31,7 @@ import {
 } from "../../lib/workspaceApps";
 import { APP_PREFIX } from "./sortable";
 import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
+import { stopWorkspaceAppById } from "../Apps/sidebarAppMenu";
 
 interface WorkspaceBrowseSectionProps {
   workspace: BrowsedWorkspace;
@@ -122,7 +123,7 @@ export function WorkspaceBrowseSection({
           touchMode={touchMode}
           sortable={false}
           onOpen={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId)}
-          onClose={(appId) => { void closeApp(appId).catch(() => undefined); }}
+          onClose={(appId) => { void stopWorkspaceAppById(appId, app.title, closeApp); }}
         />
       ),
     }));

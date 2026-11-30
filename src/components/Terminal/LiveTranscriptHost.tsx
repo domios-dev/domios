@@ -24,11 +24,13 @@ import {
 } from "../../lib/workspaceApps";
 import { useMuxSelector, useMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
+import { markAppCardArrival } from "../Apps/useAppCardDropAnimation";
 import { focusWorkspaceAppWindow } from "../Apps/workspaceAppNativeWindows";
 import { DEFAULT_VIEWPORT } from "../Apps/workspaceAppWindowModel";
 import { workspaceAppWindowStore } from "../Apps/workspaceAppWindowStore";
 import { isSidebarTabVisible } from "../Sidebar/workspaceTabs";
 import {
+  formatTriggerFailure,
   isLiveTranscriptApp,
   LIVE_TRANSCRIPT_HANDLE,
   LIVE_TRANSCRIPT_SLUG,
@@ -43,6 +45,8 @@ import {
   mapStartBridgePayload,
   registerLiveTranscriptController,
   subscribeDetachedLiveTranscriptEvents,
+  trainingLogToThoughtItems,
+  triggerBlockedReason,
   type LiveTranscriptSnapshot,
   type LiveTranscriptThoughtItem,
   type LiveTranscriptThoughtsPayload,
@@ -63,6 +67,8 @@ import {
 import { useLiveTranscriptCapture } from "./voice/useLiveTranscriptCapture";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+let nextGlobalSnapshotVersion = 0;
+let nextSnapshotEpochSeq = 0;
 
 const GENERAL_SETUP_PROMPT =
   "Set up Live Transcript for me (clicking Set up with General is my consent to install what dictation needs). Keep it fast: skip `mem search`, `domios docs`, `--help`, `channel list/diff`, `plugin get`, and `domios live-transcript status` (live-transcript status is owner-only); plugin verbs take no `--json`.\n" +
@@ -114,6 +120,7 @@ function revealLiveTranscriptApp(
   app: ActiveAppInstance,
   options?: LiveTranscriptOpenOptions,
 ): void {
+  workspaceAppWindowStore.setAppWorkspace(app.app_id, app.workspace_id);
   const existingMode = workspaceAppWindowStore.get().entries[app.app_id]?.mode;
   if (existingMode === "detached") {
     void focusWorkspaceAppWindow(app.app_id).catch(() => {});
@@ -142,6 +149,14 @@ function revealLiveTranscriptApp(
   workspaceAppsSelectionStore.closeApp(app.app_id);
 }
 
+function scheduleArrivalMarker(appId: string): void {
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => markAppCardArrival(appId));
+  } else {
+    markAppCardArrival(appId);
+  }
+}
+
 export function LiveTranscriptHost({ children }: { children: ReactNode }) {
   const store = useMuxStateStore();
   const tabs = useMuxSelector((state) => state.tabs);
@@ -168,22 +183,28 @@ export function LiveTranscriptHost({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const activeCaptureByTabRef = useRef(activeCaptureByTab);
+  activeCaptureByTabRef.current = activeCaptureByTab;
+
+  // Live Transcript is a single global instance; if a stale duplicate ever appears
+  // transiently, keep the instance whose tab currently owns capture.
   const boundSessions = useMemo(() => {
     if (!directTranscriptAvailable()) return [];
-    const seenTabs = new Set<string>();
-    const list: Array<{ app: ActiveAppInstance; tab: Tab }> = [];
+    let chosen: { app: ActiveAppInstance; tab: Tab } | null = null;
     for (const app of allApps.active) {
       if (!isLiveTranscriptApp(app)) continue;
       const scope = resolveAppScope(app);
       if (scope.kind !== "tab") continue;
-      if (seenTabs.has(scope.tab_id)) continue;
       const tab = tabs[scope.tab_id];
       if (!tab || !usableTab(tab)) continue;
-      seenTabs.add(scope.tab_id);
-      list.push({ app, tab });
+      if (!chosen) {
+        chosen = { app, tab };
+      } else if (activeCaptureByTab[tab.id] && !activeCaptureByTab[chosen.tab.id]) {
+        chosen = { app, tab };
+      }
     }
-    return list;
-  }, [allApps.active, tabs]);
+    return chosen ? [chosen] : [];
+  }, [activeCaptureByTab, allApps.active, tabs]);
 
   const sessionTabIds = useMemo(
     () => new Set(boundSessions.map((entry) => entry.tab.id)),
@@ -235,15 +256,17 @@ export function LiveTranscriptHost({ children }: { children: ReactNode }) {
       open(tabId: string, options?: LiveTranscriptOpenOptions) {
         if (!canOpen(tabId)) return;
         setLastOpenedTabId(tabId);
-        if (options?.autostart) {
+        const existing = allAppsRef.current.find((app) => isLiveTranscriptApp(app));
+        const existingScope = existing ? resolveAppScope(existing) : null;
+        const existingTabId = existingScope?.kind === "tab" ? existingScope.tab_id : null;
+        const movingFromAnotherTab = Boolean(existing && existingTabId && existingTabId !== tabId);
+        const handoverActive = Boolean(
+          movingFromAnotherTab && existingTabId && activeCaptureByTabRef.current[existingTabId],
+        );
+        if (options?.autostart || handoverActive) {
           setAutoStartByTab((prev) => ({ ...prev, [tabId]: (prev[tabId] ?? 0) + 1 }));
         }
-        const existing = allAppsRef.current.find((app) => {
-          if (!isLiveTranscriptApp(app)) return false;
-          const scope = resolveAppScope(app);
-          return scope.kind === "tab" && scope.tab_id === tabId;
-        });
-        if (existing) {
+        if (existing && existingTabId === tabId) {
           revealLiveTranscriptApp(existing, options);
           return;
         }
@@ -262,6 +285,9 @@ export function LiveTranscriptHost({ children }: { children: ReactNode }) {
         )
           .then((inst) => {
             revealLiveTranscriptApp(inst, options);
+            if (movingFromAnotherTab) {
+              scheduleArrivalMarker(inst.app_id);
+            }
             return inst;
           })
           .catch(() => null)
@@ -314,6 +340,13 @@ function LiveTranscriptAppController({
   const [pendingAutoStart, setPendingAutoStart] = useState(false);
   const lastAutoAttach = useRef(0);
   const thoughtsAbortRef = useRef<AbortController | null>(null);
+  const snapshotEpochRef = useRef(`ep-${++nextSnapshotEpochSeq}`);
+
+  useEffect(() => {
+    setFeedback(null);
+    setManualRoute(undefined);
+    thoughtsAbortRef.current?.abort();
+  }, [tab.id]);
 
   const capture = useLiveTranscriptCapture({
     tabId: tab.id,
@@ -365,7 +398,18 @@ function LiveTranscriptAppController({
   const attachTrigger: Trigger = status?.trigger ?? defaultTrigger;
   const reviewing = status?.router?.activity === "reviewing" || Boolean(status?.awaitingDelivery);
   const hasUnread = Boolean((status && status.committedSeq > (acked ?? 0)) || capture.provisional);
-  const canTrigger = Boolean(conciergeReady && !view.busy && !reviewing && (hasUnread || active));
+  const blockedReason = triggerBlockedReason({
+    loaded: view.loaded,
+    needsSetup,
+    isConfigured,
+    conciergeAttached,
+    conciergeStatus: status?.concierge,
+    reviewing,
+    busy: view.busy,
+    hasUnread,
+    active,
+  });
+  const canTrigger = blockedReason === null;
   const hasEarlier = (view.history?.from ?? 1) > 1;
   const hasLater = page?.nextFromSeq != null;
   const routeError = status?.lastRouteError ?? null;
@@ -389,10 +433,9 @@ function LiveTranscriptAppController({
 
   useEffect(() => {
     if (!pendingAutoStart || !conciergeReady) return;
+    if (capture.phase !== "idle" && capture.phase !== "paused") return;
     setPendingAutoStart(false);
-    if (capture.phase === "idle" || capture.phase === "paused") {
-      void capture.start(canResume);
-    }
+    void capture.start(canResume);
   }, [pendingAutoStart, conciergeReady, capture.phase, capture.start, canResume]);
 
   const autoAttach =
@@ -418,28 +461,46 @@ function LiveTranscriptAppController({
   }, [api, view.refreshReadiness]);
 
   const triggerSend = useCallback(() => {
-    if (!canTrigger) return;
-    setFeedback(null);
-    void view.mutate(async (signal) => {
-      const outcome = await api.trigger(signal);
-      if (outcome.forwarded) setFeedback("Sent.");
-      else if (outcome.reason === "no_unread_speech") setFeedback("Nothing new to send.");
-      else setFeedback("Nothing actionable in latest speech.");
-    });
-  }, [api, canTrigger, view]);
+    if (blockedReason) {
+      setFeedback(blockedReason);
+      return;
+    }
+    setFeedback("Sending\u2026");
+    let executed = false;
+    void view
+      .mutate(async (signal) => {
+        executed = true;
+        try {
+          const outcome = await api.trigger(signal);
+          if (outcome.forwarded) setFeedback("Sent.");
+          else if (outcome.reason === "no_unread_speech") setFeedback("Nothing new to send.");
+          else setFeedback("Nothing actionable in latest speech.");
+        } catch (failure) {
+          if (!signal.aborted) {
+            setFeedback(formatTriggerFailure(failure));
+          }
+          throw failure;
+        }
+      })
+      .then((ok) => {
+        if (!ok && !executed) {
+          setFeedback("Wait for the current request to finish.");
+        }
+      });
+  }, [api, blockedReason, view]);
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.code !== "Enter" || !event.shiftKey || event.altKey) return;
       const mod = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      if (!mod || !canTrigger) return;
+      if (!mod) return;
       event.preventDefault();
       event.stopPropagation();
       triggerSend();
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [canTrigger, triggerSend]);
+  }, [triggerSend]);
 
   useEffect(() => () => thoughtsAbortRef.current?.abort(), []);
 
@@ -504,6 +565,9 @@ function LiveTranscriptAppController({
       reviewing,
       hasUnread,
       canTrigger,
+      triggerBlockedReason: blockedReason,
+      ackedSeq: acked ?? 0,
+      forwardCount: resolvedForwards?.length ?? 0,
       autoResume,
       externalTargetTitle,
       externalTabs,
@@ -522,8 +586,10 @@ function LiveTranscriptAppController({
     }),
     [
       active,
+      acked,
       attachTrigger,
       autoResume,
+      blockedReason,
       canResume,
       canTrigger,
       capture.phase,
@@ -547,6 +613,7 @@ function LiveTranscriptAppController({
       page?.gaps.length,
       page?.nextFromSeq,
       page?.rows,
+      resolvedForwards?.length,
       retryRange,
       reviewing,
       routeError,
@@ -561,7 +628,6 @@ function LiveTranscriptAppController({
 
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
-  const snapshotVersionRef = useRef(0);
   const pushInFlightRef = useRef(false);
   const pushPendingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -580,10 +646,11 @@ function LiveTranscriptAppController({
     }
     pushInFlightRef.current = true;
     const drain = () => {
-      const version = ++snapshotVersionRef.current;
+      const version = ++nextGlobalSnapshotVersion;
       const envelope: LiveTranscriptSnapshot = {
         ...snapshotRef.current,
         snapshotVersion: version,
+        snapshotEpoch: snapshotEpochRef.current,
       };
       void postWorkspaceAppMessage(app.app_id, envelope, LIVE_TRANSCRIPT_HANDLE)
         .catch(() => {})
@@ -688,18 +755,37 @@ function LiveTranscriptAppController({
         thoughtsAbortRef.current?.abort();
         const controller = new AbortController();
         thoughtsAbortRef.current = controller;
-        void api
-          .epoch(mapped.epoch, mapped.offset, controller.signal)
-          .then((response) => {
+        const tabTitles: Record<string, string> = {};
+        for (const candidate of Object.values(tabs)) {
+          tabTitles[candidate.id] = displayTitleForTab(candidate);
+        }
+        const requestPromise: Promise<LiveTranscriptThoughtsPayload> =
+          mapped.epoch === "local"
+            ? api.trainingLog(40, controller.signal).then((summary) => ({
+                kind: "thoughts",
+                epoch: mapped.epoch,
+                forwardId: mapped.forwardId ?? null,
+                offset: 0,
+                nextOffset: null,
+                items: trainingLogToThoughtItems(
+                  summary.recentSamples ?? [],
+                  tabTitles,
+                  mapped.forwardId,
+                ),
+                error: null,
+              }))
+            : api.epoch(mapped.epoch, mapped.offset, controller.signal).then((response) => ({
+                kind: "thoughts",
+                epoch: mapped.epoch,
+                forwardId: mapped.forwardId ?? null,
+                offset: mapped.offset,
+                nextOffset: response.nextOffset,
+                items: scopedThoughtItems(response.rows.slice(0, THOUGHTS_PAGE_SIZE), mapped.epoch),
+                error: null,
+              }));
+        void requestPromise
+          .then((out) => {
             if (controller.signal.aborted) return;
-            const out: LiveTranscriptThoughtsPayload = {
-              kind: "thoughts",
-              epoch: mapped.epoch,
-              offset: mapped.offset,
-              nextOffset: response.nextOffset,
-              items: scopedThoughtItems(response.rows.slice(0, THOUGHTS_PAGE_SIZE), mapped.epoch),
-              error: null,
-            };
             void postWorkspaceAppMessage(app.app_id, out, LIVE_TRANSCRIPT_HANDLE).catch(() => {});
           })
           .catch((failure) => {
@@ -707,6 +793,7 @@ function LiveTranscriptAppController({
             const out: LiveTranscriptThoughtsPayload = {
               kind: "thoughts",
               epoch: mapped.epoch,
+              forwardId: mapped.forwardId ?? null,
               offset: mapped.offset,
               nextOffset: null,
               items: [],

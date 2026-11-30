@@ -260,8 +260,13 @@ export function useLiveTranscriptCapture(options: CaptureOptions) {
         await recording.transport.pause(admitted.lease, ++recording.sequence, marker, AbortSignal.timeout(30_000));
         resumable.current = { tabId: recording.tabId, identity: recording.identity };
       }
-      retire(recording, recording.failure ? "error" : "paused", recording.failure);
-      if (!recording.failure) resumeOnFocus();
+      const nextPhase: CapturePhase = recording.failure
+        ? "error"
+        : latest.current.tabId !== recording.tabId
+          ? "idle"
+          : "paused";
+      retire(recording, nextPhase, recording.failure);
+      if (!recording.failure && nextPhase === "paused") resumeOnFocus();
     } catch (failure) {
       fail(recording, failure);
     }
@@ -336,6 +341,14 @@ export function useLiveTranscriptCapture(options: CaptureOptions) {
     if (latest.current.autoResume && autoPending.current && isSameTab(resumable.current)
       && eligible() && !owned.current && !permission.current) void start(true);
   }, []);
+
+  useEffect(() => {
+    setError(null);
+    setProvisional("");
+    if (!owned.current) {
+      setPhase("idle");
+    }
+  }, [tabId, identity]);
 
   useEffect(() => {
     mounted.current = true;

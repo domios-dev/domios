@@ -41,6 +41,7 @@ import { relayTarget } from "../../lib/webApi";
 import { Button } from "../shared/Button";
 import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { AppIcon, controllerTabLabel } from "./appIcons";
+import { formatStopAppError } from "./sidebarAppMenu";
 import { useSeamlessAppFrame } from "./useSeamlessAppFrame";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
@@ -400,7 +401,7 @@ export function WorkspaceAppView({
       await closeWorkspaceApp(app.app_id);
       onStop?.();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
+      setActionError(formatStopAppError(app.title, err));
     } finally {
       setBusyAction(null);
     }
@@ -595,11 +596,6 @@ export function WorkspaceAppView({
               title={activeNotice.text}
             >
               {activeNotice.text}
-            </span>
-          )}
-          {actionError && (
-            <span role="alert" className="workspace-app-notice is-warn" title={actionError}>
-              {actionError}
             </span>
           )}
           {backendProblemText && (
@@ -898,24 +894,23 @@ export function WorkspaceAppView({
               </div>
             )}
 
-            {!isFloating && (
-              <div ref={moreAnchorRef} className="workspace-app-popover-anchor">
-                <button
-                  type="button"
-                  data-testid="workspace-app-more-trigger"
-                  className="workspace-app-ico-btn"
-                  aria-label="More actions"
-                  title="More actions"
-                  aria-haspopup="menu"
-                  aria-expanded={moreMenuOpen}
-                  onClick={() => {
-                    const next = !moreMenuOpen;
-                    closeAllMenus();
-                    setMoreMenuOpen(next);
-                  }}
-                >
-                  <MoreVertical size={14} strokeWidth={2} aria-hidden="true" />
-                </button>
+            <div ref={moreAnchorRef} className="workspace-app-popover-anchor">
+              <button
+                type="button"
+                data-testid="workspace-app-more-trigger"
+                className={`workspace-app-ico-btn${isFloating || isStackedDock ? " is-sm" : ""}`}
+                aria-label="More actions"
+                title="More actions"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                onClick={() => {
+                  const next = !moreMenuOpen;
+                  closeAllMenus();
+                  setMoreMenuOpen(next);
+                }}
+              >
+                <MoreVertical size={14} strokeWidth={2} aria-hidden="true" />
+              </button>
                 {moreMenuOpen && (
                   <div
                     role="menu"
@@ -1103,8 +1098,7 @@ export function WorkspaceAppView({
                     </div>
                   </form>
                 )}
-              </div>
-            )}
+            </div>
 
             {!isDetached && mode !== "full" && (
               <button
@@ -1132,6 +1126,15 @@ export function WorkspaceAppView({
             </div>
           )}
         </header>
+
+      {actionError && (
+        <div role="alert" data-testid="workspace-app-action-error" className="workspace-app-action-error">
+          <span>{actionError}</span>
+          <button type="button" className="workspace-app-ico-btn is-sm" aria-label="Dismiss error" onClick={() => setActionError(null)}>
+            <X size={12} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       <div className="workspace-app-iframe-wrap">
         {resolvedUrls ? (

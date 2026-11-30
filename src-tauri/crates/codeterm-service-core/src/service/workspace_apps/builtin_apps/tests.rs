@@ -27,7 +27,7 @@ fn fixture_with_two_tabs() -> (ServiceFixture, String, String, String) {
 }
 
 #[test]
-fn live_transcript_builtin_lists_launches_one_per_tab_and_protects_system_slug() {
+fn live_transcript_builtin_singleton_moves_across_tabs_and_protects_system_slug() {
     let (fixture, ws_id, tab_a, tab_b) = fixture_with_two_tabs();
     let registry = fixture.service.workspace_apps();
 
@@ -99,12 +99,13 @@ fn live_transcript_builtin_lists_launches_one_per_tab_and_protects_system_slug()
         .expect("relaunch on tab a returns same instance");
     assert_eq!(second_a.app_id, first_a.app_id);
 
-    let inst_b = registry
+    // Launching on another tab moves the single global instance to tab_b (same app_id).
+    let moved_b = registry
         .launch(
             &fixture.service,
             None,
             LaunchWorkspaceAppRequest {
-                workspace_id: Some(ws_id),
+                workspace_id: Some(ws_id.clone()),
                 scope: Some(AppScope::Tab {
                     tab_id: tab_b.clone(),
                 }),
@@ -112,8 +113,29 @@ fn live_transcript_builtin_lists_launches_one_per_tab_and_protects_system_slug()
             },
             0,
         )
-        .expect("launch on tab b");
-    assert_ne!(inst_b.app_id, first_a.app_id);
+        .expect("launch on tab b moves singleton");
+    assert_eq!(moved_b.app_id, first_a.app_id);
+    assert_eq!(
+        moved_b.scope,
+        AppScope::Tab {
+            tab_id: tab_b.clone()
+        }
+    );
+    assert_eq!(moved_b.controller_tab_id.as_deref(), Some(tab_b.as_str()));
+    assert_eq!(moved_b.controller_tab_title.as_deref(), Some("Agent"));
+
+    let active_after_move = registry
+        .list(&fixture.service, &ListAppsFilter::default())
+        .expect("list apps after move")
+        .active;
+    assert_eq!(active_after_move.len(), 1);
+    assert_eq!(active_after_move[0].app_id, first_a.app_id);
+    assert_eq!(
+        active_after_move[0].scope,
+        AppScope::Tab {
+            tab_id: tab_b.clone()
+        }
+    );
 
     let unbind_err = registry
         .bind(
@@ -128,18 +150,50 @@ fn live_transcript_builtin_lists_launches_one_per_tab_and_protects_system_slug()
         .unwrap_err();
     assert!(matches!(unbind_err, WorkspaceAppError::BadRequest(_)));
 
-    let dup_bind_err = registry
+    // Rebinding back to tab_a works on the single instance.
+    let rebound_a = registry
         .bind(
             &fixture.service,
             None,
             &first_a.app_id,
             BindWorkspaceAppRequest {
-                controller_tab_id: Some(tab_b),
+                controller_tab_id: Some(tab_a.clone()),
                 scope: None,
             },
         )
-        .unwrap_err();
-    assert!(matches!(dup_bind_err, WorkspaceAppError::BadRequest(_)));
+        .expect("rebind singleton back to tab a");
+    assert_eq!(rebound_a.app_id, first_a.app_id);
+    assert_eq!(
+        rebound_a.scope,
+        AppScope::Tab {
+            tab_id: tab_a.clone()
+        }
+    );
+
+    // Closing removes the singleton completely; relaunching starts a fresh app_id.
+    registry
+        .close(&fixture.service, None, &first_a.app_id)
+        .expect("close live transcript");
+    assert!(registry
+        .list(&fixture.service, &ListAppsFilter::default())
+        .expect("list after close")
+        .active
+        .is_empty());
+    let fresh = registry
+        .launch(
+            &fixture.service,
+            None,
+            LaunchWorkspaceAppRequest {
+                workspace_id: Some(ws_id),
+                scope: Some(AppScope::Tab {
+                    tab_id: tab_b.clone(),
+                }),
+                slug: LIVE_TRANSCRIPT_SLUG.to_string(),
+            },
+            0,
+        )
+        .expect("relaunch after close creates fresh instance");
+    assert_ne!(fresh.app_id, first_a.app_id);
 
     let delete_err = registry
         .delete_saved(&fixture.service, None, None, LIVE_TRANSCRIPT_SLUG)

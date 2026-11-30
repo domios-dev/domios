@@ -765,6 +765,24 @@ function upsertActiveInCache(instance: ActiveAppInstance): void {
   const peerKey = currentPeerKey();
   upsertActiveIntoEntry(GLOBAL_ENTRY_ID, instance, peerKey);
   if (instance.workspace_id) upsertActiveIntoEntry(instance.workspace_id, instance, peerKey);
+  for (const entry of entries.values()) {
+    if (
+      entry.peerKey === peerKey &&
+      entry.entryId !== GLOBAL_ENTRY_ID &&
+      entry.entryId !== instance.workspace_id &&
+      entry.snapshot.active.some((item) => item.app_id === instance.app_id)
+    ) {
+      updateEntry(
+        entry.entryId,
+        {
+          ...entry.snapshot,
+          active: entry.snapshot.active.filter((item) => item.app_id !== instance.app_id),
+          error: null,
+        },
+        peerKey,
+      );
+    }
+  }
 }
 
 function removeActiveFromCache(appId: string): string[] {

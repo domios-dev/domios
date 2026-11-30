@@ -48,6 +48,7 @@ import {
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
+import { stopWorkspaceAppById } from "../Apps/sidebarAppMenu";
 
 import {
   addableTeamRoles,
@@ -330,8 +331,9 @@ export function SidebarWorkspaceTabs({
     workspaceAppsSelectionStore.openApp(workspaceId, appId);
   }, []);
   const closeBoundApp = useLatestCallback((appId: string) => {
-    void closeWorkspaceAppRow(appId).catch(() => undefined);
-  }, []);
+    const title = activeApps.find((item) => item.app_id === appId)?.title;
+    void stopWorkspaceAppById(appId, title, closeWorkspaceAppRow);
+  }, [activeApps]);
   const sharedRow = {
     workspaceId: ws.id,
     activeTabId: wsActiveTabId,

@@ -203,6 +203,32 @@ function makeTranscriptApi(tabId: string) {
       rows: [{ id: "t-1", type: "thinking", content: "Evaluating spoken request" } as never],
       nextOffset: null,
     })),
+    trainingLog: vi.fn(async () => ({
+      totalSamples: 1,
+      sendCount: 1,
+      ignoreCount: 0,
+      waitCount: 0,
+      recentSamples: [
+        {
+          sampleId: "sample-1",
+          ts: 2000,
+          source: "local_concierge",
+          provider: "local",
+          model: "small",
+          range: { fromSeq: 1, toSeq: 2 },
+          unreadRows: [{ seq: 2, dtMs: 0, text: "Second sentence." }],
+          decision: {
+            action: "send",
+            rationale: "Rows 2..2: direct command.",
+            targetTabId: tabId,
+            message: "Second sentence.",
+            sourceRange: { fromSeq: 2, toSeq: 2 },
+          },
+          forwardId: "f-1",
+          latencyMs: 320,
+        },
+      ],
+    })),
     attach: vi.fn(async () => {}),
     save: vi.fn(async () => ({ id: "mem-1" })),
     route: vi.fn(async () => ({ accepted: true })),
@@ -292,15 +318,24 @@ async function mountWorkspaceHarness() {
     list: vi.fn(async () => ({ active: [...activeApps], saved: [] })),
     launch: vi.fn(async (slug, scope, workspaceId) => {
       launchedCalls.push({ slug, scope, workspaceId });
-      const existing = activeApps.find(
-        (a) =>
-          a.slug === slug &&
-          a.scope?.kind === "tab" &&
-          scope.kind === "tab" &&
-          a.scope.tab_id === scope.tab_id,
-      );
-      if (existing) return existing;
       const tabId = scope.kind === "tab" ? scope.tab_id : "";
+      const existing =
+        slug === LIVE_TRANSCRIPT_SLUG
+          ? activeApps.find((a) => a.slug === slug)
+          : activeApps.find(
+              (a) =>
+                a.slug === slug &&
+                a.scope?.kind === "tab" &&
+                scope.kind === "tab" &&
+                a.scope.tab_id === scope.tab_id,
+            );
+      if (existing) {
+        existing.scope = scope;
+        existing.workspace_id = workspaceId ?? existing.workspace_id;
+        existing.controller_tab_id = tabId || null;
+        existing.controller_tab_title = tabId === "tab-a" ? "Shell" : "Agent";
+        return { ...existing };
+      }
       const inst: ActiveAppInstance = {
         app_id: `app_lt_${seq++}`,
         slug,
@@ -507,22 +542,49 @@ describe("Live Transcript built-in Workspace App", () => {
     expect(h.activeApps).toHaveLength(1);
   });
 
-  it("maintains strictly one instance per tab across multiple tabs", async () => {
+  it("enforces a single global Live Transcript instance, moves it to another tab preserving floating mode/rect, and hands over capture cleanly", async () => {
     const h = await mountWorkspaceHarness();
 
     await act(async () => {
       swipeUpMicButton("mouse");
     });
     await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(h.activeApps).toHaveLength(1);
+    const originalId = h.activeApps[0].app_id;
+    expect(h.activeApps[0].controller_tab_id).toBe("tab-a");
+    expect(captureControls.byTab.get("tab-a")?.phase).toBe("recording");
+
+    const customRect = { x: 180, y: 120, width: 440, height: 390 };
+    await act(async () => {
+      workspaceAppWindowStore.updateFloatingRect(originalId, customRect);
+    });
+
+    await act(async () => {
       document.querySelector<HTMLButtonElement>('[data-testid="switch-tab-b"]')?.click();
     });
     await act(async () => {
       swipeUpMicButton("touch");
     });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
 
-    expect(h.activeApps).toHaveLength(2);
-    expect(h.activeApps.map((a) => a.controller_tab_id)).toEqual(["tab-a", "tab-b"]);
-    expect(document.querySelectorAll('[data-testid="workspace-app-attachment-row"]')).toHaveLength(2);
+    // Strictly one global instance, same app_id moved to tab-b, floating mode & rect preserved.
+    expect(h.activeApps).toHaveLength(1);
+    expect(h.activeApps[0].app_id).toBe(originalId);
+    expect(h.activeApps[0].controller_tab_id).toBe("tab-b");
+    expect(h.activeApps[0].scope).toEqual({ kind: "tab", tab_id: "tab-b" });
+    expect(document.querySelectorAll('[data-testid="workspace-app-attachment-row"]')).toHaveLength(1);
+    const entry = workspaceAppWindowStore.get().entries[originalId];
+    expect(entry?.mode).toBe("floating");
+    expect(entry?.floating.x).toBe(customRect.x);
+    expect(entry?.floating.y).toBe(customRect.y);
+    expect(entry?.floating.width).toBe(customRect.width);
+    expect(entry?.floating.height).toBe(customRect.height);
+    expect(captureControls.byTab.get("tab-b")?.phase).toBe("recording");
   });
 
   it("preserves host capture & transcript across floating -> docked -> detached modes and intercepts bridge actions without agent chat", async () => {

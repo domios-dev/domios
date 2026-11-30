@@ -270,6 +270,47 @@ impl WorkspaceAppsRegistry {
 
         let mut restored_count = 0usize;
         let mut touched_workspaces: Vec<String> = Vec::new();
+        let active_capture_owner = svc.live_capture_sessions().active_owner();
+
+        // Pre-select the single winning row per singleton built-in app so any
+        // leftover duplicate persisted rows are pruned cleanly on restore.
+        let mut singleton_winners: std::collections::HashMap<String, (bool, u64, String)> =
+            std::collections::HashMap::new();
+        {
+            let guard = self.inner.lock();
+            for entry in guard.active.values() {
+                if let Some(builtin_id) = builtin_apps::singleton_builtin_id(&entry.instance.source)
+                {
+                    singleton_winners.insert(
+                        builtin_id.to_string(),
+                        (true, u64::MAX, entry.instance.app_id.clone()),
+                    );
+                }
+            }
+        }
+        for row in &rows {
+            let Ok(decoded) = decode_row(row) else {
+                continue;
+            };
+            let Some(builtin_id) = builtin_apps::singleton_builtin_id(&decoded.source) else {
+                continue;
+            };
+            if scope_is_restorable(svc, &decoded.scope, row.controller_tab_id.as_deref()).is_err()
+                || !builtin_apps::builtin_exists(builtin_id)
+            {
+                continue;
+            }
+            let owns_capture = active_capture_owner.as_deref().is_some_and(
+                |owner| matches!(&decoded.scope, AppScope::Tab { tab_id } if tab_id == owner),
+            );
+            let candidate = (owns_capture, row.created_at, row.app_id.clone());
+            let replace = singleton_winners
+                .get(builtin_id)
+                .is_none_or(|best| candidate > *best);
+            if replace {
+                singleton_winners.insert(builtin_id.to_string(), candidate);
+            }
+        }
 
         for row in rows {
             if self.inner.lock().active.contains_key(&row.app_id) {
@@ -282,6 +323,20 @@ impl WorkspaceAppsRegistry {
                     continue;
                 }
             };
+            if let Some(builtin_id) = builtin_apps::singleton_builtin_id(&decoded.source) {
+                let is_winner = singleton_winners
+                    .get(builtin_id)
+                    .is_some_and(|(_, _, winner_id)| winner_id == &row.app_id);
+                if !is_winner {
+                    drop_unrestorable_row(
+                        svc,
+                        &storage,
+                        &row.app_id,
+                        "duplicate singleton built-in app instance",
+                    );
+                    continue;
+                }
+            }
             if let Err(reason) =
                 scope_is_restorable(svc, &decoded.scope, row.controller_tab_id.as_deref())
             {
