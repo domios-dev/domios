@@ -99,7 +99,7 @@ export function resolveAppCardDrop(source: AppCardSource, scope: AppScope): AppC
   if (source.kind === "running") {
     return sameAppScope(resolveAppScope(source.app), scope) ? { kind: "noop" } : { kind: "bind", appId: source.app.app_id, scope };
   }
-  if (source.app.source.kind === "builtin") {
+  if (source.app.source?.kind === "builtin") {
     return { kind: "launch", slug: source.app.slug, scope };
   }
   return { kind: savedAppMatchesScope(source.app, scope) ? "launch" : "install-launch", slug: source.app.slug, scope };
@@ -111,7 +111,7 @@ export function appCardTarget(id: string, data: SortableGroupData | undefined, s
     ? { kind: "tab", tab_id: id.slice(4) }
     : data.group === "app-scope-drop" ? data.targetScope
     : data.group === "app-owner-drop" ? { kind: "general" } : undefined;
-  if (scope && source?.app.source.kind === "builtin" && source.app.source.id === "live-transcript" && scope.kind !== "tab") {
+  if (scope && source?.app.source?.kind === "builtin" && source.app.source.id === "live-transcript" && scope.kind !== "tab") {
     return;
   }
   if (scope && source?.kind === "running" && sameAppScope(resolveAppScope(source.app), scope)) return;
