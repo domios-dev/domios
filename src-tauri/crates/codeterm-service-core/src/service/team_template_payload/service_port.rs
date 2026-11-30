@@ -3,13 +3,14 @@ use std::path::{Path, PathBuf};
 use codeterm_team_package::{MemoryKind, PackageMemory};
 
 use super::{
-    automation_port, deferred, knowledge_dir, mem_kind, AutomationItem, Landed, PayloadPort,
-    SkillFolder, TeamMemory,
+    automation_port, deferred, mem_kind, AppSetupSpec, AutomationItem, CollectedTeamApp, Landed,
+    PayloadPort, SkillFolder, TeamBundledAppSpec, TeamMemory,
 };
 use crate::mem::backend::WriteContext;
 use crate::mem::{MemScope, NewMemItem};
 use crate::service::plan::plan_skills::{create_plan_skill, list_plan_skills, NewPlanSkill};
 use crate::service::plan::PlanError;
+use crate::service::workspace_apps::{self, AppScope, WorkspaceAppSource};
 use crate::service::ServiceContext;
 
 const ACTOR: &str = "system:team-templates";
@@ -23,6 +24,118 @@ const MEMORY_KINDS: [(MemoryKind, &str); 3] = [
 ];
 /// Chats and session history belong to the people who had them; bake leaves them behind.
 const HISTORY_KINDS: [&str; 3] = ["conversation", "daily", "summary"];
+
+const STRIPPED_APP_DIRS: &[&str] = &[
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "target",
+    ".git",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".parcel-cache",
+    ".cache",
+    "dist-cache",
+];
+
+const STRIPPED_APP_FILES: &[&str] = &[".DS_Store", "Thumbs.db"];
+
+fn is_stripped_app_file(name: &str) -> bool {
+    STRIPPED_APP_FILES.contains(&name) || name.ends_with(".pyc") || name.ends_with(".pyo")
+}
+
+/// Reads an app directory for portable packaging, stripping dependency/build/VCS artifacts
+/// and host-local `domios-app.json`. Reports `(files, stripped_node_modules)`.
+pub(super) fn read_app_tree(root: &Path) -> Result<(Vec<(String, Vec<u8>)>, bool), String> {
+    let mut out = Vec::new();
+    let mut stripped_node_modules = false;
+    if !root.is_dir() {
+        return Ok((out, false));
+    }
+    codeterm_util::safe_tree::refuse_linked_ancestors(root)?;
+    let mut pending = vec![(root.to_path_buf(), String::new())];
+    while let Some((dir, prefix)) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let metadata = std::fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+            if codeterm_util::safe_tree::is_link(&metadata) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if metadata.is_dir() {
+                if name == "node_modules" {
+                    stripped_node_modules = true;
+                    continue;
+                }
+                if STRIPPED_APP_DIRS.contains(&name.as_str()) {
+                    continue;
+                }
+                let relative = if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                pending.push((entry.path(), relative));
+            } else if metadata.is_file() {
+                if (prefix.is_empty() && name == workspace_apps::store::MANIFEST_FILE)
+                    || is_stripped_app_file(&name)
+                {
+                    continue;
+                }
+                let relative = if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                if metadata.len() > MAX_TREE_FILE_BYTES {
+                    return Err(format!("`{relative}` exceeds {MAX_TREE_FILE_BYTES} bytes"));
+                }
+                if out.len() >= MAX_TREE_FILES {
+                    return Err(format!("more than {MAX_TREE_FILES} files under one folder"));
+                }
+                out.push((
+                    relative,
+                    std::fs::read(entry.path()).map_err(|error| error.to_string())?,
+                ));
+            }
+        }
+    }
+    out.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok((out, stripped_node_modules))
+}
+
+fn inferred_node_setup(
+    has_backend: bool,
+    stripped_node_modules: bool,
+    files: &[(String, Vec<u8>)],
+) -> Option<AppSetupSpec> {
+    if !has_backend || !stripped_node_modules {
+        return None;
+    }
+    let pkg_json = files
+        .iter()
+        .find(|(path, _)| path == "package.json")
+        .map(|(_, bytes)| bytes.as_slice())?;
+    let parsed: serde_json::Value = serde_json::from_slice(pkg_json).ok()?;
+    let has_deps = parsed
+        .get("dependencies")
+        .and_then(|deps| deps.as_object())
+        .is_some_and(|map| !map.is_empty());
+    if !has_deps {
+        return None;
+    }
+    let has_lockfile = files.iter().any(|(path, _)| path == "package-lock.json");
+    let subcmd = if has_lockfile { "ci" } else { "install" };
+    Some(AppSetupSpec {
+        command: "npm".to_string(),
+        args: vec![subcmd.to_string(), "--omit=dev".to_string()],
+    })
+}
 
 pub(super) struct ServicePort<'a> {
     pub svc: &'a ServiceContext,
@@ -147,13 +260,21 @@ pub(super) fn install_plan_skill(
     Ok(())
 }
 
+fn knowledge_dir_in(data_dir: &Path, team_id: &str) -> PathBuf {
+    data_dir.join("teams").join(team_id).join("knowledge")
+}
+
 impl PayloadPort for ServicePort<'_> {
     fn write_file(&self, team_id: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
-        write_under(&knowledge_dir(team_id), path, bytes)
+        write_under(
+            &knowledge_dir_in(&self.svc.agent_pad_data_dir, team_id),
+            path,
+            bytes,
+        )
     }
 
     fn files(&self, team_id: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
-        read_tree(&knowledge_dir(team_id))
+        read_tree(&knowledge_dir_in(&self.svc.agent_pad_data_dir, team_id))
     }
 
     fn seed_memory(&self, team_id: &str, memory: &PackageMemory) -> Result<(), String> {
@@ -267,5 +388,79 @@ impl PayloadPort for ServicePort<'_> {
             Some(port) => port.list(team_id),
             None => Ok(Vec::new()),
         }
+    }
+
+    fn apps(&self, team_id: &str) -> Result<Vec<CollectedTeamApp>, String> {
+        let mut collected = Vec::new();
+        for app in workspace_apps::store::list_all_saved_apps(&self.svc.agent_pad_data_dir) {
+            if app.bundled_by_plugin.is_some() {
+                continue;
+            }
+            let belongs_to_team = matches!(&app.scope, AppScope::Team { team_id: id } if id == team_id)
+                || app.bundled_by_team.as_deref() == Some(team_id)
+                || app
+                    .installed_scopes
+                    .iter()
+                    .any(|scope| matches!(scope, AppScope::Team { team_id: id } if id == team_id));
+            if !belongs_to_team {
+                continue;
+            }
+            let WorkspaceAppSource::Dir { path, entry } = &app.source else {
+                continue;
+            };
+            let canonical_root = Path::new(path)
+                .canonicalize()
+                .map_err(|error| format!("app `{}` directory unreadable: {error}", app.slug))?;
+            let (files, stripped_node_modules) = read_app_tree(&canonical_root)?;
+            if files.is_empty() {
+                continue;
+            }
+            let setup = inferred_node_setup(app.backend.is_some(), stripped_node_modules, &files);
+            let backend = app.backend.clone().map(|mut spec| {
+                if let Some(raw_cwd) = spec.cwd.as_deref() {
+                    let cwd_path = Path::new(raw_cwd);
+                    if cwd_path.is_absolute() {
+                        if let Ok(canon_cwd) = cwd_path.canonicalize() {
+                            if canon_cwd == canonical_root {
+                                spec.cwd = Some(".".to_string());
+                            } else if let Ok(rel) = canon_cwd.strip_prefix(&canonical_root) {
+                                spec.cwd = Some(rel.to_string_lossy().replace('\\', "/"));
+                            }
+                        }
+                    }
+                }
+                spec
+            });
+            collected.push(CollectedTeamApp {
+                spec: TeamBundledAppSpec {
+                    slug: app.slug.clone(),
+                    title: app.title,
+                    description: app.description,
+                    icon: app.icon,
+                    dir: format!("apps/{}", app.slug),
+                    entry: entry.clone(),
+                    auto_open: false,
+                    open_handles: app.open_handles,
+                    backend,
+                    setup,
+                },
+                files,
+            });
+        }
+        collected.sort_by(|left, right| left.spec.slug.cmp(&right.spec.slug));
+        Ok(collected)
+    }
+
+    fn install_bundled_app(
+        &self,
+        team_id: &str,
+        spec: &TeamBundledAppSpec,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<(), String> {
+        self.svc
+            .workspace_apps()
+            .register_team_bundled_app(self.svc, team_id, spec, files)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 }

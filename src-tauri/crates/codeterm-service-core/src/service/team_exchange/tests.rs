@@ -716,3 +716,6 @@ fn import_report_retains_the_checked_package_format() {
         assert_eq!(report.format, format);
     }
 }
+
+#[path = "domios_apps_tests.rs"]
+mod domios_apps_tests;

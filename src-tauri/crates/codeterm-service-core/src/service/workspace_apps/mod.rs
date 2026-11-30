@@ -5,6 +5,7 @@ pub mod registry;
 mod registry_ops;
 pub mod scope;
 pub mod store;
+mod team_apps;
 pub mod types;
 pub mod validation;
 
