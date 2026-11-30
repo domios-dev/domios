@@ -805,7 +805,7 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
     expect(readRememberedDetachedApps()[0]?.detached).toBe(false);
   });
 
-  it("auto-restores remembered detached apps on startup without duplicating already-open OS windows and launches saved apps", async () => {
+  it("reopens OS windows only for daemon-reported running app_ids without duplicating open windows or launching by slug", async () => {
     const mockNative = createMockNativeAdapter(true);
     __setNativeAppWindowsAdapterForTest(mockNative.adapter);
 
@@ -820,13 +820,6 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
       app_id: "app-running-restore",
       slug: "running-restore",
       title: "Running Restore",
-      scope: { kind: "general" },
-      controller_tab_id: null,
-    });
-    const launchedSavedApp = makeActiveApp({
-      app_id: "app-newly-launched",
-      slug: "saved-dashboard",
-      title: "Saved Dashboard",
       scope: { kind: "general" },
       controller_tab_id: null,
     });
@@ -876,7 +869,9 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
       height: 640,
     });
 
-    const launchSpy = vi.fn(async () => launchedSavedApp);
+    const launchSpy = vi.fn(async () => {
+      throw new Error("frontend must never launch apps on startup");
+    });
     __setWorkspaceAppsClientForTest({
       list: vi.fn(async () => ({ active: [alreadyOpenApp, runningNeedsWindow], saved: [] })),
       launch: launchSpy,
@@ -903,8 +898,8 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
     });
 
     expect(mockNative.listWindows).toHaveBeenCalledTimes(1);
-    expect(launchSpy).toHaveBeenCalledWith("saved-dashboard", { kind: "general" }, "ws-1");
-    // Already-open window must NOT be duplicated.
+    expect(launchSpy).not.toHaveBeenCalled();
+    expect(mockNative.openWindow).toHaveBeenCalledTimes(1);
     expect(mockNative.openWindow).not.toHaveBeenCalledWith(
       expect.objectContaining({ appId: alreadyOpenApp.app_id }),
     );
@@ -917,18 +912,9 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
         height: 720,
       }),
     );
-    expect(mockNative.openWindow).toHaveBeenCalledWith(
-      expect.objectContaining({
-        appId: launchedSavedApp.app_id,
-        x: 500,
-        y: 200,
-        width: 880,
-        height: 640,
-      }),
-    );
     expect(workspaceAppWindowStore.isDetached(alreadyOpenApp.app_id)).toBe(true);
     expect(workspaceAppWindowStore.isDetached(runningNeedsWindow.app_id)).toBe(true);
-    expect(workspaceAppWindowStore.isDetached(launchedSavedApp.app_id)).toBe(true);
+    expect(workspaceAppWindowStore.isDetached("old-id-before-restart")).toBe(false);
   });
 
   it("renders DetachedAppWindow standalone shell with Return to Domios redock handoff and closes when app disappears", async () => {

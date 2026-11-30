@@ -238,8 +238,8 @@ function AppInner() {
   useBackDismissal(mainView === "analytics" && analyticsAvailable, closeAnalytics);
   const activeViewTab = state.active_workspace_id ? state.activeTabIds[state.active_workspace_id] ?? undefined : undefined;
   const appsSelection = useWorkspaceAppsSelection(), appWindowState = useWorkspaceAppWindowState();
-  const workspaceAppsOpen = appsSelection.appsPanelWorkspaceId !== null || appsSelection.activeAppId !== null;
-  const workspaceAppsCoverMain = appsSelection.appsPanelWorkspaceId !== null || (appsSelection.activeAppId !== null && (appWindowState.entries[appsSelection.activeAppId]?.mode ?? "full") === "full");
+  const workspaceAppsOpen = appsSelection.activeAppId !== null;
+  const workspaceAppsCoverMain = appsSelection.activeAppId !== null && (appWindowState.entries[appsSelection.activeAppId]?.mode ?? "full") === "full";
   const lab = useAppearanceLabSession(mainView === "workspace" && !pluginViewId && !automationWorkspaceId && !workspaceMapWorkspaceId && !workspaceAppsCoverMain, activeViewTab, machineAppearance.peerId);
   const enterLab = useCallback((showWallpaper = false, proposal?: OpenAppearance) => {
     if (lockedRef.current) return;

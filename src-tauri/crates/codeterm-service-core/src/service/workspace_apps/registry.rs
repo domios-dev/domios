@@ -44,6 +44,7 @@ pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
+    pub(super) restored: std::sync::atomic::AtomicBool,
 }
 
 impl Drop for WorkspaceAppsRegistry {
@@ -237,7 +238,7 @@ impl WorkspaceAppsRegistry {
                 .unwrap_or_default()
         };
 
-        let removed_backends: Vec<Arc<ManagedBackend>> = {
+        let (closed_ids, removed_backends): (Vec<String>, Vec<Arc<ManagedBackend>>) = {
             let mut guard = self.inner.lock();
             let to_close: Vec<String> = guard
                 .active
@@ -264,11 +265,14 @@ impl WorkspaceAppsRegistry {
                 }
                 guard.order.retain(|item| item != id);
             }
-            backends
+            (to_close, backends)
         };
 
         for backend in removed_backends {
             backend.stop();
+        }
+        for id in &closed_ids {
+            self.persist_delete(svc, id);
         }
         emit_apps_changed(svc, "");
     }
@@ -757,6 +761,7 @@ impl WorkspaceAppsRegistry {
             self.attach_backend_exit_listener(svc, &app_id, &backend);
         }
 
+        self.persist_app(svc, &app_id);
         emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
     }
@@ -940,6 +945,7 @@ impl WorkspaceAppsRegistry {
             self.attach_backend_exit_listener(svc, &app_id, &backend);
         }
 
+        self.persist_app(svc, &app_id);
         emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
     }
@@ -979,6 +985,7 @@ impl WorkspaceAppsRegistry {
                 store::cleanup_ephemeral_dir(&svc.agent_pad_data_dir, &ephemeral);
             }
         }
+        self.persist_delete(svc, app_id);
         emit_apps_changed(svc, &entry.instance.workspace_id);
         Ok(entry.instance.app_id)
     }
@@ -1021,7 +1028,7 @@ impl WorkspaceAppsRegistry {
             }
         }
 
-        let (closed_any, removed_backends) = {
+        let (closed_ids, removed_backends) = {
             let mut guard = self.inner.lock();
             let matching: Vec<String> = guard
                 .active
@@ -1043,11 +1050,15 @@ impl WorkspaceAppsRegistry {
                 }
                 guard.order.retain(|item| item != id);
             }
-            (!matching.is_empty(), backends)
+            (matching, backends)
         };
+        let closed_any = !closed_ids.is_empty();
 
         for backend in removed_backends {
             backend.stop();
+        }
+        for id in &closed_ids {
+            self.persist_delete(svc, id);
         }
 
         let deleted_disk =
@@ -1069,6 +1080,9 @@ impl WorkspaceAppsRegistry {
 }
 
 mod lifecycle;
+mod persist;
 
+#[cfg(test)]
+mod persist_tests;
 #[cfg(test)]
 mod tests;

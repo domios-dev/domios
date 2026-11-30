@@ -341,15 +341,9 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
     });
     expect(floatSurface.getAttribute("data-app-focus-highlight")).toBeNull();
 
-    // Activating from Apps panel card also keeps mode floating and plays highlight.
+    // Re-activating via Store Apps card / openApp also keeps mode floating and replays highlight.
     await act(async () => {
-      workspaceAppsSelectionStore.openPanel("ws-1");
-    });
-    const openBtn = host.querySelector<HTMLButtonElement>(
-      `[data-testid="running-app-card-${appFloat.app_id}"] button`,
-    )!;
-    await act(async () => {
-      openBtn.click();
+      workspaceAppsSelectionStore.openApp("ws-1", appFloat.app_id);
     });
     expect(workspaceAppWindowStore.get().entries[appFloat.app_id].mode).toBe("floating");
     expect(floatSurface.getAttribute("data-app-focus-highlight")).toBe("true");

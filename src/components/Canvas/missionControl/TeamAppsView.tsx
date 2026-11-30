@@ -197,10 +197,9 @@ export function TeamAppsView({ teamId, workspaceId = "", onOpenApp }: TeamAppsVi
       data-testid="team-apps-view"
       aria-label="Team apps"
       className="team-apps-view"
-      data-sheet-open={selectedCard ? "true" : undefined}
     >
       <StoreSheetHostContext.Provider value={sheetHost}>
-        <div className="team-apps-scroll" data-sheet-open={selectedCard ? "true" : undefined}>
+        <div className="team-apps-scroll">
           {visibleError && (
             <div role="alert" className="team-apps-error">
               <span>{visibleError}</span>

@@ -281,6 +281,7 @@ impl WorkspaceAppsRegistry {
                     touched_workspaces.push(inst.workspace_id.clone());
                 }
                 emit_app_updated(svc, &inst);
+                self.persist_app(svc, id);
                 updated_instances.push(inst);
             }
         }
@@ -521,6 +522,7 @@ impl WorkspaceAppsRegistry {
             self.attach_backend_exit_listener(svc, &new_app_id, &backend);
         }
 
+        self.persist_app(svc, &new_app_id);
         emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
     }
@@ -823,6 +825,7 @@ impl WorkspaceAppsRegistry {
             entry.instance.clone()
         };
 
+        self.persist_app(svc, app_id);
         emit_apps_changed(svc, &updated.workspace_id);
         Ok(updated)
     }
@@ -856,6 +859,7 @@ impl WorkspaceAppsRegistry {
         };
         refresh_controller_title(svc, &mut updated);
         emit_app_updated(svc, &updated);
+        self.persist_app(svc, app_id);
         emit_apps_changed(svc, &updated.workspace_id);
         Ok(updated)
     }
@@ -965,6 +969,7 @@ impl WorkspaceAppsRegistry {
             )
         };
 
+        self.persist_app(svc, app_id);
         emit_app_state(svc, &response.app_id, &workspace_id, &response.state);
         emit_apps_changed(svc, &workspace_id);
         Ok(response)
@@ -1090,6 +1095,7 @@ impl WorkspaceAppsRegistry {
         }
         refresh_controller_title(svc, &mut updated);
         emit_app_updated(svc, &updated);
+        self.persist_app(svc, app_id);
         emit_apps_changed(svc, &updated.workspace_id);
         Ok(updated)
     }

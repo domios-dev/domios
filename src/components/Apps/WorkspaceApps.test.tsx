@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
-import { clearRelayTarget, setRelayTarget, WebApiError } from "../../lib/webApi";
+import { clearRelayTarget, setRelayTarget } from "../../lib/webApi";
 import {
   __resetWorkspaceAppsStoreForTest,
   __seedAllAppsForTest,
@@ -31,7 +31,6 @@ import { WorkspaceNavigationActions } from "../Sidebar/WorkspaceNavigationAction
 import { APP_ICON_KEYS, AppIcon } from "./appIcons";
 import { DetachedAppWindow } from "./DetachedAppWindow";
 import { WorkspaceAppAttachmentRow } from "./WorkspaceAppAttachmentRow";
-import { WorkspaceAppsPanel } from "./WorkspaceAppsPanel";
 import {
   ScopedAppsSidebarSection,
   resetScopedAppsDisclosureForTest,
@@ -435,7 +434,6 @@ describe("Scoped Apps sidebar surfaces", () => {
       openBtn?.click();
     });
     expect(workspaceAppsSelectionStore.get()).toEqual({
-      appsPanelWorkspaceId: null,
       activeAppId: "app-bound",
       activeAppWorkspaceId: "ws-1",
     });
@@ -614,103 +612,6 @@ describe("Scoped Apps sidebar surfaces", () => {
       pointerCoordinates: { x: 20, y: 96 },
     } as unknown as Parameters<typeof sameGroupCollision>[0]);
     expect(hitTab.map((c) => c.id)).toEqual([`${TAB_PREFIX}tab-reviewer`]);
-  });
-});
-
-describe("WorkspaceAppsPanel", () => {
-  it("shows empty state when workspace has no running or saved apps", async () => {
-    __setWorkspaceAppsClientForTest({
-      list: vi.fn(async () => ({ active: [], saved: [] })),
-    });
-
-    const host = await renderNode(<WorkspaceAppsPanel workspaceId="ws-empty" workspaceName="Empty" />);
-    expect(host.querySelector('[data-testid="workspace-apps-empty"]')).not.toBeNull();
-    expect(host.textContent).toContain("Just-in-Time apps");
-  });
-
-  it("manages running and saved apps, including 409 already-running launch and delete confirmation", async () => {
-    const running = makeActiveApp({
-      app_id: "app-live",
-      slug: "tracker",
-      title: "Issue Tracker",
-      saved: false,
-      controller_tab_id: "tab-1",
-      controller_tab_title: "Builder",
-    });
-    const saved = makeSavedApp({
-      id: "s-2",
-      slug: "kanban",
-      title: "Kanban Board",
-      source: { kind: "url", url: "http://127.0.0.1:3000" },
-    });
-    const saveSpy = vi.fn(async () => ({ ...running, saved: true, slug: "issue-tracker" }));
-    const launchSpy = vi.fn(async () => {
-      throw new WebApiError(
-        409,
-        "/api/apps/launch",
-        JSON.stringify({
-          error: "app_already_running",
-          app_id: "app-existing-kanban",
-          controller_tab_id: "tab-2",
-          controller_tab_title: "Reviewer",
-        }),
-      );
-    });
-    const deleteSpy = vi.fn(async () => undefined);
-    const listSpy = vi.fn(async () => ({ active: [running], saved: [saved] }));
-
-    __setWorkspaceAppsClientForTest({
-      list: listSpy,
-      save: saveSpy,
-      launch: launchSpy,
-      deleteSaved: deleteSpy,
-    });
-
-    const openedApps: string[] = [];
-    const host = await renderNode(
-      <WorkspaceAppsPanel
-        workspaceId="ws-1"
-        workspaceName="Project"
-        onOpenApp={(id) => openedApps.push(id)}
-      />,
-    );
-
-    expect(host.textContent).toContain("Controlled by Builder");
-    expect(host.textContent).toContain("Local Server");
-
-    const launchBtn = host.querySelector<HTMLButtonElement>('[data-testid="saved-app-launch-kanban"]');
-    await act(async () => {
-      launchBtn?.click();
-    });
-    expect(launchSpy).toHaveBeenCalledWith("kanban", { kind: "general" }, "ws-1");
-    expect(openedApps).toEqual(["app-existing-kanban"]);
-
-    const saveBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Save");
-    await act(async () => {
-      saveBtn?.click();
-    });
-    const form = host.querySelector("form");
-    await act(async () => {
-      form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
-    expect(saveSpy).toHaveBeenCalledWith("app-live", { title: "Issue Tracker", slug: "tracker" });
-
-    const deleteBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Delete");
-    await act(async () => {
-      deleteBtn?.click();
-    });
-    const confirmDelete = Array.from(host.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Confirm delete",
-    );
-    await act(async () => {
-      confirmDelete?.click();
-    });
-    expect(deleteSpy).toHaveBeenCalledWith("kanban");
-
-    await act(async () => {
-      emitDaemonEvent("workspace-apps-changed", { workspace_id: "ws-1" });
-    });
-    expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });
 

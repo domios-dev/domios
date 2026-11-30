@@ -553,7 +553,8 @@ impl WorkspaceAppsRegistry {
         let team_scope = AppScope::Team {
             team_id: team_id.to_string(),
         };
-        let (backends, ephemeral_dirs, workspaces): (
+        let (closed_ids, backends, ephemeral_dirs, workspaces): (
+            Vec<String>,
             Vec<Arc<ManagedBackend>>,
             Vec<PathBuf>,
             Vec<String>,
@@ -585,13 +586,16 @@ impl WorkspaceAppsRegistry {
                 }
                 guard.order.retain(|item| item != id);
             }
-            (backends, ephemerals, workspaces)
+            (to_close, backends, ephemerals, workspaces)
         };
         for backend in backends {
             backend.stop();
         }
         for dir in ephemeral_dirs {
             store::cleanup_ephemeral_dir(&svc.agent_pad_data_dir, &dir);
+        }
+        for id in &closed_ids {
+            self.persist_delete(svc, id);
         }
         let cleaned = cleanup_team_bundled_apps(&svc.agent_pad_data_dir, team_id)?;
         for ws_id in workspaces {
@@ -780,16 +784,25 @@ impl WorkspaceAppsRegistry {
         emit_apps_changed(svc, &workspace_id);
 
         if spec.auto_open {
-            self.launch(
-                svc,
-                None,
-                LaunchWorkspaceAppRequest {
-                    workspace_id: (!workspace_id.is_empty()).then_some(workspace_id),
-                    scope: Some(team_scope),
-                    slug: saved_app.slug.clone(),
-                },
-                0,
-            )?;
+            let already_running = {
+                let guard = self.inner.lock();
+                guard.active.values().any(|entry| {
+                    entry.instance.slug.as_deref() == Some(saved_app.slug.as_str())
+                        && entry.instance.scope == team_scope
+                })
+            };
+            if !already_running {
+                self.launch(
+                    svc,
+                    None,
+                    LaunchWorkspaceAppRequest {
+                        workspace_id: (!workspace_id.is_empty()).then_some(workspace_id),
+                        scope: Some(team_scope),
+                        slug: saved_app.slug.clone(),
+                    },
+                    0,
+                )?;
+            }
         }
 
         Ok(saved_app)
