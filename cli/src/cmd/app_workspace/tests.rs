@@ -80,6 +80,49 @@ fn open_request_with_url_omits_dir_and_entry_and_rejects_conflicting_dir() {
     assert!(body["dir"].is_null());
     assert_eq!(body["url"], "http://127.0.0.1:5173");
     assert!(body["entry"].is_null());
+    assert!(body.get("watch_path").is_none());
+
+    let watched_action = parse_action(&[
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "Vite Watched",
+        "--icon",
+        "monitor",
+        "--description",
+        "Local Vite dev server",
+        "--url",
+        "http://127.0.0.1:5173",
+        "--watch-path",
+        "src",
+    ]);
+    let cwd = Path::new(if cfg!(windows) {
+        r"C:\work\proj"
+    } else {
+        "/work/proj"
+    });
+    let watched_req = build_request(&watched_action, cwd).unwrap();
+    let watched_body = watched_req.body.unwrap();
+    assert_eq!(
+        watched_body["watch_path"],
+        cwd.join("src").to_string_lossy().as_ref()
+    );
+
+    assert!(Cli::try_parse_from([
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "Watch Without Url",
+        "--icon",
+        "box",
+        "--description",
+        "Missing --url",
+        "--watch-path",
+        "./src",
+    ])
+    .is_err());
 
     assert!(Cli::try_parse_from([
         "domios",

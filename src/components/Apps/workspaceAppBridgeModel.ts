@@ -47,6 +47,7 @@ export interface DomiosInitMessage {
   title: string;
   controllerTabId: string | null;
   openHandles: string[];
+  state: unknown;
   theme: DomiosAppTheme;
 }
 
@@ -78,17 +79,25 @@ export interface DomiosAppPayloadMessage {
   payload: unknown;
 }
 
-export function buildAppIframeUrl(serveUrl: string, revision: number): string {
+export function buildAppIframeUrl(
+  serveUrl: string,
+  revision: number,
+  reloadNonce = 0,
+): string {
   try {
     const parsed = new URL(serveUrl);
     parsed.searchParams.set("rev", String(revision));
+    if (reloadNonce > 0) {
+      parsed.searchParams.set("reload", String(reloadNonce));
+    }
     return parsed.toString();
   } catch {
     const hashIndex = serveUrl.indexOf("#");
     const base = hashIndex >= 0 ? serveUrl.slice(0, hashIndex) : serveUrl;
     const hash = hashIndex >= 0 ? serveUrl.slice(hashIndex) : "";
     const sep = base.includes("?") ? "&" : "?";
-    return `${base}${sep}rev=${encodeURIComponent(String(revision))}${hash}`;
+    const noncePart = reloadNonce > 0 ? `&reload=${encodeURIComponent(String(reloadNonce))}` : "";
+    return `${base}${sep}rev=${encodeURIComponent(String(revision))}${noncePart}${hash}`;
   }
 }
 
@@ -171,18 +180,19 @@ export function resolveWorkspaceAppIframeUrl(
   app: Pick<ActiveAppInstance, "app_id" | "source" | "serve_url" | "revision">,
   peerId: string | null,
   localAppOrigin: string | null,
+  reloadNonce = 0,
 ): { serveUrl: string; iframeUrl: string } | null {
   if (!peerId) {
     return {
       serveUrl: app.serve_url,
-      iframeUrl: buildAppIframeUrl(app.serve_url, app.revision),
+      iframeUrl: buildAppIframeUrl(app.serve_url, app.revision, reloadNonce),
     };
   }
   if (!localAppOrigin) return null;
   const serveUrl = buildMeshAppServeUrl(localAppOrigin, peerId, app);
   return {
     serveUrl,
-    iframeUrl: buildAppIframeUrl(serveUrl, app.revision),
+    iframeUrl: buildAppIframeUrl(serveUrl, app.revision, reloadNonce),
   };
 }
 
@@ -225,6 +235,7 @@ export function buildDomiosInitMessage(app: ActiveAppInstance): DomiosInitMessag
     title: app.title,
     controllerTabId: app.controller_tab_id,
     openHandles: Array.isArray(app.open_handles) ? [...app.open_handles] : [],
+    state: app.state ?? null,
     theme: collectDomiosTheme(),
   };
 }

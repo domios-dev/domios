@@ -14,6 +14,7 @@ import {
   BookmarkPlus,
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   ExternalLink,
   Link2,
@@ -37,7 +38,9 @@ import {
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { relayTarget } from "../../lib/webApi";
+import { Button } from "../shared/Button";
 import { AppIcon, controllerTabLabel } from "./appIcons";
+import { useSeamlessAppFrame } from "./useSeamlessAppFrame";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
@@ -47,6 +50,7 @@ import type {
   WorkspaceAppWindowMode,
 } from "./workspaceAppWindowModel";
 import "./workspaceApps.css";
+import "./appFrameSwap.css";
 
 export interface WorkspaceAppAgentTab {
   id: string;
@@ -110,6 +114,7 @@ export function WorkspaceAppView({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [handlesOpen, setHandlesOpen] = useState(false);
+  const [stalePopoverOpen, setStalePopoverOpen] = useState(false);
   const [saveTitle, setSaveTitle] = useState(app.title);
   const [saveSlug, setSaveSlug] = useState(app.slug ?? slugifyAppTitle(app.title));
   const [handlesDraft, setHandlesDraft] = useState((app.open_handles ?? []).join(", "));
@@ -126,6 +131,10 @@ export function WorkspaceAppView({
   const bindAnchorRef = useRef<HTMLDivElement | null>(null);
   const moreAnchorRef = useRef<HTMLDivElement | null>(null);
   const saveAnchorRef = useRef<HTMLDivElement | null>(null);
+  const staleAnchorRef = useRef<HTMLDivElement | null>(null);
+  const pendingIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const pendingReadyRef = useRef<() => void>(() => {});
+  const activeReadyRef = useRef<() => void>(() => {});
   const localNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -175,14 +184,56 @@ export function WorkspaceAppView({
   const controllerLabel = controllerTabLabel(app, tabTitles);
   const scopeLabel = controllerLabel ?? (workspaceName?.trim() || "General");
   const resolvedUrls = useMemo(
-    () => resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin),
-    [app, remotePeerId, localAppOrigin],
+    () => resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin, reloadNonce),
+    [app, remotePeerId, localAppOrigin, reloadNonce],
   );
   const bridgeApp = useMemo(
     () => (resolvedUrls ? { ...app, serve_url: resolvedUrls.serveUrl } : app),
     [app, resolvedUrls],
   );
-  const { iframeRef, handleIframeLoad, notice } = useWorkspaceAppBridge(bridgeApp, controllerLabel);
+  const { iframeRef, handleIframeLoad, notice } = useWorkspaceAppBridge(
+    bridgeApp,
+    controllerLabel,
+    {
+      pendingIframeRef,
+      onPendingReady: () => pendingReadyRef.current(),
+      onActiveReady: () => activeReadyRef.current(),
+    },
+  );
+  const iframeUrl = resolvedUrls?.iframeUrl ?? null;
+  const frameTarget = useMemo(() => {
+    if (!iframeUrl) return null;
+    const identityKey = `${app.app_id}:${remotePeerId ?? "self"}`;
+    return {
+      identityKey,
+      frameKey: `${identityKey}:${app.revision}:${reloadNonce}`,
+      src: iframeUrl,
+    };
+  }, [app.app_id, app.revision, remotePeerId, reloadNonce, iframeUrl]);
+  const {
+    frames,
+    hairline,
+    failedReload,
+    reducedMotionActive,
+    bindFrameRef,
+    handleFrameLoad,
+    handleFrameError,
+    handlePendingReady,
+    handleActiveReady,
+    handleExitingTransitionEnd,
+    handleHairlineTransitionEnd,
+  } = useSeamlessAppFrame({
+    target: frameTarget,
+    activeIframeRef: iframeRef,
+    pendingIframeRef,
+    onFrameReady: handleIframeLoad,
+  });
+  pendingReadyRef.current = handlePendingReady;
+  activeReadyRef.current = handleActiveReady;
+
+  useEffect(() => {
+    if (!failedReload) setStalePopoverOpen(false);
+  }, [failedReload]);
 
   const openHandlesSignature = (app.open_handles ?? []).join(",");
 
@@ -196,7 +247,7 @@ export function WorkspaceAppView({
   }, [app.app_id, openHandlesSignature]);
 
   useEffect(() => {
-    if (!bindMenuOpen && !moreMenuOpen && !saveOpen && !handlesOpen) return;
+    if (!bindMenuOpen && !moreMenuOpen && !saveOpen && !handlesOpen && !stalePopoverOpen) return;
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
       if (bindMenuOpen && bindAnchorRef.current && target && !bindAnchorRef.current.contains(target)) {
@@ -220,6 +271,14 @@ export function WorkspaceAppView({
       ) {
         setSaveOpen(false);
       }
+      if (
+        stalePopoverOpen &&
+        staleAnchorRef.current &&
+        target &&
+        !staleAnchorRef.current.contains(target)
+      ) {
+        setStalePopoverOpen(false);
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -227,6 +286,7 @@ export function WorkspaceAppView({
         setMoreMenuOpen(false);
         setSaveOpen(false);
         setHandlesOpen(false);
+        setStalePopoverOpen(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -235,13 +295,14 @@ export function WorkspaceAppView({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [bindMenuOpen, moreMenuOpen, saveOpen, handlesOpen]);
+  }, [bindMenuOpen, moreMenuOpen, saveOpen, handlesOpen, stalePopoverOpen]);
 
   const closeAllMenus = () => {
     setBindMenuOpen(false);
     setMoreMenuOpen(false);
     setSaveOpen(false);
     setHandlesOpen(false);
+    setStalePopoverOpen(false);
   };
 
   const handleBind = async (controllerTabId: string | null) => {
@@ -374,6 +435,20 @@ export function WorkspaceAppView({
     }
   };
 
+  const renderReloadBtn = (className: string) => (
+    <button
+      type="button"
+      data-testid="workspace-app-reload-btn"
+      className={className}
+      aria-label="Reload app"
+      title="Reload app"
+      disabled={busyAction === "reload"}
+      onClick={() => void handleReload()}
+    >
+      <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />
+    </button>
+  );
+
   return (
     <div
       data-testid="workspace-app-view"
@@ -412,10 +487,9 @@ export function WorkspaceAppView({
               disabled={busyAction === "bind"}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() => {
-                setMoreMenuOpen(false);
-                setSaveOpen(false);
-                setHandlesOpen(false);
-                setBindMenuOpen((open) => !open);
+                const next = !bindMenuOpen;
+                closeAllMenus();
+                setBindMenuOpen(next);
               }}
             >
               {controllerLabel && (
@@ -457,6 +531,58 @@ export function WorkspaceAppView({
               </div>
             )}
           </div>
+
+          {failedReload && (
+            <div ref={staleAnchorRef} className="workspace-app-popover-anchor">
+              <button
+                type="button"
+                data-testid="workspace-app-stale-status"
+                className="app-frame-stale-btn"
+                aria-haspopup="dialog"
+                aria-expanded={stalePopoverOpen}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => {
+                  const next = !stalePopoverOpen;
+                  closeAllMenus();
+                  setStalePopoverOpen(next);
+                }}
+              >
+                <span className="app-frame-stale-dot" aria-hidden="true" />
+                <span>Not updated</span>
+              </button>
+              {stalePopoverOpen && (
+                <div
+                  role="dialog"
+                  data-testid="workspace-app-stale-popover"
+                  aria-label="Reload failed"
+                  className="workspace-app-popover is-align-left app-frame-stale-popover"
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  <p className="app-frame-stale-message">
+                    Couldn&rsquo;t load the latest version of {app.title}.
+                  </p>
+                  <Button
+                    variant="outline"
+                    className="app-frame-reload-btn"
+                    disabled={busyAction === "reload"}
+                    onClick={() => {
+                      setStalePopoverOpen(false);
+                      void handleReload();
+                    }}
+                  >
+                    Reload
+                  </Button>
+                  <details className="app-frame-stale-details">
+                    <summary className="app-frame-stale-summary">
+                      <ChevronRight size={12} aria-hidden="true" className="app-frame-stale-chevron" />
+                      <span>Details</span>
+                    </summary>
+                    <pre className="app-frame-stale-pre">{failedReload.detail}</pre>
+                  </details>
+                </div>
+              )}
+            </div>
+          )}
 
           {activeNotice && (
             <span
@@ -549,17 +675,7 @@ export function WorkspaceAppView({
                   </button>
                 )}
                 <span className="workspace-app-sep-v" aria-hidden="true" />
-                <button
-                  type="button"
-                  data-testid="workspace-app-reload-btn"
-                  className="workspace-app-ico-btn"
-                  aria-label="Reload app"
-                  title="Reload app"
-                  disabled={busyAction === "reload"}
-                  onClick={() => void handleReload()}
-                >
-                  <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
+                {renderReloadBtn("workspace-app-ico-btn")}
               </>
             )}
 
@@ -639,17 +755,7 @@ export function WorkspaceAppView({
                     <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  data-testid="workspace-app-reload-btn"
-                  className={dockedBtnClass}
-                  aria-label="Reload app"
-                  title="Reload app"
-                  disabled={busyAction === "reload"}
-                  onClick={() => void handleReload()}
-                >
-                  <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
+                {renderReloadBtn(dockedBtnClass)}
               </>
             )}
 
@@ -724,17 +830,7 @@ export function WorkspaceAppView({
                 >
                   <ArrowDownLeft size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  data-testid="workspace-app-reload-btn"
-                  className="workspace-app-ico-btn"
-                  aria-label="Reload app"
-                  title="Reload app"
-                  disabled={busyAction === "reload"}
-                  onClick={() => void handleReload()}
-                >
-                  <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
+                {renderReloadBtn("workspace-app-ico-btn")}
               </>
             )}
 
@@ -748,10 +844,9 @@ export function WorkspaceAppView({
                   title="Save to workspace"
                   aria-expanded={saveOpen}
                   onClick={() => {
-                    setBindMenuOpen(false);
-                    setMoreMenuOpen(false);
-                    setHandlesOpen(false);
-                    setSaveOpen((open) => !open);
+                    const next = !saveOpen;
+                    closeAllMenus();
+                    setSaveOpen(next);
                   }}
                 >
                   <BookmarkPlus size={14} strokeWidth={1.8} aria-hidden="true" />
@@ -811,10 +906,9 @@ export function WorkspaceAppView({
                   aria-haspopup="menu"
                   aria-expanded={moreMenuOpen}
                   onClick={() => {
-                    setBindMenuOpen(false);
-                    setSaveOpen(false);
-                    setHandlesOpen(false);
-                    setMoreMenuOpen((open) => !open);
+                    const next = !moreMenuOpen;
+                    closeAllMenus();
+                    setMoreMenuOpen(next);
                   }}
                 >
                   <MoreVertical size={14} strokeWidth={2} aria-hidden="true" />
@@ -1023,21 +1117,51 @@ export function WorkspaceAppView({
             )}
             {windowChromeEnd}
           </div>
+          {hairline !== "hidden" && (
+            <div
+              data-testid="workspace-app-reload-hairline"
+              data-state={hairline}
+              className={`app-frame-hairline${hairline === "leaving" ? " is-leaving" : ""}${reducedMotionActive ? " is-reduced-motion" : ""}`}
+              aria-hidden="true"
+              onTransitionEnd={(event) => handleHairlineTransitionEnd(event.propertyName)}
+            >
+              <span className="app-frame-hairline-bar" />
+            </div>
+          )}
         </header>
 
       <div className="workspace-app-iframe-wrap">
         {resolvedUrls ? (
-          <iframe
-            ref={iframeRef}
-            key={`${app.app_id}:${remotePeerId ?? "self"}:${app.revision}:${reloadNonce}`}
-            src={resolvedUrls.iframeUrl}
-            title={app.title}
-            className={`workspace-app-iframe${pointerShieldActive ? " is-pointer-shielded" : ""}`}
-            style={pointerShieldActive ? { pointerEvents: "none" } : undefined}
-            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox"
-            allow="autoplay; fullscreen; pointer-lock"
-            onLoad={handleIframeLoad}
-          />
+          frames.map((frame) => {
+            const isPending = frame.role === "pending";
+            const isExiting = frame.role === "exiting";
+            return (
+              <iframe
+                key={frame.key}
+                ref={bindFrameRef(frame.role, frame.key)}
+                src={frame.src}
+                title={app.title}
+                data-frame-role={frame.role}
+                aria-hidden={isPending || isExiting ? true : undefined}
+                tabIndex={isPending || isExiting ? -1 : undefined}
+                className={`workspace-app-iframe is-layered is-${frame.role}${pointerShieldActive ? " is-pointer-shielded" : ""}`}
+                style={pointerShieldActive ? { pointerEvents: "none" } : undefined}
+                sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox"
+                allow="autoplay; fullscreen; pointer-lock"
+                onLoad={() => handleFrameLoad(frame.role, frame.key)}
+                onError={() => handleFrameError(frame.role, frame.key)}
+                onTransitionEnd={
+                  isExiting
+                    ? (event) => {
+                        if (event.target === event.currentTarget) {
+                          handleExitingTransitionEnd(frame.key, event.propertyName);
+                        }
+                      }
+                    : undefined
+                }
+              />
+            );
+          })
         ) : originError ? (
           <div role="alert" className="workspace-app-notice is-warn">
             {originError}

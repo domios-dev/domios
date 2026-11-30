@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
 import {
   setWorkspaceAppState,
@@ -23,15 +23,27 @@ export interface BridgeNotice {
   text: string;
 }
 
+export interface WorkspaceAppBridgeOptions {
+  pendingIframeRef?: RefObject<HTMLIFrameElement | null>;
+  onPendingReady?: () => void;
+  onActiveReady?: () => void;
+}
+
 export function useWorkspaceAppBridge(
   app: ActiveAppInstance,
   controllerLabel: string | null,
+  options?: WorkspaceAppBridgeOptions,
 ) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const appRef = useRef(app);
   appRef.current = app;
   const controllerLabelRef = useRef(controllerLabel);
   controllerLabelRef.current = controllerLabel;
+  const pendingIframeRef = options?.pendingIframeRef;
+  const onPendingReadyRef = useRef(options?.onPendingReady);
+  onPendingReadyRef.current = options?.onPendingReady;
+  const onActiveReadyRef = useRef(options?.onActiveReady);
+  onActiveReadyRef.current = options?.onActiveReady;
 
   const [notice, setNotice] = useState<BridgeNotice | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -112,15 +124,25 @@ export function useWorkspaceAppBridge(
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      const frameWindow = iframeRef.current?.contentWindow;
-      if (!frameWindow || event.source !== frameWindow) return;
       if (!event.data || typeof event.data !== "object") return;
       const data = event.data as Record<string, unknown>;
       if (!isAcceptedInboundProtocol(data.protocol)) return;
       const type = data.type;
       if (typeof type !== "string") return;
 
+      const pendingWindow = pendingIframeRef?.current?.contentWindow;
+      if (pendingWindow && event.source === pendingWindow) {
+        if (type === "domios:ready") {
+          onPendingReadyRef.current?.();
+        }
+        return;
+      }
+
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow || event.source !== frameWindow) return;
+
       if (type === "domios:ready") {
+        onActiveReadyRef.current?.();
         sendInit();
         return;
       }
@@ -160,7 +182,7 @@ export function useWorkspaceAppBridge(
     return () => {
       window.removeEventListener("message", onMessage);
     };
-  }, [sendInit, showNotice]);
+  }, [pendingIframeRef, sendInit, showNotice]);
 
   useEffect(() => {
     return () => {

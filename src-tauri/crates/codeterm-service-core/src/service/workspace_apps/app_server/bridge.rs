@@ -139,6 +139,9 @@ pub const BRIDGE_JS: &str = r#"(function () {
       if (Array.isArray(data.openHandles)) {
         api.openHandles = data.openHandles.slice();
       }
+      if (data.state !== undefined) {
+        api.state = data.state;
+      }
       if (data.theme && typeof data.theme === "object") {
         applyTheme(data.theme);
       }
@@ -180,6 +183,7 @@ pub const BRIDGE_JS: &str = r#"(function () {
     title: null,
     controllerTabId: null,
     openHandles: [],
+    state: null,
     theme: currentTheme,
     getTheme: function () {
       return snapshotTheme();
@@ -194,6 +198,7 @@ pub const BRIDGE_JS: &str = r#"(function () {
       post({ protocol: PROTOCOL, type: "domios:action", action: String(action), payload: payload });
     },
     setState: function (state) {
+      api.state = state;
       post({ protocol: PROTOCOL, type: "domios:state", state: state });
     },
     onMessage: function (cb) {

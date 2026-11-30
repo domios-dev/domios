@@ -640,6 +640,7 @@ fn agent_save_and_open_save_enforce_slug_ownership_and_bundled_by_team() {
             open_handles: None,
             bundled_by_team: None,
             backend: None,
+            watch_path: None,
         },
     );
     assert!(
@@ -658,6 +659,7 @@ fn agent_save_and_open_save_enforce_slug_ownership_and_bundled_by_team() {
             open_handles: None,
             bundled_by_team: Some(team_a.id.clone()),
             backend: None,
+            watch_path: None,
         },
     );
     assert!(

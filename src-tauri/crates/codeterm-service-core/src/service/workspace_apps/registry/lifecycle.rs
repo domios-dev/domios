@@ -4,13 +4,15 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::{
-    emit_app_updated, emit_apps_changed, now_epoch_ms, refresh_controller_title,
-    WorkspaceAppsRegistry,
+    clean_display_path, emit_app_updated, emit_apps_changed, now_epoch_ms,
+    refresh_controller_title, watch, WorkspaceAppsRegistry,
 };
 use crate::service::workspace_apps::backend::{start_backend_for_app, ManagedBackend};
+use crate::service::workspace_apps::scope;
 use crate::service::workspace_apps::store;
 use crate::service::workspace_apps::types::{
-    AppBackendRuntimeInfo, AppBackendStatus, AppScope, WorkspaceAppSource,
+    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendStatus, AppScope, WorkspaceAppError,
+    WorkspaceAppSource,
 };
 use crate::service::workspace_apps::validation::is_path_within;
 use crate::service::ServiceContext;
@@ -148,6 +150,7 @@ impl WorkspaceAppsRegistry {
                     };
                     if let Some(mut inst) = updated {
                         self.attach_backend_exit_listener(svc, &id, &new_backend);
+                        self.sync_app_watch(svc, &id, &inst.source);
                         refresh_controller_title(svc, &mut inst);
                         if !touched_workspaces.contains(&inst.workspace_id) {
                             touched_workspaces.push(inst.workspace_id.clone());
@@ -191,7 +194,7 @@ impl WorkspaceAppsRegistry {
         };
         let mut touched_workspaces: Vec<String> = Vec::new();
 
-        let (removed_backends, removed_ephemeral) = {
+        let (removed_ids, removed_backends, removed_ephemeral) = {
             let mut guard = self.inner.lock();
             let to_close: Vec<String> = guard
                 .active
@@ -218,9 +221,12 @@ impl WorkspaceAppsRegistry {
                 }
                 guard.order.retain(|item| item != id);
             }
-            (backends, ephemerals)
+            (to_close, backends, ephemerals)
         };
 
+        for id in &removed_ids {
+            self.unregister_app_watch(id);
+        }
         for backend in removed_backends {
             backend.stop();
         }
@@ -304,5 +310,60 @@ impl WorkspaceAppsRegistry {
         for ws_id in touched_workspaces {
             emit_apps_changed(svc, &ws_id);
         }
+    }
+
+    pub(crate) fn resolve_save_source(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        current: &ActiveAppInstance,
+        watch_path: Option<String>,
+        allowed_saved_dir: Option<&Path>,
+    ) -> Result<WorkspaceAppSource, WorkspaceAppError> {
+        let Some(raw_watch) = watch_path else {
+            return Ok(current.source.clone());
+        };
+        let WorkspaceAppSource::Url { url, .. } = &current.source else {
+            return Err(WorkspaceAppError::BadRequest(
+                "watch_path is only supported for 'url' app sources".into(),
+            ));
+        };
+        let (caller_tab_cwd, workspace_cwd) = {
+            let mux = svc.mux.read();
+            let tab_cwd = caller_tab_id.and_then(|id| mux.get_tab(id).and_then(|t| t.cwd.clone()));
+            let ws_cwd = mux
+                .get_workspace(&current.workspace_id)
+                .and_then(|w| w.cwd.clone());
+            (tab_cwd, ws_cwd)
+        };
+        let fallback_base = caller_tab_cwd
+            .as_deref()
+            .or(workspace_cwd.as_deref())
+            .map(PathBuf::from);
+        let canonical = watch::resolve_watch_path_dir(&raw_watch, fallback_base.as_deref())?;
+        if let Some(tab_id) = caller_tab_id {
+            let is_ephemeral = store::is_ephemeral_app_dir(&svc.agent_pad_data_dir, &canonical);
+            let target = scope::ResolvedTarget {
+                scope: current.scope.clone(),
+                workspace_id: current.workspace_id.clone(),
+                controller_tab_id: current.controller_tab_id.clone(),
+                controller_tab_title: current.controller_tab_title.clone(),
+                caller_tab_cwd,
+                workspace_cwd,
+            };
+            self.authorize_agent_dir(
+                svc,
+                &svc.agent_pad_data_dir,
+                tab_id,
+                &target,
+                &canonical,
+                is_ephemeral,
+                allowed_saved_dir,
+            )?;
+        }
+        Ok(WorkspaceAppSource::Url {
+            url: url.clone(),
+            watch_path: Some(clean_display_path(&canonical)),
+        })
     }
 }

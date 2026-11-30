@@ -150,6 +150,7 @@ impl WorkspaceAppsRegistry {
                 })
                 .collect()
         };
+        self.unregister_watches_under(saved_dir);
         for backend in backends {
             backend.stop();
         }
@@ -170,7 +171,7 @@ impl WorkspaceAppsRegistry {
                 let port = self.ensure_server_port(svc)?;
                 Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/"))
             }
-            WorkspaceAppSource::Url { url } => Ok(url.clone()),
+            WorkspaceAppSource::Url { url, .. } => Ok(url.clone()),
         }
     }
 
@@ -276,6 +277,7 @@ impl WorkspaceAppsRegistry {
                 guard.active.get(id).map(|entry| entry.instance.clone())
             };
             if let Some(mut inst) = maybe_instance {
+                self.sync_app_watch(svc, id, &inst.source);
                 refresh_controller_title(svc, &mut inst);
                 if !touched_workspaces.contains(&inst.workspace_id) {
                     touched_workspaces.push(inst.workspace_id.clone());
@@ -520,6 +522,7 @@ impl WorkspaceAppsRegistry {
         if let Some(backend) = backend_for_watch {
             self.attach_backend_exit_listener(svc, &new_app_id, &backend);
         }
+        self.sync_app_watch(svc, &new_app_id, &instance.source);
 
         emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
@@ -638,6 +641,14 @@ impl WorkspaceAppsRegistry {
         }
         let final_bundled = bundled_by_team.or(inherited_bundle);
 
+        let saved_dir = store::global_saved_app_dir(&svc.agent_pad_data_dir, &req.slug)?;
+        let resolved_source = self.resolve_save_source(
+            svc,
+            caller_tab_id,
+            &current,
+            req.watch_path,
+            Some(&saved_dir),
+        )?;
         let base_manifest = SavedWorkspaceApp {
             id: saved_id,
             slug: req.slug.clone(),
@@ -651,14 +662,13 @@ impl WorkspaceAppsRegistry {
             description,
             icon,
             open_handles,
-            source: current.source.clone(),
+            source: resolved_source,
             backend,
             protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,
             created_at,
             updated_at: now,
         };
 
-        let saved_dir = store::global_saved_app_dir(&svc.agent_pad_data_dir, &req.slug)?;
         let saved_app = match &current.source {
             WorkspaceAppSource::Dir { path, entry } => {
                 let (_, saved) = store::save_dir_app_with_hooks(

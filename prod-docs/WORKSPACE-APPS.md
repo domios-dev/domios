@@ -21,6 +21,7 @@ domios app open --title "Editor" --icon code --description "Project file editor"
 domios app open --title "PC Monitor" --icon monitor --description "Live host telemetry" --dir ./pc-monitor --backend-cmd node --backend-arg server.mjs --backend-mount /api --backend-health /api/health
 domios app open --title "Py Tool" --icon cpu --description "Backend-rendered Python app" --backend-cmd python3 --backend-arg server.py
 domios app open --title "Vite Dev" --icon monitor --description "Local Vite dev preview" --url http://127.0.0.1:5173
+domios app open --title "Vite Watched" --icon monitor --description "Local dev server with live watch" --url http://127.0.0.1:5173 --watch-path ./src
 domios app handles <APP_ID> --open-handle checkin --open-handle todo_done
 domios app handles <APP_ID> --clear
 domios app reload <APP_ID>
@@ -37,7 +38,7 @@ domios app close <APP_ID>
 Quick zero-boilerplate flow when building a fresh app:
 1. Run `domios app open --title "My Tool" --icon wrench --description "Interactive helper"` without `--dir` (agents default to `--scope tab` on themselves; pass `--scope team` for a shared team app or `--scope general` from a General tab). Domios allocates a managed ephemeral directory under `<data_dir>/runtime/apps/<app_id>/` and returns its path in `dir` alongside `app_id` and `serve_url`.
 2. Write `index.html` and any assets (`.js`, `.mjs`, `.css`, `.glb`, `.mp4`, `.wasm`, etc.) into that `dir`.
-3. Call `domios app reload <APP_ID>` to refresh the iframe (static responses send `Cache-Control: no-store`).
+3. Running `--dir` apps (including `--dir` + `--backend-cmd`) watch their served directory recursively (ignoring `.git`, `node_modules`, and dot-directories) and refresh seamlessly on file save without restarting a managed backend. `--url` apps keep their dev server/HMR untouched by default, or accept `--watch-path <DIR>` (persisted on save) to watch a local directory for live refresh. Call `domios app reload <APP_ID>` to force a reload on any source and restart a managed backend; the returned `revision` confirms the update landed (static responses send `Cache-Control: no-store`).
 4. Exchange structured state/messages with `domios app post` and `domios app state`.
 5. Keep it permanently in the global Apps catalog with `domios app save <APP_ID> --slug <SLUG>`, install it into another Team/General/Tab scope with `domios app install <SLUG> --scope <tab|team|general>`, or close it with `domios app close <APP_ID>`.
 
@@ -184,4 +185,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 9 -->
+<!-- revision: 10 -->

@@ -44,10 +44,12 @@ pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
+    pub(super) watchers: Mutex<Option<watch::AppWatchManager>>,
 }
 
 impl Drop for WorkspaceAppsRegistry {
     fn drop(&mut self) {
+        self.watchers.lock().take();
         let backends: Vec<Arc<ManagedBackend>> = {
             let mut guard = self.inner.lock();
             guard
@@ -74,7 +76,7 @@ pub(super) fn new_app_id() -> String {
     format!("app_{}", &hex[..8])
 }
 
-fn clean_display_path(path: &Path) -> String {
+pub(super) fn clean_display_path(path: &Path) -> String {
     codeterm_paths::strip_verbatim_prefix(&path.to_string_lossy())
 }
 
@@ -237,7 +239,7 @@ impl WorkspaceAppsRegistry {
                 .unwrap_or_default()
         };
 
-        let removed_backends: Vec<Arc<ManagedBackend>> = {
+        let (to_close, removed_backends): (Vec<String>, Vec<Arc<ManagedBackend>>) = {
             let mut guard = self.inner.lock();
             let to_close: Vec<String> = guard
                 .active
@@ -264,9 +266,12 @@ impl WorkspaceAppsRegistry {
                 }
                 guard.order.retain(|item| item != id);
             }
-            backends
+            (to_close, backends)
         };
 
+        for id in &to_close {
+            self.unregister_app_watch(id);
+        }
         for backend in removed_backends {
             backend.stop();
         }
@@ -450,7 +455,9 @@ impl WorkspaceAppsRegistry {
             .transpose()?;
         let save_slug = resolve_open_save_slug(req.save, req.slug.as_deref(), &title)?;
 
-        if req.source.is_some() && (req.dir.is_some() || req.url.is_some()) {
+        if req.source.is_some()
+            && (req.dir.is_some() || req.url.is_some() || req.watch_path.is_some())
+        {
             return Err(WorkspaceAppError::BadRequest(
                 "Specify either 'source' or 'dir'/'url', not both".into(),
             ));
@@ -458,6 +465,11 @@ impl WorkspaceAppsRegistry {
         if req.dir.is_some() && req.url.is_some() {
             return Err(WorkspaceAppError::BadRequest(
                 "Specify either 'dir' or 'url', not both".into(),
+            ));
+        }
+        if req.watch_path.is_some() && req.url.is_none() {
+            return Err(WorkspaceAppError::BadRequest(
+                "watch_path is only supported for 'url' app sources".into(),
             ));
         }
 
@@ -478,7 +490,10 @@ impl WorkspaceAppsRegistry {
                         .clone()
                         .unwrap_or_else(|| "index.html".to_string()),
                 }),
-                (None, Some(url)) => Some(WorkspaceAppSource::Url { url }),
+                (None, Some(url)) => Some(WorkspaceAppSource::Url {
+                    url,
+                    watch_path: req.watch_path,
+                }),
                 (None, None) if req.html.is_none() && backend_spec.is_some() => {
                     Some(WorkspaceAppSource::Backend)
                 }
@@ -489,7 +504,7 @@ impl WorkspaceAppsRegistry {
 
         let (source, serve_url, ephemeral_dir, created_temp_ephemeral, app_dir_opt) =
             match requested_source {
-                Some(WorkspaceAppSource::Url { url }) => {
+                Some(WorkspaceAppSource::Url { url, watch_path }) => {
                     if backend_spec.is_some() {
                         return Err(WorkspaceAppError::BadRequest(
                             "Managed backend cannot be combined with an external 'url' source"
@@ -498,9 +513,37 @@ impl WorkspaceAppsRegistry {
                     }
                     let forbidden = forbidden_ports(svc, api_port);
                     let validated = validate_local_url(&url, &forbidden)?;
+                    let resolved_watch_path = match watch_path {
+                        Some(raw_watch) => {
+                            let fallback_base = target
+                                .caller_tab_cwd
+                                .as_deref()
+                                .or(target.workspace_cwd.as_deref())
+                                .map(PathBuf::from);
+                            let canonical = watch::resolve_watch_path_dir(
+                                &raw_watch,
+                                fallback_base.as_deref(),
+                            )?;
+                            let is_ephemeral = store::is_ephemeral_app_dir(data_dir, &canonical);
+                            if let Some(tab_id) = caller_tab_id {
+                                self.authorize_agent_dir(
+                                    svc,
+                                    data_dir,
+                                    tab_id,
+                                    &target,
+                                    &canonical,
+                                    is_ephemeral,
+                                    allowed_saved_dir.as_deref(),
+                                )?;
+                            }
+                            Some(clean_display_path(&canonical))
+                        }
+                        None => None,
+                    };
                     (
                         WorkspaceAppSource::Url {
                             url: validated.clone(),
+                            watch_path: resolved_watch_path,
                         },
                         validated,
                         None,
@@ -756,13 +799,14 @@ impl WorkspaceAppsRegistry {
         if let Some(backend) = backend_for_watch {
             self.attach_backend_exit_listener(svc, &app_id, &backend);
         }
+        self.sync_app_watch(svc, &app_id, &instance.source);
 
         emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn authorize_agent_dir(
+    pub(super) fn authorize_agent_dir(
         &self,
         svc: &ServiceContext,
         data_dir: &Path,
@@ -856,7 +900,7 @@ impl WorkspaceAppsRegistry {
                     Some(dir_path),
                 )
             }
-            WorkspaceAppSource::Url { url } => {
+            WorkspaceAppSource::Url { url, watch_path } => {
                 if backend_spec.is_some() {
                     return Err(WorkspaceAppError::BadRequest(
                         "Managed backend cannot be combined with an external 'url' source".into(),
@@ -867,6 +911,7 @@ impl WorkspaceAppsRegistry {
                 (
                     WorkspaceAppSource::Url {
                         url: validated.clone(),
+                        watch_path,
                     },
                     validated,
                     None,
@@ -939,6 +984,7 @@ impl WorkspaceAppsRegistry {
         if let Some(backend) = backend_for_watch {
             self.attach_backend_exit_listener(svc, &app_id, &backend);
         }
+        self.sync_app_watch(svc, &app_id, &instance.source);
 
         emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
@@ -971,6 +1017,7 @@ impl WorkspaceAppsRegistry {
             )));
         };
 
+        self.unregister_app_watch(app_id);
         if let Some(backend) = entry.backend {
             backend.stop();
         }
@@ -1021,7 +1068,7 @@ impl WorkspaceAppsRegistry {
             }
         }
 
-        let (closed_any, removed_backends) = {
+        let (closed_ids, removed_backends) = {
             let mut guard = self.inner.lock();
             let matching: Vec<String> = guard
                 .active
@@ -1043,8 +1090,12 @@ impl WorkspaceAppsRegistry {
                 }
                 guard.order.retain(|item| item != id);
             }
-            (!matching.is_empty(), backends)
+            (matching, backends)
         };
+        let closed_any = !closed_ids.is_empty();
+        for id in &closed_ids {
+            self.unregister_app_watch(id);
+        }
 
         for backend in removed_backends {
             backend.stop();
@@ -1069,6 +1120,9 @@ impl WorkspaceAppsRegistry {
 }
 
 mod lifecycle;
+mod watch;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod watch_tests;

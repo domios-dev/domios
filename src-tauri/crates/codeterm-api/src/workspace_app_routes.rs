@@ -643,7 +643,7 @@ async fn serve_app_content(
             }
             None => app_server::backend_unavailable_response(None),
         },
-        WorkspaceAppSource::Url { url } => {
+        WorkspaceAppSource::Url { url, .. } => {
             let forbidden = state
                 .svc
                 .workspace_apps()
