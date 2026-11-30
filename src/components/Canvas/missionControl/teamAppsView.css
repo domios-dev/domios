@@ -16,16 +16,6 @@
   padding: 20px;
 }
 
-@media (min-width: 1200px) {
-  .team-apps-scroll {
-    transition: padding-right 200ms ease;
-  }
-
-  .team-apps-scroll[data-sheet-open="true"] {
-    padding-right: calc(440px + 20px);
-  }
-}
-
 .team-apps-error {
   display: flex;
   align-items: center;

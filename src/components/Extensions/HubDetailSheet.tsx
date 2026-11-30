@@ -1,6 +1,8 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronRight, Shield, X } from "lucide-react";
+import { Check, ChevronRight, Shield } from "lucide-react";
+import { SidePanelFrame } from "../Canvas/planView/SidePanelFrame";
+import { usePresence, type PresenceMotion } from "../Canvas/usePresence";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { iconTileStyle, StatusInline } from "./HubCard";
 import type { CardStatusKind } from "./storeModel";
@@ -9,6 +11,11 @@ import { monogramFor } from "./storeModel";
 export const StoreSheetHostContext = createContext<HTMLElement | null>(null);
 
 export type DetailSheetTab = "overview" | "settings";
+
+const STORE_SHEET_MOTION: PresenceMotion = {
+  enter: "ct-plan-side-panel-in",
+  exit: "ct-plan-side-panel-out",
+};
 
 const SHEET_TAB_OPTIONS: readonly SegmentedOption<DetailSheetTab>[] = [
   { value: "overview", label: "Overview" },
@@ -32,40 +39,7 @@ export interface SheetRowItem {
   icon?: ReactNode;
 }
 
-export function HubDetailSheet({
-  open,
-  title,
-  titleTestId,
-  subtitle,
-  headerExtra,
-  status,
-  statusLabel,
-  icon,
-  iconAccent,
-  onClose,
-  primaryAction,
-  secondaryActions = [],
-  note,
-  aboutTitle = "What it does",
-  description,
-  descriptionTestId,
-  capabilities = [],
-  accessTitle = "Access",
-  accessRows = [],
-  accessExtra,
-  usedByTitle = "Used by",
-  usedBy = [],
-  overviewExtra,
-  settingsTab,
-  versionSummary,
-  footerDangerAction,
-  footerNote,
-  activeTab: controlledTab,
-  onActiveTabChange,
-  children,
-  testId,
-  dataAttributes,
-}: {
+export interface HubDetailSheetProps {
   open: boolean;
   title: string;
   titleTestId?: string;
@@ -98,10 +72,129 @@ export function HubDetailSheet({
   children?: ReactNode;
   testId?: string;
   dataAttributes?: Record<string, string | undefined>;
-}) {
+}
+
+export function HubDetailSheet(props: HubDetailSheetProps) {
+  const { open, title, onClose, testId, dataAttributes } = props;
   const sheetHost = useContext(StoreSheetHostContext);
   const [internalTab, setInternalTab] = useState<DetailSheetTab>("overview");
   const [scrolled, setScrolled] = useState(false);
+
+  const lastOpenPropsRef = useRef<HubDetailSheetProps | null>(null);
+  if (open) {
+    lastOpenPropsRef.current = props;
+  }
+
+  const openerRef = useRef<HTMLElement | null>(null);
+  const finishExit = useCallback((panel: HTMLElement | null) => {
+    lastOpenPropsRef.current = null;
+    const opener = openerRef.current;
+    openerRef.current = null;
+    const active = document.activeElement;
+    const focusLeftBehind = !active || active === document.body || Boolean(panel?.contains(active));
+    if (opener?.isConnected && focusLeftBehind) {
+      opener.focus();
+    }
+  }, []);
+
+  const derivedKey = open
+    ? [
+        testId ?? "",
+        dataAttributes?.["data-plugin-id"] ??
+          dataAttributes?.["data-app-id"] ??
+          dataAttributes?.["data-team-id"] ??
+          "",
+        title,
+      ].join("|")
+    : null;
+
+  const presence = usePresence<string>(derivedKey, STORE_SHEET_MOTION, finishExit);
+
+  // Capture the opener before SidePanelFrame's layout effect moves focus into the panel.
+  const prevOpenKeyRef = useRef<string | null>(null);
+  if (derivedKey !== prevOpenKeyRef.current) {
+    prevOpenKeyRef.current = derivedKey;
+    if (derivedKey !== null && typeof document !== "undefined") {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        !presence.ref.current?.contains(active)
+      ) {
+        openerRef.current = active;
+      }
+    }
+  }
+
+  const [contentTrack, setContentTrack] = useState<{ key: string | null; replaced: boolean }>({
+    key: presence.item,
+    replaced: false,
+  });
+  if (presence.item !== contentTrack.key) {
+    setContentTrack({
+      key: presence.item,
+      replaced: contentTrack.key !== null && presence.item !== null && presence.state === "open",
+    });
+  }
+
+  useEffect(() => {
+    setInternalTab("overview");
+    setScrolled(false);
+  }, [presence.item]);
+
+  useEffect(() => {
+    if (!open || presence.state === "closing") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.key !== "Escape" && event.code !== "Escape") || event.defaultPrevented) return;
+      const target = event.target;
+      if (target instanceof Node && presence.ref.current?.contains(target)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')) {
+        return;
+      }
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, presence.state, presence.ref, onClose]);
+
+  const view = open ? props : lastOpenPropsRef.current;
+  if (!presence.state || !view) return null;
+
+  const {
+    title: viewTitle,
+    titleTestId,
+    subtitle,
+    headerExtra,
+    status,
+    statusLabel,
+    icon,
+    iconAccent,
+    onClose: viewOnClose,
+    primaryAction,
+    secondaryActions = [],
+    note,
+    aboutTitle = "What it does",
+    description,
+    descriptionTestId,
+    capabilities = [],
+    accessTitle = "Access",
+    accessRows = [],
+    accessExtra,
+    usedByTitle = "Used by",
+    usedBy = [],
+    overviewExtra,
+    settingsTab,
+    versionSummary,
+    footerDangerAction,
+    footerNote,
+    activeTab: controlledTab,
+    onActiveTabChange,
+    children,
+    testId: viewTestId,
+    dataAttributes: viewDataAttributes,
+  } = view;
 
   const hasSettings = Boolean(settingsTab);
   const activeTab: DetailSheetTab = hasSettings ? (controlledTab ?? internalTab) : "overview";
@@ -110,25 +203,8 @@ export function HubDetailSheet({
     onActiveTabChange?.(next);
   };
 
-  useEffect(() => {
-    setInternalTab("overview");
-    setScrolled(false);
-  }, [title, open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" || event.code === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   const hasActions = Boolean(primaryAction) || secondaryActions.length > 0;
+  const hasToolbar = hasActions || hasSettings;
   const isTwoActionSplit = Boolean(primaryAction) && secondaryActions.length === 1;
   const hasAccess = accessRows.length > 0 || Boolean(accessExtra);
 
@@ -181,69 +257,74 @@ export function HubDetailSheet({
     ) : null;
 
   const sheetNode = (
-    <aside
-      className="store-sheet"
-      role="dialog"
-      aria-label={`${title} details`}
-      data-testid={testId ?? "store-detail-sheet"}
-      data-scrolled={scrolled ? "true" : undefined}
-      {...dataAttributes}
-    >
-      <div className="store-sheet-sticky-top" data-scrolled={scrolled ? "true" : undefined}>
-        <div className="store-sheet-head">
-          <div
-            className={`store-icon-56${iconAccent ? " has-accent" : ""}`}
-            style={iconTileStyle(iconAccent)}
-            aria-hidden="true"
-          >
-            {icon ?? monogramFor(title)}
-          </div>
-          <div className="store-sheet-title-col">
-            <h3 className="store-sheet-title" data-testid={titleTestId}>
-              {title}
-            </h3>
-            <div className="store-sheet-sub">{subtitle}</div>
-            {headerExtra && <div className="store-sheet-header-extra">{headerExtra}</div>}
-            {status && (
-              <div className="store-sheet-status-line">
-                <StatusInline status={status} label={statusLabel} />
-              </div>
-            )}
-          </div>
-          <button
-            type="button"
-            className="store-sheet-close"
-            aria-label="Close details"
-            data-testid="store-sheet-close"
-            onClick={onClose}
-          >
-            <X size={15} aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="store-sheet-actions-desktop">{renderActions("desktop")}</div>
-
-        {hasSettings && (
-          <div className="store-sheet-tabs-wrap">
-            <Segmented
-              value={activeTab}
-              options={SHEET_TAB_OPTIONS}
-              onChange={setTab}
-              height={28}
-              className="store-sheet-tabs"
-              aria-label="Detail sections"
-              data-testid="store-sheet-tabs"
-            />
-          </div>
-        )}
-      </div>
-
-      <div
-        className="store-sheet-body"
-        onScroll={(event) => {
+    <div className="plan-side-panel-layer" data-testid="store-side-panel-layer">
+      <SidePanelFrame
+        panelRef={presence.ref}
+        state={presence.state}
+        label={`${viewTitle} details`}
+        closeLabel="Close details"
+        closeTestId="store-sheet-close"
+        onClose={viewOnClose}
+        contentKey={presence.item ?? undefined}
+        replaced={contentTrack.replaced}
+        className="store-sheet"
+        bodyClassName="store-sheet-body"
+        onBodyScroll={(event) => {
           const next = event.currentTarget.scrollTop > 0;
           if (next !== scrolled) setScrolled(next);
         }}
+        data-testid={viewTestId ?? "store-detail-sheet"}
+        data-scrolled={scrolled ? "true" : undefined}
+        data-has-toolbar={hasToolbar ? "true" : "false"}
+        {...viewDataAttributes}
+        title={
+          <div className="store-sheet-head">
+            <div
+              className={`store-icon-56${iconAccent ? " has-accent" : ""}`}
+              style={iconTileStyle(iconAccent)}
+              aria-hidden="true"
+            >
+              {icon ?? monogramFor(viewTitle)}
+            </div>
+            <div className="store-sheet-title-col">
+              <h3 className="store-sheet-title" data-testid={titleTestId}>
+                {viewTitle}
+              </h3>
+              <div className="store-sheet-sub">{subtitle}</div>
+              {headerExtra && <div className="store-sheet-header-extra">{headerExtra}</div>}
+              {status && (
+                <div className="store-sheet-status-line">
+                  <StatusInline status={status} label={statusLabel} />
+                </div>
+              )}
+            </div>
+          </div>
+        }
+        toolbar={
+          hasToolbar ? (
+            <div className="store-sheet-toolbar" data-scrolled={scrolled ? "true" : undefined}>
+              <div className="store-sheet-actions-desktop">{renderActions("desktop")}</div>
+              {hasSettings && (
+                <div className="store-sheet-tabs-wrap">
+                  <Segmented
+                    value={activeTab}
+                    options={SHEET_TAB_OPTIONS}
+                    onChange={setTab}
+                    height={28}
+                    className="store-sheet-tabs"
+                    aria-label="Detail sections"
+                    data-testid="store-sheet-tabs"
+                  />
+                </div>
+              )}
+            </div>
+          ) : undefined
+        }
+        footer={
+          hasActions ? (
+            <div className="store-sheet-actions-mobile">{renderActions("mobile")}</div>
+          ) : undefined
+        }
       >
         {activeTab === "overview" ? (
           <div className="store-sheet-overview" data-testid="store-sheet-overview">
@@ -360,10 +441,8 @@ export function HubDetailSheet({
             {settingsTab}
           </div>
         )}
-      </div>
-
-      {hasActions && <div className="store-sheet-actions-mobile">{renderActions("mobile")}</div>}
-    </aside>
+      </SidePanelFrame>
+    </div>
   );
 
   return sheetHost ? createPortal(sheetNode, sheetHost) : sheetNode;

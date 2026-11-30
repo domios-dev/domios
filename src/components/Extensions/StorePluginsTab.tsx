@@ -924,31 +924,35 @@ export function StorePluginsTab({
         ))
       )}
 
-      {selectedEntry ? (
-        <HubDetailSheet
-          open
-          title={selectedEntry.displayName}
-          titleTestId="extensions-plugin-name"
-          icon={<PluginIcon plugin={iconOf(selectedEntry)} size={28} />}
-          iconAccent={pluginBrandAccent(selectedEntry)}
-          subtitle={
+      <HubDetailSheet
+        open={Boolean(selectedEntry || selectedId)}
+        title={selectedEntry ? selectedEntry.displayName : selectedId ?? ""}
+        titleTestId={selectedEntry ? "extensions-plugin-name" : undefined}
+        icon={selectedEntry ? <PluginIcon plugin={iconOf(selectedEntry)} size={28} /> : undefined}
+        iconAccent={selectedEntry ? pluginBrandAccent(selectedEntry) : null}
+        subtitle={
+          selectedEntry ? (
             <span className="store-meta-line">
               <PluginMeta entry={selectedEntry} updateAvailable={selectedUpdatable} />
             </span>
-          }
-          status={selectedSheetStatus.status}
-          statusLabel={selectedSheetStatus.label}
-          onClose={() => onSelectId(null)}
-          testId="extensions-plugin-detail"
-          dataAttributes={{ "data-plugin-id": selectedEntry.id }}
-          primaryAction={selectedPrimaryAction}
-          activeTab={sheetTab}
-          onActiveTabChange={setSheetTab}
-          description={pluginOverviewDescription(selectedEntry)}
-          descriptionTestId="extensions-description"
-          capabilities={selectedCapabilities}
-          accessRows={selectedAccessRows}
-          accessExtra={
+          ) : selectedId ? (
+            <span>Unavailable</span>
+          ) : null
+        }
+        status={selectedEntry ? selectedSheetStatus.status : null}
+        statusLabel={selectedEntry ? selectedSheetStatus.label : undefined}
+        onClose={() => onSelectId(null)}
+        testId={selectedEntry ? "extensions-plugin-detail" : "extensions-detail-error"}
+        dataAttributes={selectedEntry ? { "data-plugin-id": selectedEntry.id } : undefined}
+        primaryAction={selectedEntry ? selectedPrimaryAction : null}
+        activeTab={selectedEntry ? sheetTab : undefined}
+        onActiveTabChange={selectedEntry ? setSheetTab : undefined}
+        description={selectedEntry ? pluginOverviewDescription(selectedEntry) : null}
+        descriptionTestId={selectedEntry ? "extensions-description" : undefined}
+        capabilities={selectedEntry ? selectedCapabilities : []}
+        accessRows={selectedEntry ? selectedAccessRows : []}
+        accessExtra={
+          selectedEntry ? (
             <>
               {selectedEntry.installed && (
                 <PluginPermissions
@@ -969,9 +973,11 @@ export function StorePluginsTab({
                 </li>
               )}
             </>
-          }
-          usedBy={[]}
-          overviewExtra={
+          ) : undefined
+        }
+        usedBy={[]}
+        overviewExtra={
+          selectedEntry ? (
             <>
               {selectedEntry.pendingReload && (
                 <section className="store-sheet-sec">
@@ -1036,42 +1042,38 @@ export function StorePluginsTab({
                 />
               )}
             </>
-          }
-          settingsTab={hasSettingsTab ? renderSettingsTab() : undefined}
-          versionSummary={
-            [
-              pluginVersionText(selectedEntry, selectedUpdatable) || "Unversioned",
-              selectedEntry.dev
-                ? "Workspace source"
-                : selectedEntry.channel
-                  ? `Channel: ${selectedEntry.channel}`
-                  : null,
-              selectedEntry.system ? "Core Domios plugin" : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          }
-          footerDangerAction={
-            canUninstall(selectedEntry) && confirmRemoveId !== selectedEntry.id
-              ? {
-                  label: "Uninstall",
-                  danger: true,
-                  disabled: selectedBusy,
-                  testId: "extensions-plugin-uninstall",
-                  pluginId: selectedEntry.id,
-                  onClick: () => setConfirmRemoveId(selectedEntry.id),
-                }
-              : null
-          }
-        />
-      ) : selectedId ? (
-        <HubDetailSheet
-          open
-          title={selectedId}
-          subtitle={<span>Unavailable</span>}
-          onClose={() => onSelectId(null)}
-          testId="extensions-detail-error"
-        >
+          ) : undefined
+        }
+        settingsTab={selectedEntry && hasSettingsTab ? renderSettingsTab() : undefined}
+        versionSummary={
+          selectedEntry
+            ? [
+                pluginVersionText(selectedEntry, selectedUpdatable) || "Unversioned",
+                selectedEntry.dev
+                  ? "Workspace source"
+                  : selectedEntry.channel
+                    ? `Channel: ${selectedEntry.channel}`
+                    : null,
+                selectedEntry.system ? "Core Domios plugin" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : null
+        }
+        footerDangerAction={
+          selectedEntry && canUninstall(selectedEntry) && confirmRemoveId !== selectedEntry.id
+            ? {
+                label: "Uninstall",
+                danger: true,
+                disabled: selectedBusy,
+                testId: "extensions-plugin-uninstall",
+                pluginId: selectedEntry.id,
+                onClick: () => setConfirmRemoveId(selectedEntry.id),
+              }
+            : null
+        }
+      >
+        {!selectedEntry && selectedId ? (
           <div className="store-sheet-sec">
             <InlineErrorNotice
               error={snapshotError ?? new Error(`Plugin details for ${selectedId} are unavailable.`)}
@@ -1080,8 +1082,8 @@ export function StorePluginsTab({
               actions={[{ label: "Retry", onClick: onRetrySnapshot }]}
             />
           </div>
-        </HubDetailSheet>
-      ) : null}
+        ) : null}
+      </HubDetailSheet>
       <div ref={glanceAnchorRef} className="store-glance-anchor" aria-hidden="true" />
       {selectedEntry && glanceOpenId === selectedEntry.id && (
         <GlancePopover
