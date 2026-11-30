@@ -1,7 +1,8 @@
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Square } from "lucide-react";
 import { AgentIcon } from "../AgentIcon";
 import type { AppCardDragBinding } from "../Apps/AppDragCard";
+import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { BusyState } from "../shared/BusyState";
 import type { CardStatusKind, LiveTeamMember } from "./storeModel";
 import { monogramFor } from "./storeModel";
@@ -87,6 +88,8 @@ export function StatusInline({
   tooltipLines?: readonly string[];
   tooltipItems?: readonly StatusTooltipItem[];
 }) {
+  const statusRef = useRef<HTMLSpanElement | null>(null);
+  const [tipOpen, setTipOpen] = useState(false);
   if (!status) return null;
   const text = label ?? DEFAULT_STATUS_LABELS[status];
   const dotClass =
@@ -113,17 +116,30 @@ export function StatusInline({
     .join(" ");
   const accessibleLabel =
     title ?? (hasInstantTip ? `${text}: ${resolvedTipItems.map((i) => i.label).join(", ")}` : text);
+  const showTip = hasInstantTip ? () => setTipOpen(true) : undefined;
+  const hideTip = hasInstantTip ? () => setTipOpen(false) : undefined;
   return (
     <span
+      ref={statusRef}
       className={inlineClass}
       data-testid={testId}
       title={hasInstantTip ? undefined : title}
       role="status"
       aria-label={accessibleLabel}
+      onMouseEnter={showTip}
+      onMouseLeave={hideTip}
+      onFocus={showTip}
+      onBlur={hideTip}
     >
       <span className={dotClass} aria-hidden="true" />
       <span>{text}</span>
-      {hasInstantTip && (
+      <AnchoredPopover
+        open={hasInstantTip && tipOpen}
+        anchor={statusRef}
+        placement="bottom-end"
+        gap={6}
+        style={{ pointerEvents: "none" }}
+      >
         <span className="store-status-tooltip" role="tooltip" data-testid="store-status-tooltip">
           {resolvedTipItems.map((item, idx) => (
             <span key={`${item.label}-${idx}`} className="store-status-tooltip-line">
@@ -136,7 +152,7 @@ export function StatusInline({
             </span>
           ))}
         </span>
-      )}
+      </AnchoredPopover>
     </span>
   );
 }

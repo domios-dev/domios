@@ -301,15 +301,20 @@ describe("DetachedAppWindow frameless chrome", () => {
     await act(async () => {
       moreBtn.click();
     });
-    const dockRightItem = header.querySelector<HTMLButtonElement>('[data-testid="workspace-app-redock-right-item"]')!;
+    const moreMenu = document.querySelector<HTMLElement>('[role="menu"][aria-label="App more actions"]')!;
+    expect(moreMenu).not.toBeNull();
+    const dockRightItem = moreMenu.querySelector<HTMLButtonElement>('[data-testid="workspace-app-redock-right-item"]')!;
     expect(dockRightItem).not.toBeNull();
     expect(dockRightItem.textContent).toContain("Dock right in Domios");
-    expect(header.querySelector('[role="separator"].workspace-app-menu-divider')).not.toBeNull();
-    const stopItem = header.querySelector<HTMLButtonElement>('[data-testid="workspace-app-stop-item"]')!;
+    expect(moreMenu.querySelector('[role="separator"].workspace-app-menu-divider')).not.toBeNull();
+    const stopItem = moreMenu.querySelector<HTMLButtonElement>('[data-testid="workspace-app-stop-item"]')!;
     expect(stopItem.style.color).toBe("var(--ct-red)");
 
-    // No button anywhere in the detached header (including open menus) may carry data-tauri-drag-region.
-    const buttons = Array.from(header.querySelectorAll("button"));
+    // No button anywhere in the detached header or open menu may carry data-tauri-drag-region.
+    const buttons = [
+      ...Array.from(header.querySelectorAll("button")),
+      ...Array.from(moreMenu.querySelectorAll("button")),
+    ];
     expect(buttons.length).toBeGreaterThan(0);
     for (const btn of buttons) {
       expect(btn.hasAttribute("data-tauri-drag-region")).toBe(false);

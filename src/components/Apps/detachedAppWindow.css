@@ -103,7 +103,7 @@
   background: color-mix(in srgb, var(--ct-fg) 10%, transparent);
 }
 
-.workspace-app-header.is-detached .workspace-app-menu-item.workspace-app-narrow-only-item {
+.workspace-app-menu-item.workspace-app-narrow-only-item {
   display: none;
 }
 
@@ -131,11 +131,13 @@
 @container (max-width: 459px) {
   .workspace-app-header.is-detached .workspace-app-ico-btn[data-testid="workspace-app-redock-right-btn"],
   .workspace-app-header.is-detached .workspace-app-ico-btn[data-testid="workspace-app-save-trigger"],
-  .workspace-app-header.is-detached .workspace-app-popover-anchor:has(> [data-testid="workspace-app-save-trigger"]):not(:has(> form)) {
+  .workspace-app-header.is-detached .workspace-app-popover-anchor:has(> [data-testid="workspace-app-save-trigger"]) {
     display: none;
   }
+}
 
-  .workspace-app-header.is-detached .workspace-app-menu-item.workspace-app-narrow-only-item {
+@media (max-width: 459px) {
+  .workspace-app-menu-item.workspace-app-narrow-only-item {
     display: flex;
   }
 }

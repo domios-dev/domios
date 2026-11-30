@@ -346,7 +346,7 @@ describe("Seamless workspace app frame swap", () => {
     await act(async () => {
       staleBtn.click();
     });
-    const popover = host.querySelector('[data-testid="workspace-app-stale-popover"]')!;
+    const popover = document.querySelector('[data-testid="workspace-app-stale-popover"]')!;
     expect(popover).not.toBeNull();
     expect(popover.textContent).toContain("Couldn’t load the latest version of Sprite Studio.");
     expect(popover.querySelector("details")?.open).toBe(false);

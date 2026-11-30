@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { act, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import { AnchoredPopover } from "./AnchoredPopover";
@@ -86,6 +87,28 @@ test("an Escape the popover's content already handled is left alone", async () =
   );
   await view.escape("field");
   assert.deepEqual(closes, []);
+  await view.unmount();
+});
+
+test("a press or Escape inside a portaled modal dialog does not close an underlying popover", async () => {
+  const closes: string[] = [];
+  const view = await mount(
+    <Harness closes={closes}>
+      {createPortal(
+        <div data-modal-dialog="" data-testid="modal-scrim">
+          <div role="dialog" aria-modal="true">
+            <button type="button" data-testid="modal-confirm">Confirm</button>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </Harness>,
+  );
+  await view.press("modal-confirm");
+  await view.press("modal-scrim");
+  await view.escape("modal-confirm");
+  assert.deepEqual(closes, [], "modal dialog interactions stay scoped to the modal");
+  assert.ok(view.by("outer"));
   await view.unmount();
 });
 

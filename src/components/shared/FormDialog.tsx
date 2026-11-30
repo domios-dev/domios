@@ -78,7 +78,7 @@ export function FormDialog({
     : `max-h-[calc(100dvh-2rem)] ${flush ? "overflow-hidden" : "overflow-auto"} rounded-lg border border-[var(--ct-border)]`;
   const spacingClass = flush ? "" : "gap-3 p-4";
   return createPortal(
-    <div className={`fixed inset-0 z-[1000] grid ${top === null ? "place-items-center" : "items-start justify-items-center"} ${stacked ? STACKED_SCRIM : SCRIM} ${fullscreen ? "" : "p-4"}`} data-stacked={stacked || undefined}
+    <div data-modal-dialog="" className={`fixed inset-0 z-[1000] grid ${top === null ? "place-items-center" : "items-start justify-items-center"} ${stacked ? STACKED_SCRIM : SCRIM} ${fullscreen ? "" : "p-4"}`} data-stacked={stacked || undefined}
       onMouseDown={(event) => { if (event.target === event.currentTarget) cancel.current(); }}>
       <form style={anchored} ref={dialog} role="dialog" aria-modal="true" aria-label={ariaLabel} aria-labelledby={ariaLabel ? undefined : titleId} aria-describedby={descriptionId} data-testid={testId}
         className={`flex w-full ${className} ${frameClass} flex-col ${spacingClass} bg-[var(--ct-surface)] text-[var(--ct-fg)] shadow-xl`}

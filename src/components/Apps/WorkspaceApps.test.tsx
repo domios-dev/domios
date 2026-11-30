@@ -803,7 +803,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     await act(async () => {
       bindTrigger?.click();
     });
-    const coderItem = Array.from(host.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')).find(
+    const coderItem = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')).find(
       (btn) => btn.textContent?.includes("Coder"),
     );
     await act(async () => {
@@ -815,7 +815,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     await act(async () => {
       saveTrigger?.click();
     });
-    const saveForm = host.querySelector('form[aria-label="Save app to workspace"]');
+    const saveForm = document.querySelector('form[aria-label="Save app to workspace"]');
     await act(async () => {
       saveForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });

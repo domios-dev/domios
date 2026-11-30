@@ -27,8 +27,12 @@ export interface AnchoredPopoverProps {
   portalContainer?: Element | null;
 }
 
+function inModalDialog(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[data-modal-dialog], [role="dialog"][aria-modal="true"]') !== null;
+}
+
 function inAnyPopover(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("[data-anchored-popover]") !== null;
+  return target instanceof Element && (target.closest("[data-anchored-popover]") !== null || inModalDialog(target));
 }
 
 /** The one way to float content next to an anchor: portaled, flipped and clamped inside the visual viewport. */
@@ -87,6 +91,7 @@ export function AnchoredPopover({
       data-anchored-popover=""
       data-side={position?.side}
       onKeyDown={(event) => {
+        if (inModalDialog(event.target)) return;
         if (onClose && dismissOnEscape(event, onClose)) anchorElement?.current?.focus({ preventScroll: true });
       }}
       onPointerEnter={onPointerEnter}
