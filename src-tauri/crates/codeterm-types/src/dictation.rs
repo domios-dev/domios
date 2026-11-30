@@ -10,6 +10,9 @@ pub const MAX_UPDATE_BYTES: usize = 8192;
 pub struct DictationStart {
     pub session: String,
     pub tab_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remote_peer_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, TS)]

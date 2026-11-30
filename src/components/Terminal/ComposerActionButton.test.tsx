@@ -228,24 +228,45 @@ function pointerEvent(type: string, init: Record<string, unknown>, timeStamp: nu
   return event;
 }
 
-test("remote dictation explains its host requirement and exposes no local microphone action", async () => {
-  const tabId = "mesh:blackstar/elgar";
-  const reason = remoteDictationUnavailable(tabId);
-  expect(reason).toContain("host machine");
-  expect(() => createDictationTransport("session", tabId)).toThrow("host machine");
-  let starts = 0;
-  const { button } = await renderButton(voiceHandle({ mainIsSend: false }), {
-    dictation: dictationHandle({ start: async () => { starts++; } }),
-    dictationUnavailableReason: reason,
-  });
-  assertEq(button.getAttribute("aria-label"), "Dictation unavailable", "remote mic label");
-  assertEq(button.getAttribute("aria-description"), reason, "remote mic explains its availability");
-  await act(async () => {
-    button.dispatchEvent(pointerEvent("pointerdown", {}, 1000));
-    button.dispatchEvent(pointerEvent("pointerup", {}, 1100));
-    button.click();
-  });
-  assertEq(starts, 0, "remote mic never starts dictation");
+test("remote mesh composer enables local dictation on a secure owner window and blocks unavailable contexts", async () => {
+  const originalSecure = Object.getOwnPropertyDescriptor(window, "isSecureContext");
+  try {
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    const remoteTabId = "mesh:blackstar/elgar";
+    expect(remoteDictationUnavailable(remoteTabId)).toBeNull();
+    let remoteStarts = 0;
+    const { button: remoteButton } = await renderButton(voiceHandle({ mainIsSend: false }), {
+      dictation: dictationHandle({ start: async () => { remoteStarts++; } }),
+      dictationUnavailableReason: remoteDictationUnavailable(remoteTabId),
+    });
+    assertEq(remoteButton.getAttribute("aria-label"), "Start dictation", "remote mic stays enabled");
+    assertEq(remoteButton.getAttribute("aria-disabled"), null, "remote mic is clickable");
+    await act(async () => {
+      remoteButton.dispatchEvent(pointerEvent("pointerdown", {}, 1000));
+      remoteButton.dispatchEvent(pointerEvent("pointerup", {}, 1100));
+    });
+    assertEq(remoteStarts, 1, "remote mic starts local dictation");
+
+    Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
+    const reason = remoteDictationUnavailable(remoteTabId);
+    expect(reason).toContain("HTTPS");
+    expect(() => createDictationTransport("session", remoteTabId)).toThrow("HTTPS");
+    let blockedStarts = 0;
+    const { button: blockedButton } = await renderButton(voiceHandle({ mainIsSend: false }), {
+      dictation: dictationHandle({ start: async () => { blockedStarts++; } }),
+      dictationUnavailableReason: reason,
+    });
+    assertEq(blockedButton.getAttribute("aria-label"), "Dictation unavailable", "unavailable mic label");
+    assertEq(blockedButton.getAttribute("aria-description"), reason, "unavailable mic explains its availability");
+    await act(async () => {
+      blockedButton.dispatchEvent(pointerEvent("pointerdown", {}, 1000));
+      blockedButton.dispatchEvent(pointerEvent("pointerup", {}, 1100));
+      blockedButton.click();
+    });
+    assertEq(blockedStarts, 0, "unavailable mic never starts dictation");
+  } finally {
+    if (originalSecure) Object.defineProperty(window, "isSecureContext", originalSecure);
+  }
 });
 
 test("idle dictation button keeps round chrome, bloom glyphs, and tap-to-toggle without triggering send", async () => {

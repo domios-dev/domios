@@ -12,7 +12,8 @@ use uuid::Uuid;
 use super::{
     rotation::{cancelled, open_engine, Engine, RotatingEngine, RotationOutput},
     select_backend, Authority, DictationAdmission, DictationSessions, MicrophoneLease,
-    ServiceContext, TabIdentity, TranscribeRegistry, Transcriber, IDLE, MAX_PCM_BYTES,
+    ServiceContext, TabIdentity, TargetAuthority, TranscribeRegistry, Transcriber, IDLE,
+    MAX_PCM_BYTES,
 };
 
 type ResultUpdate = Result<LiveCaptureUpdate, String>;
@@ -335,8 +336,10 @@ impl ServiceContext {
         let authority = Authority {
             svc: Arc::downgrade(self),
             registry,
-            tab,
-            tab_id: request.tab_id,
+            target: TargetAuthority::Local {
+                tab_id: request.tab_id,
+                identity: tab,
+            },
             plugin: backend.id().to_owned(),
             registration,
         };
