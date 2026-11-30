@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useDndContext, useDroppable } from "@dnd-kit/core";
 import {
   appScopeKey,
@@ -17,6 +17,8 @@ import {
   type SavedWorkspaceApp,
   type ScopedAppRowItem,
 } from "../../lib/workspaceApps";
+import { DropdownMenu } from "../shared/DropdownMenu";
+import { RowMenuButton } from "../shared/RowMenuButton";
 import { SidebarSectionHeader } from "../Sidebar/SidebarSectionHeader";
 import {
   APP_PREFIX,
@@ -27,6 +29,11 @@ import {
   verticalListSortingStrategy,
 } from "../Sidebar/sortable";
 import { AppIcon } from "./appIcons";
+import {
+  buildRunningAppMenuItems,
+  buildSavedAppMenuItems,
+  stopSidebarMenuEvent,
+} from "./sidebarAppMenu";
 import "./workspaceApps.css";
 
 const APPS_DISCLOSURE_STORAGE_KEY = "codeterm.sidebar.apps-disclosures.v1";
@@ -90,6 +97,91 @@ export function resetScopedAppsDisclosureForTest(): void {
 export function defaultAppsSectionExpanded(count: number, storedOverride: boolean | null): boolean {
   if (storedOverride !== null) return storedOverride;
   return count <= AUTO_EXPAND_MAX_ITEMS;
+}
+
+function ScopedAppRow({
+  item,
+  workspaceId,
+  isSelected,
+  launching,
+  touchMode,
+  onActivate,
+}: {
+  item: ScopedAppRowItem;
+  workspaceId: string;
+  isSelected: boolean;
+  launching: boolean;
+  touchMode: boolean;
+  onActivate: () => void;
+}) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const menuItems = item.activeInstance
+    ? buildRunningAppMenuItems({
+        app: item.activeInstance,
+        workspaceId: item.activeInstance.workspace_id || workspaceId,
+      })
+    : buildSavedAppMenuItems({
+        slug: item.savedApp?.slug ?? item.slug,
+        workspaceId,
+        launching,
+        onLaunch: onActivate,
+      });
+
+  return (
+    <div
+      ref={rowRef}
+      data-testid="scoped-app-row"
+      data-app-id={item.activeInstance?.app_id}
+      data-app-slug={item.slug ?? undefined}
+      data-running={item.running ? "true" : "false"}
+      data-menu-open={menuOpen ? "true" : undefined}
+      className={`scoped-app-row${isSelected ? " is-active" : ""}${menuOpen ? " is-menu-open" : ""}${touchMode ? " is-touch" : ""}`}
+    >
+      <button
+        type="button"
+        className="scoped-app-row-main"
+        aria-current={isSelected ? "page" : undefined}
+        aria-label={item.running ? `${item.title}, running` : item.title}
+        title={item.title}
+        disabled={!item.running && launching}
+        onClick={onActivate}
+      >
+        <span className="scoped-app-icon-tile" aria-hidden="true">
+          <AppIcon icon={item.icon} size={touchMode ? 13 : 11} />
+        </span>
+        <span className="scoped-app-title">{item.title}</span>
+        {item.running && (
+          <span className="scoped-app-running" data-testid="scoped-app-running">
+            <span className="scoped-app-running-dot" aria-hidden="true" />
+            <span>running</span>
+          </span>
+        )}
+      </button>
+      <div
+        className="scoped-app-row-menu"
+        onMouseDown={stopSidebarMenuEvent}
+        onTouchStart={stopSidebarMenuEvent}
+        onClick={stopSidebarMenuEvent}
+      >
+        <DropdownMenu
+          items={menuItems}
+          menuLabel={`App actions for ${item.title}`}
+          placement="bottom-end"
+          contextMenuTargetRef={rowRef}
+          onOpenChange={setMenuOpen}
+          trigger={
+            <RowMenuButton
+              label={`App actions for ${item.title}`}
+              title="App actions"
+              touchMode={touchMode}
+            />
+          }
+        />
+      </div>
+    </div>
+  );
 }
 
 export interface ScopedAppsSidebarSectionProps {
@@ -233,35 +325,16 @@ export function ScopedAppsSidebarSection({
               const isSelected = Boolean(
                 item.activeInstance && selection.activeAppId === item.activeInstance.app_id,
               );
+              const launching = Boolean(!item.running && item.slug && launchingSlug === item.slug);
               const rowContent = (
-                <div
-                  data-testid="scoped-app-row"
-                  data-app-id={item.activeInstance?.app_id}
-                  data-app-slug={item.slug ?? undefined}
-                  data-running={item.running ? "true" : "false"}
-                  className={`scoped-app-row${isSelected ? " is-active" : ""}${touchMode ? " is-touch" : ""}`}
-                >
-                  <button
-                    type="button"
-                    className="scoped-app-row-main"
-                    aria-current={isSelected ? "page" : undefined}
-                    aria-label={item.running ? `${item.title}, running` : item.title}
-                    title={item.title}
-                    disabled={Boolean(!item.running && item.slug && launchingSlug === item.slug)}
-                    onClick={() => void handleRowClick(item)}
-                  >
-                    <span className="scoped-app-icon-tile" aria-hidden="true">
-                      <AppIcon icon={item.icon} size={touchMode ? 13 : 11} />
-                    </span>
-                    <span className="scoped-app-title">{item.title}</span>
-                    {item.running && (
-                      <span className="scoped-app-running" data-testid="scoped-app-running">
-                        <span className="scoped-app-running-dot" aria-hidden="true" />
-                        <span>running</span>
-                      </span>
-                    )}
-                  </button>
-                </div>
+                <ScopedAppRow
+                  item={item}
+                  workspaceId={workspaceId}
+                  isSelected={isSelected}
+                  launching={launching}
+                  touchMode={touchMode}
+                  onActivate={() => void handleRowClick(item)}
+                />
               );
 
               if (!item.activeInstance) {

@@ -1,0 +1,223 @@
+import type { SyntheticEvent } from "react";
+import { Copy, ExternalLink, PanelRight, Play, RotateCw, Square, Trash2 } from "lucide-react";
+import { relayTarget } from "../../lib/webApi";
+import {
+  closeWorkspaceApp,
+  deleteSavedWorkspaceApp,
+  getLocalWorkspaceAppOrigin,
+  peekLocalWorkspaceAppOrigin,
+  reloadWorkspaceApp,
+  resolveAppScope,
+  workspaceAppsSelectionStore,
+  type ActiveAppInstance,
+} from "../../lib/workspaceApps";
+import type { DropdownMenuEntry } from "../shared/DropdownMenu";
+import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
+import {
+  closeWorkspaceAppWindow,
+  getRememberedDetachedApp,
+  isNativeDesktopAppWindowsSupported,
+  markRememberedDetachedState,
+  openWorkspaceAppWindow,
+  upsertRememberedDetachedApp,
+} from "./workspaceAppNativeWindows";
+import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+
+export function stopSidebarMenuEvent(event: SyntheticEvent): void {
+  event.stopPropagation();
+}
+
+function dockWorkspaceAppRight(app: ActiveAppInstance, workspaceId: string): void {
+  const targetWorkspaceId = app.workspace_id || workspaceId;
+  if (workspaceAppWindowStore.isDetached(app.app_id)) {
+    markRememberedDetachedState(app.app_id, false);
+    void closeWorkspaceAppWindow(app.app_id).catch(() => undefined);
+  }
+  workspaceAppWindowStore.dockRight(app.app_id, targetWorkspaceId);
+  workspaceAppsSelectionStore.closeApp(app.app_id);
+}
+
+function popOutWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
+  const targetWorkspaceId = app.workspace_id || workspaceId;
+  if (!isNativeDesktopAppWindowsSupported()) {
+    workspaceAppWindowStore.setMode(app.app_id, targetWorkspaceId, "floating");
+    workspaceAppsSelectionStore.closeApp(app.app_id);
+    return;
+  }
+
+  const remembered = getRememberedDetachedApp(app);
+  const cachedBounds = workspaceAppWindowStore.getDetachedBounds(app.app_id);
+  const x = cachedBounds?.x ?? remembered?.x;
+  const y = cachedBounds?.y ?? remembered?.y;
+  const width = cachedBounds?.width ?? remembered?.width;
+  const height = cachedBounds?.height ?? remembered?.height;
+
+  workspaceAppWindowStore.detachToOsWindow(app.app_id, targetWorkspaceId);
+  workspaceAppsSelectionStore.closeApp(app.app_id);
+  upsertRememberedDetachedApp({
+    appId: app.app_id,
+    slug: app.slug ?? null,
+    scope: resolveAppScope(app),
+    workspaceId: targetWorkspaceId,
+    title: app.title,
+    detached: true,
+    x,
+    y,
+    width,
+    height,
+  });
+
+  void openWorkspaceAppWindow({
+    appId: app.app_id,
+    workspaceId: targetWorkspaceId,
+    title: app.title,
+    x,
+    y,
+    width,
+    height,
+  })
+    .then((opened) => {
+      if (!opened) return;
+      workspaceAppWindowStore.setDetachedBounds(app.app_id, opened);
+      upsertRememberedDetachedApp({
+        appId: app.app_id,
+        slug: app.slug ?? null,
+        scope: resolveAppScope(app),
+        workspaceId: targetWorkspaceId,
+        title: app.title,
+        detached: true,
+        x: opened.x,
+        y: opened.y,
+        width: opened.width,
+        height: opened.height,
+      });
+    })
+    .catch(() => {
+      markRememberedDetachedState(app.app_id, false);
+      workspaceAppWindowStore.setMode(app.app_id, targetWorkspaceId, "floating");
+    });
+}
+
+async function copyWorkspaceAppUrl(app: ActiveAppInstance): Promise<void> {
+  const remotePeerId = relayTarget()?.id ?? null;
+  let localAppOrigin = remotePeerId ? peekLocalWorkspaceAppOrigin() : null;
+  if (remotePeerId && !localAppOrigin) {
+    localAppOrigin = await getLocalWorkspaceAppOrigin().catch(() => null);
+  }
+  const resolved = resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin);
+  const urlToCopy = resolved?.iframeUrl ?? app.serve_url;
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(urlToCopy).catch(() => undefined);
+  }
+}
+
+function stopWorkspaceApp(appId: string): void {
+  void closeWorkspaceApp(appId)
+    .then(() => {
+      markRememberedDetachedState(appId, false);
+      workspaceAppWindowStore.removeApp(appId);
+      workspaceAppsSelectionStore.closeApp(appId);
+      void closeWorkspaceAppWindow(appId).catch(() => undefined);
+    })
+    .catch(() => undefined);
+}
+
+export function buildRunningAppMenuItems({
+  app,
+  workspaceId,
+  onStop,
+}: {
+  app: ActiveAppInstance;
+  workspaceId: string;
+  onStop?: (appId: string) => void;
+}): DropdownMenuEntry[] {
+  const targetWorkspaceId = app.workspace_id || workspaceId;
+  const items: DropdownMenuEntry[] = [
+    {
+      label: "Open in split",
+      icon: <PanelRight size={12} strokeWidth={1.8} aria-hidden="true" />,
+      "data-testid": "app-menu-split",
+      onClick: () => dockWorkspaceAppRight(app, targetWorkspaceId),
+    },
+  ];
+
+  if (isNativeDesktopAppWindowsSupported()) {
+    items.push({
+      label: "Pop out to window",
+      icon: <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />,
+      "data-testid": "app-menu-popout",
+      onClick: () => popOutWorkspaceApp(app, targetWorkspaceId),
+    });
+  }
+
+  items.push(
+    {
+      label: "Reload app",
+      icon: <RotateCw size={12} strokeWidth={1.8} aria-hidden="true" />,
+      "data-testid": "app-menu-reload",
+      onClick: () => {
+        void reloadWorkspaceApp(app.app_id).catch(() => undefined);
+      },
+    },
+    {
+      label: "Copy URL",
+      icon: <Copy size={12} strokeWidth={1.8} aria-hidden="true" />,
+      "data-testid": "app-menu-copy-url",
+      onClick: () => {
+        void copyWorkspaceAppUrl(app);
+      },
+    },
+    { separator: true, key: "app-danger-sep" },
+    {
+      label: "Stop app",
+      icon: <Square size={12} strokeWidth={1.8} aria-hidden="true" />,
+      danger: true,
+      "data-testid": "app-menu-stop",
+      onClick: () => {
+        if (onStop) onStop(app.app_id);
+        else stopWorkspaceApp(app.app_id);
+      },
+    },
+  );
+
+  return items;
+}
+
+export function buildSavedAppMenuItems({
+  slug,
+  workspaceId,
+  launching,
+  onLaunch,
+}: {
+  slug: string | null;
+  workspaceId: string;
+  launching: boolean;
+  onLaunch: () => void;
+}): DropdownMenuEntry[] {
+  const items: DropdownMenuEntry[] = [
+    {
+      label: "Launch app",
+      icon: <Play size={12} strokeWidth={1.8} aria-hidden="true" />,
+      disabled: launching,
+      "data-testid": "app-menu-launch",
+      onClick: onLaunch,
+    },
+  ];
+
+  if (slug) {
+    items.push(
+      { separator: true, key: "saved-app-danger-sep" },
+      {
+        label: "Delete saved app",
+        icon: <Trash2 size={12} strokeWidth={1.8} aria-hidden="true" />,
+        danger: true,
+        "data-testid": "app-menu-delete",
+        onClick: () => {
+          void deleteSavedWorkspaceApp(slug, workspaceId).catch(() => undefined);
+        },
+      },
+    );
+  }
+
+  return items;
+}
