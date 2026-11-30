@@ -5,16 +5,19 @@ import { AppIcon } from "../Apps/appIcons";
 import { useAppCardDropAnimation } from "../Apps/useAppCardDropAnimation";
 import "../Apps/appCardDrag.css";
 import "../Terminal/tabWindow.css";
-import { TAB_PREFIX } from "./sidebarReorderModel";
+import { useAppSidebarDragOut } from "./appSidebarDragOut";
+import { APP_PREFIX, TAB_PREFIX } from "./sidebarReorderModel";
 import { useTabSidebarDragOut } from "./tabSidebarDragOut";
 
 export function SidebarDragPreview() {
   const { active } = useDndContext();
   const dropAnimation = useAppCardDropAnimation();
-  const dragOut = useTabSidebarDragOut();
+  const tabDragOut = useTabSidebarDragOut();
+  const appDragOut = useAppSidebarDragOut();
   const data = active?.data.current;
   const activeId = active ? String(active.id) : null;
   const isTabDrag = Boolean(activeId && !isAppCardDrag(data) && activeId.startsWith(TAB_PREFIX));
+  const isAppRowDrag = Boolean(activeId && !isAppCardDrag(data) && activeId.startsWith(APP_PREFIX));
 
   return (
     <DragOverlay dropAnimation={dropAnimation}>
@@ -26,7 +29,21 @@ export function SidebarDragPreview() {
           <span>{data.source.app.title}</span>
         </div>
       ) : isTabDrag && activeId ? (
-        <TabDragCrossfadePreview id={activeId} detached={dragOut.detachedFromSidebar} />
+        <RowDragCrossfadePreview
+          kind="tab"
+          id={activeId}
+          detached={tabDragOut.detachedFromSidebar}
+          tearOffArmed={false}
+        />
+      ) : isAppRowDrag && activeId ? (
+        appDragOut.tornOff ? null : (
+          <RowDragCrossfadePreview
+            kind="app"
+            id={activeId}
+            detached={appDragOut.detachedFromSidebar}
+            tearOffArmed={appDragOut.tearOffArmed}
+          />
+        )
       ) : activeId ? (
         <DragSnapshot id={activeId} />
       ) : null}
@@ -34,7 +51,17 @@ export function SidebarDragPreview() {
   );
 }
 
-function TabDragCrossfadePreview({ id, detached }: { id: string; detached: boolean }) {
+function RowDragCrossfadePreview({
+  kind,
+  id,
+  detached,
+  tearOffArmed,
+}: {
+  kind: "tab" | "app";
+  id: string;
+  detached: boolean;
+  tearOffArmed: boolean;
+}) {
   const iconHostRef = useRef<HTMLSpanElement>(null);
   const [title, setTitle] = useState("");
   const [everDetached, setEverDetached] = useState(detached);
@@ -44,9 +71,15 @@ function TabDragCrossfadePreview({ id, detached }: { id: string; detached: boole
     if (!everDetached) return;
     const source = document.querySelector<HTMLElement>(`[data-dnd-id="${globalThis.CSS.escape(id)}"]`);
     if (!source) return;
-    const titleEl = source.querySelector<HTMLElement>('[data-testid="tab-title"]');
-    setTitle(titleEl?.textContent?.trim() || "Tab");
-    const iconEl = source.querySelector<HTMLElement>('[data-testid="tab-tab-icon"]');
+    const titleEl =
+      kind === "tab"
+        ? source.querySelector<HTMLElement>('[data-testid="tab-title"]')
+        : source.querySelector<HTMLElement>(".scoped-app-title, .sidebar-tab-body__title");
+    setTitle(titleEl?.textContent?.trim() || (kind === "tab" ? "Tab" : "App"));
+    const iconEl =
+      kind === "tab"
+        ? source.querySelector<HTMLElement>('[data-testid="tab-tab-icon"]')
+        : source.querySelector<HTMLElement>('[data-testid="tab-tab-icon"], .scoped-app-icon-tile');
     const iconHost = iconHostRef.current;
     if (iconHost && iconEl) {
       const clone = iconEl.cloneNode(true) as HTMLElement;
@@ -57,13 +90,14 @@ function TabDragCrossfadePreview({ id, detached }: { id: string; detached: boole
     return () => {
       iconHost?.replaceChildren();
     };
-  }, [everDetached, id]);
+  }, [everDetached, id, kind]);
 
   return (
     <div
       className="ct-tab-drag-crossfade"
-      data-testid="tab-drag-crossfade-preview"
+      data-testid={kind === "tab" ? "tab-drag-crossfade-preview" : "app-drag-crossfade-preview"}
       data-detached={detached ? "true" : "false"}
+      data-tear-off-armed={tearOffArmed ? "true" : undefined}
       aria-hidden="true"
       inert
     >

@@ -3,6 +3,7 @@ import {
   DEFAULT_SPLIT_WIDTH,
   DEFAULT_VIEWPORT,
   shellBoundsFromViewport,
+  type FloatingAppRect,
   type ShellBounds,
   type SurfaceWindowMode,
 } from "./surfaceWindowModel";
@@ -82,6 +83,7 @@ export interface SurfaceDragOverlayState {
 
 let dragOverlayState: SurfaceDragOverlayState = { snap: NO_SNAP, dragActive: false };
 let hostShellBoundsGetter: (() => ShellBounds) | null = null;
+let appTearOffHandler: ((appId: string, bounds: FloatingAppRect) => boolean) | null = null;
 const dragOverlayListeners = new Set<() => void>();
 
 function emitDragOverlay(): void {
@@ -122,6 +124,19 @@ export const surfaceDragOverlayStore = {
   getShellBounds(): ShellBounds {
     if (hostShellBoundsGetter) return hostShellBoundsGetter();
     return DEFAULT_SHELL_VALUE.getShellBounds();
+  },
+  registerAppTearOffHandler(
+    handler: ((appId: string, bounds: FloatingAppRect) => boolean) | null,
+  ): () => void {
+    appTearOffHandler = handler;
+    return () => {
+      if (appTearOffHandler === handler) {
+        appTearOffHandler = null;
+      }
+    };
+  },
+  tearOffApp(appId: string, bounds: FloatingAppRect): boolean {
+    return appTearOffHandler ? appTearOffHandler(appId, bounds) : false;
   },
 };
 

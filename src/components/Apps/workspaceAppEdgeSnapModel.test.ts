@@ -3,7 +3,10 @@ import {
   computeRightDockPreviewRect,
   computeTearOffDetachedBounds,
   computeUnsnapFloatingRect,
+  resolveAppSidebarDragOut,
   resolveEdgeSnap,
+  resolveTearOffDecision,
+  resolveWindowScreenEdgeContact,
   shouldTearOffToDetachedWindow,
   type DockSnapContext,
   type ShellBounds,
@@ -276,6 +279,215 @@ describe("workspaceAppEdgeSnapModel", () => {
     ).toEqual({ x: 1320, y: 284, width: 460, height: 400 });
   });
 
+  it("arms tear-off at screen-touching edges when maximized or snapped, disarms on back-off, keeps non-touching edges on outside-bounds, and refuses tabs", () => {
+    const vp = { width: 1280, height: 800 };
+    const fullScreenMetrics = {
+      windowRect: { left: 0, top: 0, width: 1280, height: 800 },
+      screenRect: { left: 0, top: 0, width: 1280, height: 800 },
+      maximized: false,
+    };
+    expect(resolveWindowScreenEdgeContact(fullScreenMetrics)).toEqual({
+      left: true,
+      right: true,
+      top: true,
+      bottom: true,
+    });
+    expect(resolveWindowScreenEdgeContact({ maximized: true })).toEqual({
+      left: true,
+      right: true,
+      top: true,
+      bottom: true,
+    });
+
+    // Moving outward into the <=4px right screen edge arms tear-off.
+    expect(
+      resolveTearOffDecision({
+        pointer: { x: 1277, y: 240 },
+        prevPointer: { x: 1250, y: 240 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        windowMetrics: fullScreenMetrics,
+      }),
+    ).toEqual({ kind: "armed", edge: "right" });
+
+    // Staying pinned in the 4px zone while sliding vertically keeps it armed.
+    expect(
+      resolveTearOffDecision({
+        pointer: { x: 1278, y: 260 },
+        prevPointer: { x: 1278, y: 240 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        windowMetrics: fullScreenMetrics,
+        wasArmed: true,
+      }),
+    ).toEqual({ kind: "armed", edge: "right" });
+
+    // Backing out past 4px disarms so the right-dock ghost can return.
+    expect(
+      resolveTearOffDecision({
+        pointer: { x: 1270, y: 260 },
+        prevPointer: { x: 1278, y: 260 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        windowMetrics: fullScreenMetrics,
+        wasArmed: true,
+      }),
+    ).toEqual({ kind: "none" });
+
+    // Top, left, and bottom screen edges arm with outward motion too.
+    expect(
+      resolveTearOffDecision({
+        pointer: { x: 400, y: 2 },
+        prevPointer: { x: 400, y: 24 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        windowMetrics: { maximized: true },
+      }),
+    ).toEqual({ kind: "armed", edge: "top" });
+    expect(
+      resolveTearOffDecision({
+        pointer: { x: 2, y: 300 },
+        prevPointer: { x: 30, y: 300 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        windowMetrics: { maximized: true },
+      }),
+    ).toEqual({ kind: "armed", edge: "left" });
+    expect(
+      resolveTearOffDecision({
+        pointer: { x: 400, y: 798 },
+        prevPointer: { x: 400, y: 760 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        windowMetrics: { maximized: true },
+      }),
+    ).toEqual({ kind: "armed", edge: "bottom" });
+
+    // Half-screen left-snapped window: left/top/bottom touch screen, right does NOT.
+    const leftSnapped = {
+      windowRect: { left: 0, top: 0, width: 960, height: 1040 },
+      screenRect: { left: 0, top: 0, width: 1920, height: 1040 },
+      maximized: false,
+    };
+    expect(resolveWindowScreenEdgeContact(leftSnapped)).toEqual({
+      left: true,
+      right: false,
+      top: true,
+      bottom: true,
+    });
+    expect(
+      resolveTearOffDecision({
+        pointer: { x: 958, y: 300 },
+        prevPointer: { x: 900, y: 300 },
+        viewport: { width: 960, height: 1040 },
+        nativeWindowsSupported: true,
+        windowMetrics: leftSnapped,
+      }),
+    ).toEqual({ kind: "none" });
+    expect(
+      resolveTearOffDecision({
+        pointer: { x: 995, y: 300 },
+        prevPointer: { x: 958, y: 300 },
+        viewport: { width: 960, height: 1040 },
+        nativeWindowsSupported: true,
+        windowMetrics: leftSnapped,
+      }),
+    ).toEqual({ kind: "immediate", edge: "right" });
+
+    // Multi-monitor while maximized: dragging past viewport+28 onto an adjacent monitor commits immediately.
+    expect(
+      resolveTearOffDecision({
+        pointer: { x: 1320, y: 240 },
+        prevPointer: { x: 1278, y: 240 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        windowMetrics: { maximized: true },
+      }),
+    ).toEqual({ kind: "immediate", edge: "right" });
+
+    // Tabs NEVER tear off even when maximized at the screen edge.
+    expect(
+      resolveTearOffDecision({
+        pointer: { x: 1279, y: 240 },
+        prevPointer: { x: 1250, y: 240 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        surfaceKind: "tab",
+        windowMetrics: { maximized: true },
+      }),
+    ).toEqual({ kind: "none" });
+    expect(
+      shouldTearOffToDetachedWindow({
+        pointer: { x: 1279, y: 240 },
+        viewport: vp,
+        nativeWindowsSupported: true,
+        surfaceKind: "tab",
+        windowMetrics: { maximized: true },
+      }),
+    ).toBe(false);
+  });
+
+  it("resolves sidebar app row drag-out stages across sidebar, content snap, armed edge, and immediate tear-off", () => {
+    const vp = { width: 1280, height: 800 };
+    const sidebarRight = 260;
+
+    // Inside sidebar stays in sidebar stage (keeps normal reorder/bind working).
+    expect(
+      resolveAppSidebarDragOut({
+        pointer: { x: 120, y: 200 },
+        sidebarRight,
+        shellRect: OFFSET_SHELL,
+        viewport: vp,
+        dock: EMPTY_DOCK,
+        nativeWindowsSupported: true,
+      }),
+    ).toEqual({ stage: "sidebar" });
+
+    // Past sidebarRight + 8px enters content stage with snap preview.
+    const inContent = resolveAppSidebarDragOut({
+      pointer: { x: 1240, y: 240 },
+      prevPointer: { x: 900, y: 240 },
+      sidebarRight,
+      shellRect: OFFSET_SHELL,
+      viewport: vp,
+      dock: EMPTY_DOCK,
+      nativeWindowsSupported: true,
+      windowMetrics: { maximized: true },
+    });
+    expect(inContent.stage).toBe("content");
+    if (inContent.stage === "content") {
+      expect(inContent.snap.kind).toBe("dock-right");
+    }
+
+    // Maximized at right screen edge arms tear-off.
+    const armed = resolveAppSidebarDragOut({
+      pointer: { x: 1278, y: 240 },
+      prevPointer: { x: 1240, y: 240 },
+      sidebarRight,
+      shellRect: OFFSET_SHELL,
+      viewport: vp,
+      dock: EMPTY_DOCK,
+      nativeWindowsSupported: true,
+      windowMetrics: { maximized: true },
+      wasDetachedFromSidebar: true,
+    });
+    expect(armed.stage).toBe("tear-off-armed");
+
+    // Windowed past viewport + 28 triggers immediate tear-off.
+    expect(
+      resolveAppSidebarDragOut({
+        pointer: { x: 1320, y: 240 },
+        prevPointer: { x: 1260, y: 240 },
+        sidebarRight,
+        shellRect: OFFSET_SHELL,
+        viewport: vp,
+        dock: EMPTY_DOCK,
+        nativeWindowsSupported: true,
+        wasDetachedFromSidebar: true,
+      }),
+    ).toEqual({ stage: "tear-off-immediate", edge: "right" });
+  });
+
   it("resolves detached owner drop hits via appCardTarget, preferring the most specific target and ignoring same scope or unbindable tabs", () => {
     const running = {
       app_id: "app-1",
@@ -311,8 +523,24 @@ describe("workspaceAppEdgeSnapModel", () => {
       targetId: "tab:agent-2",
       scope: { kind: "tab", tab_id: "agent-2" },
       workspaceId: "ws-1",
+      rect: { left: 12, top: 105, width: 210, height: 32 },
       onDropCallback: undefined,
     });
+
+    // When allowSameScope is false (in-window header drag), same-scope target does not wake.
+    const sameScopeOnly = resolveDetachedOwnerHit(
+      { x: 100, y: 40 },
+      source,
+      [
+        {
+          targetId: "app-card-scope:general",
+          data: { group: "app-scope-drop", groupKey: "general", targetScope: { kind: "general" }, workspaceId: "ws-1" },
+          rect: { left: 0, top: 0, width: 240, height: 80 },
+        },
+      ],
+      { allowSameScope: false },
+    );
+    expect(sameScopeOnly).toBeNull();
   });
 });
 

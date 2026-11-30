@@ -37,6 +37,7 @@ export interface DetachedOwnerDropHit {
   targetId: string;
   scope: AppScope;
   workspaceId: string | null;
+  rect: RectLike;
   onDropCallback?: () => void;
 }
 
@@ -47,6 +48,7 @@ export interface DetachedAppDragSnapshot {
   overTargetId: string | null;
   overScope: AppScope | null;
   overWorkspaceId: string | null;
+  allowSameScope: boolean;
 }
 
 const IDLE_SNAPSHOT: DetachedAppDragSnapshot = {
@@ -56,6 +58,7 @@ const IDLE_SNAPSHOT: DetachedAppDragSnapshot = {
   overTargetId: null,
   overScope: null,
   overWorkspaceId: null,
+  allowSameScope: true,
 };
 
 export interface RectLike {
@@ -108,10 +111,12 @@ export function isPointerWithinMainWindow(
 
 export function resolveDetachedOwnerHit(
   pointer: { x: number; y: number },
-  _source: AppCardSource,
+  source: AppCardSource,
   candidates: readonly PureOwnerCandidate[],
+  options?: { allowSameScope?: boolean },
 ): DetachedOwnerDropHit | null {
   if (!Number.isFinite(pointer.x) || !Number.isFinite(pointer.y)) return null;
+  const allowSameScope = options?.allowSameScope ?? true;
   let best: { hit: DetachedOwnerDropHit; area: number } | null = null;
   for (const candidate of candidates) {
     const { rect } = candidate;
@@ -124,7 +129,9 @@ export function resolveDetachedOwnerHit(
     ) {
       continue;
     }
-    const scope = detachedOwnerTarget(candidate.targetId, candidate.data);
+    const scope = allowSameScope
+      ? detachedOwnerTarget(candidate.targetId, candidate.data)
+      : appCardTarget(candidate.targetId, candidate.data, source);
     if (!scope) continue;
     const area = rect.width * rect.height;
     if (!best || area < best.area) {
@@ -134,6 +141,7 @@ export function resolveDetachedOwnerHit(
           targetId: candidate.targetId,
           scope,
           workspaceId: candidate.data.workspaceId ?? null,
+          rect,
           onDropCallback: candidate.onDropCallback,
         },
       };
@@ -187,6 +195,7 @@ export const detachedAppDragStore = {
     app: ActiveAppInstance | null,
     cursorX: number,
     cursorY: number,
+    options?: { allowSameScope?: boolean },
   ): DetachedOwnerDropHit | null {
     if (!app) {
       if (snapshot.active) {
@@ -195,14 +204,21 @@ export const detachedAppDragStore = {
       }
       return null;
     }
+    const allowSameScope = options?.allowSameScope ?? true;
     const source: AppCardSource = { kind: "running", app };
-    const hit = resolveDetachedOwnerHit({ x: cursorX, y: cursorY }, source, liveCandidates());
+    const hit = resolveDetachedOwnerHit(
+      { x: cursorX, y: cursorY },
+      source,
+      liveCandidates(),
+      { allowSameScope },
+    );
     const nextOverTargetId = hit?.targetId ?? null;
     const nextOverWorkspaceId = hit?.workspaceId ?? null;
     const changed =
       !snapshot.active ||
       snapshot.app?.app_id !== app.app_id ||
-      snapshot.overTargetId !== nextOverTargetId;
+      snapshot.overTargetId !== nextOverTargetId ||
+      snapshot.allowSameScope !== allowSameScope;
     if (changed) {
       snapshot = {
         active: true,
@@ -211,21 +227,38 @@ export const detachedAppDragStore = {
         overTargetId: nextOverTargetId,
         overScope: hit?.scope ?? null,
         overWorkspaceId: nextOverWorkspaceId,
+        allowSameScope,
       };
       emit();
     }
     return hit;
   },
+  peekOwnerHit(
+    app: ActiveAppInstance | null,
+    cursorX: number,
+    cursorY: number,
+    options?: { allowSameScope?: boolean },
+  ): DetachedOwnerDropHit | null {
+    if (!app) return null;
+    return resolveDetachedOwnerHit(
+      { x: cursorX, y: cursorY },
+      { kind: "running", app },
+      liveCandidates(),
+      options,
+    );
+  },
   finishDrag(
     app: ActiveAppInstance | null,
     cursorX: number,
     cursorY: number,
+    options?: { allowSameScope?: boolean },
   ): DetachedOwnerDropHit | null {
     const hit = app
       ? resolveDetachedOwnerHit(
           { x: cursorX, y: cursorY },
           { kind: "running", app },
           liveCandidates(),
+          options,
         )
       : null;
     if (snapshot.active) {

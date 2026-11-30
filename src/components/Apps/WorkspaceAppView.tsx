@@ -462,7 +462,7 @@ export function WorkspaceAppView({
         data-dragging={isDragging ? "true" : undefined}
         data-window-focused={isDetached ? (windowFocused === false ? "false" : "true") : undefined}
         className={`workspace-app-header${isDetached ? " is-detached" : ""}${isDetached && windowChromeStart ? " has-chrome-start" : ""}${isFloating ? " is-compact" : ""}${mode === "docked" ? " is-docked" : ""}${isStackedDock ? " is-compact-dock" : ""}`}
-        onPointerDown={isFloating || mode === "docked" ? onHeaderPointerDown : undefined}
+        onPointerDown={!isDetached ? onHeaderPointerDown : undefined}
         {...dragRegionProps}
       >
         {windowChromeStart}
@@ -630,7 +630,7 @@ export function WorkspaceAppView({
 
         <div
           className="workspace-app-header-right"
-          onPointerDown={isFloating || mode === "docked" ? (event) => event.stopPropagation() : undefined}
+          onPointerDown={!isDetached ? (event) => event.stopPropagation() : undefined}
         >
             {mode === "full" && (
               <>
