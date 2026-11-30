@@ -338,11 +338,24 @@ pub(crate) async fn submit_loaded(
             .as_ref()
             .and_then(|adapter| adapter.agent_runtime())
             .is_some_and(|capability| capability.local_image_paths);
+        let svc_clone = svc.clone();
+        let tab_id = tab.to_string();
         let submit_context = context.clone();
         let thread = thread.clone();
         let send_id = pending.send_id.clone();
         crate::async_runtime::spawn_blocking(move || {
-            prepare_image_input(input, local_paths, submit_context, &thread, &send_id)
+            let pad_inbox = svc_clone
+                .ensure_agent_pad(&tab_id)
+                .ok()
+                .and_then(|pad| pad.inbox_directory().ok());
+            prepare_image_input(
+                input,
+                local_paths,
+                submit_context,
+                &thread,
+                &send_id,
+                pad_inbox.as_deref(),
+            )
         })
         .await
         .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))

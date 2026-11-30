@@ -156,47 +156,6 @@ fn encode_jpeg(decoded: &image::DynamicImage, output: impl std::io::Write) -> Re
         .map_err(|error| error.to_string())
 }
 
-pub(super) fn fit_inline_jpeg(bytes: &[u8], max_bytes: usize) -> Result<Option<Vec<u8>>, String> {
-    use image::{DynamicImage, ImageDecoder, Limits};
-    use std::io::Cursor;
-
-    const MIN_EDGE: u32 = 32;
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|error| error.to_string())?;
-    reader.limits(limits.clone());
-    let mut decoder = reader.into_decoder().map_err(|error| error.to_string())?;
-    let (width, height) = decoder.dimensions();
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_DECODE_PIXELS {
-        return Err("Image dimensions exceed the safe decoding limit".into());
-    }
-    limits
-        .reserve(decoder.total_bytes())
-        .and_then(|()| decoder.set_limits(limits))
-        .map_err(|error| error.to_string())?;
-    let orientation = decoder.orientation().map_err(|error| error.to_string())?;
-    let mut decoded = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
-    decoded.apply_orientation(orientation);
-
-    let mut edge = width.max(height).min(MODEL_EDGE);
-    loop {
-        if decoded.width().max(decoded.height()) > edge {
-            decoded = decoded.thumbnail(edge, edge);
-        }
-        let mut jpeg = Vec::new();
-        encode_jpeg(&decoded, &mut jpeg)?;
-        if jpeg.len() <= max_bytes {
-            return Ok(Some(jpeg));
-        }
-        if edge <= MIN_EDGE {
-            return Ok(None);
-        }
-        edge = (edge * 3 / 4).max(MIN_EDGE);
-    }
-}
-
 fn jpeg_copy(source: &Path, destination: &Path, bytes: u64) -> Result<Option<PathBuf>, String> {
     let extension = extension(source);
     let header = headers::inspect(source, &extension);

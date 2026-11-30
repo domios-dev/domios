@@ -13,6 +13,7 @@ fn prepare_image_input(
         RuntimeContext::default(),
         "thread",
         "send",
+        None,
     )
 }
 
@@ -240,11 +241,14 @@ fn runtime_image_bytes_are_complete_bounded_and_missing_files_refuse() {
             .contains("Image was not sent: Cannot open attachment"));
     }
     std::fs::write(&path, vec![1; super::MAX_RUNTIME_VALUE_BYTES]).unwrap();
-    let error = prepare_image_input(super::turn_input(&text), false).unwrap_err();
-    assert!(error.to_string().contains("Image was not sent"));
+    let large = prepare_image_input(super::turn_input(&text), false).unwrap();
+    assert!(large.attachments[0].data.is_none());
+    assert_eq!(large.attachments[0].path.as_deref(), path.to_str());
     std::fs::write(&path, []).unwrap();
-    let error = prepare_image_input(super::turn_input(&text), true).unwrap_err();
-    assert!(error.to_string().contains("Image was not sent: Empty file"));
+    for local_paths in [false, true] {
+        let error = prepare_image_input(super::turn_input(&text), local_paths).unwrap_err();
+        assert!(error.to_string().contains("Image was not sent: Empty file"));
+    }
 }
 
 #[test]
@@ -293,7 +297,12 @@ fn local_image_paths_keep_screenshot_bytes_out_of_claims_and_hook_arguments() {
             )
             .unwrap();
         }
-        assert!(prepare_image_input(super::turn_input(&text), false).is_err());
+        let path_fallback = prepare_image_input(super::turn_input(&text), false).unwrap();
+        assert_eq!(path_fallback.attachments.len(), count);
+        assert!(path_fallback
+            .attachments
+            .iter()
+            .all(|image| image.data.is_none() && image.path.is_some()));
     }
 }
 
