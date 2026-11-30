@@ -23,6 +23,7 @@ export function collectOrchestrationGroupMembers(
           title: tab.title,
           role: tab.role ?? null,
           roleProfile: tab.role_profile ?? null,
+          agentType: tab.agent_type ?? null,
         });
         visit(tab.id);
       }

@@ -35,6 +35,7 @@ function memberToRow(member: OrchestrationGroupMember): CloseConfirmRow {
 export function GroupCloseConfirmDialog({
   mode = "group",
   orchestratorTitle,
+  orchestratorAgentType,
   machineName,
   machineKind,
   members,
@@ -49,6 +50,7 @@ export function GroupCloseConfirmDialog({
 }: {
   mode?: "group" | "team";
   orchestratorTitle: string;
+  orchestratorAgentType?: string | null;
   machineName?: string;
   machineKind?: string | null;
   members: OrchestrationGroupMember[];
@@ -69,7 +71,7 @@ export function GroupCloseConfirmDialog({
   const groups: CloseConfirmGroup[] = [];
   if (!isTeam) {
     const allRows: CloseConfirmRow[] = [
-      { id: "orchestrator", name: orchestratorTitle, kind: "Orchestrator", icon: "agent" },
+      { id: "orchestrator", name: orchestratorTitle, kind: "Orchestrator", icon: "agent", providerId: orchestratorAgentType },
       ...memberRows,
     ];
     groups.push({ id: "agents", rows: allRows, testId: "close-group-agents", count: allRows.length });
