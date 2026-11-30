@@ -5,6 +5,7 @@ import { SharedSidebarHandlers, SharedSidebarProvider, SharedSidebarRegistration
 import { appCardTarget, isAppCardDrag } from "../Apps/appCardDropModel";
 import { detachedAppDragStore, detachedOwnerTarget, useDetachedAppDrag } from "../Apps/detachedAppDragStore";
 import { appCardKeyboardCoordinates } from "../Apps/appCardKeyboardCoordinates";
+import { surfaceDragOverlayStore } from "../Apps/surfaceHostContext";
 import {
   type CollisionDetection,
   type DragEndEvent,
@@ -81,7 +82,7 @@ export function SortableRow({
     Boolean(detachedDrag.source) &&
     Boolean(
       detachedDrag.allowSameScope
-        ? detachedOwnerTarget(id, data)
+        ? detachedOwnerTarget(id, data, detachedDrag.source ?? undefined)
         : appCardTarget(id, data, detachedDrag.source ?? undefined),
     );
 
@@ -224,10 +225,12 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
     finishMentionDrop.current?.();
     tabDragOut.current?.cancel();
     appDragOut.current?.cancel();
+    surfaceDragOverlayStore.setDndActive(false);
   }, []);
 
   const onDragEnd = useMemo(
     () => (event: DragEndEvent) => {
+      surfaceDragOverlayStore.setDndActive(false);
       const card = event.active.data.current;
       if (isAppCardDrag(card)) {
         const target = event.over && appCardTarget(String(event.over.id), event.over.data.current as SortableGroupData | undefined, card.source);
@@ -257,6 +260,7 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
         finishMentionDrop.current?.();
         tabDragOut.current?.cancel();
         appDragOut.current?.cancel();
+        surfaceDragOverlayStore.setDndActive(true);
         const activeData = event.active.data.current as SortableGroupData | undefined;
         const appCard = isAppCardDrag(activeData);
         finishMentionDrop.current = appCard ? null : trackComposerMentionDrop();
@@ -269,6 +273,7 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
           : null;
       }}
       onDragCancel={() => {
+        surfaceDragOverlayStore.setDndActive(false);
         finishMentionDrop.current?.();
         finishMentionDrop.current = null;
         tabDragOut.current?.cancel();
@@ -300,7 +305,18 @@ function sameGroup(a: SortableGroupData | undefined, b: SortableGroupData | unde
   return Boolean(a && b && a.group === b.group && a.groupKey === b.groupKey);
 }
 
+function isPointerPastSidebarRight(pointerX: number | undefined): boolean {
+  if (typeof pointerX !== "number" || !Number.isFinite(pointerX) || typeof document === "undefined") {
+    return false;
+  }
+  const sidebarRect = document.querySelector<HTMLElement>('[data-testid="sidebar"]')?.getBoundingClientRect();
+  return Boolean(sidebarRect && sidebarRect.width > 0 && pointerX > sidebarRect.right);
+}
+
 function appDragCollision(args: Parameters<CollisionDetection>[0], activeData: SortableGroupData) {
+  if (isPointerPastSidebarRight(args.pointerCoordinates?.x)) {
+    return [];
+  }
   const workspaceId = activeData.workspaceId;
   const activeId = String(args.active.id);
   const pointerY = args.pointerCoordinates?.y
@@ -398,7 +414,7 @@ export const sameGroupCollision: CollisionDetection = (args) => {
     return [];
   }
   if (activeData?.group === "app") return appDragCollision(args, activeData);
-  if (String(args.active.id).startsWith(TAB_PREFIX) && tabSidebarDragOutStore.get().detachedFromSidebar) {
+  if (String(args.active.id).startsWith(TAB_PREFIX) && (tabSidebarDragOutStore.get().detachedFromSidebar || isPointerPastSidebarRight(args.pointerCoordinates?.x))) {
     return [];
   }
   const containers = args.droppableContainers.filter((container) =>

@@ -16,7 +16,9 @@ import { WorkspaceAppAttachmentRow } from "./WorkspaceAppAttachmentRow";
 import { WorkspaceAppHostLayer } from "./WorkspaceAppHostLayer";
 import { ScopedAppsSidebarSection } from "./WorkspaceAppsSidebarList";
 import { detachedAppDragStore } from "./detachedAppDragStore";
+import { surfaceDragOverlayStore } from "./surfaceHostContext";
 import { useAppScopeDrop } from "./useAppScopeDrop";
+import { sameGroupCollision } from "../Sidebar/sortable";
 import {
   __setNativeAppWindowsAdapterForTest,
   DETACHED_APPS_STORAGE_KEY,
@@ -119,6 +121,7 @@ function mockShellRect(host: HTMLElement, rect: { left: number; top: number; wid
 }
 
 function createMockNativeDragAdapter() {
+  const boundsHandlers = new Set<(info: DetachedAppWindowInfo) => void>();
   const dragHandlers = new Set<(event: DetachedAppWindowDragEvent) => void>();
   const closedHandlers = new Set<(event: DetachedAppWindowClosedEvent) => void>();
   const openWindows = new Map<string, DetachedAppWindowInfo>();
@@ -146,7 +149,12 @@ function createMockNativeDragAdapter() {
     closeWindow,
     listWindows: vi.fn(async () => Array.from(openWindows.values())),
     emitRedock: vi.fn(async (_payload: DetachedAppRedockEvent) => {}),
-    listenBounds: async () => () => {},
+    listenBounds: async (handler) => {
+      boundsHandlers.add(handler);
+      return () => {
+        boundsHandlers.delete(handler);
+      };
+    },
     listenClosed: async (handler) => {
       closedHandlers.add(handler);
       return () => {
@@ -166,6 +174,9 @@ function createMockNativeDragAdapter() {
     adapter,
     openWindows,
     closeWindow,
+    fireBounds: (info: DetachedAppWindowInfo) => {
+      for (const handler of boundsHandlers) handler(info);
+    },
     fireDrag: (event: DetachedAppWindowDragEvent) => {
       for (const handler of dragHandlers) handler(event);
     },
@@ -794,5 +805,273 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
     expect(onClearOverlays).toHaveBeenCalled();
     expect(mockNative.closeWindow).toHaveBeenCalledWith(app.app_id);
     expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("docked");
+  });
+
+  it("moves floating surfaces via GPU transform with zero store emissions on pointermove, and keeps detachedBounds non-emitting with zero mid-drag storage writes", async () => {
+    vi.useFakeTimers();
+    try {
+      const mockNative = createMockNativeDragAdapter();
+      __setNativeAppWindowsAdapterForTest(mockNative.adapter);
+      const app = makeApp({ app_id: "app-perf", title: "Smooth App" });
+      __seedAllAppsForTest({ active: [app], saved: [] });
+      __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
+      workspaceAppWindowStore.setMode(app.app_id, "ws-1", "floating", { width: 1280, height: 800 });
+
+      const host = await renderNode(
+        <WorkspaceAppHostLayer
+          mainView="workspace"
+          navigationReady
+          workspaces={[makeWorkspace()]}
+          activeWorkspaceId="ws-1"
+          tabs={{ "tab-1": makeTab() }}
+          onActivateWorkspace={vi.fn()}
+          onClearOverlays={vi.fn()}
+        >
+          <div>Chat</div>
+        </WorkspaceAppHostLayer>,
+      );
+      mockShellRect(host, { left: 260, top: 38, width: 1020, height: 762 });
+
+      const surface = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${app.app_id}"]`)!;
+      const header = host.querySelector<HTMLElement>('[data-testid="workspace-app-header"]')!;
+      const storeListener = vi.fn();
+      const unsub = workspaceAppWindowStore.subscribe(storeListener);
+
+      await act(async () => {
+        dispatchPointer(header, "pointerdown", { clientX: 600, clientY: 90 });
+      });
+      storeListener.mockClear();
+
+      await act(async () => {
+        dispatchPointer(window, "pointermove", { clientX: 640, clientY: 130 });
+        dispatchPointer(window, "pointermove", { clientX: 690, clientY: 170 });
+        dispatchPointer(window, "pointermove", { clientX: 740, clientY: 210 });
+      });
+      expect(storeListener).not.toHaveBeenCalled();
+      expect(surface.style.transform).toContain("translate3d(");
+
+      await act(async () => {
+        dispatchPointer(window, "pointerup", { clientX: 740, clientY: 210 });
+      });
+      expect(surface.style.transform).toBe("");
+      expect(storeListener).toHaveBeenCalledTimes(1);
+
+      // Detached bounds updates during an OS drag never emit React notifications or write localStorage mid-drag.
+      workspaceAppWindowStore.detachToOsWindow(app.app_id, "ws-1");
+      storeListener.mockClear();
+      const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+      setItemSpy.mockClear();
+
+      await act(async () => {
+        mockNative.fireDrag({
+          app_id: app.app_id,
+          phase: "move",
+          cursor_x: 700,
+          cursor_y: 260,
+          x: 500,
+          y: 200,
+          width: 480,
+          height: 380,
+          main_visible: true,
+        });
+        mockNative.fireBounds({ app_id: app.app_id, x: 510, y: 210, width: 480, height: 380 });
+        mockNative.fireBounds({ app_id: app.app_id, x: 520, y: 220, width: 480, height: 380 });
+        vi.advanceTimersByTime(500);
+      });
+      expect(storeListener).not.toHaveBeenCalled();
+      expect(setItemSpy).not.toHaveBeenCalled();
+      expect(workspaceAppWindowStore.getDetachedBounds(app.app_id)).toMatchObject({ x: 520, y: 220 });
+      unsub();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("commits detached Live Transcript dock-right on release inside the shown ghost rect, hides invalid scope boxes, and clears overlays on blur/cancel/close/main-click", async () => {
+    const mockNative = createMockNativeDragAdapter();
+    __setNativeAppWindowsAdapterForTest(mockNative.adapter);
+    const liveTranscript = makeApp({
+      app_id: "app-lt",
+      slug: "live-transcript",
+      title: "Live Transcript",
+      scope: { kind: "tab", tab_id: "tab-1" },
+      controller_tab_id: "tab-1",
+      source: { kind: "builtin", id: "live-transcript" },
+    });
+    __seedAllAppsForTest({ active: [liveTranscript], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [liveTranscript], saved: [] });
+    mockNative.openWindows.set(liveTranscript.app_id, {
+      app_id: liveTranscript.app_id,
+      x: 1300,
+      y: 120,
+      width: 500,
+      height: 440,
+    });
+    workspaceAppWindowStore.detachToOsWindow(liveTranscript.app_id, "ws-1");
+
+    const GeneralDrop = () => {
+      const props = useAppScopeDrop({ kind: "general" }, "ws-1");
+      return <div data-testid="general-drop" {...props}>General</div>;
+    };
+
+    const host = await renderNode(
+      <div style={{ display: "flex" }}>
+        <aside data-testid="sidebar">
+          <GeneralDrop />
+          <ScopedAppsSidebarSection
+            scope={{ kind: "general" }}
+            workspaceId="ws-1"
+            sectionLabel="General apps"
+            active={[]}
+            saved={[]}
+          />
+        </aside>
+        <WorkspaceAppHostLayer
+          mainView="workspace"
+          navigationReady
+          workspaces={[makeWorkspace()]}
+          activeWorkspaceId="ws-1"
+          tabs={{ "tab-1": makeTab() }}
+          onActivateWorkspace={vi.fn()}
+          onClearOverlays={vi.fn()}
+        >
+          <div>Chat</div>
+        </WorkspaceAppHostLayer>
+      </div>,
+    );
+    mockShellRect(host, { left: 260, top: 38, width: 1020, height: 762 });
+
+    // Arm dock-right near right edge (x = 1250), then move left into the middle of the shown 440px ghost (x = 980).
+    await act(async () => {
+      mockNative.fireDrag({
+        app_id: liveTranscript.app_id,
+        phase: "move",
+        cursor_x: 1250,
+        cursor_y: 300,
+        x: 920,
+        y: 260,
+        width: 500,
+        height: 440,
+        main_visible: true,
+      });
+      mockNative.fireDrag({
+        app_id: liveTranscript.app_id,
+        phase: "move",
+        cursor_x: 980,
+        cursor_y: 320,
+        x: 860,
+        y: 280,
+        width: 500,
+        height: 440,
+        main_visible: true,
+      });
+    });
+
+    // Live Transcript is tab-only: General drop target must NOT light up and no empty ScopedAppsSidebarSection box appears.
+    expect(host.querySelector('[data-testid="general-drop"]')?.getAttribute("data-app-card-target")).toBeNull();
+    expect(host.querySelector('[data-app-scope="general"]')).toBeNull();
+    // Ghost remains active inside its preview rect (x = 840..1280).
+    const ghost = host.querySelector('[data-testid="workspace-app-snap-preview"]');
+    expect(ghost?.getAttribute("data-snap-kind")).toBe("dock-right");
+    expect(ghost?.getAttribute("data-state")).toBe("active");
+
+    // Releasing inside the shown ghost rect commits dock-right and closes the OS window.
+    await act(async () => {
+      mockNative.fireDrag({
+        app_id: liveTranscript.app_id,
+        phase: "end",
+        cursor_x: 980,
+        cursor_y: 320,
+        x: 860,
+        y: 280,
+        width: 500,
+        height: 440,
+        main_visible: true,
+      });
+    });
+    expect(workspaceAppWindowStore.get().entries[liveTranscript.app_id]?.mode).toBe("docked");
+    expect(mockNative.closeWindow).toHaveBeenCalledWith(liveTranscript.app_id);
+    expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')).toBeNull();
+
+    // Clicking back into main window clears any stale detached overlay if End was missed.
+    workspaceAppWindowStore.detachToOsWindow(liveTranscript.app_id, "ws-1");
+    await act(async () => {
+      mockNative.fireDrag({
+        app_id: liveTranscript.app_id,
+        phase: "move",
+        cursor_x: 268,
+        cursor_y: 785,
+        x: 200,
+        y: 360,
+        width: 500,
+        height: 440,
+        main_visible: true,
+      });
+    });
+    expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')).not.toBeNull();
+    expect(detachedAppDragStore.get().active).toBe(true);
+    await act(async () => {
+      dispatchPointer(window, "pointerdown", { clientX: 500, clientY: 200 });
+    });
+    expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')).toBeNull();
+    expect(detachedAppDragStore.get().active).toBe(false);
+
+    // Floating drag clears ghost and dragging state on window blur; dnd-kit drag activates iframe pointer shield.
+    await act(async () => {
+      workspaceAppWindowStore.setMode(liveTranscript.app_id, "ws-1", "floating", { width: 1280, height: 800 });
+    });
+    const header = host.querySelector<HTMLElement>('[data-testid="workspace-app-header"]')!;
+    await act(async () => {
+      dispatchPointer(header, "pointerdown", { clientX: 600, clientY: 90 });
+      dispatchPointer(window, "pointermove", { clientX: 270, clientY: 220 });
+    });
+    expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')).not.toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')).toBeNull();
+
+    await act(async () => {
+      surfaceDragOverlayStore.setDndActive(true);
+    });
+    const shieldedIframe = host.querySelector<HTMLIFrameElement>("iframe.workspace-app-iframe");
+    expect(shieldedIframe?.classList.contains("is-pointer-shielded")).toBe(true);
+    await act(async () => {
+      surfaceDragOverlayStore.setDndActive(false);
+    });
+
+    // Horizontal guard in sameGroupCollision refuses sidebar matches when pointer is past sidebar right edge.
+    const sidebarEl = host.querySelector<HTMLElement>('[data-testid="sidebar"]')!;
+    vi.spyOn(sidebarEl, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 260,
+      bottom: 800,
+      width: 260,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const hits = sameGroupCollision({
+      active: {
+        id: "app:app-lt",
+        data: { current: { group: "app", groupKey: "general", workspaceId: "ws-1" } },
+        rect: { current: { initial: null, translated: null } },
+      } as never,
+      collisionRect: { left: 320, top: 100, right: 420, bottom: 130, width: 100, height: 30 },
+      droppableRects: new Map([
+        ["tab:tab-1", { left: 0, top: 90, right: 250, bottom: 130, width: 250, height: 40 }],
+      ]),
+      droppableContainers: [
+        {
+          id: "tab:tab-1",
+          disabled: false,
+          data: { current: { group: "tab", groupKey: "ws-1", workspaceId: "ws-1" } },
+        } as never,
+      ],
+      pointerCoordinates: { x: 340, y: 110 },
+    });
+    expect(hits).toEqual([]);
   });
 });

@@ -62,7 +62,8 @@ import { OPEN_JOB_EVENT, type OpenJobDetail } from "./components/Jobs/openJobEve
 import { jobsEntryFilter, jobsOpenEntry, type JobsOpenScope } from "./components/Jobs/jobsLayout";
 import { cronSelectionStore, useCronSelection } from "./components/Cron/cronSelectionStore";
 import { useWorkspaceAppsSelection, workspaceAppsSelectionStore } from "./lib/workspaceApps";
-import { WorkspaceAppHostLayer, useWorkspaceAppWindowState } from "./components/Apps/WorkspaceAppHostLayer";
+import { WorkspaceAppHostLayer } from "./components/Apps/WorkspaceAppHostLayer";
+import { useWorkspaceAppWindowMode } from "./components/Apps/workspaceAppWindowStore";
 import { PageDataProvider } from "./hooks/PageDataProvider";
 import { useConfig } from "./hooks/useConfig";
 import { useAppearanceMotion } from "./hooks/useAppearanceMotion";
@@ -226,9 +227,10 @@ function AppInner() {
   }, [setMainView]);
   useBackDismissal(mainView === "analytics" && analyticsAvailable, closeAnalytics);
   const activeViewTab = state.active_workspace_id ? state.activeTabIds[state.active_workspace_id] ?? undefined : undefined;
-  const appsSelection = useWorkspaceAppsSelection(), appWindowState = useWorkspaceAppWindowState();
+  const appsSelection = useWorkspaceAppsSelection();
+  const activeAppWindowMode = useWorkspaceAppWindowMode(appsSelection.activeAppId ?? "");
   const workspaceAppsOpen = appsSelection.activeAppId !== null;
-  const workspaceAppsCoverMain = appsSelection.activeAppId !== null && (appWindowState.entries[appsSelection.activeAppId]?.mode ?? "full") === "full";
+  const workspaceAppsCoverMain = appsSelection.activeAppId !== null && activeAppWindowMode === "full";
   const lab = useAppearanceLabSession(mainView === "workspace" && !pluginViewId && !automationWorkspaceId && !workspaceMapWorkspaceId && !workspaceAppsCoverMain, activeViewTab, machineAppearance.peerId);
   const enterLab = useCallback((showWallpaper = false, proposal?: OpenAppearance) => {
     if (lockedRef.current) return;

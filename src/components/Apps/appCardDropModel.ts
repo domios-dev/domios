@@ -105,7 +105,12 @@ export function resolveAppCardDrop(source: AppCardSource, scope: AppScope): AppC
   return { kind: savedAppMatchesScope(source.app, scope) ? "launch" : "install-launch", slug: source.app.slug, scope };
 }
 
-export function appCardTarget(id: string, data: SortableGroupData | undefined, source?: AppCardSource): AppScope | undefined {
+export function appCardTarget(
+  id: string,
+  data: SortableGroupData | undefined,
+  source?: AppCardSource,
+  options?: { allowSameScope?: boolean },
+): AppScope | undefined {
   if (!data) return;
   const scope: AppScope | undefined = id.startsWith("tab:") && data.canBindApp !== false
     ? { kind: "tab", tab_id: id.slice(4) }
@@ -114,7 +119,7 @@ export function appCardTarget(id: string, data: SortableGroupData | undefined, s
   if (scope && source?.app.source?.kind === "builtin" && source.app.source.id === "live-transcript" && scope.kind !== "tab") {
     return;
   }
-  if (scope && source?.kind === "running" && sameAppScope(resolveAppScope(source.app), scope)) return;
+  if (!options?.allowSameScope && scope && source?.kind === "running" && sameAppScope(resolveAppScope(source.app), scope)) return;
   return scope;
 }
 

@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import {
+  clampFloatingRectForAnchor,
   DEFAULT_VIEWPORT,
   type DockRightPosition,
   type FloatingSurfaceRect,
@@ -104,6 +105,9 @@ export function useTabWindowDrag({
         return;
       }
 
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+
       const surface = tabSurface(tabId);
       const startX = event.clientX;
       const startY = event.clientY;
@@ -111,6 +115,8 @@ export function useTabWindowDrag({
       const startFloatingH = floating.height;
       const headerEl = event.currentTarget;
       const pointerId = event.pointerId;
+      const matchesPointer = (ev: PointerEvent) =>
+        pointerId === undefined || ev.pointerId === undefined || ev.pointerId === pointerId;
       const releaseCapture = () => {
         try {
           if (headerEl.hasPointerCapture?.(pointerId)) {
@@ -128,120 +134,38 @@ export function useTabWindowDrag({
         }
       };
 
-      if (mode === "floating") {
-        event.preventDefault();
-        acquireCapture();
-        onBringToFront();
+      let cachedVp = currentViewport();
+      let cachedShellRect = getShellBoundsRef.current();
+      const refreshGeometry = () => {
+        cachedVp = currentViewport();
+        cachedShellRect = getShellBoundsRef.current();
+      };
 
-        const originX = floating.x;
-        const originY = floating.y;
-        let lastRect: FloatingSurfaceRect = {
-          x: originX,
-          y: originY,
-          width: startFloatingW,
-          height: startFloatingH,
-        };
+      let baseX = floating.x;
+      let baseY = floating.y;
+      const applyDragTransform = (dx: number, dy: number) => {
+        const node = surfaceNodeRef.current;
+        if (!node) return;
+        node.style.willChange = "transform";
+        node.style.transform = dx === 0 && dy === 0 ? "" : `translate3d(${dx}px, ${dy}px, 0)`;
+      };
+      const clearDragTransform = () => {
+        const node = surfaceNodeRef.current;
+        if (!node) return;
+        node.style.transform = "";
+        node.style.willChange = "";
+      };
 
-        setDragging(true);
-        onInteractionChange(true);
-
-        const onMove = (moveEvent: PointerEvent) => {
-          const vp = currentViewport();
-          const shellRect = getShellBoundsRef.current();
-          const nextRect: FloatingSurfaceRect = {
-            x: originX + (moveEvent.clientX - startX),
-            y: originY + (moveEvent.clientY - startY),
-            width: startFloatingW,
-            height: startFloatingH,
-          };
-          lastRect = nextRect;
-          surfaceWindowStore.updateSurfaceFloatingRect(surface, nextRect, vp, {
-            persist: false,
-            edgeAnchor: null,
-            shellRect,
-          });
-          const liveRect =
-            getSurfaceEntry(surfaceWindowStore.get(), surface)?.floating ?? nextRect;
-          const snap = resolveEdgeSnap({
-            pointer: { x: moveEvent.clientX, y: moveEvent.clientY },
-            windowRect: liveRect,
-            shellRect,
-            dock: readLiveDockContext(),
-            source: "floating",
-          });
-          onSnapPreviewChange(snap);
-        };
-
-        const finish = (endEvent: PointerEvent, commitSnap: boolean) => {
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-          window.removeEventListener("pointercancel", onCancel);
-          releaseCapture();
-          cleanupRef.current = null;
-          setDragging(false);
-          onInteractionChange(false);
-          onSnapPreviewChange(NO_SNAP);
-
-          const vp = currentViewport();
-          const shellRect = getShellBoundsRef.current();
-          const finalRect: FloatingSurfaceRect = {
-            x: originX + (endEvent.clientX - startX),
-            y: originY + (endEvent.clientY - startY),
-            width: startFloatingW,
-            height: startFloatingH,
-          };
-          const liveRect =
-            getSurfaceEntry(surfaceWindowStore.get(), surface)?.floating ?? lastRect ?? finalRect;
-          const snap = commitSnap
-            ? resolveEdgeSnap({
-                pointer: { x: endEvent.clientX, y: endEvent.clientY },
-                windowRect: liveRect,
-                shellRect,
-                dock: readLiveDockContext(),
-                source: "floating",
-              })
-            : NO_SNAP;
-
-          if (snap.kind === "dock-right") {
-            onDockRight(snap.position);
-          } else if (snap.kind === "stick") {
-            onStickFloating(snap.rect, snap.anchor);
-          } else {
-            surfaceWindowStore.updateSurfaceFloatingRect(surface, finalRect, vp, {
-              persist: true,
-              edgeAnchor: null,
-              shellRect,
-            });
-            surfaceWindowStore.persistLayout();
-          }
-        };
-
-        const onUp = (upEvent: PointerEvent) => finish(upEvent, true);
-        const onCancel = (cancelEvent: PointerEvent) => finish(cancelEvent, false);
-
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-        window.addEventListener("pointercancel", onCancel);
-        cleanupRef.current = () => {
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-          window.removeEventListener("pointercancel", onCancel);
-          releaseCapture();
-          setDragging(false);
-          onInteractionChange(false);
-          onSnapPreviewChange(NO_SNAP);
-        };
-        return;
-      }
-
-      const surfaceBounds = surfaceNodeRef.current?.getBoundingClientRect();
+      const startsFloating = mode === "floating";
+      const surfaceBounds = startsFloating ? null : surfaceNodeRef.current?.getBoundingClientRect();
       const grabRelativeX =
         surfaceBounds && surfaceBounds.width > 0
           ? Math.max(0, Math.min(1, (startX - surfaceBounds.left) / surfaceBounds.width))
           : 0.5;
       const grabOffsetY = surfaceBounds ? Math.max(0, startY - surfaceBounds.top) : 16;
 
-      let unsnapped = false;
+      let unsnapped = startsFloating;
+      let activeSnap: EdgeSnapResult = NO_SNAP;
       let lastRect: FloatingSurfaceRect = {
         x: floating.x,
         y: floating.y,
@@ -249,81 +173,102 @@ export function useTabWindowDrag({
         height: startFloatingH,
       };
 
-      const onMove = (moveEvent: PointerEvent) => {
-        const dx = moveEvent.clientX - startX;
-        const dy = moveEvent.clientY - startY;
-        const vp = currentViewport();
-        const shellRect = getShellBoundsRef.current();
-
-        if (!unsnapped) {
-          if (Math.hypot(dx, dy) < UNSNAP_DRAG_THRESHOLD_PX) return;
-          unsnapped = true;
-          acquireCapture();
-          const nextRect = computeUnsnapFloatingRect(
-            { x: moveEvent.clientX, y: moveEvent.clientY },
-            grabRelativeX,
-            grabOffsetY,
-            { width: startFloatingW, height: startFloatingH },
-            shellRect,
-          );
-          lastRect = nextRect;
-          surfaceWindowStore.unsnapDockedSurfaceToFloating(surface, workspaceId, nextRect, vp, {
-            persist: false,
-          });
-          setDragging(true);
-          onInteractionChange(true);
-        } else {
-          const nextRect = computeUnsnapFloatingRect(
-            { x: moveEvent.clientX, y: moveEvent.clientY },
-            grabRelativeX,
-            grabOffsetY,
-            { width: startFloatingW, height: startFloatingH },
-            shellRect,
-          );
-          lastRect = nextRect;
-          surfaceWindowStore.updateSurfaceFloatingRect(surface, nextRect, vp, {
-            persist: false,
-            edgeAnchor: null,
-            shellRect,
-          });
+      const computeRectAt = (pointX: number, pointY: number, shellRect: ShellBounds): FloatingSurfaceRect => {
+        if (startsFloating) {
+          return {
+            x: floating.x + (pointX - startX),
+            y: floating.y + (pointY - startY),
+            width: startFloatingW,
+            height: startFloatingH,
+          };
         }
-
-        const liveRect =
-          getSurfaceEntry(surfaceWindowStore.get(), surface)?.floating ?? lastRect;
-        const snap = resolveEdgeSnap({
-          pointer: { x: moveEvent.clientX, y: moveEvent.clientY },
-          windowRect: liveRect,
-          shellRect,
-          dock: readLiveDockContext(),
-          source: "floating",
-        });
-        onSnapPreviewChange(snap);
-      };
-
-      const finish = (endEvent: PointerEvent, commitSnap: boolean) => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onCancel);
-        releaseCapture();
-        cleanupRef.current = null;
-
-        if (!unsnapped) return;
-
-        setDragging(false);
-        onInteractionChange(false);
-        onSnapPreviewChange(NO_SNAP);
-
-        const vp = currentViewport();
-        const shellRect = getShellBoundsRef.current();
-        const finalRect = computeUnsnapFloatingRect(
-          { x: endEvent.clientX, y: endEvent.clientY },
+        return computeUnsnapFloatingRect(
+          { x: pointX, y: pointY },
           grabRelativeX,
           grabOffsetY,
           { width: startFloatingW, height: startFloatingH },
           shellRect,
         );
-        const liveRect =
-          getSurfaceEntry(surfaceWindowStore.get(), surface)?.floating ?? lastRect ?? finalRect;
+      };
+
+      event.preventDefault();
+      acquireCapture();
+      if (startsFloating) {
+        onBringToFront();
+        setDragging(true);
+        onInteractionChange(true);
+      }
+
+      const detachListeners = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("blur", onAbort);
+        window.removeEventListener("resize", refreshGeometry);
+        headerEl.removeEventListener("lostpointercapture", onLostCapture);
+        releaseCapture();
+        cleanupRef.current = null;
+      };
+
+      const onMove = (moveEvent: PointerEvent) => {
+        if (!matchesPointer(moveEvent)) return;
+        if (moveEvent.isTrusted && moveEvent.pointerType === "mouse" && (moveEvent.buttons & 1) === 0) {
+          finish(moveEvent, true);
+          return;
+        }
+        const vp = cachedVp;
+        const shellRect = cachedShellRect;
+
+        if (!unsnapped) {
+          if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < UNSNAP_DRAG_THRESHOLD_PX) {
+            return;
+          }
+          unsnapped = true;
+          const nextRect = computeRectAt(moveEvent.clientX, moveEvent.clientY, shellRect);
+          surfaceWindowStore.unsnapDockedSurfaceToFloating(surface, workspaceId, nextRect, vp, {
+            persist: false,
+          });
+          const stored = getSurfaceEntry(surfaceWindowStore.get(), surface)?.floating ?? nextRect;
+          baseX = stored.x;
+          baseY = stored.y;
+          lastRect = { x: stored.x, y: stored.y, width: stored.width, height: stored.height };
+          setDragging(true);
+          onInteractionChange(true);
+        } else {
+          const nextRect = computeRectAt(moveEvent.clientX, moveEvent.clientY, shellRect);
+          const liveRect = clampFloatingRectForAnchor(nextRect, null, vp, shellRect);
+          lastRect = liveRect;
+          applyDragTransform(liveRect.x - baseX, liveRect.y - baseY);
+        }
+
+        const snap = resolveEdgeSnap({
+          pointer: { x: moveEvent.clientX, y: moveEvent.clientY },
+          windowRect: lastRect,
+          shellRect,
+          dock: readLiveDockContext(),
+          source: "floating",
+          activeSnap,
+        });
+        activeSnap = snap;
+        onSnapPreviewChange(snap);
+      };
+
+      const finish = (endEvent: PointerEvent, commitSnap: boolean) => {
+        if (!matchesPointer(endEvent)) return;
+        const priorSnap = activeSnap;
+        activeSnap = NO_SNAP;
+        detachListeners();
+        if (!unsnapped) return;
+
+        clearDragTransform();
+        setDragging(false);
+        onInteractionChange(false);
+        onSnapPreviewChange(NO_SNAP);
+
+        const vp = cachedVp;
+        const shellRect = cachedShellRect;
+        const finalRect = computeRectAt(endEvent.clientX, endEvent.clientY, shellRect);
+        const liveRect = clampFloatingRectForAnchor(finalRect, null, vp, shellRect) ?? lastRect;
         const snap = commitSnap
           ? resolveEdgeSnap({
               pointer: { x: endEvent.clientX, y: endEvent.clientY },
@@ -331,6 +276,7 @@ export function useTabWindowDrag({
               shellRect,
               dock: readLiveDockContext(),
               source: "floating",
+              activeSnap: priorSnap,
             })
           : NO_SNAP;
 
@@ -350,21 +296,28 @@ export function useTabWindowDrag({
 
       const onUp = (upEvent: PointerEvent) => finish(upEvent, true);
       const onCancel = (cancelEvent: PointerEvent) => finish(cancelEvent, false);
-
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onCancel);
-      cleanupRef.current = () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onCancel);
-        releaseCapture();
+      const onAbort = () => {
+        activeSnap = NO_SNAP;
+        detachListeners();
+        clearDragTransform();
         if (unsnapped) {
           setDragging(false);
           onInteractionChange(false);
           onSnapPreviewChange(NO_SNAP);
         }
       };
+      const onLostCapture = (captureEvent: PointerEvent) => {
+        if (!matchesPointer(captureEvent)) return;
+        onAbort();
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("blur", onAbort);
+      window.addEventListener("resize", refreshGeometry);
+      headerEl.addEventListener("lostpointercapture", onLostCapture);
+      cleanupRef.current = onAbort;
     },
     [
       floating.height,
@@ -387,9 +340,21 @@ export function useTabWindowDrag({
   const handleResizePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
       if (mode !== "floating" || event.button !== 0) return;
+      cleanupRef.current?.();
+      cleanupRef.current = null;
       event.preventDefault();
       event.stopPropagation();
       onBringToFront();
+
+      const handleEl = event.currentTarget;
+      const pointerId = event.pointerId;
+      const matchesPointer = (ev: PointerEvent) =>
+        pointerId === undefined || ev.pointerId === undefined || ev.pointerId === pointerId;
+      try {
+        handleEl.setPointerCapture?.(pointerId);
+      } catch {
+        // Ignore synthetic pointer events in tests.
+      }
 
       const surface = tabSurface(tabId);
       const startX = event.clientX;
@@ -398,12 +363,21 @@ export function useTabWindowDrag({
       const originY = floating.y;
       const originW = floating.width;
       const originH = floating.height;
+      let cachedVp = currentViewport();
+      let cachedShellRect = getShellBoundsRef.current();
+      const refreshGeometry = () => {
+        cachedVp = currentViewport();
+        cachedShellRect = getShellBoundsRef.current();
+      };
 
       onInteractionChange(true);
 
       const onMove = (moveEvent: PointerEvent) => {
-        const vp = currentViewport();
-        const shellRect = getShellBoundsRef.current();
+        if (!matchesPointer(moveEvent)) return;
+        if (moveEvent.isTrusted && moveEvent.pointerType === "mouse" && (moveEvent.buttons & 1) === 0) {
+          finish();
+          return;
+        }
         surfaceWindowStore.updateSurfaceFloatingRect(
           surface,
           {
@@ -412,15 +386,24 @@ export function useTabWindowDrag({
             width: originW + (moveEvent.clientX - startX),
             height: originH + (moveEvent.clientY - startY),
           },
-          vp,
-          { persist: false, shellRect },
+          cachedVp,
+          { persist: false, shellRect: cachedShellRect },
         );
       };
 
-      const finish = () => {
+      const finish = (endEvent?: PointerEvent) => {
+        if (endEvent && !matchesPointer(endEvent)) return;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("resize", refreshGeometry);
+        try {
+          if (handleEl.hasPointerCapture?.(pointerId)) {
+            handleEl.releasePointerCapture?.(pointerId);
+          }
+        } catch {
+          // Ignore synthetic pointer events in tests.
+        }
         cleanupRef.current = null;
         onInteractionChange(false);
         surfaceWindowStore.persistLayout();
@@ -429,7 +412,8 @@ export function useTabWindowDrag({
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
-      cleanupRef.current = finish;
+      window.addEventListener("resize", refreshGeometry);
+      cleanupRef.current = () => finish();
     },
     [
       floating.height,

@@ -78,9 +78,10 @@ export interface PureOwnerCandidate {
 export function detachedOwnerTarget(
   id: string,
   data: SortableGroupData | undefined,
+  source?: AppCardSource,
 ): AppScope | undefined {
-  // Detached OS windows may be dragged back onto their own current owner to return inside Domios.
-  return appCardTarget(id, data);
+  // Detached OS windows may return to their own current owner while still honoring app scope constraints.
+  return appCardTarget(id, data, source, { allowSameScope: true });
 }
 
 export function isPointerWithinMainWindow(
@@ -130,7 +131,7 @@ export function resolveDetachedOwnerHit(
       continue;
     }
     const scope = allowSameScope
-      ? detachedOwnerTarget(candidate.targetId, candidate.data)
+      ? detachedOwnerTarget(candidate.targetId, candidate.data, source)
       : appCardTarget(candidate.targetId, candidate.data, source);
     if (!scope) continue;
     const area = rect.width * rect.height;
@@ -153,16 +154,50 @@ export function resolveDetachedOwnerHit(
 let snapshot: DetachedAppDragSnapshot = IDLE_SNAPSHOT;
 const listeners = new Set<() => void>();
 const registeredTargets = new Map<string, DetachedOwnerTargetRegistration>();
+let dragCacheDepth = 0;
+let cachedCandidates: PureOwnerCandidate[] | null = null;
+let cachedBounds: { left: number; top: number; right: number; bottom: number } | null = null;
+let detachedCacheOpen = false;
+
+function invalidateDragCache(): void {
+  cachedCandidates = null;
+  cachedBounds = null;
+}
+
+function attachCacheInvalidationListeners(): void {
+  if (typeof window === "undefined") return;
+  window.addEventListener("scroll", invalidateDragCache, true);
+  window.addEventListener("resize", invalidateDragCache);
+}
+
+function detachCacheInvalidationListeners(): void {
+  if (typeof window === "undefined") return;
+  window.removeEventListener("scroll", invalidateDragCache, true);
+  window.removeEventListener("resize", invalidateDragCache);
+}
 
 function emit(): void {
   for (const listener of listeners) listener();
 }
 
-function liveCandidates(): PureOwnerCandidate[] {
+function measureLiveCandidates(): {
+  candidates: PureOwnerCandidate[];
+  bounds: { left: number; top: number; right: number; bottom: number } | null;
+} {
   const result: PureOwnerCandidate[] = [];
+  let minLeft = Infinity;
+  let minTop = Infinity;
+  let maxRight = -Infinity;
+  let maxBottom = -Infinity;
   for (const reg of registeredTargets.values()) {
     if (!reg.element.isConnected) continue;
     const rect = reg.element.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      if (rect.left < minLeft) minLeft = rect.left;
+      if (rect.top < minTop) minTop = rect.top;
+      if (rect.left + rect.width > maxRight) maxRight = rect.left + rect.width;
+      if (rect.top + rect.height > maxBottom) maxBottom = rect.top + rect.height;
+    }
     result.push({
       targetId: reg.targetId,
       data: reg.data,
@@ -170,7 +205,23 @@ function liveCandidates(): PureOwnerCandidate[] {
       onDropCallback: reg.onDropCallback,
     });
   }
-  return result;
+  const bounds =
+    minLeft <= maxRight && minTop <= maxBottom
+      ? { left: minLeft, top: minTop, right: maxRight, bottom: maxBottom }
+      : null;
+  return { candidates: result, bounds };
+}
+
+function liveCandidates(): PureOwnerCandidate[] {
+  if (dragCacheDepth > 0) {
+    if (!cachedCandidates) {
+      const measured = measureLiveCandidates();
+      cachedCandidates = measured.candidates;
+      cachedBounds = measured.bounds;
+    }
+    return cachedCandidates;
+  }
+  return measureLiveCandidates().candidates;
 }
 
 export const detachedAppDragStore = {
@@ -183,11 +234,46 @@ export const detachedAppDragStore = {
       listeners.delete(listener);
     };
   },
+  beginDragCache(): void {
+    dragCacheDepth += 1;
+    if (dragCacheDepth === 1) {
+      invalidateDragCache();
+      attachCacheInvalidationListeners();
+    }
+  },
+  endDragCache(): void {
+    if (dragCacheDepth === 0) return;
+    dragCacheDepth -= 1;
+    if (dragCacheDepth === 0) {
+      invalidateDragCache();
+      detachCacheInvalidationListeners();
+    }
+  },
+  isPointNearRegisteredTargets(cursorX: number, cursorY: number): boolean {
+    if (registeredTargets.size === 0) return false;
+    if (dragCacheDepth > 0) {
+      if (!cachedCandidates) {
+        const measured = measureLiveCandidates();
+        cachedCandidates = measured.candidates;
+        cachedBounds = measured.bounds;
+      }
+      if (!cachedBounds) return false;
+      return (
+        cursorX >= cachedBounds.left &&
+        cursorX <= cachedBounds.right &&
+        cursorY >= cachedBounds.top &&
+        cursorY <= cachedBounds.bottom
+      );
+    }
+    return true;
+  },
   registerTarget(reg: DetachedOwnerTargetRegistration): () => void {
     registeredTargets.set(reg.targetId, reg);
+    invalidateDragCache();
     return () => {
       if (registeredTargets.get(reg.targetId)?.element === reg.element) {
         registeredTargets.delete(reg.targetId);
+        invalidateDragCache();
       }
     };
   },
@@ -206,12 +292,11 @@ export const detachedAppDragStore = {
     }
     const allowSameScope = options?.allowSameScope ?? true;
     const source: AppCardSource = { kind: "running", app };
-    const hit = resolveDetachedOwnerHit(
-      { x: cursorX, y: cursorY },
-      source,
-      liveCandidates(),
-      { allowSameScope },
-    );
+    const hit = detachedAppDragStore.isPointNearRegisteredTargets(cursorX, cursorY)
+      ? resolveDetachedOwnerHit({ x: cursorX, y: cursorY }, source, liveCandidates(), {
+          allowSameScope,
+        })
+      : null;
     const nextOverTargetId = hit?.targetId ?? null;
     const nextOverWorkspaceId = hit?.workspaceId ?? null;
     const changed =
@@ -239,7 +324,7 @@ export const detachedAppDragStore = {
     cursorY: number,
     options?: { allowSameScope?: boolean },
   ): DetachedOwnerDropHit | null {
-    if (!app) return null;
+    if (!app || !detachedAppDragStore.isPointNearRegisteredTargets(cursorX, cursorY)) return null;
     return resolveDetachedOwnerHit(
       { x: cursorX, y: cursorY },
       { kind: "running", app },
@@ -253,14 +338,16 @@ export const detachedAppDragStore = {
     cursorY: number,
     options?: { allowSameScope?: boolean },
   ): DetachedOwnerDropHit | null {
-    const hit = app
-      ? resolveDetachedOwnerHit(
-          { x: cursorX, y: cursorY },
-          { kind: "running", app },
-          liveCandidates(),
-          options,
-        )
-      : null;
+    const hit =
+      app && detachedAppDragStore.isPointNearRegisteredTargets(cursorX, cursorY)
+        ? resolveDetachedOwnerHit(
+            { x: cursorX, y: cursorY },
+            { kind: "running", app },
+            liveCandidates(),
+            options,
+          )
+        : null;
+    invalidateDragCache();
     if (snapshot.active) {
       snapshot = IDLE_SNAPSHOT;
       emit();
@@ -268,12 +355,18 @@ export const detachedAppDragStore = {
     return hit;
   },
   cancelDrag(): void {
+    invalidateDragCache();
     if (!snapshot.active) return;
     snapshot = IDLE_SNAPSHOT;
     emit();
   },
   reset(): void {
     registeredTargets.clear();
+    dragCacheDepth = 0;
+    detachedCacheOpen = false;
+    clearActiveDetachedSnap();
+    invalidateDragCache();
+    detachCacheInvalidationListeners();
     snapshot = IDLE_SNAPSHOT;
     emit();
   },
@@ -288,6 +381,13 @@ export function useDetachedAppDrag(): DetachedAppDragSnapshot {
 }
 
 const NO_SNAP: EdgeSnapResult = { kind: "none" };
+let activeDetachedSnapAppId: string | null = null;
+let activeDetachedSnap: EdgeSnapResult = NO_SNAP;
+
+export function clearActiveDetachedSnap(): void {
+  activeDetachedSnapAppId = null;
+  activeDetachedSnap = NO_SNAP;
+}
 
 export function processDetachedWindowDragEvent(
   event: DetachedAppWindowDragEvent,
@@ -302,6 +402,11 @@ export function processDetachedWindowDragEvent(
   },
 ): void {
   if (event.phase === "cancel") {
+    clearActiveDetachedSnap();
+    if (detachedCacheOpen) {
+      detachedCacheOpen = false;
+      detachedAppDragStore.endDragCache();
+    }
     detachedAppDragStore.cancelDrag();
     deps.onDetachedDraggingChange(false);
     deps.onSnapPreviewChange(NO_SNAP);
@@ -314,13 +419,19 @@ export function processDetachedWindowDragEvent(
   const pointerOverMain =
     event.main_visible &&
     isPointerWithinMainWindow({ x: event.cursor_x, y: event.cursor_y }, shellRect);
+  const priorSnap = activeDetachedSnapAppId === event.app_id ? activeDetachedSnap : NO_SNAP;
 
   if (event.phase === "move") {
+    if (!detachedCacheOpen) {
+      detachedCacheOpen = true;
+      detachedAppDragStore.beginDragCache();
+    }
     deps.onDetachedDraggingChange(pointerOverMain);
     const ownerHit = pointerOverMain
       ? detachedAppDragStore.updateDragMove(runningApp, event.cursor_x, event.cursor_y)
       : (detachedAppDragStore.cancelDrag(), null);
     if (ownerHit) {
+      clearActiveDetachedSnap();
       deps.onSnapPreviewChange(NO_SNAP);
       return;
     }
@@ -335,16 +446,24 @@ export function processDetachedWindowDragEvent(
             dockedRatios: current.dockedRightRatios,
           },
           source: "detached",
+          activeSnap: priorSnap,
         })
       : NO_SNAP;
+    activeDetachedSnapAppId = snap.kind === "none" ? null : event.app_id;
+    activeDetachedSnap = snap;
     deps.onSnapPreviewChange(snap);
     return;
   }
 
   // phase === "end"
+  clearActiveDetachedSnap();
   const ownerHit = pointerOverMain
     ? detachedAppDragStore.finishDrag(runningApp, event.cursor_x, event.cursor_y)
     : (detachedAppDragStore.cancelDrag(), null);
+  if (detachedCacheOpen) {
+    detachedCacheOpen = false;
+    detachedAppDragStore.endDragCache();
+  }
   deps.onDetachedDraggingChange(false);
   deps.onSnapPreviewChange(NO_SNAP);
 
@@ -396,6 +515,7 @@ export function processDetachedWindowDragEvent(
           dockedRatios: current.dockedRightRatios,
         },
         source: "detached",
+        activeSnap: priorSnap,
       })
     : NO_SNAP;
   if (snap.kind === "none") return;

@@ -183,6 +183,7 @@ export function resolveTabSidebarDragOut(input: {
   viewport: ViewportSize;
   overComposer: boolean;
   dock: DockSnapContext;
+  activeSnap?: EdgeSnapResult | null;
   floatingSize?: { width: number; height: number };
   grabOffset?: { x: number; y: number };
 }): TabSidebarDragOutResolution {
@@ -225,6 +226,7 @@ export function resolveTabSidebarDragOut(input: {
     shellRect,
     dock,
     source: "floating",
+    activeSnap: input.activeSnap,
   });
   return { stage: "content", snap, floatingRect };
 }

@@ -510,6 +510,12 @@
   flex-shrink: 0;
 }
 
+.workspace-app-header:not(.is-detached) {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
 .workspace-app-header.is-compact {
   height: 34px;
   padding: 0 8px 0 12px;
@@ -524,6 +530,7 @@
   gap: 6px;
 }
 
+.workspace-app-header:not(.is-detached)[data-dragging="true"],
 .workspace-app-header.is-compact[data-dragging="true"] {
   cursor: grabbing;
 }

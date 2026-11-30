@@ -275,7 +275,7 @@ export function ScopedAppsSidebarSection({
     detachedDrag.active &&
       detachedDrag.source &&
       (detachedDrag.allowSameScope
-        ? detachedOwnerTarget("scope", dropData)
+        ? detachedOwnerTarget("scope", dropData, detachedDrag.source)
         : appCardTarget("scope", dropData, detachedDrag.source)),
   );
   const { setNodeRef: setDropRef, isOver } = useDroppable({
@@ -324,7 +324,8 @@ export function ScopedAppsSidebarSection({
     [setDropRef, targetId],
   );
 
-  if (items.length === 0 && !isDraggingForeignApp && !detachedTarget) return null;
+  // Avoid painting empty headless drop boxes for card/detached drags when the owner header already carries the drop target.
+  if (items.length === 0 && !(isDraggingForeignApp && !isAppCardDrag(dragData))) return null;
 
   const expanded = defaultAppsSectionExpanded(items.length, userExpanded);
   const openTargetApp = (targetWorkspaceId: string, appId: string) => {

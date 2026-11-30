@@ -16,10 +16,12 @@
     height 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
     border-radius 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
     opacity 120ms ease;
-  animation: app-snap-ghost-in 120ms ease both;
+  /* Use backwards fill so finished entrance never overrides [data-state="exiting"] opacity: 0. */
+  animation: app-snap-ghost-in 120ms ease backwards;
 }
 
 .workspace-app-snap-ghost[data-state="exiting"] {
+  animation: none;
   opacity: 0;
   transition: opacity 100ms ease;
 }
@@ -61,7 +63,7 @@
 }
 
 .workspace-app-surface.is-floating[data-morph-restore="true"] {
-  animation: app-surface-morph-restore 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: app-surface-morph-restore 160ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 
 @keyframes app-surface-morph-restore {
@@ -75,14 +77,18 @@
 
 .workspace-app-drag-card-overlay {
   position: fixed;
+  left: 0;
+  top: 0;
   z-index: 70;
   pointer-events: none;
   opacity: 1;
+  will-change: transform;
   transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  animation: app-snap-ghost-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: app-snap-ghost-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 
 .workspace-app-drag-card-overlay[data-state="exiting"] {
+  animation: none;
   opacity: 0;
 }
 
@@ -93,7 +99,11 @@
 
 .workspace-app-surface.is-floating[data-live-transcript="true"] {
   transform-origin: bottom right;
-  animation: ct-live-app-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: ct-live-app-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.workspace-app-surface.is-floating[data-live-transcript="true"][data-dragging="true"] {
+  animation: none;
 }
 
 .workspace-app-surface.is-floating[data-live-transcript="true"][data-exiting="true"] {
@@ -263,12 +273,12 @@
   }
 
   .workspace-app-surface.is-floating[data-morph-restore="true"] {
-    animation: app-surface-morph-restore 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation: app-surface-morph-restore 160ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
 
   .workspace-app-drag-card-overlay {
     transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
-    animation: app-snap-ghost-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation: app-snap-ghost-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
 
   .workspace-app-drag-card-overlay[data-tear-off-armed="true"] {
@@ -276,7 +286,7 @@
   }
 
   .workspace-app-surface.is-floating[data-live-transcript="true"] {
-    animation: ct-live-app-fade-in 120ms ease both;
+    animation: ct-live-app-fade-in 120ms ease backwards;
   }
 
   .workspace-app-surface.is-floating[data-live-transcript="true"][data-exiting="true"] {

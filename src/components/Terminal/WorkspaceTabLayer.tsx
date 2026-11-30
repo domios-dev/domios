@@ -146,7 +146,7 @@ interface WorkspaceTabSurfaceItemProps {
   uiFontScale: number;
 }
 
-function WorkspaceTabSurfaceItem({
+const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
   tab,
   workspaceId,
   workspaceCwd,
@@ -366,7 +366,7 @@ function WorkspaceTabSurfaceItem({
       data-tab-surface={tabId}
       data-window-mode={mode}
       data-dragging={drag.dragging ? "true" : undefined}
-      data-edge-anchor={mode === "floating" && edgeAnchor ? edgeAnchor : undefined}
+      data-edge-anchor={mode === "floating" && edgeAnchor && !drag.dragging ? edgeAnchor : undefined}
       data-dock-index={dockedSlot ? String(dockedSlot.index) : undefined}
       className={className}
       data-appearance-lab-chat={visibility.isVisible ? "" : undefined}
@@ -421,7 +421,7 @@ function WorkspaceTabSurfaceItem({
       )}
     </div>
   );
-}
+});
 
 export interface WorkspaceTabLayerProps {
   workspaces: readonly Workspace[];
