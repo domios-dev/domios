@@ -67,12 +67,12 @@
   flex-shrink: 0;
 }
 
-.workspace-app-chrome-sep {
+.workspace-app-header.is-detached .workspace-app-sep-v.workspace-app-chrome-sep {
   margin: 0 6px;
 }
 
-.workspace-app-header[data-state="loading"] .workspace-app-chrome-sep,
-.workspace-app-header[data-state="error"] .workspace-app-chrome-sep {
+.workspace-app-header[data-state="loading"] .workspace-app-sep-v.workspace-app-chrome-sep,
+.workspace-app-header[data-state="error"] .workspace-app-sep-v.workspace-app-chrome-sep {
   display: none;
 }
 
@@ -103,23 +103,23 @@
   background: color-mix(in srgb, var(--ct-fg) 10%, transparent);
 }
 
-.workspace-app-narrow-only-item {
+.workspace-app-header.is-detached .workspace-app-menu-item.workspace-app-narrow-only-item {
   display: none;
 }
 
 @container (max-width: 639px) {
-  .ct-win-controls--detached .ct-win-control {
+  .workspace-app-header.is-detached .ct-win-controls--detached .ct-win-control {
     width: 40px;
   }
 }
 
 @container (max-width: 559px) {
-  .workspace-app-header-sep,
-  .workspace-app-owner-label {
+  .workspace-app-header.is-detached .workspace-app-header-sep,
+  .workspace-app-header.is-detached .workspace-app-owner-label {
     display: none;
   }
 
-  .workspace-app-owner-btn {
+  .workspace-app-header.is-detached .workspace-app-owner-btn {
     width: 24px;
     min-width: 24px;
     padding: 0;
@@ -129,12 +129,13 @@
 }
 
 @container (max-width: 459px) {
-  [data-testid="workspace-app-save-trigger"],
-  [data-testid="workspace-app-redock-right-btn"] {
+  .workspace-app-header.is-detached .workspace-app-ico-btn[data-testid="workspace-app-redock-right-btn"],
+  .workspace-app-header.is-detached .workspace-app-ico-btn[data-testid="workspace-app-save-trigger"],
+  .workspace-app-header.is-detached .workspace-app-popover-anchor:has(> [data-testid="workspace-app-save-trigger"]):not(:has(> form)) {
     display: none;
   }
 
-  .workspace-app-narrow-only-item {
+  .workspace-app-header.is-detached .workspace-app-menu-item.workspace-app-narrow-only-item {
     display: flex;
   }
 }
@@ -154,6 +155,15 @@
   margin: 0;
   font-size: 13px;
   color: var(--ct-muted-fg);
+}
+
+.detached-app-error-body .ct-btn-outline {
+  border-color: var(--ct-border);
+}
+
+.detached-app-error-body .ct-btn-outline:hover {
+  border-color: var(--ct-border);
+  background: var(--ct-hover);
 }
 
 .detached-app-error-details {
