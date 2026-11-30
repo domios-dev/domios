@@ -431,9 +431,13 @@ fn packing_strips_dependency_build_vcs_artifacts_and_populates_setup_in_valid_at
         app.spec.setup,
         Some(AppSetupSpec {
             command: "npm".into(),
-            args: vec!["ci".into(), "--omit=dev".into()],
+            args: vec![
+                "ci".into(),
+                "--omit=dev".into(),
+                "--ignore-scripts".into(),
+            ],
         }),
-        "node_modules + package.json dependencies + package-lock.json auto-populates npm ci --omit=dev"
+        "node_modules + package.json dependencies + package-lock.json auto-populates npm ci --omit=dev --ignore-scripts"
     );
 
     let baked = bake(
@@ -464,11 +468,11 @@ fn packing_strips_dependency_build_vcs_artifacts_and_populates_setup_in_valid_at
         decoded[0].setup,
         Some(AppSetupSpec {
             command: "npm".into(),
-            args: vec!["ci".into(), "--omit=dev".into()],
+            args: vec!["ci".into(), "--omit=dev".into(), "--ignore-scripts".into(),],
         })
     );
 
-    // Without `package-lock.json`, auto-populated setup falls back to `npm install --omit=dev`.
+    // Without `package-lock.json`, auto-populated setup falls back to `npm install --omit=dev --ignore-scripts`.
     let saved_dir = app_store::global_saved_app_dir(&data, "host-monitor").unwrap();
     std::fs::remove_file(saved_dir.join("package-lock.json")).unwrap();
     let collected_no_lock =
@@ -477,7 +481,11 @@ fn packing_strips_dependency_build_vcs_artifacts_and_populates_setup_in_valid_at
         collected_no_lock.apps[0].spec.setup,
         Some(AppSetupSpec {
             command: "npm".into(),
-            args: vec!["install".into(), "--omit=dev".into()],
+            args: vec![
+                "install".into(),
+                "--omit=dev".into(),
+                "--ignore-scripts".into(),
+            ],
         })
     );
 }
@@ -503,6 +511,7 @@ fn utf8_bundled_app_round_trips_through_one_file_yaml_and_failed_setup_reports_c
                 "index.html".into(),
                 b"<!doctype html><h1>Status</h1>\n".to_vec(),
             )],
+            secret_env_asks: Vec::new(),
         }],
         ..Default::default()
     };
@@ -576,6 +585,7 @@ fn utf8_bundled_app_round_trips_through_one_file_yaml_and_failed_setup_reports_c
                     }),
                 },
                 files: vec![("index.html".into(), b"<h1>hi</h1>".to_vec())],
+                secret_env_asks: Vec::new(),
             }],
             ..Default::default()
         },

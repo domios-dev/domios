@@ -9,7 +9,7 @@ use codeterm_team_package::contracts::{
     TemplateRuntimeNeed, TemplateStartForm, TemplateStartRefusal, TemplateStartRequest,
     TemplateWhere,
 };
-use codeterm_team_package::{payload_items, RoleKind, RoleStart, StartMode, ORCHESTRATOR};
+use codeterm_team_package::{RoleKind, RoleStart, StartMode, ORCHESTRATOR};
 use serde_json::Value;
 
 use super::model_decision::{
@@ -267,13 +267,12 @@ pub fn runtime_needs(
     (!needs.is_empty()).then_some(TemplateWhere { needs })
 }
 
-/// The preview of one template on `target`; consent decisions are issued through `ledger`.
-pub fn preview_on(
-    template: &TemplateRef,
+/// Builds the preview for an already-resolved template; `preview_on` resolves then calls this.
+pub(crate) fn preview_resolved(
+    resolved: ResolvedTemplate,
     target: &TargetCatalogue,
     ledger: &ConsentLedger,
-) -> Result<TemplatePreview, TemplateStartRefusal> {
-    let resolved = resolve(Some(template))?;
+) -> TemplatePreview {
     let reasons = consent_reasons(&resolved.package, resolved.provenance);
     let consent =
         (!reasons.is_empty() && !ledger.accepted(&resolved.package)).then(|| TemplateConsent {
@@ -285,7 +284,7 @@ pub fn preview_on(
         &TeamModelInputs::default(),
         target,
     );
-    Ok(TemplatePreview {
+    TemplatePreview {
         form: TemplateStartForm {
             template: super::team_catalog::summary(
                 super::team_exchange::library::TemplateLibrary::global(),
@@ -299,12 +298,24 @@ pub fn preview_on(
         where_needed: runtime_needs(&resolved, target),
         requires_harnesses: resolved.requires_harnesses().to_vec(),
         asks: declared_asks(&resolved.package),
-        payload: payload_items(&resolved.package),
+        payload: super::team_template_payload::domios_apps::collapsed_payload_items(
+            &resolved.package,
+        ),
         warnings: resolved.warnings.clone(),
         consent,
         needs_project: resolved.package.document.project_need()
             == codeterm_team_package::ProjectNeed::Required,
-    })
+    }
+}
+
+/// The preview of one template on `target`; consent decisions are issued through `ledger`.
+pub fn preview_on(
+    template: &TemplateRef,
+    target: &TargetCatalogue,
+    ledger: &ConsentLedger,
+) -> Result<TemplatePreview, TemplateStartRefusal> {
+    let resolved = resolve(Some(template))?;
+    Ok(preview_resolved(resolved, target, ledger))
 }
 
 fn template_param(params: Option<&Value>) -> Result<TemplateRef, TemplateCallError> {

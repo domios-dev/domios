@@ -77,12 +77,16 @@ export function TemplateReview({ choice, preview, mode, providers, onExport, onI
   const managers = managerRoles(preview.form.roles);
   const workers = preview.form.roles.filter((role) => role.kind === "worker");
   const unverified = consent && preview.consent?.reasons.includes("unverified_package");
+  const newGrantsOnly = consent && !unverified && preview.consent?.reasons.includes("new_grants");
   return (
     <section aria-labelledby={titleId} aria-describedby={descriptionId} className="flex flex-col gap-3" data-testid={`template-review-${mode}`}>
       <div><BackPill label={back === "form" ? "the Team form" : "templates"} onBack={choice.backFromReview} /></div>
       <TemplateIdentity summary={summary} titleId={titleId} descriptionId={descriptionId} />
       {unverified && <p className="text-[11.5px] text-[var(--ct-muted-fg)]">
         {consentOrigin(summary, channelLabel)}. Check what it brings and turn off anything you don't want.
+      </p>}
+      {newGrantsOnly && <p className="text-[11.5px] text-[var(--ct-muted-fg)]">
+        This team runs local app commands on your machine. Check what it brings and turn off anything you don't want.
       </p>}
       {update && <UpdateDiff diff={update} />}
       <div className="flex flex-col gap-4" data-testid="template-review-body">

@@ -74,12 +74,12 @@ x-domios:
           NODE_ENV: production
       setup:
         command: npm
-        args: [ci, --omit=dev]
+        args: [ci, --omit=dev, --ignore-scripts]
 ```
 
 - Required app fields: `slug`, `title`, `description`, `icon`, `dir`. Optional: `entry` (default `index.html`), `auto_open`, `open_handles`, `backend` (`command`, `args`, `mount`, `health_path`, `startup_timeout_ms`, `cwd`, `env`), and `setup` (`command`, `args`).
-- **Baking artifact stripping:** `domios team distill` strips heavy dependencies and caches when bundling app files (`node_modules`, `.venv`, `venv`, `__pycache__`, `target`, `.git`, `.next`, `.nuxt`, `.turbo`, `.cache`, `.DS_Store`, `Thumbs.db`, `*.pyc`, `*.pyo`) while preserving manifests and lockfiles (`package.json`, `package-lock.json`, `requirements.txt`, etc.). When `node_modules` is stripped from a managed-backend Node app and no explicit `setup` is set, Domios adds `setup` automatically (`npm ci --omit=dev` when `package-lock.json` is present, otherwise `npm install --omit=dev`).
-- **Start behavior in Domios:** files under `x-domios.apps[].dir` register into the Workspace Apps catalog with `bundled_by_team` and `scope: team` instead of copying into `teams/<id>/knowledge/`. Bundled apps respect start opt-outs, run `setup` or backends only after owner consent at Team start, and refuse standalone deletion (`403 app_bundled_with_team`).
+- **Baking artifact & secret stripping:** `domios team distill` strips heavy dependencies, build caches, OS metadata, runtime state, and secret files when bundling app files (`node_modules`, `.venv`, `venv`, `__pycache__`, `target`, `.git`, `.next`, `.nuxt`, `.turbo`, `.cache`, `.DS_Store`, `Thumbs.db`, `*.pyc`, `*.pyo`, `.env`, `.env.*`, `*.db`, `*.sqlite`, `*.sqlite3`, `*.sqlite-wal`, `*.sqlite-shm`, `*.log`, `*.pem`, `*.key`, `*.p12`, `*.pfx`) while preserving manifests and lockfiles (`package.json`, `package-lock.json`, `requirements.txt`, etc.). App source files under `apps/**` are scanned for leaked credentials without rewriting JS/JSON bytes (export fails listing offending files if a real secret is detected), and raw `backend.env` secret values are omitted (safe keys like `NODE_ENV` travel; sensitive keys become `secrets:` asks). When `node_modules` is stripped from a managed-backend Node app and no explicit `setup` is set, Domios adds `setup` automatically (`npm ci --omit=dev --ignore-scripts` when `package-lock.json` is present, otherwise `npm install --omit=dev --ignore-scripts`); when `.venv`/`venv` is stripped alongside `requirements.txt`, Domios infers cross-platform `.venv` creation and `pip install -r requirements.txt` inside `.venv`.
+- **Start behavior in Domios:** preview collapses all `apps/<dir>/*` files into one `app:<slug>` row showing exact `setup` and/or `backend` commands and requires owner consent (`new_grants`) before running any host command. Files under `x-domios.apps[].dir` register into the Workspace Apps catalog with `bundled_by_team` and `scope: team` instead of copying into `teams/<id>/knowledge/` (and if `x-domios` fails to parse, `apps/` files are never leaked into `knowledge/`). Bundled apps respect start opt-outs, run `setup` in staging before swapping into the catalog (with `CODETERM_*` control env vars stripped), disambiguate colliding slugs to `<slug>-<team_short>` instead of clobbering another owner/Team's app, and refuse standalone deletion (`403 app_bundled_with_team`).
 
 ## YAML rules
 
@@ -89,4 +89,4 @@ YAML 1.2, one document. No anchors, aliases, tags or duplicate keys; tabs never 
 
 Errors make a package invalid; warnings do not. A skill a role names but the package lacks is the warning `unresolved_skill`, and the role starts without it. Host gaps such as a missing harness, MCP tool or secret binding are shown at start, not reported by the format check. Every finding carries a stable code, for example `missing_role_kind`, `reserved_worker_name`, `missing_instructions`, `invalid_role_name`, `invalid_start`, `removed_field`, `unknown_field`, `missing_field`, `missing_file`, `unreferenced_entry`, `path_escape`, `linked_entry`, `unknown_same_as`, `same_as_cycle`, `icon_not_image`, `svg_script`, `yaml_alias` or `tab_indentation`.
 
-<!-- revision: 4 -->
+<!-- revision: 5 -->

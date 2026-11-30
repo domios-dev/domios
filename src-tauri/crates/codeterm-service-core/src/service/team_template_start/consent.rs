@@ -111,14 +111,17 @@ impl ConsentLedger {
 }
 
 pub fn consent_reasons(package: &Package, provenance: TemplateProvenance) -> Vec<ConsentReason> {
-    if !matches!(
+    let mut reasons = Vec::new();
+    let unverified = matches!(
         provenance,
         TemplateProvenance::Imported | TemplateProvenance::Channel
-    ) {
-        return Vec::new();
+    );
+    if unverified {
+        reasons.push(ConsentReason::UnverifiedPackage);
     }
-    let mut reasons = vec![ConsentReason::UnverifiedPackage];
-    if !declared_asks(package).is_empty() {
+    let has_app_commands =
+        crate::service::team_template_payload::domios_apps::has_executable_bundled_app(package);
+    if (unverified && !declared_asks(package).is_empty()) || has_app_commands {
         reasons.push(ConsentReason::NewGrants);
     }
     reasons
