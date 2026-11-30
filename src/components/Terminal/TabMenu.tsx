@@ -8,15 +8,22 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { describeError } from "../../lib/describeError";
 import { publishNotice } from "../../lib/notices";
 import {
+  ArrowDown,
+  ArrowUp,
   AudioLines,
   Bot,
   Check,
   Copy,
   Cpu,
+  FileDiff,
+  FileText,
   GitFork,
+  Maximize2,
   MessageSquare,
   MessageSquareX,
+  PanelRight,
   Pencil,
+  PictureInPicture2,
   Puzzle,
   RefreshCw,
   RotateCcw,
@@ -44,6 +51,13 @@ import {
 
 const GLYPHS: Record<TabMenuGlyph, LucideIcon> = {
   rename: Pencil,
+  floatTab: PictureInPicture2,
+  dockRight: PanelRight,
+  returnToFull: Maximize2,
+  moveUp: ArrowUp,
+  moveDown: ArrowDown,
+  documents: FileText,
+  changes: FileDiff,
   fork: GitFork,
   role: UserCog,
   model: Cpu,

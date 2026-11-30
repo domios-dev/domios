@@ -23,6 +23,7 @@ import { anchorsTeam } from "../../lib/roleKind";
 import { bindWorkspaceApp, reorderApps, type AppScope } from "../../lib/workspaceApps";
 import { MemoryGraphIcon, MeshIcon, NeighborsIcon, SidebarNavButton } from "./SidebarNavButton";
 import { SidebarStructuralSection } from "./SidebarStructuralSection";
+import { activateSidebarTab } from "../Terminal/tabWindowActions";
 import { SidebarNeighborsSection } from "../Neighbors/SidebarNeighborsSection";
 import { useNeighborsSwitch } from "../Neighbors/neighborsSwitch";
 import {
@@ -158,6 +159,7 @@ export const Sidebar = memo(function Sidebar({
     attachRemoteTab,
     closeTab,
     setActiveTab,
+    setFocusedTab,
     renameTab,
     spawnAgentTab,
     upsertToast,
@@ -771,7 +773,7 @@ export const Sidebar = memo(function Sidebar({
   }, [remoteWorkspaceClose.pending, remoteWorkspaceClose.cancel, remoteWorkspaceClose.confirm, selectedWorkspaceKey, publishSidebarNotice]);
   const workspaceDetailActions = useMemo<SidebarWorkspaceDetailActions>(() => ({
     activateWorkspace: (workspaceId) => { setActiveWorkspace(workspaceId); onNavigateToTab?.(); },
-    activateTab: (workspaceId, tabId) => { cancelPendingSwitch(); setActiveTab(workspaceId, tabId); onNavigateToTab?.(); },
+    activateTab: (workspaceId, tabId) => activateSidebarTab(workspaceId, tabId, { cancelPendingSwitch, setActiveTab, setFocusedTab, onNavigateToTab }),
     closeTab: animatedCloseTab,
     closeObservedTab,
     renameTab,
@@ -800,7 +802,7 @@ export const Sidebar = memo(function Sidebar({
     renameTeam: teamActions?.onRenameTeam,
     addTeamMember: teamActions?.onAddTeamMember,
     closeTeam: teamActions?.onCloseTeam ? requestTeamClose : undefined,
-  }), [setActiveWorkspace, onNavigateToTab, cancelPendingSwitch, setActiveTab, animatedCloseTab, closeObservedTab, renameTab, renameWorkspace, observedWorkspace,
+  }), [setActiveWorkspace, onNavigateToTab, cancelPendingSwitch, setActiveTab, setFocusedTab, animatedCloseTab, closeObservedTab, renameTab, renameWorkspace, observedWorkspace,
     remoteWorkspace, requestSelectedWorkspaceClose, createTab, firstRunActive, generalWorkspace?.id, activeWorkspaceId, machineNameForPeer,
     handleNewSession, handleAgentSpawn, onOpenWorkspaceMap, onOpenWorkspaceAutomation, handleRenamePlan,
     teamActions?.onRenameTeam, teamActions?.onAddTeamMember, teamActions?.onCloseTeam, requestTeamClose]);
@@ -893,11 +895,7 @@ export const Sidebar = memo(function Sidebar({
                   attentionByTab={attention}
                   tabStatuses={state.tabStatuses}
                   touchMode={touchMode}
-                  onActivate={(workspaceId, tabId) => {
-                    cancelPendingSwitch();
-                    setActiveTab(workspaceId, tabId);
-                    onNavigateToTab?.();
-                  }}
+                  onActivate={(workspaceId, tabId) => activateSidebarTab(workspaceId, tabId, { cancelPendingSwitch, setActiveTab, setFocusedTab, onNavigateToTab })}
                 />
               )}
               {/* One drag context for the whole sidebar; groups keep every drop inside its own list. */}

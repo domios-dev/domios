@@ -1091,6 +1091,7 @@ function AppInner() {
               workspaceCanvasVisible={workspaceCanvasVisible}
               coveredByOverlay={!!automationWorkspaceId || workspaceAppsCoverMain}
               onFocusTab={setFocusedTab}
+              onReturnTabToFull={(workspaceId, tabId) => { setActiveTab(workspaceId, tabId); handleNavigateToTab(); }}
               onTabPty={setTabPty}
               theme={stableTheme}
               fontConfig={stableFontConfig}

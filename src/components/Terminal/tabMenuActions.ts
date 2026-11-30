@@ -4,6 +4,7 @@ import {invoke} from "../../lib/bridge";
 import { runPluginTabMenuItem } from "../../lib/pluginTabMenu";
 import { replaceOrchestrator } from "../Sidebar/orchestratorRecoveryMenu";
 import { switchTabModel } from "../Sidebar/tabModelMenu";
+import type { DockMoveDirection } from "../Apps/surfaceWindowModel";
 import type { TabMenuAction } from "./tabMenuModel";
 import {
   copyTabSessionId,
@@ -19,6 +20,12 @@ export interface TabMenuSurfaceHandlers {
   switchProvider?: (providerId: string) => void;
   rename?: () => void;
   close?: () => void;
+  floatTab?: () => void;
+  dockRight?: () => void;
+  returnToFull?: () => void;
+  moveDocked?: (direction: DockMoveDirection) => void;
+  openDocuments?: () => void;
+  openChanges?: () => void;
 }
 
 export async function performTabMenuAction(
@@ -29,6 +36,24 @@ export async function performTabMenuAction(
   switch (action.type) {
     case "rename":
       handlers.rename?.();
+      return;
+    case "floatTab":
+      handlers.floatTab?.();
+      return;
+    case "dockRight":
+      handlers.dockRight?.();
+      return;
+    case "returnToFull":
+      handlers.returnToFull?.();
+      return;
+    case "moveDocked":
+      handlers.moveDocked?.(action.direction);
+      return;
+    case "openDocuments":
+      handlers.openDocuments?.();
+      return;
+    case "openChanges":
+      handlers.openChanges?.();
       return;
     case "close":
       handlers.close?.();
