@@ -16,7 +16,9 @@ type TeamClosePreview = TeamCloseTarget & (
   | ({ phase: "ready" } & TeamCloseResource)
 );
 
-export function useTeamClosePreview(read = readTeamClosePlanMetadata) {
+export function useTeamClosePreview(
+  read: (workspaceId: string, teamId: string | null, signal?: AbortSignal) => Promise<{ teams: TeamCloseResource[] }> = readTeamClosePlanMetadata,
+) {
   const [pending, setPending] = useState<TeamClosePreview | null>(null);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);

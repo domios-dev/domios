@@ -261,7 +261,7 @@ export function useRemoteWorkspaceManagement({
 
 export function remoteWorkspaceCloseInventoryNotice(
   target: RemoteWorkspaceCloseTarget,
-  result: Exclude<RemoteWorkspaceCloseRequestResult, { kind: "ready" | "stale" }>,
+  result: Exclude<RemoteWorkspaceCloseRequestResult, { kind: "ready" | "stale" | "closed_immediate" }>,
 ): Notice {
   const detailText = result.kind === "inventory_failed"
     ? `${target.machineName} · ${target.workspaceName}\n${result.detail}`

@@ -8,6 +8,7 @@ import { ConfirmDialog } from "../Extensions/ConfirmDialog";
 import { BlueprintOwnerCloseDialog } from "../Sidebar/BlueprintOwnerCloseDialog";
 import { GroupCloseConfirmDialog } from "../Sidebar/GroupCloseConfirmDialog";
 import { WorkspaceCloseConfirmDialog } from "../Sidebar/WorkspaceCloseConfirmDialog";
+import { workspaceCloseNeedsConfirm } from "./closeConfirmModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -315,5 +316,38 @@ describe("CloseConfirmDialog contract", () => {
       expect(source, `${path.basename(file)} must not contain text-white`).not.toMatch(/\btext-white\b/);
       expect(source, `${path.basename(file)} must not contain hardcoded hex colors`).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     }
+  });
+});
+
+describe("workspaceCloseNeedsConfirm", () => {
+  it("returns false when every resource dimension is empty", () => {
+    expect(workspaceCloseNeedsConfirm({ agentTitles: [], teams: [] })).toBe(false);
+    expect(
+      workspaceCloseNeedsConfirm({
+        agentTitles: [],
+        teams: [],
+        crons: [],
+        blueprints: [],
+        warnings: [],
+        remoteMemberCount: 0,
+      }),
+    ).toBe(false);
+  });
+
+  it("returns true when any single resource dimension is non-empty", () => {
+    const empty = {
+      agentTitles: [] as string[],
+      teams: [] as unknown[],
+      crons: [] as string[],
+      blueprints: [] as string[],
+      warnings: [] as string[],
+      remoteMemberCount: 0,
+    };
+    expect(workspaceCloseNeedsConfirm({ ...empty, agentTitles: ["Worker"] })).toBe(true);
+    expect(workspaceCloseNeedsConfirm({ ...empty, teams: [{ id: "t1" }] })).toBe(true);
+    expect(workspaceCloseNeedsConfirm({ ...empty, crons: ["Nightly sync"] })).toBe(true);
+    expect(workspaceCloseNeedsConfirm({ ...empty, blueprints: ["Deploy flow"] })).toBe(true);
+    expect(workspaceCloseNeedsConfirm({ ...empty, warnings: ["Dirty lane"] })).toBe(true);
+    expect(workspaceCloseNeedsConfirm({ ...empty, remoteMemberCount: 1 })).toBe(true);
   });
 });

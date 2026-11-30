@@ -6,6 +6,18 @@ import { assertWebRequestContext, webRequestContext } from "../../lib/webApi";
 import type { TeamCloseResource } from "./teamCloseResources";
 import type { WorkspaceCloseAgent } from "./WorkspaceCloseConfirmDialog";
 
+export interface PendingLocalWorkspaceClose {
+  id: string;
+  name: string;
+  tabCount: number;
+  agentTitles: string[];
+  agents?: WorkspaceCloseAgent[];
+  crons: string[];
+  blueprints: string[];
+  teams: TeamCloseResource[];
+  warnings: string[];
+}
+
 export async function readTeamClosePlanMetadata(
   workspaceId: string,
   teamId: string | null,
@@ -14,7 +26,10 @@ export async function readTeamClosePlanMetadata(
 ): Promise<{
   agentTitles: string[];
   agentTabs?: Array<{ tabId: string; title: string }>;
+  crons: string[];
   blueprints: string[];
+  warnings: string[];
+  remoteMemberCount: number;
   teams: TeamCloseResource[];
 }> {
   const context = webRequestContext();
@@ -51,7 +66,10 @@ export async function readTeamClosePlanMetadata(
   return {
     agentTitles: standaloneTabs.map(tab => tab.title),
     agentTabs: standaloneTabs,
+    crons: preview.crons,
     blueprints: preview.blueprints,
+    warnings: preview.warnings.map((w) => w.detail),
+    remoteMemberCount: preview.remote_members.length,
     teams,
   };
 }

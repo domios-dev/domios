@@ -87,3 +87,21 @@ export function stripTabOwnerPrefix(owner: string): string {
   const stripped = trimmed.replace(/^tab(?:\s*[·:\-–—]\s*|\s+)/i, "").trim();
   return stripped || trimmed;
 }
+
+export function workspaceCloseNeedsConfirm(inventory: {
+  agentTitles: readonly string[];
+  teams: readonly unknown[];
+  crons?: readonly string[];
+  blueprints?: readonly string[];
+  warnings?: readonly string[];
+  remoteMemberCount?: number;
+}): boolean {
+  return (
+    inventory.agentTitles.length > 0
+    || inventory.teams.length > 0
+    || (inventory.crons?.length ?? 0) > 0
+    || (inventory.blueprints?.length ?? 0) > 0
+    || (inventory.warnings?.length ?? 0) > 0
+    || (inventory.remoteMemberCount ?? 0) > 0
+  );
+}

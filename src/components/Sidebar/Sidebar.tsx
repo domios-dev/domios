@@ -37,8 +37,8 @@ import type { MeshPresence } from "./meshPresenceHeader";
 import { flattenSidebarTabs, isGeneralSectionTab, isSidebarTabVisible, tabsInWorkspace } from "./workspaceTabs";
 import { aggregateTabStatuses, countWorkingTabs } from "./tabStatuses";
 import { usePlanIndexOptional, useSidebarPlansOptional } from "../Canvas/PlansProvider";
-import { enrichWorkspaceCloseTargets, readTeamClosePlanMetadata } from "./teamClosePlanRead";
-import type { WorkspaceCloseAgent } from "./WorkspaceCloseConfirmDialog";
+import { enrichWorkspaceCloseTargets, type PendingLocalWorkspaceClose, readTeamClosePlanMetadata } from "./teamClosePlanRead";
+import { workspaceCloseNeedsConfirm } from "../shared/closeConfirmModel";
 import { renamePlan } from "../Canvas/plansApi";
 import {
   isGeneralSectionOwningTab,
@@ -82,7 +82,6 @@ import { hydrateProtectedExpanded, initialSidebarExpanded, partitionSidebarWorks
 import { openNewSessionPicker } from "../../lib/newSessionChoice";
 import { deskWorkspaceMembership, observedGeneralViewers } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { tabAttentionByTab } from "./tabAttention";
-import type { TeamCloseResource } from "./teamCloseResources";
 import { readTabCloseBlueprints } from "../Automation/blueprintOwner";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import {
@@ -184,15 +183,7 @@ export const Sidebar = memo(function Sidebar({
     machineName?: string;
     onSelect: (path: string) => void;
   } | null>(null);
-  const [pendingWorkspaceClose, setPendingWorkspaceClose] = useState<{
-    id: string;
-    name: string;
-    tabCount: number;
-    agentTitles: string[];
-    agents?: WorkspaceCloseAgent[];
-    blueprints: string[];
-    teams: TeamCloseResource[];
-  } | null>(null);
+  const [pendingWorkspaceClose, setPendingWorkspaceClose] = useState<PendingLocalWorkspaceClose | null>(null);
   const [closedRemoteWorkspaceKeys, setClosedRemoteWorkspaceKeys] = useState<ReadonlySet<string>>(() => new Set());
   const { providers, loading: providersLoading } = useAgentProviders();
   const { index: planIndex, refetch: refetchPlanIndex } = usePlanIndexOptional();
@@ -277,6 +268,10 @@ export const Sidebar = memo(function Sidebar({
     if (!workspace) return;
     try {
       const inventory = await readTeamClosePlanMetadata(workspaceId, null);
+      if (!workspaceCloseNeedsConfirm(inventory)) {
+        closeWorkspace(workspaceId, true);
+        return;
+      }
       const enriched = enrichWorkspaceCloseTargets(inventory.teams, inventory.agentTitles, inventory.agentTabs, Object.values(state.tabs));
       setPendingWorkspaceClose({ id: workspaceId, name: workspace.name, tabCount: workspace.tabs.length, ...inventory, ...enriched });
     } catch (error) {
@@ -286,7 +281,7 @@ export const Sidebar = memo(function Sidebar({
         detail: error instanceof Error ? error.message : String(error),
         severity: "Error" });
     }
-  }, [upsertToast, state.workspaces, state.tabs]);
+  }, [closeWorkspace, upsertToast, state.workspaces, state.tabs]);
 
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(
     () => initialSidebarExpanded(state.workspaces, state.active_workspace_id),
@@ -756,6 +751,10 @@ export const Sidebar = memo(function Sidebar({
     };
     void remoteWorkspaceClose.request(target, () => selectedWorkspaceKeyRef.current === targetKey).then(result => {
       if (result.kind === "ready" || result.kind === "stale") return;
+      if (result.kind === "closed_immediate") {
+        if (result.outcome.kind !== "none") publishSidebarNotice(remoteWorkspaceCloseOutcomeNotice(result.outcome));
+        return;
+      }
       publishSidebarNotice(remoteWorkspaceCloseInventoryNotice(target, result));
     });
   }, [selectedWorkspace, observedWorkspace, selectedWorkspaceKey, requestLocalWorkspaceClose, machineNameForPeer,
@@ -1139,8 +1138,10 @@ export const Sidebar = memo(function Sidebar({
           tabCount={pendingWorkspaceClose.tabCount}
           agentTitles={pendingWorkspaceClose.agentTitles}
           agents={pendingWorkspaceClose.agents}
+          crons={pendingWorkspaceClose.crons}
           blueprints={pendingWorkspaceClose.blueprints}
           teams={pendingWorkspaceClose.teams}
+          warnings={pendingWorkspaceClose.warnings}
           onCancel={() => setPendingWorkspaceClose(null)}
           onConfirm={() => {
             const pending = pendingWorkspaceClose;
