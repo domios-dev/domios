@@ -12,6 +12,9 @@ pub const MAX_DESK_LAYOUT_DEPTH: usize = 128;
 pub const MAX_DESK_LEAF_BYTES: usize = 64 * 1024;
 pub const MAX_DESK_PROMPT_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_DESK_CATALOGUE: usize = 65_536;
+pub const MAX_DESK_WORKSPACE_APPS: usize = 2048;
+pub const MAX_DESK_WORKSPACE_APP_JSON_BYTES: usize = 64 * 1024;
+pub const MAX_DESK_WORKSPACE_APP_STATE_BYTES: usize = 2 * 1024 * 1024;
 
 const LEAF_FIELDS: &[&str] = &[
     "last_active_at_ms",
@@ -462,4 +465,131 @@ fn count_layout(
         return Err(StorageError::invalid("desk layout", "exceeds node bound"));
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeskWorkspaceApp {
+    pub app_id: String,
+    pub slug: Option<String>,
+    pub workspace_id: String,
+    pub scope_json: String,
+    pub bundled_by_team: Option<String>,
+    pub bundled_by_plugin: Option<String>,
+    pub bundled_by_plugin_name: Option<String>,
+    pub title: String,
+    pub description: String,
+    pub icon: String,
+    pub open_handles_json: String,
+    pub saved: bool,
+    pub source_json: String,
+    pub backend_spec_json: Option<String>,
+    pub backend_base_dir: Option<String>,
+    pub controller_tab_id: Option<String>,
+    pub controller_tab_title: Option<String>,
+    pub revision: u64,
+    pub state_json: Option<String>,
+    pub created_at: u64,
+}
+
+impl DeskWorkspaceApp {
+    pub fn validate(&self) -> Result<usize, StorageError> {
+        if self.app_id.is_empty() || self.app_id.len() > 128 {
+            return Err(StorageError::invalid(
+                "desk workspace app id",
+                "must be 1..=128 bytes",
+            ));
+        }
+        if self.title.is_empty() || self.title.len() > 1024 {
+            return Err(StorageError::invalid(
+                "desk workspace app title",
+                "must be 1..=1024 bytes",
+            ));
+        }
+        if self.revision == 0 || i64::try_from(self.revision).is_err() {
+            return Err(StorageError::invalid(
+                "desk workspace app revision",
+                "must be a positive 64-bit integer",
+            ));
+        }
+        if i64::try_from(self.created_at).is_err() {
+            return Err(StorageError::invalid(
+                "desk workspace app created_at",
+                "exceeds SQLite integer range",
+            ));
+        }
+        validate_json_field(
+            "desk workspace app scope",
+            &self.scope_json,
+            MAX_DESK_WORKSPACE_APP_JSON_BYTES,
+        )?;
+        validate_json_field(
+            "desk workspace app open_handles",
+            &self.open_handles_json,
+            MAX_DESK_WORKSPACE_APP_JSON_BYTES,
+        )?;
+        validate_json_field(
+            "desk workspace app source",
+            &self.source_json,
+            MAX_DESK_WORKSPACE_APP_JSON_BYTES,
+        )?;
+        if let Some(spec) = self.backend_spec_json.as_deref() {
+            validate_json_field(
+                "desk workspace app backend",
+                spec,
+                MAX_DESK_WORKSPACE_APP_JSON_BYTES,
+            )?;
+        }
+        if let Some(state) = self.state_json.as_deref() {
+            validate_json_field(
+                "desk workspace app state",
+                state,
+                MAX_DESK_WORKSPACE_APP_STATE_BYTES,
+            )?;
+        }
+        let cost = self
+            .app_id
+            .len()
+            .saturating_add(self.slug.as_ref().map_or(0, String::len))
+            .saturating_add(self.workspace_id.len())
+            .saturating_add(self.scope_json.len())
+            .saturating_add(self.bundled_by_team.as_ref().map_or(0, String::len))
+            .saturating_add(self.bundled_by_plugin.as_ref().map_or(0, String::len))
+            .saturating_add(self.bundled_by_plugin_name.as_ref().map_or(0, String::len))
+            .saturating_add(self.title.len())
+            .saturating_add(self.description.len())
+            .saturating_add(self.icon.len())
+            .saturating_add(self.open_handles_json.len())
+            .saturating_add(self.source_json.len())
+            .saturating_add(self.backend_spec_json.as_ref().map_or(0, String::len))
+            .saturating_add(self.backend_base_dir.as_ref().map_or(0, String::len))
+            .saturating_add(self.controller_tab_id.as_ref().map_or(0, String::len))
+            .saturating_add(self.controller_tab_title.as_ref().map_or(0, String::len))
+            .saturating_add(self.state_json.as_ref().map_or(0, String::len));
+        if cost > crate::DEFAULT_MAILBOX_BYTES {
+            return Err(StorageError::invalid(
+                "desk workspace app",
+                "exceeds Storage mailbox bound",
+            ));
+        }
+        Ok(cost)
+    }
+}
+
+fn validate_json_field(
+    field: &'static str,
+    raw: &str,
+    max_bytes: usize,
+) -> Result<(), StorageError> {
+    if raw.is_empty() {
+        return Err(StorageError::invalid(field, "must not be empty"));
+    }
+    if raw.len() > max_bytes {
+        return Err(StorageError::invalid(
+            field,
+            format!("exceeds {max_bytes} bytes"),
+        ));
+    }
+    serde_json::from_str::<Value>(raw)
+        .map(|_| ())
+        .map_err(|error| StorageError::invalid(field, error.to_string()))
 }

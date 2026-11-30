@@ -130,7 +130,6 @@ export function WorkspaceAppHostLayer({
   const stackCleanupRef = useRef<(() => void) | null>(null);
   const didAutoRestoreRef = useRef(false);
   const mountedRef = useRef(true);
-  const pendingRestoreAppIdsRef = useRef<Set<string>>(new Set());
   const boundsSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const pendingBoundsRef = useRef<Map<string, DetachedAppWindowInfo>>(new Map());
 
@@ -201,36 +200,28 @@ export function WorkspaceAppHostLayer({
   useEffect(() => {
     if (!primaryWorkspaceId || !primaryFeed.loaded || primaryFeed.loading) return;
     const activeIds = new Set(primaryFeed.active.map((item) => item.app_id));
-    for (const id of activeIds) pendingRestoreAppIdsRef.current.delete(id);
     const currentEntries = workspaceAppWindowStore.get().entries;
     for (const entry of Object.values(currentEntries)) {
       if (
         entry.mode === "detached" &&
         entry.workspaceId === primaryWorkspaceId &&
         !activeIds.has(entry.appId) &&
-        !allAppsFeedRef.current.active.some((app) => app.app_id === entry.appId) &&
-        !pendingRestoreAppIdsRef.current.has(entry.appId)
+        !allAppsFeedRef.current.active.some((app) => app.app_id === entry.appId)
       ) {
         flushDetachedBounds(entry.appId);
         markRememberedDetachedState(entry.appId, false);
         void closeWorkspaceAppWindow(entry.appId);
       }
     }
-    const preservePending = Array.from(pendingRestoreAppIdsRef.current);
-    workspaceAppWindowStore.pruneWorkspaceApps(
-      primaryWorkspaceId,
-      preservePending.length > 0 ? [...activeIds, ...preservePending] : Array.from(activeIds),
-    );
+    workspaceAppWindowStore.pruneWorkspaceApps(primaryWorkspaceId, Array.from(activeIds));
   }, [primaryWorkspaceId, primaryFeed.active, primaryFeed.loaded, primaryFeed.loading, flushDetachedBounds]);
 
   useEffect(() => {
     if (!allAppsFeed.loaded || allAppsFeed.loading) return;
     const allLiveIds = new Set(allAppsFeed.active.map((item) => item.app_id));
-    for (const id of allLiveIds) pendingRestoreAppIdsRef.current.delete(id);
     const primaryLiveIds = new Set(primaryFeed.active.map((item) => item.app_id));
     const currentEntries = workspaceAppWindowStore.get().entries;
     for (const entry of Object.values(currentEntries)) {
-      if (pendingRestoreAppIdsRef.current.has(entry.appId)) continue;
       if (allLiveIds.has(entry.appId)) continue;
       if (entry.workspaceId === primaryWorkspaceId && primaryLiveIds.has(entry.appId)) continue;
       if (entry.mode === "detached") {
@@ -347,13 +338,6 @@ export function WorkspaceAppHostLayer({
       onSyncDetached: (appId, workspaceId, info) => {
         workspaceAppWindowStore.detachToOsWindow(appId, workspaceId, currentViewport());
         if (info) workspaceAppWindowStore.setDetachedBounds(appId, info);
-      },
-      onLaunched: (launched) => {
-        pendingRestoreAppIdsRef.current.add(launched.app_id);
-        lastKnownAppsRef.current.set(launched.app_id, launched);
-      },
-      onPendingAppId: (appId) => {
-        pendingRestoreAppIdsRef.current.add(appId);
       },
     });
   }, [allAppsFeed.loaded, allAppsFeed.loading]);

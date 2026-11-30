@@ -513,6 +513,14 @@ pub(crate) fn compose_observed(
         }
     }
     {
+        let restored_apps = service_state
+            .workspace_apps()
+            .restore_from_storage(&service_state);
+        if restored_apps > 0 {
+            log::info!("[workspace-apps] restored {restored_apps} running app(s)");
+        }
+    }
+    {
         let host: Arc<dyn codeterm_plugin::PluginHostCtx> = service_state.clone();
         for vm in &plugin_vms {
             vm.set_service(Arc::downgrade(&host));
