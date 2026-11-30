@@ -53,6 +53,14 @@ pub enum AppAction {
         /// Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>)
         #[arg(long, value_name = "LOCAL_URL", conflicts_with = "dir")]
         url: Option<String>,
+        /// Local directory to watch for live refresh of a --url app (resolved to an absolute path; requires --url)
+        #[arg(
+            long = "watch-path",
+            value_name = "DIR",
+            requires = "url",
+            conflicts_with = "dir"
+        )]
+        watch_path: Option<String>,
         /// HTML entry file inside the app directory (default: index.html)
         #[arg(long, value_name = "FILE", conflicts_with = "url")]
         entry: Option<String>,

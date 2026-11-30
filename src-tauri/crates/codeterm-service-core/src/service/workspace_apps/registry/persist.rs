@@ -338,7 +338,7 @@ impl WorkspaceAppsRegistry {
                         stored_base_dir,
                     )
                 }
-                WorkspaceAppSource::Url { url } => {
+                WorkspaceAppSource::Url { url, watch_path } => {
                     if decoded.backend_spec.is_some() {
                         drop_unrestorable_row(
                             svc,
@@ -358,6 +358,7 @@ impl WorkspaceAppsRegistry {
                     (
                         WorkspaceAppSource::Url {
                             url: validated.clone(),
+                            watch_path,
                         },
                         validated,
                         None,
@@ -511,6 +512,7 @@ impl WorkspaceAppsRegistry {
             refresh_controller_title(svc, &mut instance);
 
             let backend_for_watch = managed_backend.as_ref().map(Arc::clone);
+            let source_for_watch = instance.source.clone();
             let inserted = {
                 let mut guard = self.inner.lock();
                 if guard.active.contains_key(&instance.app_id) {
@@ -538,6 +540,7 @@ impl WorkspaceAppsRegistry {
                 if let Some(backend) = backend_for_watch {
                     self.attach_backend_exit_listener(svc, &row.app_id, &backend);
                 }
+                self.sync_app_watch(svc, &row.app_id, &source_for_watch);
                 restored_count += 1;
             } else if let Some(backend) = backend_for_watch {
                 backend.stop();

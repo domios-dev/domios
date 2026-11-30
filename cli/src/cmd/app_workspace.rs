@@ -174,6 +174,7 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
             title,
             dir,
             url,
+            watch_path,
             entry,
             description,
             icon,
@@ -206,6 +207,11 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
             }
             let scope_json = build_scope_json(*scope, team.as_deref(), tab.as_deref())?;
             let resolved_dir = dir.as_deref().map(|raw| resolve_dir_path(raw, cwd));
+            let resolved_watch_path = watch_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|raw| !raw.is_empty())
+                .map(|raw| resolve_dir_path(raw, cwd));
             let pure_backend = backend_cmd.is_some() && dir.is_none() && url.is_none();
             let effective_entry = if url.is_some() || pure_backend {
                 None
@@ -223,6 +229,9 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
                 "save": save,
                 "slug": slug,
             });
+            if let Some(path) = resolved_watch_path {
+                body["watch_path"] = json!(path);
+            }
             if pure_backend {
                 body["source"] = json!({ "kind": "backend" });
             }
@@ -534,6 +543,13 @@ fn url_from_instance(value: &Value) -> Option<&str> {
         .and_then(|source| str_field(source, "url"))
 }
 
+fn watch_path_from_instance(value: &Value) -> Option<&str> {
+    value
+        .get("source")
+        .filter(|source| str_field(source, "kind") == Some("url"))
+        .and_then(|source| str_field(source, "watch_path"))
+}
+
 fn open_handles_from(value: &Value) -> Vec<&str> {
     value
         .get("open_handles")
@@ -591,6 +607,9 @@ fn instance_summary_lines(value: &Value) -> Vec<String> {
         lines.push(format!("dir: {dir}"));
     } else if let Some(url) = url_from_instance(value) {
         lines.push(format!("url: {url}"));
+        if let Some(watch_path) = watch_path_from_instance(value) {
+            lines.push(format!("watch_path: {watch_path}"));
+        }
     }
     if let Some(runtime) = value.get("backend_runtime").filter(|v| v.is_object()) {
         let status = str_field(runtime, "status").unwrap_or("unknown");

@@ -110,6 +110,7 @@ fn bundled_workspace_apps_pack_validate_strict_atp_and_materialize_on_fresh_team
             open_handles: Vec::new(),
             source: WorkspaceAppSource::Url {
                 url: "http://127.0.0.1:5173".into(),
+                watch_path: None,
             },
             backend: None,
             protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,

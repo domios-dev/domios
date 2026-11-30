@@ -514,6 +514,7 @@ fn save_rename_persists_updated_title_and_revision_across_restart() {
                 open_handles: None,
                 bundled_by_team: None,
                 backend: None,
+                watch_path: None,
             },
         )
         .expect("save rename");

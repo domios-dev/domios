@@ -5,7 +5,7 @@ export type AppScope =
 
 export type WorkspaceAppSource =
   | { kind: "dir"; path: string; entry?: string }
-  | { kind: "url"; url: string }
+  | { kind: "url"; url: string; watch_path?: string }
   | { kind: "backend" };
 
 export interface AppBackendSpec {
@@ -92,6 +92,7 @@ export interface OpenWorkspaceAppRequest {
   open_handles?: string[];
   dir?: string;
   url?: string;
+  watch_path?: string;
   entry?: string;
   slug?: string;
   save?: boolean;
@@ -105,6 +106,7 @@ export interface SaveWorkspaceAppRequest {
   description?: string;
   open_handles?: string[];
   backend?: AppBackendSpec | null;
+  watch_path?: string;
 }
 
 export interface WorkspaceAppStateResponse {

@@ -407,6 +407,7 @@ async fn managed_backend_lifecycle_proxy_reload_save_launch_and_teardown() {
                 open_handles: None,
                 bundled_by_team: None,
                 backend: None,
+                watch_path: None,
             },
         )
         .expect("save app with backend");
@@ -1080,6 +1081,7 @@ async fn save_over_existing_slug_fans_out_reload_and_restarts_sibling_backend() 
                 open_handles: Some(vec!["status".into()]),
                 bundled_by_team: None,
                 backend: None,
+                watch_path: None,
             },
         )
     })

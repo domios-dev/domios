@@ -69,6 +69,8 @@ pub enum WorkspaceAppSource {
     },
     Url {
         url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        watch_path: Option<String>,
     },
     Backend,
 }
@@ -226,6 +228,8 @@ pub struct OpenWorkspaceAppRequest {
     #[serde(default)]
     pub url: Option<String>,
     #[serde(default)]
+    pub watch_path: Option<String>,
+    #[serde(default)]
     pub html: Option<String>,
     #[serde(default)]
     pub save: bool,
@@ -259,6 +263,8 @@ pub struct SaveWorkspaceAppRequest {
     pub bundled_by_team: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<AppBackendSpec>,
+    #[serde(default)]
+    pub watch_path: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
