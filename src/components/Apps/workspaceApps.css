@@ -829,6 +829,7 @@
   background: var(--ct-bg);
 }
 
-.workspace-app-iframe.is-pointer-shielded {
+.workspace-app-iframe.is-pointer-shielded,
+:root[data-surface-pointer-shield="true"] .workspace-app-iframe {
   pointer-events: none;
 }

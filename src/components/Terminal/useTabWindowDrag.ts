@@ -10,6 +10,7 @@ import {
 import {
   clampFloatingRectForAnchor,
   DEFAULT_VIEWPORT,
+  RIGHT_DOCK_SNAP_EDGE_PX,
   type DockRightPosition,
   type FloatingSurfaceRect,
   type FloatingWindowState,
@@ -165,12 +166,27 @@ export function useTabWindowDrag({
       const grabOffsetY = surfaceBounds ? Math.max(0, startY - surfaceBounds.top) : 16;
 
       let unsnapped = startsFloating;
+      let hasExitedRightDockZone =
+        mode !== "docked" ||
+        startX < cachedShellRect.left + cachedShellRect.width - RIGHT_DOCK_SNAP_EDGE_PX;
+      let interactionActive = false;
       let activeSnap: EdgeSnapResult = NO_SNAP;
       let lastRect: FloatingSurfaceRect = {
         x: floating.x,
         y: floating.y,
         width: startFloatingW,
         height: startFloatingH,
+      };
+
+      const beginInteraction = () => {
+        if (interactionActive) return;
+        interactionActive = true;
+        onInteractionChange(true);
+      };
+      const endInteraction = () => {
+        if (!interactionActive) return;
+        interactionActive = false;
+        onInteractionChange(false);
       };
 
       const computeRectAt = (pointX: number, pointY: number, shellRect: ShellBounds): FloatingSurfaceRect => {
@@ -193,10 +209,10 @@ export function useTabWindowDrag({
 
       event.preventDefault();
       acquireCapture();
+      beginInteraction();
       if (startsFloating) {
         onBringToFront();
         setDragging(true);
-        onInteractionChange(true);
       }
 
       const detachListeners = () => {
@@ -233,7 +249,6 @@ export function useTabWindowDrag({
           baseY = stored.y;
           lastRect = { x: stored.x, y: stored.y, width: stored.width, height: stored.height };
           setDragging(true);
-          onInteractionChange(true);
         } else {
           const nextRect = computeRectAt(moveEvent.clientX, moveEvent.clientY, shellRect);
           const liveRect = clampFloatingRectForAnchor(nextRect, null, vp, shellRect);
@@ -241,13 +256,20 @@ export function useTabWindowDrag({
           applyDragTransform(liveRect.x - baseX, liveRect.y - baseY);
         }
 
+        const hadExitedRightDockZone = hasExitedRightDockZone;
+        if (
+          !hasExitedRightDockZone &&
+          moveEvent.clientX < shellRect.left + shellRect.width - RIGHT_DOCK_SNAP_EDGE_PX
+        ) {
+          hasExitedRightDockZone = true;
+        }
         const snap = resolveEdgeSnap({
           pointer: { x: moveEvent.clientX, y: moveEvent.clientY },
           windowRect: lastRect,
           shellRect,
           dock: readLiveDockContext(),
           source: "floating",
-          activeSnap,
+          activeSnap: hadExitedRightDockZone ? activeSnap : NO_SNAP,
         });
         activeSnap = snap;
         onSnapPreviewChange(snap);
@@ -258,17 +280,27 @@ export function useTabWindowDrag({
         const priorSnap = activeSnap;
         activeSnap = NO_SNAP;
         detachListeners();
-        if (!unsnapped) return;
+        if (!unsnapped) {
+          endInteraction();
+          return;
+        }
 
         clearDragTransform();
         setDragging(false);
-        onInteractionChange(false);
+        endInteraction();
         onSnapPreviewChange(NO_SNAP);
 
         const vp = cachedVp;
         const shellRect = cachedShellRect;
         const finalRect = computeRectAt(endEvent.clientX, endEvent.clientY, shellRect);
         const liveRect = clampFloatingRectForAnchor(finalRect, null, vp, shellRect) ?? lastRect;
+        const hadExitedRightDockZone = hasExitedRightDockZone;
+        if (
+          !hasExitedRightDockZone &&
+          endEvent.clientX < shellRect.left + shellRect.width - RIGHT_DOCK_SNAP_EDGE_PX
+        ) {
+          hasExitedRightDockZone = true;
+        }
         const snap = commitSnap
           ? resolveEdgeSnap({
               pointer: { x: endEvent.clientX, y: endEvent.clientY },
@@ -276,7 +308,7 @@ export function useTabWindowDrag({
               shellRect,
               dock: readLiveDockContext(),
               source: "floating",
-              activeSnap: priorSnap,
+              activeSnap: hadExitedRightDockZone ? priorSnap : NO_SNAP,
             })
           : NO_SNAP;
 
@@ -300,14 +332,15 @@ export function useTabWindowDrag({
         activeSnap = NO_SNAP;
         detachListeners();
         clearDragTransform();
+        endInteraction();
         if (unsnapped) {
           setDragging(false);
-          onInteractionChange(false);
           onSnapPreviewChange(NO_SNAP);
         }
       };
       const onLostCapture = (captureEvent: PointerEvent) => {
         if (!matchesPointer(captureEvent)) return;
+        if ((captureEvent.buttons & 1) !== 0) return;
         onAbort();
       };
 

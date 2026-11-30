@@ -35,6 +35,7 @@ import {
   clampFloatingRectForAnchor,
   DEFAULT_VIEWPORT,
   FLOATING_VIEWPORT_MARGIN,
+  RIGHT_DOCK_SNAP_EDGE_PX,
   type DockRightPosition,
   type FloatingAppRect,
   type FloatingWindowState,
@@ -224,14 +225,29 @@ export function useWorkspaceAppHeaderDrag({
       };
 
       let unsnapped = startsFloating;
+      let hasExitedRightDockZone =
+        mode !== "docked" ||
+        startX < cachedShellRect.left + cachedShellRect.width - RIGHT_DOCK_SNAP_EDGE_PX;
       let tornOff = false;
       let armed = false;
       let cardActive = false;
       let dragCacheActive = false;
+      let interactionActive = false;
       let activeSnap: EdgeSnapResult = NO_SNAP;
       let prevPointer: SnapPointer = { x: startX, y: startY };
       let prevPointerScreen: SnapPointer = startScreen;
       let lastRect: FloatingAppRect = { ...preDragFloatingRect };
+
+      const beginInteraction = () => {
+        if (interactionActive) return;
+        interactionActive = true;
+        onInteractionChange(true);
+      };
+      const endInteraction = () => {
+        if (!interactionActive) return;
+        interactionActive = false;
+        onInteractionChange(false);
+      };
 
       const ensureDragCache = () => {
         if (dragCacheActive) return;
@@ -270,7 +286,7 @@ export function useWorkspaceAppHeaderDrag({
         setDragging(false);
         setTearOffArmed(false);
         setMorphingToCard(false);
-        onInteractionChange(false);
+        endInteraction();
         onSnapPreviewChange(NO_SNAP);
         detachedAppDragStore.cancelDrag();
       };
@@ -303,15 +319,15 @@ export function useWorkspaceAppHeaderDrag({
         );
       };
 
-      // Prevent native title selection and iframe pointer loss from the initial press in every mode.
+      // Prevent native title selection and shield cross-origin iframes before the first pointermove.
       event.preventDefault();
       acquireCapture();
+      beginInteraction();
       if (startsFloating) {
         ensureDragCache();
         onBringToFront(app.app_id);
         setMorphRestoring(false);
         setDragging(true);
-        onInteractionChange(true);
       }
 
       const onMove = (moveEvent: PointerEvent) => {
@@ -351,7 +367,6 @@ export function useWorkspaceAppHeaderDrag({
             workspaceAppsSelectionStore.closeApp(app.app_id);
           }
           setDragging(true);
-          onInteractionChange(true);
         }
 
         const tearOff = resolveTearOffDecision({
@@ -432,13 +447,20 @@ export function useWorkspaceAppHeaderDrag({
         const liveRect = clampFloatingRectForAnchor(nextRect, null, vp, shellRect);
         lastRect = liveRect;
         applyDragTransform(liveRect.x - baseX, liveRect.y - baseY);
+        const hadExitedRightDockZone = hasExitedRightDockZone;
+        if (
+          !hasExitedRightDockZone &&
+          point.x < shellRect.left + shellRect.width - RIGHT_DOCK_SNAP_EDGE_PX
+        ) {
+          hasExitedRightDockZone = true;
+        }
         const snap = resolveEdgeSnap({
           pointer: point,
           windowRect: liveRect,
           shellRect,
           dock: readLiveDockContext(),
           source: "floating",
-          activeSnap,
+          activeSnap: hadExitedRightDockZone ? activeSnap : NO_SNAP,
         });
         activeSnap = snap;
         onSnapPreviewChange(snap);
@@ -491,7 +513,10 @@ export function useWorkspaceAppHeaderDrag({
 
         detachListeners();
 
-        if (!unsnapped) return;
+        if (!unsnapped) {
+          endInteraction();
+          return;
+        }
 
         resetVisualDragState();
 
@@ -523,6 +548,13 @@ export function useWorkspaceAppHeaderDrag({
 
         const finalRect = computeRectAt(point, shellRect);
         const liveRect = clampFloatingRectForAnchor(finalRect, null, vp, shellRect) ?? lastRect;
+        const hadExitedRightDockZone = hasExitedRightDockZone;
+        if (
+          !hasExitedRightDockZone &&
+          point.x < shellRect.left + shellRect.width - RIGHT_DOCK_SNAP_EDGE_PX
+        ) {
+          hasExitedRightDockZone = true;
+        }
         const snap = commit
           ? resolveEdgeSnap({
               pointer: point,
@@ -530,7 +562,7 @@ export function useWorkspaceAppHeaderDrag({
               shellRect,
               dock: readLiveDockContext(),
               source: "floating",
-              activeSnap: priorSnap,
+              activeSnap: hadExitedRightDockZone ? priorSnap : NO_SNAP,
             })
           : NO_SNAP;
 
@@ -558,10 +590,15 @@ export function useWorkspaceAppHeaderDrag({
         if (tornOff) return;
         detachListeners();
         inWindowAppDragCardStore.clear();
-        if (unsnapped) resetVisualDragState();
+        if (unsnapped) {
+          resetVisualDragState();
+        } else {
+          endInteraction();
+        }
       };
       const onLostCapture = (captureEvent: PointerEvent) => {
         if (!matchesPointer(captureEvent)) return;
+        if ((captureEvent.buttons & 1) !== 0) return;
         onAbort();
       };
 
@@ -576,6 +613,8 @@ export function useWorkspaceAppHeaderDrag({
         inWindowAppDragCardStore.clear();
         if (unsnapped) {
           resetVisualDragState();
+        } else {
+          endInteraction();
         }
       };
     },

@@ -602,4 +602,148 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
     const arrivedRow = host.querySelector<HTMLElement>(`.scoped-app-row[data-app-id="${app.app_id}"]`);
     expect(arrivedRow?.getAttribute("data-app-arrived")).toBe(app.app_id);
   });
+
+  it("shields iframes immediately on full-mode title press, arms at the maximized screen edge, and tears off on release", async () => {
+    const mockNative = createMockNativeAdapter();
+    __setNativeAppWindowsAdapterForTest(mockNative.adapter);
+    __setMainWindowMetricsOverrideForTest(() => ({
+      windowRect: { left: 0, top: 0, width: 1280, height: 800 },
+      screenRect: { left: 0, top: 0, width: 1280, height: 800 },
+      maximized: true,
+    }));
+
+    const app = makeApp({ app_id: "app-full-max", title: "Full R3" });
+    __seedAllAppsForTest({ active: [app], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
+    workspaceAppsSelectionStore.openApp("ws-1", app.app_id);
+
+    const host = await renderNode(
+      <WorkspaceAppHostLayer
+        mainView="workspace"
+        navigationReady
+        workspaces={[makeWorkspace()]}
+        activeWorkspaceId="ws-1"
+        tabs={{ "tab-1": makeTab() }}
+        onActivateWorkspace={vi.fn()}
+        onClearOverlays={vi.fn()}
+      >
+        <div>Chat</div>
+      </WorkspaceAppHostLayer>,
+    );
+    const shell = host.querySelector<HTMLElement>('[data-testid="workspace-app-host-shell"]')!;
+    mockElementRect(shell, { left: 260, top: 38, width: 1020, height: 762 });
+    const surface = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${app.app_id}"]`)!;
+    mockElementRect(surface, { left: 260, top: 38, width: 1020, height: 762 });
+    const title = host.querySelector<HTMLElement>(".workspace-app-header-title")!;
+    const iframe = host.querySelector<HTMLIFrameElement>("iframe.workspace-app-iframe")!;
+
+    // Plain click on title activates shield immediately on pointerdown and clears it on pointerup without unsnapping.
+    await act(async () => {
+      dispatchPointer(title, "pointerdown", { clientX: 330, clientY: 52 });
+      expect(document.documentElement.dataset.surfacePointerShield).toBe("true");
+    });
+    expect(iframe.classList.contains("is-pointer-shielded")).toBe(true);
+    await act(async () => {
+      dispatchPointer(window, "pointerup", { clientX: 332, clientY: 53 });
+    });
+    expect(document.documentElement.dataset.surfacePointerShield).toBeUndefined();
+    expect(iframe.classList.contains("is-pointer-shielded")).toBe(false);
+    expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode ?? "full").toBe("full");
+
+    // Dragging from title straight down/right past 8px unsnaps (surviving mid-drag lostpointercapture while held), arms at maximized screen edge, and tears off on release.
+    const header = host.querySelector<HTMLElement>('[data-testid="workspace-app-header"]')!;
+    await act(async () => {
+      dispatchPointer(title, "pointerdown", { clientX: 330, clientY: 52 });
+      expect(document.documentElement.dataset.surfacePointerShield).toBe("true");
+      header.dispatchEvent(
+        new PointerEvent("lostpointercapture", {
+          bubbles: true,
+          buttons: 1,
+          pointerType: "mouse",
+          clientX: 360,
+          clientY: 60,
+        }),
+      );
+      dispatchPointer(window, "pointermove", { clientX: 435, clientY: 85 });
+    });
+    expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("floating");
+    expect(surface.getAttribute("data-dragging")).toBe("true");
+
+    await act(async () => {
+      dispatchPointer(window, "pointermove", { clientX: 1262, clientY: 320 });
+      dispatchPointer(window, "pointermove", { clientX: 1279, clientY: 320 });
+    });
+    expect(surface.getAttribute("data-tear-off-armed")).toBe("true");
+    expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')?.getAttribute("data-state")).not.toBe(
+      "active",
+    );
+    expect(mockNative.adapter.openWindow).not.toHaveBeenCalled();
+
+    await act(async () => {
+      dispatchPointer(window, "pointerup", { clientX: 1279, clientY: 320 });
+      await Promise.resolve();
+    });
+    expect(mockNative.adapter.openWindow).toHaveBeenCalledWith(
+      expect.objectContaining({ appId: app.app_id, workspaceId: "ws-1" }),
+    );
+    expect(workspaceAppWindowStore.isDetached(app.app_id)).toBe(true);
+    expect(document.documentElement.dataset.surfacePointerShield).toBeUndefined();
+  });
+
+  it("shields iframes on docked header press and reliably unsnaps docked apps to floating even when grabbed near the right edge", async () => {
+    const app = makeApp({ app_id: "app-dock-unsnap", title: "Float R3" });
+    __seedAllAppsForTest({ active: [app], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
+    workspaceAppWindowStore.dockRight(app.app_id, "ws-1", undefined, { width: 1280, height: 800 });
+
+    const host = await renderNode(
+      <WorkspaceAppHostLayer
+        mainView="workspace"
+        navigationReady
+        workspaces={[makeWorkspace()]}
+        activeWorkspaceId="ws-1"
+        tabs={{ "tab-1": makeTab() }}
+        onActivateWorkspace={vi.fn()}
+        onClearOverlays={vi.fn()}
+      >
+        <div>Chat</div>
+      </WorkspaceAppHostLayer>,
+    );
+    const shell = host.querySelector<HTMLElement>('[data-testid="workspace-app-host-shell"]')!;
+    mockElementRect(shell, { left: 260, top: 38, width: 1020, height: 762 });
+    const surface = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${app.app_id}"]`)!;
+    mockElementRect(surface, { left: 840, top: 38, width: 440, height: 762 });
+    const header = host.querySelector<HTMLElement>('[data-testid="workspace-app-header"]')!;
+    const title = host.querySelector<HTMLElement>(".workspace-app-header-title")!;
+    const iframe = host.querySelector<HTMLIFrameElement>("iframe.workspace-app-iframe")!;
+
+    // 1. Grab title and drag diagonally down-left over iframe -> unsnaps to floating and clears shield on release.
+    await act(async () => {
+      dispatchPointer(title, "pointerdown", { clientX: 890, clientY: 54 });
+      expect(document.documentElement.dataset.surfacePointerShield).toBe("true");
+      dispatchPointer(window, "pointermove", { clientX: 870, clientY: 94 });
+      dispatchPointer(window, "pointermove", { clientX: 700, clientY: 220 });
+    });
+    expect(iframe.classList.contains("is-pointer-shielded")).toBe(true);
+    expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("floating");
+    await act(async () => {
+      dispatchPointer(window, "pointerup", { clientX: 700, clientY: 220 });
+    });
+    expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("floating");
+    expect(document.documentElement.dataset.surfacePointerShield).toBeUndefined();
+
+    // 2. Re-dock, grab inside the 72px right dock zone, drag left outside the 72px zone (still inside 440px column) -> stays floating on release.
+    await act(async () => {
+      workspaceAppWindowStore.dockRight(app.app_id, "ws-1", undefined, { width: 1280, height: 800 });
+    });
+    expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("docked");
+    await act(async () => {
+      dispatchPointer(header, "pointerdown", { clientX: 1240, clientY: 54 });
+      dispatchPointer(window, "pointermove", { clientX: 1226, clientY: 60 });
+      dispatchPointer(window, "pointermove", { clientX: 1020, clientY: 200 });
+      dispatchPointer(window, "pointerup", { clientX: 1020, clientY: 200 });
+    });
+    expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("floating");
+    expect(document.documentElement.dataset.surfacePointerShield).toBeUndefined();
+  });
 });

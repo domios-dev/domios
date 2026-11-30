@@ -162,12 +162,23 @@ export function WorkspaceAppHostLayer({
   const [resizingStackDivider, setResizingStackDivider] = useState<number | null>(null);
   const detachedDraggingRef = useRef(false);
   const floatingInteractingRef = useRef(0);
+  const resizingSplitRef = useRef(false);
+  const resizingStackDividerRef = useRef<number | null>(null);
+
+  const syncHostPointerShield = useCallback(() => {
+    surfaceDragOverlayStore.setHostPointerShield(
+      floatingInteractingRef.current > 0 ||
+        resizingSplitRef.current ||
+        resizingStackDividerRef.current !== null,
+    );
+  }, []);
 
   const syncHostDragActive = useCallback(() => {
     surfaceDragOverlayStore.setHostDragActive(
       floatingInteractingRef.current > 0 || detachedDraggingRef.current,
     );
-  }, []);
+    syncHostPointerShield();
+  }, [syncHostPointerShield]);
 
   const getShellBounds = useCallback((): ShellBounds => {
     const rect = shellRef.current?.getBoundingClientRect();
@@ -492,6 +503,10 @@ export function WorkspaceAppHostLayer({
       splitCleanupRef.current = null;
       stackCleanupRef.current?.();
       stackCleanupRef.current = null;
+      floatingInteractingRef.current = 0;
+      resizingSplitRef.current = false;
+      resizingStackDividerRef.current = null;
+      surfaceDragOverlayStore.clearHost();
     };
   }, []);
 
@@ -841,6 +856,8 @@ export function WorkspaceAppHostLayer({
       const startX = event.clientX;
       const startWidth = clampedSplitWidth;
       const measuredShellWidth = shellRef.current?.getBoundingClientRect().width || shellSize.width;
+      resizingSplitRef.current = true;
+      syncHostPointerShield();
       setResizingSplit(true);
       const onMove = (moveEvent: PointerEvent) => {
         if (pointerId !== undefined && moveEvent.pointerId !== undefined && moveEvent.pointerId !== pointerId) return;
@@ -853,6 +870,8 @@ export function WorkspaceAppHostLayer({
         window.removeEventListener("pointercancel", finish);
         try { if (handleEl.hasPointerCapture?.(pointerId)) handleEl.releasePointerCapture?.(pointerId); } catch {}
         splitCleanupRef.current = null;
+        resizingSplitRef.current = false;
+        syncHostPointerShield();
         setResizingSplit(false);
         workspaceAppWindowStore.persistLayout();
       };
@@ -861,7 +880,7 @@ export function WorkspaceAppHostLayer({
       window.addEventListener("pointercancel", finish);
       splitCleanupRef.current = finish;
     },
-    [clampedSplitWidth, shellSize.width],
+    [clampedSplitWidth, shellSize.width, syncHostPointerShield],
   );
 
   const handleSplitKeyDown = useCallback(
@@ -888,6 +907,8 @@ export function WorkspaceAppHostLayer({
       const startY = event.clientY;
       const startRatios = dockedStackMetrics.ratios;
       const measuredHeight = shellRef.current?.getBoundingClientRect().height || shellSize.height;
+      resizingStackDividerRef.current = dividerIndex;
+      syncHostPointerShield();
       setResizingStackDivider(dividerIndex);
       const onMove = (moveEvent: PointerEvent) => {
         if (pointerId !== undefined && moveEvent.pointerId !== undefined && moveEvent.pointerId !== pointerId) return;
@@ -900,6 +921,8 @@ export function WorkspaceAppHostLayer({
         window.removeEventListener("pointercancel", finish);
         try { if (handleEl.hasPointerCapture?.(pointerId)) handleEl.releasePointerCapture?.(pointerId); } catch {}
         stackCleanupRef.current = null;
+        resizingStackDividerRef.current = null;
+        syncHostPointerShield();
         setResizingStackDivider(null);
         workspaceAppWindowStore.persistLayout();
       };
@@ -908,7 +931,7 @@ export function WorkspaceAppHostLayer({
       window.addEventListener("pointercancel", finish);
       stackCleanupRef.current = finish;
     },
-    [dockedStackMetrics.ratios, shellSize.height],
+    [dockedStackMetrics.ratios, shellSize.height, syncHostPointerShield],
   );
 
   const handleStackDividerKeyDown = useCallback(

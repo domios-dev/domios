@@ -599,4 +599,110 @@ describe("WorkspaceTabLayer floating and edge-snapping", () => {
 
     setItemSpy.mockRestore();
   });
+
+  it("keeps a floating tab header drag alive across mid-drag lostpointercapture while primary button stays held, previews dock-right, and commits docked mode", async () => {
+    const tabA = makeTab("tab-a");
+    const tabB = makeTab("tab-b");
+    mockTabsMap[tabA.id] = tabA;
+    mockTabsMap[tabB.id] = tabB;
+    const workspaces: Workspace[] = [
+      { id: "ws-1", name: "Main", tabs: [tabA.id, tabB.id], cwd: "/repo" } as Workspace,
+    ];
+    surfaceWindowStore.setSurfaceMode(tabSurface("tab-b"), "ws-1", "floating");
+
+    await act(async () => {
+      root.render(
+        <WorkspaceAppHostLayer
+          mainView="workspace"
+          navigationReady
+          workspaces={workspaces}
+          activeWorkspaceId="ws-1"
+          tabs={mockTabsMap}
+          onActivateWorkspace={() => {}}
+          onClearOverlays={() => {}}
+        >
+          <WorkspaceTabLayer
+            workspaces={workspaces}
+            tabs={mockTabsMap}
+            activeWorkspaceId="ws-1"
+            activeTabIds={{ "ws-1": tabA.id }}
+            focusedTabId={tabA.id}
+            prewarmTabIds={new Set()}
+            workspaceViewActive
+            workspaceCanvasVisible={false}
+            coveredByOverlay={false}
+            onFocusTab={() => {}}
+            onTabPty={() => {}}
+            theme={THEME}
+            fontConfig={FONT}
+            terminalConfig={TERM_CFG}
+            usageEnabledByProvider={{}}
+            api={API}
+            uiFontScale={1}
+          />
+        </WorkspaceAppHostLayer>,
+      );
+    });
+
+    const shell = container.querySelector<HTMLElement>('[data-testid="workspace-app-host-shell"]');
+    mockShellRect(shell);
+    const headerB = container.querySelector<HTMLElement>('[data-testid="tab-top-bar-tab-b"]')!;
+    const surfaceB = container.querySelector<HTMLElement>('[data-tab-surface="tab-b"]')!;
+
+    await act(async () => {
+      headerB.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          pointerId: 1,
+          pointerType: "mouse",
+          clientX: 800,
+          clientY: 100,
+        }),
+      );
+      headerB.dispatchEvent(
+        new PointerEvent("lostpointercapture", {
+          bubbles: true,
+          buttons: 1,
+          pointerId: 1,
+          pointerType: "mouse",
+          clientX: 820,
+          clientY: 100,
+        }),
+      );
+      window.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          buttons: 1,
+          pointerId: 1,
+          pointerType: "mouse",
+          clientX: 1270,
+          clientY: 320,
+        }),
+      );
+    });
+
+    expect(surfaceB.dataset.dragging).toBe("true");
+    const ghost = container.querySelector<HTMLElement>('[data-testid="workspace-app-snap-preview"]');
+    expect(ghost?.dataset.snapKind).toBe("dock-right");
+    expect(ghost?.dataset.state).toBe("active");
+
+    await act(async () => {
+      window.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          buttons: 0,
+          pointerId: 1,
+          pointerType: "mouse",
+          clientX: 1270,
+          clientY: 320,
+        }),
+      );
+    });
+
+    expect(getSurfaceEntry(surfaceWindowStore.get(), tabSurface("tab-b"))?.mode).toBe("docked");
+    expect(document.documentElement.dataset.surfacePointerShield).toBeUndefined();
+  });
 });

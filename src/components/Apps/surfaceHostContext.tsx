@@ -85,12 +85,23 @@ let externalSnap: EdgeSnapResult = NO_SNAP;
 let externalDragActive = false;
 let hostSnap: EdgeSnapResult = NO_SNAP;
 let hostDragActive = false;
+let hostPointerShieldActive = false;
 let dndPointerShieldActive = false;
 let dragOverlayState: SurfaceDragOverlayState = { snap: NO_SNAP, dragActive: false };
 let hostShellBoundsGetter: (() => ShellBounds) | null = null;
 let appTearOffHandler: ((appId: string, bounds: FloatingAppRect) => boolean) | null = null;
 const dragOverlayListeners = new Set<() => void>();
 const dndShieldListeners = new Set<() => void>();
+
+// Toggle synchronously so cross-origin app iframes lose hit-testing before the first pointermove.
+function syncSurfacePointerShieldAttr(): void {
+  if (typeof document === "undefined") return;
+  if (hostPointerShieldActive || dndPointerShieldActive) {
+    document.documentElement.dataset.surfacePointerShield = "true";
+  } else {
+    delete document.documentElement.dataset.surfacePointerShield;
+  }
+}
 
 function syncDragOverlaySnapshot(): void {
   const nextSnap = hostSnap.kind !== "none" ? hostSnap : externalSnap;
@@ -136,7 +147,14 @@ export const surfaceDragOverlayStore = {
   clearHost(): void {
     hostSnap = NO_SNAP;
     hostDragActive = false;
+    hostPointerShieldActive = false;
+    syncSurfacePointerShieldAttr();
     syncDragOverlaySnapshot();
+  },
+  setHostPointerShield(active: boolean): void {
+    if (hostPointerShieldActive === active) return;
+    hostPointerShieldActive = active;
+    syncSurfacePointerShieldAttr();
   },
   clear(): void {
     externalSnap = NO_SNAP;
@@ -155,6 +173,7 @@ export const surfaceDragOverlayStore = {
   setDndActive(active: boolean): void {
     if (dndPointerShieldActive === active) return;
     dndPointerShieldActive = active;
+    syncSurfacePointerShieldAttr();
     for (const listener of dndShieldListeners) listener();
   },
   registerShellBoundsGetter(getter: (() => ShellBounds) | null): () => void {
