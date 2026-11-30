@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +15,7 @@ use serde_json::json;
 use super::{RegistryInner, WorkspaceAppsRegistry};
 use crate::multiplexer::commands::MuxState;
 use crate::ports::host::UiEvents;
+use crate::service::workspace_apps::store;
 use crate::service::workspace_apps::types::{WorkspaceAppError, WorkspaceAppSource};
 use crate::service::ServiceContext;
 
@@ -113,8 +114,21 @@ pub(super) fn is_ignored_relative_path(root: &Path, path: &Path, case: PathCase)
         return true;
     }
     let root_len = root.components().count();
-    path.components()
-        .skip(root_len)
+    let mut rel = path.components().skip(root_len);
+    let Some(first) = rel.next() else {
+        return false;
+    };
+    let next = rel.next();
+    if next.is_none() {
+        if let Component::Normal(name) = first {
+            if name.eq_ignore_ascii_case(store::MANIFEST_FILE) {
+                return true;
+            }
+        }
+    }
+    std::iter::once(first)
+        .chain(next)
+        .chain(rel)
         .any(|component| match component {
             Component::Normal(name) => is_ignored_name(name),
             _ => false,
@@ -175,10 +189,16 @@ fn canonical_root(root: &Path) -> std::io::Result<PathBuf> {
     ))
 }
 
+#[derive(Clone, Debug)]
+struct RegisteredWatch {
+    root: PathBuf,
+    generation: u64,
+}
+
 #[derive(Clone)]
 pub(super) struct WatchEventState {
-    apps: Arc<Mutex<HashMap<String, PathBuf>>>,
-    dirty_apps: Arc<Mutex<HashSet<String>>>,
+    apps: Arc<Mutex<HashMap<String, RegisteredWatch>>>,
+    dirty_apps: Arc<Mutex<HashMap<String, u64>>>,
     needs_replan: Arc<AtomicBool>,
     sender: SyncSender<()>,
 }
@@ -189,7 +209,7 @@ impl WatchEventState {
     }
 
     pub(super) fn publish_with_case(&self, event: notify::Result<Event>, case: PathCase) {
-        let mut matched: Vec<String> = Vec::new();
+        let mut matched: Vec<(String, u64)> = Vec::new();
         let mut replan = false;
         match event {
             Ok(ev) => {
@@ -198,16 +218,16 @@ impl WatchEventState {
                 }
                 let apps = self.apps.lock();
                 if ev.paths.is_empty() {
-                    matched.extend(apps.keys().cloned());
+                    matched.extend(apps.iter().map(|(id, reg)| (id.clone(), reg.generation)));
                     replan = true;
                 } else {
-                    for (app_id, root) in apps.iter() {
+                    for (app_id, reg) in apps.iter() {
                         let hits = ev
                             .paths
                             .iter()
-                            .any(|path| !is_ignored_relative_path(root, path, case));
+                            .any(|path| !is_ignored_relative_path(&reg.root, path, case));
                         if hits {
-                            matched.push(app_id.clone());
+                            matched.push((app_id.clone(), reg.generation));
                         }
                     }
                     if !matched.is_empty() && is_structural_change(&ev.kind) {
@@ -218,7 +238,7 @@ impl WatchEventState {
             Err(error) => {
                 log::debug!("[workspace-apps] filesystem watcher event error: {error}");
                 let apps = self.apps.lock();
-                matched.extend(apps.keys().cloned());
+                matched.extend(apps.iter().map(|(id, reg)| (id.clone(), reg.generation)));
                 replan = true;
             }
         }
@@ -227,7 +247,12 @@ impl WatchEventState {
         }
         {
             let mut dirty = self.dirty_apps.lock();
-            dirty.extend(matched);
+            for (app_id, generation) in matched {
+                dirty
+                    .entry(app_id)
+                    .and_modify(|current| *current = (*current).max(generation))
+                    .or_insert(generation);
+            }
         }
         if replan {
             self.needs_replan.store(true, Ordering::Release);
@@ -235,11 +260,11 @@ impl WatchEventState {
         let _ = self.sender.try_send(());
     }
 
-    pub(super) fn drain_dirty(&self) -> Vec<String> {
+    pub(super) fn drain_dirty(&self) -> Vec<(String, u64)> {
         let mut dirty = self.dirty_apps.lock();
-        let mut ids: Vec<String> = dirty.drain().collect();
-        ids.sort();
-        ids
+        let mut items: Vec<(String, u64)> = dirty.drain().collect();
+        items.sort_by(|a, b| a.0.cmp(&b.0));
+        items
     }
 }
 
@@ -251,7 +276,13 @@ struct WatchCore {
 
 impl WatchCore {
     fn reconcile_watches(&mut self) -> notify::Result<()> {
-        let roots: Vec<PathBuf> = self.state.apps.lock().values().cloned().collect();
+        let roots: Vec<PathBuf> = self
+            .state
+            .apps
+            .lock()
+            .values()
+            .map(|reg| reg.root.clone())
+            .collect();
         let desired = desired_watches(&roots)?;
         for (path, mode) in &self.watched {
             if desired.get(path) != Some(mode) {
@@ -332,7 +363,7 @@ impl AppWatchManager {
         let (sender, receiver) = mpsc::sync_channel(1);
         let state = WatchEventState {
             apps: Arc::new(Mutex::new(HashMap::new())),
-            dirty_apps: Arc::new(Mutex::new(HashSet::new())),
+            dirty_apps: Arc::new(Mutex::new(HashMap::new())),
             needs_replan: Arc::new(AtomicBool::new(false)),
             sender,
         };
@@ -345,8 +376,8 @@ impl AppWatchManager {
             Box::new(watcher),
             state,
             receiver,
-            Arc::new(move |app_id| {
-                refresh_content_revision(&inner, &mux, &ui, app_id);
+            Arc::new(move |app_id, generation| {
+                refresh_content_revision(&inner, &mux, &ui, app_id, generation);
             }),
         ))
     }
@@ -355,7 +386,7 @@ impl AppWatchManager {
         watcher: Box<dyn PathWatcher>,
         state: WatchEventState,
         receiver: Receiver<()>,
-        on_refresh: Arc<dyn Fn(&str) + Send + Sync>,
+        on_refresh: Arc<dyn Fn(&str, u64) + Send + Sync>,
     ) -> Self {
         let core = Arc::new(Mutex::new(WatchCore {
             watcher,
@@ -380,11 +411,11 @@ impl AppWatchManager {
                         }
                     }
                     let dirty = worker_state.drain_dirty();
-                    for app_id in dirty {
+                    for (app_id, generation) in dirty {
                         if worker_stopped.load(Ordering::Acquire) {
                             break;
                         }
-                        on_refresh(&app_id);
+                        on_refresh(&app_id, generation);
                     }
                 }
             })
@@ -397,13 +428,34 @@ impl AppWatchManager {
         }
     }
 
-    pub(super) fn register(&self, app_id: &str, root: &Path) -> notify::Result<()> {
+    pub(super) fn register(
+        &self,
+        app_id: &str,
+        root: &Path,
+        generation: u64,
+    ) -> notify::Result<()> {
         let canonical = canonical_root(root).map_err(notify::Error::io)?;
         if !canonical.is_dir() {
             return Err(notify::Error::path_not_found());
         }
         let mut core = self.core.lock();
-        let previous = self.state.apps.lock().insert(app_id.to_string(), canonical);
+        let previous = {
+            let mut apps = self.state.apps.lock();
+            if apps
+                .get(app_id)
+                .is_some_and(|existing| existing.generation > generation)
+            {
+                return Ok(());
+            }
+            apps.insert(
+                app_id.to_string(),
+                RegisteredWatch {
+                    root: canonical,
+                    generation,
+                },
+            )
+        };
+        self.state.dirty_apps.lock().remove(app_id);
         if let Err(err) = core.reconcile_watches() {
             let mut apps = self.state.apps.lock();
             match previous {
@@ -443,7 +495,7 @@ impl AppWatchManager {
             let mut apps = self.state.apps.lock();
             let matching: Vec<String> = apps
                 .iter()
-                .filter_map(|(id, root)| case.within(root, &canonical_dir).then(|| id.clone()))
+                .filter_map(|(id, reg)| case.within(&reg.root, &canonical_dir).then(|| id.clone()))
                 .collect();
             for id in &matching {
                 apps.remove(id);
@@ -482,12 +534,16 @@ pub(super) fn refresh_content_revision(
     mux: &MuxState,
     ui: &Arc<dyn UiEvents>,
     app_id: &str,
+    expected_generation: u64,
 ) -> bool {
     let mut updated = {
         let mut guard = inner.lock();
         let Some(entry) = guard.active.get_mut(app_id) else {
             return false;
         };
+        if entry.watch_generation != expected_generation {
+            return false;
+        }
         entry.instance.revision = entry.instance.revision.saturating_add(1);
         entry.instance.clone()
     };
@@ -526,6 +582,13 @@ impl WorkspaceAppsRegistry {
             self.unregister_app_watch(app_id);
             return;
         };
+        let generation = {
+            let guard = self.inner.lock();
+            let Some(entry) = guard.active.get(app_id) else {
+                return;
+            };
+            entry.watch_generation
+        };
         let mut slot = self.watchers.lock();
         if slot.is_none() {
             match AppWatchManager::start_live(
@@ -546,7 +609,7 @@ impl WorkspaceAppsRegistry {
         let Some(manager) = slot.as_ref() else {
             return;
         };
-        if let Err(err) = manager.register(app_id, &root) {
+        if let Err(err) = manager.register(app_id, &root, generation) {
             log::debug!(
                 "[workspace-apps] file watch skipped for '{app_id}' ({}): {err}",
                 root.display()
@@ -578,7 +641,7 @@ impl WorkspaceAppsRegistry {
         let (gate_tx, gate_rx) = mpsc::sync_channel(1);
         let state = WatchEventState {
             apps: Arc::new(Mutex::new(HashMap::new())),
-            dirty_apps: Arc::new(Mutex::new(HashSet::new())),
+            dirty_apps: Arc::new(Mutex::new(HashMap::new())),
             needs_replan: Arc::new(AtomicBool::new(false)),
             sender,
         };
@@ -589,8 +652,8 @@ impl WorkspaceAppsRegistry {
             watcher,
             state.clone(),
             gate_rx,
-            Arc::new(move |app_id| {
-                refresh_content_revision(&inner, &mux, &ui, app_id);
+            Arc::new(move |app_id, generation| {
+                refresh_content_revision(&inner, &mux, &ui, app_id, generation);
             }),
         );
         *self.watchers.lock() = Some(manager);
@@ -608,7 +671,7 @@ impl WorkspaceAppsRegistry {
         let (done_tx, done_rx) = mpsc::channel();
         let state = WatchEventState {
             apps: Arc::new(Mutex::new(HashMap::new())),
-            dirty_apps: Arc::new(Mutex::new(HashSet::new())),
+            dirty_apps: Arc::new(Mutex::new(HashMap::new())),
             needs_replan: Arc::new(AtomicBool::new(false)),
             sender,
         };
@@ -619,8 +682,8 @@ impl WorkspaceAppsRegistry {
             watcher,
             state.clone(),
             receiver,
-            Arc::new(move |app_id| {
-                if refresh_content_revision(&inner, &mux, &ui, app_id) {
+            Arc::new(move |app_id, generation| {
+                if refresh_content_revision(&inner, &mux, &ui, app_id, generation) {
                     let _ = done_tx.send(app_id.to_string());
                 }
             }),

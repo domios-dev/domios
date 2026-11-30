@@ -122,12 +122,13 @@ fn burst_of_writes_coalesces_into_one_wake_and_one_revision_bump() {
     assert!(matches!(wake_rx.try_recv(), Err(TryRecvError::Empty)));
 
     let dirty = event_state.drain_dirty();
-    assert_eq!(dirty, vec![app.app_id.clone()]);
+    assert_eq!(dirty, vec![(app.app_id.clone(), 1)]);
     assert!(refresh_content_revision(
         &registry.inner,
         &fixture.service.mux,
         &fixture.service.ui,
-        &app.app_id
+        &app.app_id,
+        1,
     ));
 
     let rev = registry
@@ -198,6 +199,7 @@ fn ignored_dirs_produce_no_wake_while_dot_ancestor_still_wakes() {
             .join("index.js"),
     ));
     event_state.publish(modify_event(canonical_root.join(".cache").join("tmp.bin")));
+    event_state.publish(modify_event(canonical_root.join(store::MANIFEST_FILE)));
     let mut read_access = Event::new(EventKind::Access(AccessKind::Read));
     read_access.paths.push(canonical_root.join("index.html"));
     event_state.publish(Ok(read_access));
@@ -321,7 +323,10 @@ fn url_source_watches_only_when_watch_path_is_declared_and_persists_on_save() {
 
     event_state.publish(modify_event(canonical_watch.join("App.tsx")));
     assert!(wake_rx.try_recv().is_ok());
-    assert_eq!(event_state.drain_dirty(), vec![watched_url.app_id.clone()]);
+    assert_eq!(
+        event_state.drain_dirty(),
+        vec![(watched_url.app_id.clone(), 1)]
+    );
 
     let saved = registry
         .save(
@@ -683,12 +688,13 @@ fn restored_dir_app_is_watched_and_bumps_revision_on_change() {
 
     event_state.publish(modify_event(canonical_root.join("index.html")));
     assert!(wake_rx.try_recv().is_ok());
-    assert_eq!(event_state.drain_dirty(), vec![opened.app_id.clone()]);
+    assert_eq!(event_state.drain_dirty(), vec![(opened.app_id.clone(), 1)]);
     assert!(refresh_content_revision(
         &registry2.inner,
         &fixture2.service.mux,
         &fixture2.service.ui,
-        &opened.app_id
+        &opened.app_id,
+        1,
     ));
     let rev = registry2
         .get_state(&fixture2.service, None, &opened.app_id)
@@ -697,4 +703,104 @@ fn restored_dir_app_is_watched_and_bumps_revision_on_change() {
     assert_eq!(rev, 2);
 
     storage2.shutdown().wait(deadline).unwrap();
+}
+
+#[test]
+fn save_ephemeral_app_unregisters_old_watch_before_cleanup_and_bumps_revision_once() {
+    let (fixture, _ws_id, tab_id) = setup_fixture_with_cwd(None);
+    let registry = fixture.service.workspace_apps();
+    let (fake, log) = FakePathWatcher::new(false);
+    let (event_state, refreshed_rx) =
+        registry.install_live_test_watcher(&fixture.service, Box::new(fake));
+
+    let opened = registry
+        .open(
+            &fixture.service,
+            Some(&tab_id),
+            OpenWorkspaceAppRequest {
+                title: Some("Original".into()),
+                description: Some("Ephemeral app before save".into()),
+                icon: Some("box".into()),
+                html: Some("<h1>V1</h1>".into()),
+                ..Default::default()
+            },
+            7686,
+        )
+        .expect("open ephemeral app");
+    assert_eq!(opened.revision, 1);
+
+    let ephemeral_dir = match &opened.source {
+        WorkspaceAppSource::Dir { path, .. } => PathBuf::from(path).canonicalize().unwrap(),
+        other => panic!("expected Dir source, got {other:?}"),
+    };
+    assert!(log.lock().watched.contains_key(&ephemeral_dir));
+
+    let saved = registry
+        .save(
+            &fixture.service,
+            Some(&tab_id),
+            &opened.app_id,
+            SaveWorkspaceAppRequest {
+                slug: "saved-once".into(),
+                title: Some("Saved Once".into()),
+                description: None,
+                icon: None,
+                open_handles: None,
+                bundled_by_team: None,
+                backend: None,
+                watch_path: None,
+            },
+        )
+        .expect("save ephemeral app");
+    assert_eq!(saved.instance.revision, 2);
+    assert!(!ephemeral_dir.exists());
+
+    let saved_dir = match &saved.instance.source {
+        WorkspaceAppSource::Dir { path, .. } => PathBuf::from(path).canonicalize().unwrap(),
+        other => panic!("expected saved Dir source, got {other:?}"),
+    };
+    {
+        let log = log.lock();
+        assert!(log.unwatched.contains(&ephemeral_dir));
+        assert!(!log.watched.contains_key(&ephemeral_dir));
+        assert!(log.watched.contains_key(&saved_dir));
+    }
+
+    let update_revisions: Vec<u64> = fixture
+        .ui
+        .0
+        .lock()
+        .iter()
+        .filter_map(|(ev, payload)| {
+            (ev == "workspace-app-updated"
+                && payload.get("app_id").and_then(|v| v.as_str()) == Some(opened.app_id.as_str()))
+            .then(|| payload.get("revision").and_then(|v| v.as_u64()))
+            .flatten()
+        })
+        .collect();
+    assert_eq!(update_revisions, vec![2]);
+
+    // A stale in-flight event carrying the pre-save watch generation must not bump revision.
+    assert!(!refresh_content_revision(
+        &registry.inner,
+        &fixture.service.mux,
+        &fixture.service.ui,
+        &opened.app_id,
+        1,
+    ));
+    let after_stale = registry
+        .get_state(&fixture.service, Some(&tab_id), &opened.app_id)
+        .expect("state after stale event");
+    assert_eq!(after_stale.revision, 2);
+
+    // Subsequent edits inside the new saved directory continue to live-refresh once.
+    event_state.publish(modify_event(saved_dir.join("index.html")));
+    let refreshed_id = refreshed_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("watcher refreshes saved app on subsequent edit");
+    assert_eq!(refreshed_id, opened.app_id);
+    let after_edit = registry
+        .get_state(&fixture.service, Some(&tab_id), &opened.app_id)
+        .expect("state after real edit");
+    assert_eq!(after_edit.revision, 3);
 }

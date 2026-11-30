@@ -32,6 +32,7 @@ pub(super) struct ActiveEntry {
     pub(super) ephemeral_dir: Option<PathBuf>,
     pub(super) backend: Option<Arc<ManagedBackend>>,
     pub(super) backend_base_dir: Option<PathBuf>,
+    pub(super) watch_generation: u64,
 }
 
 #[derive(Default)]
@@ -809,6 +810,7 @@ impl WorkspaceAppsRegistry {
                     ephemeral_dir,
                     backend: managed_backend,
                     backend_base_dir,
+                    watch_generation: 1,
                 },
             );
         }
@@ -1022,6 +1024,7 @@ impl WorkspaceAppsRegistry {
                     ephemeral_dir: None,
                     backend: managed_backend,
                     backend_base_dir,
+                    watch_generation: 1,
                 },
             );
         }

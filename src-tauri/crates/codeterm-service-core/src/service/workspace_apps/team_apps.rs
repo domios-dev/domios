@@ -588,6 +588,9 @@ impl WorkspaceAppsRegistry {
             }
             (to_close, backends, ephemerals, workspaces)
         };
+        for id in &closed_ids {
+            self.unregister_app_watch(id);
+        }
         for backend in backends {
             backend.stop();
         }
