@@ -12,7 +12,7 @@ use super::registry::{
 use super::scope;
 use super::store;
 use super::types::{
-    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus,
+    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppScope,
     BindWorkspaceAppRequest, InstallWorkspaceAppRequest, SaveWorkspaceAppRequest,
     SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppHandlesRequest,
     UninstallWorkspaceAppRequest, WorkspaceAppBackendLogsResponse, WorkspaceAppError,
@@ -38,6 +38,79 @@ pub(super) struct OpenSaveUpgradeParams {
     pub(super) backend_spec: Option<AppBackendSpec>,
     pub(super) created_temp_ephemeral: Option<PathBuf>,
     pub(super) backend_fallback_dir: Option<PathBuf>,
+}
+
+fn scope_matches_team(svc: &ServiceContext, target_scope: &AppScope, team_id: &str) -> bool {
+    match target_scope {
+        AppScope::Team { team_id: id } => id == team_id,
+        AppScope::Tab { tab_id } => {
+            svc.mux
+                .read()
+                .get_tab(tab_id)
+                .and_then(|t| t.team_id.as_deref())
+                == Some(team_id)
+        }
+        AppScope::General => false,
+    }
+}
+
+fn scope_controls_saved_app(
+    svc: &ServiceContext,
+    target_scope: &AppScope,
+    existing: &SavedWorkspaceApp,
+) -> bool {
+    if let Some(owner_team) = existing.bundled_by_team.as_deref() {
+        return scope_matches_team(svc, target_scope, owner_team);
+    }
+    match &existing.scope {
+        AppScope::Tab { tab_id } => {
+            matches!(target_scope, AppScope::Tab { tab_id: id } if id == tab_id)
+        }
+        AppScope::Team { team_id } => scope_matches_team(svc, target_scope, team_id),
+        AppScope::General => matches!(target_scope, AppScope::General),
+    }
+}
+
+fn caller_controls_saved_app(
+    svc: &ServiceContext,
+    caller_tab_id: Option<&str>,
+    existing: &SavedWorkspaceApp,
+) -> bool {
+    let Some(caller) = caller_tab_id else {
+        return true;
+    };
+    let mux = svc.mux.read();
+    if let Some(owner_team) = existing.bundled_by_team.as_deref() {
+        return mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(owner_team);
+    }
+    match &existing.scope {
+        AppScope::Tab { tab_id } => tab_id == caller,
+        AppScope::Team { team_id } => {
+            mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(team_id.as_str())
+        }
+        AppScope::General => scope::is_general_tab(&mux, caller),
+    }
+}
+
+fn check_bundled_by_team_for_caller(
+    svc: &ServiceContext,
+    caller_tab_id: Option<&str>,
+    bundled_by_team: Option<&str>,
+) -> Result<(), WorkspaceAppError> {
+    let (Some(caller), Some(team_id)) = (caller_tab_id, bundled_by_team) else {
+        return Ok(());
+    };
+    let caller_team = svc
+        .mux
+        .read()
+        .get_tab(caller)
+        .and_then(|t| t.team_id.clone());
+    if caller_team.as_deref() != Some(team_id) {
+        return Err(WorkspaceAppError::Forbidden(
+            "Agent tabs may only set bundled_by_team to their own team".into(),
+        ));
+    }
+    Ok(())
 }
 
 impl WorkspaceAppsRegistry {
@@ -244,9 +317,29 @@ impl WorkspaceAppsRegistry {
                 ),
             });
         }
+        if let Some(team_id) = bundled_by_team.as_deref() {
+            if !scope_matches_team(svc, &target.scope, team_id) {
+                if let Some(temp_dir) = &created_temp_ephemeral {
+                    store::cleanup_ephemeral_dir(data_dir, temp_dir);
+                }
+                return Err(WorkspaceAppError::Forbidden(
+                    "bundled_by_team must match the target team scope".into(),
+                ));
+            }
+        }
         let now = now_epoch_ms();
         let existing =
             store::load_saved_app_by_slug(data_dir, &slug, Some(&target.workspace_id)).ok();
+        if let Some(app) = existing.as_ref() {
+            if !scope_controls_saved_app(svc, &target.scope, app) {
+                if let Some(temp_dir) = &created_temp_ephemeral {
+                    store::cleanup_ephemeral_dir(data_dir, temp_dir);
+                }
+                return Err(WorkspaceAppError::Forbidden(format!(
+                    "Cannot overwrite saved app '{slug}' owned by another scope or team"
+                )));
+            }
+        }
         let (saved_id, created_at, saved_scope, mut installed_scopes, inherited_bundle) =
             match existing {
                 Some(app) => {
@@ -463,8 +556,19 @@ impl WorkspaceAppsRegistry {
             None => current.open_handles.clone(),
         };
         let bundled_by_team = match req.bundled_by_team {
-            Some(team) => normalize_bundled_by_team(Some(team))?,
-            None => current.bundled_by_team.clone(),
+            Some(team) => {
+                let normalized = normalize_bundled_by_team(Some(team))?;
+                check_bundled_by_team_for_caller(svc, caller_tab_id, normalized.as_deref())?;
+                normalized
+            }
+            None => {
+                check_bundled_by_team_for_caller(
+                    svc,
+                    caller_tab_id,
+                    current.bundled_by_team.as_deref(),
+                )?;
+                current.bundled_by_team.clone()
+            }
         };
         let backend = match req.backend {
             Some(spec) => Some(validate_backend_spec(&spec)?),
@@ -483,6 +587,14 @@ impl WorkspaceAppsRegistry {
             Some(&current.workspace_id),
         )
         .ok();
+        if let Some(app) = existing.as_ref() {
+            if !caller_controls_saved_app(svc, caller_tab_id, app) {
+                return Err(WorkspaceAppError::Forbidden(format!(
+                    "Cannot overwrite saved app '{}' owned by another scope or team",
+                    req.slug
+                )));
+            }
+        }
         let (saved_id, created_at, saved_scope, mut installed_scopes, inherited_bundle) =
             match existing {
                 Some(app) => {

@@ -7,9 +7,12 @@ use std::sync::OnceLock;
 
 use codeterm_team_package::contracts::ScrubReport;
 use codeterm_team_package::{
-    Package, PackageAutomation, PackageInput, PackageSecret, PackageSkill,
+    ExtensionValue, OrderedMap, Package, PackageAutomation, PackageInput, PackageSecret,
+    PackageSkill,
 };
 use regex::Regex;
+
+use crate::service::team_template_payload::domios_apps;
 
 pub const WORKSPACE: &str = "{workspace}";
 pub const MACHINE: &str = "{machine}";
@@ -206,9 +209,230 @@ impl Scrubber {
     }
 }
 
+/// One real secret detected inside a bundled app file or package extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppSecretFinding {
+    pub location: String,
+    pub kind: &'static str,
+}
+
+fn private_key_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----").expect("private key pattern")
+    })
+}
+
+fn credential_prefix_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(concat!(
+            r"\b(?:",
+            r"sk-(?:proj|ant|live|test|svcacct)-[A-Za-z0-9_-]{8,}",
+            r"|sk-[A-Za-z0-9]{20,}",
+            r"|gh[pousr]_[A-Za-z0-9]{20,}",
+            r"|github_pat_[A-Za-z0-9_]{20,}",
+            r"|(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+            r"|xox[baprs]-[0-9A-Za-z-]{10,}",
+            r"|AIza[0-9A-Za-z_-]{35}\b",
+            r"|glpat-[A-Za-z0-9_-]{20,}",
+            r"|npm_[A-Za-z0-9]{20,}",
+            r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+            r")",
+        ))
+        .expect("credential prefix pattern")
+    })
+}
+
+fn high_confidence_assignment_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(
+            r#"\b(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|STRIPE_SECRET_KEY|STRIPE_API_KEY|PRIVATE_KEY|API_SECRET|CLIENT_SECRET)\s*[:=]\s*["']([^"'\s]{12,})["']"#,
+        )
+        .expect("high confidence assignment pattern")
+    })
+}
+
+fn is_placeholder_secret_value(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.starts_with("[secret")
+        || lower.starts_with('$')
+        || lower.starts_with('{')
+        || lower.starts_with('<')
+        || lower.starts_with("process.env")
+        || lower.starts_with("your-")
+        || lower.starts_with("your_")
+        || lower.starts_with("example")
+        || lower.starts_with("changeme")
+        || lower.starts_with("placeholder")
+        || lower.starts_with("dummy")
+        || lower.starts_with("replace")
+        || lower.chars().all(|c| c == 'x' || c == '*')
+}
+
+/// Focused secret-detection-only scan for source code, JSON lockfiles, and extension values.
+/// Never rewrites content; returns a short label when a real credential pattern is found.
+pub fn detect_app_secret(text: &str) -> Option<&'static str> {
+    if private_key_pattern().is_match(text) {
+        return Some("private key");
+    }
+    if credential_prefix_pattern().is_match(text) {
+        return Some("credential token");
+    }
+    for captures in high_confidence_assignment_pattern().captures_iter(text) {
+        let value = &captures[1];
+        if !is_placeholder_secret_value(value) {
+            return Some("hardcoded secret assignment");
+        }
+    }
+    None
+}
+
+fn declared_app_dirs(package: &Package) -> Vec<String> {
+    domios_apps::parse_x_domios_apps(&package.extensions)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|app| app.dir)
+        .collect()
+}
+
+fn is_bundled_app_path(path: &str, app_dirs: &[String]) -> bool {
+    path.starts_with("apps/")
+        || app_dirs
+            .iter()
+            .any(|dir| domios_apps::path_in_dir(path, dir))
+}
+
+fn scan_extension_value(
+    value: &ExtensionValue,
+    path: &str,
+    in_backend_env: bool,
+    findings: &mut Vec<AppSecretFinding>,
+) {
+    match value {
+        ExtensionValue::Scalar { text, .. } => {
+            if let Some(kind) = detect_app_secret(text) {
+                findings.push(AppSecretFinding {
+                    location: path.to_string(),
+                    kind,
+                });
+            }
+        }
+        ExtensionValue::Seq(items) => {
+            for (index, item) in items.iter().enumerate() {
+                scan_extension_value(item, &format!("{path}[{index}]"), false, findings);
+            }
+        }
+        ExtensionValue::Map(entries) => {
+            for (key, child) in entries.iter() {
+                let child_path = format!("{path}.{key}");
+                if in_backend_env {
+                    if let ExtensionValue::Scalar { text, .. } = child {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty()
+                            && !is_placeholder_secret_value(trimmed)
+                            && (domios_apps::is_sensitive_env_key(key)
+                                || detect_app_secret(trimmed).is_some())
+                        {
+                            findings.push(AppSecretFinding {
+                                location: child_path,
+                                kind: "backend env secret",
+                            });
+                            continue;
+                        }
+                    }
+                }
+                let child_is_backend_env = key == "env"
+                    && path.starts_with("x-domios.apps[")
+                    && path.ends_with(".backend");
+                scan_extension_value(child, &child_path, child_is_backend_env, findings);
+            }
+        }
+    }
+}
+
+/// Scans bundled app files (`apps/**` and declared `x-domios.apps[].dir`) and all
+/// `package.extensions` values for leaked secrets without mutating any bytes.
+pub fn scan_package_app_secrets(package: &Package) -> Vec<AppSecretFinding> {
+    let app_dirs = declared_app_dirs(package);
+    let mut findings = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    for file in &package.document.files {
+        if !is_bundled_app_path(&file.path, &app_dirs) {
+            continue;
+        }
+        if let Some(text) = file.content.as_deref() {
+            if let Some(kind) = detect_app_secret(text) {
+                if seen.insert(file.path.clone()) {
+                    findings.push(AppSecretFinding {
+                        location: file.path.clone(),
+                        kind,
+                    });
+                }
+            }
+        }
+    }
+
+    for (path, data) in &package.entries {
+        if !is_bundled_app_path(path, &app_dirs) {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(data) else {
+            continue;
+        };
+        if let Some(kind) = detect_app_secret(text) {
+            if seen.insert(path.clone()) {
+                findings.push(AppSecretFinding {
+                    location: path.clone(),
+                    kind,
+                });
+            }
+        }
+    }
+
+    let mut ext_findings = Vec::new();
+    for (key, value) in package.extensions.iter() {
+        scan_extension_value(value, key, false, &mut ext_findings);
+    }
+    for finding in ext_findings {
+        if seen.insert(finding.location.clone()) {
+            findings.push(finding);
+        }
+    }
+    findings
+}
+
+fn scrub_x_domios_prose(scrubber: &mut Scrubber, extensions: &mut OrderedMap<ExtensionValue>) {
+    let Some(root) = extensions.get_mut(domios_apps::X_DOMIOS_KEY) else {
+        return;
+    };
+    let ExtensionValue::Map(map) = root else {
+        return;
+    };
+    let Some(ExtensionValue::Seq(apps)) = map.get_mut(domios_apps::X_DOMIOS_APPS_KEY) else {
+        return;
+    };
+    for (index, app) in apps.iter_mut().enumerate() {
+        let ExtensionValue::Map(fields) = app else {
+            continue;
+        };
+        for field_name in ["title", "description"] {
+            if let Some(ExtensionValue::Scalar { text, .. }) = fields.get_mut(field_name) {
+                let at = format!("x-domios.apps[{index}].{field_name}");
+                *text = scrubber.text(text, &at);
+            }
+        }
+    }
+}
+
 /// Applies the projection to every text a package carries: instructions, files, memory,
 /// skills and automation. Authors, license and links are intended and kept as they are.
+/// Bundled app source files (`apps/**`) are never prose-rewritten so JS/JSON/lockfiles
+/// stay byte-identical; use [`scan_package_app_secrets`] to refuse leaked secrets.
 pub fn scrub_package(package: &mut Package, context: &ScrubContext) -> ScrubReport {
+    let app_dirs = declared_app_dirs(package);
     let mut scrubber = Scrubber::new(context);
     let document = &mut package.document;
     document.description = scrubber.text(&document.description, "description");
@@ -233,7 +457,9 @@ pub fn scrub_package(package: &mut Package, context: &ScrubContext) -> ScrubRepo
     }
     for file in document.files.iter_mut() {
         let at = format!("file {}", file.path);
-        scrubber.option(&mut file.content, &at);
+        if !is_bundled_app_path(&file.path, &app_dirs) {
+            scrubber.option(&mut file.content, &at);
+        }
         scrubber.option(&mut file.description, &at);
     }
     for memory in document.memory.iter_mut() {
@@ -268,8 +494,12 @@ pub fn scrub_package(package: &mut Package, context: &ScrubContext) -> ScrubRepo
             }
         }
     }
+    scrub_x_domios_prose(&mut scrubber, &mut package.extensions);
     let paths: Vec<String> = package.entries.keys().cloned().collect();
     for path in paths {
+        if is_bundled_app_path(&path, &app_dirs) {
+            continue;
+        }
         let Some(data) = package.entries.get(&path) else {
             continue;
         };

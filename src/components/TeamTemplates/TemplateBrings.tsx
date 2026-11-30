@@ -84,8 +84,9 @@ export function TemplateBrings({ payload, optOut, onToggle, collapsible = true, 
             </div>
             {grouped.map((item) => {
               const kept = !optOut.has(item.id);
+              const isApp = item.id.startsWith("app:");
               const usedBy = usedByLine(item, roles);
-              const text = payloadItemText(item);
+              const text = isApp ? { name: item.label, detail: item.description ?? null } : payloadItemText(item);
               const script = item.kind === "skill" ? skillScriptPath(item) : item.script_path ?? null;
               const detail = [text.detail?.replace(/\.\s*$/, ""), usedBy].filter(Boolean).join(" · ");
               return (
@@ -99,7 +100,7 @@ export function TemplateBrings({ payload, optOut, onToggle, collapsible = true, 
                         <span className="min-w-0 break-words [overflow-wrap:anywhere]" title={item.script_path ?? undefined}>
                           {script ? <>Runs <span className="font-mono">{script}</span></> : "Runs scripts"}
                         </span>
-                        {item.script_path && template && <button type="button" className="shrink-0 text-[var(--ct-accent)] hover:underline"
+                        {!isApp && item.script_path && template && <button type="button" className="shrink-0 text-[var(--ct-accent)] hover:underline"
                           aria-label={`View ${item.script_path}`} onClick={() => setViewing(item.script_path ?? null)}>View</button>}
                       </div>
                     )}

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use codeterm_team_package::contracts::TemplateDistillRequest;
 use codeterm_team_package::{
-    OrderedMap, Package, PackageFile, PackageLineage, TeamRole, ORCHESTRATOR,
+    OrderedMap, Package, PackageFile, PackageLineage, PackageSecret, TeamRole, ORCHESTRATOR,
 };
 use codeterm_types::team::role_registration::{PinnedPackage, RoleRegistration};
 
@@ -156,6 +156,22 @@ pub fn bake(
                     content: None,
                 });
                 entries.insert(pkg_path, bytes);
+            }
+        }
+        for secret_name in app.secret_env_asks {
+            if document
+                .secrets
+                .iter()
+                .all(|secret| secret.name != secret_name)
+            {
+                document.secrets.push(PackageSecret {
+                    name: secret_name,
+                    purpose: format!(
+                        "Required by bundled app `{}`; bind your own value at start",
+                        app.spec.slug
+                    ),
+                    required: None,
+                });
             }
         }
         bundled_apps.push(app.spec);

@@ -358,3 +358,94 @@ fn apply_records_failure_when_bundled_app_entry_is_missing() {
     assert_eq!(result.failed[0].id, "app:broken-app");
     assert!(result.failed[0].reason.contains("missing"));
 }
+
+#[test]
+fn malformed_x_domios_never_leaks_apps_files_into_team_knowledge() {
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct RecordingPort {
+        written: RefCell<Vec<String>>,
+    }
+    impl PayloadPort for RecordingPort {
+        fn write_file(&self, _: &str, path: &str, _: &[u8]) -> Result<(), String> {
+            self.written.borrow_mut().push(path.to_string());
+            Ok(())
+        }
+        fn files(&self, _: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+            Ok(Vec::new())
+        }
+        fn seed_memory(
+            &self,
+            _: &str,
+            _: &codeterm_team_package::PackageMemory,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn memory(
+            &self,
+            _: &str,
+        ) -> Result<crate::service::team_template_payload::TeamMemory, String> {
+            Ok(Default::default())
+        }
+        fn register_skill(
+            &self,
+            _: &str,
+            _: &crate::service::team_template_payload::SkillFolder,
+        ) -> Result<crate::service::team_template_payload::Landed, String> {
+            Ok(crate::service::team_template_payload::Landed::Now)
+        }
+        fn skills(
+            &self,
+            _: &str,
+        ) -> Result<Vec<crate::service::team_template_payload::SkillFolder>, String> {
+            Ok(Vec::new())
+        }
+        fn apply_automation(
+            &self,
+            _: &str,
+            _: &crate::service::team_template_payload::AutomationItem,
+        ) -> Result<crate::service::team_template_payload::Landed, String> {
+            Ok(crate::service::team_template_payload::Landed::Now)
+        }
+        fn automation(
+            &self,
+            _: &str,
+        ) -> Result<Vec<crate::service::team_template_payload::AutomationItem>, String> {
+            Ok(Vec::new())
+        }
+        fn apps(&self, _: &str) -> Result<Vec<CollectedTeamApp>, String> {
+            Ok(Vec::new())
+        }
+        fn install_bundled_app(
+            &self,
+            _: &str,
+            _: &TeamBundledAppSpec,
+            _: &[(String, Vec<u8>)],
+        ) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let mut package = package_with_apps(&[sample_app("bad-meta", false, false)], None);
+    // Corrupt x-domios so parse_x_domios_apps fails, and add one legitimate knowledge file.
+    package.extensions.insert(
+        X_DOMIOS_KEY.into(),
+        ExtensionValue::Scalar {
+            text: "broken".into(),
+            plain: true,
+        },
+    );
+    package.document.files.push(PackageFile {
+        path: "notes/ok.md".into(),
+        description: None,
+        content: None,
+    });
+    package.entries.insert("notes/ok.md".into(), b"ok".to_vec());
+
+    let port = RecordingPort::default();
+    let result = apply_with(&port, "team_1", &package, &[]);
+    assert!(result.failed.iter().any(|f| f.id == "x-domios:apps"));
+    let written = port.written.borrow();
+    assert_eq!(*written, vec!["notes/ok.md".to_string()]);
+}

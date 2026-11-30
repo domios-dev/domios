@@ -2,6 +2,9 @@ use std::path::{Path, PathBuf};
 
 use codeterm_team_package::{MemoryKind, PackageMemory};
 
+use super::domios_apps::{
+    is_safe_portable_env_key, is_sensitive_env_key, is_valid_atp_secret_name,
+};
 use super::{
     automation_port, deferred, mem_kind, AppSetupSpec, AutomationItem, CollectedTeamApp, Landed,
     PayloadPort, SkillFolder, TeamBundledAppSpec, TeamMemory,
@@ -10,7 +13,8 @@ use crate::mem::backend::WriteContext;
 use crate::mem::{MemScope, NewMemItem};
 use crate::service::plan::plan_skills::{create_plan_skill, list_plan_skills, NewPlanSkill};
 use crate::service::plan::PlanError;
-use crate::service::workspace_apps::{self, AppScope, WorkspaceAppSource};
+use crate::service::team_exchange::scrub::detect_app_secret;
+use crate::service::workspace_apps::{self, AppBackendSpec, AppScope, WorkspaceAppSource};
 use crate::service::ServiceContext;
 
 const ACTOR: &str = "system:team-templates";
@@ -43,19 +47,56 @@ const STRIPPED_APP_DIRS: &[&str] = &[
     "dist-cache",
 ];
 
-const STRIPPED_APP_FILES: &[&str] = &[".DS_Store", "Thumbs.db"];
+const STRIPPED_APP_FILES: &[&str] = &[".ds_store", "thumbs.db", ".env"];
+
+const STRIPPED_APP_EXTENSIONS: &[&str] = &[
+    ".pyc",
+    ".pyo",
+    ".db",
+    ".db-wal",
+    ".db-shm",
+    ".db-journal",
+    ".sqlite",
+    ".sqlite3",
+    ".sqlite-wal",
+    ".sqlite-shm",
+    ".sqlite3-wal",
+    ".sqlite3-shm",
+    ".sqlite-journal",
+    ".log",
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+];
 
 fn is_stripped_app_file(name: &str) -> bool {
-    STRIPPED_APP_FILES.contains(&name) || name.ends_with(".pyc") || name.ends_with(".pyo")
+    let lower = name.to_ascii_lowercase();
+    STRIPPED_APP_FILES.contains(&lower.as_str())
+        || lower.starts_with(".env.")
+        || STRIPPED_APP_EXTENSIONS
+            .iter()
+            .any(|ext| lower.ends_with(ext))
 }
 
-/// Reads an app directory for portable packaging, stripping dependency/build/VCS artifacts
-/// and host-local `domios-app.json`. Reports `(files, stripped_node_modules)`.
-pub(super) fn read_app_tree(root: &Path) -> Result<(Vec<(String, Vec<u8>)>, bool), String> {
+pub(super) struct AppTreeScan {
+    pub files: Vec<(String, Vec<u8>)>,
+    pub stripped_node_modules: bool,
+    pub stripped_venv: bool,
+}
+
+/// Reads an app directory for portable packaging, stripping dependency/build/VCS artifacts,
+/// runtime state/secret files, and host-local `domios-app.json`.
+pub(super) fn read_app_tree(root: &Path) -> Result<AppTreeScan, String> {
     let mut out = Vec::new();
     let mut stripped_node_modules = false;
+    let mut stripped_venv = false;
     if !root.is_dir() {
-        return Ok((out, false));
+        return Ok(AppTreeScan {
+            files: out,
+            stripped_node_modules: false,
+            stripped_venv: false,
+        });
     }
     codeterm_util::safe_tree::refuse_linked_ancestors(root)?;
     let mut pending = vec![(root.to_path_buf(), String::new())];
@@ -70,6 +111,10 @@ pub(super) fn read_app_tree(root: &Path) -> Result<(Vec<(String, Vec<u8>)>, bool
             if metadata.is_dir() {
                 if name == "node_modules" {
                     stripped_node_modules = true;
+                    continue;
+                }
+                if name == ".venv" || name == "venv" {
+                    stripped_venv = true;
                     continue;
                 }
                 if STRIPPED_APP_DIRS.contains(&name.as_str()) {
@@ -106,18 +151,19 @@ pub(super) fn read_app_tree(root: &Path) -> Result<(Vec<(String, Vec<u8>)>, bool
         }
     }
     out.sort_by(|left, right| left.0.cmp(&right.0));
-    Ok((out, stripped_node_modules))
+    Ok(AppTreeScan {
+        files: out,
+        stripped_node_modules,
+        stripped_venv,
+    })
 }
 
-fn inferred_node_setup(
-    has_backend: bool,
-    stripped_node_modules: bool,
-    files: &[(String, Vec<u8>)],
-) -> Option<AppSetupSpec> {
-    if !has_backend || !stripped_node_modules {
+fn inferred_node_setup(scan: &AppTreeScan) -> Option<AppSetupSpec> {
+    if !scan.stripped_node_modules {
         return None;
     }
-    let pkg_json = files
+    let pkg_json = scan
+        .files
         .iter()
         .find(|(path, _)| path == "package.json")
         .map(|(_, bytes)| bytes.as_slice())?;
@@ -129,12 +175,78 @@ fn inferred_node_setup(
     if !has_deps {
         return None;
     }
-    let has_lockfile = files.iter().any(|(path, _)| path == "package-lock.json");
+    let has_lockfile = scan
+        .files
+        .iter()
+        .any(|(path, _)| path == "package-lock.json");
     let subcmd = if has_lockfile { "ci" } else { "install" };
     Some(AppSetupSpec {
         command: "npm".to_string(),
-        args: vec![subcmd.to_string(), "--omit=dev".to_string()],
+        args: vec![
+            subcmd.to_string(),
+            "--omit=dev".to_string(),
+            "--ignore-scripts".to_string(),
+        ],
     })
+}
+
+fn inferred_python_setup(scan: &AppTreeScan) -> Option<AppSetupSpec> {
+    if !scan.stripped_venv {
+        return None;
+    }
+    let has_requirements = scan
+        .files
+        .iter()
+        .any(|(path, _)| path == "requirements.txt");
+    if !has_requirements {
+        return None;
+    }
+    Some(AppSetupSpec {
+        command: "python3".to_string(),
+        args: vec![
+            "-c".to_string(),
+            "import os, subprocess, sys; subprocess.check_call([sys.executable, '-m', 'venv', '.venv']); py = os.path.join('.venv', 'Scripts' if os.name == 'nt' else 'bin', 'python.exe' if os.name == 'nt' else 'python'); subprocess.check_call([py, '-m', 'pip', 'install', '-r', 'requirements.txt'])".to_string(),
+        ],
+    })
+}
+
+fn is_python_backend(backend: &AppBackendSpec) -> bool {
+    let lower = backend.command.to_ascii_lowercase();
+    let base = lower.rsplit(['/', '\\']).next().unwrap_or(lower.as_str());
+    matches!(
+        base,
+        "python" | "python3" | "python.exe" | "python3.exe" | "uvicorn" | "gunicorn" | "flask"
+    ) || lower.contains(".venv")
+        || lower.contains("/venv/")
+        || lower.contains("\\venv\\")
+}
+
+fn inferred_app_setup(
+    backend: Option<&AppBackendSpec>,
+    scan: &AppTreeScan,
+) -> Option<AppSetupSpec> {
+    let backend = backend?;
+    if is_python_backend(backend) {
+        inferred_python_setup(scan).or_else(|| inferred_node_setup(scan))
+    } else {
+        inferred_node_setup(scan).or_else(|| inferred_python_setup(scan))
+    }
+}
+
+fn sanitize_backend_env(
+    env: &std::collections::BTreeMap<String, String>,
+) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
+    let mut kept = std::collections::BTreeMap::new();
+    let mut secret_asks = Vec::new();
+    for (key, value) in env {
+        let value_is_secret = detect_app_secret(value).is_some();
+        if is_safe_portable_env_key(key) && !value_is_secret {
+            kept.insert(key.clone(), value.clone());
+        } else if (is_sensitive_env_key(key) || value_is_secret) && is_valid_atp_secret_name(key) {
+            secret_asks.push(key.clone());
+        }
+    }
+    (kept, secret_asks)
 }
 
 pub(super) struct ServicePort<'a> {
@@ -411,11 +523,12 @@ impl PayloadPort for ServicePort<'_> {
             let canonical_root = Path::new(path)
                 .canonicalize()
                 .map_err(|error| format!("app `{}` directory unreadable: {error}", app.slug))?;
-            let (files, stripped_node_modules) = read_app_tree(&canonical_root)?;
-            if files.is_empty() {
+            let scan = read_app_tree(&canonical_root)?;
+            if scan.files.is_empty() {
                 continue;
             }
-            let setup = inferred_node_setup(app.backend.is_some(), stripped_node_modules, &files);
+            let setup = inferred_app_setup(app.backend.as_ref(), &scan);
+            let mut secret_env_asks = Vec::new();
             let backend = app.backend.clone().map(|mut spec| {
                 if let Some(raw_cwd) = spec.cwd.as_deref() {
                     let cwd_path = Path::new(raw_cwd);
@@ -429,6 +542,9 @@ impl PayloadPort for ServicePort<'_> {
                         }
                     }
                 }
+                let (safe_env, stripped_asks) = sanitize_backend_env(&spec.env);
+                spec.env = safe_env;
+                secret_env_asks = stripped_asks;
                 spec
             });
             collected.push(CollectedTeamApp {
@@ -444,7 +560,8 @@ impl PayloadPort for ServicePort<'_> {
                     backend,
                     setup,
                 },
-                files,
+                files: scan.files,
+                secret_env_asks,
             });
         }
         collected.sort_by(|left, right| left.spec.slug.cmp(&right.spec.slug));

@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use codeterm_team_package::{ExtensionValue, OrderedMap, Package};
+use codeterm_team_package::{
+    payload_items, ExtensionValue, OrderedMap, Package, PayloadKind, TemplatePayloadItem,
+};
 
 use crate::service::workspace_apps::types::{AppBackendSpec, DEFAULT_BACKEND_MOUNT};
 use crate::service::workspace_apps::validation::{
@@ -42,6 +44,8 @@ pub struct TeamBundledAppSpec {
 pub struct CollectedTeamApp {
     pub spec: TeamBundledAppSpec,
     pub files: Vec<(String, Vec<u8>)>,
+    /// Sensitive `backend.env` keys stripped during bake so they travel as secret asks instead of raw values.
+    pub secret_env_asks: Vec<String>,
 }
 
 pub fn path_in_dir(path: &str, dir: &str) -> bool {
@@ -550,6 +554,151 @@ pub fn collect_app_files(
     }
 
     Ok(files.into_iter().collect())
+}
+
+pub fn format_command(command: &str, args: &[String]) -> String {
+    let mut parts = Vec::with_capacity(args.len() + 1);
+    parts.push(quote_arg_for_display(command));
+    for arg in args {
+        parts.push(quote_arg_for_display(arg));
+    }
+    parts.join(" ")
+}
+
+fn quote_arg_for_display(arg: &str) -> String {
+    if arg.is_empty()
+        || arg
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | ';'))
+    {
+        format!("\"{}\"", arg.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        arg.to_string()
+    }
+}
+
+pub fn app_command_summary(app: &TeamBundledAppSpec) -> Option<String> {
+    let setup = app
+        .setup
+        .as_ref()
+        .map(|spec| format!("setup: {}", format_command(&spec.command, &spec.args)));
+    let backend = app
+        .backend
+        .as_ref()
+        .map(|spec| format!("backend: {}", format_command(&spec.command, &spec.args)));
+    match (setup, backend) {
+        (Some(s), Some(b)) => Some(format!("{s}; {b}")),
+        (Some(s), None) => Some(s),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+pub fn has_executable_bundled_app(package: &Package) -> bool {
+    parse_x_domios_apps(&package.extensions).is_ok_and(|apps| {
+        apps.iter()
+            .any(|app| app.setup.is_some() || app.backend.is_some())
+    })
+}
+
+/// Collapses all `file:apps/<dir>/...` items belonging to declared `x-domios.apps` into one
+/// `TemplatePayloadItem` per app so Team Start preview and Save as template show a clean summary.
+pub fn collapsed_payload_items(package: &Package) -> Vec<TemplatePayloadItem> {
+    let raw = payload_items(package);
+    let Ok(apps) = parse_x_domios_apps(&package.extensions) else {
+        return raw;
+    };
+    if apps.is_empty() {
+        return raw;
+    }
+    let app_files = app_file_paths(package, &apps);
+    let mut collapsed: Vec<TemplatePayloadItem> = raw
+        .into_iter()
+        .filter(|item| {
+            !(item.kind == PayloadKind::File
+                && item
+                    .id
+                    .strip_prefix("file:")
+                    .is_some_and(|path| app_files.contains(path)))
+        })
+        .collect();
+    for app in &apps {
+        let command_summary = app_command_summary(app);
+        let executable = command_summary.is_some();
+        let description = match command_summary.as_deref() {
+            Some(commands) => Some(format!("{} ({commands})", app.description)),
+            None => Some(app.description.clone()),
+        };
+        collapsed.push(TemplatePayloadItem {
+            id: format!("app:{}", app.slug),
+            kind: PayloadKind::File,
+            label: format!("App: {} ({})", app.title, app.slug),
+            description,
+            executable,
+            used_by: Vec::new(),
+            script_path: command_summary,
+            memory_kind: None,
+        });
+    }
+    collapsed
+}
+
+pub fn is_safe_portable_env_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_uppercase().as_str(),
+        "NODE_ENV"
+            | "APP_ENV"
+            | "ENVIRONMENT"
+            | "FLASK_ENV"
+            | "LOG_LEVEL"
+            | "RUST_LOG"
+            | "DEBUG"
+            | "WORKERS"
+            | "PYTHONUNBUFFERED"
+            | "PYTHONDONTWRITEBYTECODE"
+            | "TZ"
+            | "LANG"
+            | "LC_ALL"
+            | "NO_COLOR"
+            | "FORCE_COLOR"
+    )
+}
+
+pub fn is_valid_atp_secret_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes[0].is_ascii_uppercase()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_')
+}
+
+pub fn is_sensitive_env_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    if is_safe_portable_env_key(&upper) {
+        return false;
+    }
+    let probe = format!("{upper}=withheld");
+    if codeterm_util::redact::text(&probe) != probe {
+        return true;
+    }
+    [
+        "SECRET",
+        "TOKEN",
+        "KEY",
+        "PASS",
+        "PWD",
+        "AUTH",
+        "CREDENTIAL",
+        "PRIVATE",
+        "DSN",
+        "COOKIE",
+        "CERT",
+        "WEBHOOK",
+        "SIGNING",
+    ]
+    .iter()
+    .any(|needle| upper.contains(needle))
 }
 
 #[cfg(test)]

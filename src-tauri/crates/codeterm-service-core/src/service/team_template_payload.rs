@@ -23,11 +23,20 @@ mod service_port;
 pub use deferred::{attach_held_skills_for_plan, live_orchestrator, settle_automation_for_tab};
 pub use domios_apps::{AppSetupSpec, CollectedTeamApp, TeamBundledAppSpec};
 
-/// A closed Team leaves no payload behind: its knowledge, held skills and waiting Blueprints.
-/// Blocking.
+/// A closed Team leaves no payload behind: its knowledge, held skills, waiting Blueprints
+/// and unshared Team-bundled Workspace Apps. Blocking.
 pub fn forget_team(team_id: &str) -> Result<(), String> {
     deferred::forget_waiting(team_id);
-    remove_team_payload(&crate::paths::data_dir().join("teams"), team_id)
+    let data_dir = crate::paths::data_dir();
+    remove_team_payload(&data_dir.join("teams"), team_id)?;
+    if let Err(error) =
+        crate::service::workspace_apps::WorkspaceAppsRegistry::cleanup_team_bundled_apps(
+            &data_dir, team_id,
+        )
+    {
+        log::warn!("[team-close] team={team_id} bundled app cleanup failed: {error}");
+    }
+    Ok(())
 }
 
 fn remove_team_payload(teams: &std::path::Path, team_id: &str) -> Result<(), String> {
@@ -368,16 +377,17 @@ pub fn apply_with(
         deferred: Vec::new(),
         failed: Vec::new(),
     };
-    let bundled_apps = match domios_apps::parse_x_domios_apps(&package.extensions) {
-        Ok(apps) => apps,
-        Err(reason) => {
-            result.failed.push(PayloadItemFailure {
-                id: "x-domios:apps".to_string(),
-                reason,
-            });
-            Vec::new()
-        }
-    };
+    let (bundled_apps, x_domios_failed) =
+        match domios_apps::parse_x_domios_apps(&package.extensions) {
+            Ok(apps) => (apps, false),
+            Err(reason) => {
+                result.failed.push(PayloadItemFailure {
+                    id: "x-domios:apps".to_string(),
+                    reason,
+                });
+                (Vec::new(), true)
+            }
+        };
     let app_files = domios_apps::app_file_paths(package, &bundled_apps);
     let ids: Vec<String> = payload_items(package)
         .into_iter()
@@ -389,7 +399,9 @@ pub fn apply_with(
         let Some(id) = next.next() else {
             continue;
         };
-        if app_files.contains(&file.path) {
+        if app_files.contains(&file.path)
+            || (x_domios_failed && domios_apps::path_in_dir(&file.path, "apps"))
+        {
             continue;
         }
         if out.contains(id.as_str()) {

@@ -13,8 +13,8 @@ use codeterm_team_package::contracts::{
     TemplateStartRefusal, TemplateSummary,
 };
 use codeterm_team_package::{
-    check_entries, check_path, check_yaml, payload_items, CheckOptions, Package,
-    PackageCheckReport, PackageDiagnostic, PackageFormat,
+    check_entries, check_path, check_yaml, CheckOptions, Package, PackageCheckReport,
+    PackageDiagnostic, PackageFormat,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -159,6 +159,17 @@ pub struct Exported {
     pub path: Option<String>,
 }
 
+fn format_app_secret_error(findings: &[scrub::AppSecretFinding]) -> ExchangeError {
+    let locations: Vec<String> = findings
+        .iter()
+        .map(|f| format!("{} ({})", f.location, f.kind))
+        .collect();
+    ExchangeError::invalid(format!(
+        "refused package containing secret(s) in bundled app files/extensions: {}",
+        locations.join(", ")
+    ))
+}
+
 /// Scrub, check, project and write. Nothing is written without a destination or when a
 /// check fails.
 pub fn run_pipeline(
@@ -168,6 +179,10 @@ pub fn run_pipeline(
     destination: Option<PathBuf>,
 ) -> Result<Exported, ExchangeError> {
     let scrub = scrub::scrub_package(&mut package, context);
+    let app_secrets = scrub::scan_package_app_secrets(&package);
+    if !app_secrets.is_empty() {
+        return Err(format_app_secret_error(&app_secrets));
+    }
     let package = forms::canonical_for(package, format).map_err(ExchangeError::invalid)?;
     let canonical = check_entries(
         PackageFormat::Folder,
@@ -306,7 +321,9 @@ pub fn distill(svc: &ServiceContext, params: Option<&Value>) -> Outcome {
         None
     };
     to_value(&TemplateDistillResult {
-        includes: payload_items(&exported.package),
+        includes: super::team_template_payload::domios_apps::collapsed_payload_items(
+            &exported.package,
+        ),
         yaml: exported.yaml,
         check: exported.check,
         scrub: exported.scrub,
@@ -339,6 +356,10 @@ fn save(
 
 /// Refuses a received package that still carries a secret value; the sender exports again.
 fn refuse_secret_values(package: &Package) -> Result<(), ExchangeError> {
+    let app_secrets = scrub::scan_package_app_secrets(package);
+    if !app_secrets.is_empty() {
+        return Err(format_app_secret_error(&app_secrets));
+    }
     let mut probe = package.clone();
     let report = scrub::scrub_package(&mut probe, &ScrubContext::default());
     if report.secret_values_removed > 0 {
