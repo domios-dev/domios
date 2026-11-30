@@ -277,3 +277,9 @@ fn detached_window_capability_includes_frameless_window_permissions() {
         }
     }
 }
+
+#[test]
+fn detached_windows_survive_main_close_to_tray_and_close_on_shutdown() {
+    assert!(!should_close_detached_windows_on_main_destroyed(false));
+    assert!(should_close_detached_windows_on_main_destroyed(true));
+}

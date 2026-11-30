@@ -9,7 +9,12 @@ pub(crate) fn handle_window_event(
         crate::app_windows::handle_detached_window_event(window, event);
         return;
     }
-    if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+    if window.label() == "main"
+        && matches!(event, tauri::WindowEvent::Destroyed)
+        && crate::app_windows::should_close_detached_windows_on_main_destroyed(
+            crate::crash::shutdown::is_shutting_down(),
+        )
+    {
         crate::app_windows::close_all_app_windows(window.app_handle());
     }
     if window.label() == "main" {

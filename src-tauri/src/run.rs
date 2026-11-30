@@ -253,6 +253,9 @@ pub fn run(
                     request_client_quit(app);
                 }
             }
+            if matches!(&event, tauri::RunEvent::Exit) {
+                crate::app_windows::close_all_app_windows(app);
+            }
         });
     log::info!(target: "native_updater", "client_event_loop_exited");
     log::info!("[shutdown] Tauri event loop returned");
@@ -491,6 +494,7 @@ fn install_client_signal_handlers(app: codeterm_client_shell::app_runtime::AppHa
             return;
         };
         if crash::exit::confirm_client_exit(ticket) {
+            crate::app_windows::close_all_app_windows(&app);
             app.exit(0);
         }
     });

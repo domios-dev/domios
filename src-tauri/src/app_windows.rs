@@ -18,7 +18,7 @@ pub(crate) const MIN_WIDTH: f64 = 360.0;
 pub(crate) const MIN_HEIGHT: f64 = 280.0;
 const MAX_APP_ID_LEN: usize = 128;
 
-/// Suppresses closed-event emission during main-window teardown so detached apps auto-restore next launch.
+/// Suppresses closed-event emission during shutdown teardown so detached apps auto-restore next launch.
 static CLOSING_ALL_FOR_QUIT: AtomicBool = AtomicBool::new(false);
 
 static INSTALLED_CAPABILITIES: OnceLock<parking_lot::Mutex<HashSet<String>>> = OnceLock::new();
@@ -564,6 +564,10 @@ pub(crate) async fn list_workspace_app_windows(
     }
     windows.sort_by(|a, b| a.app_id.cmp(&b.app_id));
     Ok(windows)
+}
+
+pub(crate) fn should_close_detached_windows_on_main_destroyed(shutting_down: bool) -> bool {
+    shutting_down
 }
 
 pub(crate) fn close_all_app_windows(app: &AppHandle) {
