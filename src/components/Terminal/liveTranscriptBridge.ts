@@ -83,6 +83,7 @@ export interface LiveTranscriptSnapshot {
   thoughtsPageSize: number;
   flow: "Listening" | "Reviewing" | null;
   routeError: string | null;
+  routeErrorDetail?: string | null;
   retryRange: TranscriptRange | null;
 }
 
@@ -247,13 +248,121 @@ export function triggerBlockedReason(input: TriggerReadinessInput): string | nul
   return null;
 }
 
-export function formatTriggerFailure(failure: unknown): string {
-  const raw = failure instanceof Error ? failure.message : String(failure ?? "");
-  const clean = raw.replace(/\s+/g, " ").trim();
-  if (!clean || /^failed to fetch$/i.test(clean) || /networkerror|load failed/i.test(clean)) {
-    return "Could not reach Domios to send speech.";
+export interface ClassifiedLiveTranscriptError {
+  summary: string;
+  detail: string | null;
+}
+
+function stripApiPathPrefix(text: string): string {
+  return text
+    .replace(/^\/api\/[^\s→:]+(?:\s*(?:→|->|:)\s*(?:HTTP\s+\d+\s*:?\s*)?)?/i, "")
+    .replace(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/api\/[^\s:]+(?:\s*:?\s*)?/gi, "")
+    .replace(/\/api\/[^\s,;:)]+/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function extractRawLiveTranscriptError(failure: unknown): string {
+  if (failure && typeof failure === "object") {
+    const candidate = failure as { body?: unknown; status?: unknown; path?: unknown; message?: unknown };
+    if (typeof candidate.body === "string") {
+      const trimmed = candidate.body.trim();
+      if (trimmed) {
+        try {
+          const parsed = JSON.parse(trimmed) as { error?: unknown; message?: unknown };
+          if (typeof parsed?.error === "string" && parsed.error.trim()) {
+            return stripApiPathPrefix(parsed.error);
+          }
+          if (typeof parsed?.message === "string" && parsed.message.trim()) {
+            return stripApiPathPrefix(parsed.message);
+          }
+        } catch {
+          // Plain-text error body from Axum routes.
+        }
+        return stripApiPathPrefix(trimmed);
+      }
+      if (typeof candidate.status === "number") {
+        return `Request failed (HTTP ${candidate.status})`;
+      }
+    }
+    if (typeof candidate.message === "string") {
+      return stripApiPathPrefix(candidate.message);
+    }
   }
-  return /[.!?]$/.test(clean) ? clean : `${clean}.`;
+  return stripApiPathPrefix(String(failure ?? ""));
+}
+
+export function classifyLiveTranscriptError(raw: string): ClassifiedLiveTranscriptError {
+  const clean = stripApiPathPrefix(raw);
+  if (!clean) {
+    return { summary: "Could not reach Domios to send speech.", detail: null };
+  }
+  if (/^failed to fetch$/i.test(clean) || /networkerror|load failed/i.test(clean)) {
+    return { summary: "Could not reach Domios to send speech.", detail: null };
+  }
+  if (/the operation timed out|timeoutError/i.test(clean)) {
+    return { summary: "Request timed out before Concierge responded.", detail: clean };
+  }
+  if (
+    /local concierge request failed|managed runtime wake failed|local concierge endpoint is unavailable|managed runtime startup timed out|managed runtime returned no http endpoint|managed runtime returned a non-http endpoint|managed runtime wake was interrupted|plugin i\/o may have started|runtime_command_busy|runtime_start_busy/i.test(
+      clean,
+    )
+  ) {
+    return {
+      summary: "Couldn't reach the local Concierge model.",
+      detail: clean,
+    };
+  }
+  if (/local concierge has no chat model/i.test(clean)) {
+    return {
+      summary: "No local Concierge model is selected.",
+      detail: clean,
+    };
+  }
+  if (
+    /local concierge returned an invalid|local concierge returned no completion|unclosed local concierge/i.test(
+      clean,
+    )
+  ) {
+    return {
+      summary: "Local Concierge returned an unreadable response.",
+      detail: clean,
+    };
+  }
+  if (/transcript dispatch is in progress|transcript delivery is awaiting confirmation/i.test(clean)) {
+    return {
+      summary: "Concierge is still finishing the previous request.",
+      detail: clean,
+    };
+  }
+  if (
+    /selected speech has already been forwarded|transcript range precedes the active cursor|transcript cursor advanced during local review/i.test(
+      clean,
+    )
+  ) {
+    return {
+      summary: "That speech was already handled.",
+      detail: clean,
+    };
+  }
+  if (/selected transcript range has no speech/i.test(clean)) {
+    return {
+      summary: "Nothing new to send.",
+      detail: null,
+    };
+  }
+  if (clean.length > 100 || /HTTP \d{3}|;\s|error sending request|connection refused|ECONNREFUSED/i.test(clean)) {
+    return {
+      summary: "Couldn't deliver speech to Concierge.",
+      detail: clean,
+    };
+  }
+  const sentence = /[.!?]$/.test(clean) ? clean : `${clean}.`;
+  return { summary: sentence, detail: null };
+}
+
+export function formatTriggerFailure(failure: unknown): string {
+  return classifyLiveTranscriptError(extractRawLiveTranscriptError(failure)).summary;
 }
 
 export function trainingLogToThoughtItems(
@@ -266,7 +375,8 @@ export function trainingLogToThoughtItems(
     : samples;
   const list = filtered.length > 0 ? filtered : forwardId ? [] : samples;
   return list.map((sample) => {
-    const action = (sample.decision.action || "ignore").toUpperCase();
+    const isError = sample.decision.action === "error" || Boolean(sample.error);
+    const action = isError ? "FAILED" : (sample.decision.action || "ignore").toUpperCase();
     const model = sample.model || sample.provider || "local";
     const latency =
       typeof sample.latencyMs === "number"
@@ -293,14 +403,24 @@ export function trainingLogToThoughtItems(
         lines.push(`[${row.seq}] ${row.text}`);
       }
     }
-    const decisionDetail = targetTitle
-      ? `${sample.decision.action} → ${targetTitle}`
-      : sample.decision.action;
-    lines.push(
-      `Decision: ${decisionDetail}${sample.decision.rationale ? ` — ${sample.decision.rationale}` : ""}`,
-    );
-    if (sample.decision.message) {
-      lines.push(`Message: ${sample.decision.message}`);
+    if (sample.decision.action !== "error") {
+      const decisionDetail = targetTitle
+        ? `${sample.decision.action} → ${targetTitle}`
+        : sample.decision.action;
+      lines.push(
+        `Decision: ${decisionDetail}${sample.decision.rationale ? ` — ${sample.decision.rationale}` : ""}`,
+      );
+      if (sample.decision.message) {
+        lines.push(`Message: ${sample.decision.message}`);
+      }
+    }
+    const rawError = sample.error || (sample.decision.action === "error" ? sample.decision.rationale : null);
+    if (rawError) {
+      const classified = classifyLiveTranscriptError(rawError);
+      lines.push(`Failed: ${classified.summary}`);
+      if (classified.detail && classified.detail !== classified.summary) {
+        lines.push(`Details: ${classified.detail}`);
+      }
     }
     return {
       id: sample.sampleId,

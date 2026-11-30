@@ -110,7 +110,7 @@ impl DecisionModel for JsDecisionModel {
                 cancel,
                 deadline,
             )
-            .map_err(map_wake_vm_error)?;
+            .map_err(|error| map_wake_vm_error(error, deadline))?;
             if raw.is_null() {
                 return Ok(None);
             }
@@ -123,7 +123,7 @@ impl DecisionModel for JsDecisionModel {
         });
         let raw: serde_json::Value =
             call_json_interruptible(&self.vm, "onAgentCommand", &[ctx], cancel, deadline)
-                .map_err(map_wake_vm_error)?;
+                .map_err(|error| map_wake_vm_error(error, deadline))?;
         if let Some(error) = non_empty_string(&raw, &["error"]) {
             return Err(error);
         }
@@ -297,9 +297,17 @@ fn map_vm_error(error: VmError) -> DecisionError {
     }
 }
 
-fn map_wake_vm_error(error: VmError) -> String {
+fn map_wake_vm_error(error: VmError, deadline: Instant) -> String {
+    map_wake_vm_error_at(error, Instant::now() >= deadline)
+}
+
+fn map_wake_vm_error_at(error: VmError, timed_out: bool) -> String {
     match error {
         VmError::AsyncJobTimedOut => "managed runtime startup timed out".into(),
+        VmError::IoUnconfirmed if timed_out => {
+            "managed runtime startup timed out while the local model was still loading".into()
+        }
+        VmError::IoUnconfirmed => "managed runtime wake was interrupted after startup began".into(),
         other => other.to_string(),
     }
 }
@@ -543,6 +551,19 @@ mod tests {
             "runtime-start".into()
         ]));
         assert!(!declares_runtime_start_verb(&["runtime-status".into()]));
+
+        assert_eq!(
+            map_wake_vm_error_at(VmError::AsyncJobTimedOut, true),
+            "managed runtime startup timed out"
+        );
+        assert_eq!(
+            map_wake_vm_error_at(VmError::IoUnconfirmed, true),
+            "managed runtime startup timed out while the local model was still loading"
+        );
+        assert_eq!(
+            map_wake_vm_error_at(VmError::IoUnconfirmed, false),
+            "managed runtime wake was interrupted after startup began"
+        );
     }
 }
 

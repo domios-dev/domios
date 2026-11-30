@@ -4,6 +4,7 @@ import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishNotice } from "../../lib/notices";
+import { TransportError } from "../../lib/transportClient";
 import type { Tab, Workspace } from "../../lib/types";
 import {
   createLiveTranscriptApi,
@@ -169,6 +170,7 @@ afterEach(async () => {
 async function mountSendAndStopHarness(options?: {
   committedSeq?: number;
   ackedSeq?: number;
+  lastRouteError?: string | null;
   triggerImpl?: () => Promise<TriggerOutcome>;
   closeImpl?: (appId: string) => Promise<void>;
   samples?: TranscriptRoutingSample[];
@@ -176,6 +178,7 @@ async function mountSendAndStopHarness(options?: {
 }) {
   let committedSeq = options?.committedSeq ?? 2;
   let ackedSeq = options?.ackedSeq ?? 0;
+  let lastRouteError: string | null = options?.lastRouteError ?? null;
   let forwards: TranscriptForward[] = options?.forwards ?? [];
   let samples: TranscriptRoutingSample[] = options?.samples ?? [];
   const activeApps: ActiveAppInstance[] = [];
@@ -213,6 +216,7 @@ async function mountSendAndStopHarness(options?: {
         configured: true,
         binding: { ownerTabId: "tab-a", revision: 1, target: { kind: "local" } },
         router: { provider: "local", model: "qwen2.5-3b-instruct-q4_k_m", activity: "idle" },
+        lastRouteError,
       },
       cursor: { ackedSeq, seenSeq: ackedSeq },
       forwards,
@@ -438,6 +442,12 @@ async function mountSendAndStopHarness(options?: {
     setCommittedSeq: (next: number) => {
       committedSeq = next;
     },
+    setLastRouteError: (next: string | null) => {
+      lastRouteError = next;
+    },
+    setSamples: (next: TranscriptRoutingSample[]) => {
+      samples = next;
+    },
   };
 }
 
@@ -526,12 +536,37 @@ describe("Live Transcript Send outcomes, Concierge diagnostics, and Stop app", (
     }
   });
 
-  it("surfaces trigger errors visibly on the status line instead of failing silently", async () => {
+  it("surfaces human copy without raw API paths, quiet Details disclosure, Retry, and Thoughts failure row", async () => {
+    const rawError =
+      "Local Concierge request failed (error sending request); managed runtime wake failed: managed runtime startup timed out while the local model was still loading";
+    let attempts = 0;
     const h = await mountSendAndStopHarness({
       committedSeq: 1,
       ackedSeq: 0,
       triggerImpl: async () => {
-        throw new Error("Local Concierge request failed: connection refused");
+        attempts += 1;
+        h.setLastRouteError(rawError);
+        h.setSamples([
+          {
+            sampleId: "smp-err-1",
+            ts: 1_796_064_505_000,
+            source: "local_concierge",
+            provider: "local",
+            model: "qwen2.5-3b-instruct-q4_k_m",
+            range: { fromSeq: 1, toSeq: 1 },
+            unreadRows: [{ seq: 1, dtMs: 0, text: "Check the build status please." }],
+            decision: {
+              action: "error",
+              rationale: rawError,
+              targetTabId: null,
+              message: null,
+              sourceRange: null,
+            },
+            error: rawError,
+            latencyMs: 22056,
+          },
+        ]);
+        throw new TransportError(409, "/api/live-transcript/tab-a/trigger", rawError);
       },
     });
 
@@ -548,12 +583,78 @@ describe("Live Transcript Send outcomes, Concierge diagnostics, and Stop app", (
         .reverse()
         .find((m) => m.appId === appId && (m.payload as LiveTranscriptSnapshot)?.kind === "snapshot")
         ?.payload as LiveTranscriptSnapshot;
+    const latestThoughts = () =>
+      [...h.postedMessages]
+        .reverse()
+        .find((m) => m.appId === appId && (m.payload as LiveTranscriptThoughtsPayload)?.kind === "thoughts")
+        ?.payload as LiveTranscriptThoughtsPayload | undefined;
 
-    await act(async () => {
-      dispatchLiveTranscriptAction(appId, "live_transcript:trigger", {});
-      await new Promise((r) => setTimeout(r, 0));
+    const appDom = mountRealAppJs((action, payload) => {
+      dispatchLiveTranscriptAction(appId, action, payload);
     });
-    expect(latestSnapshot().feedback).toBe("Local Concierge request failed: connection refused.");
+
+    try {
+      await act(async () => {
+        dispatchLiveTranscriptAction(appId, "live_transcript:trigger", {});
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+
+      const snap = latestSnapshot();
+      expect(snap.feedback).toBe("Couldn't reach the local Concierge model.");
+      expect(snap.feedback).not.toContain("/api/live-transcript/");
+      expect(snap.routeError).toBe("Couldn't reach the local Concierge model.");
+      expect(snap.routeErrorDetail).toBe(rawError);
+
+      appDom.deliver(snap);
+      const statusText = appDom.container.querySelector(".lt-status")?.textContent ?? "";
+      expect(statusText).toContain("Couldn't reach the local Concierge model.");
+      expect(statusText).not.toContain("/api/live-transcript/");
+
+      const receipt = appDom.container.querySelector(".lt-receipt-item");
+      expect(receipt?.textContent).toContain("Not delivered");
+      expect(receipt?.textContent).toContain("Couldn't reach the local Concierge model.");
+      expect(receipt?.textContent).not.toContain(rawError);
+
+      // Quiet Details disclosure reveals raw error on demand.
+      const detailsBtn = Array.from(appDom.container.querySelectorAll<HTMLButtonElement>("button.lt-disclosure"))
+        .find((btn) => btn.textContent?.includes("Details"));
+      expect(detailsBtn).not.toBeUndefined();
+      expect(detailsBtn?.getAttribute("aria-expanded")).toBe("false");
+      detailsBtn?.click();
+      expect(appDom.container.querySelector(".lt-receipt-details")?.textContent).toContain(rawError);
+
+      // Retry stays active and triggers a fresh attempt.
+      const retryBtn = Array.from(appDom.container.querySelectorAll<HTMLButtonElement>("button"))
+        .find((btn) => btn.textContent === "Retry");
+      expect(retryBtn).not.toBeUndefined();
+      expect(retryBtn?.disabled).toBe(false);
+      await act(async () => {
+        retryBtn?.click();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(attempts).toBe(2);
+
+      // Opening Thoughts shows what was sent to Qwen and why it failed.
+      const thoughtsBtn = appDom.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open current Concierge thoughts"]',
+      );
+      await act(async () => {
+        thoughtsBtn?.click();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      appDom.deliver(latestThoughts()!);
+      const inspector = appDom.container.querySelector(".lt-thoughts");
+      expect(inspector?.textContent).toContain("FAILED");
+      expect(inspector?.textContent).toContain("Sent to router:");
+      expect(inspector?.textContent).toContain("Check the build status please.");
+      expect(inspector?.textContent).toContain("Failed: Couldn't reach the local Concierge model.");
+      expect(inspector?.textContent).toContain("Details: Local Concierge request failed");
+    } finally {
+      appDom.cleanup();
+    }
   });
 
   it("Stop app closes Live Transcript, releases capture, removes sidebar row, and reopening starts fresh", async () => {

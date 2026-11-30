@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TransportError } from "../../lib/transportClient";
 import {
   __setLiveTranscriptDetachedBusForTest,
+  classifyLiveTranscriptError,
   dispatchLiveTranscriptAction,
+  extractRawLiveTranscriptError,
   formatTriggerFailure,
   mapAttachBridgePayload,
   mapFeedbackBridgePayload,
@@ -181,8 +184,36 @@ describe("liveTranscriptBridge payload mappers", () => {
       "Could not reach Domios to send speech.",
     );
     expect(formatTriggerFailure(new Error("Local Concierge request failed"))).toBe(
-      "Local Concierge request failed.",
+      "Couldn't reach the local Concierge model.",
     );
+
+    const wakeErr = new TransportError(
+      409,
+      "/api/live-transcript/e48ece64/trigger",
+      "Local Concierge request failed (error sending request); managed runtime wake failed: plugin I/O may have started; the operation must not be replayed",
+    );
+    expect(formatTriggerFailure(wakeErr)).toBe("Couldn't reach the local Concierge model.");
+    expect(formatTriggerFailure(wakeErr)).not.toContain("/api/live-transcript/");
+    expect(extractRawLiveTranscriptError(wakeErr)).toBe(
+      "Local Concierge request failed (error sending request); managed runtime wake failed: plugin I/O may have started; the operation must not be replayed",
+    );
+    expect(
+      classifyLiveTranscriptError(
+        "/api/live-transcript/e48ece64/trigger → HTTP 409: Local Concierge request failed (error sending request); managed runtime wake failed: managed runtime startup timed out while the local model was still loading",
+      ),
+    ).toEqual({
+      summary: "Couldn't reach the local Concierge model.",
+      detail:
+        "Local Concierge request failed (error sending request); managed runtime wake failed: managed runtime startup timed out while the local model was still loading",
+    });
+    expect(classifyLiveTranscriptError("Local Concierge has no chat model")).toEqual({
+      summary: "No local Concierge model is selected.",
+      detail: "Local Concierge has no chat model",
+    });
+    expect(classifyLiveTranscriptError("Local Concierge returned an invalid completion")).toEqual({
+      summary: "Local Concierge returned an unreadable response.",
+      detail: "Local Concierge returned an invalid completion",
+    });
   });
 
   it("formats local Concierge training-log samples into router input and decision items", () => {
@@ -259,6 +290,40 @@ describe("liveTranscriptBridge payload mappers", () => {
     );
     expect(filtered).toHaveLength(1);
     expect(filtered[0].id).toBe("s-1");
+
+    const failureItems = trainingLogToThoughtItems(
+      [
+        {
+          sampleId: "s-err-1",
+          ts: 3000,
+          source: "local_concierge",
+          provider: "local",
+          model: "qwen2.5-3b-instruct-q4_k_m",
+          range: { fromSeq: 4, toSeq: 5 },
+          unreadRows: [{ seq: 4, dtMs: 0, text: "Check Qwen wake failure" }],
+          decision: {
+            action: "error",
+            rationale:
+              "Local Concierge request failed (error sending request); managed runtime wake failed: managed runtime startup timed out while the local model was still loading",
+            targetTabId: null,
+            message: null,
+            sourceRange: null,
+          },
+          error:
+            "Local Concierge request failed (error sending request); managed runtime wake failed: managed runtime startup timed out while the local model was still loading",
+          latencyMs: 22050,
+        },
+      ],
+      { "tab-a": "Dante" },
+    );
+    expect(failureItems).toHaveLength(1);
+    expect(failureItems[0].type).toBe("decision");
+    expect(failureItems[0].label).toContain("FAILED");
+    expect(failureItems[0].label).toContain("qwen2.5-3b-instruct-q4_k_m");
+    expect(failureItems[0].content).toContain("Sent to router:");
+    expect(failureItems[0].content).toContain("[4] Check Qwen wake failure");
+    expect(failureItems[0].content).toContain("Failed: Couldn't reach the local Concierge model.");
+    expect(failureItems[0].content).toContain("Details: Local Concierge request failed");
   });
 
   it("routes detached window ready and trigger actions over the Tauri event bus to main", async () => {

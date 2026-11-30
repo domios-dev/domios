@@ -105,7 +105,7 @@ pub(super) struct Endpoint {
     models: Vec<String>,
 }
 
-const WAKE_TIMEOUT: Duration = Duration::from_secs(20);
+const WAKE_TIMEOUT: Duration = Duration::from_secs(90);
 
 fn is_http_url(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
@@ -651,6 +651,39 @@ fn parse(mut content: &str) -> Result<Decision, String> {
     Ok(decision)
 }
 
+fn record_local_failure(
+    svc: &ServiceContext,
+    store: &TranscriptStore,
+    owner: &str,
+    model: Option<String>,
+    input: RoutingInput,
+    range: TranscriptRange,
+    mode: RouteMode,
+    latency_ms: u64,
+    error: String,
+) -> String {
+    let mut sample = RoutingSample::new(
+        Source::LocalConcierge,
+        LOCAL_CONCIERGE_PROVIDER.into(),
+        model,
+        input,
+        range,
+        Decision {
+            rationale: error.clone(),
+            action: "error".into(),
+            target_tab_id: None,
+            message: None,
+            source_range: None,
+        },
+    );
+    sample.latency_ms = Some(latency_ms);
+    sample.system_prompt = Some(prompt_for_mode(mode).into());
+    sample.error = Some(error.clone());
+    training_log::log(store, &sample);
+    svc.emit_live_transcript_changed(owner);
+    error
+}
+
 pub(super) fn route_range(
     svc: &ServiceContext,
     store: &TranscriptStore,
@@ -693,39 +726,85 @@ pub(super) fn route_range(
             forwarded: false,
         });
     }
-    let mut endpoint =
-        endpoint_inner(svc, true).ok_or("Local Concierge endpoint is unavailable")?;
+    let started = Instant::now();
+    let Some(mut endpoint) = endpoint_inner(svc, true) else {
+        return Err(record_local_failure(
+            svc,
+            store,
+            owner,
+            local_model(svc, None),
+            input,
+            range,
+            mode,
+            started.elapsed().as_millis() as u64,
+            "Local Concierge endpoint is unavailable".into(),
+        ));
+    };
     let model = match local_model(svc, Some(&endpoint)) {
         Some(model) => model,
         None => {
-            if let Some(live) = endpoint
+            let wake_result = endpoint
                 .adapter
-                .ensure_endpoint(Instant::now() + WAKE_TIMEOUT)?
-            {
-                let live_model = live.model.clone().filter(|id| {
-                    !id.trim().is_empty() && !id.to_ascii_lowercase().contains("embed")
-                });
-                apply_live_endpoint(svc, &mut endpoint, live)?;
-                let resolved = live_model.or_else(|| {
-                    endpoint
-                        .adapter
-                        .models()
-                        .into_iter()
-                        .map(|m| m.id)
-                        .find(|id| {
+                .ensure_endpoint(Instant::now() + WAKE_TIMEOUT)
+                .and_then(|live| {
+                    if let Some(live) = live {
+                        let live_model = live.model.clone().filter(|id| {
                             !id.trim().is_empty() && !id.to_ascii_lowercase().contains("embed")
-                        })
+                        });
+                        apply_live_endpoint(svc, &mut endpoint, live)?;
+                        let resolved = live_model.or_else(|| {
+                            endpoint
+                                .adapter
+                                .models()
+                                .into_iter()
+                                .map(|m| m.id)
+                                .find(|id| {
+                                    !id.trim().is_empty()
+                                        && !id.to_ascii_lowercase().contains("embed")
+                                })
+                        });
+                        endpoint.default_model = resolved;
+                    }
+                    local_model(svc, Some(&endpoint))
+                        .ok_or_else(|| "Local Concierge has no chat model".to_string())
                 });
-                endpoint.default_model = resolved;
+            match wake_result {
+                Ok(model) => model,
+                Err(error) => {
+                    return Err(record_local_failure(
+                        svc,
+                        store,
+                        owner,
+                        None,
+                        input,
+                        range,
+                        mode,
+                        started.elapsed().as_millis() as u64,
+                        error,
+                    ));
+                }
             }
-            local_model(svc, Some(&endpoint)).ok_or("Local Concierge has no chat model")?
         }
     };
     if binding.target == BindingTarget::Detached {
         binding = bind(svc, owner)?;
     }
-    let started = Instant::now();
-    let mut decision = decide(svc, &mut endpoint, &model, &input, mode)?;
+    let mut decision = match decide(svc, &mut endpoint, &model, &input, mode) {
+        Ok(decision) => decision,
+        Err(error) => {
+            return Err(record_local_failure(
+                svc,
+                store,
+                owner,
+                Some(model),
+                input,
+                range,
+                mode,
+                started.elapsed().as_millis() as u64,
+                error,
+            ));
+        }
+    };
     if mode == RouteMode::ExplicitTrigger && decision.action == "wait" {
         decision.action = "ignore".into();
     }
@@ -811,6 +890,9 @@ pub(super) fn route_range(
         state.attempted_through = state.attempted_through.max(range.to_seq);
         store.save_routing_state(state)
     })();
+    if let Err(error) = &result {
+        sample.error = Some(error.clone());
+    }
     training_log::log(store, &sample);
     svc.emit_live_transcript_changed(owner);
     result.map(|()| LocalRouteOutcome {

@@ -7,6 +7,7 @@ import {
   type TranscriptOverview,
   type TranscriptReadiness,
 } from "../../lib/transport/liveTranscript";
+import { extractRawLiveTranscriptError } from "./liveTranscriptBridge";
 import type { RectLike } from "./liveTranscriptWindowModel";
 import type { InlineAttachment } from "./useComposerCapsules";
 
@@ -186,5 +187,5 @@ export function useLiveTranscriptPanel({
 }
 
 export function errorText(failure: unknown): string {
-  return failure instanceof Error ? failure.message : String(failure);
+  return extractRawLiveTranscriptError(failure);
 }

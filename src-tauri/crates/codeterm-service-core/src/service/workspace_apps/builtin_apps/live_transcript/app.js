@@ -31,6 +31,7 @@
     selected: new Set(),
     expandedRemarks: new Set(),
     expandedDetails: null,
+    routeErrorDetailsOpen: false,
     expandedSentText: new Set(),
     panelThoughts: null,
     receiptThoughts: null,
@@ -870,16 +871,45 @@
 
       var statusLine = null;
       if (!snap.hasLater && snap.routeError) {
-        statusLine = el("div", { className: "lt-receipt" }, [
+        var canRetry = !snap.busy && Boolean(snap.retryRange || snap.canTrigger);
+        var hasDetail = Boolean(snap.routeErrorDetail && snap.routeErrorDetail !== snap.routeError);
+        var detailExpanded = hasDetail && state.routeErrorDetailsOpen;
+        var rowItems = [
           el("span", { className: "lt-not-delivered", role: "status", text: "\u25cf Not delivered" }),
+          el("span", { "aria-hidden": "true", text: "\u00b7" }),
           el("button", {
             type: "button",
             className: "lt-inline-btn lt-ghost",
-            disabled: snap.busy || !snap.retryRange,
+            disabled: !canRetry,
             text: "Retry",
-            onClick: function () { if (snap.retryRange) sendAction("route", { range: snap.retryRange }); }
+            onClick: function () {
+              if (snap.retryRange) sendAction("route", { range: snap.retryRange });
+              else if (snap.canTrigger) sendAction("trigger", {});
+            }
           }),
           el("span", { className: "lt-muted", text: snap.routeError })
+        ];
+        if (hasDetail) {
+          rowItems.push(
+            el("span", { "aria-hidden": "true", text: "\u00b7" }),
+            el("button", {
+              type: "button",
+              className: "lt-disclosure",
+              "aria-expanded": String(detailExpanded),
+              onClick: function () {
+                state.routeErrorDetailsOpen = !state.routeErrorDetailsOpen;
+                render();
+              }
+            }, ["Details ", detailExpanded ? ICONS.chevDown() : ICONS.chevRight()])
+          );
+        }
+        statusLine = el("div", { className: "lt-receipt-item" }, [
+          el("div", { className: "lt-receipt" }, rowItems),
+          detailExpanded
+            ? el("div", { className: "lt-receipt-details" }, [
+                el("p", { className: "lt-receipt-rationale", text: snap.routeErrorDetail })
+              ])
+            : null
         ]);
       } else if (!snap.hasLater && snap.flow) {
         statusLine = el("div", { className: "lt-flow", role: "status" }, [
@@ -1073,7 +1103,9 @@
         state.receiptThoughts = null;
         state.thoughtsData = Object.create(null);
         state.localFeedback = null;
+        state.routeErrorDetailsOpen = false;
       }
+      if (!payload.routeError) state.routeErrorDetailsOpen = false;
       if (payload.snapshotEpoch) state.snapshotEpoch = payload.snapshotEpoch;
       if (typeof payload.snapshotVersion === "number") {
         if (payload.snapshotVersion < state.lastSnapshotVersion) return;
@@ -1087,10 +1119,13 @@
       var nextAcked = typeof payload.ackedSeq === "number" ? payload.ackedSeq : -1;
       var prevForwards = prevSnap && typeof prevSnap.forwardCount === "number" ? prevSnap.forwardCount : -1;
       var nextForwards = typeof payload.forwardCount === "number" ? payload.forwardCount : -1;
+      var prevRouteErr = prevSnap ? prevSnap.routeError || null : null;
+      var nextRouteErr = payload.routeError || null;
       if (!ownerChanged && state.panelThoughts && (
         (prevReviewing && !nextReviewing) ||
         (prevAcked >= 0 && nextAcked !== prevAcked) ||
-        (prevForwards >= 0 && nextForwards !== prevForwards)
+        (prevForwards >= 0 && nextForwards !== prevForwards) ||
+        (nextRouteErr && nextRouteErr !== prevRouteErr)
       )) {
         openThoughts(state.panelThoughts, 0);
         return;

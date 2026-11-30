@@ -71,6 +71,8 @@ pub(super) struct RoutingSample {
     pub latency_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -138,6 +140,7 @@ pub struct TrainingLogSummary {
     send_count: usize,
     ignore_count: usize,
     wait_count: usize,
+    error_count: usize,
     wrong_send_count: usize,
     good_send_count: usize,
     recent_samples: Vec<RoutingSample>,
@@ -164,6 +167,7 @@ impl RoutingSample {
             forward_id: None,
             latency_ms: None,
             system_prompt: None,
+            error: None,
         }
     }
 }
@@ -487,6 +491,7 @@ impl TranscriptStore {
         let mut send_count = 0;
         let mut ignore_count = 0;
         let mut wait_count = 0;
+        let mut error_count = 0;
         let mut recent = VecDeque::new();
         let limit = limit.min(200);
         visit::<RoutingSample>(&log_path, |sample| {
@@ -495,7 +500,11 @@ impl TranscriptStore {
                 "send" => send_count += 1,
                 "ignore" => ignore_count += 1,
                 "wait" => wait_count += 1,
+                "error" => error_count += 1,
                 _ => {}
+            }
+            if sample.decision.action != "error" && sample.error.is_some() {
+                error_count += 1;
             }
             if limit != 0 {
                 if recent.len() == limit {
@@ -515,6 +524,7 @@ impl TranscriptStore {
             send_count,
             ignore_count,
             wait_count,
+            error_count,
             wrong_send_count: verdicts
                 .values()
                 .filter(|verdict| verdict.as_str() == "wrong_send")

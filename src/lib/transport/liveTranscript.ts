@@ -130,6 +130,7 @@ export interface TranscriptRoutingSample {
   };
   forwardId?: string | null;
   latencyMs?: number | null;
+  error?: string | null;
 }
 
 export interface TranscriptTrainingLogSummary {
@@ -137,6 +138,7 @@ export interface TranscriptTrainingLogSummary {
   sendCount: number;
   ignoreCount: number;
   waitCount: number;
+  errorCount?: number;
   recentSamples: TranscriptRoutingSample[];
 }
 
