@@ -1009,7 +1009,7 @@ export function WorkspaceAppView({
               </div>
             )}
 
-            {!isDetached && (
+            {!isDetached && mode !== "full" && (
               <button
                 type="button"
                 data-testid="workspace-app-close-btn"

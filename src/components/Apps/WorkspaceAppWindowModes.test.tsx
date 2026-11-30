@@ -344,7 +344,7 @@ describe("workspaceAppWindowModel pure unit tests", () => {
 });
 
 describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode windowing", () => {
-  it("renders a clean quiet icon-only header with quiet owner selector and no red bordered Close button", async () => {
+  it("renders a clean quiet icon-only header with quiet owner selector and hides close X in full/detached modes only", async () => {
     const app = makeActiveApp({ saved: true });
     const host = await renderNode(
       <WorkspaceAppView
@@ -365,16 +365,16 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
     const floatBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Float window"]');
     const reloadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Reload app"]');
     const moreBtn = host.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
-    const closeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Return to tab"]');
+    const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-close-btn"]');
 
     expect(dockBtn).not.toBeNull();
     expect(floatBtn).not.toBeNull();
     expect(reloadBtn).not.toBeNull();
     expect(moreBtn).not.toBeNull();
-    expect(closeBtn).not.toBeNull();
+    expect(closeBtn).toBeNull();
 
     // All action buttons are quiet icon-only ghosts (no visible text labels, no red is-danger close border).
-    for (const btn of [dockBtn, floatBtn, reloadBtn, moreBtn, closeBtn]) {
+    for (const btn of [dockBtn, floatBtn, reloadBtn, moreBtn]) {
       expect(btn?.classList.contains("workspace-app-ico-btn")).toBe(true);
       expect(btn?.classList.contains("is-danger")).toBe(false);
       expect(btn?.textContent?.trim()).toBe("");
@@ -388,6 +388,24 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
     expect(menuItems.some((text) => text?.includes("Copy URL"))).toBe(true);
     expect(menuItems.some((text) => text?.includes("Open handles"))).toBe(true);
     expect(menuItems.some((text) => text?.includes("Stop app"))).toBe(true);
+
+    // Docked and floating modes preserve the X return button; detached omits it.
+    for (const [mode, expectClose] of [
+      ["docked", true],
+      ["floating", true],
+      ["detached", false],
+    ] as const) {
+      await renderNode(
+        <WorkspaceAppView
+          app={app}
+          workspaceName="Atlas"
+          agentTabs={[{ id: "tab-dante", title: "Dante" }]}
+          mode={mode}
+        />,
+      );
+      const btn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-close-btn"]');
+      expect(btn !== null).toBe(expectClose);
+    }
   });
 
   it("preserves the exact same HTMLIFrameElement DOM node across full -> floating -> docked -> full (zero reload)", async () => {

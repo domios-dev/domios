@@ -1,9 +1,12 @@
-import { X } from "lucide-react";
+import { useRef, useState } from "react";
 import { resolveAppScope, type ActiveAppInstance } from "../../lib/workspaceApps";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
+import { DropdownMenu } from "../shared/DropdownMenu";
+import { RowMenuButton } from "../shared/RowMenuButton";
 import { ActiveTabPill } from "../Sidebar/ActiveTabPill";
 import { APP_PREFIX, SortableRow } from "../Sidebar/sortable";
 import { AppIcon } from "./appIcons";
+import { buildRunningAppMenuItems, stopSidebarMenuEvent } from "./sidebarAppMenu";
 import "./workspaceApps.css";
 
 export interface WorkspaceAppAttachmentRowProps {
@@ -29,19 +32,28 @@ export function WorkspaceAppAttachmentRow({
   onOpen,
   onClose,
 }: WorkspaceAppAttachmentRowProps) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const tabText = pickUiFontScaleValue(uiFontScale, ["text-[10px]", "text-[10.5px]", "text-xs", "text-sm"]);
   const resolvedScope = resolveAppScope(app);
   const controllerTabId = resolvedScope.kind === "tab" ? resolvedScope.tab_id : app.controller_tab_id;
+  const menuItems = buildRunningAppMenuItems({
+    app,
+    workspaceId: app.workspace_id || workspaceId,
+    onStop: onClose,
+  });
 
   const row = (
     <div
+      ref={rowRef}
       data-testid="workspace-app-attachment-row"
       data-app-id={app.app_id}
       data-variant="attachment"
+      data-menu-open={menuOpen ? "true" : undefined}
       style={{ paddingLeft: insetPx }}
       className={`sidebar-tab sidebar-tab--attachment workspace-app-attachment-row group flex items-center justify-between cursor-pointer transition-colors relative ${
-        touchMode ? "sidebar-tab-touch is-touch min-h-9 pr-2 py-1" : "min-h-7 pr-3 py-0.5"
-      } ${isActive ? "is-active text-[var(--ct-fg)]" : "sidebar-tab-dimmed"}`}
+        touchMode ? "sidebar-tab-touch is-touch min-h-9 pr-2 py-1" : "min-h-7 pr-4 py-0.5"
+      } ${isActive ? "is-active text-[var(--ct-fg)]" : "sidebar-tab-dimmed"}${menuOpen ? " is-menu-open" : ""}`}
     >
       {isActive && <ActiveTabPill />}
       <button
@@ -72,18 +84,31 @@ export function WorkspaceAppAttachmentRow({
           </span>
         </div>
       </button>
-      <button
-        type="button"
-        className="workspace-app-sidebar-close relative z-[1]"
-        aria-label={`Close app ${app.title}`}
-        title={`Close ${app.title}`}
-        onClick={(event) => {
-          event.stopPropagation();
-          onClose(app.app_id);
-        }}
+      <div
+        className={
+          touchMode
+            ? "workspace-app-attachment-menu is-touch relative z-[2] shrink-0 flex items-center"
+            : "sidebar-tab-kebab workspace-app-attachment-menu"
+        }
+        onMouseDown={stopSidebarMenuEvent}
+        onTouchStart={stopSidebarMenuEvent}
+        onClick={stopSidebarMenuEvent}
       >
-        <X size={12} strokeWidth={2} aria-hidden="true" />
-      </button>
+        <DropdownMenu
+          items={menuItems}
+          menuLabel={`App actions for ${app.title}`}
+          placement="bottom-end"
+          contextMenuTargetRef={rowRef}
+          onOpenChange={setMenuOpen}
+          trigger={
+            <RowMenuButton
+              label={`App actions for ${app.title}`}
+              title="App actions"
+              touchMode={touchMode}
+            />
+          }
+        />
+      </div>
     </div>
   );
 

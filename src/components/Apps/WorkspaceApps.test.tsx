@@ -374,6 +374,12 @@ describe("Scoped Apps sidebar surfaces", () => {
     expect(boundByTab.get("tab-1")?.map((app) => app.app_id)).toEqual(["app-bound"]);
 
     const closeSpy = vi.fn();
+    const openSpy = vi.fn((wsId: string, appId: string) => workspaceAppsSelectionStore.openApp(wsId, appId));
+    const reloadSpy = vi.fn(async () => boundApp);
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [boundApp], saved: [] })),
+      reload: reloadSpy,
+    });
     const host = await renderNode(
       <SurfaceOwnerBlock
         ownerId="tab-1"
@@ -387,7 +393,7 @@ describe("Scoped Apps sidebar surfaces", () => {
                 workspaceId="ws-1"
                 isActive={false}
                 insetPx={30}
-                onOpen={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId)}
+                onOpen={openSpy}
                 onClose={closeSpy}
               />
             ),
@@ -410,6 +416,19 @@ describe("Scoped Apps sidebar surfaces", () => {
     expect(attachment?.textContent).toContain("Shader Lab");
     expect(attachment?.textContent).not.toContain("Bound");
     expect(attachment?.textContent).not.toContain("Owner");
+    expect(attachment?.querySelector('button[aria-label="Close app Shader Lab"]')).toBeNull();
+
+    const menuTrigger = attachment?.querySelector<HTMLButtonElement>('button[aria-label="App actions for Shader Lab"]');
+    expect(menuTrigger).not.toBeNull();
+    await act(async () => {
+      menuTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="app-menu-reload"]')?.click();
+    });
+    expect(reloadSpy).toHaveBeenCalledWith("app-bound");
+    expect(openSpy).not.toHaveBeenCalled();
 
     const openBtn = attachment?.querySelector<HTMLButtonElement>('button[aria-label="Shader Lab"]');
     await act(async () => {
@@ -421,11 +440,14 @@ describe("Scoped Apps sidebar surfaces", () => {
       activeAppWorkspaceId: "ws-1",
     });
 
-    const closeBtn = attachment?.querySelector<HTMLButtonElement>('button[aria-label="Close app Shader Lab"]');
     await act(async () => {
-      closeBtn?.click();
+      menuTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="app-menu-stop"]')?.click();
     });
     expect(closeSpy).toHaveBeenCalledWith("app-bound");
+    expect(openSpy).toHaveBeenCalledTimes(1);
   });
 
   it("handles cross-scope app drag-and-drop binding to tab, team APPS, and General APPS", () => {

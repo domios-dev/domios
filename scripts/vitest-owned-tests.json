@@ -517,6 +517,7 @@
   "src/components/Apps/WorkspaceApps.test.tsx",
   "src/components/Apps/WorkspaceAppWindowModes.test.tsx",
   "src/components/Apps/DetachedAppWindow.test.tsx",
+  "src/components/Apps/SidebarAppMenus.test.tsx",
   "src/components/Titlebar/WindowControls.test.tsx",
   "src/components/Terminal/PromptSuggestion.test.tsx"
 ]
