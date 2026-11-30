@@ -129,52 +129,121 @@ describe("CloseConfirmDialog contract", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("caps groups at 5 rows and expands remaining rows in place when + N more is clicked", async () => {
-    const members = Array.from({ length: 8 }, (_, index) => ({
+  it("caps only agent rows at 5 while showing all Jobs, Blueprints, and Lanes immediately", async () => {
+    const members = Array.from({ length: 7 }, (_, index) => ({
       tabId: `w-${index}`,
       title: `Agent ${index + 1}`,
       role: "Worker",
       roleProfile: "worker",
     }));
     await renderDialog(
-      <GroupCloseConfirmDialog
-        mode="team"
-        orchestratorTitle="Fleet"
-        members={members}
+      <WorkspaceCloseConfirmDialog
+        workspaceName="Platform"
+        agentTitles={[]}
+        teams={[
+          {
+            id: "fleet",
+            name: "Fleet",
+            members,
+            crons: ["Nightly audit", "Hourly sync"],
+            blueprints: ["Release graph"],
+            lanes: ["lane/api", "lane/ui"],
+          },
+        ]}
         onConfirm={() => {}}
         onCancel={() => {}}
       />,
     );
-    const group = document.body.querySelector<HTMLElement>('[data-testid="close-group-agents"]')!;
-    expect(group.querySelectorAll("[data-kind]")).toHaveLength(5);
+    const group = document.body.querySelector<HTMLElement>('[data-testid="close-group-team-fleet"]')!;
+    expect(group.textContent).toContain("7 agents · 2 jobs · 1 Blueprint · 2 lanes");
+    expect(group.querySelectorAll('[data-kind="Worker"]')).toHaveLength(5);
+    expect(group.querySelectorAll('[data-kind="Job"]')).toHaveLength(2);
+    expect(group.querySelectorAll('[data-kind="Blueprint"]')).toHaveLength(1);
+    expect(group.querySelectorAll('[data-kind="Lane"]')).toHaveLength(2);
+    expect(group.textContent).toContain("Nightly audit");
+    expect(group.textContent).toContain("Hourly sync");
+    expect(group.textContent).toContain("Release graph");
+    expect(group.textContent).toContain("lane/api");
+    expect(group.textContent).toContain("lane/ui");
+
     const more = [...group.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent?.trim() === "+ 3 more",
+      (button) => button.textContent?.trim() === "+ 2 more",
     );
     expect(more).toBeDefined();
+    const cancel = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (button) => button.textContent?.trim() === "Cancel",
+    );
     await act(async () => more?.click());
-    expect(group.querySelectorAll("[data-kind]")).toHaveLength(8);
-    expect(group.textContent).not.toContain("+ 3 more");
+    expect(group.querySelectorAll('[data-kind="Worker"]')).toHaveLength(7);
+    expect(group.querySelectorAll('[data-kind="Job"]')).toHaveLength(2);
+    expect(group.querySelectorAll('[data-kind="Blueprint"]')).toHaveLength(1);
+    expect(group.querySelectorAll('[data-kind="Lane"]')).toHaveLength(2);
+    expect(group.textContent).not.toContain("+ 2 more");
+    expect(document.activeElement).not.toBe(cancel);
   });
 
-  it("renders BlueprintOwnerCloseDialog without a Tab prefix and uses Close tab confirm label", async () => {
+  it("omits redundant right-hand kind labels in pure Jobs, Blueprints, and Lanes groups", async () => {
     await renderDialog(
-      <BlueprintOwnerCloseDialog
-        owner="Tab Dante"
-        machineName="Desk"
-        blueprints={["Nightly sync"]}
+      <GroupCloseConfirmDialog
+        mode="team"
+        orchestratorTitle="Ops"
+        members={[{ tabId: "w1", title: "Worker One", role: "Worker", roleProfile: null }]}
+        crons={["Daily sync"]}
+        blueprints={["Deploy flow"]}
+        lanes={["lane/fix"]}
         onConfirm={() => {}}
         onCancel={() => {}}
       />,
     );
-    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
-    expect(dialog.textContent).toContain("Close Dante?");
-    expect(dialog.textContent).not.toContain("Close Tab Dante?");
-    expect(dialog.textContent).toContain("Tab");
-    expect(dialog.textContent).toContain("Desk");
-    expect(dialog.textContent).toContain("Its running Blueprint stops.");
-    expect(dialog.textContent).toContain("Nightly sync");
-    const buttons = [...dialog.querySelectorAll<HTMLButtonElement>("button")];
-    expect(buttons.some((button) => button.textContent?.trim() === "Close tab")).toBe(true);
+    const jobsGroup = document.body.querySelector<HTMLElement>('[data-testid="close-group-jobs"]')!;
+    const blueprintsGroup = document.body.querySelector<HTMLElement>('[data-testid="close-group-blueprints"]')!;
+    const lanesGroup = document.body.querySelector<HTMLElement>('[data-testid="close-group-lanes"]')!;
+    expect(jobsGroup.querySelector('[data-kind="Job"]')?.textContent).toBe("Daily sync");
+    expect(blueprintsGroup.querySelector('[data-kind="Blueprint"]')?.textContent).toBe("Deploy flow");
+    expect(lanesGroup.querySelector('[data-kind="Lane"]')?.textContent).toBe("lane/fix");
+  });
+
+  it("renders BlueprintOwnerCloseDialog without Tab prefix or stray separator for both Tab Elgar and Tab · Elgar", async () => {
+    for (const owner of ["Tab Elgar", "Tab · Elgar"]) {
+      await renderDialog(
+        <BlueprintOwnerCloseDialog
+          owner={owner}
+          machineName="Desk"
+          blueprints={["Nightly sync"]}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />,
+      );
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+      const heading = dialog.querySelector("h2")!;
+      expect(heading.textContent).toBe("Close Elgar?");
+      expect(dialog.textContent).not.toContain("Close Tab");
+      expect(dialog.textContent).not.toContain("Close ·");
+      expect(dialog.textContent).toContain("Tab");
+      expect(dialog.textContent).toContain("Desk");
+      expect(dialog.textContent).toContain("Its running Blueprint stops.");
+      expect(dialog.querySelector('[data-kind="Blueprint"]')?.textContent).toBe("Nightly sync");
+      const buttons = [...dialog.querySelectorAll<HTMLButtonElement>("button")];
+      expect(buttons.some((button) => button.textContent?.trim() === "Close tab")).toBe(true);
+      const entry = mounted.pop()!;
+      await act(async () => entry.root.unmount());
+      entry.host.remove();
+    }
+  });
+
+  it("renders harness icon for standalone agents when agentType is provided", async () => {
+    await renderDialog(
+      <WorkspaceCloseConfirmDialog
+        workspaceName="Dev"
+        agentTitles={["Rose"]}
+        agents={[{ title: "Rose", agentType: "claude" }]}
+        teams={[]}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    const group = document.body.querySelector<HTMLElement>('[data-testid="close-group-other-agents"]')!;
+    expect(group.querySelector(".agent-icon")).not.toBeNull();
   });
 
   it("renders Extensions ConfirmDialog on FormDialog with semantic button variants and preserved testids", async () => {
@@ -200,7 +269,7 @@ describe("CloseConfirmDialog contract", () => {
     expect(document.activeElement).toBe(cancel);
   });
 
-  it("uses accent confirm variant for non-destructive ConfirmDialog", async () => {
+  it("uses filled primary confirm variant for non-destructive ConfirmDialog", async () => {
     await renderDialog(
       <ConfirmDialog
         title="Switch harness?"
@@ -212,7 +281,7 @@ describe("CloseConfirmDialog contract", () => {
       />,
     );
     const confirm = document.body.querySelector<HTMLButtonElement>('[data-testid="switch-confirm-confirm"]')!;
-    expect(confirm.className).toContain("ct-btn-accent");
+    expect(confirm.className).toContain("ct-btn-primary");
   });
 
   it("contains zero hardcoded hex colors or text-white across all close/confirm dialog sources", () => {

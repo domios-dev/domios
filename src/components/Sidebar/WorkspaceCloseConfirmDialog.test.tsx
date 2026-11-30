@@ -45,7 +45,7 @@ describe("workspace close confirmation", () => {
       const teamGroup = dialog?.querySelector('[data-testid="close-group-team-team-1"]');
       expect(teamGroup?.getAttribute("data-count")).toBe("4");
       expect(teamGroup?.textContent).toContain("API Team");
-      expect(teamGroup?.textContent).toContain("1 agent · 1 job · 1 blueprint · 1 lane");
+      expect(teamGroup?.textContent).toContain("1 agent · 1 job · 1 Blueprint · 1 lane");
       expect(teamGroup?.querySelector('[data-kind="Worker"]')?.textContent).toContain("API Worker");
       expect(teamGroup?.textContent).not.toContain("(Worker)");
       expect(teamGroup?.textContent).toContain("Daily check");

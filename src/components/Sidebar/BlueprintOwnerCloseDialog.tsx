@@ -27,7 +27,6 @@ export function BlueprintOwnerCloseDialog({
             rows: blueprints.map((blueprint, index) => ({
               id: `blueprint-${index}-${blueprint}`,
               name: blueprint,
-              kind: "Blueprint",
               icon: "blueprint",
             })),
             testId: "close-group-blueprints",

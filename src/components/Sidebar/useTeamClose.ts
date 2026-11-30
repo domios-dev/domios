@@ -32,7 +32,14 @@ export function useTeamClosePreview(read = readTeamClosePlanMetadata) {
     setPending({ ...target, phase: "loading" });
     try {
       const { teams: [resources] } = await read(target.workspaceId, target.id, controller.signal);
-      if (!controller.signal.aborted) setPending({ ...target, ...resources, phase: "ready" });
+      if (!controller.signal.aborted) {
+        const knownAgentType = new Map(target.members.map((member) => [member.tabId, member.agentType ?? null]));
+        const members = resources.members.map((member) => ({
+          ...member,
+          agentType: member.agentType ?? knownAgentType.get(member.tabId) ?? null,
+        }));
+        setPending({ ...target, ...resources, members, phase: "ready" });
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         setPending({ ...target, phase: "error", error: error instanceof Error ? error.message : String(error) });

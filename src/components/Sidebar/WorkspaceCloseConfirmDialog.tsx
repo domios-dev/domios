@@ -9,6 +9,13 @@ import {
 } from "../shared/closeConfirmModel";
 import type { TeamCloseResource } from "./teamCloseResources";
 
+export interface WorkspaceCloseAgent {
+  title: string;
+  agentType?: string | null;
+  role?: string | null;
+  roleProfile?: string | null;
+}
+
 function workspaceConsequence(tabCount: number | undefined, hasAgents: boolean): string {
   if (tabCount !== undefined && tabCount > 0) {
     const base = tabCount === 1 ? "Its tab closes" : `Its ${tabCount} tabs close`;
@@ -17,12 +24,23 @@ function workspaceConsequence(tabCount: number | undefined, hasAgents: boolean):
   return hasAgents ? "Its tabs close and running agents stop." : "Its tabs close.";
 }
 
+function standaloneAgentRow(agent: WorkspaceCloseAgent, index: number): CloseConfirmRow {
+  return {
+    id: `agent-${index}-${agent.title}`,
+    name: agent.title,
+    kind: agent.role || agent.roleProfile ? closeMemberKindLabel({ role: agent.role ?? null, roleProfile: agent.roleProfile ?? null }) : "Agent",
+    icon: "agent",
+    providerId: agent.agentType,
+  };
+}
+
 export function WorkspaceCloseConfirmDialog({
   workspaceName,
   machineName,
   machineKind,
   tabCount,
   agentTitles,
+  agents,
   crons = [],
   blueprints = [],
   teams,
@@ -35,6 +53,7 @@ export function WorkspaceCloseConfirmDialog({
   machineKind?: string | null;
   tabCount?: number;
   agentTitles: string[];
+  agents?: readonly WorkspaceCloseAgent[];
   crons?: readonly string[];
   blueprints?: readonly string[];
   teams: readonly TeamCloseResource[];
@@ -42,15 +61,17 @@ export function WorkspaceCloseConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const hasAgents = agentTitles.length > 0 || teams.length > 0;
+  const standaloneAgents: readonly WorkspaceCloseAgent[] =
+    agents ?? agentTitles.map((title) => ({ title }));
+  const hasAgents = standaloneAgents.length > 0 || teams.length > 0;
   const isSimple =
-    warnings.length === 0 && teams.length === 0 && crons.length === 0 && blueprints.length === 0 && agentTitles.length === 1;
+    warnings.length === 0 && teams.length === 0 && crons.length === 0 && blueprints.length === 0 && standaloneAgents.length === 1;
 
   const groups: CloseConfirmGroup[] = [];
   if (isSimple) {
     groups.push({
       id: "other-agents",
-      rows: [{ id: `agent-0-${agentTitles[0]}`, name: agentTitles[0], kind: "Agent", icon: "agent" }],
+      rows: [standaloneAgentRow(standaloneAgents[0], 0)],
       testId: "close-group-other-agents",
       count: 1,
     });
@@ -104,19 +125,14 @@ export function WorkspaceCloseConfirmDialog({
     if (lastLaneGroupIndex >= 0) {
       groups[lastLaneGroupIndex] = { ...groups[lastLaneGroupIndex], caption: LANES_CAPTION };
     }
-    if (agentTitles.length > 0) {
+    if (standaloneAgents.length > 0) {
       groups.push({
         id: "other-agents",
         header: "Other agents",
-        summary: String(agentTitles.length),
-        rows: agentTitles.map((title, index) => ({
-          id: `agent-${index}-${title}`,
-          name: title,
-          kind: "Agent",
-          icon: "agent",
-        })),
+        summary: String(standaloneAgents.length),
+        rows: standaloneAgents.map(standaloneAgentRow),
         testId: "close-group-other-agents",
-        count: agentTitles.length,
+        count: standaloneAgents.length,
       });
     }
     if (crons.length > 0) {
@@ -127,7 +143,6 @@ export function WorkspaceCloseConfirmDialog({
         rows: crons.map((cron, index) => ({
           id: `job-${index}-${cron}`,
           name: cron,
-          kind: "Job",
           icon: "job",
         })),
         testId: "close-group-jobs",
@@ -142,7 +157,6 @@ export function WorkspaceCloseConfirmDialog({
         rows: blueprints.map((blueprint, index) => ({
           id: `blueprint-${index}-${blueprint}`,
           name: blueprint,
-          kind: "Blueprint",
           icon: "blueprint",
         })),
         testId: "close-group-blueprints",

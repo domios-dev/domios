@@ -72,7 +72,7 @@ test("summary counts BY SECTION — 1 manager, N workers", async () => {
   const summary = document.querySelector('[data-testid="group-close-summary"]');
   assert(summary, "summary line present");
   assert(
-    summary.textContent === "This closes 4 tabs: the Orchestrator, 1 manager, 2 workers.",
+    summary.textContent === "This closes 4 tabs: the Orchestrator, 1 manager, and 2 workers.",
     `unexpected summary: ${summary.textContent}`,
   );
   assert(document.body.textContent?.includes("Close Orchestrator's group?"), "group title names orchestrator");
@@ -90,7 +90,10 @@ test("worker-only group omits the managers clause", async () => {
     />,
   );
   const summary = document.querySelector('[data-testid="group-close-summary"]');
-  assert(summary?.textContent?.includes("2 workers"), "workers counted");
+  assert(
+    summary?.textContent === "This closes 3 tabs: the Orchestrator and 2 workers.",
+    `unexpected summary: ${summary?.textContent}`,
+  );
   assert(!summary?.textContent?.includes("manager"), "no managers clause");
   await act(async () => root.unmount());
   host.remove();

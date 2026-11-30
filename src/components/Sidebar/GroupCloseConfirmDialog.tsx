@@ -3,6 +3,7 @@ import {
   type CloseConfirmGroup,
   type CloseConfirmRow,
   closeMemberKindLabel,
+  formatConjunction,
   LANES_CAPTION,
   sortCloseMembers,
 } from "../shared/closeConfirmModel";
@@ -13,6 +14,12 @@ function teamConsequence(memberCount: number, loading: boolean): string {
   if (loading || memberCount === 0) return "All tabs in this Team close and their agents stop.";
   if (memberCount === 1) return "Its tab closes and its agent stops.";
   return `Its ${memberCount} tabs close and their agents stop.`;
+}
+
+function groupConsequence(memberCount: number, bySection: string): string {
+  const total = memberCount + 1;
+  const parts = ["the Orchestrator", ...bySection.split(", ").filter(Boolean)];
+  return `This closes ${total} ${total === 1 ? "tab" : "tabs"}: ${formatConjunction(parts)}.`;
 }
 
 function memberToRow(member: OrchestrationGroupMember): CloseConfirmRow {
@@ -88,7 +95,7 @@ export function GroupCloseConfirmDialog({
         id: "jobs",
         header: "Jobs",
         summary: String(crons.length),
-        rows: crons.map((cron, index) => ({ id: `job-${index}-${cron}`, name: cron, kind: "Job", icon: "job" })),
+        rows: crons.map((cron, index) => ({ id: `job-${index}-${cron}`, name: cron, icon: "job" })),
         testId: "close-group-jobs",
         count: crons.length,
       });
@@ -101,7 +108,6 @@ export function GroupCloseConfirmDialog({
         rows: blueprints.map((blueprint, index) => ({
           id: `blueprint-${index}-${blueprint}`,
           name: blueprint,
-          kind: "Blueprint",
           icon: "blueprint",
         })),
         testId: "close-group-blueprints",
@@ -113,7 +119,7 @@ export function GroupCloseConfirmDialog({
         id: "lanes",
         header: "Lanes",
         summary: String(lanes.length),
-        rows: lanes.map((lane, index) => ({ id: `lane-${index}-${lane}`, name: lane, kind: "Lane", icon: "lane" })),
+        rows: lanes.map((lane, index) => ({ id: `lane-${index}-${lane}`, name: lane, icon: "lane" })),
         testId: "close-group-lanes",
         count: lanes.length,
         caption: LANES_CAPTION,
@@ -127,11 +133,7 @@ export function GroupCloseConfirmDialog({
       subtitleKind={isTeam ? "Team" : "Orchestration group"}
       machineName={machineName}
       machineKind={machineKind}
-      consequence={
-        isTeam
-          ? teamConsequence(members.length, loading)
-          : `This closes ${members.length + 1} tabs: the Orchestrator${bySection ? `, ${bySection}` : ""}.`
-      }
+      consequence={isTeam ? teamConsequence(members.length, loading) : groupConsequence(members.length, bySection)}
       consequenceTestId="group-close-summary"
       groups={groups}
       loadingLabel={isTeam && loading ? "Checking jobs and lanes…" : undefined}

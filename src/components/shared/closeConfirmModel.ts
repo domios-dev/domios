@@ -6,7 +6,7 @@ export type CloseConfirmRowIcon = "agent" | "job" | "blueprint" | "lane";
 export interface CloseConfirmRow {
   id: string;
   name: string;
-  kind: string;
+  kind?: string;
   icon: CloseConfirmRowIcon;
   providerId?: string | null;
 }
@@ -71,13 +71,19 @@ export function summarizeTeamResources(counts: {
   const parts: string[] = [];
   if (counts.agents > 0) parts.push(pluralCount(counts.agents, "agent"));
   if (counts.jobs > 0) parts.push(pluralCount(counts.jobs, "job"));
-  if (counts.blueprints > 0) parts.push(pluralCount(counts.blueprints, "blueprint"));
+  if (counts.blueprints > 0) parts.push(pluralCount(counts.blueprints, "Blueprint"));
   if (counts.lanes > 0) parts.push(pluralCount(counts.lanes, "lane"));
   return parts.join(" · ");
 }
 
+export function formatConjunction(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
 export function stripTabOwnerPrefix(owner: string): string {
   const trimmed = owner.trim();
-  if (/^Tab\s+\S/.test(trimmed)) return trimmed.slice(4).trim();
-  return trimmed;
+  const stripped = trimmed.replace(/^tab(?:\s*[·:\-–—]\s*|\s+)/i, "").trim();
+  return stripped || trimmed;
 }

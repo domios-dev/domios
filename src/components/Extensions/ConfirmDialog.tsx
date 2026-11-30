@@ -33,7 +33,7 @@ export function ConfirmDialog({
       cancelTestId={`${testId}-cancel`}
       confirmLabel={confirmLabel}
       confirmTestId={`${testId}-confirm`}
-      confirmVariant={destructive ? "dangerSolid" : "accent"}
+      confirmVariant={destructive ? "dangerSolid" : "primary"}
       ariaLabel={title}
       testId={testId}
       onCancel={onCancel}

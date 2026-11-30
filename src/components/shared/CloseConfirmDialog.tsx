@@ -18,6 +18,7 @@ import { Button } from "./Button";
 import "./closeConfirmDialog.css";
 import {
   type CloseConfirmGroup,
+  type CloseConfirmRow,
   type CloseConfirmRowIcon,
   type CloseConfirmTargetKind,
   MAX_VISIBLE_CLOSE_ROWS,
@@ -32,6 +33,13 @@ const TARGET_ICONS: Record<CloseConfirmTargetKind, typeof Folder> = {
   Tab: SquareTerminal,
 };
 
+const DEFAULT_DATA_KIND: Record<CloseConfirmRowIcon, string> = {
+  agent: "Agent",
+  job: "Job",
+  blueprint: "Blueprint",
+  lane: "Lane",
+};
+
 function RowIcon({ icon, providerId }: { icon: CloseConfirmRowIcon; providerId?: string | null }) {
   if (icon === "agent" && providerId) {
     return (
@@ -44,6 +52,16 @@ function RowIcon({ icon, providerId }: { icon: CloseConfirmRowIcon; providerId?:
   }
   const Icon = icon === "job" ? Clock : icon === "blueprint" ? Workflow : icon === "lane" ? GitBranch : Bot;
   return <Icon size={14} aria-hidden="true" className="shrink-0 text-[var(--ct-muted-fg)]" />;
+}
+
+function CloseConfirmRowView({ row }: { row: CloseConfirmRow }) {
+  return (
+    <div data-kind={row.kind ?? DEFAULT_DATA_KIND[row.icon]} className="flex h-7 min-w-0 items-center gap-2">
+      <RowIcon icon={row.icon} providerId={row.providerId} />
+      <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--ct-fg)]">{row.name}</span>
+      {row.kind !== undefined && <span className="shrink-0 text-[12px] text-[var(--ct-muted-fg)]">{row.kind}</span>}
+    </div>
+  );
 }
 
 function useScrollEdgeHairlines(
@@ -95,7 +113,7 @@ export interface CloseConfirmDialogProps {
   onRetry?: () => void;
   cancelLabel?: string;
   confirmLabel: string;
-  confirmVariant?: "dangerSolid" | "accent";
+  confirmVariant?: "dangerSolid" | "primary";
   confirmDisabled?: boolean;
   ariaLabel?: string;
   testId?: string;
@@ -145,6 +163,7 @@ export function CloseConfirmDialog({
   const TargetIcon = subtitleKind ? TARGET_ICONS[subtitleKind] : null;
 
   const expandGroup = (groupId: string) => {
+    bodyRef.current?.focus({ preventScroll: true });
     setExpandedGroups((previous) => {
       const next = new Set(previous);
       next.add(groupId);
@@ -194,6 +213,7 @@ export function CloseConfirmDialog({
       {hasBody && (
         <div
           ref={bodyRef}
+          tabIndex={-1}
           data-testid="close-confirm-body"
           data-scrolled-top={edges.top ? "true" : undefined}
           data-scrolled-bottom={edges.bottom ? "true" : undefined}
@@ -213,8 +233,10 @@ export function CloseConfirmDialog({
 
             {visibleGroups.map((group) => {
               const expanded = expandedGroups.has(group.id);
-              const visibleRows = expanded ? group.rows : group.rows.slice(0, MAX_VISIBLE_CLOSE_ROWS);
-              const remaining = group.rows.length - visibleRows.length;
+              const agentRows = group.rows.filter((row) => row.icon === "agent");
+              const nonAgentRows = group.rows.filter((row) => row.icon !== "agent");
+              const visibleAgents = expanded ? agentRows : agentRows.slice(0, MAX_VISIBLE_CLOSE_ROWS);
+              const remainingAgents = agentRows.length - visibleAgents.length;
               return (
                 <section key={group.id} data-testid={group.testId} data-count={group.count ?? group.rows.length}>
                   {group.header && (
@@ -226,22 +248,17 @@ export function CloseConfirmDialog({
                     </div>
                   )}
                   <div className={group.header ? "pl-2" : undefined}>
-                    {visibleRows.map((row) => (
-                      <div key={row.id} data-kind={row.kind} className="flex h-7 min-w-0 items-center gap-2">
-                        <RowIcon icon={row.icon} providerId={row.providerId} />
-                        <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--ct-fg)]">{row.name}</span>
-                        <span className="shrink-0 text-[12px] text-[var(--ct-muted-fg)]">{row.kind}</span>
-                      </div>
-                    ))}
-                    {remaining > 0 && (
+                    {visibleAgents.map((row) => <CloseConfirmRowView key={row.id} row={row} />)}
+                    {remainingAgents > 0 && (
                       <button
                         type="button"
                         onClick={() => expandGroup(group.id)}
                         className="flex h-7 w-full items-center rounded px-1 text-left text-[13px] text-[var(--ct-muted-fg)] transition-colors hover:bg-[var(--ct-hover)] hover:text-[var(--ct-fg)]"
                       >
-                        + {remaining} more
+                        + {remainingAgents} more
                       </button>
                     )}
+                    {nonAgentRows.map((row) => <CloseConfirmRowView key={row.id} row={row} />)}
                   </div>
                   {group.caption && (
                     <p className="mt-1 text-[12px] leading-[1.4] text-[var(--ct-muted-fg)]">{group.caption}</p>
