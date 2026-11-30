@@ -101,6 +101,7 @@ Workspace Apps travel inside standard Agentic Team Protocol (`.team`, folder, an
 
 ## 9. Viewing Surfaces & Store
 
+- **Apps screen drag:** Owners drag an app card onto General, a Team header or APPS section, or an agent row. Stopped apps install into the destination scope when needed and launch there; running apps rebind, with a same-scope drop leaving them unchanged. Successful drops open the app. Mouse, touch and keyboard share the same scope decisions; cancellation changes nothing, failures restore optimistic app state, and lift, target glow and settle respect reduced motion without adding visible instructions.
 - **Surfaces:** One running instance may be viewed as a Tab, in the Right Dock (up to three apps stacked vertically with draggable splitters), in a Floating window, in a Detached OS window (with the same isolated WebView browser arguments as the main window), or from another machine through the Owner Mesh proxy. Every surface receives the same live reload and theme stream.
 - **Plugin-bundled apps:** Receive live `--ct-*` (including `--ct-red`) theme sync like any app and gain no secret access: there is no `./api/secrets/*` proxy; an app needing credentials uses its own backend configuration.
 - **Store & navigation:** The Store presents `Apps | Teams | Plugins`, each item opening a flat Detail Sheet. The workspace offers a hover `Map` entry, a `⋮` menu per app, and a Gear dropdown (`Apps`, `Plugins`, `Analytics`). The In-App Guide documents `Teams & Team Packs` and `Apps`.

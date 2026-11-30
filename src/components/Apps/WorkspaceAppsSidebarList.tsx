@@ -29,6 +29,7 @@ import {
   verticalListSortingStrategy,
 } from "../Sidebar/sortable";
 import { AppIcon } from "./appIcons";
+import { isAppCardDrag } from "./appCardDropModel";
 import {
   buildRunningAppMenuItems,
   buildSavedAppMenuItems,
@@ -232,7 +233,7 @@ export function ScopedAppsSidebarSection({
   const { active: activeDrag } = useDndContext();
   const dragData = activeDrag?.data?.current as SortableGroupData | undefined;
   const isDraggingForeignApp = Boolean(
-    dragData?.group === "app"
+    (isAppCardDrag(dragData) || dragData?.group === "app")
     && (!dragData.appScope || !sameAppScope(dragData.appScope, scope)),
   );
 
@@ -243,6 +244,7 @@ export function ScopedAppsSidebarSection({
       workspaceId,
       controllerTabId: null,
       targetScope: scope,
+      onAppCardDrop: () => { setUserExpanded(true); persistScopedAppsDisclosure(scopeKey, true); },
     }),
     [scopeKey, workspaceId, scope],
   );
@@ -300,6 +302,7 @@ export function ScopedAppsSidebarSection({
       data-testid={testId}
       data-app-scope={scopeKey}
       data-drop-over={dropHighlight ? "true" : undefined}
+      data-app-card-target={isAppCardDrag(dragData) ? (isOver ? "over" : "ready") : undefined}
       className={`sidebar-team-section scoped-apps-section min-w-0${isDraggingForeignApp ? " is-drop-ready" : ""}${dropHighlight ? " is-drop-over" : ""}`}
     >
       {items.length > 0 && (
@@ -361,7 +364,7 @@ export function ScopedAppsSidebarSection({
           </SortableContext>
         </ul>
       )}
-      {items.length === 0 && isDraggingForeignApp && (
+      {items.length === 0 && isDraggingForeignApp && !isAppCardDrag(dragData) && (
         <div data-testid="scoped-apps-drop-zone" className="workspace-apps-owner-drop-hint">
           {scope.kind === "team" ? "Drop to assign to team" : "Drop to move to General"}
         </div>

@@ -10,6 +10,7 @@ export interface SortableGroupData {
   appScope?: AppScope;
   targetScope?: AppScope;
   canBindApp?: boolean;
+  onAppCardDrop?: () => void;
   pinnedIds?: string[];
   fullOrder?: (orderedRawIds: string[]) => string[];
   toWorkspaceOrder?: (orderedRawIds: string[]) => { workspaceId: string; orderedTabIds: string[] };

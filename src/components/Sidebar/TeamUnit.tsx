@@ -35,6 +35,7 @@ import { refusalText } from "../../lib/refusalText";
 import { useProviderModelUsage } from "../../hooks/useProviderModelUsage";
 import { formatModelUsage, hasModelUsage, usageForModel } from "../../lib/modelGroups";
 import { remoteTeamName } from "./remoteOwnership";
+import { useAppScopeDrop } from "../Apps/useAppScopeDrop";
 import { TeamMachinePill, useTeamMachine } from "./RemoteTabPresentation";
 
 export interface SidebarTeamActions {
@@ -552,6 +553,10 @@ export function TeamUnit({
   useEffect(() => setName(team.name?.trim() || "Team"), [team.name]);
 
   const headerRef = useRef<HTMLDivElement>(null);
+  const appDrop = useAppScopeDrop({ kind: "team", team_id: team.id }, team.workspace_id, Boolean(team.remote_peer_id || team.locked), () => {
+    setExpanded(true);
+    persistTeamDisclosureState(team.id, { expanded: true });
+  });
 
   const toggleExpanded = () => {
     setExpanded((current) => {
@@ -711,7 +716,8 @@ export function TeamUnit({
         />
       )}
       <div
-        ref={headerRef}
+        {...appDrop}
+        ref={node => { headerRef.current = node; appDrop.ref(node); }}
         className={`sidebar-team-header${plan && !editing ? " sidebar-team-header-active" : ""}${planMotion.completionSweep ? " sidebar-plan-entry-completion" : ""}`}
         data-menu-dismissed={menuDismissed ? "true" : undefined}
         onClick={(event) => {
