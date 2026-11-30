@@ -7,8 +7,9 @@ import { SidebarDragPreview } from "./SidebarDragPreview";
 const state = vi.hoisted(() => ({ active: "tab:a", over: "tab:b" }));
 vi.mock("@dnd-kit/core", async importOriginal => ({
   ...await importOriginal<typeof import("@dnd-kit/core")>(),
-  useDndContext: () => ({ active: { id: state.active }, over: { id: state.over } }),
+  useDndContext: () => ({ active: { id: state.active, data: { current: undefined } }, over: { id: state.over } }),
   DragOverlay: ({ children }: { children: ReactNode }) => children,
+  useDndMonitor: () => {},
 }));
 vi.mock("@dnd-kit/sortable", async importOriginal => ({
   ...await importOriginal<typeof import("@dnd-kit/sortable")>(),

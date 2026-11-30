@@ -11,6 +11,7 @@ import {
   type SavedWorkspaceApp,
 } from "../../lib/workspaceApps";
 import { AppIcon, controllerTabLabel } from "./appIcons";
+import { AppDragCard } from "./AppDragCard";
 import "./workspaceApps.css";
 
 export interface WorkspaceAppsPanelProps {
@@ -168,10 +169,10 @@ export function WorkspaceAppsPanel({
                     const boundLabel = controllerTabLabel(app, tabTitles);
                     const isSaving = savingForm?.appId === app.app_id;
                     return (
-                      <article
+                      <AppDragCard
                         key={app.app_id}
-                        data-testid={`running-app-card-${app.app_id}`}
-                        className="workspace-app-card"
+                        source={{ kind: "running", app }} workspaceId={workspaceId} onError={setActionError}
+                        testId={`running-app-card-${app.app_id}`}
                       >
                         <div className="workspace-app-card-head">
                           <div className="workspace-app-card-identity">
@@ -276,7 +277,7 @@ export function WorkspaceAppsPanel({
                             <span>Close</span>
                           </button>
                         </div>
-                      </article>
+                      </AppDragCard>
                     );
                   })}
                 </div>
@@ -297,10 +298,10 @@ export function WorkspaceAppsPanel({
                       : null;
                     const confirmingDelete = confirmDeleteSlug === savedApp.slug;
                     return (
-                      <article
+                      <AppDragCard
                         key={savedApp.id}
-                        data-testid={`saved-app-card-${savedApp.slug}`}
-                        className="workspace-app-card"
+                        source={runningInstance ? { kind: "running", app: runningInstance } : { kind: "saved", app: savedApp }}
+                        workspaceId={workspaceId} onError={setActionError} testId={`saved-app-card-${savedApp.slug}`}
                       >
                         <div className="workspace-app-card-head">
                           <div className="workspace-app-card-identity">
@@ -388,7 +389,7 @@ export function WorkspaceAppsPanel({
                             </button>
                           </div>
                         )}
-                      </article>
+                      </AppDragCard>
                     );
                   })}
                 </div>

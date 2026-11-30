@@ -1,6 +1,9 @@
 import { APP_OWNER_DROP_PREFIX, APP_PREFIX, APP_SCOPE_DROP_PREFIX, commitSidebarDrag, rawId, TAB_PREFIX, type ReorderHandlers, type SortableGroupData } from "./sidebarReorderModel";
 export { APP_OWNER_DROP_PREFIX, APP_PREFIX, APP_SCOPE_DROP_PREFIX, commitSidebarDrag, rawId, sortByOrder, WS_PREFIX, TAB_PREFIX, TEAM_PREFIX, type ReorderHandlers, type SortableGroupData } from "./sidebarReorderModel";
-import { useEffect, useMemo, useRef, type ComponentProps, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, type MutableRefObject, type ComponentProps, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { SharedSidebarHandlers, SharedSidebarProvider, SharedSidebarRegistration } from "./sharedSidebarDnd";
+import { appCardTarget, isAppCardDrag } from "../Apps/appCardDropModel";
+import { appCardKeyboardCoordinates } from "../Apps/appCardKeyboardCoordinates";
 import {
   type CollisionDetection,
   type DragEndEvent,
@@ -8,6 +11,8 @@ import {
   type Modifier,
   type UniqueIdentifier,
   closestCenter,
+  pointerWithin,
+  rectIntersection,
   useDndContext,
   useSensor,
   useSensors,
@@ -52,11 +57,13 @@ export function SortableRow({
   layoutStyle?: CSSProperties;
   children: ReactNode;
 }) {
-  const { setNodeRef, attributes, listeners, isDragging, items } =
-    useSortable({ id, data, disabled: disabled || hidden });
   const { active, over } = useDndContext();
+  const cardDrag = isAppCardDrag(active?.data.current);
+  const { setNodeRef, attributes, listeners, isDragging, items } =
+    useSortable({ id, data, disabled: { draggable: disabled || hidden, droppable: hidden || (disabled && !cardDrag) } });
+  const cardTarget = cardDrag && Boolean(appCardTarget(id, data));
   const activeData = active?.data?.current as SortableGroupData | undefined;
-  const edge = active && over?.id === id
+  const edge = !cardDrag && active && over?.id === id
     ? sidebarDropEdge(items.map(String), String(active.id), id) : null;
   const isAppDropTarget = Boolean(
     active
@@ -76,6 +83,7 @@ export function SortableRow({
       data-dnd-dragging={isDragging ? "true" : undefined}
       data-dnd-disabled={disabled ? "true" : undefined}
       data-dnd-app-drop-target={isAppDropTarget ? "true" : undefined}
+      data-app-card-target={cardTarget ? (over?.id === id ? "over" : "ready") : undefined}
       style={{
         ...layoutStyle,
         touchAction: "auto",
@@ -110,6 +118,7 @@ export function SortableRow({
 // Sensor options are compared by identity; fresh objects would hand every sortable row a new context each render.
 const MOUSE_SENSOR = sortableSensorConfiguration("mouse");
 const TOUCH_SENSOR = sortableSensorConfiguration("touch");
+const KEYBOARD_OPTIONS = { ...MOUSE_SENSOR.keyboard.options, coordinateGetter: appCardKeyboardCoordinates };
 
 /** Wraps the sidebar's sortable region in one DndContext. A drag is committed
  *  only within its own group (see SortableGroupData). */
@@ -120,22 +129,40 @@ export function SidebarDnd({
   handlers: ReorderHandlers;
   children: ReactNode;
 }) {
+  const shared = useContext(SharedSidebarHandlers);
+  const local = useRef<ReorderHandlers | null>(handlers);
+  local.current = handlers;
+  if (shared) return <SharedSidebarRegistration handlers={handlers}>{children}</SharedSidebarRegistration>;
+  return <SidebarDndRuntime handlersRef={local}>{children}</SidebarDndRuntime>;
+}
+
+export function SharedSidebarDnd({ children }: { children: ReactNode }) {
+  return <SharedSidebarProvider>{handlers => <SidebarDndRuntime handlersRef={handlers}>{children}</SidebarDndRuntime>}</SharedSidebarProvider>;
+}
+
+function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefObject<ReorderHandlers | null>; children: ReactNode }) {
   const sensors = useSensors(
     useSensor(MOUSE_SENSOR.sensor, MOUSE_SENSOR.options),
     useSensor(TOUCH_SENSOR.sensor, TOUCH_SENSOR.options),
-    useSensor(MOUSE_SENSOR.keyboard.sensor, MOUSE_SENSOR.keyboard.options),
+    useSensor(MOUSE_SENSOR.keyboard.sensor, KEYBOARD_OPTIONS),
   );
   const finishMentionDrop = useRef<ReturnType<typeof trackComposerMentionDrop> | null>(null);
   useEffect(() => () => { finishMentionDrop.current?.(); }, []);
 
   const onDragEnd = useMemo(
     () => (event: DragEndEvent) => {
+      const card = event.active.data.current;
+      if (isAppCardDrag(card)) {
+        const target = event.over && appCardTarget(String(event.over.id), event.over.data.current as SortableGroupData | undefined);
+        if (target) card.onDrop(target, event.over?.data.current?.workspaceId, event.over?.data.current?.onAppCardDrop);
+        return;
+      }
       const tabId = String(event.active.id).startsWith("tab:") ? rawId(String(event.active.id)) : undefined;
       const dropped = finishMentionDrop.current?.(tabId);
       finishMentionDrop.current = null;
-      if (!dropped) commitSidebarDrag(event, handlers);
+      if (!dropped && handlersRef.current) commitSidebarDrag(event, handlersRef.current);
     },
-    [handlers],
+    [handlersRef],
   );
 
   return (
@@ -145,7 +172,7 @@ export function SidebarDnd({
       modifiers={LIST_AXIS_MODIFIERS}
       autoScroll={false}
       onDragEnd={onDragEnd}
-      onDragStart={() => { finishMentionDrop.current?.(); finishMentionDrop.current = trackComposerMentionDrop(); }}
+      onDragStart={event => { finishMentionDrop.current?.(); finishMentionDrop.current = isAppCardDrag(event.active.data.current) ? null : trackComposerMentionDrop(); }}
       onDragCancel={() => { finishMentionDrop.current?.(); finishMentionDrop.current = null; }}
     >
       {children}
@@ -156,6 +183,7 @@ export function SidebarDnd({
 
 /** Tab rows travel only vertically; the workspace card grid keeps both axes. */
 export const lockListRowsToVerticalAxis: Modifier = ({ active, transform }) => {
+  if (isAppCardDrag(active?.data.current)) return transform;
   const group = (active?.data.current as SortableGroupData | undefined)?.group;
   return group && group !== "workspace" ? { ...transform, x: 0 } : transform;
 };
@@ -247,6 +275,15 @@ function appDragCollision(args: Parameters<CollisionDetection>[0], activeData: S
  * and a pinned row is never chosen only to have the reorder refused and the row fly back.
  */
 export const sameGroupCollision: CollisionDetection = (args) => {
+  if (isAppCardDrag(args.active.data.current)) {
+    const droppableContainers = args.droppableContainers.filter(container => !container.disabled
+      && appCardTarget(String(container.id), container.data.current as SortableGroupData | undefined));
+    const hits = (args.pointerCoordinates ? pointerWithin : rectIntersection)({ ...args, droppableContainers });
+    return hits.sort((a, b) => {
+      const area = (id: UniqueIdentifier) => { const rect = args.droppableRects.get(id); return rect ? rect.width * rect.height : Infinity; };
+      return area(a.id) - area(b.id);
+    }).slice(0, 1);
+  }
   const activeData = args.active.data.current as SortableGroupData | undefined;
   if (activeData?.group === "app") return appDragCollision(args, activeData);
   const containers = args.droppableContainers.filter((container) =>
@@ -269,6 +306,7 @@ export const sameGroupCollision: CollisionDetection = (args) => {
 
 /** A dragged row cannot travel above the pinned rows that head its own list. */
 export const keepBelowPinnedRows: Modifier = ({ active, activeNodeRect, transform }) => {
+  if (isAppCardDrag(active?.data.current)) return transform;
   const data = active?.data.current as SortableGroupData | undefined;
   if (!data || !activeNodeRect || data.group === "workspace") return transform;
   const pinned = document.querySelectorAll(`[data-dnd-group="${globalThis.CSS.escape(`${data.group}:${data.groupKey}`)}"][data-dnd-disabled="true"]`);

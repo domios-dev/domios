@@ -1,0 +1,37 @@
+.workspace-app-drag-card { cursor: grab; transition: opacity 160ms ease, box-shadow 160ms ease; }
+.workspace-app-drag-card:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 3px; }
+.workspace-app-drag-card[data-card-dragging] { opacity: .35; cursor: grabbing; }
+.app-card-drag-preview {
+  display: flex; align-items: center; gap: 12px; width: max-content; max-width: 240px;
+  padding: 12px 18px 12px 12px; border: 1px solid var(--ct-border-subtle);
+  border-radius: calc(14px * var(--ct-roundness, 1)); background: var(--ct-bg); color: var(--ct-fg);
+  box-shadow: var(--ct-shadow-xl), 0 0 22px color-mix(in srgb, var(--ct-accent) 14%, transparent);
+  transform: scale(1.045) rotate(-2deg); transform-origin: top left; pointer-events: none;
+  animation: app-card-lift 160ms cubic-bezier(.2,.8,.2,1) both;
+}
+.app-card-drag-preview > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.app-card-drag-preview-icon {
+  display: grid; place-items: center; flex: 0 0 36px; height: 36px;
+  border-radius: calc(10px * var(--ct-roundness, 1)); color: var(--ct-accent);
+  background: color-mix(in srgb, var(--ct-accent) 12%, var(--ct-bg));
+}
+[data-app-card-target] {
+  border-radius: calc(8px * var(--ct-roundness, 1));
+  outline: 1px solid color-mix(in srgb, var(--ct-accent) 30%, transparent); outline-offset: -1px;
+  background: color-mix(in srgb, var(--ct-accent) 4%, transparent);
+  box-shadow: inset 0 0 14px color-mix(in srgb, var(--ct-accent) 5%, transparent);
+  transition: outline-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+[data-app-card-target="over"] {
+  outline: 2px solid color-mix(in srgb, var(--ct-accent) 80%, transparent); outline-offset: -2px;
+  background: color-mix(in srgb, var(--ct-accent) 12%, transparent);
+  box-shadow: inset 0 0 18px color-mix(in srgb, var(--ct-accent) 9%, transparent), 0 0 14px color-mix(in srgb, var(--ct-accent) 10%, transparent);
+}
+.workspace-app-attachment-row.is-active, .scoped-app-row.is-active { animation: app-card-home 220ms ease-out both; }
+@keyframes app-card-lift { from { transform: scale(1) rotate(0); } to { transform: scale(1.045) rotate(-2deg); } }
+@keyframes app-card-home { from { opacity: .4; transform: translateX(-5px); } to { opacity: 1; transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .app-card-drag-preview { transform: none; animation: none; }
+  .workspace-app-attachment-row.is-active, .scoped-app-row.is-active { animation: none; }
+  [data-app-card-target], .workspace-app-drag-card { transition: none; }
+}

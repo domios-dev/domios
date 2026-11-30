@@ -1,4 +1,5 @@
 import { WorkspacePaneState } from "./components/shared/FolderPaneState";
+import { SharedSidebarDnd } from "./components/Sidebar/sortable";
 import { firstRunLocked, firstRunSelection } from "./lib/firstRunGate";
 import { FirstRunGeneralPicker } from "./components/AgentPicker/FirstRunGeneralPicker";
 import { Loader } from "./components/shared/Loader";
@@ -1189,7 +1190,7 @@ export function App() {
     <MultiplexerProvider pairedCacheAccount={pairedCacheAccount}>
       <PageDataProvider>
       <UpdateProvider>
-        <UpdatePanelProvider><LiveTranscriptHost><AppInner /></LiveTranscriptHost></UpdatePanelProvider>
+        <UpdatePanelProvider><LiveTranscriptHost><SharedSidebarDnd><AppInner /></SharedSidebarDnd></LiveTranscriptHost></UpdatePanelProvider>
       </UpdateProvider>
       </PageDataProvider>
     </MultiplexerProvider>

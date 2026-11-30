@@ -1,4 +1,5 @@
 [
+  "src/components/Apps/AppCardDrag.test.tsx",
   "src/components/SecureInput/SecureInputRequestCard.test.tsx",
   "src/components/Settings/SettingsPanel.remoteTarget.test.tsx",
   "src/components/Settings/SettingsPanel.secrets.test.tsx",

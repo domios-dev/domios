@@ -25,6 +25,7 @@ import { useAccountMachineNames, useMeshMachineIdentities } from "../../lib/useM
 import { observedGeneralViewers } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { useSidebarMachineFilter } from "./sidebarMachineFilter";
 import { remoteViewerIdentity } from "../../lib/remoteTabPortal";
+import { useAppScopeDrop } from "../Apps/useAppScopeDrop";
 
 /** The protected General workspace: its agents and the machine-wide inventory below them. */
 export function SidebarGeneralSection({ workspace, expanded, onToggle, providerId, api, data, actions, workspaces, onOpenJobs }: {
@@ -47,6 +48,7 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
     a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }) || a.peerId.localeCompare(b.peerId)), [generals]);
   const viewers = useMemo(() => observedGeneralViewers(pairedGenerals, data.tabs, workspace.id), [pairedGenerals, data.tabs, workspace.id]);
   const workspaceId = workspace.id;
+  const appDrop = useAppScopeDrop({ kind: "general" }, workspaceId, typeof machineFilter === "object", () => { if (!expanded) onToggle(); });
   const sortedTabs = useMemo(() => tabsInWorkspace(workspace.tabs, data.tabs), [workspace.tabs, data.tabs]);
   const conciergeIds = useNeighborGatewayIds();
   const sessionTabs = useMemo(() => {
@@ -87,7 +89,7 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
 
   return (
     <section data-testid="general-section" className="sidebar-general-section" role="region" aria-label={`${workspace.name} workspace contents`}>
-      <div className="sidebar-structural-header sidebar-general-header w-full">
+      <div {...appDrop} className="sidebar-structural-header sidebar-general-header w-full">
         <SidebarDisclosure data-testid="general-section-toggle" className="sidebar-structural-toggle min-w-0" expanded={expanded} onClick={onToggle}>
           <span className="sidebar-structural-label">GENERAL</span>
         </SidebarDisclosure>
