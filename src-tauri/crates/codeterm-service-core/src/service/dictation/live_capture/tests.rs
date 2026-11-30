@@ -351,6 +351,7 @@ async fn live_capture_arbitrates_atomic_admission_and_fences_a_cancelled_finish(
     let request = || DictationStart {
         tab_id: tab.clone(),
         session: "composer".into(),
+        remote_peer_id: None,
     };
     assert!(matches!(
         svc.start_dictation("composer", request()).await,
@@ -471,7 +472,8 @@ async fn composer_dictation_keeps_every_commit_through_two_rotations() {
             "client",
             DictationStart {
                 session: "composer".into(),
-                tab_id: tab
+                tab_id: tab,
+                remote_peer_id: None,
             }
         )
         .await,
@@ -546,7 +548,8 @@ async fn composer_dictation_returns_commits_when_rotation_flush_fails() {
             "client",
             DictationStart {
                 session: "composer".into(),
-                tab_id: tab
+                tab_id: tab,
+                remote_peer_id: None,
             }
         )
         .await,

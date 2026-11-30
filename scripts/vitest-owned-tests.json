@@ -275,6 +275,7 @@
   "src/lib/outputStream.reconnect.test.ts",
   "src/lib/transport/orchestration.test.ts",
   "src/lib/transport/capabilities.test.ts",
+  "src/lib/transport/dictation.test.ts",
   "src/lib/transport/teamTemplates.test.ts",
   "src/lib/teamTemplates/startModel.test.ts",
   "src/components/Settings/TeamChannelsCard.test.tsx",
