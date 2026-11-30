@@ -376,8 +376,12 @@ export function trainingLogToThoughtItems(
   const list = filtered.length > 0 ? filtered : forwardId ? [] : samples;
   return list.map((sample) => {
     const isError = sample.decision.action === "error" || Boolean(sample.error);
-    const action = isError ? "FAILED" : (sample.decision.action || "ignore").toUpperCase();
-    const model = sample.model || sample.provider || "local";
+    const baseAction = isError ? "FAILED" : (sample.decision.action || "ignore").toUpperCase();
+    const action = !isError && sample.overridden ? `${baseAction} (OVERRIDDEN)` : baseAction;
+    const model =
+      sample.source === "explicit_send"
+        ? "Direct send"
+        : sample.model || sample.provider || "local";
     const latency =
       typeof sample.latencyMs === "number"
         ? ` · ${sample.latencyMs >= 1000 ? `${(sample.latencyMs / 1000).toFixed(1)}s` : `${sample.latencyMs}ms`}`
@@ -407,9 +411,19 @@ export function trainingLogToThoughtItems(
       const decisionDetail = targetTitle
         ? `${sample.decision.action} → ${targetTitle}`
         : sample.decision.action;
-      lines.push(
-        `Decision: ${decisionDetail}${sample.decision.rationale ? ` — ${sample.decision.rationale}` : ""}`,
-      );
+      const rationale =
+        sample.decision.rationale ||
+        (sample.overridden ? "Model wanted to ignore; sent anyway because you pressed Send" : "");
+      lines.push(`Decision: ${decisionDetail}${rationale ? ` — ${rationale}` : ""}`);
+      if (sample.overridden && sample.originalDecision) {
+        const orig = sample.originalDecision;
+        const origRange = orig.sourceRange
+          ? ` (rows ${orig.sourceRange.fromSeq}–${orig.sourceRange.toSeq})`
+          : "";
+        lines.push(
+          `Model originally returned: ${orig.action}${origRange}${orig.rationale ? ` — ${orig.rationale}` : ""}`,
+        );
+      }
       if (sample.decision.message) {
         lines.push(`Message: ${sample.decision.message}`);
       }

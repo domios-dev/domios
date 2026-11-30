@@ -109,6 +109,16 @@ export interface TriggerOutcome {
   triggered: boolean;
   forwarded: boolean;
   reason?: string;
+  targetTabId?: string;
+  targetTitle?: string;
+}
+
+export interface TranscriptRoutingDecision {
+  rationale: string;
+  action: string;
+  targetTabId?: string | null;
+  message?: string | null;
+  sourceRange?: TranscriptRange | null;
 }
 
 export interface TranscriptRoutingSample {
@@ -121,13 +131,9 @@ export interface TranscriptRoutingSample {
   contextRows?: Array<{ seq: number; dtMs: number; text: string; sentTo?: string | null }>;
   unreadRows?: Array<{ seq: number; dtMs: number; text: string }>;
   range: TranscriptRange;
-  decision: {
-    rationale: string;
-    action: string;
-    targetTabId?: string | null;
-    message?: string | null;
-    sourceRange?: TranscriptRange | null;
-  };
+  decision: TranscriptRoutingDecision;
+  overridden?: boolean;
+  originalDecision?: TranscriptRoutingDecision | null;
   forwardId?: string | null;
   latencyMs?: number | null;
   error?: string | null;
@@ -146,6 +152,12 @@ export interface TranscriptTriggerEvent {
   ownerTabId?: string;
   source?: string;
   pluginId?: string;
+  phase?: "started" | "done" | "error";
+  forwarded?: boolean;
+  reason?: string;
+  targetTabId?: string;
+  targetTitle?: string;
+  error?: string;
 }
 
 export type TranscriptAttach =

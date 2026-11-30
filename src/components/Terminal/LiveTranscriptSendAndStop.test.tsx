@@ -295,7 +295,7 @@ async function mountSendAndStopHarness(options?: {
           latencyMs: 910,
         },
       ];
-      return { triggered: true, forwarded: true };
+      return { triggered: true, forwarded: true, targetTabId: "tab-a", targetTitle: "Dante" };
     }),
     feedback: vi.fn(async () => ({
       ok: true,
@@ -510,7 +510,7 @@ describe("Live Transcript Send outcomes, Concierge diagnostics, and Stop app", (
       });
       appDom.deliver(latestSnapshot());
       expect(h.api.trigger).toHaveBeenCalledTimes(1);
-      expect(appDom.container.querySelector(".lt-status")?.textContent).toContain("Sent.");
+      expect(appDom.container.querySelector(".lt-status")?.textContent).toContain("Sent to Dante.");
 
       // 3. Local Concierge Thoughts button renders and shows what was sent to Qwen and what it decided.
       const thoughtsBtn = appDom.container.querySelector<HTMLButtonElement>(

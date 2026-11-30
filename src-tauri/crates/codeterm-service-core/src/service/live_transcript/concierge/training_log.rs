@@ -53,6 +53,7 @@ fn deserialize_range<'de, D: serde::Deserializer<'de>>(
 pub(super) enum Source {
     LocalConcierge,
     CloudConcierge,
+    ExplicitSend,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -73,13 +74,17 @@ pub(super) struct RoutingSample {
     pub system_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub overridden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_decision: Option<Decision>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RoutingInput {
     owner_tab: OwnerTab,
-    open_tabs: Vec<OpenTab>,
+    pub(super) open_tabs: Vec<OpenTab>,
     context_rows: Vec<ContextRow>,
     pub unread_rows: Vec<UnreadRow>,
     forwarded_ranges: Vec<ForwardedRange>,
@@ -97,8 +102,8 @@ struct OwnerTab {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct OpenTab {
-    id: String,
-    title: String,
+    pub(super) id: String,
+    pub(super) title: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -114,7 +119,7 @@ struct ContextRow {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct UnreadRow {
-    seq: u64,
+    pub(super) seq: u64,
     #[serde(skip)]
     at_ms: u64,
     dt_ms: i64,
@@ -168,6 +173,8 @@ impl RoutingSample {
             latency_ms: None,
             system_prompt: None,
             error: None,
+            overridden: false,
+            original_decision: None,
         }
     }
 }
@@ -216,6 +223,12 @@ impl RoutingInput {
         lines.join("\n")
     }
 
+    pub(super) fn overlaps_forwarded(&self, range: TranscriptRange) -> bool {
+        self.forwarded_ranges
+            .iter()
+            .any(|sent| sent.range.from_seq <= range.to_seq && range.from_seq <= sent.range.to_seq)
+    }
+
     pub(super) fn select_range(
         &self,
         requested: Option<TranscriptRange>,
@@ -238,11 +251,7 @@ impl RoutingInput {
             (range.from_seq <= range.to_seq).then_some(range)
         };
         let range = requested.and_then(clamp).or_else(|| clamp(fallback))?;
-        if self
-            .forwarded_ranges
-            .iter()
-            .any(|sent| sent.range.from_seq <= range.to_seq && range.from_seq <= sent.range.to_seq)
-        {
+        if self.overlaps_forwarded(range) {
             return None;
         }
         Some(range)

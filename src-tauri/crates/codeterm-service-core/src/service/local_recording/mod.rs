@@ -165,18 +165,47 @@ impl ServiceContext {
             return Err("subscription_stale".into());
         }
         if let Some(owner) = self.live_capture_sessions().active_owner() {
+            let plugin_id_owned = plugin_id.to_owned();
             self.ui.emit(
                 "live-transcript-trigger",
                 serde_json::json!({
                     "ownerTabId": owner,
                     "source": "hardware_button",
                     "pluginId": plugin_id,
+                    "phase": "started",
                 }),
             );
             if let Some(svc) = self.weak_self().upgrade() {
                 crate::async_runtime::spawn(async move {
-                    if let Err(error) = svc.trigger_live_transcript_now(&owner).await {
-                        log::debug!("[live-transcript] hardware trigger refused: {error}");
+                    match svc.trigger_live_transcript_now(&owner).await {
+                        Ok(outcome) => {
+                            svc.ui.emit(
+                                "live-transcript-trigger",
+                                serde_json::json!({
+                                    "ownerTabId": owner,
+                                    "source": "hardware_button",
+                                    "pluginId": plugin_id_owned,
+                                    "phase": "done",
+                                    "forwarded": outcome.forwarded,
+                                    "reason": outcome.reason,
+                                    "targetTabId": outcome.target_tab_id,
+                                    "targetTitle": outcome.target_title,
+                                }),
+                            );
+                        }
+                        Err(error) => {
+                            log::debug!("[live-transcript] hardware trigger refused: {error}");
+                            svc.ui.emit(
+                                "live-transcript-trigger",
+                                serde_json::json!({
+                                    "ownerTabId": owner,
+                                    "source": "hardware_button",
+                                    "pluginId": plugin_id_owned,
+                                    "phase": "error",
+                                    "error": error,
+                                }),
+                            );
+                        }
                     }
                 });
             }
