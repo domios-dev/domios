@@ -12,11 +12,20 @@ export function resolveAppCardDrop(source: AppCardSource, scope: AppScope): AppC
   return { kind: savedAppMatchesScope(source.app, scope) ? "launch" : "install-launch", slug: source.app.slug, scope };
 }
 
-export function appCardTarget(id: string, data: SortableGroupData | undefined): AppScope | undefined {
+export function appCardTarget(id: string, data: SortableGroupData | undefined, source?: AppCardSource): AppScope | undefined {
   if (!data) return;
-  if (id.startsWith("tab:") && data.canBindApp !== false) return { kind: "tab", tab_id: id.slice(4) };
-  if (data.group === "app-scope-drop") return data.targetScope;
-  if (data.group === "app-owner-drop") return { kind: "general" };
+  const scope: AppScope | undefined = id.startsWith("tab:") && data.canBindApp !== false
+    ? { kind: "tab", tab_id: id.slice(4) }
+    : data.group === "app-scope-drop" ? data.targetScope
+    : data.group === "app-owner-drop" ? { kind: "general" } : undefined;
+  if (scope && source?.kind === "running" && sameAppScope(resolveAppScope(source.app), scope)) return;
+  return scope;
+}
+
+export function appCardDropError(source: AppCardSource, rollbackFailed = false): string {
+  const title = source.app.title;
+  if (rollbackFailed) return `Couldn’t launch ${title}. It’s still installed here.`;
+  return source.kind === "saved" ? `Couldn’t launch ${title} here.` : `Couldn’t move ${title} here.`;
 }
 
 export interface AppCardDragData {

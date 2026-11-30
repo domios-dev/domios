@@ -4,7 +4,8 @@ import { appCardTarget, isAppCardDrag } from "./appCardDropModel";
 import type { SortableGroupData } from "../Sidebar/sidebarReorderModel";
 
 export const appCardKeyboardCoordinates: KeyboardCoordinateGetter = (event, args) => {
-  if (!isAppCardDrag(args.context.active?.data.current)) return sortableKeyboardCoordinates(event, args);
+  const card = args.context.active?.data.current;
+  if (!isAppCardDrag(card)) return sortableKeyboardCoordinates(event, args);
   const directions: Record<string, readonly number[]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   const direction = directions[event.code];
   if (!direction) return;
@@ -15,7 +16,7 @@ export const appCardKeyboardCoordinates: KeyboardCoordinateGetter = (event, args
   const cx = current.left + current.width / 2;
   const cy = current.top + current.height / 2;
   const targets = droppableContainers.getEnabled().flatMap(container => {
-    if (container.id === over?.id || !appCardTarget(String(container.id), container.data.current as SortableGroupData | undefined)) return [];
+    if (container.id === over?.id || !appCardTarget(String(container.id), container.data.current as SortableGroupData | undefined, card.source)) return [];
     const rect = droppableRects.get(container.id);
     if (!rect) return [];
     const dx = rect.left + rect.width / 2 - cx;
