@@ -151,6 +151,7 @@ impl WorkspaceAppsRegistry {
                     if let Some(mut inst) = updated {
                         self.attach_backend_exit_listener(svc, &id, &new_backend);
                         self.sync_app_watch(svc, &id, &inst.source);
+                        self.persist_app(svc, &id);
                         refresh_controller_title(svc, &mut inst);
                         if !touched_workspaces.contains(&inst.workspace_id) {
                             touched_workspaces.push(inst.workspace_id.clone());
@@ -194,7 +195,7 @@ impl WorkspaceAppsRegistry {
         };
         let mut touched_workspaces: Vec<String> = Vec::new();
 
-        let (removed_ids, removed_backends, removed_ephemeral) = {
+        let (closed_ids, removed_backends, removed_ephemeral) = {
             let mut guard = self.inner.lock();
             let to_close: Vec<String> = guard
                 .active
@@ -224,7 +225,7 @@ impl WorkspaceAppsRegistry {
             (to_close, backends, ephemerals)
         };
 
-        for id in &removed_ids {
+        for id in &closed_ids {
             self.unregister_app_watch(id);
         }
         for backend in removed_backends {
@@ -232,6 +233,9 @@ impl WorkspaceAppsRegistry {
         }
         for dir in removed_ephemeral {
             store::cleanup_ephemeral_dir(&svc.agent_pad_data_dir, &dir);
+        }
+        for id in &closed_ids {
+            self.persist_delete(svc, id);
         }
 
         let mut cleared_bundle_slugs: Vec<String> = Vec::new();
@@ -293,17 +297,25 @@ impl WorkspaceAppsRegistry {
         }
 
         if !cleared_bundle_slugs.is_empty() {
-            let mut guard = self.inner.lock();
-            for entry in guard.active.values_mut() {
-                if entry.instance.bundled_by_team.as_deref() == Some(team_id)
-                    && entry
-                        .instance
-                        .slug
-                        .as_deref()
-                        .is_some_and(|slug| cleared_bundle_slugs.iter().any(|s| s == slug))
-                {
-                    entry.instance.bundled_by_team = None;
+            let updated_ids: Vec<String> = {
+                let mut guard = self.inner.lock();
+                let mut ids = Vec::new();
+                for (id, entry) in guard.active.iter_mut() {
+                    if entry.instance.bundled_by_team.as_deref() == Some(team_id)
+                        && entry
+                            .instance
+                            .slug
+                            .as_deref()
+                            .is_some_and(|slug| cleared_bundle_slugs.iter().any(|s| s == slug))
+                    {
+                        entry.instance.bundled_by_team = None;
+                        ids.push(id.clone());
+                    }
                 }
+                ids
+            };
+            for id in &updated_ids {
+                self.persist_app(svc, id);
             }
         }
 

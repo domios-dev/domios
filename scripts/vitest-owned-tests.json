@@ -521,5 +521,6 @@
   "src/components/Apps/DetachedAppWindow.test.tsx",
   "src/components/Apps/SidebarAppMenus.test.tsx",
   "src/components/Titlebar/WindowControls.test.tsx",
-  "src/components/Terminal/PromptSuggestion.test.tsx"
+  "src/components/Terminal/PromptSuggestion.test.tsx",
+  "src/components/Extensions/StoreDetailSidePanel.test.tsx"
 ]

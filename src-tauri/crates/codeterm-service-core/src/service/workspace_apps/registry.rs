@@ -44,7 +44,8 @@ pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
-    pub(super) watchers: Mutex<Option<watch::AppWatchManager>>,
+    watchers: Mutex<Option<watch::AppWatchManager>>,
+    pub(super) restored: std::sync::atomic::AtomicBool,
 }
 
 impl Drop for WorkspaceAppsRegistry {
@@ -239,7 +240,7 @@ impl WorkspaceAppsRegistry {
                 .unwrap_or_default()
         };
 
-        let (to_close, removed_backends): (Vec<String>, Vec<Arc<ManagedBackend>>) = {
+        let (closed_ids, removed_backends): (Vec<String>, Vec<Arc<ManagedBackend>>) = {
             let mut guard = self.inner.lock();
             let to_close: Vec<String> = guard
                 .active
@@ -269,11 +270,14 @@ impl WorkspaceAppsRegistry {
             (to_close, backends)
         };
 
-        for id in &to_close {
+        for id in &closed_ids {
             self.unregister_app_watch(id);
         }
         for backend in removed_backends {
             backend.stop();
+        }
+        for id in &closed_ids {
+            self.persist_delete(svc, id);
         }
         emit_apps_changed(svc, "");
     }
@@ -801,6 +805,7 @@ impl WorkspaceAppsRegistry {
         }
         self.sync_app_watch(svc, &app_id, &instance.source);
 
+        self.persist_app(svc, &app_id);
         emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
     }
@@ -986,6 +991,7 @@ impl WorkspaceAppsRegistry {
         }
         self.sync_app_watch(svc, &app_id, &instance.source);
 
+        self.persist_app(svc, &app_id);
         emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
     }
@@ -1026,6 +1032,7 @@ impl WorkspaceAppsRegistry {
                 store::cleanup_ephemeral_dir(&svc.agent_pad_data_dir, &ephemeral);
             }
         }
+        self.persist_delete(svc, app_id);
         emit_apps_changed(svc, &entry.instance.workspace_id);
         Ok(entry.instance.app_id)
     }
@@ -1100,6 +1107,9 @@ impl WorkspaceAppsRegistry {
         for backend in removed_backends {
             backend.stop();
         }
+        for id in &closed_ids {
+            self.persist_delete(svc, id);
+        }
 
         let deleted_disk =
             store::delete_saved_app_by_slug(&svc.agent_pad_data_dir, slug, workspace_id)?;
@@ -1120,8 +1130,11 @@ impl WorkspaceAppsRegistry {
 }
 
 mod lifecycle;
+mod persist;
 mod watch;
 
+#[cfg(test)]
+mod persist_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

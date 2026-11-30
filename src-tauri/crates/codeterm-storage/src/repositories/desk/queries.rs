@@ -1,6 +1,7 @@
 use super::records::{
     DeskAgentSessionIdentity, DeskLayoutNode, DeskLeafFields, DeskSnapshot, DeskState, DeskTab,
-    DeskTeam, DeskTeamLifecycle, DeskWorkspace, MAX_DESK_LAYOUT_DEPTH, MAX_DESK_LAYOUT_NODES,
+    DeskTeam, DeskTeamLifecycle, DeskWorkspace, DeskWorkspaceApp, MAX_DESK_LAYOUT_DEPTH,
+    MAX_DESK_LAYOUT_NODES,
 };
 use crate::error::{sqlite_error, StorageError};
 use crate::repositories::workspaces::WorkspaceRecord;
@@ -484,6 +485,97 @@ fn load_identities(conn: &Connection) -> Result<Vec<DeskAgentSessionIdentity>, S
         .map_err(|error| sqlite_error("query agent session identities", error))?;
     rows.map(|row| row.map_err(|error| sqlite_error("read agent session identity", error)))
         .collect()
+}
+
+struct WorkspaceAppRow {
+    app_id: String,
+    slug: Option<String>,
+    workspace_id: String,
+    scope_json: String,
+    bundled_by_team: Option<String>,
+    bundled_by_plugin: Option<String>,
+    bundled_by_plugin_name: Option<String>,
+    title: String,
+    description: String,
+    icon: String,
+    open_handles_json: String,
+    saved: i64,
+    source_json: String,
+    backend_spec_json: Option<String>,
+    backend_base_dir: Option<String>,
+    controller_tab_id: Option<String>,
+    controller_tab_title: Option<String>,
+    revision: i64,
+    state_json: Option<String>,
+    created_at: i64,
+}
+
+pub(super) fn list_workspace_apps(
+    conn: &Connection,
+) -> Result<Vec<DeskWorkspaceApp>, StorageError> {
+    let mut statement = conn
+        .prepare(
+            "SELECT app_id, slug, workspace_id, scope_json, bundled_by_team, \
+                    bundled_by_plugin, bundled_by_plugin_name, title, description, icon, \
+                    open_handles_json, saved, source_json, backend_spec_json, backend_base_dir, \
+                    controller_tab_id, controller_tab_title, revision, state_json, created_at \
+             FROM desk_workspace_apps \
+             ORDER BY ordinal ASC, app_id ASC",
+        )
+        .map_err(|error| sqlite_error("prepare desk workspace apps", error))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(WorkspaceAppRow {
+                app_id: row.get(0)?,
+                slug: row.get(1)?,
+                workspace_id: row.get(2)?,
+                scope_json: row.get(3)?,
+                bundled_by_team: row.get(4)?,
+                bundled_by_plugin: row.get(5)?,
+                bundled_by_plugin_name: row.get(6)?,
+                title: row.get(7)?,
+                description: row.get(8)?,
+                icon: row.get(9)?,
+                open_handles_json: row.get(10)?,
+                saved: row.get(11)?,
+                source_json: row.get(12)?,
+                backend_spec_json: row.get(13)?,
+                backend_base_dir: row.get(14)?,
+                controller_tab_id: row.get(15)?,
+                controller_tab_title: row.get(16)?,
+                revision: row.get(17)?,
+                state_json: row.get(18)?,
+                created_at: row.get(19)?,
+            })
+        })
+        .map_err(|error| sqlite_error("query desk workspace apps", error))?;
+    let mut apps = Vec::new();
+    for row in rows {
+        let row = row.map_err(|error| sqlite_error("read desk workspace app", error))?;
+        apps.push(DeskWorkspaceApp {
+            app_id: row.app_id,
+            slug: row.slug,
+            workspace_id: row.workspace_id,
+            scope_json: row.scope_json,
+            bundled_by_team: row.bundled_by_team,
+            bundled_by_plugin: row.bundled_by_plugin,
+            bundled_by_plugin_name: row.bundled_by_plugin_name,
+            title: row.title,
+            description: row.description,
+            icon: row.icon,
+            open_handles_json: row.open_handles_json,
+            saved: row.saved != 0,
+            source_json: row.source_json,
+            backend_spec_json: row.backend_spec_json,
+            backend_base_dir: row.backend_base_dir,
+            controller_tab_id: row.controller_tab_id,
+            controller_tab_title: row.controller_tab_title,
+            revision: from_sql_u64("desk workspace app revision", row.revision)?,
+            state_json: row.state_json,
+            created_at: from_sql_u64("desk workspace app created_at", row.created_at)?,
+        });
+    }
+    Ok(apps)
 }
 
 fn corrupt(detail: impl Into<String>) -> StorageError {

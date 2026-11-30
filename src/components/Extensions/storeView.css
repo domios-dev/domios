@@ -17,16 +17,6 @@
   padding: 0 24px 36px;
 }
 
-@media (min-width: 1200px) {
-  .store-scroll {
-    transition: padding-right 200ms ease;
-  }
-
-  .store-scroll[data-sheet-open="true"] {
-    padding-right: calc(440px + 24px);
-  }
-}
-
 .store-scroll-sentinel {
   height: 1px;
   width: 100%;
@@ -590,7 +580,7 @@
 }
 
 .store-member-stack.is-sheet .store-member-avatar {
-  box-shadow: 0 0 0 2px var(--ct-popover, var(--ct-surface));
+  box-shadow: 0 0 0 2px var(--ct-bg);
 }
 
 .store-member-avatar + .store-member-avatar {

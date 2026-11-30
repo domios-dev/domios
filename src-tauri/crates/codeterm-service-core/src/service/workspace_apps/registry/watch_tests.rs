@@ -5,6 +5,7 @@ use std::sync::mpsc::TryRecvError;
 use std::sync::Arc;
 use std::time::Duration;
 
+use codeterm_storage::{Storage, StorageConfig};
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{Event, EventKind, RecursiveMode};
 use parking_lot::Mutex;
@@ -17,6 +18,7 @@ use crate::service::workspace_apps::types::{
     AppBackendSpec, AppScope, LaunchWorkspaceAppRequest, OpenWorkspaceAppRequest,
     SaveWorkspaceAppRequest, WorkspaceAppError, WorkspaceAppSource,
 };
+use crate::startup::StorageAuthority;
 
 #[derive(Default)]
 struct FakeWatcherLog {
@@ -405,7 +407,9 @@ fn url_source_watches_only_when_watch_path_is_declared_and_persists_on_save() {
         Some(&tab_id),
         OpenWorkspaceAppRequest {
             workspace_id: Some(ws_id),
-            scope: Some(AppScope::Tab { tab_id }),
+            scope: Some(AppScope::Tab {
+                tab_id: tab_id.clone(),
+            }),
             title: Some("Bad Watch".into()),
             description: Some("Dir with watch_path".into()),
             icon: Some("box".into()),
@@ -611,4 +615,86 @@ fn file_change_refresh_preserves_managed_backend_while_reload_restarts_it() {
     assert!(!Arc::ptr_eq(&backend_before, &backend_after_reload));
 
     let _ = registry.close(&fixture.service, None, &app.app_id);
+}
+
+#[test]
+fn restored_dir_app_is_watched_and_bumps_revision_on_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    let storage_root = tmp.path().join("storage-root");
+    let app_dir = tmp.path().join("app");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::write(app_dir.join("index.html"), "<h1>Restored</h1>").unwrap();
+
+    crate::storage::test_support::seed_empty_root(&storage_root);
+    let storage =
+        Storage::open(&storage_root, StorageConfig::default()).expect("open test storage");
+
+    let mut mux = MultiplexerState::empty();
+    let general_ws = mux.create_workspace("General".into(), None);
+    mux.set_workspace_protected(&general_ws.id, true);
+    let ws = mux.create_workspace("Work".into(), Some(app_dir.to_string_lossy().into_owned()));
+    let snapshot_mux = MultiplexerState::from_session_snapshot(&mux.to_session_snapshot());
+
+    let fixture1 = ServiceFixture::new_at(mux, &data_dir);
+    let _ = fixture1
+        .service
+        .set_ext(StorageAuthority::Ready(storage.clone()));
+    let opened = fixture1
+        .service
+        .workspace_apps()
+        .open(
+            &fixture1.service,
+            None,
+            OpenWorkspaceAppRequest {
+                workspace_id: Some(ws.id),
+                scope: Some(AppScope::General),
+                title: Some("Restored Live".into()),
+                description: Some("Restored dir app stays watched".into()),
+                icon: Some("code".into()),
+                dir: Some(app_dir.to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+            7686,
+        )
+        .expect("open dir app");
+
+    let deadline = Duration::from_secs(5);
+    storage.desk().flush().wait(deadline).unwrap();
+    storage.shutdown().wait(deadline).unwrap();
+    drop(storage);
+    drop(fixture1);
+
+    let storage2 =
+        Storage::open(&storage_root, StorageConfig::default()).expect("reopen test storage");
+    let fixture2 = ServiceFixture::new_at(snapshot_mux, &data_dir);
+    let _ = fixture2
+        .service
+        .set_ext(StorageAuthority::Ready(storage2.clone()));
+    let registry2 = fixture2.service.workspace_apps();
+    let (fake, log) = FakePathWatcher::new(false);
+    let (event_state, wake_rx) = registry2.install_test_watcher(&fixture2.service, Box::new(fake));
+
+    let restored_count = registry2.restore_from_storage(&fixture2.service);
+    assert_eq!(restored_count, 1);
+
+    let canonical_root = app_dir.canonicalize().unwrap();
+    assert!(log.lock().watched.contains_key(&canonical_root));
+
+    event_state.publish(modify_event(canonical_root.join("index.html")));
+    assert!(wake_rx.try_recv().is_ok());
+    assert_eq!(event_state.drain_dirty(), vec![opened.app_id.clone()]);
+    assert!(refresh_content_revision(
+        &registry2.inner,
+        &fixture2.service.mux,
+        &fixture2.service.ui,
+        &opened.app_id
+    ));
+    let rev = registry2
+        .get_state(&fixture2.service, None, &opened.app_id)
+        .expect("restored app state")
+        .revision;
+    assert_eq!(rev, 2);
+
+    storage2.shutdown().wait(deadline).unwrap();
 }

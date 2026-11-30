@@ -1468,7 +1468,7 @@ button {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: clamp(360px, 43vw, 720px);
+  width: var(--side-panel-width, clamp(360px, 43vw, 720px));
   max-width: calc(100% - 12px);
   height: 100%;
   min-height: 0;

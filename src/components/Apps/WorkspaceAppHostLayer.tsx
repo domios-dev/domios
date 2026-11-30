@@ -22,7 +22,6 @@ import {
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { Loader } from "../shared/Loader";
-import { WorkspaceAppsPanel } from "./WorkspaceAppsPanel";
 import type { WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import {
   WorkspaceAppSurface,
@@ -130,7 +129,6 @@ export function WorkspaceAppHostLayer({
   const stackCleanupRef = useRef<(() => void) | null>(null);
   const didAutoRestoreRef = useRef(false);
   const mountedRef = useRef(true);
-  const pendingRestoreAppIdsRef = useRef<Set<string>>(new Set());
   const boundsSaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const pendingBoundsRef = useRef<Map<string, DetachedAppWindowInfo>>(new Map());
 
@@ -201,36 +199,28 @@ export function WorkspaceAppHostLayer({
   useEffect(() => {
     if (!primaryWorkspaceId || !primaryFeed.loaded || primaryFeed.loading) return;
     const activeIds = new Set(primaryFeed.active.map((item) => item.app_id));
-    for (const id of activeIds) pendingRestoreAppIdsRef.current.delete(id);
     const currentEntries = workspaceAppWindowStore.get().entries;
     for (const entry of Object.values(currentEntries)) {
       if (
         entry.mode === "detached" &&
         entry.workspaceId === primaryWorkspaceId &&
         !activeIds.has(entry.appId) &&
-        !allAppsFeedRef.current.active.some((app) => app.app_id === entry.appId) &&
-        !pendingRestoreAppIdsRef.current.has(entry.appId)
+        !allAppsFeedRef.current.active.some((app) => app.app_id === entry.appId)
       ) {
         flushDetachedBounds(entry.appId);
         markRememberedDetachedState(entry.appId, false);
         void closeWorkspaceAppWindow(entry.appId);
       }
     }
-    const preservePending = Array.from(pendingRestoreAppIdsRef.current);
-    workspaceAppWindowStore.pruneWorkspaceApps(
-      primaryWorkspaceId,
-      preservePending.length > 0 ? [...activeIds, ...preservePending] : Array.from(activeIds),
-    );
+    workspaceAppWindowStore.pruneWorkspaceApps(primaryWorkspaceId, Array.from(activeIds));
   }, [primaryWorkspaceId, primaryFeed.active, primaryFeed.loaded, primaryFeed.loading, flushDetachedBounds]);
 
   useEffect(() => {
     if (!allAppsFeed.loaded || allAppsFeed.loading) return;
     const allLiveIds = new Set(allAppsFeed.active.map((item) => item.app_id));
-    for (const id of allLiveIds) pendingRestoreAppIdsRef.current.delete(id);
     const primaryLiveIds = new Set(primaryFeed.active.map((item) => item.app_id));
     const currentEntries = workspaceAppWindowStore.get().entries;
     for (const entry of Object.values(currentEntries)) {
-      if (pendingRestoreAppIdsRef.current.has(entry.appId)) continue;
       if (allLiveIds.has(entry.appId)) continue;
       if (entry.workspaceId === primaryWorkspaceId && primaryLiveIds.has(entry.appId)) continue;
       if (entry.mode === "detached") {
@@ -348,24 +338,15 @@ export function WorkspaceAppHostLayer({
         workspaceAppWindowStore.detachToOsWindow(appId, workspaceId, currentViewport());
         if (info) workspaceAppWindowStore.setDetachedBounds(appId, info);
       },
-      onLaunched: (launched) => {
-        pendingRestoreAppIdsRef.current.add(launched.app_id);
-        lastKnownAppsRef.current.set(launched.app_id, launched);
-      },
-      onPendingAppId: (appId) => {
-        pendingRestoreAppIdsRef.current.add(appId);
-      },
     });
   }, [allAppsFeed.loaded, allAppsFeed.loading]);
 
-  const targetWorkspaceId = selection.appsPanelWorkspaceId ?? selection.activeAppWorkspaceId;
+  const targetWorkspaceId = selection.activeAppWorkspaceId;
 
   useEffect(() => {
     const key = selection.activeAppId
       ? `app:${selection.activeAppWorkspaceId ?? ""}:${selection.activeAppId}`
-      : selection.appsPanelWorkspaceId
-        ? `panel:${selection.appsPanelWorkspaceId}`
-        : null;
+      : null;
     if (key && key !== lastSelectionKeyRef.current) {
       if (selection.activeAppId) {
         const selectedAppId = selection.activeAppId;
@@ -414,7 +395,6 @@ export function WorkspaceAppHostLayer({
   }, [
     selection.activeAppId,
     selection.activeAppWorkspaceId,
-    selection.appsPanelWorkspaceId,
     targetWorkspaceId,
     workspaces,
     onActivateWorkspace,
@@ -424,10 +404,10 @@ export function WorkspaceAppHostLayer({
   useEffect(() => {
     const wasWorkspace = prevMainViewRef.current === "workspace";
     prevMainViewRef.current = mainView;
-    if (wasWorkspace && mainView !== "workspace" && (selection.activeAppId || selection.appsPanelWorkspaceId)) {
+    if (wasWorkspace && mainView !== "workspace" && selection.activeAppId) {
       workspaceAppsSelectionStore.close();
     }
-  }, [mainView, selection.activeAppId, selection.appsPanelWorkspaceId]);
+  }, [mainView, selection.activeAppId]);
 
   useEffect(() => {
     if (!navigationReady || !targetWorkspaceId) return;
@@ -554,14 +534,6 @@ export function WorkspaceAppHostLayer({
     for (const ws of workspaces) map.set(ws.id, ws);
     return map;
   }, [workspaces]);
-
-  const tabTitles = useMemo(() => {
-    const result: Record<string, string | undefined> = {};
-    for (const [id, tab] of Object.entries(tabs)) {
-      result[id] = displayTitleForTab(tab);
-    }
-    return result;
-  }, [tabs]);
 
   const agentTabsByWorkspace = useMemo(() => {
     const map = new Map<string, WorkspaceAppAgentTab[]>();
@@ -887,9 +859,6 @@ export function WorkspaceAppHostLayer({
 
   const pointerShieldActive =
     resizingSplit || resizingStackDivider !== null || floatingInteractingCount > 0;
-  const panelWorkspace = selection.appsPanelWorkspaceId
-    ? workspaceMap.get(selection.appsPanelWorkspaceId) ?? null
-    : null;
   const minStackRatio = minDockedRatioForHeight(visibleDockedApps.length, shellSize.height);
 
   return (
@@ -901,17 +870,6 @@ export function WorkspaceAppHostLayer({
       <div className="workspace-app-host-workspace">
         <div className="workspace-app-host-main">
           {children}
-
-          {navigationReady && mainView === "workspace" && selection.appsPanelWorkspaceId && (
-            <div className="absolute inset-0" style={{ zIndex: 26 }}>
-              <WorkspaceAppsPanel
-                workspaceId={selection.appsPanelWorkspaceId}
-                workspaceName={panelWorkspace?.name}
-                tabTitles={tabTitles}
-                onClose={() => workspaceAppsSelectionStore.close()}
-              />
-            </div>
-          )}
 
           {navigationReady &&
             mainView === "workspace" &&

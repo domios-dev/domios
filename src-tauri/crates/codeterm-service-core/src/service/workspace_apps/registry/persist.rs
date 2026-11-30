@@ -1,0 +1,555 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use codeterm_plugin::bundled_apps::BundledAppRegistryHandle;
+use codeterm_storage::{DeskWorkspaceApp, Storage};
+use serde_json::Value;
+
+use super::{
+    emit_apps_changed, forbidden_ports, refresh_controller_title, ActiveEntry,
+    WorkspaceAppsRegistry,
+};
+use crate::service::workspace_apps::backend::start_backend_for_app;
+use crate::service::workspace_apps::store;
+use crate::service::workspace_apps::types::{
+    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppScope,
+    WorkspaceAppSource,
+};
+use crate::service::workspace_apps::validation::{
+    validate_backend_spec, validate_entry, validate_local_url,
+};
+use crate::service::ServiceContext;
+use crate::startup::StorageAuthority;
+
+const RESTORE_DEADLINE: Duration = Duration::from_secs(30);
+
+fn storage_from_service(svc: &ServiceContext) -> Option<Storage> {
+    svc.try_ext::<StorageAuthority>()
+        .and_then(StorageAuthority::storage)
+        .cloned()
+}
+
+fn clean_display_path(path: &Path) -> String {
+    codeterm_paths::strip_verbatim_prefix(&path.to_string_lossy())
+}
+
+fn to_desk_record(
+    instance: &ActiveAppInstance,
+    backend_base_dir: Option<&Path>,
+) -> Result<DeskWorkspaceApp, String> {
+    let scope_json = serde_json::to_string(&instance.scope).map_err(|e| e.to_string())?;
+    let open_handles_json =
+        serde_json::to_string(&instance.open_handles).map_err(|e| e.to_string())?;
+    let source_json = serde_json::to_string(&instance.source).map_err(|e| e.to_string())?;
+    let backend_spec_json = instance
+        .backend
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let state_json = instance
+        .state
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+
+    Ok(DeskWorkspaceApp {
+        app_id: instance.app_id.clone(),
+        slug: instance.slug.clone(),
+        workspace_id: instance.workspace_id.clone(),
+        scope_json,
+        bundled_by_team: instance.bundled_by_team.clone(),
+        bundled_by_plugin: instance.bundled_by_plugin.clone(),
+        bundled_by_plugin_name: instance.bundled_by_plugin_name.clone(),
+        title: instance.title.clone(),
+        description: instance.description.clone(),
+        icon: instance.icon.clone(),
+        open_handles_json,
+        saved: instance.saved,
+        source_json,
+        backend_spec_json,
+        backend_base_dir: backend_base_dir.map(clean_display_path),
+        controller_tab_id: instance.controller_tab_id.clone(),
+        controller_tab_title: instance.controller_tab_title.clone(),
+        revision: instance.revision.max(1),
+        state_json,
+        created_at: instance.created_at,
+    })
+}
+
+fn enqueue_delete(svc: &ServiceContext, storage: &Storage, app_id: &str) {
+    let id = app_id.to_string();
+    let completion = storage.desk().delete_workspace_app(id.clone());
+    svc.rt.spawn(async move {
+        if let Err(err) = completion.await {
+            log::warn!("[workspace-apps] failed to delete persisted app '{id}': {err}");
+        }
+    });
+}
+
+fn drop_unrestorable_row(svc: &ServiceContext, storage: &Storage, app_id: &str, reason: &str) {
+    log::debug!("[workspace-apps] dropping unrestorable app '{app_id}': {reason}");
+    enqueue_delete(svc, storage, app_id);
+}
+
+fn single_sentence_error(raw: &str) -> String {
+    let first_line = raw
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("Backend failed to start on restore");
+    let collapsed = first_line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.ends_with(['.', '!', '?']) {
+        collapsed
+    } else {
+        format!("{collapsed}.")
+    }
+}
+
+struct DecodedRow {
+    scope: AppScope,
+    open_handles: Vec<String>,
+    source: WorkspaceAppSource,
+    backend_spec: Option<AppBackendSpec>,
+    state: Option<Value>,
+}
+
+fn decode_row(row: &DeskWorkspaceApp) -> Result<DecodedRow, String> {
+    let scope: AppScope = serde_json::from_str(&row.scope_json)
+        .map_err(|err| format!("invalid scope JSON: {err}"))?;
+    let open_handles: Vec<String> = serde_json::from_str(&row.open_handles_json)
+        .map_err(|err| format!("invalid open_handles JSON: {err}"))?;
+    let source: WorkspaceAppSource = serde_json::from_str(&row.source_json)
+        .map_err(|err| format!("invalid source JSON: {err}"))?;
+    let backend_spec = match row.backend_spec_json.as_deref() {
+        Some(raw) => {
+            let parsed: AppBackendSpec =
+                serde_json::from_str(raw).map_err(|err| format!("invalid backend JSON: {err}"))?;
+            Some(validate_backend_spec(&parsed).map_err(|err| err.to_string())?)
+        }
+        None => None,
+    };
+    let state = row
+        .state_json
+        .as_deref()
+        .map(|raw| {
+            serde_json::from_str::<Value>(raw).map_err(|err| format!("invalid state JSON: {err}"))
+        })
+        .transpose()?;
+    Ok(DecodedRow {
+        scope,
+        open_handles,
+        source,
+        backend_spec,
+        state,
+    })
+}
+
+fn scope_is_restorable(
+    svc: &ServiceContext,
+    scope: &AppScope,
+    controller_tab_id: Option<&str>,
+) -> Result<(), String> {
+    let mux = svc.mux.read();
+    match scope {
+        AppScope::Tab { tab_id } => {
+            if mux.get_tab(tab_id).is_none() {
+                return Err(format!("tab '{tab_id}' was not restored"));
+            }
+            if let Some(controller_id) = controller_tab_id {
+                if controller_id != tab_id && mux.get_tab(controller_id).is_none() {
+                    return Err(format!("controller tab '{controller_id}' was not restored"));
+                }
+            }
+            Ok(())
+        }
+        AppScope::Team { team_id } => {
+            let team_live = mux.get_team(team_id).is_some()
+                || mux
+                    .all_tabs()
+                    .any(|tab| tab.team_id.as_deref() == Some(team_id.as_str()));
+            if !team_live {
+                return Err(format!("team '{team_id}' was not restored"));
+            }
+            Ok(())
+        }
+        AppScope::General => Ok(()),
+    }
+}
+
+fn plugin_bundle_is_restorable(
+    svc: &ServiceContext,
+    bundled_by_plugin: Option<&str>,
+    slug: Option<&str>,
+) -> Result<(), String> {
+    let Some(plugin_id) = bundled_by_plugin else {
+        return Ok(());
+    };
+    let Some(registry) = svc.try_ext::<BundledAppRegistryHandle>() else {
+        return Ok(());
+    };
+    let still_bundled = slug.is_some_and(|slug| {
+        registry
+            .get(plugin_id)
+            .is_some_and(|apps| apps.iter().any(|app| app.slug == slug))
+    });
+    if !still_bundled {
+        return Err(format!("plugin '{plugin_id}' no longer bundles this app"));
+    }
+    Ok(())
+}
+
+impl WorkspaceAppsRegistry {
+    pub(crate) fn persist_app(&self, svc: &ServiceContext, app_id: &str) {
+        let Some(storage) = storage_from_service(svc) else {
+            return;
+        };
+        let snapshot = {
+            let guard = self.inner.lock();
+            guard
+                .active
+                .get(app_id)
+                .map(|entry| (entry.instance.clone(), entry.backend_base_dir.clone()))
+        };
+        let Some((instance, backend_base_dir)) = snapshot else {
+            return;
+        };
+        let row = match to_desk_record(&instance, backend_base_dir.as_deref()) {
+            Ok(row) => row,
+            Err(err) => {
+                log::warn!(
+                    "[workspace-apps] failed to serialize running app '{}': {err}",
+                    instance.app_id
+                );
+                return;
+            }
+        };
+        let id = row.app_id.clone();
+        let completion = storage.desk().upsert_workspace_app(row);
+        svc.rt.spawn(async move {
+            if let Err(err) = completion.await {
+                log::warn!("[workspace-apps] failed to persist running app '{id}': {err}");
+            }
+        });
+    }
+
+    pub(crate) fn persist_delete(&self, svc: &ServiceContext, app_id: &str) {
+        let Some(storage) = storage_from_service(svc) else {
+            return;
+        };
+        enqueue_delete(svc, &storage, app_id);
+    }
+
+    pub fn restore_from_storage(&self, svc: &ServiceContext) -> usize {
+        if self.restored.swap(true, Ordering::AcqRel) {
+            return 0;
+        }
+        let Some(storage) = storage_from_service(svc) else {
+            return 0;
+        };
+        let rows = match storage.desk().list_workspace_apps().wait(RESTORE_DEADLINE) {
+            Ok(read) => read.value,
+            Err(err) => {
+                log::warn!("[workspace-apps] failed to read persisted apps on restore: {err}");
+                return 0;
+            }
+        };
+        if rows.is_empty() {
+            return 0;
+        }
+
+        let api_port = svc
+            .try_ext::<crate::config::ConfigState>()
+            .map(|cfg| cfg.lock().api.port)
+            .unwrap_or(0);
+        let forbidden = forbidden_ports(svc, api_port);
+
+        let mut restored_count = 0usize;
+        let mut touched_workspaces: Vec<String> = Vec::new();
+
+        for row in rows {
+            if self.inner.lock().active.contains_key(&row.app_id) {
+                continue;
+            }
+            let decoded = match decode_row(&row) {
+                Ok(decoded) => decoded,
+                Err(reason) => {
+                    drop_unrestorable_row(svc, &storage, &row.app_id, &reason);
+                    continue;
+                }
+            };
+            if let Err(reason) =
+                scope_is_restorable(svc, &decoded.scope, row.controller_tab_id.as_deref())
+            {
+                drop_unrestorable_row(svc, &storage, &row.app_id, &reason);
+                continue;
+            }
+            if let Err(reason) = plugin_bundle_is_restorable(
+                svc,
+                row.bundled_by_plugin.as_deref(),
+                row.slug.as_deref(),
+            ) {
+                drop_unrestorable_row(svc, &storage, &row.app_id, &reason);
+                continue;
+            }
+
+            let stored_base_dir = row.backend_base_dir.as_deref().map(PathBuf::from);
+            let resolved_source = match decoded.source {
+                WorkspaceAppSource::Dir { path, entry } => {
+                    let entry = match validate_entry(&entry) {
+                        Ok(entry) => entry,
+                        Err(err) => {
+                            drop_unrestorable_row(svc, &storage, &row.app_id, &err.to_string());
+                            continue;
+                        }
+                    };
+                    let dir_path = PathBuf::from(&path);
+                    if !dir_path.is_dir() {
+                        drop_unrestorable_row(
+                            svc,
+                            &storage,
+                            &row.app_id,
+                            &format!("source directory '{path}' is missing"),
+                        );
+                        continue;
+                    }
+                    let canonical_dir = dir_path.canonicalize().unwrap_or(dir_path);
+                    let is_ephemeral =
+                        store::is_ephemeral_app_dir(&svc.agent_pad_data_dir, &canonical_dir);
+                    let port = match self.ensure_server_port(svc) {
+                        Ok(port) => port,
+                        Err(err) => {
+                            log::warn!(
+                                "[workspace-apps] cannot start app server while restoring '{}': {err}",
+                                row.app_id
+                            );
+                            continue;
+                        }
+                    };
+                    let serve_url = format!("http://127.0.0.1:{port}/apps/{}/{entry}", row.app_id);
+                    (
+                        WorkspaceAppSource::Dir { path, entry },
+                        serve_url,
+                        is_ephemeral.then_some(canonical_dir.clone()),
+                        Some(canonical_dir),
+                        stored_base_dir,
+                    )
+                }
+                WorkspaceAppSource::Url { url, watch_path } => {
+                    if decoded.backend_spec.is_some() {
+                        drop_unrestorable_row(
+                            svc,
+                            &storage,
+                            &row.app_id,
+                            "url source cannot combine with a managed backend",
+                        );
+                        continue;
+                    }
+                    let validated = match validate_local_url(&url, &forbidden) {
+                        Ok(url) => url,
+                        Err(err) => {
+                            drop_unrestorable_row(svc, &storage, &row.app_id, &err.to_string());
+                            continue;
+                        }
+                    };
+                    (
+                        WorkspaceAppSource::Url {
+                            url: validated.clone(),
+                            watch_path,
+                        },
+                        validated,
+                        None,
+                        None,
+                        None,
+                    )
+                }
+                WorkspaceAppSource::Backend => {
+                    let Some(spec) = decoded.backend_spec.as_ref() else {
+                        drop_unrestorable_row(
+                            svc,
+                            &storage,
+                            &row.app_id,
+                            "backend source is missing its backend specification",
+                        );
+                        continue;
+                    };
+                    let base_dir = stored_base_dir.or_else(|| {
+                        if !row.saved {
+                            return None;
+                        }
+                        row.slug.as_deref().and_then(|slug| {
+                            store::load_saved_app_with_dir(
+                                &svc.agent_pad_data_dir,
+                                slug,
+                                (!row.workspace_id.is_empty()).then_some(row.workspace_id.as_str()),
+                            )
+                            .ok()
+                            .map(|(dir, _)| dir)
+                        })
+                    });
+                    let has_absolute_cwd = spec
+                        .cwd
+                        .as_deref()
+                        .is_some_and(|cwd| Path::new(cwd).is_absolute());
+                    if !has_absolute_cwd {
+                        let Some(dir) = base_dir.as_deref() else {
+                            drop_unrestorable_row(
+                                svc,
+                                &storage,
+                                &row.app_id,
+                                "backend working directory is missing",
+                            );
+                            continue;
+                        };
+                        if !dir.is_dir() {
+                            drop_unrestorable_row(
+                                svc,
+                                &storage,
+                                &row.app_id,
+                                &format!("backend directory '{}' is missing", dir.display()),
+                            );
+                            continue;
+                        }
+                    } else if let Some(abs_cwd) = spec.cwd.as_deref() {
+                        if !Path::new(abs_cwd).is_dir() {
+                            drop_unrestorable_row(
+                                svc,
+                                &storage,
+                                &row.app_id,
+                                &format!("backend directory '{abs_cwd}' is missing"),
+                            );
+                            continue;
+                        }
+                    }
+                    let is_ephemeral = base_dir.as_deref().is_some_and(|dir| {
+                        store::is_ephemeral_app_dir(&svc.agent_pad_data_dir, dir)
+                    });
+                    let port = match self.ensure_server_port(svc) {
+                        Ok(port) => port,
+                        Err(err) => {
+                            log::warn!(
+                                "[workspace-apps] cannot start app server while restoring '{}': {err}",
+                                row.app_id
+                            );
+                            continue;
+                        }
+                    };
+                    let serve_url = format!("http://127.0.0.1:{port}/apps/{}/", row.app_id);
+                    (
+                        WorkspaceAppSource::Backend,
+                        serve_url,
+                        base_dir.clone().filter(|_| is_ephemeral),
+                        base_dir,
+                        None,
+                    )
+                }
+            };
+
+            let (source, serve_url, ephemeral_dir, app_dir_opt, fallback_base) = resolved_source;
+
+            let (managed_backend, backend_runtime, resolved_base_dir) = if let Some(spec) =
+                decoded.backend_spec.as_ref()
+            {
+                match start_backend_for_app(
+                    spec,
+                    &row.app_id,
+                    row.slug.as_deref(),
+                    app_dir_opt.as_deref(),
+                    fallback_base.as_deref(),
+                ) {
+                    Ok((backend, base)) => {
+                        let runtime = backend.runtime_info();
+                        (Some(backend), Some(runtime), Some(base))
+                    }
+                    Err(err) => {
+                        let message = single_sentence_error(&err.to_string());
+                        log::warn!(
+                                "[workspace-apps] failed to restart backend for '{}' on restore: {message}",
+                                row.app_id
+                            );
+                        (
+                            None,
+                            Some(AppBackendRuntimeInfo {
+                                status: AppBackendStatus::Failed,
+                                port: None,
+                                exit_code: None,
+                                error: Some(message),
+                            }),
+                            app_dir_opt.or(fallback_base),
+                        )
+                    }
+                }
+            } else {
+                (None, None, app_dir_opt.or(fallback_base))
+            };
+
+            let mut instance = ActiveAppInstance {
+                app_id: row.app_id.clone(),
+                slug: row.slug,
+                workspace_id: row.workspace_id,
+                scope: decoded.scope,
+                bundled_by_team: row.bundled_by_team,
+                bundled_by_plugin: row.bundled_by_plugin,
+                bundled_by_plugin_name: row.bundled_by_plugin_name,
+                title: row.title,
+                description: row.description,
+                icon: row.icon,
+                open_handles: decoded.open_handles,
+                saved: row.saved,
+                source,
+                backend: decoded.backend_spec,
+                backend_runtime,
+                serve_url,
+                controller_tab_id: row.controller_tab_id,
+                controller_tab_title: row.controller_tab_title,
+                revision: row.revision,
+                state: decoded.state,
+                created_at: row.created_at,
+            };
+            refresh_controller_title(svc, &mut instance);
+
+            let backend_for_watch = managed_backend.as_ref().map(Arc::clone);
+            let source_for_watch = instance.source.clone();
+            let inserted = {
+                let mut guard = self.inner.lock();
+                if guard.active.contains_key(&instance.app_id) {
+                    false
+                } else {
+                    let ws_id = instance.workspace_id.clone();
+                    guard.order.push(instance.app_id.clone());
+                    guard.active.insert(
+                        instance.app_id.clone(),
+                        ActiveEntry {
+                            instance,
+                            ephemeral_dir,
+                            backend: managed_backend,
+                            backend_base_dir: resolved_base_dir,
+                        },
+                    );
+                    if !touched_workspaces.contains(&ws_id) {
+                        touched_workspaces.push(ws_id);
+                    }
+                    true
+                }
+            };
+
+            if inserted {
+                if let Some(backend) = backend_for_watch {
+                    self.attach_backend_exit_listener(svc, &row.app_id, &backend);
+                }
+                self.sync_app_watch(svc, &row.app_id, &source_for_watch);
+                restored_count += 1;
+            } else if let Some(backend) = backend_for_watch {
+                backend.stop();
+            }
+        }
+
+        for ws_id in touched_workspaces {
+            emit_apps_changed(svc, &ws_id);
+        }
+        restored_count
+    }
+}
