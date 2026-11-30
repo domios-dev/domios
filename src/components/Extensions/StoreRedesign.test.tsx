@@ -758,7 +758,7 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
       !view.fetchCalls.some((call) => call.method === "DELETE" && call.url.includes("beat-synth")),
       "clicking Remove alone must NOT delete before confirmation",
     );
-    const confirmDialog = view.host.querySelector('[data-testid="store-app-remove-confirm"]');
+    const confirmDialog = document.querySelector('[data-testid="store-app-remove-confirm"]');
     assert(confirmDialog && confirmDialog.textContent?.includes("Remove Beat Synth Studio?"), "ConfirmDialog asks before deleting app");
     await act(async () => {
       confirmDialog.querySelector<HTMLButtonElement>('[data-testid="store-app-remove-confirm-confirm"]')?.click();

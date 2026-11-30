@@ -4,8 +4,8 @@ export interface OrchestrationGroupMember {
   tabId: string;
   title: string;
   role: string | null;
-  /** Manager specialization, for badges and summaries. */
   roleProfile: string | null;
+  agentType?: string | null;
 }
 
 /** All descendants of an Orchestrator tab (Planner + Workers), depth-first —

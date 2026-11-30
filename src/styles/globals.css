@@ -211,7 +211,8 @@ body {
   .ct-btn-ghost,
   .ct-btn-primary,
   .ct-btn-outline,
-  .ct-btn-danger {
+  .ct-btn-danger,
+  .ct-btn-danger-solid {
     min-height: var(--ct-control-height-small);
     /* Restore the horizontal breathing room the height-shrink left out — plain/compact/ghost buttons have no side padding of their own. */
     padding-left: 0.7rem;
@@ -893,6 +894,20 @@ button {
 
 .ct-btn-danger:hover {
   background: color-mix(in srgb, var(--ct-red) 16%, transparent);
+}
+
+.ct-btn-danger-solid {
+  background: var(--ct-red);
+  color: var(--ct-bg);
+  border: 1px solid transparent;
+}
+
+.ct-btn-danger-solid:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ct-red) 88%, var(--ct-fg));
+}
+
+.ct-btn-danger-solid:disabled {
+  opacity: 0.45;
 }
 
 .ct-btn-capsule,

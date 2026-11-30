@@ -16,7 +16,7 @@ const team: TeamCloseResource = {
 };
 
 describe("workspace close confirmation", () => {
-  it("lists Team members, crons, lanes, and incomplete-close warnings", async () => {
+  it("lists warnings, Team group summary, members, jobs, blueprints, and lanes while suppressing empty groups", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -25,6 +25,7 @@ describe("workspace close confirmation", () => {
         root.render(
           <WorkspaceCloseConfirmDialog
             workspaceName="Project"
+            tabCount={4}
             agentTitles={[]}
             blueprints={["Tab owned pipeline"]}
             teams={[team]}
@@ -34,22 +35,35 @@ describe("workspace close confirmation", () => {
           />,
         );
       });
-      expect(host.textContent).toContain("Team members (1)");
-      expect(host.textContent).toContain("API Worker (Worker)");
-      expect(host.textContent).toContain("Daily check");
-      expect(host.textContent).toContain("Daily deploy");
-      expect(host.textContent).toContain("Tab owned pipeline");
-      expect(host.textContent).toContain("API plan: Add route");
-      expect(host.textContent).toContain("Warnings (2)");
-      expect(host.textContent).toContain("A remote Team member remains on Neighbor.");
-      expect(host.textContent).toContain("A dirty lane will be retained.");
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Close Project"]');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.textContent).toContain("Close Project?");
+      expect(dialog?.textContent).toContain("Its 4 tabs close and running agents stop.");
+      const warnings = dialog?.querySelector('[aria-label="Workspace close warnings"]');
+      expect(warnings?.textContent).toContain("A remote Team member remains on Neighbor.");
+      expect(warnings?.textContent).toContain("A dirty lane will be retained.");
+      const teamGroup = dialog?.querySelector('[data-testid="close-group-team-team-1"]');
+      expect(teamGroup?.getAttribute("data-count")).toBe("4");
+      expect(teamGroup?.textContent).toContain("API Team");
+      expect(teamGroup?.textContent).toContain("1 agent · 1 job · 1 blueprint · 1 lane");
+      expect(teamGroup?.querySelector('[data-kind="Worker"]')?.textContent).toContain("API Worker");
+      expect(teamGroup?.textContent).not.toContain("(Worker)");
+      expect(teamGroup?.textContent).toContain("Daily check");
+      expect(teamGroup?.textContent).toContain("Daily deploy");
+      expect(teamGroup?.textContent).toContain("API plan: Add route");
+      expect(teamGroup?.textContent).toContain("Clean lanes are removed. Lanes with unmerged work are kept.");
+      expect(dialog?.querySelector('[data-testid="close-group-blueprints"]')?.textContent).toContain("Tab owned pipeline");
+      expect(dialog?.querySelector('[data-testid="close-group-other-agents"]')).toBeNull();
+      expect(dialog?.querySelector('[data-testid="close-group-jobs"]')).toBeNull();
+      expect(dialog?.textContent).not.toContain("Other agent tabs (0)");
+      expect(dialog?.textContent).not.toContain("Crons (0)");
     } finally {
       await act(async () => root.unmount());
       host.remove();
     }
   });
 
-  it("names both the workspace and machine for a remote close", async () => {
+  it("names both the workspace and machine for a remote close and omits empty body", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -59,6 +73,7 @@ describe("workspace close confirmation", () => {
           <WorkspaceCloseConfirmDialog
             workspaceName="Project"
             machineName="Desk · 1234abcd"
+            tabCount={2}
             agentTitles={[]}
             teams={[]}
             onConfirm={() => {}}
@@ -66,8 +81,40 @@ describe("workspace close confirmation", () => {
           />,
         );
       });
-      expect(host.querySelector('[role="dialog"][aria-label="Close Project on Desk · 1234abcd"]')).not.toBeNull();
-      expect(host.textContent).toContain("Project · Desk · 1234abcd");
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Close Project on Desk · 1234abcd"]');
+      expect(dialog).not.toBeNull();
+      expect(dialog?.textContent).toContain("Close Project?");
+      expect(dialog?.textContent).toContain("Workspace");
+      expect(dialog?.textContent).toContain("Desk · 1234abcd");
+      expect(dialog?.textContent).toContain("Its 2 tabs close.");
+      expect(dialog?.querySelector('[data-testid="close-confirm-body"]')).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("renders a single headerless group for a simple one-agent workspace", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <WorkspaceCloseConfirmDialog
+            workspaceName="Solo"
+            agentTitles={["Claude"]}
+            teams={[]}
+            onConfirm={() => {}}
+            onCancel={() => {}}
+          />,
+        );
+      });
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+      const group = dialog?.querySelector('[data-testid="close-group-other-agents"]');
+      expect(group?.getAttribute("data-count")).toBe("1");
+      expect(group?.textContent).toContain("Claude");
+      expect(group?.textContent).not.toContain("Other agents");
     } finally {
       await act(async () => root.unmount());
       host.remove();

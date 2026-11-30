@@ -140,6 +140,7 @@
   "src/components/Notifications/notificationDeepLink.test.tsx",
   "src/components/Notifications/notification_status_row_truncation.test.tsx",
   "src/lib/scrollActivity.test.ts",
+  "src/components/shared/CloseConfirmDialog.test.tsx",
   "src/components/Sidebar/GroupCloseConfirmDialog.closeInventory.test.tsx",
   "src/components/Sidebar/WorkspaceCloseConfirmDialog.test.tsx",
   "src/components/Sidebar/useRemoteWorkspaceClose.test.tsx",

@@ -20,10 +20,20 @@ function setupDom() {
   const window = new Window({ url: "http://localhost/" });
   Object.defineProperty(globalThis, "window", { value: window, configurable: true });
   Object.defineProperty(globalThis, "document", { value: window.document, configurable: true });
-  Object.defineProperty(globalThis, "HTMLElement", { value: window.HTMLElement, configurable: true });
-  Object.defineProperty(globalThis, "Element", { value: window.Element, configurable: true });
-  Object.defineProperty(globalThis, "Node", { value: window.Node, configurable: true });
-  Object.defineProperty(globalThis, "Event", { value: window.Event, configurable: true });
+  Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
+  for (const name of [
+    "HTMLElement",
+    "HTMLInputElement",
+    "SVGElement",
+    "Element",
+    "Node",
+    "Event",
+    "KeyboardEvent",
+    "MouseEvent",
+    "FocusEvent",
+  ] as const) {
+    Object.defineProperty(globalThis, name, { value: window[name], configurable: true });
+  }
 }
 
 async function render(ui: React.ReactElement): Promise<{ host: HTMLDivElement; root: Root }> {
@@ -47,7 +57,7 @@ function member(
 setupDom();
 
 test("summary counts BY SECTION — 1 manager, N workers", async () => {
-  const { root } = await render(
+  const { root, host } = await render(
     <GroupCloseConfirmDialog
       orchestratorTitle="Orchestrator"
       members={[
@@ -61,14 +71,17 @@ test("summary counts BY SECTION — 1 manager, N workers", async () => {
   );
   const summary = document.querySelector('[data-testid="group-close-summary"]');
   assert(summary, "summary line present");
-  assert(summary!.textContent?.includes("1 manager"), `singular manager: ${summary!.textContent}`);
-  assert(summary!.textContent?.includes("2 workers"), `plural workers: ${summary!.textContent}`);
-  assert(summary!.textContent?.includes("4 Tabs"), "total Tabs = orchestrator + 3 members");
+  assert(
+    summary.textContent === "This closes 4 tabs: the Orchestrator, 1 manager, 2 workers.",
+    `unexpected summary: ${summary.textContent}`,
+  );
+  assert(document.body.textContent?.includes("Close Orchestrator's group?"), "group title names orchestrator");
   await act(async () => root.unmount());
+  host.remove();
 });
 
 test("worker-only group omits the managers clause", async () => {
-  const { root } = await render(
+  const { root, host } = await render(
     <GroupCloseConfirmDialog
       orchestratorTitle="Orchestrator"
       members={[member("w1", "Worker", null), member("w2", "Worker", null)]}
@@ -77,30 +90,38 @@ test("worker-only group omits the managers clause", async () => {
     />,
   );
   const summary = document.querySelector('[data-testid="group-close-summary"]');
-  assert(summary!.textContent?.includes("2 workers"), "workers counted");
-  assert(!summary!.textContent?.includes("manager"), "no managers clause");
+  assert(summary?.textContent?.includes("2 workers"), "workers counted");
+  assert(!summary?.textContent?.includes("manager"), "no managers clause");
   await act(async () => root.unmount());
+  host.remove();
 });
 
-test("Team mode names the Team action and counts only Team tabs", async () => {
-  const { root } = await render(
+test("Team mode names the Team action, focuses Cancel, and suppresses empty groups", async () => {
+  const { root, host } = await render(
     <GroupCloseConfirmDialog
       mode="team"
       orchestratorTitle="QA fixtures"
-      members={[member("manager", "Orchestrator", null), member("worker", "Worker", null)]}
+      members={[member("worker", "Worker", null), member("manager", "Orchestrator", null)]}
       onConfirm={() => {}}
       onCancel={() => {}}
     />,
   );
-  assert(document.body.textContent?.includes("Close QA fixtures?"), "Team confirmation names the Team in its title");
+  const text = document.body.textContent ?? "";
+  assert(text.includes("Close QA fixtures?"), "Team confirmation names the Team in its title");
   assert(document.querySelector('[role="dialog"]')?.getAttribute("aria-label") === "Close Team", "Team dialog exposes Close Team label");
-  assert(document.body.textContent?.includes("all 2 Team tabs"), "Team count excludes synthetic root");
-  assert(document.querySelector('[data-testid="group-close-confirm-button"]')?.textContent?.includes("Close Team"), "Team confirm action is explicit");
+  assert(text.includes("Its 2 tabs close and their agents stop."), "Team consequence sentence matches spec");
+  assert(document.querySelector('[data-testid="group-close-confirm-button"]')?.textContent?.trim() === "Close Team", "Team confirm action is explicit");
+  assert(!text.includes("Crons (0)") && !text.includes("Lanes (0)") && !text.includes("Running Blueprints (0)"), "empty groups never render");
+  assert(document.activeElement?.textContent?.trim() === "Cancel", "default focus lands on Cancel");
+  const rows = [...document.querySelectorAll<HTMLElement>("[data-kind]")];
+  assert(rows[0]?.getAttribute("data-kind") === "Orchestrator", "Orchestrator sorts first");
+  assert(rows[1]?.getAttribute("data-kind") === "Worker", "Worker sorts after Orchestrator");
   await act(async () => root.unmount());
+  host.remove();
 });
 
-test("Team close inventory lists its crons and lanes", async () => {
-  const { root } = await render(
+test("Team close inventory lists Jobs, Blueprints, and Lanes with caption", async () => {
+  const { root, host } = await render(
     <GroupCloseConfirmDialog
       mode="team"
       orchestratorTitle="QA fixtures"
@@ -112,12 +133,44 @@ test("Team close inventory lists its crons and lanes", async () => {
       onCancel={() => {}}
     />,
   );
-  assert(document.body.textContent?.includes("Crons (1)"), "cron count appears");
-  assert(document.body.textContent?.includes("Daily review"), "cron name appears");
-  assert(document.body.textContent?.includes("Echo pipeline"), "running Blueprint appears");
-  assert(document.body.textContent?.includes("Lanes (1)"), "lane count appears");
-  assert(document.body.textContent?.includes("API plan: Add route"), "lane name appears");
+  const text = document.body.textContent ?? "";
+  assert(document.querySelector('[data-testid="close-group-agents"]')?.getAttribute("data-count") === "1", "agents group rendered");
+  assert(document.querySelector('[data-testid="close-group-jobs"]')?.getAttribute("data-count") === "1", "jobs group rendered");
+  assert(document.querySelector('[data-testid="close-group-blueprints"]')?.getAttribute("data-count") === "1", "blueprints group rendered");
+  assert(document.querySelector('[data-testid="close-group-lanes"]')?.getAttribute("data-count") === "1", "lanes group rendered");
+  assert(text.includes("Daily review"), "job name appears");
+  assert(text.includes("Echo pipeline"), "running Blueprint appears");
+  assert(text.includes("API plan: Add route"), "lane name appears");
+  assert(text.includes("Clean lanes are removed. Lanes with unmerged work are kept."), "lanes caption appears");
+  assert(!text.includes("(Worker)"), "no parentheses around kind labels");
   await act(async () => root.unmount());
+  host.remove();
+});
+
+test("Team error keeps disabled Close Team in footer and puts Retry + Details in body", async () => {
+  let retried = 0;
+  const { root, host } = await render(
+    <GroupCloseConfirmDialog
+      mode="team"
+      orchestratorTitle="QA fixtures"
+      members={[member("worker", "Worker", null)]}
+      error="HTTP 503: daemon busy"
+      onRetry={() => { retried += 1; }}
+      onConfirm={() => {}}
+      onCancel={() => {}}
+    />,
+  );
+  const confirmBtn = document.querySelector<HTMLButtonElement>('[data-testid="group-close-confirm-button"]');
+  assert(confirmBtn && confirmBtn.disabled && confirmBtn.textContent?.trim() === "Close Team", "Close Team stays present and disabled");
+  const alert = document.querySelector('[role="alert"]');
+  assert(alert?.textContent?.includes("Couldn't check this Team's jobs and lanes."), "friendly error copy shown");
+  assert(alert?.querySelector("details")?.textContent?.includes("HTTP 503: daemon busy"), "raw error inside Details");
+  const retryBtn = [...(alert?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((btn) => btn.textContent?.trim() === "Retry");
+  assert(retryBtn, "Retry lives in body");
+  await act(async () => retryBtn.click());
+  assert(retried === 1, "Retry callback invoked");
+  await act(async () => root.unmount());
+  host.remove();
 });
 
 async function main() {

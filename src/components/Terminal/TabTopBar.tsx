@@ -359,7 +359,8 @@ export function TabTopBar({
       </div>
       {providerSwitchDialog}
       {closeBlueprints && tabMenu && <BlueprintOwnerCloseDialog
-        owner={`Tab ${menuTab?.title ?? "Tab"}`}
+        owner={menuTab?.title ?? "Tab"}
+        machineName={usagePeerId ? generals.find((general) => general.peerId === usagePeerId)?.name : undefined}
         blueprints={closeBlueprints}
         onCancel={() => setCloseBlueprints(null)}
         onConfirm={() => { setCloseBlueprints(null); tabMenu.onClose?.(); }}

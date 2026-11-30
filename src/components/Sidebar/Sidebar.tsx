@@ -186,6 +186,7 @@ export const Sidebar = memo(function Sidebar({
   const [pendingWorkspaceClose, setPendingWorkspaceClose] = useState<{
     id: string;
     name: string;
+    tabCount: number;
     agentTitles: string[];
     blueprints: string[];
     teams: TeamCloseResource[];
@@ -274,7 +275,7 @@ export const Sidebar = memo(function Sidebar({
     if (!workspace) return;
     try {
       const inventory = await readTeamClosePlanMetadata(workspaceId, null);
-      setPendingWorkspaceClose({ id: workspaceId, name: workspace.name, ...inventory });
+      setPendingWorkspaceClose({ id: workspaceId, name: workspace.name, tabCount: workspace.tabs.length, ...inventory });
     } catch (error) {
       createNoticePublisher({ upsertToast })({ kind: "toast", tabId: null,
         workspaceId,
@@ -543,6 +544,7 @@ export const Sidebar = memo(function Sidebar({
         title: tab.title || "Tab",
         role: tab.role ?? null,
         roleProfile: tab.role_profile ?? null,
+        agentType: tab.agent_type ?? null,
       }));
     await readTeamClosePreview({ id: teamId, workspaceId, name: team?.name?.trim() || "Team", members });
   }, [readTeamClosePreview, state.tabs, state.teams, state.workspaces]);
@@ -1131,6 +1133,7 @@ export const Sidebar = memo(function Sidebar({
       {pendingWorkspaceClose && (
         <WorkspaceCloseConfirmDialog
           workspaceName={pendingWorkspaceClose.name}
+          tabCount={pendingWorkspaceClose.tabCount}
           agentTitles={pendingWorkspaceClose.agentTitles}
           blueprints={pendingWorkspaceClose.blueprints}
           teams={pendingWorkspaceClose.teams}
@@ -1146,6 +1149,7 @@ export const Sidebar = memo(function Sidebar({
         <WorkspaceCloseConfirmDialog
           workspaceName={remoteWorkspaceClose.pending.workspaceName}
           machineName={remoteWorkspaceClose.pending.machineName}
+          tabCount={observedWorkspace?.workspace.id === remoteWorkspaceClose.pending.workspaceId ? observedWorkspace.workspace.tabs.length : undefined}
           agentTitles={remoteWorkspaceClose.pending.agentTitles}
           crons={remoteWorkspaceClose.pending.crons}
           blueprints={remoteWorkspaceClose.pending.blueprints}
@@ -1157,7 +1161,8 @@ export const Sidebar = memo(function Sidebar({
       )}
       {pendingTabClose && (
         <BlueprintOwnerCloseDialog
-          owner={`Tab ${pendingTabClose.title}`}
+          owner={pendingTabClose.title}
+          machineName={(() => { const remote = parseCompositeTabId(pendingTabClose.tabId); return remote ? machineNameForPeer(remote.peerId) : undefined; })()}
           blueprints={pendingTabClose.blueprints}
           onCancel={() => setPendingTabClose(null)}
           onConfirm={() => {
