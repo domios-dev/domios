@@ -986,7 +986,11 @@ fn frontend_shell_contract_clean_reload_gets_a_fresh_document_generation() {
 fn resolved_window_browser_arguments_matches_main_window_configuration() {
     let mut context = tauri::test::mock_context(tauri::test::noop_assets());
     let configured = "--disable-features=opaque-feature --remote-debugging-port=9223";
-    context.config_mut().app.windows[0].additional_browser_args = Some(configured.into());
+    context.config_mut().app.windows = vec![tauri::utils::config::WindowConfig {
+        create: false,
+        additional_browser_args: Some(configured.into()),
+        ..Default::default()
+    }];
     let app = tauri::test::mock_builder().build(context).unwrap();
     app.manage(crate::ClientStartupOptions {
         local_webview_diagnostics: crate::LocalWebviewDiagnosticsMode::RequestedPort(9441),
