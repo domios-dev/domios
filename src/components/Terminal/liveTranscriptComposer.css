@@ -92,7 +92,7 @@
   line-height: 1;
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
   .ct-live-lock .ct-live-dot[data-live="true"] {
     animation: none;
   }

@@ -15,11 +15,13 @@ export interface LiveTranscriptOpenOptions {
   anchorRect?: RectLike | null;
 }
 
+export type LiveTranscriptIndicatorState = "listening" | "paused" | "off";
+
 export interface LiveTranscriptHostState {
   ownerId: string | null;
   locked: boolean;
   hasSession?: (tabId: string) => boolean;
-  isListening?: (tabId: string) => boolean;
+  indicatorState?: (tabId: string) => LiveTranscriptIndicatorState;
   canOpen: (tabId: string) => boolean;
   open: (tabId: string, options?: LiveTranscriptOpenOptions) => void;
 }

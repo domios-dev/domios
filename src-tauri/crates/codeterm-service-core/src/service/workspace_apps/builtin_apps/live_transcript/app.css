@@ -760,7 +760,7 @@ body {
   opacity: 0.82;
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
   .lt-dot[data-live="true"],
   .lt-concierge-bar[data-activity="reviewing"] .lt-status-dot {
     animation: none;

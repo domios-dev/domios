@@ -48,6 +48,7 @@ import {
   errorText,
   LiveTranscriptContext,
   useLiveTranscriptPanel,
+  type LiveTranscriptIndicatorState,
   type LiveTranscriptOpenOptions,
 } from "./useLiveTranscriptPanel";
 import { useLiveTranscriptCapture } from "./voice/useLiveTranscriptCapture";
@@ -136,7 +137,7 @@ export function LiveTranscriptHost({ children }: { children: ReactNode }) {
   allAppsRef.current = allApps.active;
   const [autoStartByTab, setAutoStartByTab] = useState<Record<string, number>>({});
   const [activeCaptureByTab, setActiveCaptureByTab] = useState<Record<string, boolean>>({});
-  const [listeningByTab, setListeningByTab] = useState<Record<string, boolean>>({});
+  const [indicatorByTab, setIndicatorByTab] = useState<Record<string, LiveTranscriptIndicatorState>>({});
   const [lastOpenedTabId, setLastOpenedTabId] = useState<string | null>(null);
   const pendingOpenRef = useRef<Map<string, Promise<ActiveAppInstance | null>>>(new Map());
 
@@ -175,22 +176,25 @@ export function LiveTranscriptHost({ children }: { children: ReactNode }) {
     [boundSessions],
   );
 
-  const reportCaptureState = useCallback((tabId: string, active: boolean, listening: boolean) => {
-    setActiveCaptureByTab((prev) => {
-      if (Boolean(prev[tabId]) === active) return prev;
-      const next = { ...prev };
-      if (active) next[tabId] = true;
-      else delete next[tabId];
-      return next;
-    });
-    setListeningByTab((prev) => {
-      if (Boolean(prev[tabId]) === listening) return prev;
-      const next = { ...prev };
-      if (listening) next[tabId] = true;
-      else delete next[tabId];
-      return next;
-    });
-  }, []);
+  const reportCaptureState = useCallback(
+    (tabId: string, active: boolean, indicator: LiveTranscriptIndicatorState) => {
+      setActiveCaptureByTab((prev) => {
+        if (Boolean(prev[tabId]) === active) return prev;
+        const next = { ...prev };
+        if (active) next[tabId] = true;
+        else delete next[tabId];
+        return next;
+      });
+      setIndicatorByTab((prev) => {
+        if ((prev[tabId] ?? "off") === indicator) return prev;
+        const next = { ...prev };
+        if (indicator === "off") delete next[tabId];
+        else next[tabId] = indicator;
+        return next;
+      });
+    },
+    [],
+  );
 
   const lockedOwnerId = useMemo(() => {
     for (const entry of boundSessions) {
@@ -212,7 +216,7 @@ export function LiveTranscriptHost({ children }: { children: ReactNode }) {
       ownerId,
       locked: Boolean(lockedOwnerId),
       hasSession: (tabId: string) => sessionTabIds.has(tabId),
-      isListening: (tabId: string) => Boolean(listeningByTab[tabId]),
+      indicatorState: (tabId: string): LiveTranscriptIndicatorState => indicatorByTab[tabId] ?? "off",
       canOpen,
       open(tabId: string, options?: LiveTranscriptOpenOptions) {
         if (!canOpen(tabId)) return;
@@ -255,7 +259,7 @@ export function LiveTranscriptHost({ children }: { children: ReactNode }) {
         pendingOpenRef.current.set(tabId, launching);
       },
     };
-  }, [listeningByTab, lockedOwnerId, ownerId, sessionTabIds, store]);
+  }, [indicatorByTab, lockedOwnerId, ownerId, sessionTabIds, store]);
 
   return (
     <LiveTranscriptContext.Provider value={context}>
@@ -285,7 +289,7 @@ function LiveTranscriptAppController({
   tab: Tab;
   identity: string;
   autoStartCount: number;
-  onCaptureState: (tabId: string, active: boolean, listening: boolean) => void;
+  onCaptureState: (tabId: string, active: boolean, indicator: LiveTranscriptIndicatorState) => void;
 }) {
   const store = useMuxStateStore();
   const tabs = useMuxSelector((state) => state.tabs);
@@ -306,12 +310,17 @@ function LiveTranscriptAppController({
   });
 
   const active = capture.phase === "recording" || capture.phase === "starting" || capture.phase === "pausing";
-  const listening = capture.phase === "recording" || capture.phase === "starting";
+  const indicator: LiveTranscriptIndicatorState =
+    capture.phase === "recording" || capture.phase === "starting"
+      ? "listening"
+      : capture.phase === "paused" || capture.phase === "pausing"
+        ? "paused"
+        : "off";
 
   useLayoutEffect(() => {
-    onCaptureState(tab.id, active, listening);
-    return () => onCaptureState(tab.id, false, false);
-  }, [active, listening, onCaptureState, tab.id]);
+    onCaptureState(tab.id, active, indicator);
+    return () => onCaptureState(tab.id, false, "off");
+  }, [active, indicator, onCaptureState, tab.id]);
 
   const view = useLiveTranscriptPanel({
     api,

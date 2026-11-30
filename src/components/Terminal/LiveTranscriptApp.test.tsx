@@ -337,6 +337,13 @@ async function mountWorkspaceHarness() {
         <button type="button" data-testid="switch-tab-b" onClick={() => setActiveTabId(tabB.id)}>
           Switch to B
         </button>
+        <button
+          type="button"
+          data-testid="open-idle"
+          onClick={() => transcript?.open(activeTabId, { autostart: false, anchorRect })}
+        >
+          Open Idle
+        </button>
         <div data-testid="sidebar-attachments">
           {active.map((app) => (
             <WorkspaceAppAttachmentRow
@@ -586,7 +593,7 @@ describe("Live Transcript built-in Workspace App", () => {
     expect(workspaceAppWindowStore.isDetached(appId)).toBe(true);
     expect(captureControls.byTab.get("tab-a")?.phase).toBe("recording");
 
-    // Pause via intercepted action pauses capture cleanly.
+    // Pause via intercepted action pauses capture cleanly and leaves static muted row dot.
     await act(async () => {
       const pausePayload = {
         protocol: DOMIOS_APP_PROTOCOL,
@@ -599,5 +606,24 @@ describe("Live Transcript built-in Workspace App", () => {
       dispatchLiveTranscriptAction(appId, pausePayload.action, pausePayload.payload);
     });
     expect(captureControls.byTab.get("tab-a")?.phase).toBe("paused");
+    const pausedDot = document.querySelector<HTMLElement>('[data-testid="live-transcript-row-dot"]');
+    expect(pausedDot).not.toBeNull();
+    expect(pausedDot?.dataset.live).toBe("false");
+  });
+
+  it("hides the sidebar row dot when Live Transcript is off", async () => {
+    await mountWorkspaceHarness();
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="open-idle"]')?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const attachmentRow = document.querySelector<HTMLElement>('[data-testid="workspace-app-attachment-row"]');
+    expect(attachmentRow).not.toBeNull();
+    expect(captureControls.byTab.get("tab-a")?.phase).toBe("idle");
+    expect(attachmentRow?.querySelector('[data-testid="live-transcript-row-dot"]')).toBeNull();
   });
 });

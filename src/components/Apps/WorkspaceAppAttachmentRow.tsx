@@ -47,11 +47,11 @@ export function WorkspaceAppAttachmentRow({
   const controllerTabId = resolvedScope.kind === "tab" ? resolvedScope.tab_id : app.controller_tab_id;
   const transcript = useLiveTranscriptHost();
   const isLiveTranscript = isLiveTranscriptApp(app);
-  const isLiveListening = Boolean(
-    isLiveTranscript &&
-      controllerTabId &&
-      (transcript?.isListening?.(controllerTabId) ?? (transcript?.locked && transcript.ownerId === controllerTabId)),
-  );
+  const liveIndicator =
+    isLiveTranscript && controllerTabId
+      ? (transcript?.indicatorState?.(controllerTabId) ??
+        (transcript?.locked && transcript.ownerId === controllerTabId ? "listening" : "off"))
+      : "off";
   const menuItems = buildRunningAppMenuItems({
     app,
     workspaceId: app.workspace_id || workspaceId,
@@ -99,11 +99,11 @@ export function WorkspaceAppAttachmentRow({
             >
               {app.title}
             </span>
-            {isLiveTranscript && (
+            {liveIndicator !== "off" && (
               <span
                 className="workspace-app-attachment-live-dot"
                 data-testid="live-transcript-row-dot"
-                data-live={isLiveListening ? "true" : "false"}
+                data-live={liveIndicator === "listening" ? "true" : "false"}
                 aria-hidden="true"
               />
             )}

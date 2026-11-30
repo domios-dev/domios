@@ -254,7 +254,7 @@
   animation: ct-run-breathe 1.6s var(--ct-ease-liquid-breathe, cubic-bezier(0.42, 0, 0.58, 1)) infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
   .workspace-app-attachment-live-dot[data-live="true"] {
     animation: none;
   }
