@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useRef } from "react";
 import { workspaceAppsSelectionStore } from "../../lib/workspaceApps";
-import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
-import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+import {
+  appSurface,
+  parseSurfaceKey,
+  surfaceKey,
+  type SurfaceRef,
+  type SurfaceWindowMode,
+} from "./surfaceWindowModel";
+import { surfaceWindowStore } from "./workspaceAppWindowStore";
 
 export const FOCUS_RING_ANIMATION_NAME = "app-surface-focus-ring";
 
 interface PendingFocusRequest {
-  appId: string;
+  surfaceKey: string;
   seq: number;
 }
 
-function playOneShotFocusHighlight(surface: HTMLElement): void {
+export function playOneShotFocusHighlight(surface: HTMLElement): void {
   const existingCleanup = (
     surface as HTMLElement & { __ctFocusHighlightCleanup?: () => void }
   ).__ctFocusHighlightCleanup;
@@ -44,7 +50,7 @@ function playOneShotFocusHighlight(surface: HTMLElement): void {
   surface.dataset.appFocusHighlight = "true";
 }
 
-function moveKeyboardFocusToSurface(surface: HTMLElement): void {
+export function moveKeyboardFocusToSurface(surface: HTMLElement): void {
   const iframe = surface.querySelector<HTMLIFrameElement>("iframe");
   if (iframe && typeof iframe.focus === "function") {
     iframe.focus({ preventScroll: true });
@@ -55,69 +61,94 @@ function moveKeyboardFocusToSurface(surface: HTMLElement): void {
   }
 }
 
-export function useWorkspaceAppFocus(options: {
-  onFocusDockedOrFloating: (workspaceId: string, appId: string) => void;
-}) {
+export function useSurfaceWindowFocus() {
   const surfaceMapRef = useRef<Map<string, HTMLElement>>(new Map());
   const pendingFocusRef = useRef<PendingFocusRequest | null>(null);
-  const onFocusRef = useRef(options.onFocusDockedOrFloating);
-  onFocusRef.current = options.onFocusDockedOrFloating;
 
-  const registerSurfaceElement = useCallback((appId: string, node: HTMLElement | null) => {
+  const registerSurfaceByKey = useCallback((key: string, node: HTMLElement | null) => {
     const map = surfaceMapRef.current;
     if (node) {
-      map.set(appId, node);
+      map.set(key, node);
     } else {
-      const prev = map.get(appId);
+      const prev = map.get(key);
       if (prev) {
         (prev as HTMLElement & { __ctFocusHighlightCleanup?: () => void })
           .__ctFocusHighlightCleanup?.();
       }
-      map.delete(appId);
+      map.delete(key);
     }
   }, []);
 
-  const focusSurfaceNow = useCallback((appId: string, mode: WorkspaceAppWindowMode) => {
+  const focusSurfaceByKeyNow = useCallback((key: string, mode: SurfaceWindowMode) => {
     if (mode !== "docked" && mode !== "floating") return;
     if (mode === "floating") {
-      workspaceAppWindowStore.bringToFront(appId);
+      surfaceWindowStore.bringSurfaceToFront(parseSurfaceKey(key));
     }
-    const surface = surfaceMapRef.current.get(appId);
+    const surface = surfaceMapRef.current.get(key);
     if (!surface || !surface.isConnected) return;
     moveKeyboardFocusToSurface(surface);
     playOneShotFocusHighlight(surface);
   }, []);
 
-  useEffect(() => {
-    return workspaceAppsSelectionStore.subscribeActivation(({ workspaceId, appId, seq }) => {
-      const mode = workspaceAppWindowStore.get().entries[appId]?.mode;
-      if (mode !== "docked" && mode !== "floating") return;
-      pendingFocusRef.current = { appId, seq };
-      onFocusRef.current(workspaceId, appId);
-      // Surface may already be mounted and visible; focus & highlight immediately.
-      const surface = surfaceMapRef.current.get(appId);
-      if (surface && surface.isConnected && surface.style.display !== "none") {
+  const requestSurfaceFocus = useCallback(
+    (surface: SurfaceRef, seq: number, onActivate?: () => void): boolean => {
+      const key = surfaceKey(surface);
+      const mode = surfaceWindowStore.getSurfaceEntry(surface)?.mode;
+      if (mode !== "docked" && mode !== "floating") return false;
+      pendingFocusRef.current = { surfaceKey: key, seq };
+      onActivate?.();
+      const node = surfaceMapRef.current.get(key);
+      if (node && node.isConnected && node.style.display !== "none") {
         pendingFocusRef.current = null;
-        focusSurfaceNow(appId, mode);
+        focusSurfaceByKeyNow(key, mode);
       }
-    });
-  }, [focusSurfaceNow]);
+      return true;
+    },
+    [focusSurfaceByKeyNow],
+  );
 
-  // If the surface was hidden (e.g. switching from Settings back to workspace), flush once mounted & visible.
-  const flushPendingFocus = useCallback(
-    (appId: string, mode: WorkspaceAppWindowMode, visible: boolean) => {
+  const flushPendingSurfaceFocus = useCallback(
+    (key: string, mode: SurfaceWindowMode, visible: boolean) => {
       if (!visible) return;
       const pending = pendingFocusRef.current;
-      if (!pending || pending.appId !== appId) return;
+      if (!pending || pending.surfaceKey !== key) return;
       pendingFocusRef.current = null;
-      focusSurfaceNow(appId, mode);
+      focusSurfaceByKeyNow(key, mode);
     },
-    [focusSurfaceNow],
+    [focusSurfaceByKeyNow],
   );
 
   return {
-    registerSurfaceElement,
-    focusSurfaceNow,
-    flushPendingFocus,
+    registerSurfaceByKey,
+    focusSurfaceByKeyNow,
+    requestSurfaceFocus,
+    flushPendingSurfaceFocus,
+  };
+}
+
+export function useWorkspaceAppFocus(options: {
+  onFocusDockedOrFloating: (workspaceId: string, appId: string) => void;
+}) {
+  const {
+    registerSurfaceByKey,
+    focusSurfaceByKeyNow,
+    requestSurfaceFocus,
+    flushPendingSurfaceFocus,
+  } = useSurfaceWindowFocus();
+  const onFocusRef = useRef(options.onFocusDockedOrFloating);
+  onFocusRef.current = options.onFocusDockedOrFloating;
+
+  useEffect(() => {
+    return workspaceAppsSelectionStore.subscribeActivation(({ workspaceId, appId, seq }) => {
+      requestSurfaceFocus(appSurface(appId), seq, () => {
+        onFocusRef.current(workspaceId, appId);
+      });
+    });
+  }, [requestSurfaceFocus]);
+
+  return {
+    registerSurfaceElement: registerSurfaceByKey,
+    focusSurfaceNow: focusSurfaceByKeyNow,
+    flushPendingFocus: flushPendingSurfaceFocus,
   };
 }
