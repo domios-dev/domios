@@ -382,6 +382,7 @@ export function ScopedAppsSidebarSection({
       data-app-scope={scopeKey}
       data-drop-over={dropHighlight ? "true" : undefined}
       data-app-card-target={appCardTargetAttr}
+      data-app-card-scope={appCardTargetAttr ? "" : undefined}
       className={`sidebar-team-section scoped-apps-section min-w-0${isDraggingForeignApp || detachedTarget ? " is-drop-ready" : ""}${dropHighlight ? " is-drop-over" : ""}`}
     >
       {items.length > 0 && (

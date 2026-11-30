@@ -22,6 +22,7 @@ import {
   type TabSessionActionView,
 } from "./tabSessionActions";
 import { TELEGRAM_THREAD_LABELS, telegramThreadHint, type TelegramThreadMenuState } from "./telegramThreadActions";
+import type { DockMoveDirection, SurfaceWindowMode } from "../Apps/surfaceWindowModel";
 
 export type TabMenuSurface = "sidebar" | "header";
 
@@ -40,6 +41,11 @@ const SURFACES: Record<TabMenuSurface, SurfaceCapabilities> = {
 export const TAB_MENU_LABELS = {
   menu: "Tab actions",
   rename: "Rename",
+  floatTab: "Float tab",
+  dockRight: "Dock right",
+  returnToFull: "Return to full tab",
+  moveUpInDock: "Move up in dock",
+  moveDownInDock: "Move down in dock",
   makeOrchestrator: "Make Orchestrator",
   makePlanner: "Make Planner",
   replaceOrchestrator: "Replace Orchestrator",
@@ -64,6 +70,12 @@ function modelHint(providerName: string): string {
 export type TabMenuAction =
   | { type: "switchAccount"; accountId: string }
   | { type: "rename" }
+  | { type: "floatTab" }
+  | { type: "dockRight" }
+  | { type: "returnToFull" }
+  | { type: "moveDocked"; direction: DockMoveDirection }
+  | { type: "openDocuments" }
+  | { type: "openChanges" }
   | { type: "makeOrchestrator" }
   | { type: "makePlanner"; planId: string }
   | { type: "switchModel"; view: TabModelMenuView; modelId: string }
@@ -83,6 +95,13 @@ export type TabMenuAction =
 
 export type TabMenuGlyph =
   | "rename"
+  | "floatTab"
+  | "dockRight"
+  | "returnToFull"
+  | "moveUp"
+  | "moveDown"
+  | "documents"
+  | "changes"
   | "fork"
   | "role"
   | "model"
@@ -203,6 +222,17 @@ export interface TabMenuContext {
   orchestrators: Tab[] | undefined;
 }
 
+export interface TabMenuWindowState {
+  mode: SurfaceWindowMode;
+  dockedIndex?: number;
+  dockedCount?: number;
+}
+
+export interface TabMenuNarrowPanels {
+  documentsLabel?: string;
+  changesLabel?: string;
+}
+
 export interface TabMenuInput extends TabMenuContext {
   tab: Tab;
   surface: TabMenuSurface;
@@ -212,6 +242,8 @@ export interface TabMenuInput extends TabMenuContext {
   pluginTabMenu: PluginTabMenuState;
   telegramThread: TelegramThreadMenuState | null;
   busy?: { reconnecting: boolean; restarting: boolean };
+  window?: TabMenuWindowState;
+  narrowPanels?: TabMenuNarrowPanels;
 }
 
 function modelSubmenu({ tab, descriptor, status }: TabMenuInput): TabMenuSubmenuEntry | null {
@@ -414,12 +446,133 @@ export function unavailableTabMenu(
   });
 }
 
+function windowItems(window?: TabMenuWindowState): TabMenuItemEntry[] {
+  if (!window) return [];
+  const { mode, dockedIndex, dockedCount = 0 } = window;
+  if (mode === "floating") {
+    return [
+      {
+        kind: "item",
+        id: "dock-right",
+        testId: "tab-menu-dock-right",
+        label: TAB_MENU_LABELS.dockRight,
+        icon: "dockRight",
+        action: { type: "dockRight" },
+      },
+      {
+        kind: "item",
+        id: "return-to-full",
+        testId: "tab-menu-return-full",
+        label: TAB_MENU_LABELS.returnToFull,
+        icon: "returnToFull",
+        action: { type: "returnToFull" },
+      },
+    ];
+  }
+  if (mode === "docked") {
+    const items: TabMenuItemEntry[] = [
+      {
+        kind: "item",
+        id: "float-tab",
+        testId: "tab-menu-float",
+        label: TAB_MENU_LABELS.floatTab,
+        icon: "floatTab",
+        action: { type: "floatTab" },
+      },
+      {
+        kind: "item",
+        id: "return-to-full",
+        testId: "tab-menu-return-full",
+        label: TAB_MENU_LABELS.returnToFull,
+        icon: "returnToFull",
+        action: { type: "returnToFull" },
+      },
+    ];
+    if (dockedCount > 1) {
+      const canMoveUp = typeof dockedIndex === "number" && dockedIndex > 0;
+      const canMoveDown = typeof dockedIndex === "number" && dockedIndex < dockedCount - 1;
+      items.push(
+        {
+          kind: "item",
+          id: "move-dock-up",
+          testId: "tab-menu-move-dock-up",
+          label: TAB_MENU_LABELS.moveUpInDock,
+          icon: "moveUp",
+          disabled: !canMoveUp,
+          action: canMoveUp ? { type: "moveDocked", direction: "up" } : null,
+        },
+        {
+          kind: "item",
+          id: "move-dock-down",
+          testId: "tab-menu-move-dock-down",
+          label: TAB_MENU_LABELS.moveDownInDock,
+          icon: "moveDown",
+          disabled: !canMoveDown,
+          action: canMoveDown ? { type: "moveDocked", direction: "down" } : null,
+        },
+      );
+    }
+    return items;
+  }
+  return [
+    {
+      kind: "item",
+      id: "float-tab",
+      testId: "tab-menu-float",
+      label: TAB_MENU_LABELS.floatTab,
+      icon: "floatTab",
+      action: { type: "floatTab" },
+    },
+    {
+      kind: "item",
+      id: "dock-right",
+      testId: "tab-menu-dock-right",
+      label: TAB_MENU_LABELS.dockRight,
+      icon: "dockRight",
+      action: { type: "dockRight" },
+    },
+  ];
+}
+
+function narrowPanelItems(narrowPanels?: TabMenuNarrowPanels): TabMenuItemEntry[] {
+  if (!narrowPanels) return [];
+  const items: TabMenuItemEntry[] = [];
+  if (narrowPanels.documentsLabel) {
+    items.push({
+      kind: "item",
+      id: "narrow-documents",
+      testId: "tab-menu-documents",
+      label: narrowPanels.documentsLabel,
+      icon: "documents",
+      action: { type: "openDocuments" },
+    });
+  }
+  if (narrowPanels.changesLabel) {
+    items.push({
+      kind: "item",
+      id: "narrow-changes",
+      testId: "tab-menu-changes",
+      label: narrowPanels.changesLabel,
+      icon: "changes",
+      action: { type: "openChanges" },
+    });
+  }
+  return items;
+}
+
 export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
   const { tab, activity } = input;
-  if (isReadOnlyTab(tab)) return input.canClose ? [{
-    kind: "item", id: "close", label: TAB_MENU_LABELS.closeTab, icon: "close",
-    danger: true, action: { type: "close" },
-  }] : [];
+  const winEntries = windowItems(input.window);
+  if (isReadOnlyTab(tab)) {
+    const readOnlyEntries: TabMenuEntry[] = [...winEntries];
+    if (input.canClose) {
+      readOnlyEntries.push({
+        kind: "item", id: "close", label: TAB_MENU_LABELS.closeTab, icon: "close",
+        danger: true, action: { type: "close" },
+      });
+    }
+    return readOnlyEntries;
+  }
   const session = tabSessionActionView(tab);
   const entries: TabMenuEntry[] = [];
   if (session.canReconnect) {
@@ -432,6 +585,8 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
       copyAction: session.sessionId ? { type: "copySessionId", sessionId: session.sessionId } : null,
     });
   }
+  entries.push(...narrowPanelItems(input.narrowPanels));
+  entries.push(...winEntries);
   if (input.canRename && !tab.protected) {
     entries.push({ kind: "item", id: "rename", testId: "tab-menu-rename", label: TAB_MENU_LABELS.rename, icon: "rename", action: { type: "rename" } });
   }

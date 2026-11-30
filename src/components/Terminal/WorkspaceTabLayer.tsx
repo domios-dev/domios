@@ -1,4 +1,12 @@
-import { type ComponentProps, memo, useCallback, useRef } from "react";
+import {
+  type CSSProperties,
+  type ComponentProps,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { useTabPrewarm } from "../../hooks/terminal/useTabPrewarm";
 import {
   needsBackendPrewarm,
@@ -15,9 +23,46 @@ import type {
 } from "../../lib/types";
 import { useMuxSelector } from "../../store/multiplexer";
 import type { ExtendedState } from "../../store/multiplexer/tree";
+import {
+  tabSurfaceFocusStore,
+  useSurfaceHostShell,
+} from "../Apps/surfaceHostContext";
+import {
+  DEFAULT_FLOATING_HEIGHT,
+  DEFAULT_FLOATING_WIDTH,
+  DEFAULT_VIEWPORT,
+  FLOATING_BASE_Z_INDEX,
+  getSurfaceEntry,
+  surfaceKey,
+  tabSurface,
+  type DockMoveDirection,
+  type DockRightPosition,
+  type FloatingSurfaceRect,
+  type FloatingWindowState,
+  type StickyEdgeAnchor,
+  type SurfaceWindowMode,
+  type ViewportSize,
+} from "../Apps/surfaceWindowModel";
+import { useSurfaceWindowFocus } from "../Apps/useWorkspaceAppFocus";
+import {
+  surfaceWindowStore,
+  useSurfaceWindowState,
+} from "../Apps/workspaceAppWindowStore";
+import "../Apps/appWindowMotion.css";
 import { WorkspacePaneState } from "../shared/FolderPaneState";
 import { TabContent } from "./TabContent";
+import { TabWindowContext, type TabWindowChromeState } from "./TabWindowChrome";
+import { resolveTabLayerVisibility } from "./tabWindowModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
+import { useTabWindowDrag } from "./useTabWindowDrag";
+
+function currentViewport(): ViewportSize {
+  if (typeof window === "undefined") return DEFAULT_VIEWPORT;
+  return {
+    width: window.innerWidth || DEFAULT_VIEWPORT.width,
+    height: window.innerHeight || DEFAULT_VIEWPORT.height,
+  };
+}
 
 // Selects its own tab so live telemetry re-renders only this tab's content.
 const MountedTabContent = memo(function MountedTabContent({
@@ -33,8 +78,15 @@ export function shouldMountWorkspaceTab(input: {
   isMainTab: boolean;
   prewarmed: boolean;
   isTranscriptOwner: boolean;
+  isWindowed?: boolean;
 }): boolean {
-  return input.isActiveTab || input.isMainTab || input.prewarmed || input.isTranscriptOwner;
+  return (
+    input.isActiveTab ||
+    input.isMainTab ||
+    input.prewarmed ||
+    input.isTranscriptOwner ||
+    input.isWindowed === true
+  );
 }
 
 export function useWorkspaceTabPrewarm(input: {
@@ -69,6 +121,308 @@ export function useWorkspaceTabPrewarm(input: {
   });
 }
 
+interface WorkspaceTabSurfaceItemProps {
+  tab: Tab;
+  workspaceId: string;
+  workspaceCwd: string | null;
+  isActiveTab: boolean;
+  isFocused: boolean;
+  workspaceViewActive: boolean;
+  workspaceCanvasVisible: boolean;
+  coveredByOverlay: boolean;
+  mode: SurfaceWindowMode;
+  floating: FloatingWindowState;
+  edgeAnchor: StickyEdgeAnchor | null;
+  onFocusTab: (tabId: string) => void;
+  onReturnTabToFull?: (workspaceId: string, tabId: string) => void;
+  onPtySpawned: (tabId: string, ptyId: string) => void;
+  onRegisterSurface: (key: string, node: HTMLElement | null) => void;
+  onFlushPendingFocus: (key: string, mode: SurfaceWindowMode, visible: boolean) => void;
+  theme: ThemeConfig;
+  fontConfig: FontConfig;
+  terminalConfig: TerminalConfigSettings;
+  usageEnabledByProvider: Record<string, boolean | undefined>;
+  api: ApiConfig;
+  uiFontScale: number;
+}
+
+function WorkspaceTabSurfaceItem({
+  tab,
+  workspaceId,
+  workspaceCwd,
+  isActiveTab,
+  isFocused,
+  workspaceViewActive,
+  workspaceCanvasVisible,
+  coveredByOverlay,
+  mode,
+  floating,
+  edgeAnchor,
+  onFocusTab,
+  onReturnTabToFull,
+  onPtySpawned,
+  onRegisterSurface,
+  onFlushPendingFocus,
+  theme,
+  fontConfig,
+  terminalConfig,
+  usageEnabledByProvider,
+  api,
+  uiFontScale,
+}: WorkspaceTabSurfaceItemProps) {
+  const tabId = tab.id;
+  const key = surfaceKey(tabSurface(tabId));
+  const surfaceNodeRef = useRef<HTMLDivElement | null>(null);
+  const shell = useSurfaceHostShell();
+  const dockedSlot = mode === "docked" ? (shell.dockedSlotsByKey.get(key) ?? null) : null;
+
+  const visibility = resolveTabLayerVisibility({
+    mode,
+    isActiveTab,
+    workspaceViewActive,
+    workspaceCanvasVisible,
+    coveredByOverlay,
+  });
+
+  useEffect(() => {
+    onFlushPendingFocus(key, mode, visibility.isVisible);
+  }, [key, mode, visibility.isVisible, onFlushPendingFocus]);
+
+  const handleRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      surfaceNodeRef.current = node;
+      onRegisterSurface(key, node);
+    },
+    [key, onRegisterSurface],
+  );
+
+  const handleBringToFront = useCallback(() => {
+    surfaceWindowStore.bringSurfaceToFront(tabSurface(tabId));
+  }, [tabId]);
+
+  const handleDockRight = useCallback(
+    (position?: DockRightPosition) => {
+      surfaceWindowStore.dockSurfaceRight(tabSurface(tabId), workspaceId, position, currentViewport());
+      onFocusTab(tabId);
+    },
+    [onFocusTab, tabId, workspaceId],
+  );
+
+  const handleStickFloating = useCallback(
+    (rect: FloatingSurfaceRect, anchor: StickyEdgeAnchor) => {
+      surfaceWindowStore.stickFloatingSurface(
+        tabSurface(tabId),
+        workspaceId,
+        rect,
+        anchor,
+        currentViewport(),
+        shell.getShellBounds(),
+      );
+      onFocusTab(tabId);
+    },
+    [onFocusTab, shell, tabId, workspaceId],
+  );
+
+  const handleFloat = useCallback(() => {
+    surfaceWindowStore.setSurfaceMode(tabSurface(tabId), workspaceId, "floating", currentViewport());
+    onFocusTab(tabId);
+  }, [onFocusTab, tabId, workspaceId]);
+
+  const handleReturnToFull = useCallback(() => {
+    surfaceWindowStore.undockSurfaceToFull(tabSurface(tabId), workspaceId, currentViewport());
+    if (onReturnTabToFull) {
+      onReturnTabToFull(workspaceId, tabId);
+    } else {
+      onFocusTab(tabId);
+    }
+  }, [onFocusTab, onReturnTabToFull, tabId, workspaceId]);
+
+  const handleMoveDocked = useCallback(
+    (direction: DockMoveDirection) => {
+      surfaceWindowStore.moveDockedSurfaceRight(tabSurface(tabId), direction);
+    },
+    [tabId],
+  );
+
+  const drag = useTabWindowDrag({
+    tabId,
+    workspaceId,
+    mode,
+    floating,
+    surfaceNodeRef,
+    getShellBounds: shell.getShellBounds,
+    onDockRight: handleDockRight,
+    onStickFloating: handleStickFloating,
+    onBringToFront: handleBringToFront,
+    onSnapPreviewChange: shell.onSnapPreviewChange,
+    onInteractionChange: shell.onInteractionChange,
+  });
+
+  const surfaceWidth =
+    mode === "floating"
+      ? floating.width
+      : mode === "docked"
+        ? (dockedSlot?.widthPx ?? shell.splitWidth)
+        : shell.shellBounds.width;
+
+  const windowChrome = useMemo<TabWindowChromeState>(
+    () => ({
+      mode,
+      isDragging: drag.dragging,
+      surfaceWidth,
+      dockedIndex: dockedSlot?.index,
+      dockedCount: mode === "docked" ? (dockedSlot?.count ?? shell.dockedCount) : shell.dockedCount,
+      onHeaderPointerDown: drag.handleHeaderPointerDown,
+      onDockRight: () => handleDockRight(),
+      onFloat: handleFloat,
+      onReturnToFull: handleReturnToFull,
+      onMoveDocked: handleMoveDocked,
+    }),
+    [
+      dockedSlot?.count,
+      dockedSlot?.index,
+      drag.dragging,
+      drag.handleHeaderPointerDown,
+      handleDockRight,
+      handleFloat,
+      handleMoveDocked,
+      handleReturnToFull,
+      mode,
+      shell.dockedCount,
+      surfaceWidth,
+    ],
+  );
+
+  const surfaceStyle = useMemo<CSSProperties>(() => {
+    if (mode === "floating") {
+      return {
+        position: "fixed",
+        left: `${floating.x}px`,
+        top: `${floating.y}px`,
+        width: `${floating.width}px`,
+        height: `${floating.height}px`,
+        zIndex: floating.zIndex,
+        opacity: 1,
+        pointerEvents: "auto",
+        visibility: "visible",
+      };
+    }
+    if (mode === "docked") {
+      if (visibility.isVisible && dockedSlot) {
+        return {
+          position: "fixed",
+          left: `${dockedSlot.leftPx}px`,
+          top: `${dockedSlot.topPx}px`,
+          width: `${dockedSlot.widthPx}px`,
+          height: `${dockedSlot.heightPx}px`,
+          zIndex: 26,
+          opacity: 1,
+          pointerEvents: "auto",
+          visibility: "visible",
+        };
+      }
+      return {
+        position: "fixed",
+        left: 0,
+        top: 0,
+        width: `${shell.splitWidth}px`,
+        height: `${shell.shellBounds.height}px`,
+        zIndex: 0,
+        opacity: 0,
+        pointerEvents: "none",
+        visibility: "hidden",
+      };
+    }
+    return {
+      zIndex: visibility.isVisible ? 1 : 0,
+      opacity: visibility.isVisible ? 1 : 0,
+      pointerEvents: visibility.isVisible ? "auto" : "none",
+      visibility: visibility.isVisible ? "visible" : "hidden",
+    };
+  }, [
+    dockedSlot,
+    floating.height,
+    floating.width,
+    floating.x,
+    floating.y,
+    floating.zIndex,
+    mode,
+    shell.shellBounds.height,
+    shell.splitWidth,
+    visibility.isVisible,
+  ]);
+
+  const className =
+    mode === "floating"
+      ? "workspace-app-surface ct-tab-window-surface is-floating"
+      : mode === "docked"
+        ? "workspace-app-surface ct-tab-window-surface is-docked"
+        : "absolute inset-0 flex flex-col";
+
+  return (
+    <div
+      ref={handleRef}
+      tabIndex={mode !== "full" ? -1 : undefined}
+      data-tab-surface={tabId}
+      data-window-mode={mode}
+      data-dragging={drag.dragging ? "true" : undefined}
+      data-edge-anchor={mode === "floating" && edgeAnchor ? edgeAnchor : undefined}
+      data-dock-index={dockedSlot ? String(dockedSlot.index) : undefined}
+      className={className}
+      data-appearance-lab-chat={visibility.isVisible ? "" : undefined}
+      data-motion={visibility.dataMotion}
+      data-layer-hidden={visibility.dataLayerHidden}
+      inert={visibility.inert || undefined}
+      style={surfaceStyle}
+      onPointerDownCapture={() => {
+        if (mode === "floating") {
+          handleBringToFront();
+        }
+        if (!isFocused) {
+          onFocusTab(tabId);
+        }
+      }}
+      onFocusCapture={() => {
+        if (!isFocused) {
+          onFocusTab(tabId);
+        }
+      }}
+    >
+      <TabWindowContext.Provider value={windowChrome}>
+        <MountedTabContent
+          tabId={tabId}
+          isFocused={isFocused}
+          onFocusTab={onFocusTab}
+          onPtySpawned={onPtySpawned}
+          theme={theme}
+          fontConfig={fontConfig}
+          terminalConfig={terminalConfig}
+          usageEnabledByProvider={usageEnabledByProvider}
+          api={api}
+          workspaceCwd={workspaceCwd}
+          workspaceId={workspaceId}
+          uiFontScale={uiFontScale}
+          isVisible={visibility.isVisible}
+        />
+      </TabWindowContext.Provider>
+      {mode === "floating" && (
+        <button
+          type="button"
+          data-testid={`tab-window-resize-${tabId}`}
+          className="workspace-app-float-resize"
+          aria-label={`Resize floating tab ${tab.title}`}
+          title="Drag or use arrow keys to resize"
+          onPointerDown={drag.handleResizePointerDown}
+          onKeyDown={drag.handleResizeKeyDown}
+        />
+      )}
+      {mode !== "full" && shell.pointerShieldActive && !drag.dragging && (
+        <div className="absolute inset-0 z-10" aria-hidden="true" />
+      )}
+    </div>
+  );
+}
+
 export interface WorkspaceTabLayerProps {
   workspaces: readonly Workspace[];
   tabs: Readonly<Record<string, Tab>>;
@@ -80,6 +434,7 @@ export interface WorkspaceTabLayerProps {
   workspaceCanvasVisible: boolean;
   coveredByOverlay: boolean;
   onFocusTab: (tabId: string) => void;
+  onReturnTabToFull?: (workspaceId: string, tabId: string) => void;
   onTabPty: (tabId: string, ptyId: string) => void;
   theme: ThemeConfig;
   fontConfig: FontConfig;
@@ -88,6 +443,14 @@ export interface WorkspaceTabLayerProps {
   api: ApiConfig;
   uiFontScale: number;
 }
+
+const DEFAULT_TAB_FLOATING: FloatingWindowState = {
+  x: 64,
+  y: 56,
+  width: DEFAULT_FLOATING_WIDTH,
+  height: DEFAULT_FLOATING_HEIGHT,
+  zIndex: FLOATING_BASE_Z_INDEX,
+};
 
 export function WorkspaceTabLayer({
   workspaces,
@@ -100,6 +463,7 @@ export function WorkspaceTabLayer({
   workspaceCanvasVisible,
   coveredByOverlay,
   onFocusTab,
+  onReturnTabToFull,
   onTabPty,
   theme,
   fontConfig,
@@ -109,6 +473,20 @@ export function WorkspaceTabLayer({
   uiFontScale,
 }: WorkspaceTabLayerProps) {
   const liveTranscript = useLiveTranscriptHost();
+  const windowState = useSurfaceWindowState();
+  const { registerSurfaceByKey, requestSurfaceFocus, flushPendingSurfaceFocus } =
+    useSurfaceWindowFocus();
+
+  const onFocusTabRef = useRef(onFocusTab);
+  onFocusTabRef.current = onFocusTab;
+
+  useEffect(() => {
+    return tabSurfaceFocusStore.subscribe(({ tabId, seq }) => {
+      requestSurfaceFocus(tabSurface(tabId), seq, () => {
+        onFocusTabRef.current(tabId);
+      });
+    });
+  }, [requestSurfaceFocus]);
   const handlePtySpawned = useCallback(
     (tabId: string, ptyId: string) => {
       invoke("mux_link_pty", { tabId, ptyId }).catch(() => {});
@@ -128,6 +506,10 @@ export function WorkspaceTabLayer({
           {ws.tabs.map((tabId) => {
             const tab = tabs[tabId];
             if (!tab) return null;
+            const entry = getSurfaceEntry(windowState, tabSurface(tabId));
+            const mode: SurfaceWindowMode =
+              entry?.mode === "floating" || entry?.mode === "docked" ? entry.mode : "full";
+            const isWindowed = mode === "floating" || mode === "docked";
             const isActiveTab = ws.id === activeWorkspaceId && tabId === activeTabIds[ws.id];
             // Main tab mounts on boot so its chat/SSE state stays live.
             const isMainTab = ws.protected === true && tab.protected === true;
@@ -139,42 +521,37 @@ export function WorkspaceTabLayer({
                 isTranscriptOwner: Boolean(
                   liveTranscript?.hasSession?.(tabId) || liveTranscript?.ownerId === tabId,
                 ),
+                isWindowed,
               })
             ) {
               return null;
             }
-            const isVisible = workspaceViewActive && isActiveTab && !workspaceCanvasVisible;
             return (
-              <div
+              <WorkspaceTabSurfaceItem
                 key={tabId}
-                className="absolute inset-0"
-                data-appearance-lab-chat={isVisible ? "" : undefined}
-                data-motion={isVisible ? undefined : "paused"}
-                data-layer-hidden={isVisible ? undefined : "true"}
-                inert={!isVisible || coveredByOverlay || undefined}
-                style={{
-                  zIndex: isVisible ? 1 : 0,
-                  opacity: isVisible ? 1 : 0,
-                  pointerEvents: isVisible ? "auto" : "none",
-                  visibility: isVisible ? "visible" : "hidden",
-                }}
-              >
-                <MountedTabContent
-                  tabId={tabId}
-                  isFocused={focusedTabId === tabId}
-                  onFocusTab={onFocusTab}
-                  onPtySpawned={handlePtySpawned}
-                  theme={theme}
-                  fontConfig={fontConfig}
-                  terminalConfig={terminalConfig}
-                  usageEnabledByProvider={usageEnabledByProvider}
-                  api={api}
-                  workspaceCwd={ws.cwd ?? null}
-                  workspaceId={ws.id}
-                  uiFontScale={uiFontScale}
-                  isVisible={isVisible}
-                />
-              </div>
+                tab={tab}
+                workspaceId={ws.id}
+                workspaceCwd={ws.cwd ?? null}
+                isActiveTab={isActiveTab}
+                isFocused={focusedTabId === tabId}
+                workspaceViewActive={workspaceViewActive}
+                workspaceCanvasVisible={workspaceCanvasVisible}
+                coveredByOverlay={coveredByOverlay}
+                mode={mode}
+                floating={entry?.floating ?? DEFAULT_TAB_FLOATING}
+                edgeAnchor={mode === "floating" ? (entry?.edgeAnchor ?? null) : null}
+                onFocusTab={onFocusTab}
+                onReturnTabToFull={onReturnTabToFull}
+                onPtySpawned={handlePtySpawned}
+                onRegisterSurface={registerSurfaceByKey}
+                onFlushPendingFocus={flushPendingSurfaceFocus}
+                theme={theme}
+                fontConfig={fontConfig}
+                terminalConfig={terminalConfig}
+                usageEnabledByProvider={usageEnabledByProvider}
+                api={api}
+                uiFontScale={uiFontScale}
+              />
             );
           })}
         </WorkspacePaneState>

@@ -47,6 +47,18 @@ import {
 import { tabRowText } from "./tabRowModel";
 import { sameRowTab } from "./tabRowEquality";
 import { useLiveRowTab } from "./useLiveRowTab";
+import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/with-selector";
+import { MuxStateStoreContext } from "../../store/multiplexer/context";
+import type { ExtendedState } from "../../store/multiplexer/tree";
+import { getSurfaceEntry, surfaceKey, tabSurface } from "../Apps/surfaceWindowModel";
+import { useSurfaceWindowState } from "../Apps/workspaceAppWindowStore";
+import { resolveSidebarTabRowActive } from "../Terminal/tabWindowModel";
+import {
+  dockWorkspaceTabRight,
+  floatWorkspaceTab,
+  moveDockedWorkspaceTab,
+  returnWorkspaceTabToFull,
+} from "../Terminal/tabWindowActions";
 import { ChecklistToggleButton, type ChecklistToggle } from "./AgentChecklist";
 import { LockBadge } from "../billing/LockBadge";
 import { openLockedPlans } from "../billing/freeLimitGate";
@@ -231,12 +243,26 @@ function TabDescriptionSubtitle({ description }: { description: string | null })
   );
 }
 
+const detachedMuxSubscribe = () => () => {};
+const detachedMuxState = () => null;
+const selectFocusedTab = (state: ExtendedState | null) => state?.focused_tab_id ?? null;
+
+function useOptionalFocusedTabId(): string | null {
+  const store = useContext(MuxStateStoreContext);
+  return useSyncExternalStoreWithSelector(
+    store?.subscribe ?? detachedMuxSubscribe,
+    store?.getState ?? detachedMuxState,
+    store?.getState ?? detachedMuxState,
+    selectFocusedTab,
+  );
+}
+
 function TabItemInner({
-  isActive,
+  isActive: propIsActive,
   onClick,
   onClose,
   canClose,
-  workspaceId: _workspaceId,
+  workspaceId,
   hasAgent,
   status,
   attention,
@@ -265,6 +291,20 @@ function TabItemInner({
   accounts,
 }: TabItemProps & { trailingSlot?: ReactNode; accounts?: ReturnType<typeof useTabAccounts> }) {
   const tab = useLiveRowTab(rowTab);
+  const windowState = useSurfaceWindowState();
+  const focusedTabId = useOptionalFocusedTabId();
+  const isActive = resolveSidebarTabRowActive({
+    propIsActive,
+    tabId: tab.id,
+    focusedTabId,
+    windowState,
+  });
+  const tabSurfaceEntry = getSurfaceEntry(windowState, tabSurface(tab.id));
+  const tabWindowMode = tabSurfaceEntry?.mode ?? "full";
+  const tabSurfaceKey = surfaceKey(tabSurface(tab.id));
+  const tabDockedIndex =
+    tabWindowMode === "docked" ? windowState.dockedRightOrder.indexOf(tabSurfaceKey) : -1;
+  const tabDockedCount = windowState.dockedRightOrder.length;
   const machineFilter = useSidebarMachineFilter();
   const wholeTeam = useContext(SidebarWholeTeam);
   const wholeWorkspace = useContext(SidebarWholeWorkspace);
@@ -389,7 +429,14 @@ function TabItemInner({
     canClose,
     pluginTabMenu,
     telegramThread: telegramThread.state,
-  }), [activity, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabState.status, tab, telegramThread.state]);
+    window: readOnly
+      ? undefined
+      : {
+          mode: tabWindowMode,
+          dockedIndex: tabDockedIndex >= 0 ? tabDockedIndex : undefined,
+          dockedCount: tabDockedCount,
+        },
+  }), [activity, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabDockedCount, tabDockedIndex, tabState.status, tab, tabWindowMode, telegramThread.state]);
 
   // Only an observed peer row closes on the peer; an attached remote row keeps its shared close even offline.
   const remoteClose = remote && readOnly
@@ -416,6 +463,13 @@ function TabItemInner({
       switchProvider: openProviderSwitch,
       rename: () => { setEditName(canonicalTitle); setEditing(true); },
       close: onClose,
+      floatTab: () => floatWorkspaceTab(tab.id, workspaceId),
+      dockRight: () => dockWorkspaceTabRight(tab.id, workspaceId),
+      returnToFull: () => {
+        returnWorkspaceTabToFull(tab.id, workspaceId);
+        onClick();
+      },
+      moveDocked: (direction) => moveDockedWorkspaceTab(tab.id, direction),
     }).catch((error) => console.warn("Tab action failed:", error));
   };
 
