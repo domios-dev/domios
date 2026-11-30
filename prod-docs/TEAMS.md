@@ -119,9 +119,25 @@ Coordinators bake a Team whose way of working should be reused. Distil only what
    The result holds the exact `team.yaml`, the Includes list (each item has an opt-out id) and the scrub report. Show the owner the YAML and the report; secrets appear only as names.
 4. Save or export: repeat without `--dry-run`, adding `--opt-out <id>` per item the owner leaves out, `--license <spdx>` when the owner names one, and `--save` to put it in My templates. `--format yaml` (default) writes one file; a PNG icon or other binary files need `--format team` (ZIP) or `--format folder`.
 
-The bake writes the `roles` map with `kind` first in each role and keeps each role's full instructions, models (a role without a model stays without one), effort and start, the runbook inside the orchestrator's instructions, the Team's knowledge files, seeded memory, plan skills and Blueprints. When the Team was started from a template, `derived_from` records that template's name and version.
+The bake writes the `roles` map with `kind` first in each role and keeps each role's full instructions, models (a role without a model stays without one), effort and start, the runbook inside the orchestrator's instructions, the Team's knowledge files, seeded memory, plan skills, Blueprints and bundled Team Apps (`x-domios.apps`). When the Team was started from a template, `derived_from` records that template's name and version.
 
 **The scrub report** says what left the package: machine names (placements become needs), personal and workspace paths (rewritten to the literal `{workspace}`), secret values (the name stays and becomes a secret ask), and chats/history. Prose, authors and the license are kept as written. Nothing is interpolated: `{workspace}` and `[secret NAME]` are plain text.
+
+## Bundle a Workspace App with a Team
+
+To ship an interactive UI or dashboard inside a Team template:
+
+1. **Build and save a Team-scoped app** attached to the Team before baking:
+   ```
+   domios app open --dir ./app --scope team --team <team-id> --save --slug <slug> \
+     --title "<title>" --icon <icon> --description "<description>"
+   ```
+   If the app needs local server logic, declare a managed backend (`--backend-cmd node --backend-arg server.mjs --backend-mount /api --backend-health /api/health`) instead of spawning a separate shell.
+2. **Keep the app portable and themed:** call relative `./api/...` URLs from the UI (never `http://127.0.0.1:<port>` or absolute `/api/...`), bind the backend strictly to `127.0.0.1` using `DOMIOS_APP_PORT` or `PORT`, and style with live `--ct-*` CSS theme tokens injected by Domios.
+3. **Bake the Team** with `domios team distill` (use `--format team` or `--format folder` when the app includes binary assets or multi-file bundles). Domios embeds `x-domios.apps`, writes app files under `apps/<slug>/...` in standard `files:`, automatically strips `node_modules`, `.venv`, and build caches while preserving manifests/lockfiles, and adds an automatic `npm ci --omit=dev` / `npm install --omit=dev` setup step when `node_modules` is stripped from a managed-backend Node app.
+4. **Start & consent:** on Team start, Domios previews bundled apps, backends, and setup commands for owner consent, registers opted-in apps in the Workspace Apps catalog (`scope: team`, `bundled_by_team`) instead of copying app files into `teams/<id>/knowledge/`, and protects them from standalone deletion (`403 app_bundled_with_team`).
+
+See `domios docs WORKSPACE-APPS` for the full app CLI, bridge, and Managed Backend contract, and `domios docs TEAM-FORMAT` for the `x-domios.apps` package schema.
 
 ## Move templates
 
@@ -132,4 +148,4 @@ The bake writes the `roles` map with `kind` first in each role and keeps each ro
 
 Operations a build does not provide yet answer `template_unavailable` and change nothing.
 
-<!-- revision: 14 -->
+<!-- revision: 15 -->

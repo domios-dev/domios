@@ -74,6 +74,31 @@ test("nav selects plans section", async () => {
   assert(active?.getAttribute("aria-current") === "location", "plans nav should highlight after click");
 });
 
+test("nav selects teams and apps sections with rendered icons", async () => {
+  const { host, root } = await render(<HelpPanel config={config} />);
+  try {
+    for (const id of ["teams", "apps"] as const) {
+      const nav = host.querySelector(`[data-help-nav="${id}"]`) as HTMLButtonElement | null;
+      const section = host.querySelector(`[data-help-section-id="${id}"]`);
+      assert(!!nav, `${id} nav item missing`);
+      assert(!!section, `${id} section missing`);
+      assert(!!nav.querySelector("svg"), `${id} nav item missing icon`);
+      await act(async () => {
+        nav.click();
+      });
+      assert(
+        host.querySelector(`[data-help-nav="${id}"]`)?.getAttribute("aria-current") === "location",
+        `${id} nav should highlight after click`,
+      );
+    }
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+  }
+});
+
 test("content scroll updates the current navigation entry and section selector", async () => {
   const { host, root } = await render(<HelpPanel config={config} />);
   try {

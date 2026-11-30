@@ -102,6 +102,39 @@ export const enHelpContent: HelpLocaleContent = {
       ],
     },
     {
+      id: "teams",
+      title: "Teams & Team Packs",
+      subtitle: "Portable AI teams you can save, share, and launch anywhere",
+      blocks: [
+        {
+          type: "paragraph",
+          text: "A Team brings every piece of an effort into one cohesive unit: an Orchestrator, Planners, specialist Managers (such as Curator or Cartographer), Workers, Memory, Skills, Blueprints, and bundled Apps. Instead of rebuilding that setup from scratch each time, you can package a working Team as a portable Team Pack.",
+        },
+        {
+          type: "paragraph",
+          text: "Team Packs follow the Agentic Team Protocol (ATP) in three forms: a .team ZIP archive, a folder, or a single .team.yaml file. Bake a live Team with Save as template or domios team distill, export and share it with teammates or across your own machines, or launch ready-made packs directly from Store › Teams.",
+        },
+        {
+          type: "list",
+          items: [
+            "Everything travels together — role instructions, knowledge files, seeded memory, plan skills, Blueprints, and Team-scoped Apps.",
+            "Standard ATP with bundled Apps — Domios declares bundled Team Apps in the x-domios vendor extension while keeping app files under apps/<slug>/ in standard files:, so packs remain 100% compatible with standard ATP validators.",
+            "Clean, consent-gated packaging — baking automatically strips heavy build artifacts and dependencies (node_modules, .venv, build caches) while keeping manifests and lockfiles, and installs dependencies only after your explicit consent at Team start.",
+          ],
+        },
+        {
+          type: "tip",
+          text: "Browse ready-made packs in Store › Teams, or run domios team distill --dry-run to preview the exact YAML, bundled apps, and scrub report before saving.",
+        },
+        {
+          type: "ask",
+          label: "Ask the General Agent: help me package a Team with an app",
+          question:
+            "A user is reading the Domios guide (Teams & Team Packs section) and pressed 'Ask the agent'. Check which Teams and Team-scoped Apps exist on this machine, explain briefly how to attach a Team-scoped app and bake the Team into a .team pack with domios team distill, and offer to run a --dry-run preview first. Do not write or export anything yet.",
+        },
+      ],
+    },
+    {
       id: "plans",
       title: "Plans",
       subtitle: "Durable orchestration state for multi-step work",
@@ -188,6 +221,40 @@ export const enHelpContent: HelpLocaleContent = {
           label: "Ask the General Agent: turn my repeated commands into a Blueprint",
           question:
             "A user is reading the Domios guide (blueprints section) and pressed 'Ask the agent'. Ask which repeated check or command sequence they want automated, then propose one Blueprint as what is watched and what happens next, validate it with codeterm blueprint recipe and --dry-run, and create it only after they agree.",
+        },
+      ],
+    },
+    {
+      id: "apps",
+      title: "Apps",
+      subtitle: "Interactive web apps your agents build, theme, and control",
+      blocks: [
+        {
+          type: "paragraph",
+          text: "Workspace Apps are full-viewport interactive web UIs — dashboards, 3D scenes, media editors, inspectors, and custom tools — built on the fly by your agents or bundled directly with plugins (such as Bitwarden) and Teams. Each app runs on an isolated loopback origin with a live bridge so agents can push updates and read state without touching Domios internals.",
+        },
+        {
+          type: "paragraph",
+          text: "Every app belongs to one of three scopes — Tab (tethered to one agent tab), Team (shared across all members of a Team), or General (shared across General) — and saved apps live in Store › Apps so you can relaunch or install them anywhere. When an app needs server-side logic, Managed Backends let it ship a local Node, Python, or Rust backend whose process lifecycle, loopback port, and ./api/* proxy Domios manages automatically, with no stray terminal shells and zero zombie processes on Stop.",
+        },
+        {
+          type: "list",
+          items: [
+            "Live theme sync — apps automatically inherit Domios's Dark, Light, and custom themes via --ct-* CSS variables with zero reload.",
+            "In-place hot-upgrade — saving over an existing slug reloads every running instance across every window without creating duplicates.",
+            "Flexible viewing — open an app in a tab, stack up to 3 apps vertically in the right dock with draggable splitters, pop out into a detached OS window, or view and control remote machine apps over Owner Mesh.",
+            "Plugin-bundled apps — capability plugins (such as Bitwarden) can ship a built-in app that talks to Domios's capability-gated APIs without exposing tokens to the iframe.",
+          ],
+        },
+        {
+          type: "tip",
+          text: "Find saved and bundled apps in Store › Apps. Agents can read the full authoring, bridge, and Managed Backend reference with domios docs WORKSPACE-APPS.",
+        },
+        {
+          type: "ask",
+          label: "Ask the General Agent: build a small live dashboard app for this machine",
+          question:
+            "A user is reading the Domios guide (Apps section) and pressed 'Ask the agent'. Propose one small, useful live dashboard Workspace App tailored to what is on this machine (mentioning its scope and whether a Managed Backend fits), and ask if they would like you to build and open it. Do not create any files yet.",
         },
       ],
     },
