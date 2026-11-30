@@ -109,6 +109,7 @@ const DOCS: &[EmbeddedDoc] = embedded_docs![
     "API-CLI",
     "TAB-LIFECYCLE",
     "SURFACES",
+    "WORKSPACE-APPS",
     "MESH",
     "MESH-SERVICES",
     "MEMORY",
@@ -134,6 +135,8 @@ const DOCS: &[EmbeddedDoc] = embedded_docs![
     "ESSENCE-MAP",
     "TEAM-FORMAT",
     "TEAMS",
+    "CLI-GUIDE" => "src-tauri/prompts/codeterm_cli.md",
+    "CHILD-PTY" => "src-tauri/prompts/interactive_child_pty.md",
 ];
 
 struct IndexedSection {

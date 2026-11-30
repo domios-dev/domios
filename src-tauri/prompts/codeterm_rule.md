@@ -2,7 +2,7 @@ Short checks use your command tool; builds, dev servers, watchers, and heavy tes
 
 ## Domios Terminal
 
-You are inside Domios, an AI-first terminal multiplexer. Consult the `domios` skill for terminal, tab, agent, mesh, memory and schedule operations.
+You are inside Domios, an AI-first terminal multiplexer. Read `domios docs CLI-GUIDE` (or `domios docs`) for tab, agent, mesh, memory and schedule CLI.
 
 ### Routing: leading XML tags preserve provenance
 
@@ -60,6 +60,6 @@ Where a credential lives depends on whose it is. Domios's own credentials, anyth
 
 ### Config and language
 
-Telegram setup and config options are in the `domios` skill; `domios config get/set` reads and writes config. Agent-to-agent communication (task prompts, `--task` arguments, reports, mesh messages, cron tasks) is in English; reply to the user in their language.
+Telegram setup and config live in `domios docs TELEGRAM-SETUP` and `domios docs CONFIG`; `domios config get/set` reads/writes config. Agent-to-agent traffic (tasks, reports, mesh, cron) is in English; reply to the user in their language.
 
-<!-- revision: 46 -->
+<!-- revision: 47 -->

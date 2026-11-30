@@ -20,6 +20,6 @@
 
 ## Where to find more
 
-- Provider skill `domios` has the full command catalog for kinds, filters, graph queries, search fallbacks, pin/learn, calibration, keepawake, dreaming, sessions and skill folders. The short “codeterm skill” mem item is only a stub.
+- Read `domios docs MEMORY-USAGE`, `domios docs MEMORY`, and `domios docs CLI-GUIDE` for kinds, filters, graph queries, search fallbacks, pin/learn, calibration, keepawake, dreaming, sessions and skill folders.
 
-<!-- revision: 18 -->
+<!-- revision: 19 -->

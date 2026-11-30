@@ -47,18 +47,14 @@ fn find_bundled_skills_dir() -> std::path::PathBuf {
 }
 
 const DOMIOS_SKILL_ID: &str = "domios";
+const LEGACY_CODETERM_SKILL_ID: &str = "codeterm";
 const PROVIDER_OWNERSHIP_FILE: &str = ".codeterm-owner";
 
 /// Placeholder → the one semantic source that fills it. Shared fragments also
 /// reach coordinating prompts, so the skill file carries no second copy.
-fn codeterm_skill_render_map() -> [(&'static str, &'static str); 4] {
+fn codeterm_skill_render_map() -> [(&'static str, &'static str); 2] {
     [
-        ("{codeterm_cli}", crate::prompts::CODETERM_CLI),
         ("{codeterm_version}", codeterm_build_info::version()),
-        (
-            "{interactive_child_pty_operation}",
-            crate::prompts::INTERACTIVE_CHILD_PTY_OPERATION.trim(),
-        ),
         ("{agent_pad_rule}", crate::prompts::AGENT_PAD_RULE.trim()),
     ]
 }
@@ -107,6 +103,39 @@ fn seed_bundled_skills_into(bundled: &std::path::Path, canonical: &std::path::Pa
             continue;
         }
         log::info!("[skills] Seeded {:?} to canonical dir", id);
+    }
+
+    if !bundled.join(LEGACY_CODETERM_SKILL_ID).exists() {
+        prune_legacy_canonical_codeterm_skill(canonical);
+    }
+}
+
+fn canonical_legacy_codeterm_owned(path: &std::path::Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    if provider_entry_owned(path) {
+        return true;
+    }
+    std::fs::read_to_string(path.join("SKILL.md"))
+        .map(|content| content.contains("<!-- codeterm-version:") && extract_revision(&content) > 0)
+        .unwrap_or(false)
+}
+
+fn prune_legacy_canonical_codeterm_skill(canonical: &std::path::Path) {
+    if !canonical.join(DOMIOS_SKILL_ID).join("SKILL.md").exists() {
+        return;
+    }
+    let legacy = canonical.join(LEGACY_CODETERM_SKILL_ID);
+    if !canonical_legacy_codeterm_owned(&legacy) {
+        return;
+    }
+    log::info!(
+        "[skills] pruning legacy owned canonical skill: {}",
+        legacy.display()
+    );
+    if let Err(e) = std::fs::remove_dir_all(&legacy) {
+        log::warn!("[skills] failed to remove {}: {}", legacy.display(), e);
     }
 }
 
@@ -229,6 +258,7 @@ fn mirror_into_providers_if_allowed(
 
 /// Pure inner implementation — injectable paths make this testable without touching real home dirs.
 fn mirror_into_providers(canonical: &std::path::Path, targets: &[std::path::PathBuf]) {
+    prune_legacy_canonical_codeterm_skill(canonical);
     let codeterm_src = canonical.join(DOMIOS_SKILL_ID);
     let codeterm_id = std::ffi::OsStr::new(DOMIOS_SKILL_ID);
     for target in targets {
@@ -444,21 +474,47 @@ mod skills_seed_tests {
     use super::*;
 
     #[test]
-    fn rendered_codeterm_skill_omits_the_plan_task_flag_fragment() {
+    fn rendered_domios_skill_is_slim_stub_without_duplicated_manuals() {
         const SKILL_SOURCE: &str = include_str!("../../../../skills/domios/SKILL.md");
         let rendered = render_bundled_skill(std::ffi::OsStr::new(DOMIOS_SKILL_ID), SKILL_SOURCE);
-        let fragment = crate::prompts::PLAN_TASK_FLAGS.trim();
-        assert!(!fragment.is_empty(), "an empty fragment proves nothing");
-        assert_eq!(rendered.matches(crate::prompts::CODETERM_CLI).count(), 1);
-        assert!(!rendered.contains(fragment));
+        let plan_fragment = crate::prompts::PLAN_TASK_FLAGS.trim();
+        let pad_rule = crate::prompts::AGENT_PAD_RULE.trim();
+        assert!(
+            !plan_fragment.is_empty(),
+            "an empty fragment proves nothing"
+        );
+        assert!(!pad_rule.is_empty(), "an empty pad rule proves nothing");
+        assert!(
+            rendered.len() < 4_096,
+            "rendered domios SKILL.md must stay under 4 KB, got {} bytes",
+            rendered.len()
+        );
+        assert_eq!(rendered.matches(pad_rule).count(), 1);
+        assert!(rendered.contains(&format!(
+            "<!-- codeterm-version: {} -->",
+            codeterm_build_info::version()
+        )));
+        assert!(rendered.contains("domios docs CLI-GUIDE"));
+        assert!(rendered.contains("domios docs CHILD-PTY"));
+        assert!(!rendered.contains(crate::prompts::CODETERM_CLI));
+        assert!(!rendered.contains(crate::prompts::INTERACTIVE_CHILD_PTY_OPERATION.trim()));
+        assert!(!rendered.contains(plan_fragment));
+        for slot in [
+            "{codeterm_version}",
+            "{agent_pad_rule}",
+            "{codeterm_cli}",
+            "{interactive_child_pty_operation}",
+        ] {
+            assert!(
+                !rendered.contains(slot),
+                "unsubstituted placeholder remains: {slot}"
+            );
+        }
     }
 
     const BUNDLED_SKILL: &str = concat!(
-        "# CodeTerm\n\n",
-        "<!-- codeterm-version: {codeterm_version} -->\n",
-        "{codeterm_cli}\n\n",
-        "{interactive_child_pty_operation}\n\n",
-        "---\n\n",
+        "# Domios\n\n",
+        "<!-- codeterm-version: {codeterm_version} -->\n\n",
         "{agent_pad_rule}\n\n",
         "<!-- revision: 7 -->\n",
     );
@@ -495,13 +551,6 @@ mod skills_seed_tests {
             rendered.matches(rule).count(),
             1,
             "the rendered skill must carry the AgentPad rule exactly once"
-        );
-        assert_eq!(rendered.matches(crate::prompts::CODETERM_CLI).count(), 1);
-        assert_eq!(
-            rendered
-                .matches(crate::prompts::INTERACTIVE_CHILD_PTY_OPERATION.trim())
-                .count(),
-            1
         );
         assert!(rendered.contains(&format!(
             "<!-- codeterm-version: {} -->",
@@ -619,7 +668,7 @@ mod skills_seed_tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundled = tmp.path().join("bundled");
         let canonical = tmp.path().join("canonical");
-        let body = "# Other\n\n{codeterm_cli}\n\n<!-- revision: 1 -->\n";
+        let body = "# Other\n\n{agent_pad_rule}\n\n<!-- revision: 1 -->\n";
         std::fs::create_dir_all(bundled.join("other")).unwrap();
         std::fs::write(bundled.join("other").join("SKILL.md"), body).unwrap();
 
@@ -770,5 +819,78 @@ mod mirror_tests {
         assert!(should_write_provider_entry(&source, &target, 5));
         std::fs::write(target.join(PROVIDER_OWNERSHIP_FILE), "codeterm\n99\nprod\n0000000000000000000000000000000000000000000000000000000000000000\n").unwrap();
         assert!(!should_write_provider_entry(&source, &target, 5));
+    }
+
+    #[test]
+    fn legacy_owned_codeterm_skill_is_pruned_in_canonical_and_providers_without_touching_custom() {
+        let tmp = tempfile::tempdir().unwrap();
+        let canonical = tmp.path().join("canonical");
+        let claude = tmp.path().join("claude_skills");
+        let agents = tmp.path().join("agents_skills");
+        let owner_marker =
+            "codeterm\n1\ndev\n0000000000000000000000000000000000000000000000000000000000000000\n";
+
+        // Canonical has the slim domios skill plus an owned legacy bundled codeterm skill.
+        write_skill(
+            &canonical.join(DOMIOS_SKILL_ID),
+            "<!-- codeterm-version: 1.0.0 -->\n# Domios\n<!-- revision: 95 -->\n",
+        );
+        write_skill(
+            &canonical.join(LEGACY_CODETERM_SKILL_ID),
+            "<!-- codeterm-version: 0.9.0 -->\n# Legacy CodeTerm\n<!-- revision: 80 -->\n",
+        );
+
+        // Both provider dirs hold an owned legacy codeterm skill.
+        for dir in [&claude, &agents] {
+            write_skill(&dir.join(LEGACY_CODETERM_SKILL_ID), "legacy provider copy");
+            std::fs::write(
+                dir.join(LEGACY_CODETERM_SKILL_ID)
+                    .join(PROVIDER_OWNERSHIP_FILE),
+                owner_marker,
+            )
+            .unwrap();
+        }
+
+        mirror_into_providers(&canonical, &[claude.clone(), agents.clone()]);
+
+        assert!(
+            !canonical.join(LEGACY_CODETERM_SKILL_ID).exists(),
+            "owned legacy canonical codeterm/ must be pruned"
+        );
+        assert!(
+            !claude.join(LEGACY_CODETERM_SKILL_ID).exists(),
+            "owned legacy ~/.claude/skills/codeterm/ must be pruned"
+        );
+        assert!(
+            !agents.join(LEGACY_CODETERM_SKILL_ID).exists(),
+            "owned legacy ~/.agents/skills/codeterm/ must be pruned"
+        );
+        assert!(claude.join(DOMIOS_SKILL_ID).join("SKILL.md").exists());
+        assert!(agents.join(DOMIOS_SKILL_ID).join("SKILL.md").exists());
+
+        // An unowned user-authored codeterm/ skill in canonical or provider dir must survive.
+        write_skill(
+            &canonical.join(LEGACY_CODETERM_SKILL_ID),
+            "# My custom user skill\n",
+        );
+        write_skill(
+            &claude.join(LEGACY_CODETERM_SKILL_ID),
+            "# My custom user skill\n",
+        );
+        mirror_into_providers(&canonical, &[claude.clone(), agents.clone()]);
+        assert!(
+            canonical
+                .join(LEGACY_CODETERM_SKILL_ID)
+                .join("SKILL.md")
+                .exists(),
+            "unowned custom canonical codeterm/ skill must be preserved"
+        );
+        assert!(
+            claude
+                .join(LEGACY_CODETERM_SKILL_ID)
+                .join("SKILL.md")
+                .exists(),
+            "unowned custom provider codeterm/ skill must be preserved"
+        );
     }
 }

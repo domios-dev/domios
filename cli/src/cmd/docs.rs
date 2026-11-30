@@ -302,6 +302,16 @@ pub(crate) const DOCS: &[EmbeddedDoc] = &[
         "Starting, previewing, baking and sharing Team templates",
         "../../../prod-docs/TEAMS.md"
     ),
+    doc!(
+        "CLI-GUIDE",
+        "Domios CLI capability map, environment contract, and hard invariants",
+        "../../../src-tauri/prompts/codeterm_cli.md"
+    ),
+    doc!(
+        "CHILD-PTY",
+        "Interactive child PTY recovery procedure for prompt-bound or missing-ACK launches",
+        "../../../src-tauri/prompts/interactive_child_pty.md"
+    ),
 ];
 
 // Historical names are append-only; targets always name a registered whole document.
