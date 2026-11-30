@@ -58,10 +58,11 @@ export function SortableRow({
   children: ReactNode;
 }) {
   const { active, over } = useDndContext();
-  const cardDrag = isAppCardDrag(active?.data.current);
+  const card = active?.data.current;
+  const cardDrag = isAppCardDrag(card);
   const { setNodeRef, attributes, listeners, isDragging, items } =
     useSortable({ id, data, disabled: { draggable: disabled || hidden, droppable: hidden || (disabled && !cardDrag) } });
-  const cardTarget = cardDrag && Boolean(appCardTarget(id, data));
+  const cardTarget = cardDrag && Boolean(appCardTarget(id, data, cardDrag ? card.source : undefined));
   const activeData = active?.data?.current as SortableGroupData | undefined;
   const edge = !cardDrag && active && over?.id === id
     ? sidebarDropEdge(items.map(String), String(active.id), id) : null;
@@ -153,7 +154,7 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
     () => (event: DragEndEvent) => {
       const card = event.active.data.current;
       if (isAppCardDrag(card)) {
-        const target = event.over && appCardTarget(String(event.over.id), event.over.data.current as SortableGroupData | undefined);
+        const target = event.over && appCardTarget(String(event.over.id), event.over.data.current as SortableGroupData | undefined, card.source);
         if (target) card.onDrop(target, event.over?.data.current?.workspaceId, event.over?.data.current?.onAppCardDrop);
         return;
       }
@@ -275,9 +276,10 @@ function appDragCollision(args: Parameters<CollisionDetection>[0], activeData: S
  * and a pinned row is never chosen only to have the reorder refused and the row fly back.
  */
 export const sameGroupCollision: CollisionDetection = (args) => {
-  if (isAppCardDrag(args.active.data.current)) {
+  const card = args.active.data.current;
+  if (isAppCardDrag(card)) {
     const droppableContainers = args.droppableContainers.filter(container => !container.disabled
-      && appCardTarget(String(container.id), container.data.current as SortableGroupData | undefined));
+      && appCardTarget(String(container.id), container.data.current as SortableGroupData | undefined, card.source));
     const hits = (args.pointerCoordinates ? pointerWithin : rectIntersection)({ ...args, droppableContainers });
     return hits.sort((a, b) => {
       const area = (id: UniqueIdentifier) => { const rect = args.droppableRects.get(id); return rect ? rect.width * rect.height : Infinity; };

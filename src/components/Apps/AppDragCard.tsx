@@ -1,7 +1,9 @@
 import { useRef, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useDraggable } from "@dnd-kit/core";
+import { markAppCardArrival } from "./useAppCardDropAnimation";
 import { bindWorkspaceApp, installWorkspaceApp, launchWorkspaceApp, uninstallWorkspaceApp, workspaceAppsSelectionStore, type AppScope } from "../../lib/workspaceApps";
-import { resolveAppCardDrop, type AppCardSource, type AppCardDragData } from "./appCardDropModel";
+import { appCardDropError, resolveAppCardDrop, type AppCardSource, type AppCardDragData } from "./appCardDropModel";
 import "./appCardDrag.css";
 
 interface AppDragCardProps {
@@ -29,13 +31,16 @@ function useAppCardDrag({ source, workspaceId, testId, onError }: Omit<AppDragCa
       const app = action.kind === "bind"
         ? await bindWorkspaceApp(action.appId, scope.kind === "tab" ? scope.tab_id : null, scope)
         : await launchWorkspaceApp(action.slug, scope, targetWorkspaceId || workspaceId);
-      onSuccess?.();
-      workspaceAppsSelectionStore.openApp(app.workspace_id || targetWorkspaceId || workspaceId, app.app_id);
+      flushSync(() => {
+        onSuccess?.();
+        workspaceAppsSelectionStore.openApp(app.workspace_id || targetWorkspaceId || workspaceId, app.app_id);
+      });
+      markAppCardArrival(app.app_id);
     } catch {
       if (installed && action.kind === "install-launch") {
-        try { await uninstallWorkspaceApp(action.slug, scope); } catch { onError("Couldn’t launch this app. Its installation is still available."); return; }
+        try { await uninstallWorkspaceApp(action.slug, scope); } catch { onError(appCardDropError(source, true)); return; }
       }
-      onError("Couldn’t move this app. Please try again.");
+      onError(appCardDropError(source));
     } finally {
       pending.current = false;
     }

@@ -10,7 +10,7 @@ export function useAppCardDropAnimation(): DropAnimation {
     onDragStart: () => { target.current = null; },
     onDragCancel: () => { target.current = null; },
     onDragEnd: event => {
-      if (event.over && appCardTarget(String(event.over.id), event.over.data.current as SortableGroupData | undefined)) target.current = event.over.rect;
+      if (isAppCardDrag(event.active.data.current) && event.over && appCardTarget(String(event.over.id), event.over.data.current as SortableGroupData | undefined, event.active.data.current.source)) target.current = event.over.rect;
     },
   });
   return async ({ active, dragOverlay, transform }) => {
@@ -23,6 +23,28 @@ export function useAppCardDropAnimation(): DropAnimation {
       { transform: from, opacity: 1 },
       { transform: `translate3d(${x}px, ${y}px, 0) scale(${target.current ? .24 : 1})`, opacity: target.current ? 0 : 1 },
     ], { duration: target.current ? 230 : 180, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" });
-    if (animation) await animation.finished.catch(() => undefined);
+    const preview = dragOverlay.node.querySelector<HTMLElement>(".app-card-drag-preview");
+    const untilt = !target.current && preview?.animate?.([
+      { transform: getComputedStyle(preview).transform },
+      { transform: "none" },
+    ], { duration: 180, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" });
+    await Promise.all([animation, untilt].filter((item): item is Animation => Boolean(item))
+      .map(item => item.finished.catch(() => undefined)));
   };
+}
+
+export function markAppCardArrival(appId: string): void {
+  if (reducedMotion()) return;
+  for (const row of document.querySelectorAll<HTMLElement>(".workspace-app-attachment-row, .scoped-app-row")) {
+    if (row.dataset.appId !== appId || row.closest("[hidden]") || !(row.checkVisibility?.() ?? true)) continue;
+    const clear = (event: AnimationEvent) => {
+      if (event.target !== row || event.animationName !== "app-card-home") return;
+      delete row.dataset.appArrived;
+      row.removeEventListener("animationend", clear);
+      row.removeEventListener("animationcancel", clear);
+    };
+    row.addEventListener("animationend", clear);
+    row.addEventListener("animationcancel", clear);
+    row.dataset.appArrived = appId;
+  }
 }

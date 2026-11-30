@@ -29,7 +29,7 @@ import {
   verticalListSortingStrategy,
 } from "../Sidebar/sortable";
 import { AppIcon } from "./appIcons";
-import { isAppCardDrag } from "./appCardDropModel";
+import { appCardTarget, isAppCardDrag, type AppCardDragData } from "./appCardDropModel";
 import {
   buildRunningAppMenuItems,
   buildSavedAppMenuItems,
@@ -231,10 +231,11 @@ export function ScopedAppsSidebarSection({
   );
 
   const { active: activeDrag } = useDndContext();
-  const dragData = activeDrag?.data?.current as SortableGroupData | undefined;
+  const dragData = activeDrag?.data?.current as SortableGroupData | AppCardDragData | undefined;
   const isDraggingForeignApp = Boolean(
-    (isAppCardDrag(dragData) || dragData?.group === "app")
-    && (!dragData.appScope || !sameAppScope(dragData.appScope, scope)),
+    isAppCardDrag(dragData)
+      ? appCardTarget("scope", { group: "app-scope-drop", groupKey: scopeKey, targetScope: scope }, dragData.source)
+      : dragData?.group === "app" && (!dragData.appScope || !sameAppScope(dragData.appScope, scope)),
   );
 
   const dropData: SortableGroupData = useMemo(
@@ -302,7 +303,7 @@ export function ScopedAppsSidebarSection({
       data-testid={testId}
       data-app-scope={scopeKey}
       data-drop-over={dropHighlight ? "true" : undefined}
-      data-app-card-target={isAppCardDrag(dragData) ? (isOver ? "over" : "ready") : undefined}
+      data-app-card-target={isAppCardDrag(dragData) && isDraggingForeignApp ? (isOver ? "over" : "ready") : undefined}
       className={`sidebar-team-section scoped-apps-section min-w-0${isDraggingForeignApp ? " is-drop-ready" : ""}${dropHighlight ? " is-drop-over" : ""}`}
     >
       {items.length > 0 && (

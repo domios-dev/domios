@@ -2,10 +2,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
-import { __resetWorkspaceAppsStoreForTest, __setWorkspaceAppsClientForTest, workspaceAppsSelectionStore, type ActiveAppInstance, type SavedWorkspaceApp, type AppScope } from "../../lib/workspaceApps";
+import { __resetWorkspaceAppsStoreForTest, __setWorkspaceAppsClientForTest, workspaceAppsSelectionStore, useAllApps, resolveAppScope, type ActiveAppInstance, type SavedWorkspaceApp, type AppScope } from "../../lib/workspaceApps";
 import { SharedSidebarDnd, SidebarDnd, SortableRow, sameGroupCollision } from "../Sidebar/sortable";
 import { WorkspaceAppsPanel } from "./WorkspaceAppsPanel";
-import { appCardTarget, resolveAppCardDrop } from "./appCardDropModel";
+import { appCardDropError, appCardTarget, resolveAppCardDrop } from "./appCardDropModel";
+import { WorkspaceAppAttachmentRow } from "./WorkspaceAppAttachmentRow";
+import { ScopedAppsSidebarSection, resetScopedAppsDisclosureForTest } from "./WorkspaceAppsSidebarList";
 import { useAppScopeDrop } from "./useAppScopeDrop";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -35,6 +37,21 @@ describe("app card scope decisions", () => {
     expect(appCardTarget("scope", { group: "app-scope-drop", groupKey: "ws", targetScope: team })).toEqual(team);
     expect(appCardTarget("ws:ws", { group: "workspace", groupKey: "ws" })).toBeUndefined();
   });
+  it.each([general, team, tab])("excludes every target representation of a running app's current $kind scope", scope => {
+    const source = { kind: "running" as const, app: { ...running, scope } };
+    expect(appCardTarget("scope", { group: "app-scope-drop", groupKey: "ws", targetScope: scope }, source)).toBeUndefined();
+    if (scope.kind === "tab") {
+      expect(appCardTarget("tab:agent", { group: "tab", groupKey: "ws" }, source)).toBeUndefined();
+      expect(appCardTarget("tab:agent", { group: "tab", groupKey: "ws" }, { ...source, app: { ...running, scope: undefined, controller_tab_id: "agent" } })).toBeUndefined();
+    }
+    if (scope.kind === "general") expect(appCardTarget("owner", { group: "app-owner-drop", groupKey: "ws" }, source)).toBeUndefined();
+    expect(appCardTarget("scope", { group: "app-scope-drop", groupKey: "ws", targetScope: scope }, { kind: "saved", app: saved })).toEqual(scope);
+  });
+  it("formats all drop failures through the shared helper", () => {
+    expect(appCardDropError({ kind: "saved", app: saved })).toBe("Couldn’t launch Canvas here.");
+    expect(appCardDropError({ kind: "running", app: running })).toBe("Couldn’t move Canvas here.");
+    expect(appCardDropError({ kind: "saved", app: saved }, true)).toBe("Couldn’t launch Canvas. It’s still installed here.");
+  });
   it("does not bind a card outside the sidebar even at the same vertical position", () => {
     const data = { group: "app-card", source: { kind: "running", app: running }, onDrop: vi.fn() };
     const container = { id: "tab:agent", disabled: false, data: { current: { group: "tab", groupKey: "ws" } }, rect: { current: new DOMRect(0, 100, 220, 40) } };
@@ -49,8 +66,16 @@ let host: HTMLDivElement;
 let root: Root;
 let inventory: { active: ActiveAppInstance[]; saved: SavedWorkspaceApp[] };
 const install = vi.fn(async () => saved);
-const launch = vi.fn(async (_slug: string, scope: AppScope) => ({ ...running, scope, workspace_id: "destination" }));
-const bind = vi.fn(async (_id: string, controller: string | null, scope?: AppScope) => ({ ...running, controller_tab_id: controller, scope }));
+const launch = vi.fn(async (_slug: string, scope: AppScope) => {
+  const app = { ...running, scope, workspace_id: "destination" };
+  inventory.active = [app];
+  return app;
+});
+const bind = vi.fn(async (_id: string, controller: string | null, scope?: AppScope) => {
+  const app = { ...running, controller_tab_id: controller, scope };
+  inventory.active = [app];
+  return app;
+});
 const uninstall = vi.fn(async () => saved);
 const reorderTabs = vi.fn();
 const rect = (x: number, y: number, width: number, height: number) => new DOMRect(x, y, width, height);
@@ -58,6 +83,7 @@ const rect = (x: number, y: number, width: number, height: number) => new DOMRec
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  resetScopedAppsDisclosureForTest();
   __resetWorkspaceAppsStoreForTest();
   __setListenForTest(async () => () => {});
   __setInvokeForTest(async () => ({ ok: true }) as never);
@@ -67,7 +93,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.dataset.dndId?.startsWith("app-card:")) return rect(400, 100, 240, 180);
     if (this.dataset.dndId === "tab:agent") return rect(0, 120, 220, 40);
-    if (this.dataset.fixtureScope) return rect(0, 200, 220, 40);
+    if (this.dataset.fixtureScope || this.dataset.appScope) return rect(0, 200, 220, 40);
     return rect(0, 0, 1000, 800);
   });
 });
@@ -82,11 +108,19 @@ function ScopeTarget({ scope }: { scope: AppScope }) {
   return <div {...drop} data-fixture-scope="true">Target</div>;
 }
 
-async function mount(scope?: AppScope) {
+function AttachmentRows() {
+  const apps = useAllApps();
+  return apps.active.filter(app => resolveAppScope(app).kind === "tab").map(app =>
+    <WorkspaceAppAttachmentRow key={app.app_id} app={app} workspaceId="destination" isActive={true}
+      insetPx={0} sortable={false} onOpen={(workspaceId, appId) => workspaceAppsSelectionStore.openApp(workspaceId, appId)} onClose={vi.fn()} />);
+}
+
+async function mount(scope?: AppScope, showRows = false) {
   await act(async () => root.render(<SharedSidebarDnd>
     <aside><SidebarDnd handlers={{ reorderTabs, reorderDisplay: vi.fn(), reorderWorkspaces: vi.fn() }}>
       <SortableRow id="tab:agent" data={{ group: "tab", groupKey: "destination", workspaceId: "destination" }}><button>Agent</button></SortableRow>
       {scope && <ScopeTarget scope={scope} />}
+      {showRows && <><AttachmentRows /><ScopedAppsSidebarSection scope={scope ?? general} workspaceId="destination" sectionLabel="Apps" /></>}
     </SidebarDnd></aside>
     <main><WorkspaceAppsPanel workspaceId="source" /></main>
   </SharedSidebarDnd>));
@@ -148,7 +182,62 @@ it("rolls a new installation back and presents a human sentence if launching fai
   launch.mockRejectedValueOnce(new Error("backend_internal_error"));
   await mount(); await pickUp(); await release();
   expect(uninstall).toHaveBeenCalledExactlyOnceWith("canvas", tab);
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t move this app. Please try again.");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(appCardDropError({ kind: "saved", app: saved }));
+  expect(host.querySelector("[data-app-arrived]")).toBeNull();
   expect(host.textContent).not.toContain("backend_internal_error");
   expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+});
+
+it.each([general, team, tab])("never wakes or accepts the running card's current $kind target", async scope => {
+  inventory = { active: [{ ...running, scope }], saved: [] };
+  await mount(scope.kind === "tab" ? undefined : scope, true);
+  const row = host.querySelector<HTMLElement>(scope.kind === "tab" ? ".workspace-app-attachment-row" : ".scoped-app-row")!;
+  await act(async () => row.querySelector("button")!.click());
+  expect(host.querySelector("[data-app-arrived]")).toBeNull();
+  await pickUp();
+  const target = host.querySelector(scope.kind === "tab" ? '[data-dnd-id="tab:agent"]' : "[data-fixture-scope]");
+  expect(target?.hasAttribute("data-app-card-target")).toBe(false);
+  if (scope.kind !== "tab") expect(host.querySelector(".scoped-apps-section")?.hasAttribute("data-app-card-target")).toBe(false);
+  await release(110, scope.kind === "tab" ? 140 : 220);
+  expect(bind).not.toHaveBeenCalled();
+  expect(launch).not.toHaveBeenCalled();
+  expect(host.querySelector("[data-app-arrived]")).toBeNull();
+});
+
+it.each([general, team, tab])("marks only the successful $kind result, clears arrival, and keeps selection and remount quiet", async scope => {
+  await mount(scope.kind === "tab" ? undefined : scope, true);
+  expect(host.querySelector("[data-app-arrived]")).toBeNull();
+  await pickUp(); await release(110, scope.kind === "tab" ? 140 : 220);
+  const row = host.querySelector<HTMLElement>(scope.kind === "tab" ? ".workspace-app-attachment-row" : ".scoped-app-row")!;
+  expect(row?.dataset.appArrived).toBe("app-1");
+  const end = new Event("animationend", { bubbles: true });
+  Object.defineProperty(end, "animationName", { value: "app-card-home" });
+  await act(async () => row.dispatchEvent(end));
+  expect(row.hasAttribute("data-app-arrived")).toBe(false);
+  await act(async () => row.querySelector("button")!.click());
+  expect(host.querySelector("[data-app-arrived]")).toBeNull();
+  if (scope.kind !== "tab") {
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="apps-collapse-toggle"]')!;
+    await act(async () => toggle.click());
+    await act(async () => toggle.click());
+    expect(host.querySelector("[data-app-arrived]")).toBeNull();
+  }
+  await act(async () => root.render(null));
+  await mount(scope.kind === "tab" ? undefined : scope, true);
+  expect(host.querySelector("[data-app-arrived]")).toBeNull();
+});
+
+it("uses the running-app failure helper after a bind fails", async () => {
+  inventory = { active: [running], saved: [] };
+  bind.mockRejectedValueOnce(new Error("bind failed"));
+  await mount(); await pickUp(); await release();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(appCardDropError({ kind: "running", app: running }));
+});
+
+it("uses the rollback failure helper when the installation remains", async () => {
+  launch.mockRejectedValueOnce(new Error("launch failed"));
+  uninstall.mockRejectedValueOnce(new Error("uninstall failed"));
+  await mount(); await pickUp(); await release();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(appCardDropError({ kind: "saved", app: saved }, true));
+  expect(host.querySelector("[data-app-arrived]")).toBeNull();
 });
