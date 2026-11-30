@@ -3,6 +3,8 @@ import { flushSync } from "react-dom";
 import { nativeBridge } from "../../lib/nativeBridge";
 import {
   bindWorkspaceApp,
+  resolveAppScope,
+  sameAppScope,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type AppScope,
@@ -11,6 +13,7 @@ import type { SortableGroupData } from "../Sidebar/sidebarReorderModel";
 import { appCardTarget, type AppCardSource } from "./appCardDropModel";
 import { markAppCardArrival } from "./useAppCardDropAnimation";
 import {
+  DETACHED_OUTER_MARGIN_PX,
   resolveEdgeSnap,
   type EdgeSnapResult,
   type ShellBounds,
@@ -69,9 +72,43 @@ export interface PureOwnerCandidate {
   onDropCallback?: () => void;
 }
 
+export function detachedOwnerTarget(
+  id: string,
+  data: SortableGroupData | undefined,
+): AppScope | undefined {
+  // Detached OS windows may be dragged back onto their own current owner to return inside Domios.
+  return appCardTarget(id, data);
+}
+
+export function isPointerWithinMainWindow(
+  pointer: { x: number; y: number },
+  shellRect: ShellBounds,
+): boolean {
+  if (
+    !Number.isFinite(pointer.x) ||
+    !Number.isFinite(pointer.y) ||
+    !Number.isFinite(shellRect.left) ||
+    !Number.isFinite(shellRect.top) ||
+    !Number.isFinite(shellRect.width) ||
+    !Number.isFinite(shellRect.height) ||
+    shellRect.width <= 0 ||
+    shellRect.height <= 0
+  ) {
+    return false;
+  }
+  const mainRight = shellRect.left + shellRect.width;
+  const mainBottom = shellRect.top + shellRect.height;
+  return (
+    pointer.x >= -DETACHED_OUTER_MARGIN_PX &&
+    pointer.x <= mainRight + DETACHED_OUTER_MARGIN_PX &&
+    pointer.y >= -DETACHED_OUTER_MARGIN_PX &&
+    pointer.y <= mainBottom + DETACHED_OUTER_MARGIN_PX
+  );
+}
+
 export function resolveDetachedOwnerHit(
   pointer: { x: number; y: number },
-  source: AppCardSource,
+  _source: AppCardSource,
   candidates: readonly PureOwnerCandidate[],
 ): DetachedOwnerDropHit | null {
   if (!Number.isFinite(pointer.x) || !Number.isFinite(pointer.y)) return null;
@@ -87,7 +124,7 @@ export function resolveDetachedOwnerHit(
     ) {
       continue;
     }
-    const scope = appCardTarget(candidate.targetId, candidate.data, source);
+    const scope = detachedOwnerTarget(candidate.targetId, candidate.data);
     if (!scope) continue;
     const area = rect.width * rect.height;
     if (!best || area < best.area) {
@@ -228,6 +265,7 @@ export function processDetachedWindowDragEvent(
     onDetachedDraggingChange: (active: boolean) => void;
     onSnapPreviewChange: (snap: EdgeSnapResult) => void;
     flushDetachedBounds: (appId: string) => void;
+    onEnsureWorkspaceView?: () => void;
   },
 ): void {
   if (event.phase === "cancel") {
@@ -240,17 +278,20 @@ export function processDetachedWindowDragEvent(
   const runningApp = deps.findApp(event.app_id);
   const shellRect = deps.getShellBounds();
   const current = workspaceAppWindowStore.get();
+  const pointerOverMain =
+    event.main_visible &&
+    isPointerWithinMainWindow({ x: event.cursor_x, y: event.cursor_y }, shellRect);
 
   if (event.phase === "move") {
-    deps.onDetachedDraggingChange(true);
-    const ownerHit = event.main_visible
+    deps.onDetachedDraggingChange(pointerOverMain);
+    const ownerHit = pointerOverMain
       ? detachedAppDragStore.updateDragMove(runningApp, event.cursor_x, event.cursor_y)
       : (detachedAppDragStore.cancelDrag(), null);
     if (ownerHit) {
       deps.onSnapPreviewChange(NO_SNAP);
       return;
     }
-    const snap = event.main_visible
+    const snap = pointerOverMain
       ? resolveEdgeSnap({
           pointer: { x: event.cursor_x, y: event.cursor_y },
           windowRect: { x: event.x, y: event.y, width: event.width, height: event.height },
@@ -268,7 +309,7 @@ export function processDetachedWindowDragEvent(
   }
 
   // phase === "end"
-  const ownerHit = event.main_visible
+  const ownerHit = pointerOverMain
     ? detachedAppDragStore.finishDrag(runningApp, event.cursor_x, event.cursor_y)
     : (detachedAppDragStore.cancelDrag(), null);
   deps.onDetachedDraggingChange(false);
@@ -280,21 +321,30 @@ export function processDetachedWindowDragEvent(
       runningApp.workspace_id ||
       current.entries[event.app_id]?.workspaceId ||
       "";
-    deps.flushDetachedBounds(event.app_id);
-    markRememberedDetachedState(event.app_id, false);
+    const finishReturn = (resolvedWsId: string) => {
+      deps.flushDetachedBounds(event.app_id);
+      markRememberedDetachedState(event.app_id, false);
+      flushSync(() => {
+        ownerHit.onDropCallback?.();
+        deps.onEnsureWorkspaceView?.();
+        workspaceAppWindowStore.undockToTab(event.app_id, resolvedWsId, deps.getViewport());
+        workspaceAppsSelectionStore.openApp(resolvedWsId, event.app_id);
+      });
+      markAppCardArrival(event.app_id);
+      void closeWorkspaceAppWindow(event.app_id);
+      void nativeBridge.window?.show().catch(() => {});
+      void nativeBridge.window?.focus().catch(() => {});
+    };
+
+    if (sameAppScope(resolveAppScope(runningApp), ownerHit.scope)) {
+      finishReturn(targetWsId);
+      return;
+    }
+
     const controllerTabId = ownerHit.scope.kind === "tab" ? ownerHit.scope.tab_id : null;
     void bindWorkspaceApp(event.app_id, controllerTabId, ownerHit.scope)
       .then((boundApp) => {
-        const resolvedWsId = boundApp.workspace_id || targetWsId;
-        flushSync(() => {
-          ownerHit.onDropCallback?.();
-          workspaceAppWindowStore.undockToTab(event.app_id, resolvedWsId, deps.getViewport());
-          workspaceAppsSelectionStore.openApp(resolvedWsId, event.app_id);
-        });
-        markAppCardArrival(event.app_id);
-        void closeWorkspaceAppWindow(event.app_id);
-        void nativeBridge.window?.show().catch(() => {});
-        void nativeBridge.window?.focus().catch(() => {});
+        finishReturn(boundApp.workspace_id || targetWsId);
       })
       .catch(() => {
         // Rebind failed: keep the detached window intact.
@@ -302,7 +352,7 @@ export function processDetachedWindowDragEvent(
     return;
   }
 
-  const snap = event.main_visible
+  const snap = pointerOverMain
     ? resolveEdgeSnap({
         pointer: { x: event.cursor_x, y: event.cursor_y },
         windowRect: { x: event.x, y: event.y, width: event.width, height: event.height },
@@ -322,6 +372,7 @@ export function processDetachedWindowDragEvent(
   deps.flushDetachedBounds(event.app_id);
   markRememberedDetachedState(event.app_id, false);
   if (snap.kind === "dock-right") {
+    deps.onEnsureWorkspaceView?.();
     workspaceAppWindowStore.dockRight(event.app_id, wsId, snap.position, deps.getViewport());
   } else {
     workspaceAppWindowStore.stickFloating(

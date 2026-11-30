@@ -3,7 +3,7 @@ export { APP_OWNER_DROP_PREFIX, APP_PREFIX, APP_SCOPE_DROP_PREFIX, commitSidebar
 import { useCallback, useContext, useEffect, useMemo, useRef, type MutableRefObject, type ComponentProps, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { SharedSidebarHandlers, SharedSidebarProvider, SharedSidebarRegistration } from "./sharedSidebarDnd";
 import { appCardTarget, isAppCardDrag } from "../Apps/appCardDropModel";
-import { detachedAppDragStore, useDetachedAppDrag } from "../Apps/detachedAppDragStore";
+import { detachedAppDragStore, detachedOwnerTarget, useDetachedAppDrag } from "../Apps/detachedAppDragStore";
 import { appCardKeyboardCoordinates } from "../Apps/appCardKeyboardCoordinates";
 import {
   type CollisionDetection,
@@ -69,13 +69,13 @@ export function SortableRow({
     !hidden &&
     detachedDrag.active &&
     Boolean(detachedDrag.source) &&
-    Boolean(appCardTarget(id, data, detachedDrag.source ?? undefined));
+    Boolean(detachedOwnerTarget(id, data));
 
   const nodeRef = useRef<HTMLDivElement | null>(null);
   const unregisterRef = useRef<(() => void) | null>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
-  const canAcceptDetached = !hidden && Boolean(appCardTarget(id, data));
+  const canAcceptDetached = !hidden && Boolean(detachedOwnerTarget(id, data));
 
   useEffect(() => {
     const el = nodeRef.current;
