@@ -334,6 +334,8 @@ function LiveTranscriptAppController({
 }) {
   const store = useMuxStateStore();
   const tabs = useMuxSelector((state) => state.tabs);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
   const api = useMemo<LiveTranscriptApi>(() => createLiveTranscriptApi(tab.id), [tab.id]);
   const [autoResume, setAutoResume] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -458,12 +460,35 @@ function LiveTranscriptAppController({
     void view.mutate((signal) => api.attach({ trigger: defaultTrigger }, signal));
   }, [api, autoAttach, autoStartCount, defaultTrigger, pendingAutoStart, view]);
 
+  const sentStatusText = useCallback((targetTabId?: string, targetTitle?: string) => {
+    const targetTab = targetTabId ? tabsRef.current[targetTabId] : undefined;
+    const resolved =
+      (targetTab && isSidebarTabVisible(targetTab) ? displayTitleForTab(targetTab) : null) ||
+      targetTitle?.trim() ||
+      null;
+    return resolved ? `Sent to ${resolved}.` : "Sent.";
+  }, []);
+
   useEffect(() => {
-    return api.subscribeTrigger(() => {
-      setFeedback("Mic trigger · Sending…");
+    return api.subscribeTrigger((detail) => {
+      if (detail.phase === "done") {
+        if (detail.forwarded) {
+          setFeedback(sentStatusText(detail.targetTabId, detail.targetTitle));
+        } else if (detail.reason === "no_unread_speech") {
+          setFeedback("Nothing new to send.");
+        } else {
+          setFeedback("Nothing actionable in latest speech.");
+        }
+      } else if (detail.phase === "error") {
+        setFeedback(
+          detail.error ? classifyLiveTranscriptError(detail.error).summary : "Couldn't send speech.",
+        );
+      } else {
+        setFeedback("Mic trigger · Sending…");
+      }
       view.refreshReadiness();
     });
-  }, [api, view.refreshReadiness]);
+  }, [api, sentStatusText, view.refreshReadiness]);
 
   const triggerSend = useCallback(() => {
     if (blockedReason) {
@@ -477,7 +502,7 @@ function LiveTranscriptAppController({
         executed = true;
         try {
           const outcome = await api.trigger(signal);
-          if (outcome.forwarded) setFeedback("Sent.");
+          if (outcome.forwarded) setFeedback(sentStatusText(outcome.targetTabId, outcome.targetTitle));
           else if (outcome.reason === "no_unread_speech") setFeedback("Nothing new to send.");
           else setFeedback("Nothing actionable in latest speech.");
         } catch (failure) {
@@ -493,7 +518,7 @@ function LiveTranscriptAppController({
           setFeedback("Wait for the current request to finish.");
         }
       });
-  }, [api, blockedReason, view]);
+  }, [api, blockedReason, sentStatusText, view]);
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {

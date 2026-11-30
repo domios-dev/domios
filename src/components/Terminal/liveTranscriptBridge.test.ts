@@ -324,6 +324,74 @@ describe("liveTranscriptBridge payload mappers", () => {
     expect(failureItems[0].content).toContain("[4] Check Qwen wake failure");
     expect(failureItems[0].content).toContain("Failed: Couldn't reach the local Concierge model.");
     expect(failureItems[0].content).toContain("Details: Local Concierge request failed");
+
+    const overriddenItems = trainingLogToThoughtItems(
+      [
+        {
+          sampleId: "s-ovr-1",
+          ts: 4000,
+          source: "local_concierge",
+          provider: "local",
+          model: "qwen2.5-3b-instruct-q4_k_m",
+          range: { fromSeq: 5, toSeq: 7 },
+          unreadRows: [{ seq: 5, dtMs: 0, text: "В общем, нам надо запечь картинку" }],
+          decision: {
+            action: "send",
+            rationale: "Model wanted to ignore; sent anyway because you pressed Send",
+            targetTabId: "tab-a",
+            message: "В общем, нам надо запечь картинку",
+            sourceRange: { fromSeq: 5, toSeq: 7 },
+          },
+          overridden: true,
+          originalDecision: {
+            action: "ignore",
+            rationale: "rows 1..7 are all empty or contain only filler words",
+            targetTabId: null,
+            message: null,
+            sourceRange: null,
+          },
+          forwardId: "fwd-ovr-1",
+          latencyMs: 378,
+        },
+      ],
+      { "tab-a": "Lovelace" },
+    );
+    expect(overriddenItems).toHaveLength(1);
+    expect(overriddenItems[0].label).toContain("SEND (OVERRIDDEN)");
+    expect(overriddenItems[0].summary).toBe("Rows 5–7 → Lovelace");
+    expect(overriddenItems[0].content).toContain(
+      "Decision: send → Lovelace — Model wanted to ignore; sent anyway because you pressed Send",
+    );
+    expect(overriddenItems[0].content).toContain(
+      "Model originally returned: ignore — rows 1..7 are all empty or contain only filler words",
+    );
+
+    const directItems = trainingLogToThoughtItems(
+      [
+        {
+          sampleId: "s-dir-1",
+          ts: 5000,
+          source: "explicit_send",
+          provider: "explicit_send",
+          model: null,
+          range: { fromSeq: 8, toSeq: 9 },
+          unreadRows: [{ seq: 8, dtMs: 0, text: "Check the deploy logs" }],
+          decision: {
+            action: "send",
+            rationale: "Direct send (Manual trigger).",
+            targetTabId: "tab-a",
+            message: "Check the deploy logs",
+            sourceRange: { fromSeq: 8, toSeq: 9 },
+          },
+          forwardId: "fwd-dir-1",
+          latencyMs: 3,
+        },
+      ],
+      { "tab-a": "Lovelace" },
+    );
+    expect(directItems).toHaveLength(1);
+    expect(directItems[0].label).toBe("SEND · Direct send · 3ms");
+    expect(directItems[0].summary).toBe("Rows 8–9 → Lovelace");
   });
 
   it("routes detached window ready and trigger actions over the Tauri event bus to main", async () => {

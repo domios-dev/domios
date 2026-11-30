@@ -27,6 +27,7 @@ use crate::service::{
 mod delivery;
 mod forward;
 mod local;
+mod local_policy;
 mod training_log;
 pub(in crate::service) use delivery::{external_handoff, is_transcript_delivery_token};
 pub(in crate::service) use local::cached_live_endpoint;
@@ -47,6 +48,10 @@ pub struct TriggerOutcome {
     pub forwarded: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_tab_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_title: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -614,6 +619,8 @@ impl ServiceContext {
                 triggered: false,
                 forwarded: false,
                 reason: Some("no_unread_speech".into()),
+                target_tab_id: None,
+                target_title: None,
             });
         }
         let range = TranscriptRange { from_seq, to_seq };
@@ -637,8 +644,17 @@ impl ServiceContext {
                 triggered: outcome.handled,
                 forwarded: outcome.forwarded,
                 reason: (!outcome.handled).then(|| "no_unread_speech".into()),
+                target_tab_id: outcome.target_tab_id,
+                target_title: outcome.target_title,
             })
         } else {
+            let external_target = match &binding.target {
+                super::BindingTarget::External { tab_id } => Some((
+                    tab_id.clone(),
+                    self.mux.read().display_label_for_tab(tab_id),
+                )),
+                _ => None,
+            };
             delivery::route(
                 self,
                 &store,
@@ -652,6 +668,8 @@ impl ServiceContext {
                 triggered: true,
                 forwarded: true,
                 reason: None,
+                target_tab_id: external_target.as_ref().map(|(id, _)| id.clone()),
+                target_title: external_target.map(|(_, title)| title),
             })
         };
         if let Some(entry) = dispatch.owners.lock().get_mut(owner) {
