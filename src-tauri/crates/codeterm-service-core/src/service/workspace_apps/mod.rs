@@ -1,5 +1,6 @@
 pub mod app_server;
 pub mod backend;
+pub mod builtin_apps;
 mod plugin_apps;
 pub mod registry;
 mod registry_ops;

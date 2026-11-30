@@ -14,7 +14,7 @@ export type TranscriptPassage = {
   provisional?: string;
 };
 
-type ThreadItem = TranscriptPassage | Marker | {
+export type ThreadItem = TranscriptPassage | Marker | {
   kind: "collapsed_not_sent";
   id: string;
   passages: TranscriptPassage[];

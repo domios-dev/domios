@@ -9,6 +9,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { ActiveAppInstance } from "../../lib/workspaceApps";
+import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
+import { saveRememberedLiveTranscriptRect } from "../Terminal/liveTranscriptWindowModel";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import {
   computeTearOffDetachedBounds,
@@ -113,12 +115,18 @@ export function WorkspaceAppSurface({
   onStop,
 }: WorkspaceAppSurfaceProps) {
   const [dragging, setDragging] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const isLiveTranscript = isLiveTranscriptApp(app);
   const cleanupRef = useRef<(() => void) | null>(null);
   const surfaceNodeRef = useRef<HTMLDivElement | null>(null);
   const appRef = useRef(app);
   appRef.current = app;
   const getShellBoundsRef = useRef(getShellBounds);
   getShellBoundsRef.current = getShellBounds;
+
+  useEffect(() => {
+    setExiting(false);
+  }, [mode, visible]);
 
   useEffect(() => {
     return () => {
@@ -317,6 +325,10 @@ export function WorkspaceAppSurface({
               shellRect,
             });
             workspaceAppWindowStore.persistLayout();
+            if (isLiveTranscriptApp(appRef.current)) {
+              const saved = workspaceAppWindowStore.get().entries[app.app_id]?.floating ?? finalRect;
+              saveRememberedLiveTranscriptRect(saved);
+            }
           }
         };
 
@@ -587,6 +599,10 @@ export function WorkspaceAppSurface({
         cleanupRef.current = null;
         onInteractionChange(false);
         workspaceAppWindowStore.persistLayout();
+        if (isLiveTranscriptApp(appRef.current)) {
+          const saved = workspaceAppWindowStore.get().entries[app.app_id]?.floating;
+          if (saved) saveRememberedLiveTranscriptRect(saved);
+        }
       };
 
       window.addEventListener("pointermove", onMove);
@@ -689,6 +705,29 @@ export function WorkspaceAppSurface({
     visible,
   ]);
 
+  const handleDismissClose = useCallback(() => {
+    if (!isLiveTranscript || mode !== "floating" || exiting) {
+      onClose(app.app_id);
+      return;
+    }
+    const node = surfaceNodeRef.current;
+    if (!node || typeof node.getAnimations !== "function") {
+      onClose(app.app_id);
+      return;
+    }
+    setExiting(true);
+    requestAnimationFrame(() => {
+      const anims = node.getAnimations();
+      if (anims.length === 0) {
+        onClose(app.app_id);
+        return;
+      }
+      void Promise.allSettled(anims.map((anim) => anim.finished)).then(() => {
+        onClose(app.app_id);
+      });
+    });
+  }, [app.app_id, exiting, isLiveTranscript, mode, onClose]);
+
   return (
     <div
       ref={handleRef}
@@ -697,6 +736,8 @@ export function WorkspaceAppSurface({
       data-app-surface="true"
       data-app-id={app.app_id}
       data-window-mode={mode}
+      data-live-transcript={isLiveTranscript ? "true" : undefined}
+      data-exiting={exiting ? "true" : undefined}
       data-dragging={dragging ? "true" : undefined}
       data-edge-anchor={mode === "floating" && edgeAnchor ? edgeAnchor : undefined}
       data-dock-index={dockedSlot ? String(dockedSlot.index) : undefined}
@@ -720,7 +761,7 @@ export function WorkspaceAppSurface({
         onHeaderPointerDown={handleHeaderPointerDown}
         onResizePointerDown={handleResizePointerDown}
         onResizeKeyDown={handleResizeKeyDown}
-        onClose={() => onClose(app.app_id)}
+        onClose={handleDismissClose}
         onStop={() => onStop(app.app_id)}
       />
     </div>

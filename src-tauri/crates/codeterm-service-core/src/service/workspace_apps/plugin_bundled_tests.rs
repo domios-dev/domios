@@ -59,9 +59,11 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
     let snapshot = registry
         .list(&fixture.service, &ListAppsFilter::default())
         .expect("list apps");
-    assert_eq!(snapshot.saved.len(), 1);
-    let saved = &snapshot.saved[0];
-    assert_eq!(saved.slug, "bitwarden");
+    let saved = snapshot
+        .saved
+        .iter()
+        .find(|app| app.slug == "bitwarden")
+        .expect("bitwarden bundled app listed");
     assert_eq!(saved.scope, AppScope::General);
     assert_eq!(saved.bundled_by_plugin.as_deref(), Some("bitwarden"));
     assert_eq!(saved.bundled_by_plugin_name.as_deref(), Some("Bitwarden"));
@@ -161,6 +163,6 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
     let after = registry
         .list(&fixture.service, &ListAppsFilter::default())
         .expect("list after uninstall");
-    assert!(after.saved.is_empty());
+    assert!(!after.saved.iter().any(|app| app.slug == "bitwarden"));
     assert!(after.active.is_empty());
 }

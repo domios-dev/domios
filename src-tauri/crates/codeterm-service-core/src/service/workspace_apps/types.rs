@@ -73,6 +73,9 @@ pub enum WorkspaceAppSource {
         watch_path: Option<String>,
     },
     Backend,
+    Builtin {
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -48,6 +48,38 @@
   opacity: 1;
 }
 
+.workspace-app-surface.is-floating[data-live-transcript="true"] {
+  transform-origin: bottom right;
+  animation: ct-live-app-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.workspace-app-surface.is-floating[data-live-transcript="true"][data-exiting="true"] {
+  animation: ct-live-app-fall 120ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes ct-live-app-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ct-live-app-fall {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
 /* Flush floating surfaces keep square corners on the side touching the shell edge. */
 .workspace-app-surface.is-floating[data-edge-anchor="left"] {
   border-radius: 0 12px 12px 0;
@@ -178,7 +210,33 @@
     transition: none;
   }
 
+  .workspace-app-surface.is-floating[data-live-transcript="true"] {
+    animation: ct-live-app-fade-in 120ms ease both;
+  }
+
+  .workspace-app-surface.is-floating[data-live-transcript="true"][data-exiting="true"] {
+    animation: ct-live-app-fade-out 100ms ease forwards;
+  }
+
   .workspace-app-detached-glyph {
     transition: none;
+  }
+}
+
+@keyframes ct-live-app-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ct-live-app-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }

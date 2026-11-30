@@ -4,6 +4,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::backend::{start_backend_for_app, ManagedBackend};
+use super::builtin_apps;
 use super::plugin_apps;
 use super::registry::{
     check_control, controlled_by_another_tab, emit_app_message, emit_app_state, emit_app_updated,
@@ -171,6 +172,10 @@ impl WorkspaceAppsRegistry {
                 let port = self.ensure_server_port(svc)?;
                 Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/"))
             }
+            WorkspaceAppSource::Builtin { .. } => {
+                let port = self.ensure_server_port(svc)?;
+                Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/index.html"))
+            }
             WorkspaceAppSource::Url { url, .. } => Ok(url.clone()),
         }
     }
@@ -192,7 +197,7 @@ impl WorkspaceAppsRegistry {
             let base_dir = match &saved_app.source {
                 WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
                 WorkspaceAppSource::Backend => Some(saved_dir.to_path_buf()),
-                WorkspaceAppSource::Url { .. } => None,
+                WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Builtin { .. } => None,
             };
 
             let (old_backend, old_ephemeral, fallback_base) = {
@@ -318,6 +323,12 @@ impl WorkspaceAppsRegistry {
             backend_fallback_dir,
         } = params;
         let data_dir = &svc.agent_pad_data_dir;
+        if let Err(err) = builtin_apps::forbid_builtin_mutation(&slug, "overwrite") {
+            if let Some(temp_dir) = &created_temp_ephemeral {
+                store::cleanup_ephemeral_dir(data_dir, temp_dir);
+            }
+            return Err(err);
+        }
         if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &slug) {
             if let Some(temp_dir) = &created_temp_ephemeral {
                 store::cleanup_ephemeral_dir(data_dir, temp_dir);
@@ -412,7 +423,9 @@ impl WorkspaceAppsRegistry {
                 || self.recover_stopped_backends_for_saved_dir(svc, &slug, &saved_dir, None),
             )
             .map(|(_, saved)| saved),
-            WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Backend => {
+            WorkspaceAppSource::Url { .. }
+            | WorkspaceAppSource::Backend
+            | WorkspaceAppSource::Builtin { .. } => {
                 self.stop_backends_for_saved_dir(&slug, &saved_dir, None);
                 store::save_url_app(data_dir, base_manifest)
             }
@@ -466,7 +479,7 @@ impl WorkspaceAppsRegistry {
         let app_dir_opt = match &saved_app.source {
             WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
             WorkspaceAppSource::Backend => Some(saved_dir),
-            WorkspaceAppSource::Url { .. } => None,
+            WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Builtin { .. } => None,
         };
         let (managed_backend, backend_base_dir) = if let Some(spec) = saved_app.backend.as_ref() {
             let (b, base) = start_backend_for_app(
@@ -538,6 +551,7 @@ impl WorkspaceAppsRegistry {
         req: SaveWorkspaceAppRequest,
     ) -> Result<SaveWorkspaceAppResponse, WorkspaceAppError> {
         validate_slug(&req.slug)?;
+        builtin_apps::forbid_builtin_mutation(&req.slug, "overwrite")?;
         if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
             return Err(WorkspaceAppError::AppBundledWithPlugin {
                 bundled_by_plugin: desc.plugin_id,
@@ -690,7 +704,9 @@ impl WorkspaceAppsRegistry {
                 )?;
                 saved
             }
-            WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Backend => {
+            WorkspaceAppSource::Url { .. }
+            | WorkspaceAppSource::Backend
+            | WorkspaceAppSource::Builtin { .. } => {
                 self.stop_backends_for_saved_dir(&req.slug, &saved_dir, Some(app_id));
                 store::save_url_app(&svc.agent_pad_data_dir, base_manifest)?
             }
@@ -736,6 +752,9 @@ impl WorkspaceAppsRegistry {
             let mux = svc.mux.read();
             scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?
         };
+        if let Some((saved, _)) = builtin_apps::find_builtin_app_by_slug(svc, &req.slug) {
+            return Ok(saved);
+        }
         if let Some((_, saved, _)) = plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
             if matches!(resolved_scope, super::types::AppScope::General) {
                 return Ok(saved);
@@ -769,6 +788,7 @@ impl WorkspaceAppsRegistry {
             let mux = svc.mux.read();
             scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?
         };
+        builtin_apps::forbid_builtin_mutation(&req.slug, "uninstall")?;
         if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
             return Err(WorkspaceAppError::AppBundledWithPlugin {
                 bundled_by_plugin: desc.plugin_id,
@@ -824,6 +844,14 @@ impl WorkspaceAppsRegistry {
 
         let updated = {
             let mut guard = self.inner.lock();
+            builtin_apps::validate_tab_only_bind(
+                &current,
+                &new_scope,
+                guard
+                    .active
+                    .iter()
+                    .map(|(id, e)| (id.as_str(), &e.instance)),
+            )?;
             let entry = guard
                 .active
                 .get_mut(app_id)

@@ -658,6 +658,9 @@ async fn serve_app_content(
             )
             .await
         }
+        WorkspaceAppSource::Builtin { id } => {
+            app_server::serve_builtin_content(&id, rel_path.as_deref(), method)
+        }
     }
 }
 

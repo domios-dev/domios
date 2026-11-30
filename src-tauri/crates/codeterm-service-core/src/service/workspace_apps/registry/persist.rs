@@ -12,6 +12,7 @@ use super::{
     WorkspaceAppsRegistry,
 };
 use crate::service::workspace_apps::backend::start_backend_for_app;
+use crate::service::workspace_apps::builtin_apps;
 use crate::service::workspace_apps::store;
 use crate::service::workspace_apps::types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppScope,
@@ -443,6 +444,36 @@ impl WorkspaceAppsRegistry {
                         serve_url,
                         base_dir.clone().filter(|_| is_ephemeral),
                         base_dir,
+                        None,
+                    )
+                }
+                WorkspaceAppSource::Builtin { id } => {
+                    if !builtin_apps::builtin_exists(&id) {
+                        drop_unrestorable_row(
+                            svc,
+                            &storage,
+                            &row.app_id,
+                            &format!("built-in app '{id}' is unknown"),
+                        );
+                        continue;
+                    }
+                    let port = match self.ensure_server_port(svc) {
+                        Ok(port) => port,
+                        Err(err) => {
+                            log::warn!(
+                                "[workspace-apps] cannot start app server while restoring '{}': {err}",
+                                row.app_id
+                            );
+                            continue;
+                        }
+                    };
+                    let serve_url =
+                        format!("http://127.0.0.1:{port}/apps/{}/index.html", row.app_id);
+                    (
+                        WorkspaceAppSource::Builtin { id },
+                        serve_url,
+                        None,
+                        None,
                         None,
                     )
                 }

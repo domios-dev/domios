@@ -222,6 +222,28 @@ export const workspaceAppWindowStore = {
   ): void {
     commit(setAppWindowMode(state, appId, workspaceId, mode, viewport), { persist: true });
   },
+  openFloatingWithDefaultRect(
+    appId: string,
+    workspaceId: string,
+    defaultRect: FloatingAppRect,
+    viewport = currentViewport(),
+    shellRect?: ShellBounds,
+  ): WorkspaceAppWindowMode {
+    const existing = state.entries[appId];
+    if (existing) {
+      if (existing.mode === "floating") {
+        commit(bringFloatingToFront(state, appId), { persist: false });
+      }
+      return existing.mode;
+    }
+    const floatingState = setAppWindowMode(state, appId, workspaceId, "floating", viewport);
+    const placed = updateFloatingRect(floatingState, appId, defaultRect, viewport, {
+      edgeAnchor: null,
+      ...(shellRect ? { shellRect } : {}),
+    });
+    commit(placed, { persist: true });
+    return "floating";
+  },
   dockRight(
     appId: string,
     workspaceId: string,

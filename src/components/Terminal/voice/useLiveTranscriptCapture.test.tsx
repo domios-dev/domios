@@ -95,11 +95,17 @@ afterEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = previousAct;
 });
 
-async function mount(autoResume = false) {
+async function mount(autoResume = false, suppressBlurPause?: () => boolean) {
   const root = createRoot(document.createElement("div"));
   let capture!: ReturnType<typeof useLiveTranscriptCapture>;
   function Harness() {
-    capture = useLiveTranscriptCapture({ tabId: "tab", identity: "generation-1", enabled: true, autoResume });
+    capture = useLiveTranscriptCapture({
+      tabId: "tab",
+      identity: "generation-1",
+      enabled: true,
+      autoResume,
+      suppressBlurPause,
+    });
     return null;
   }
   await act(async () => { root.render(<Harness />); });
@@ -262,6 +268,24 @@ describe("live transcript microphone ownership", () => {
       expect(transport.pause).not.toHaveBeenCalled();
       expect(harness.render().phase).toBe("error");
       expect(harness.render().error).toContain("lease has ended");
+    } finally {
+      await harness.unmount();
+    }
+  });
+
+  it("never pauses on main-window blur while detached-window suppression is active", async () => {
+    const { media } = stream();
+    getUserMedia.mockResolvedValue(media);
+    const harness = await mount(true, () => true);
+    try {
+      await act(async () => { await harness.render().start(); });
+      expect(harness.render().phase).toBe("recording");
+      await act(async () => {
+        hasFocus = false;
+        window.dispatchEvent(new Event("blur"));
+      });
+      expect(transport.pause).not.toHaveBeenCalled();
+      expect(harness.render().phase).toBe("recording");
     } finally {
       await harness.unmount();
     }

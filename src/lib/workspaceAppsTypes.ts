@@ -6,7 +6,8 @@ export type AppScope =
 export type WorkspaceAppSource =
   | { kind: "dir"; path: string; entry?: string }
   | { kind: "url"; url: string; watch_path?: string }
-  | { kind: "backend" };
+  | { kind: "backend" }
+  | { kind: "builtin"; id: string };
 
 export interface AppBackendSpec {
   command: string;
