@@ -11,7 +11,7 @@ mod window_events;
 pub(crate) use cli_shim::forward_to_cli_if_invoked;
 pub(crate) use native_notification::native_notification;
 pub(crate) use user_path::run_user_path_repair_if_invoked;
-pub(crate) use window::build_system_tray;
+pub(crate) use window::{build_system_tray, setup_window_styling};
 pub(crate) use window_events::handle_window_event;
 
 pub(crate) use frontend_shell::{

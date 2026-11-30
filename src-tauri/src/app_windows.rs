@@ -517,7 +517,7 @@ pub(crate) async fn open_workspace_app_window(
     let created = builder
         .build()
         .map_err(|error| format!("Failed to create detached app window '{label}': {error}"))?;
-    crate::startup::window::setup_window_styling(&created);
+    crate::startup::setup_window_styling(&created);
 
     Ok(read_webview_window_info(&app_id, &created))
 }
