@@ -605,6 +605,7 @@ Open an ephemeral or saved Workspace App from a directory or local URL
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
 - `--title` — Display title shown in the sidebar and app header
 - `--url` — Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>)
+- `--watch-path` — Local directory to watch for live refresh of a --url app (resolved to an absolute path; requires --url)
 - `--workspace` — Optional owning workspace ID (defaults to the resolved scope's workspace)
 
 #### `domios app post`

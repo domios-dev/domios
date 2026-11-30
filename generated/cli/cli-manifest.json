@@ -2784,6 +2784,16 @@
               "aliases": []
             },
             {
+              "name": "watch-path",
+              "positional": false,
+              "required": false,
+              "value_name": "DIR",
+              "possible_values": [],
+              "default": null,
+              "help": "Local directory to watch for live refresh of a --url app (resolved to an absolute path; requires --url)",
+              "aliases": []
+            },
+            {
               "name": "workspace",
               "positional": false,
               "required": false,
