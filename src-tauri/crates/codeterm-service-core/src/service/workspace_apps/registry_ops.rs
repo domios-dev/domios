@@ -41,7 +41,7 @@ pub(super) struct OpenSaveUpgradeParams {
 }
 
 impl WorkspaceAppsRegistry {
-    fn stop_backends_for_saved_dir(
+    pub(super) fn stop_backends_for_saved_dir(
         &self,
         slug: &str,
         saved_dir: &Path,
@@ -101,7 +101,7 @@ impl WorkspaceAppsRegistry {
         }
     }
 
-    fn fan_out_upgrade_instances(
+    pub(super) fn fan_out_upgrade_instances(
         &self,
         svc: &ServiceContext,
         saved_app: &SavedWorkspaceApp,
