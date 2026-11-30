@@ -14,8 +14,8 @@ use codeterm_service_core::{
     service::workspace_apps::{
         app_server, BindWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest,
         ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
-        SetWorkspaceAppHandlesRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
-        WorkspaceAppError, WorkspaceAppSource,
+        SetWorkspaceAppOpenHandlesRequest, UninstallWorkspaceAppRequest,
+        UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -388,7 +388,7 @@ async fn set_app_handles(
     Extension(caller): Extension<CallerIdentity>,
     headers: HeaderMap,
     Path(app_id): Path<String>,
-    Json(req): Json<SetWorkspaceAppHandlesRequest>,
+    Json(req): Json<SetWorkspaceAppOpenHandlesRequest>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
     let svc = state.svc.clone();

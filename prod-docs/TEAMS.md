@@ -137,7 +137,7 @@ To ship an interactive UI or dashboard inside a Team template:
 3. **Bake the Team** with `domios team distill` (use `--format team` or `--format folder` when the app includes binary assets or multi-file bundles). Domios embeds `x-domios.apps`, writes app files under `apps/<slug>/...` in standard `files:`, automatically strips `node_modules`, `.venv`, and build caches while preserving manifests/lockfiles, and adds an automatic `npm ci --omit=dev` / `npm install --omit=dev` setup step when `node_modules` is stripped from a managed-backend Node app.
 4. **Start & consent:** on Team start, Domios previews bundled apps, backends, and setup commands for owner consent, registers opted-in apps in the Workspace Apps catalog (`scope: team`, `bundled_by_team`) instead of copying app files into `teams/<id>/knowledge/`, and protects them from standalone deletion (`403 app_bundled_with_team`).
 
-See `domios docs WORKSPACE-APPS` for the full app CLI, bridge, and Managed Backend contract, and `domios docs TEAM-FORMAT` for the `x-domios.apps` package schema.
+See `domios docs WORKSPACE-APPS` for the full app CLI, bridge, and Managed Backend contract, and TEAM-FORMAT (linked above) for the `x-domios.apps` package schema.
 
 ## Move templates
 
@@ -148,4 +148,4 @@ See `domios docs WORKSPACE-APPS` for the full app CLI, bridge, and Managed Backe
 
 Operations a build does not provide yet answer `template_unavailable` and change nothing.
 
-<!-- revision: 15 -->
+<!-- revision: 16 -->

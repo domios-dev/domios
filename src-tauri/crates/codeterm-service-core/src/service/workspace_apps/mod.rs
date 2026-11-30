@@ -15,7 +15,7 @@ pub use types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppScope,
     BindWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
     OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
-    SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppHandlesRequest,
+    SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
     UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody, WorkspaceAppBackendLogsResponse,
     WorkspaceAppError, WorkspaceAppSource, WorkspaceAppStateResponse, WorkspaceAppsSnapshot,
     WORKSPACE_APP_PROTOCOL_VERSION,

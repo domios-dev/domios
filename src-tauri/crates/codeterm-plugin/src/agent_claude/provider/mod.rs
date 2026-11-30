@@ -690,6 +690,10 @@ impl AgentProvider for ClaudeProvider {
         true
     }
 
+    fn skill_mirror_dir(&self) -> Option<std::path::PathBuf> {
+        schemas::skill_mirror_dir()
+    }
+
     fn icon_hint(&self) -> Option<&str> {
         Some("✳")
     }

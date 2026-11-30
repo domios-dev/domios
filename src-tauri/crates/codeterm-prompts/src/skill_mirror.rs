@@ -227,16 +227,22 @@ fn copy_skill_rendered(
     Ok(())
 }
 
-/// Mirror CodeTerm's owned skill entries into provider skill roots.
-pub fn mirror_skills_to_providers() {
+/// Mirror CodeTerm's owned skill entries into the shared `~/.agents/skills`
+/// root plus any provider-declared skill mirror directories.
+pub fn mirror_skills_to_providers<I>(provider_targets: I)
+where
+    I: IntoIterator<Item = std::path::PathBuf>,
+{
     let canonical = codeterm_paths::data_dir().join("skills");
-    let Some(home) = dirs::home_dir() else {
-        return;
-    };
-    let targets = [
-        home.join(".claude").join("skills"),
-        home.join(".agents").join("skills"),
-    ];
+    let mut targets = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        targets.push(home.join(".agents").join("skills"));
+    }
+    for dir in provider_targets {
+        if !targets.contains(&dir) {
+            targets.push(dir);
+        }
+    }
     mirror_into_providers_if_allowed(
         &canonical,
         &targets,
@@ -825,8 +831,8 @@ mod mirror_tests {
     fn legacy_owned_codeterm_skill_is_pruned_in_canonical_and_providers_without_touching_custom() {
         let tmp = tempfile::tempdir().unwrap();
         let canonical = tmp.path().join("canonical");
-        let claude = tmp.path().join("claude_skills");
-        let agents = tmp.path().join("agents_skills");
+        let provider_dir = tmp.path().join("provider_skills");
+        let shared_dir = tmp.path().join("agents_skills");
         let owner_marker =
             "codeterm\n1\ndev\n0000000000000000000000000000000000000000000000000000000000000000\n";
 
@@ -841,7 +847,7 @@ mod mirror_tests {
         );
 
         // Both provider dirs hold an owned legacy codeterm skill.
-        for dir in [&claude, &agents] {
+        for dir in [&provider_dir, &shared_dir] {
             write_skill(&dir.join(LEGACY_CODETERM_SKILL_ID), "legacy provider copy");
             std::fs::write(
                 dir.join(LEGACY_CODETERM_SKILL_ID)
@@ -851,22 +857,22 @@ mod mirror_tests {
             .unwrap();
         }
 
-        mirror_into_providers(&canonical, &[claude.clone(), agents.clone()]);
+        mirror_into_providers(&canonical, &[provider_dir.clone(), shared_dir.clone()]);
 
         assert!(
             !canonical.join(LEGACY_CODETERM_SKILL_ID).exists(),
             "owned legacy canonical codeterm/ must be pruned"
         );
         assert!(
-            !claude.join(LEGACY_CODETERM_SKILL_ID).exists(),
-            "owned legacy ~/.claude/skills/codeterm/ must be pruned"
+            !provider_dir.join(LEGACY_CODETERM_SKILL_ID).exists(),
+            "owned legacy provider codeterm/ must be pruned"
         );
         assert!(
-            !agents.join(LEGACY_CODETERM_SKILL_ID).exists(),
+            !shared_dir.join(LEGACY_CODETERM_SKILL_ID).exists(),
             "owned legacy ~/.agents/skills/codeterm/ must be pruned"
         );
-        assert!(claude.join(DOMIOS_SKILL_ID).join("SKILL.md").exists());
-        assert!(agents.join(DOMIOS_SKILL_ID).join("SKILL.md").exists());
+        assert!(provider_dir.join(DOMIOS_SKILL_ID).join("SKILL.md").exists());
+        assert!(shared_dir.join(DOMIOS_SKILL_ID).join("SKILL.md").exists());
 
         // An unowned user-authored codeterm/ skill in canonical or provider dir must survive.
         write_skill(
@@ -874,10 +880,10 @@ mod mirror_tests {
             "# My custom user skill\n",
         );
         write_skill(
-            &claude.join(LEGACY_CODETERM_SKILL_ID),
+            &provider_dir.join(LEGACY_CODETERM_SKILL_ID),
             "# My custom user skill\n",
         );
-        mirror_into_providers(&canonical, &[claude.clone(), agents.clone()]);
+        mirror_into_providers(&canonical, &[provider_dir.clone(), shared_dir.clone()]);
         assert!(
             canonical
                 .join(LEGACY_CODETERM_SKILL_ID)
@@ -886,7 +892,7 @@ mod mirror_tests {
             "unowned custom canonical codeterm/ skill must be preserved"
         );
         assert!(
-            claude
+            provider_dir
                 .join(LEGACY_CODETERM_SKILL_ID)
                 .join("SKILL.md")
                 .exists(),

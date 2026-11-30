@@ -73,7 +73,6 @@ pub(crate) fn compose_observed(
     let ui = ui_factory(states.event_broadcaster.clone());
     let phase = startup::StartupStep::debug("skills and plugins");
     codeterm_service_core::service::seed_bundled_skills();
-    codeterm_service_core::service::mirror_skills_to_providers();
 
     codeterm_socket::register_socket();
     keepawake::reap_orphaned_children_on_startup();
@@ -159,7 +158,9 @@ pub(crate) fn compose_observed(
                         codeterm_service_core::service::sync_watcher::install_bridge_rules_for_all(
                             &bridge_registry,
                         );
-                        codeterm_service_core::service::mirror_skills_to_providers();
+                        codeterm_service_core::service::mirror_skills_for_registry(
+                            &bridge_registry,
+                        );
                         for provider in bridge_registry.all_provider_arcs() {
                             codeterm_service_core::agent::model_binary_watch::install_in_background(
                                 provider,

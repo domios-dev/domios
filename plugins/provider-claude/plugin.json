@@ -140,6 +140,9 @@
   "rule": {
     "path": "~/.claude/rules/codeterm.md"
   },
+  "skills": {
+    "dir": "~/.claude/skills"
+  },
   "integration": {
     "kind": "claude_settings_json",
     "settingsPath": "~/.claude/settings.json"

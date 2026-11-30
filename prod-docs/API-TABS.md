@@ -200,6 +200,7 @@ Direct wallpaper setting and SVG application by a non-owner return 403 `wallpape
 | POST | `/api/stream-mux/{session}/requests/{id}` | raw body; headers `x-domios-mux-path`, `x-domios-mux-method`, `x-domios-mux-class: interactive\|bulk`, optional `x-domios-mux-cancellable: 1` | Run one REST call through the session: the server acknowledges at once and streams the response as frames for channel `{id}`. Bodies are size-capped (`413`); attachment uploads get the larger upload limit. |
 | DELETE | `/api/stream-mux/{session}/requests/{id}` | — | Cancel a request started above; only requests admitted as cancellable are aborted (idempotent). |
 | GET | `/api/mesh/relay-asset/{peer}/{*path}` | `?token=<LOCAL>` | Read-only, `plugins/{id}/ui/*`-scoped byte proxy for a peer's plugin-UI iframe. |
+| GET | `/api/mesh/relay-media/{peer}/{tab}/{lease}` | — | Signed read-only proxy (GET/HEAD, single byte Range) to a paired peer's `/api/tabs/{tab}/media/{lease}`. |
 | POST | `/api/mesh/refresh` | — | Refresh local addresses and announce to peers |
 | POST | `/api/mesh/announce` | `PeerAnnounce` | Inbound peer announcement with addresses, `relay_protocol_version`, and optional typed `web_ui` endpoints; may carry the `x-domios-account-membership` header to renew an adopted edge |
 | POST | `/api/mesh/announce/all` | `?to=peer_id?` | Announce local addresses to one or all peers |
@@ -250,4 +251,4 @@ Session changes retain caller and binding checks. Provider hook ingress methods:
 
 `POST /api/tabs` with `cmd` returns the created tab id and `command_submission`. `submitted` is backed by a shell command-start mark. Once bytes are queued, absent confirmation returns success with `submit_unconfirmed`, `bytes_written: true` and the exact PTY id; never replay it. Proven pre-write failure remains an error. Use `tab exec` for final completion and exit status.
 
-<!-- revision: 75 -->
+<!-- revision: 76 -->

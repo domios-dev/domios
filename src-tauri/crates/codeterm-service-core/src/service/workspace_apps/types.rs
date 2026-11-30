@@ -283,7 +283,7 @@ pub struct UninstallWorkspaceAppRequest {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct SetWorkspaceAppHandlesRequest {
+pub struct SetWorkspaceAppOpenHandlesRequest {
     pub open_handles: Vec<String>,
 }
 

@@ -62,7 +62,7 @@ const bridgeInvokeMock = vi.fn(async (command: string) => {
       ],
     };
   }
-  return { api_port: 7686, local_ip: "192.168.1.2", web_listener: "100.64.1.2:7686" };
+  return { api_port: 7686, local_ip: "192.0.2.2", web_listener: "198.51.100.2:7686" };
 });
 
 vi.mock("../../lib/cloudMachines/client", async (original) => ({
@@ -90,7 +90,7 @@ vi.mock("./useMeshData", () => ({
       {
         instance_id: "peer-mac",
         name: "MacBook",
-        ip: "100.64.0.1",
+        ip: "198.51.100.1",
         api_port: 7686,
         online: true,
         access_level: "full",
@@ -100,7 +100,7 @@ vi.mock("./useMeshData", () => ({
       {
         instance_id: "peer-cloud-1",
         name: "FlyBox",
-        ip: "100.64.0.2",
+        ip: "198.51.100.2",
         api_port: 7686,
         online: true,
         access_level: "full",
@@ -397,7 +397,7 @@ it("hides cloud machines and cloud hours badge in MeshCanvas list view and route
       root.render(
         <MeshCanvas
           cloud={cloud}
-          thisMachine={{ name: "Studio", ip: "192.168.1.2" }}
+          thisMachine={{ name: "Studio", ip: "192.0.2.2" }}
           peers={[]}
           onPeerClick={() => {}}
           recentPushes={[]}
