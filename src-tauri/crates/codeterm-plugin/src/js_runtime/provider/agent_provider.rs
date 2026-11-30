@@ -1036,6 +1036,13 @@ impl AgentProvider for JsProvider {
         self.manifest.spawn.supports_lazy_skills
     }
 
+    fn skill_mirror_dir(&self) -> Option<PathBuf> {
+        self.manifest
+            .skills
+            .as_ref()
+            .and_then(|skills| super::super::PluginManifest::expand_home(&skills.dir))
+    }
+
     fn icon_hint(&self) -> Option<&str> {
         None
     }

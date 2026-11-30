@@ -74,6 +74,7 @@ Peer actions retain Mesh access checks; plugin operations retain their granted c
 | POST | `/api/plugins/glance` | Read a plugin glance. |
 | POST | `/api/plugins/tab-menu/action` | Invoke a plugin tab-menu action. |
 | POST | `/api/plugins/remote-task-call` | Local owner only: `{tabId,pluginId,sessionId,method,args?}`, only live remote `read/refresh/submit`; claims must match live backing. |
+| POST | `/api/plugins/recording-setup` | Local owner only: read recording status/input devices or enable/disable local recording for a declared plugin. |
 | POST | `/api/plugins/recording-suggestion` | Local owner only: `{pluginId,args:{inputs,microphones}}`; declared/granted recording plugin, fixed selection callback. |
 | POST | `/api/plugins/view-call` | Local owner only: `{pluginId,viewFrame,method,args?}`. Host-private document lease required; callback gets resolved owner context. See SURFACES. |
 | POST | `/api/plugins/view-frame/revoke` | Local host loader only: `{pluginId,registration}` retires context and all media handles; strict 1 KiB body. |
@@ -86,4 +87,4 @@ Peer actions retain Mesh access checks; plugin operations retain their granted c
 | POST | `/api/services/smart-add-inspect` | Inspect a candidate service before registration. |
 | PUT | `/api/plugins/{id}/receiver-target` | Set a plugin receiver destination. |
 
-<!-- revision: 16 -->
+<!-- revision: 17 -->

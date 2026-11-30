@@ -6,7 +6,7 @@ use super::app_server::{content_type_for_path, inject_bridge_script};
 use super::store;
 use super::types::{
     AppScope, BindWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
-    OpenWorkspaceAppRequest, SaveWorkspaceAppRequest, SetWorkspaceAppHandlesRequest,
+    OpenWorkspaceAppRequest, SaveWorkspaceAppRequest, SetWorkspaceAppOpenHandlesRequest,
     WorkspaceAppError, WorkspaceAppSource,
 };
 use super::validation::{
@@ -62,7 +62,7 @@ fn local_url_validation_allows_loopback_and_refuses_remote_or_api_ports() {
         "https://localhost:3000",
         "http://example.com:3000",
         "http://0.0.0.0:3000",
-        "http://192.168.1.10:3000",
+        "http://192.0.2.10:3000",
         "http://[::1]:3000",
         "http://localhost",
         "http://127.0.0.1",
@@ -1029,7 +1029,7 @@ fn open_handles_authorize_same_workspace_non_controllers_block_foreign_workspace
             &fixture.service,
             Some(&tab_peer),
             &opened.app_id,
-            SetWorkspaceAppHandlesRequest {
+            SetWorkspaceAppOpenHandlesRequest {
                 open_handles: vec!["*".into()],
             },
         ),
@@ -1051,7 +1051,7 @@ fn open_handles_authorize_same_workspace_non_controllers_block_foreign_workspace
             &fixture.service,
             Some(&tab_controller),
             &opened.app_id,
-            SetWorkspaceAppHandlesRequest {
+            SetWorkspaceAppOpenHandlesRequest {
                 open_handles: vec!["*".into()],
             },
         )

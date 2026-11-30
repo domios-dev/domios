@@ -380,7 +380,7 @@ fn balance_readings_are_keyed_by_profile_and_never_retain_raw_payloads() {
 
 #[test]
 fn shipped_acp_plugin_declares_no_private_google_internal_quota_api() {
-    let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let manifest_path = crate::test_support::fixture_manifest_dir()
         .join("../../../plugins/provider-acp/plugin.json");
     let raw = std::fs::read_to_string(&manifest_path).unwrap();
     assert!(!raw.contains("cloudcode-pa.googleapis.com"));

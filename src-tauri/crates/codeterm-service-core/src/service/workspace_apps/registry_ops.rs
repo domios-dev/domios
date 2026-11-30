@@ -15,7 +15,7 @@ use super::store;
 use super::types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppScope,
     BindWorkspaceAppRequest, InstallWorkspaceAppRequest, SaveWorkspaceAppRequest,
-    SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppHandlesRequest,
+    SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
     UninstallWorkspaceAppRequest, WorkspaceAppBackendLogsResponse, WorkspaceAppError,
     WorkspaceAppSource, WorkspaceAppStateResponse, WORKSPACE_APP_PROTOCOL_VERSION,
 };
@@ -877,7 +877,7 @@ impl WorkspaceAppsRegistry {
         svc: &ServiceContext,
         caller_tab_id: Option<&str>,
         app_id: &str,
-        req: SetWorkspaceAppHandlesRequest,
+        req: SetWorkspaceAppOpenHandlesRequest,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
         let current = {
             let guard = self.inner.lock();

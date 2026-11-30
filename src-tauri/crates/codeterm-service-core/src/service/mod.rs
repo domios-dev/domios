@@ -1024,7 +1024,9 @@ pub use pty_ownership::OwnershipEvent;
 
 pub use model_defaults::start as start_model_defaults;
 pub use provider_update::check_available as check_provider_update_available;
-pub use skill_mirror::{mirror_skills_to_providers, seed_bundled_skills};
+pub use skill_mirror::{
+    mirror_skills_for_registry, mirror_skills_to_providers, seed_bundled_skills,
+};
 pub use utility_deadline::restore as restore_utility_deadlines;
 
 pub use supporter_notify::record_launch as supporter_record_launch;
