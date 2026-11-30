@@ -30,6 +30,7 @@ import { DEFAULT_VIEWPORT } from "../Apps/workspaceAppWindowModel";
 import { workspaceAppWindowStore } from "../Apps/workspaceAppWindowStore";
 import { isSidebarTabVisible } from "../Sidebar/workspaceTabs";
 import {
+  classifyLiveTranscriptError,
   formatTriggerFailure,
   isLiveTranscriptApp,
   LIVE_TRANSCRIPT_HANDLE,
@@ -412,8 +413,12 @@ function LiveTranscriptAppController({
   const canTrigger = blockedReason === null;
   const hasEarlier = (view.history?.from ?? 1) > 1;
   const hasLater = page?.nextFromSeq != null;
-  const routeError = status?.lastRouteError ?? null;
-  const captureError = capture.error || (view.error !== routeError ? view.error ?? null : null);
+  const rawRouteError = status?.lastRouteError ?? null;
+  const classifiedRouteError = rawRouteError ? classifyLiveTranscriptError(rawRouteError) : null;
+  const routeError = classifiedRouteError?.summary ?? null;
+  const routeErrorDetail = classifiedRouteError?.detail ?? null;
+  const viewError = view.error && view.error !== rawRouteError ? classifyLiveTranscriptError(view.error).summary : null;
+  const captureError = capture.error || (viewError && viewError !== feedback ? viewError : null);
   const retryRange =
     status?.trigger === "manual" &&
     status.concierge === "ready" &&
@@ -478,6 +483,7 @@ function LiveTranscriptAppController({
         } catch (failure) {
           if (!signal.aborted) {
             setFeedback(formatTriggerFailure(failure));
+            view.refreshReadiness();
           }
           throw failure;
         }
@@ -582,6 +588,7 @@ function LiveTranscriptAppController({
       thoughtsPageSize: THOUGHTS_PAGE_SIZE,
       flow: hasLater ? null : reviewing ? "Reviewing" : active ? "Listening" : null,
       routeError: hasLater ? null : routeError,
+      routeErrorDetail: hasLater ? null : routeErrorDetail,
       retryRange,
     }),
     [
@@ -617,6 +624,7 @@ function LiveTranscriptAppController({
       retryRange,
       reviewing,
       routeError,
+      routeErrorDetail,
       status,
       tab,
       view.busy,

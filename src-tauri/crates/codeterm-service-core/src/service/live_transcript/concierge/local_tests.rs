@@ -1066,3 +1066,94 @@ fn wakes_managed_runtime_on_unauthorized_and_retries_with_fresh_token() {
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
     assert_eq!(writes.texts.lock().len(), 1);
 }
+
+struct FailingWakeAdapter {
+    initial_address: String,
+    wake_error: String,
+}
+
+impl DecisionModel for FailingWakeAdapter {
+    fn id(&self) -> &str {
+        "failing-wake-local"
+    }
+
+    fn token_mode(&self) -> TokenMode {
+        TokenMode::None
+    }
+
+    fn metadata(&self) -> DecisionMetadata {
+        DecisionMetadata {
+            server_address: Some(self.initial_address.clone()),
+            ..Default::default()
+        }
+    }
+
+    fn ensure_endpoint(&self, _: Instant) -> Result<Option<DecisionEndpoint>, String> {
+        Err(self.wake_error.clone())
+    }
+
+    fn primitives(&self) -> DecisionPrimitives {
+        DecisionPrimitives {
+            choice: true,
+            ..Default::default()
+        }
+    }
+
+    fn cached_models(&self) -> Vec<DecisionModelInfo> {
+        self.models()
+    }
+
+    fn models(&self) -> Vec<DecisionModelInfo> {
+        vec![DecisionModelInfo {
+            id: "qwen2.5-3b-instruct-q4_k_m".into(),
+            display_name: "qwen2.5-3b-instruct-q4_k_m".into(),
+        }]
+    }
+
+    fn decide(&self, _: &DecisionRequest, _: Instant) -> Result<DecisionAnswer, DecisionError> {
+        panic!("Local routing must bypass the classification adapter")
+    }
+}
+
+#[test]
+fn records_local_concierge_wake_failure_in_training_log_without_advancing_cursor() {
+    let (fixture, owner, _) = fixture();
+    let svc = &fixture.service;
+    svc.supporter_models.register(
+        "failing-wake-local",
+        Arc::new(FailingWakeAdapter {
+            initial_address: unreachable_loopback_url(),
+            wake_error: "managed runtime startup timed out while the local model was still loading"
+                .into(),
+        }),
+    );
+    svc.ext::<crate::config::ConfigState>()
+        .lock()
+        .live_transcript
+        .provider = "local".into();
+    svc.update_live_transcript_binding(
+        &owner,
+        None,
+        CursorStart::Beginning,
+        Some(TranscriptTrigger::Manual),
+    )
+    .unwrap();
+    let store = svc.open_live_transcript(&owner).unwrap();
+    append(&store, &owner, 1_000, "check the Qwen runtime");
+
+    let error = svc.trigger_live_transcript(&owner).unwrap_err();
+    assert!(error.contains("managed runtime wake failed"));
+    assert!(error.contains("still loading"));
+    assert_eq!(store.cursor(&store.binding()).unwrap().acked_seq, 0);
+
+    let log = summary(&store);
+    assert_eq!(log["totalSamples"], 1);
+    assert_eq!(log["errorCount"], 1);
+    let sample = &log["recentSamples"][0];
+    assert_eq!(sample["model"], "qwen2.5-3b-instruct-q4_k_m");
+    assert_eq!(sample["decision"]["action"], "error");
+    assert_eq!(sample["unreadRows"][0]["text"], "check the Qwen runtime");
+    assert!(sample["error"]
+        .as_str()
+        .is_some_and(|text| text.contains("still loading")));
+}
