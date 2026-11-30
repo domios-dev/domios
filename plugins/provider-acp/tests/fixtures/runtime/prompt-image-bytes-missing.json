@@ -35,8 +35,7 @@
           "attachments": [
             {
               "id": "missing",
-              "mimeType": "image/png",
-              "path": "/opaque/missing.png"
+              "mimeType": "image/png"
             }
           ]
         },

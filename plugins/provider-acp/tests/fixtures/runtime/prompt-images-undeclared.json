@@ -36,14 +36,12 @@
             {
               "id": "image-a",
               "mimeType": "image/png",
-              "data": "iVBORw0KGgo=",
-              "path": "/opaque/first.png"
+              "data": "iVBORw0KGgo="
             },
             {
               "id": "image-b",
               "mimeType": "image/png",
-              "data": "AQIDBA==",
-              "path": "/opaque/second.png"
+              "data": "AQIDBA=="
             }
           ]
         },
