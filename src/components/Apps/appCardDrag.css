@@ -26,7 +26,7 @@
   background: color-mix(in srgb, var(--ct-accent) 4%, transparent);
   transition: outline-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }
-[data-app-card-target="ready"]:not([data-dnd-group^="tab:"]) {
+[data-app-card-target="ready"][data-app-card-scope] {
   border-radius: calc(8px * var(--ct-roundness, 1));
   outline: 1px solid color-mix(in srgb, var(--ct-accent) 30%, transparent); outline-offset: -1px;
   box-shadow: inset 0 0 14px color-mix(in srgb, var(--ct-accent) 5%, transparent);

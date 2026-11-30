@@ -82,5 +82,5 @@ export function useAppScopeDrop(scope: AppScope, workspaceId: string, disabled =
         : "ready"
       : undefined;
 
-  return { ref: mergedRef, "data-app-card-target": targetState };
+  return { ref: mergedRef, "data-app-card-target": targetState, "data-app-card-scope": targetState ? "" : undefined };
 }
