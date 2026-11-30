@@ -239,3 +239,41 @@ fn detached_window_capability_authorizes_attached_origin_and_appwin_wildcard_onl
         );
     }
 }
+
+#[test]
+fn detached_window_capability_includes_frameless_window_permissions() {
+    let expected = [
+        "allow-native-shell",
+        "core:event:allow-listen",
+        "core:event:allow-unlisten",
+        "core:event:allow-emit",
+        "core:event:allow-emit-to",
+        "core:window:allow-close",
+        "core:window:allow-show",
+        "core:window:allow-set-focus",
+        "core:window:allow-start-dragging",
+        "core:window:allow-minimize",
+        "core:window:allow-unminimize",
+        "core:window:allow-toggle-maximize",
+        "core:window:allow-internal-toggle-maximize",
+        "core:window:allow-is-maximized",
+        "core:window:allow-is-focused",
+        "core:window:allow-title",
+    ];
+    for origin in [None, Some("http://127.0.0.1:17891")] {
+        let json = detached_window_capability_json("detached-perm-test", origin).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let permissions: Vec<&str> = value["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry.as_str())
+            .collect();
+        for permission in expected {
+            assert!(
+                permissions.contains(&permission),
+                "expected permission '{permission}' in detached window capability (origin={origin:?})"
+            );
+        }
+    }
+}

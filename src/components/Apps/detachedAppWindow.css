@@ -1,0 +1,192 @@
+/* Frameless detached Workspace App window chrome and narrow container queries. */
+
+#root:has(> .detached-app-window) {
+  border-radius: 0;
+}
+
+.detached-app-window[data-window-frame="inset"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483000;
+  box-shadow: inset 0 0 0 1px var(--ct-border);
+}
+
+.workspace-app-header.is-detached {
+  position: relative;
+  z-index: 20;
+  container-type: inline-size;
+  height: 40px;
+  padding: 0 0 0 14px;
+  gap: 0;
+  user-select: none;
+  background: var(--ct-surface, var(--ct-titlebar-bg, var(--ct-bg)));
+  border-bottom: 1px solid color-mix(in srgb, var(--ct-fg) 9%, transparent);
+}
+
+.workspace-app-header.is-detached.has-chrome-start {
+  padding: 0 12px 0 0;
+}
+
+.workspace-app-header.is-detached .workspace-app-header-left {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+
+.workspace-app-header.is-detached .workspace-app-header-title {
+  min-width: 40px;
+  transition: color 120ms ease;
+}
+
+.workspace-app-header.is-detached .workspace-app-header-title.is-loading-title {
+  color: var(--ct-muted-fg);
+}
+
+.workspace-app-header.is-detached[data-window-focused="false"] .workspace-app-header-title,
+.workspace-app-header.is-detached[data-window-focused="false"] .workspace-app-owner-btn {
+  color: var(--ct-muted-fg);
+}
+
+.workspace-app-drag-spacer {
+  flex: 1 1 4px;
+  min-width: 4px;
+  height: 100%;
+}
+
+.workspace-app-header.is-detached .workspace-app-header-right {
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.workspace-app-chrome-end {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.workspace-app-chrome-sep {
+  margin: 0 6px;
+}
+
+.workspace-app-header[data-state="loading"] .workspace-app-chrome-sep,
+.workspace-app-header[data-state="error"] .workspace-app-chrome-sep {
+  display: none;
+}
+
+.workspace-app-header.is-detached .workspace-app-notice {
+  display: inline-block;
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+
+.workspace-app-header.is-detached [data-testid="workspace-app-backend-notice"] {
+  display: inline-flex;
+}
+
+.workspace-app-header.is-detached [data-testid="workspace-app-backend-notice"] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-app-menu-divider {
+  height: 1px;
+  margin: 2px 4px;
+  background: color-mix(in srgb, var(--ct-fg) 10%, transparent);
+}
+
+.workspace-app-narrow-only-item {
+  display: none;
+}
+
+@container (max-width: 639px) {
+  .ct-win-controls--detached .ct-win-control {
+    width: 40px;
+  }
+}
+
+@container (max-width: 559px) {
+  .workspace-app-header-sep,
+  .workspace-app-owner-label {
+    display: none;
+  }
+
+  .workspace-app-owner-btn {
+    width: 24px;
+    min-width: 24px;
+    padding: 0;
+    gap: 2px;
+    justify-content: center;
+  }
+}
+
+@container (max-width: 459px) {
+  [data-testid="workspace-app-save-trigger"],
+  [data-testid="workspace-app-redock-right-btn"] {
+    display: none;
+  }
+
+  .workspace-app-narrow-only-item {
+    display: flex;
+  }
+}
+
+.detached-app-error-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.detached-app-error-message {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ct-muted-fg);
+}
+
+.detached-app-error-details {
+  max-width: 420px;
+  width: 100%;
+  font-size: 12px;
+  color: var(--ct-muted-fg);
+  text-align: left;
+}
+
+.detached-app-error-details summary {
+  cursor: pointer;
+  text-align: center;
+  user-select: none;
+}
+
+.detached-app-error-pre {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border);
+  background: var(--ct-surface);
+  color: var(--ct-fg);
+  font-family: var(--ct-font-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 140px;
+  overflow: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-app-header.is-detached .workspace-app-header-title {
+    transition: none;
+  }
+}

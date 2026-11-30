@@ -2,11 +2,18 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useConfig } from "../../hooks/useConfig";
 import { appearanceLookStyle } from "../../lib/appearance";
 import { invoke } from "../../lib/bridge";
+import { nativeBridge } from "../../lib/nativeBridge";
 import { DEFAULT_THEME, isLightColor, readCachedTheme, readCachedThemeVars } from "../../lib/themeCss";
 import type { Tab, Workspace } from "../../lib/types";
 import { useAllApps, type ActiveAppInstance } from "../../lib/workspaceApps";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
+import { Button } from "../shared/Button";
 import { Loader } from "../shared/Loader";
+import {
+  useWindowFrameState,
+  WindowControls,
+  type WindowFrameState,
+} from "../Titlebar/WindowControls";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import {
   closeWorkspaceAppWindow,
@@ -16,6 +23,8 @@ import {
 export interface DetachedAppWindowProps {
   appId: string;
   workspaceId?: string;
+  frameStateOverride?: Partial<WindowFrameState>;
+  loadTimeoutMs?: number;
 }
 
 interface MuxStateSnapshot {
@@ -24,13 +33,43 @@ interface MuxStateSnapshot {
 }
 
 const EMPTY_AGENT_TABS: readonly WorkspaceAppAgentTab[] = [];
+const DEFAULT_LOAD_TIMEOUT_MS = 8_000;
 
-export function DetachedAppWindow({ appId, workspaceId }: DetachedAppWindowProps) {
+function sanitizeInitialTitle(raw: string | null | undefined): string {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (!trimmed || trimmed === "Domios" || trimmed === "CodeTerm") return "";
+  return trimmed;
+}
+
+export function DetachedAppWindow({
+  appId,
+  workspaceId,
+  frameStateOverride,
+  loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS,
+}: DetachedAppWindowProps) {
   const { config } = useConfig(true);
   const allAppsFeed = useAllApps(true);
+  const liveFrameState = useWindowFrameState();
   const [muxSnapshot, setMuxSnapshot] = useState<MuxStateSnapshot | null>(null);
   const [appOverride, setAppOverride] = useState<ActiveAppInstance | null>(null);
+  const [initialWindowTitle, setInitialWindowTitle] = useState<string>(() =>
+    typeof document !== "undefined" ? sanitizeInitialTitle(document.title) : "",
+  );
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
   const closingRef = useRef(false);
+
+  const frameState = useMemo<WindowFrameState>(() => {
+    if (!frameStateOverride) return liveFrameState;
+    const platform = frameStateOverride.platform ?? liveFrameState.platform;
+    const mac = frameStateOverride.mac ?? (frameStateOverride.platform ? platform === "macos" : liveFrameState.mac);
+    return {
+      native: frameStateOverride.native ?? liveFrameState.native,
+      mac,
+      platform,
+      maximized: frameStateOverride.maximized ?? liveFrameState.maximized,
+      focused: frameStateOverride.focused ?? liveFrameState.focused,
+    };
+  }, [liveFrameState, frameStateOverride]);
 
   const initialTheme = useMemo(() => readCachedTheme() ?? DEFAULT_THEME, []);
   const initialVars = useMemo(() => readCachedThemeVars(), []);
@@ -54,6 +93,22 @@ export function DetachedAppWindow({ appId, workspaceId }: DetachedAppWindowProps
     const fontSize = (config?.font?.size ?? 13) + 2 + (activeTuning?.font_size ?? 0);
     root.style.fontSize = `${fontSize}px`;
   }, [themeStyles, activeTheme.background, config?.font?.size, activeTuning?.font_size]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const readTitle = nativeBridge.window?.title;
+    if (typeof readTitle !== "function") return;
+    void readTitle()
+      .then((value) => {
+        if (cancelled) return;
+        const clean = sanitizeInitialTitle(value);
+        if (clean) setInitialWindowTitle(clean);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,26 +146,45 @@ export function DetachedAppWindow({ appId, workspaceId }: DetachedAppWindowProps
     }
   }, [app?.title]);
 
+  useEffect(() => {
+    if (app || allAppsFeed.loaded || allAppsFeed.error) {
+      setLoadTimedOut(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setLoadTimedOut(true);
+    }, loadTimeoutMs);
+    return () => clearTimeout(timer);
+  }, [app, allAppsFeed.loaded, allAppsFeed.error, loadTimeoutMs]);
+
   const closeOwnWindow = useCallback(async () => {
     if (closingRef.current) return;
     closingRef.current = true;
     try {
       const closed = await closeWorkspaceAppWindow(appId);
-      if (!closed && typeof window !== "undefined") {
-        window.close();
+      if (!closed) {
+        if (nativeBridge.window) {
+          await nativeBridge.window.close();
+        } else if (typeof window !== "undefined") {
+          window.close();
+        }
       }
     } catch {
-      if (typeof window !== "undefined") window.close();
+      if (nativeBridge.window) {
+        await nativeBridge.window.close().catch(() => {});
+      } else if (typeof window !== "undefined") {
+        window.close();
+      }
     }
   }, [appId]);
 
   // Close the OS window automatically when the running app disappears (stopped externally).
   useEffect(() => {
-    if (!allAppsFeed.loaded || allAppsFeed.loading) return;
+    if (!allAppsFeed.loaded || allAppsFeed.loading || allAppsFeed.error) return;
     if (!feedApp) {
       void closeOwnWindow();
     }
-  }, [allAppsFeed.loaded, allAppsFeed.loading, feedApp, closeOwnWindow]);
+  }, [allAppsFeed.loaded, allAppsFeed.loading, allAppsFeed.error, feedApp, closeOwnWindow]);
 
   const workspaceName = useMemo(() => {
     if (!effectiveWorkspaceId || !muxSnapshot?.workspaces) return undefined;
@@ -148,11 +222,44 @@ export function DetachedAppWindow({ appId, workspaceId }: DetachedAppWindowProps
     void closeOwnWindow();
   }, [closeOwnWindow]);
 
+  const handleWindowClose = useCallback(() => {
+    void closeOwnWindow();
+  }, [closeOwnWindow]);
+
+  const windowChromeStart = frameState.native && frameState.mac ? (
+    <WindowControls
+      variant="detached"
+      maximized={frameState.maximized}
+      focused={frameState.focused}
+      platformOverride="macos"
+      onClose={handleWindowClose}
+    />
+  ) : undefined;
+
+  const windowChromeEnd = frameState.native && !frameState.mac ? (
+    <div className="workspace-app-chrome-end">
+      <span className="workspace-app-sep-v workspace-app-chrome-sep" aria-hidden="true" />
+      <WindowControls
+        variant="detached"
+        maximized={frameState.maximized}
+        focused={frameState.focused}
+        platformOverride="windows"
+        onClose={handleWindowClose}
+      />
+    </div>
+  ) : undefined;
+
+  const windowFrame = frameState.platform === "linux" && !frameState.maximized ? "inset" : "none";
+  const loadFailed = !app && (Boolean(allAppsFeed.error) || (loadTimedOut && !allAppsFeed.loaded));
+
   return (
     <div
       data-testid="detached-app-window"
       data-app-id={appId}
-      className="flex flex-col w-screen h-screen overflow-hidden"
+      data-maximized={frameState.maximized ? "true" : "false"}
+      data-window-focused={frameState.focused ? "true" : "false"}
+      data-window-frame={windowFrame}
+      className="detached-app-window flex flex-col w-screen h-screen overflow-hidden"
       style={{
         backgroundColor: activeTheme.background,
         color: activeTheme.foreground,
@@ -165,15 +272,62 @@ export function DetachedAppWindow({ appId, workspaceId }: DetachedAppWindowProps
           agentTabs={agentTabs}
           mode="detached"
           canPopOut={false}
+          windowChromeStart={windowChromeStart}
+          windowChromeEnd={windowChromeEnd}
+          windowFocused={frameState.focused}
           onRedockInDomios={() => void handleRedockInDomios()}
           onRedockRightInDomios={() => void handleRedockRightInDomios()}
           onStop={handleStop}
           onAppUpdated={(next) => setAppOverride(next)}
         />
       ) : (
-        <div className="flex-1 relative">
-          <Loader variant="region" label="Loading workspace app" />
-        </div>
+        <>
+          <header
+            className={`workspace-app-header is-detached${windowChromeStart ? " has-chrome-start" : ""}`}
+            data-testid="workspace-app-header"
+            data-state={loadFailed ? "error" : "loading"}
+            data-window-focused={frameState.focused ? "true" : "false"}
+            data-tauri-drag-region=""
+          >
+            {windowChromeStart}
+            <div className="workspace-app-header-left" data-tauri-drag-region="">
+              <span className="workspace-app-icon-tile" data-tauri-drag-region="" aria-hidden="true" />
+              {initialWindowTitle && (
+                <span
+                  className="workspace-app-header-title is-loading-title"
+                  data-tauri-drag-region=""
+                  title={initialWindowTitle}
+                >
+                  {initialWindowTitle}
+                </span>
+              )}
+            </div>
+            <div className="workspace-app-drag-spacer" data-tauri-drag-region="" aria-hidden="true" />
+            {windowChromeEnd && (
+              <div className="workspace-app-header-right">
+                {windowChromeEnd}
+              </div>
+            )}
+          </header>
+          {loadFailed ? (
+            <div className="detached-app-error-body" data-testid="detached-app-error">
+              <p className="detached-app-error-message">Couldn&apos;t reach Domios to load this app.</p>
+              <Button variant="outline" onClick={handleWindowClose}>
+                Close window
+              </Button>
+              {allAppsFeed.error && (
+                <details className="detached-app-error-details">
+                  <summary>Details</summary>
+                  <pre className="detached-app-error-pre">{allAppsFeed.error}</pre>
+                </details>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1 relative">
+              <Loader variant="region" label="Loading workspace app" />
+            </div>
+          )}
+        </>
       )}
     </div>
   );

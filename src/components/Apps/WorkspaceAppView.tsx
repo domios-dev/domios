@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowDown,
   ArrowDownLeft,
@@ -67,6 +75,9 @@ export interface WorkspaceAppViewProps {
   onClose?: () => void;
   onStop?: () => void;
   onAppUpdated?: (next: ActiveAppInstance) => void;
+  windowChromeStart?: ReactNode;
+  windowChromeEnd?: ReactNode;
+  windowFocused?: boolean;
 }
 
 export function WorkspaceAppView({
@@ -91,6 +102,9 @@ export function WorkspaceAppView({
   onClose,
   onStop,
   onAppUpdated,
+  windowChromeStart,
+  windowChromeEnd,
+  windowFocused,
 }: WorkspaceAppViewProps) {
   const [bindMenuOpen, setBindMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -332,6 +346,7 @@ export function WorkspaceAppView({
 
   const isFloating = mode === "floating";
   const isDetached = mode === "detached";
+  const dragRegionProps = isDetached ? ({ "data-tauri-drag-region": "" } as const) : undefined;
   const isStackedDock = mode === "docked" && dockedCount > 1;
   const canMoveUp = isStackedDock && typeof dockedIndex === "number" && dockedIndex > 0;
   const canMoveDown =
@@ -367,116 +382,127 @@ export function WorkspaceAppView({
       className={`workspace-app-view is-mode-${mode}`}
     >
       <header
-          data-testid="workspace-app-header"
-          data-dragging={isDragging ? "true" : undefined}
-          className={`workspace-app-header${isFloating ? " is-compact" : ""}${isStackedDock ? " is-compact-dock" : ""}`}
-          onPointerDown={isFloating ? onHeaderPointerDown : undefined}
-        >
-          <div className="workspace-app-header-left">
-            <span className="workspace-app-icon-tile">
-              <AppIcon icon={app.icon} size={isFloating ? 13 : 14} />
-            </span>
-            <span className="workspace-app-header-title">{app.title}</span>
-            <span className="workspace-app-header-sep" aria-hidden="true">
-              ·
-            </span>
-            <div ref={bindAnchorRef} className="workspace-app-popover-anchor">
-              <button
-                type="button"
-                data-testid="workspace-app-bind-trigger"
-                className="workspace-app-owner-btn"
-                aria-haspopup="menu"
-                aria-expanded={bindMenuOpen}
-                aria-label="Change controlling tab or scope"
-                title="Change controlling tab or scope"
-                disabled={busyAction === "bind"}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() => {
-                  setMoreMenuOpen(false);
-                  setSaveOpen(false);
-                  setHandlesOpen(false);
-                  setBindMenuOpen((open) => !open);
-                }}
-              >
-                {controllerLabel && (
-                  <span className="workspace-app-live-dot is-bound" aria-hidden="true" />
-                )}
-                <span className="workspace-app-owner-label">{scopeLabel}</span>
-                <ChevronDown size={12} aria-hidden="true" />
-              </button>
-              {bindMenuOpen && (
-                <div
-                  role="menu"
-                  aria-label="Bind app controller"
-                  className="workspace-app-popover is-align-left"
-                >
-                  {agentTabs.map((tab) => {
-                    const selected = app.controller_tab_id === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="menuitem"
-                        className={`workspace-app-menu-item${selected ? " is-selected" : ""}`}
-                        onClick={() => void handleBind(tab.id)}
-                      >
-                        <span>{tab.title}</span>
-                        {selected && <Check size={12} aria-hidden="true" />}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={`workspace-app-menu-item${app.controller_tab_id === null ? " is-selected" : ""}`}
-                    onClick={() => void handleBind(null)}
-                  >
-                    <span>Owner only (unbind)</span>
-                    {app.controller_tab_id === null && <Check size={12} aria-hidden="true" />}
-                  </button>
-                </div>
+        data-testid="workspace-app-header"
+        data-dragging={isDragging ? "true" : undefined}
+        data-window-focused={isDetached ? (windowFocused === false ? "false" : "true") : undefined}
+        className={`workspace-app-header${isDetached ? " is-detached" : ""}${isDetached && windowChromeStart ? " has-chrome-start" : ""}${isFloating ? " is-compact" : ""}${isStackedDock ? " is-compact-dock" : ""}`}
+        onPointerDown={isFloating ? onHeaderPointerDown : undefined}
+        {...dragRegionProps}
+      >
+        {windowChromeStart}
+        <div className="workspace-app-header-left" {...dragRegionProps}>
+          <span className="workspace-app-icon-tile" {...dragRegionProps}>
+            <AppIcon icon={app.icon} size={isFloating ? 13 : 14} />
+          </span>
+          <span className="workspace-app-header-title" title={app.title} {...dragRegionProps}>
+            {app.title}
+          </span>
+          <span className="workspace-app-header-sep" aria-hidden="true" {...dragRegionProps}>
+            ·
+          </span>
+          <div ref={bindAnchorRef} className="workspace-app-popover-anchor">
+            <button
+              type="button"
+              data-testid="workspace-app-bind-trigger"
+              className="workspace-app-owner-btn"
+              aria-haspopup="menu"
+              aria-expanded={bindMenuOpen}
+              aria-label="Change controlling tab or scope"
+              title={isDetached ? scopeLabel : "Change controlling tab or scope"}
+              disabled={busyAction === "bind"}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setSaveOpen(false);
+                setHandlesOpen(false);
+                setBindMenuOpen((open) => !open);
+              }}
+            >
+              {controllerLabel && (
+                <span className="workspace-app-live-dot is-bound" aria-hidden="true" />
               )}
-            </div>
-
-            {activeNotice && (
-              <span
-                role="status"
-                data-testid="workspace-app-bridge-notice"
-                className={`workspace-app-notice${activeNotice.kind === "warn" ? " is-warn" : ""}`}
+              <span className="workspace-app-owner-label">{scopeLabel}</span>
+              <ChevronDown size={12} aria-hidden="true" />
+            </button>
+            {bindMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Bind app controller"
+                className="workspace-app-popover is-align-left"
               >
-                {activeNotice.text}
-              </span>
-            )}
-            {actionError && (
-              <span role="alert" className="workspace-app-notice is-warn">
-                {actionError}
-              </span>
-            )}
-            {backendProblemText && (
-              <span
-                role="alert"
-                data-testid="workspace-app-backend-notice"
-                className="workspace-app-notice is-warn"
-              >
-                <span>{backendProblemText}</span>
+                {agentTabs.map((tab) => {
+                  const selected = app.controller_tab_id === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="menuitem"
+                      className={`workspace-app-menu-item${selected ? " is-selected" : ""}`}
+                      onClick={() => void handleBind(tab.id)}
+                    >
+                      <span>{tab.title}</span>
+                      {selected && <Check size={12} aria-hidden="true" />}
+                    </button>
+                  );
+                })}
                 <button
                   type="button"
-                  className="workspace-app-btn"
-                  style={{ marginLeft: 6, padding: "1px 6px", fontSize: 11 }}
-                  disabled={busyAction === "reload"}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={() => void handleReload()}
+                  role="menuitem"
+                  className={`workspace-app-menu-item${app.controller_tab_id === null ? " is-selected" : ""}`}
+                  onClick={() => void handleBind(null)}
                 >
-                  Reload
+                  <span>Owner only (unbind)</span>
+                  {app.controller_tab_id === null && <Check size={12} aria-hidden="true" />}
                 </button>
-              </span>
+              </div>
             )}
           </div>
 
-          <div
-            className="workspace-app-header-right"
-            onPointerDown={isFloating ? (event) => event.stopPropagation() : undefined}
-          >
+          {activeNotice && (
+            <span
+              role="status"
+              data-testid="workspace-app-bridge-notice"
+              className={`workspace-app-notice${activeNotice.kind === "warn" ? " is-warn" : ""}`}
+              title={activeNotice.text}
+            >
+              {activeNotice.text}
+            </span>
+          )}
+          {actionError && (
+            <span role="alert" className="workspace-app-notice is-warn" title={actionError}>
+              {actionError}
+            </span>
+          )}
+          {backendProblemText && (
+            <span
+              role="alert"
+              data-testid="workspace-app-backend-notice"
+              className="workspace-app-notice is-warn"
+              title={backendProblemText}
+            >
+              <span>{backendProblemText}</span>
+              <button
+                type="button"
+                className="workspace-app-btn"
+                style={{ marginLeft: 6, padding: "1px 6px", fontSize: 11 }}
+                disabled={busyAction === "reload"}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => void handleReload()}
+              >
+                Reload
+              </button>
+            </span>
+          )}
+        </div>
+
+        {isDetached && (
+          <div className="workspace-app-drag-spacer" data-tauri-drag-region="" aria-hidden="true" />
+        )}
+
+        <div
+          className="workspace-app-header-right"
+          onPointerDown={isFloating ? (event) => event.stopPropagation() : undefined}
+        >
             {mode === "full" && (
               <>
                 <button
@@ -690,7 +716,7 @@ export function WorkspaceAppView({
                   data-testid="workspace-app-redock-btn"
                   className="workspace-app-ico-btn"
                   aria-label="Return to Domios"
-                  title="Return to tab in Domios"
+                  title="Return to Domios"
                   onClick={() => {
                     closeAllMenus();
                     onRedockInDomios?.();
@@ -781,7 +807,7 @@ export function WorkspaceAppView({
                   data-testid="workspace-app-more-trigger"
                   className="workspace-app-ico-btn"
                   aria-label="More actions"
-                  title="More actions (Save, Copy URL, Open Handles)"
+                  title="More actions"
                   aria-haspopup="menu"
                   aria-expanded={moreMenuOpen}
                   onClick={() => {
@@ -863,6 +889,23 @@ export function WorkspaceAppView({
                         </button>
                       </>
                     )}
+                    {isDetached && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="workspace-app-redock-right-item"
+                        className="workspace-app-menu-item workspace-app-narrow-only-item"
+                        onClick={() => {
+                          closeAllMenus();
+                          onRedockRightInDomios?.();
+                        }}
+                      >
+                        <span className="workspace-app-menu-item-label">
+                          <PanelRight size={13} aria-hidden="true" />
+                          <span>Dock right in Domios</span>
+                        </span>
+                      </button>
+                    )}
                     {!app.saved && (
                       <button
                         type="button"
@@ -907,12 +950,13 @@ export function WorkspaceAppView({
                         {(app.open_handles ?? []).length}
                       </span>
                     </button>
+                    <div className="workspace-app-menu-divider" role="separator" />
                     <button
                       type="button"
                       role="menuitem"
                       data-testid="workspace-app-stop-item"
                       className="workspace-app-menu-item"
-                      style={{ color: "var(--ct-red, #ff7b72)" }}
+                      style={{ color: "var(--ct-red)" }}
                       disabled={busyAction === "stop"}
                       onClick={() => void handleStop()}
                     >
@@ -977,6 +1021,7 @@ export function WorkspaceAppView({
                 <X size={14} strokeWidth={2} aria-hidden="true" />
               </button>
             )}
+            {windowChromeEnd}
           </div>
         </header>
 

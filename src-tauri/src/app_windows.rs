@@ -380,7 +380,15 @@ pub(crate) fn detached_window_capability_json(
         "core:event:allow-emit-to",
         "core:window:allow-close",
         "core:window:allow-show",
-        "core:window:allow-set-focus"
+        "core:window:allow-set-focus",
+        "core:window:allow-start-dragging",
+        "core:window:allow-minimize",
+        "core:window:allow-unminimize",
+        "core:window:allow-toggle-maximize",
+        "core:window:allow-internal-toggle-maximize",
+        "core:window:allow-is-maximized",
+        "core:window:allow-is-focused",
+        "core:window:allow-title"
     ]);
     let capability = if let Some(origin) = remote_origin {
         serde_json::json!({
@@ -482,7 +490,8 @@ pub(crate) async fn open_workspace_app_window(
         .title(&window_title)
         .inner_size(bounds.width, bounds.height)
         .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
-        .decorations(true)
+        .decorations(false)
+        .shadow(true)
         .resizable(true)
         .skip_taskbar(false)
         .visible(true)
@@ -508,6 +517,7 @@ pub(crate) async fn open_workspace_app_window(
     let created = builder
         .build()
         .map_err(|error| format!("Failed to create detached app window '{label}': {error}"))?;
+    crate::startup::window::setup_window_styling(&created);
 
     Ok(read_webview_window_info(&app_id, &created))
 }

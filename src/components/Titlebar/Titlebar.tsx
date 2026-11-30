@@ -1,11 +1,9 @@
-import { useCallback, useState, useEffect, type Ref } from "react";
-import { nativeBridge } from "../../lib/nativeBridge";
+import { useCallback, type Ref } from "react";
 import type { ApiConfig, ThemeConfig } from "../../lib/types";
-import { CloseXIcon, HamburgerIcon } from "../Icons";
+import { HamburgerIcon } from "../Icons";
 
-import { isMac } from "../../lib/keybindings";
 import { IS_WEB } from "../../lib/webApi";
-import { UI_BUTTON, UI_TRAY_DIVIDER } from "../shared/design";
+import { UI_TRAY_DIVIDER } from "../shared/design";
 import { KeepAwakeTray } from "./KeepAwakeTray";
 import { ExtensionsTray } from "./ExtensionsTray";
 import { AnalyticsTray } from "./AnalyticsTray";
@@ -19,6 +17,7 @@ import type { Notification } from "../../lib/types";
 import { NotificationBell } from "../Notifications/NotificationBell";
 import { developmentBuildLabel } from "./buildIdentity";
 import { DevBuildDot } from "./DevBuildDot";
+import { useWindowFrameState, WindowControls } from "./WindowControls";
 import "./Titlebar.css";
 import { WebPeerPicker } from "../WebPeerPicker/WebPeerPicker";
 import { FirstRunControls } from "../AgentPicker/FirstRunControls";
@@ -76,7 +75,7 @@ export function Titlebar({
 }: TitlebarProps) {
   void _theme;
   // Window chrome controls only exist in the Tauri shell; the browser tab owns its own window in web-mirror mode.
-  const isTauri = nativeBridge.window !== undefined;
+  const { native: isTauri, mac, maximized, focused } = useWindowFrameState();
   const narrow = usePhoneViewport();
   const phone = narrow && IS_WEB;
   const openStoreSection = useCallback(
@@ -94,10 +93,6 @@ export function Titlebar({
     );
   }
   if (onToggleAnalytics) overflowActions.push({ label: "Analytics", checked: analyticsOpen, onClick: onToggleAnalytics });
-  const appWindow = nativeBridge.window;
-  const handleMinimize = useCallback(() => appWindow?.minimize(), [appWindow]);
-  const handleMaximize = useCallback(() => appWindow?.toggleMaximize(), [appWindow]);
-  const handleClose = useCallback(() => appWindow?.close(), [appWindow]);
   const buildLabel = developmentBuildLabel(__CODETERM_DEV__, __APP_VERSION__);
 
   return (
@@ -113,11 +108,13 @@ export function Titlebar({
       data-tauri-drag-region
     >
       {/* macOS: traffic lights on the left */}
-      {isTauri && isMac && (
-        <MacTrafficLights
-          onClose={handleClose}
-          onMinimize={handleMinimize}
-          onMaximize={handleMaximize}
+      {isTauri && mac && (
+        <WindowControls
+          variant="titlebar"
+          maximized={maximized}
+          focused={focused}
+          closeLabel="Close"
+          platformOverride="macos"
         />
       )}
       {showSidebarToggle && onToggleSidebar && (
@@ -181,136 +178,16 @@ export function Titlebar({
       </div>
 
       {/* Windows/Linux: controls on the right */}
-      {isTauri && !isMac && (
-        <WindowsControls
-          onClose={handleClose}
-          onMinimize={handleMinimize}
-          onMaximize={handleMaximize}
+      {isTauri && !mac && (
+        <WindowControls
+          variant="titlebar"
+          maximized={maximized}
+          focused={focused}
+          closeLabel="Close"
+          platformOverride="windows"
         />
       )}
     </div>
     </FirstRunControls>
-  );
-}
-
-// ── macOS Traffic Lights ──────────────────────────────────────────────
-
-function MacTrafficLights({
-  onClose,
-  onMinimize,
-  onMaximize,
-}: {
-  onClose: () => void;
-  onMinimize: () => void;
-  onMaximize: () => void;
-}) {
-  const [hover, setHover] = useState(false);
-
-  const [focused, setFocused] = useState(true);
-  useEffect(() => {
-    const onFocus = () => setFocused(true);
-    const onBlur = () => setFocused(false);
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("blur", onBlur);
-    };
-  }, []);
-
-  const dim = !focused && !hover;
-
-  return (
-    <div
-      className="flex items-center gap-2 pl-3.5 pr-1 h-full"
-      data-first-run-allowed="true"
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-    >
-      {/* Close — red */}
-      <button
-        onClick={onClose}
-        className="w-3 h-3 rounded-full flex items-center justify-center transition-colors"
-        style={{ backgroundColor: dim ? "var(--ct-muted)" : "var(--ct-window-close)" }}
-        title="Close"
-      >
-        {hover && (
-          <svg width="6" height="6" viewBox="0 0 6 6" fill="none" stroke="var(--ct-window-close-glyph)" strokeWidth="1.2" strokeLinecap="round">
-            <line x1="1" y1="1" x2="5" y2="5" />
-            <line x1="5" y1="1" x2="1" y2="5" />
-          </svg>
-        )}
-      </button>
-      {/* Minimize — yellow */}
-      <button
-        onClick={onMinimize}
-        className="w-3 h-3 rounded-full flex items-center justify-center transition-colors"
-        style={{ backgroundColor: dim ? "var(--ct-muted)" : "var(--ct-window-minimize)" }}
-        title="Minimize"
-      >
-        {hover && (
-          <svg width="6" height="2" viewBox="0 0 6 2" fill="none" stroke="var(--ct-window-minimize-glyph)" strokeWidth="1.2" strokeLinecap="round">
-            <line x1="1" y1="1" x2="5" y2="1" />
-          </svg>
-        )}
-      </button>
-      {/* Maximize — green */}
-      <button
-        onClick={onMaximize}
-        className="w-3 h-3 rounded-full flex items-center justify-center transition-colors"
-        style={{ backgroundColor: dim ? "var(--ct-muted)" : "var(--ct-window-maximize)" }}
-        title="Maximize"
-      >
-        {hover && (
-          <svg width="6" height="6" viewBox="0 0 6 6" fill="none" stroke="var(--ct-window-maximize-glyph)" strokeWidth="1.1" strokeLinecap="round">
-            <polyline points="1,3.5 1,1 3.5,1" />
-            <polyline points="5,2.5 5,5 2.5,5" />
-          </svg>
-        )}
-      </button>
-    </div>
-  );
-}
-
-// ── Windows/Linux Controls ────────────────────────────────────────────
-
-function WindowsControls({
-  onClose,
-  onMinimize,
-  onMaximize,
-}: {
-  onClose: () => void;
-  onMinimize: () => void;
-  onMaximize: () => void;
-}) {
-  // The window's own controls stay usable on the first-run screen.
-  return (
-    <div className="flex items-center h-full" data-first-run-allowed="true">
-      <button
-        onClick={onMinimize}
-        className={`${UI_BUTTON.ghost} h-full w-12 max-sm:w-8`}
-        title="Minimize"
-      >
-        <svg width="10" height="1" viewBox="0 0 10 1" fill="currentColor">
-          <rect width="10" height="1" />
-        </svg>
-      </button>
-      <button
-        onClick={onMaximize}
-        className={`${UI_BUTTON.ghost} h-full w-12 max-sm:w-8`}
-        title="Maximize"
-      >
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
-          <rect x="0.5" y="0.5" width="9" height="9" />
-        </svg>
-      </button>
-      <button
-        onClick={onClose}
-        className={`${UI_BUTTON.base} h-full w-12 max-sm:w-8 text-[var(--ct-muted)] hover:text-white hover:bg-[var(--ct-window-close-hover)] transition-colors`}
-        title="Close"
-      >
-        <CloseXIcon />
-      </button>
-    </div>
   );
 }

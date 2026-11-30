@@ -46,6 +46,8 @@
 @import "../components/Automation/blueprint.css";
 @import "../components/Terminal/tabPanel/tabPanel.css";
 @import "../components/brand/BrandState.css";
+@import "../components/Titlebar/WindowControls.css";
+@import "../components/Apps/detachedAppWindow.css";
 
 @theme inline {
   --radius-xs: calc(.125rem * var(--ct-roundness, 1));

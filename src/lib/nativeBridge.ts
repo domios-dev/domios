@@ -37,6 +37,12 @@ export interface NativeBridge {
     show(): Promise<void>;
     focus(): Promise<void>;
     startDragging(): Promise<void>;
+    isMaximized(): Promise<boolean>;
+    isFocused(): Promise<boolean>;
+    title(): Promise<string>;
+    onWindowStateChange(
+      handler: (state: { maximized: boolean; focused: boolean }) => void,
+    ): Promise<NativeUnsubscribe>;
   } | undefined;
   tray: { setVisible(id: string, visible: boolean): Promise<void> } | undefined;
   dialogs: {
@@ -142,6 +148,54 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
       show: () => getCurrentWindow().show(),
       focus: () => getCurrentWindow().setFocus(),
       startDragging: () => getCurrentWindow().startDragging(),
+      isMaximized: () => getCurrentWindow().isMaximized(),
+      isFocused: () => getCurrentWindow().isFocused(),
+      title: () => getCurrentWindow().title(),
+      async onWindowStateChange(handler) {
+        const win = getCurrentWindow();
+        let disposed = false;
+        let state = {
+          maximized: await win.isMaximized().catch(() => false),
+          focused: await win.isFocused().catch(() => true),
+        };
+        const emitIfChanged = (next: { maximized: boolean; focused: boolean }) => {
+          if (disposed) return;
+          if (next.maximized === state.maximized && next.focused === state.focused) return;
+          state = next;
+          handler(state);
+        };
+        const unlistenResize = await win.onResized(() => {
+          void win
+            .isMaximized()
+            .then((maximized) => {
+              emitIfChanged({ maximized, focused: state.focused });
+            })
+            .catch(() => {});
+        });
+        if (disposed) {
+          unlistenResize();
+          return () => {};
+        }
+        let unlistenFocus: NativeUnsubscribe;
+        try {
+          unlistenFocus = await win.onFocusChanged((event) => {
+            emitIfChanged({ maximized: state.maximized, focused: Boolean(event.payload) });
+          });
+        } catch (error) {
+          unlistenResize();
+          throw error;
+        }
+        if (disposed) {
+          unlistenResize();
+          unlistenFocus();
+          return () => {};
+        }
+        return () => {
+          disposed = true;
+          unlistenResize();
+          unlistenFocus();
+        };
+      },
     } : undefined,
     tray: native ? {
       async setVisible(id, visible) {
