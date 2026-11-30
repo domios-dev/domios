@@ -42,7 +42,6 @@ fn setup_plugin_app_fixture() -> (ServiceFixture, tempfile::TempDir, String, Str
         entry: "index.html".into(),
         open_handles: vec![],
         backend: None,
-        secrets_proxy_allowed: true,
     };
     fixture
         .service
@@ -88,7 +87,6 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
         general_inst.bundled_by_plugin_name.as_deref(),
         Some("Bitwarden")
     );
-    assert!(registry.is_secrets_proxy_allowed(&fixture.service, &general_inst.app_id));
 
     // Explicit team and tab scopes also launch cleanly.
     let team_inst = registry
@@ -165,5 +163,4 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
         .expect("list after uninstall");
     assert!(after.saved.is_empty());
     assert!(after.active.is_empty());
-    assert!(!registry.is_secrets_proxy_allowed(&fixture.service, &general_inst.app_id));
 }

@@ -49,16 +49,9 @@ impl PluginManifest {
         if !m.apps.is_empty() {
             let dir = bundle_dir
                 .ok_or_else(|| format!("parse {}: manifest has no parent dir", path.display()))?;
-            let secrets_proxy_allowed =
-                m.capabilities.secret_backend.enabled() && m.permissions.secrets;
-            m.resolved_apps = super::bundled_apps::resolve_manifest_apps(
-                dir,
-                &m.id,
-                &m.display_name,
-                secrets_proxy_allowed,
-                &m.apps,
-            )
-            .map_err(|e| format!("parse {}: {e}", path.display()))?;
+            m.resolved_apps =
+                super::bundled_apps::resolve_manifest_apps(dir, &m.id, &m.display_name, &m.apps)
+                    .map_err(|e| format!("parse {}: {e}", path.display()))?;
         }
         Ok(m)
     }

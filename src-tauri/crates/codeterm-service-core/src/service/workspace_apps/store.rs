@@ -233,6 +233,33 @@ struct CopyStats {
     bytes: u64,
 }
 
+const SKIPPED_SAVE_DIR_NAMES: &[&str] = &[
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".git",
+    "target",
+];
+
+const SKIPPED_SAVE_FILE_NAMES: &[&str] = &[".ds_store", "thumbs.db", ".git"];
+
+fn should_skip_save_dir(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|text| {
+        SKIPPED_SAVE_DIR_NAMES
+            .iter()
+            .any(|skip| text.eq_ignore_ascii_case(skip))
+    })
+}
+
+fn should_skip_save_file(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|text| {
+        SKIPPED_SAVE_FILE_NAMES
+            .iter()
+            .any(|skip| text.eq_ignore_ascii_case(skip))
+    })
+}
+
 fn copy_dir_bounded(
     canonical_root: &Path,
     src_dir: &Path,
@@ -254,6 +281,9 @@ fn copy_dir_bounded(
         let meta = fs::symlink_metadata(&src_path)
             .map_err(|e| WorkspaceAppError::Internal(format!("inspect source app entry: {e}")))?;
         if meta.file_type().is_symlink() {
+            if should_skip_save_dir(&name) || should_skip_save_file(&name) {
+                continue;
+            }
             let Ok(resolved) = src_path.canonicalize() else {
                 continue;
             };
@@ -271,8 +301,14 @@ fn copy_dir_bounded(
             continue;
         }
         if meta.is_dir() {
+            if should_skip_save_dir(&name) {
+                continue;
+            }
             copy_dir_bounded(canonical_root, &src_path, &dst_dir.join(&name), stats)?;
         } else if meta.is_file() {
+            if should_skip_save_file(&name) {
+                continue;
+            }
             copy_regular_file(&src_path, &dst_dir.join(&name), meta.len(), stats)?;
         }
     }
@@ -314,15 +350,26 @@ pub fn save_dir_app(
     entry: &str,
     manifest: SavedWorkspaceApp,
 ) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
-    save_dir_app_with_before_commit(data_dir, source_dir, entry, manifest, || {})
+    save_dir_app_with_hooks(data_dir, source_dir, entry, manifest, || {}, || {})
 }
 
 pub fn save_dir_app_with_before_commit(
     data_dir: &Path,
     source_dir: &Path,
     entry: &str,
+    manifest: SavedWorkspaceApp,
+    before_commit: impl FnOnce(),
+) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
+    save_dir_app_with_hooks(data_dir, source_dir, entry, manifest, before_commit, || {})
+}
+
+pub fn save_dir_app_with_hooks(
+    data_dir: &Path,
+    source_dir: &Path,
+    entry: &str,
     mut manifest: SavedWorkspaceApp,
     before_commit: impl FnOnce(),
+    on_commit_failed: impl FnOnce(),
 ) -> Result<(PathBuf, SavedWorkspaceApp), WorkspaceAppError> {
     let apps_root = global_saved_apps_root(data_dir);
     let target_dir = global_saved_app_dir(data_dir, &manifest.slug)?;
@@ -349,7 +396,10 @@ pub fn save_dir_app_with_before_commit(
 
     if same_dir {
         before_commit();
-        write_manifest(&target_dir, &manifest)?;
+        if let Err(error) = write_manifest(&target_dir, &manifest) {
+            on_commit_failed();
+            return Err(error);
+        }
         return Ok((target_dir, manifest));
     }
 
@@ -370,10 +420,13 @@ pub fn save_dir_app_with_before_commit(
 
     let backup = if target_dir.exists() {
         let backup_path = apps_root.join(format!(".tmp-old-{}", uuid::Uuid::new_v4()));
-        fs::rename(&target_dir, &backup_path).map_err(|e| {
+        if let Err(e) = fs::rename(&target_dir, &backup_path) {
             let _ = fs::remove_dir_all(&staging);
-            WorkspaceAppError::Internal(format!("stage previous saved app: {e}"))
-        })?;
+            on_commit_failed();
+            return Err(WorkspaceAppError::Internal(format!(
+                "stage previous saved app: {e}"
+            )));
+        }
         Some(backup_path)
     } else {
         None
@@ -384,6 +437,7 @@ pub fn save_dir_app_with_before_commit(
         if let Some(backup_path) = backup {
             let _ = fs::rename(&backup_path, &target_dir);
         }
+        on_commit_failed();
         return Err(WorkspaceAppError::Internal(format!(
             "commit saved app directory: {error}"
         )));
@@ -463,3 +517,6 @@ pub fn delete_saved_app_by_slug(
 
     Ok(removed)
 }
+
+#[cfg(test)]
+mod tests;

@@ -96,7 +96,6 @@ pub struct PluginBundledAppDescriptor {
     pub entry: String,
     pub open_handles: Vec<String>,
     pub backend: Option<PluginBundledAppBackendSpec>,
-    pub secrets_proxy_allowed: bool,
 }
 
 fn is_windows_reserved_name(name: &str) -> bool {
@@ -418,7 +417,6 @@ pub(super) fn resolve_manifest_apps(
     bundle_dir: &Path,
     plugin_id: &str,
     plugin_display_name: &str,
-    secrets_proxy_allowed: bool,
     apps: &[PluginBundledAppManifest],
 ) -> Result<Vec<PluginBundledAppDescriptor>, String> {
     if apps.is_empty() {
@@ -481,7 +479,6 @@ pub(super) fn resolve_manifest_apps(
             entry: app.entry.clone(),
             open_handles: app.open_handles.clone(),
             backend: app.backend.clone(),
-            secrets_proxy_allowed,
         });
     }
     Ok(resolved)

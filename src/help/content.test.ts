@@ -53,7 +53,8 @@ test("apps section covers scopes, managed backends, theming, and viewing modes",
   assert.match(text, /3 apps/i);
   assert.match(text, /detached OS window/i);
   assert.match(text, /Owner Mesh/i);
-  assert.match(text, /Bitwarden/i);
+  assert.match(text, /Plugin-bundled apps/i);
+  assert.doesNotMatch(text, /Bitwarden/i);
   assert.ok(apps!.blocks.some((b) => b.type === "tip"), "apps tip missing");
   assert.ok(apps!.blocks.some((b) => b.type === "ask"), "apps ask block missing");
 });

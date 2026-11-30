@@ -1,0 +1,308 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::{
+    emit_app_updated, emit_apps_changed, now_epoch_ms, refresh_controller_title,
+    WorkspaceAppsRegistry,
+};
+use crate::service::workspace_apps::backend::{start_backend_for_app, ManagedBackend};
+use crate::service::workspace_apps::store;
+use crate::service::workspace_apps::types::{
+    AppBackendRuntimeInfo, AppBackendStatus, AppScope, WorkspaceAppSource,
+};
+use crate::service::workspace_apps::validation::is_path_within;
+use crate::service::ServiceContext;
+
+impl WorkspaceAppsRegistry {
+    pub(crate) fn attach_backend_exit_listener(
+        &self,
+        svc: &ServiceContext,
+        app_id: &str,
+        backend: &Arc<ManagedBackend>,
+    ) {
+        let inner = Arc::clone(&self.inner);
+        let ui = Arc::clone(&svc.ui);
+        let app_id = app_id.to_string();
+        let backend_weak = Arc::downgrade(backend);
+        backend.set_on_exit(Arc::new(move || {
+            let Some(backend_ref) = backend_weak.upgrade() else {
+                return;
+            };
+            let runtime = backend_ref.runtime_info();
+            let updated_instance = {
+                let mut guard = inner.lock();
+                let Some(entry) = guard.active.get_mut(&app_id) else {
+                    return;
+                };
+                if !entry
+                    .backend
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &backend_ref))
+                {
+                    return;
+                }
+                entry.instance.backend_runtime = Some(runtime);
+                entry.instance.clone()
+            };
+            ui.emit(
+                "workspace-app-updated",
+                json!({
+                    "app_id": updated_instance.app_id,
+                    "slug": updated_instance.slug,
+                    "workspace_id": updated_instance.workspace_id,
+                    "revision": updated_instance.revision,
+                    "instance": updated_instance,
+                }),
+            );
+            ui.emit(
+                "workspace-apps-changed",
+                json!({ "workspace_id": updated_instance.workspace_id }),
+            );
+        }));
+    }
+
+    pub fn recover_stopped_backends_for_saved_dir(
+        &self,
+        svc: &ServiceContext,
+        slug: &str,
+        saved_dir: &Path,
+        extra_app_id: Option<&str>,
+    ) {
+        let canonical_saved = saved_dir.canonicalize().ok();
+        let candidates: Vec<(
+            String,
+            Option<String>,
+            crate::service::workspace_apps::types::AppBackendSpec,
+            Option<PathBuf>,
+            Option<PathBuf>,
+        )> = {
+            let guard = self.inner.lock();
+            guard
+                .active
+                .iter()
+                .filter_map(|(id, entry)| {
+                    if entry.backend.is_some() {
+                        return None;
+                    }
+                    let spec = entry.instance.backend.as_ref()?;
+                    let matches_slug = entry.instance.slug.as_deref() == Some(slug);
+                    let matches_extra = extra_app_id == Some(id.as_str());
+                    let matches_dir = canonical_saved.as_deref().is_some_and(|saved_root| {
+                        let base_match = entry
+                            .backend_base_dir
+                            .as_deref()
+                            .is_some_and(|dir| is_path_within(dir, saved_root));
+                        let source_match = match &entry.instance.source {
+                            WorkspaceAppSource::Dir { path, .. } => {
+                                is_path_within(Path::new(path), saved_root)
+                            }
+                            _ => false,
+                        };
+                        base_match || source_match
+                    });
+                    if !(matches_slug || matches_extra || matches_dir) {
+                        return None;
+                    }
+                    let app_dir = match &entry.instance.source {
+                        WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
+                        WorkspaceAppSource::Backend => entry
+                            .backend_base_dir
+                            .clone()
+                            .or_else(|| Some(saved_dir.to_path_buf())),
+                        WorkspaceAppSource::Url { .. } => None,
+                    };
+                    Some((
+                        id.clone(),
+                        entry.instance.slug.clone(),
+                        spec.clone(),
+                        app_dir,
+                        entry.backend_base_dir.clone(),
+                    ))
+                })
+                .collect()
+        };
+
+        let mut touched_workspaces: Vec<String> = Vec::new();
+        for (id, inst_slug, spec, app_dir, fallback_base) in candidates {
+            match start_backend_for_app(
+                &spec,
+                &id,
+                inst_slug.as_deref(),
+                app_dir.as_deref(),
+                fallback_base.as_deref(),
+            ) {
+                Ok((new_backend, resolved_base)) => {
+                    let runtime = new_backend.runtime_info();
+                    let updated = {
+                        let mut guard = self.inner.lock();
+                        if let Some(entry) = guard.active.get_mut(&id) {
+                            entry.backend = Some(Arc::clone(&new_backend));
+                            entry.backend_base_dir = Some(resolved_base);
+                            entry.instance.backend_runtime = Some(runtime);
+                            Some(entry.instance.clone())
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(mut inst) = updated {
+                        self.attach_backend_exit_listener(svc, &id, &new_backend);
+                        refresh_controller_title(svc, &mut inst);
+                        if !touched_workspaces.contains(&inst.workspace_id) {
+                            touched_workspaces.push(inst.workspace_id.clone());
+                        }
+                        emit_app_updated(svc, &inst);
+                    } else {
+                        new_backend.stop();
+                    }
+                }
+                Err(err) => {
+                    log::warn!(
+                        "[workspace-apps] failed to restart backend for '{id}' after failed save: {err}"
+                    );
+                    let mut guard = self.inner.lock();
+                    if let Some(entry) = guard.active.get_mut(&id) {
+                        entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
+                            status: AppBackendStatus::Failed,
+                            port: None,
+                            exit_code: None,
+                            error: Some(err.to_string()),
+                        });
+                        if !touched_workspaces.contains(&entry.instance.workspace_id) {
+                            touched_workspaces.push(entry.instance.workspace_id.clone());
+                        }
+                    }
+                }
+            }
+        }
+        for ws_id in touched_workspaces {
+            emit_apps_changed(svc, &ws_id);
+        }
+    }
+
+    pub fn close_team_apps(&self, svc: &ServiceContext, team_id: &str) {
+        let team_id = team_id.trim();
+        if team_id.is_empty() {
+            return;
+        }
+        let target_scope = AppScope::Team {
+            team_id: team_id.to_string(),
+        };
+        let mut touched_workspaces: Vec<String> = Vec::new();
+
+        let (removed_backends, removed_ephemeral) = {
+            let mut guard = self.inner.lock();
+            let to_close: Vec<String> = guard
+                .active
+                .iter()
+                .filter_map(|(id, entry)| {
+                    (entry.instance.scope == target_scope).then(|| id.clone())
+                })
+                .collect();
+            let mut backends = Vec::new();
+            let mut ephemerals = Vec::new();
+            for id in &to_close {
+                if let Some(entry) = guard.active.remove(id) {
+                    if !touched_workspaces.contains(&entry.instance.workspace_id) {
+                        touched_workspaces.push(entry.instance.workspace_id.clone());
+                    }
+                    if let Some(backend) = entry.backend {
+                        backends.push(backend);
+                    }
+                    if !entry.instance.saved {
+                        if let Some(dir) = entry.ephemeral_dir {
+                            ephemerals.push(dir);
+                        }
+                    }
+                }
+                guard.order.retain(|item| item != id);
+            }
+            (backends, ephemerals)
+        };
+
+        for backend in removed_backends {
+            backend.stop();
+        }
+        for dir in removed_ephemeral {
+            store::cleanup_ephemeral_dir(&svc.agent_pad_data_dir, &dir);
+        }
+
+        let mut cleared_bundle_slugs: Vec<String> = Vec::new();
+        for saved in store::list_all_saved_apps(&svc.agent_pad_data_dir) {
+            let was_bundled = saved.bundled_by_team.as_deref() == Some(team_id);
+            let has_scope =
+                saved.scope == target_scope || saved.installed_scopes.contains(&target_scope);
+            if !was_bundled && !has_scope {
+                continue;
+            }
+            let Ok((dir, mut manifest)) = store::load_saved_app_with_dir(
+                &svc.agent_pad_data_dir,
+                &saved.slug,
+                Some(&saved.workspace_id),
+            ) else {
+                continue;
+            };
+            if manifest.scope != target_scope
+                && !manifest.installed_scopes.contains(&manifest.scope)
+            {
+                manifest.installed_scopes.push(manifest.scope.clone());
+            }
+            manifest.installed_scopes.retain(|s| s != &target_scope);
+
+            if was_bundled && manifest.installed_scopes.is_empty() {
+                if let Err(err) = store::delete_saved_app_by_slug(
+                    &svc.agent_pad_data_dir,
+                    &manifest.slug,
+                    Some(&manifest.workspace_id),
+                ) {
+                    log::warn!(
+                        "[workspace-apps] failed to delete team-bundled app '{}': {err}",
+                        manifest.slug
+                    );
+                    continue;
+                }
+            } else {
+                if manifest.scope == target_scope {
+                    if let Some(next_scope) = manifest.installed_scopes.first().cloned() {
+                        manifest.scope = next_scope;
+                    }
+                }
+                if was_bundled {
+                    manifest.bundled_by_team = None;
+                    cleared_bundle_slugs.push(manifest.slug.clone());
+                }
+                manifest.updated_at = now_epoch_ms();
+                if let Err(err) = store::write_manifest(&dir, &manifest) {
+                    log::warn!(
+                        "[workspace-apps] failed to update saved app '{}' on team close: {err}",
+                        manifest.slug
+                    );
+                    continue;
+                }
+            }
+            if !touched_workspaces.contains(&manifest.workspace_id) {
+                touched_workspaces.push(manifest.workspace_id);
+            }
+        }
+
+        if !cleared_bundle_slugs.is_empty() {
+            let mut guard = self.inner.lock();
+            for entry in guard.active.values_mut() {
+                if entry.instance.bundled_by_team.as_deref() == Some(team_id)
+                    && entry
+                        .instance
+                        .slug
+                        .as_deref()
+                        .is_some_and(|slug| cleared_bundle_slugs.iter().any(|s| s == slug))
+                {
+                    entry.instance.bundled_by_team = None;
+                }
+            }
+        }
+
+        for ws_id in touched_workspaces {
+            emit_apps_changed(svc, &ws_id);
+        }
+    }
+}

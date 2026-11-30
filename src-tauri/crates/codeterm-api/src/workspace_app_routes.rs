@@ -24,33 +24,10 @@ use serde_json::{json, Value};
 use crate::{
     auth::{AuthenticatedOrigin, CallerIdentity},
     routes::AppState,
-    secrets_routes,
 };
 
 type Refusal = (StatusCode, Json<Value>);
 type RouteResult = Result<Json<Value>, Refusal>;
-
-pub(crate) fn app_secrets_proxy_router(state: AppState) -> Router {
-    Router::new()
-        .route("/status", get(secrets_routes::status))
-        .route("/unlock", post(secrets_routes::unlock))
-        .route("/lock", post(secrets_routes::lock))
-        .route("/logout", post(secrets_routes::logout))
-        .route("/auto-unlock", post(secrets_routes::auto_unlock))
-        .route("/sync", post(secrets_routes::sync))
-        .route(
-            "/items",
-            get(secrets_routes::list_items).post(secrets_routes::save_item),
-        )
-        .route(
-            "/items/{name}",
-            get(secrets_routes::get_item_metadata).delete(secrets_routes::delete_item),
-        )
-        .route("/items/{name}/value", post(secrets_routes::reveal_value))
-        .route("/organizations", get(secrets_routes::organizations))
-        .route("/collections", get(secrets_routes::collections))
-        .with_state(state)
-}
 
 pub(crate) fn router() -> Router<AppState> {
     let local_owner_routes = Router::new()
@@ -616,44 +593,30 @@ async fn serve_app_content(
         )
             .into_response();
     };
-    if let Some(rel) = rel_path.as_deref().filter(|p| !p.is_empty()) {
-        if app_server::strip_secrets_proxy_path(rel).is_some() {
-            if !state
-                .svc
-                .workspace_apps()
-                .is_secrets_proxy_allowed(&state.svc, app_id)
-            {
-                return app_server::secrets_forbidden_response();
-            }
-            return app_server::forward_secrets_request(
-                app_secrets_proxy_router(state.clone()),
-                rel,
-                &uri,
-                true,
-                method,
-                headers,
-                body,
-            )
-            .await;
-        }
-    }
     match source {
         WorkspaceAppSource::Dir { path, entry } => {
-            if let (Some(rel), Some((port, mount))) = (
-                rel_path.as_deref().filter(|p| !p.is_empty()),
-                backend_target,
-            ) {
-                if app_server::matches_backend_mount(rel, &mount) {
-                    return app_server::proxy_managed_backend(
-                        port,
-                        Some(rel),
-                        uri.query(),
-                        method,
-                        headers,
-                        body,
-                        false,
-                    )
-                    .await;
+            if let Some(rel) = rel_path.as_deref().filter(|p| !p.is_empty()) {
+                match backend_target {
+                    Some(app_server::BackendProxyTarget::Running { port, mount })
+                        if app_server::matches_backend_mount(rel, &mount) =>
+                    {
+                        return app_server::proxy_managed_backend(
+                            port,
+                            Some(rel),
+                            uri.query(),
+                            method,
+                            headers,
+                            body,
+                            false,
+                        )
+                        .await;
+                    }
+                    Some(app_server::BackendProxyTarget::Unavailable { mount, error })
+                        if app_server::matches_backend_mount(rel, &mount) =>
+                    {
+                        return app_server::backend_unavailable_response(error.as_deref());
+                    }
+                    _ => {}
                 }
             }
             if method != Method::GET && method != Method::HEAD {
@@ -662,28 +625,24 @@ async fn serve_app_content(
             let target = rel_path.filter(|p| !p.is_empty()).unwrap_or(entry);
             app_server::serve_dir_content(PathBuf::from(path), target, method, headers).await
         }
-        WorkspaceAppSource::Backend => {
-            let Some((port, _)) = backend_target else {
-                return (
-                    StatusCode::BAD_GATEWAY,
-                    Json(json!({
-                        "error": "backend_unavailable",
-                        "message": "Managed app backend is not running"
-                    })),
+        WorkspaceAppSource::Backend => match backend_target {
+            Some(app_server::BackendProxyTarget::Running { port, .. }) => {
+                app_server::proxy_managed_backend(
+                    port,
+                    rel_path.as_deref().filter(|p| !p.is_empty()),
+                    uri.query(),
+                    method,
+                    headers,
+                    body,
+                    true,
                 )
-                    .into_response();
-            };
-            app_server::proxy_managed_backend(
-                port,
-                rel_path.as_deref().filter(|p| !p.is_empty()),
-                uri.query(),
-                method,
-                headers,
-                body,
-                true,
-            )
-            .await
-        }
+                .await
+            }
+            Some(app_server::BackendProxyTarget::Unavailable { error, .. }) => {
+                app_server::backend_unavailable_response(error.as_deref())
+            }
+            None => app_server::backend_unavailable_response(None),
+        },
         WorkspaceAppSource::Url { url } => {
             let forbidden = state
                 .svc
@@ -704,7 +663,5 @@ async fn serve_app_content(
 
 #[cfg(test)]
 mod scope_tests;
-#[cfg(test)]
-mod secrets_proxy_tests;
 #[cfg(test)]
 mod tests;

@@ -231,7 +231,7 @@ export const enHelpContent: HelpLocaleContent = {
       blocks: [
         {
           type: "paragraph",
-          text: "Workspace Apps are full-viewport interactive web UIs — dashboards, 3D scenes, media editors, inspectors, and custom tools — built on the fly by your agents or bundled directly with plugins (such as Bitwarden) and Teams. Each app runs on an isolated loopback origin with a live bridge so agents can push updates and read state without touching Domios internals.",
+          text: "Workspace Apps are full-viewport interactive web UIs — dashboards, 3D scenes, media editors, inspectors, and custom tools — built on the fly by your agents or bundled directly with plugins and Teams. Each app runs on an isolated loopback origin with a live bridge so agents can push updates and read state without touching Domios internals.",
         },
         {
           type: "paragraph",
@@ -243,7 +243,7 @@ export const enHelpContent: HelpLocaleContent = {
             "Live theme sync — apps automatically inherit Domios's Dark, Light, and custom themes via --ct-* CSS variables with zero reload.",
             "In-place hot-upgrade — saving over an existing slug reloads every running instance across every window without creating duplicates.",
             "Flexible viewing — open an app in a tab, stack up to 3 apps vertically in the right dock with draggable splitters, pop out into a detached OS window, or view and control remote machine apps over Owner Mesh.",
-            "Plugin-bundled apps — capability plugins (such as Bitwarden) can ship a built-in app that talks to Domios's capability-gated APIs without exposing tokens to the iframe.",
+            "Plugin-bundled apps — plugins can ship built-in apps in Store › Apps that install, reload, and clean up automatically alongside the plugin.",
           ],
         },
         {
