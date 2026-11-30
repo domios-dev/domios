@@ -193,6 +193,7 @@ export function WorkspaceAppHostLayer({
     const ids = new Set<string>();
     for (const entry of Object.values(windowState.entries)) {
       if (
+        entry.surfaceKind === "app" &&
         (entry.mode === "docked" || entry.mode === "floating") &&
         entry.workspaceId !== primaryWorkspaceId
       ) {
@@ -254,14 +255,15 @@ export function WorkspaceAppHostLayer({
     const currentEntries = workspaceAppWindowStore.get().entries;
     for (const entry of Object.values(currentEntries)) {
       if (
+        entry.surfaceKind === "app" &&
         entry.mode === "detached" &&
         entry.workspaceId === primaryWorkspaceId &&
-        !activeIds.has(entry.appId) &&
-        !allAppsFeedRef.current.active.some((app) => app.app_id === entry.appId)
+        !activeIds.has(entry.surfaceId) &&
+        !allAppsFeedRef.current.active.some((app) => app.app_id === entry.surfaceId)
       ) {
-        flushDetachedBounds(entry.appId);
-        markRememberedDetachedState(entry.appId, false);
-        void closeWorkspaceAppWindow(entry.appId);
+        flushDetachedBounds(entry.surfaceId);
+        markRememberedDetachedState(entry.surfaceId, false);
+        void closeWorkspaceAppWindow(entry.surfaceId);
       }
     }
     workspaceAppWindowStore.pruneWorkspaceApps(primaryWorkspaceId, Array.from(activeIds));
@@ -282,15 +284,16 @@ export function WorkspaceAppHostLayer({
     const primaryLiveIds = new Set(primaryFeed.active.map((item) => item.app_id));
     const currentEntries = workspaceAppWindowStore.get().entries;
     for (const entry of Object.values(currentEntries)) {
-      if (allLiveIds.has(entry.appId)) continue;
-      if (entry.workspaceId === primaryWorkspaceId && primaryLiveIds.has(entry.appId)) continue;
+      if (entry.surfaceKind !== "app") continue;
+      if (allLiveIds.has(entry.surfaceId)) continue;
+      if (entry.workspaceId === primaryWorkspaceId && primaryLiveIds.has(entry.surfaceId)) continue;
       if (entry.mode === "detached") {
-        flushDetachedBounds(entry.appId);
-        markRememberedDetachedState(entry.appId, false);
-        workspaceAppWindowStore.removeApp(entry.appId);
-        void closeWorkspaceAppWindow(entry.appId);
+        flushDetachedBounds(entry.surfaceId);
+        markRememberedDetachedState(entry.surfaceId, false);
+        workspaceAppWindowStore.removeApp(entry.surfaceId);
+        void closeWorkspaceAppWindow(entry.surfaceId);
       } else if (entry.mode === "docked" && !entry.workspaceId) {
-        workspaceAppWindowStore.removeApp(entry.appId);
+        workspaceAppWindowStore.removeApp(entry.surfaceId);
       }
     }
   }, [
@@ -632,9 +635,10 @@ export function WorkspaceAppHostLayer({
   const visibleDockedApps = useMemo(() => {
     if (!navigationReady || mainView !== "workspace") return [];
     const ordered: ActiveAppInstance[] = [];
-    for (const appId of windowState.dockedRightOrder) {
-      if (windowState.entries[appId]?.mode !== "docked") continue;
-      const app = activeAppsById.get(appId);
+    for (const key of windowState.dockedRightOrder) {
+      const entry = windowState.entries[key];
+      if (!entry || entry.surfaceKind !== "app" || entry.mode !== "docked") continue;
+      const app = activeAppsById.get(entry.surfaceId);
       if (app) ordered.push(app);
     }
     return ordered;
@@ -684,8 +688,12 @@ export function WorkspaceAppHostLayer({
   const mountedSurfaces = useMemo(() => {
     const ids = new Set<string>();
     for (const entry of Object.values(windowState.entries)) {
-      if ((entry.mode === "docked" || entry.mode === "floating") && activeAppsById.has(entry.appId)) {
-        ids.add(entry.appId);
+      if (
+        entry.surfaceKind === "app" &&
+        (entry.mode === "docked" || entry.mode === "floating") &&
+        activeAppsById.has(entry.surfaceId)
+      ) {
+        ids.add(entry.surfaceId);
       }
     }
     if (
