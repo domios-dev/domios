@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useConfig } from "../../hooks/useConfig";
 import { appearanceLookStyle } from "../../lib/appearance";
@@ -312,12 +313,15 @@ export function DetachedAppWindow({
           {loadFailed ? (
             <div className="detached-app-error-body" data-testid="detached-app-error">
               <p className="detached-app-error-message">Couldn&apos;t reach Domios to load this app.</p>
-              <Button variant="outline" onClick={handleWindowClose}>
+              <Button variant="outline" className="detached-app-error-btn" onClick={handleWindowClose}>
                 Close window
               </Button>
               {allAppsFeed.error && (
                 <details className="detached-app-error-details">
-                  <summary>Details</summary>
+                  <summary className="detached-app-error-summary">
+                    <ChevronRight size={12} aria-hidden="true" className="detached-app-error-chevron" />
+                    <span>Details</span>
+                  </summary>
                   <pre className="detached-app-error-pre">{allAppsFeed.error}</pre>
                 </details>
               )}

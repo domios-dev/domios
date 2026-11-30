@@ -961,7 +961,7 @@ export function WorkspaceAppView({
                       onClick={() => void handleStop()}
                     >
                       <span className="workspace-app-menu-item-label">
-                        <Square size={12} aria-hidden="true" />
+                        <Square size={13} aria-hidden="true" />
                         <span>Stop app</span>
                       </span>
                     </button>

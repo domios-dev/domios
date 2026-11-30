@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { isMac } from "../../lib/keybindings";
 import { nativeBridge } from "../../lib/nativeBridge";
-import { CloseXIcon } from "../Icons";
 
 export type WindowPlatform = "windows" | "macos" | "linux";
 export type WindowControlsVariant = "titlebar" | "detached";
@@ -350,7 +349,18 @@ export function WindowsControls({
         aria-label={resolvedCloseLabel}
         title={resolvedCloseLabel}
       >
-        <CloseXIcon className="ct-win-control-glyph" />
+        <svg
+          width="10"
+          height="10"
+          viewBox="0 0 10 10"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1"
+          aria-hidden="true"
+          className="ct-win-control-glyph"
+        >
+          <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" />
+        </svg>
       </button>
     </div>
   );
