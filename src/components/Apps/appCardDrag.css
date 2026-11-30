@@ -1,5 +1,6 @@
 .workspace-app-drag-card, .store-card.workspace-app-drag-card {
   cursor: grab;
+  user-select: none;
   transition: background 120ms ease, opacity 160ms ease, box-shadow 160ms ease;
 }
 .workspace-app-drag-card button { cursor: pointer; }

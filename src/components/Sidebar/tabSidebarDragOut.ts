@@ -43,9 +43,14 @@ function emit(): void {
   for (const listener of listeners) listener();
 }
 
-function setState(next: TabSidebarDragOutState): void {
+function updateState(next: TabSidebarDragOutState): void {
+  const uiChanged =
+    currentState.active !== next.active ||
+    currentState.tabId !== next.tabId ||
+    currentState.detachedFromSidebar !== next.detachedFromSidebar ||
+    currentState.overComposer !== next.overComposer;
   currentState = next;
-  emit();
+  if (uiChanged) emit();
 }
 
 function currentViewport(): ViewportSize {
@@ -69,7 +74,7 @@ export const tabSidebarDragOutStore = {
   clear(): void {
     surfaceDragOverlayStore.clear();
     if (currentState !== IDLE_STATE) {
-      setState(IDLE_STATE);
+      updateState(IDLE_STATE);
     }
   },
 };
@@ -99,10 +104,21 @@ export function startTabSidebarDragOut(input: {
     ? { width: existingEntry.floating.width, height: existingEntry.floating.height }
     : undefined;
 
-  let lastPoint: SnapPointer | null = null;
-  let active = true;
+  let cachedSidebarRight = initialSidebarRight;
+  let cachedShellRect = surfaceDragOverlayStore.getShellBounds();
+  let cachedVp = currentViewport();
+  const refreshGeometry = () => {
+    cachedSidebarRight =
+      document.querySelector<HTMLElement>('[data-testid="sidebar"]')?.getBoundingClientRect()
+        .right ?? initialSidebarRight;
+    cachedShellRect = surfaceDragOverlayStore.getShellBounds();
+    cachedVp = currentViewport();
+  };
 
-  setState({
+  let active = true;
+  let sawPointerMove = false;
+
+  updateState({
     active: true,
     tabId,
     workspaceId,
@@ -114,36 +130,34 @@ export function startTabSidebarDragOut(input: {
 
   const evaluate = (point: SnapPointer) => {
     if (!active) return;
-    lastPoint = point;
-    const sidebarRight =
-      document.querySelector<HTMLElement>('[data-testid="sidebar"]')?.getBoundingClientRect()
-        .right ?? initialSidebarRight;
+    const sidebarRight = cachedSidebarRight;
     if (sidebarRight <= 0) return;
 
     const editors = document.querySelectorAll<HTMLTextAreaElement>(
       'textarea[data-testid="chat-composer"]',
     );
     const overComposer = Boolean(composerMentionDropTarget(point, editors));
-    const shellRect = surfaceDragOverlayStore.getShellBounds();
+    const shellRect = cachedShellRect;
     const storeSnap = surfaceWindowStore.get();
     const resolved = resolveTabSidebarDragOut({
       pointer: point,
       sidebarRight,
       shellRect,
-      viewport: currentViewport(),
+      viewport: cachedVp,
       overComposer,
       dock: {
         splitWidth: storeSnap.splitWidth,
         dockedCount: storeSnap.dockedRightOrder.length,
         dockedRatios: storeSnap.dockedRightRatios,
       },
+      activeSnap: currentState.snap,
       floatingSize,
     });
 
     if (resolved.stage === "sidebar") {
       surfaceDragOverlayStore.clear();
       if (currentState.detachedFromSidebar || currentState.overComposer) {
-        setState({
+        updateState({
           active: true,
           tabId,
           workspaceId,
@@ -158,7 +172,7 @@ export function startTabSidebarDragOut(input: {
 
     if (resolved.stage === "composer") {
       surfaceDragOverlayStore.clear();
-      setState({
+      updateState({
         active: true,
         tabId,
         workspaceId,
@@ -171,7 +185,7 @@ export function startTabSidebarDragOut(input: {
     }
 
     surfaceDragOverlayStore.setSnap(resolved.snap, true);
-    setState({
+    updateState({
       active: true,
       tabId,
       workspaceId,
@@ -183,9 +197,11 @@ export function startTabSidebarDragOut(input: {
   };
 
   const onMouseMove = (event: MouseEvent) => {
+    if (sawPointerMove) return;
     evaluate({ x: event.clientX, y: event.clientY });
   };
   const onPointerMove = (event: PointerEvent) => {
+    sawPointerMove = true;
     evaluate({ x: event.clientX, y: event.clientY });
   };
   const onTouchMove = (event: TouchEvent) => {
@@ -196,17 +212,18 @@ export function startTabSidebarDragOut(input: {
   document.addEventListener("mousemove", onMouseMove);
   document.addEventListener("pointermove", onPointerMove);
   document.addEventListener("touchmove", onTouchMove);
+  window.addEventListener("resize", refreshGeometry);
 
   const detachListeners = () => {
     active = false;
     document.removeEventListener("mousemove", onMouseMove);
     document.removeEventListener("pointermove", onPointerMove);
     document.removeEventListener("touchmove", onTouchMove);
+    window.removeEventListener("resize", refreshGeometry);
   };
 
   return {
     finish(commit: boolean): boolean {
-      if (lastPoint) evaluate(lastPoint);
       const snapshot = currentState;
       detachListeners();
       tabSidebarDragOutStore.clear();
@@ -216,8 +233,8 @@ export function startTabSidebarDragOut(input: {
       }
 
       const surface = tabSurface(tabId);
-      const vp = currentViewport();
-      const shellRect = surfaceDragOverlayStore.getShellBounds();
+      const vp = cachedVp;
+      const shellRect = cachedShellRect;
       if (snapshot.snap.kind === "dock-right") {
         surfaceWindowStore.dockSurfaceRight(surface, workspaceId, snapshot.snap.position, vp);
       } else if (snapshot.snap.kind === "stick") {

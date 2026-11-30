@@ -54,9 +54,15 @@ function emit(): void {
   for (const listener of listeners) listener();
 }
 
-function setState(next: AppSidebarDragOutState): void {
+function updateState(next: AppSidebarDragOutState): void {
+  const uiChanged =
+    currentState.active !== next.active ||
+    currentState.appId !== next.appId ||
+    currentState.detachedFromSidebar !== next.detachedFromSidebar ||
+    currentState.tearOffArmed !== next.tearOffArmed ||
+    currentState.tornOff !== next.tornOff;
   currentState = next;
-  emit();
+  if (uiChanged) emit();
 }
 
 function currentViewport(): ViewportSize {
@@ -80,7 +86,7 @@ export const appSidebarDragOutStore = {
   clear(): void {
     surfaceDragOverlayStore.clear();
     if (currentState !== IDLE_STATE) {
-      setState(IDLE_STATE);
+      updateState(IDLE_STATE);
     }
   },
 };
@@ -110,14 +116,25 @@ export function startAppSidebarDragOut(input: {
     ? { width: existingEntry.floating.width, height: existingEntry.floating.height }
     : { width: DEFAULT_FLOATING_WIDTH, height: DEFAULT_FLOATING_HEIGHT };
 
-  let lastPoint: SnapPointer | null = null;
+  let cachedSidebarRight = initialSidebarRight;
+  let cachedShellRect = surfaceDragOverlayStore.getShellBounds();
+  let cachedVp = currentViewport();
+  const refreshGeometry = () => {
+    cachedSidebarRight =
+      document.querySelector<HTMLElement>('[data-testid="sidebar"]')?.getBoundingClientRect()
+        .right ?? initialSidebarRight;
+    cachedShellRect = surfaceDragOverlayStore.getShellBounds();
+    cachedVp = currentViewport();
+  };
+
   let lastScreenPoint: SnapPointer | null = null;
   let prevPoint: SnapPointer | null = null;
   let prevScreenPoint: SnapPointer | null = null;
   let active = true;
   let tornOff = false;
+  let sawPointerMove = false;
 
-  setState({
+  updateState({
     active: true,
     appId,
     workspaceId,
@@ -131,7 +148,7 @@ export function startAppSidebarDragOut(input: {
   const tearOffAt = (screenPoint: SnapPointer) => {
     tornOff = true;
     surfaceDragOverlayStore.clear();
-    setState({
+    updateState({
       active: true,
       appId,
       workspaceId,
@@ -154,17 +171,14 @@ export function startAppSidebarDragOut(input: {
     if (!active || tornOff) return;
     const prev = prevPoint;
     const prevScreen = prevScreenPoint;
-    lastPoint = point;
     lastScreenPoint = screenPoint;
     prevPoint = point;
     prevScreenPoint = screenPoint;
 
-    const sidebarRight =
-      document.querySelector<HTMLElement>('[data-testid="sidebar"]')?.getBoundingClientRect()
-        .right ?? initialSidebarRight;
+    const sidebarRight = cachedSidebarRight;
     if (sidebarRight <= 0) return;
 
-    const shellRect = surfaceDragOverlayStore.getShellBounds();
+    const shellRect = cachedShellRect;
     const storeSnap = workspaceAppWindowStore.get();
     const resolved = resolveAppSidebarDragOut({
       pointer: point,
@@ -173,7 +187,7 @@ export function startAppSidebarDragOut(input: {
       prevPointerScreen: prevScreen,
       sidebarRight,
       shellRect,
-      viewport: currentViewport(),
+      viewport: cachedVp,
       dock: {
         splitWidth: storeSnap.splitWidth,
         dockedCount: storeSnap.dockedRightOrder.length,
@@ -183,13 +197,14 @@ export function startAppSidebarDragOut(input: {
       windowMetrics: readMainWindowScreenMetrics(),
       wasDetachedFromSidebar: currentState.detachedFromSidebar,
       wasTearOffArmed: currentState.tearOffArmed,
+      activeSnap: currentState.snap,
       floatingSize,
     });
 
     if (resolved.stage === "sidebar") {
       surfaceDragOverlayStore.clear();
       if (currentState.detachedFromSidebar || currentState.tearOffArmed) {
-        setState({
+        updateState({
           active: true,
           appId,
           workspaceId,
@@ -210,7 +225,7 @@ export function startAppSidebarDragOut(input: {
 
     if (resolved.stage === "tear-off-armed") {
       surfaceDragOverlayStore.clear();
-      setState({
+      updateState({
         active: true,
         appId,
         workspaceId,
@@ -224,7 +239,7 @@ export function startAppSidebarDragOut(input: {
     }
 
     surfaceDragOverlayStore.setSnap(resolved.snap, true);
-    setState({
+    updateState({
       active: true,
       appId,
       workspaceId,
@@ -237,9 +252,11 @@ export function startAppSidebarDragOut(input: {
   };
 
   const onMouseMove = (event: MouseEvent) => {
+    if (sawPointerMove) return;
     evaluate({ x: event.clientX, y: event.clientY }, pointerScreenPoint(event));
   };
   const onPointerMove = (event: PointerEvent) => {
+    sawPointerMove = true;
     evaluate({ x: event.clientX, y: event.clientY }, pointerScreenPoint(event));
   };
   const onTouchMove = (event: TouchEvent) => {
@@ -250,19 +267,18 @@ export function startAppSidebarDragOut(input: {
   document.addEventListener("mousemove", onMouseMove);
   document.addEventListener("pointermove", onPointerMove);
   document.addEventListener("touchmove", onTouchMove);
+  window.addEventListener("resize", refreshGeometry);
 
   const detachListeners = () => {
     active = false;
     document.removeEventListener("mousemove", onMouseMove);
     document.removeEventListener("pointermove", onPointerMove);
     document.removeEventListener("touchmove", onTouchMove);
+    window.removeEventListener("resize", refreshGeometry);
   };
 
   return {
     finish(commit: boolean): boolean {
-      if (lastPoint && lastScreenPoint && !tornOff) {
-        evaluate(lastPoint, lastScreenPoint);
-      }
       const snapshot = currentState;
       const screenPoint = lastScreenPoint ?? { x: 0, y: 0 };
       detachListeners();
@@ -295,8 +311,8 @@ export function startAppSidebarDragOut(input: {
         void closeWorkspaceAppWindow(appId);
       }
 
-      const vp = currentViewport();
-      const shellRect = surfaceDragOverlayStore.getShellBounds();
+      const vp = cachedVp;
+      const shellRect = cachedShellRect;
       if (snapshot.snap.kind === "dock-right") {
         workspaceAppWindowStore.dockRight(appId, workspaceId, snapshot.snap.position, vp);
       } else if (snapshot.snap.kind === "stick") {

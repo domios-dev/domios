@@ -11,7 +11,7 @@ import {
   type DockSnapContext,
   type ShellBounds,
 } from "./workspaceAppEdgeSnapModel";
-import { resolveDetachedOwnerHit } from "./detachedAppDragStore";
+import { detachedOwnerTarget, resolveDetachedOwnerHit } from "./detachedAppDragStore";
 import {
   appSurface,
   bringSurfaceFloatingToFront,
@@ -927,5 +927,109 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
     expect(getSurfaceEntry(afterTabPrune, sharedTab)).toBeUndefined();
     expect(getSurfaceEntry(afterTabPrune, dockedTab)).toBeUndefined();
     expect(afterTabPrune.dockedRightOrder).toEqual([]);
+  });
+
+  it("retains an active snap ghost while the pointer stays inside its preview rect and clears once outside", () => {
+    const armedDetached = resolveEdgeSnap({
+      pointer: { x: 1240, y: 300 },
+      windowRect: { x: 960, y: 200, width: 500, height: 420 },
+      shellRect: OFFSET_SHELL,
+      dock: EMPTY_DOCK,
+      source: "detached",
+    });
+    expect(armedDetached).toEqual({
+      kind: "dock-right",
+      position: "bottom",
+      previewRect: { left: 840, top: 38, width: 440, height: 762 },
+    });
+
+    // Moving left out of the 72px arming strip into the middle of the 440px preview rect keeps dock-right armed.
+    const insideGhost = resolveEdgeSnap({
+      pointer: { x: 1000, y: 360 },
+      windowRect: { x: 860, y: 320, width: 500, height: 420 },
+      shellRect: OFFSET_SHELL,
+      dock: EMPTY_DOCK,
+      source: "detached",
+      activeSnap: armedDetached,
+    });
+    expect(insideGhost).toEqual(armedDetached);
+
+    // Leaving both the preview rect (x < 840) and the arming strip clears the snap.
+    const outsideGhost = resolveEdgeSnap({
+      pointer: { x: 800, y: 360 },
+      windowRect: { x: 660, y: 320, width: 500, height: 420 },
+      shellRect: OFFSET_SHELL,
+      dock: EMPTY_DOCK,
+      source: "detached",
+      activeSnap: armedDetached,
+    });
+    expect(outsideGhost).toEqual({ kind: "none" });
+
+    // Same WYSIWYG hysteresis for in-window floating sticky ghosts.
+    const armedLeft = resolveEdgeSnap({
+      pointer: { x: 274, y: 240 },
+      windowRect: { x: 266, y: 220, width: 460, height: 380 },
+      shellRect: OFFSET_SHELL,
+      dock: EMPTY_DOCK,
+      source: "floating",
+    });
+    expect(armedLeft.kind).toBe("stick");
+    const stillInsideStick = resolveEdgeSnap({
+      pointer: { x: 480, y: 300 },
+      windowRect: { x: 420, y: 280, width: 460, height: 380 },
+      shellRect: OFFSET_SHELL,
+      dock: EMPTY_DOCK,
+      source: "floating",
+      activeSnap: armedLeft,
+    });
+    expect(stillInsideStick).toEqual(armedLeft);
+    const leftStickRect = resolveEdgeSnap({
+      pointer: { x: 760, y: 300 },
+      windowRect: { x: 660, y: 280, width: 460, height: 380 },
+      shellRect: OFFSET_SHELL,
+      dock: EMPTY_DOCK,
+      source: "floating",
+      activeSnap: armedLeft,
+    });
+    expect(leftStickRect).toEqual({ kind: "none" });
+  });
+
+  it("enforces Live Transcript tab-only scope rules even for detached owner return targets", () => {
+    const liveTranscriptSource = {
+      kind: "running" as const,
+      app: {
+        app_id: "app-lt",
+        workspace_id: "ws-1",
+        title: "Live Transcript",
+        scope: { kind: "tab" as const, tab_id: "tab-1" },
+        controller_tab_id: "tab-1",
+        saved: false,
+        serve_url: "http://127.0.0.1:45123",
+        revision: 1,
+        created_at: 1,
+        source: { kind: "builtin" as const, id: "live-transcript" },
+      },
+    };
+    expect(
+      detachedOwnerTarget(
+        "app-card-scope:general",
+        { group: "app-scope-drop", groupKey: "general", targetScope: { kind: "general" } },
+        liveTranscriptSource,
+      ),
+    ).toBeUndefined();
+    expect(
+      detachedOwnerTarget(
+        "app-card-scope:team:t1",
+        { group: "app-scope-drop", groupKey: "team:t1", targetScope: { kind: "team", team_id: "t1" } },
+        liveTranscriptSource,
+      ),
+    ).toBeUndefined();
+    expect(
+      detachedOwnerTarget(
+        "tab:tab-1",
+        { group: "tab", groupKey: "ws-1", workspaceId: "ws-1" },
+        liveTranscriptSource,
+      ),
+    ).toEqual({ kind: "tab", tab_id: "tab-1" });
   });
 });

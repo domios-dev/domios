@@ -23,7 +23,7 @@ export function useAppScopeDrop(scope: AppScope, workspaceId: string, disabled =
     Boolean(detachedDrag.source) &&
     Boolean(
       detachedDrag.allowSameScope
-        ? detachedOwnerTarget("scope", scopeData)
+        ? detachedOwnerTarget("scope", scopeData, detachedDrag.source ?? undefined)
         : appCardTarget("scope", scopeData, detachedDrag.source ?? undefined),
     );
 

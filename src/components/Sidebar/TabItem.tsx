@@ -50,9 +50,7 @@ import { useLiveRowTab } from "./useLiveRowTab";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/with-selector";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
-import { getSurfaceEntry, surfaceKey, tabSurface } from "../Apps/surfaceWindowModel";
-import { useSurfaceWindowState } from "../Apps/workspaceAppWindowStore";
-import { resolveSidebarTabRowActive } from "../Terminal/tabWindowModel";
+import { useTabItemWindowSummary } from "../Apps/workspaceAppWindowStore";
 import {
   dockWorkspaceTabRight,
   floatWorkspaceTab,
@@ -291,20 +289,16 @@ function TabItemInner({
   accounts,
 }: TabItemProps & { trailingSlot?: ReactNode; accounts?: ReturnType<typeof useTabAccounts> }) {
   const tab = useLiveRowTab(rowTab);
-  const windowState = useSurfaceWindowState();
   const focusedTabId = useOptionalFocusedTabId();
-  const isActive = resolveSidebarTabRowActive({
-    propIsActive,
-    tabId: tab.id,
-    focusedTabId,
-    windowState,
-  });
-  const tabSurfaceEntry = getSurfaceEntry(windowState, tabSurface(tab.id));
-  const tabWindowMode = tabSurfaceEntry?.mode ?? "full";
-  const tabSurfaceKey = surfaceKey(tabSurface(tab.id));
-  const tabDockedIndex =
-    tabWindowMode === "docked" ? windowState.dockedRightOrder.indexOf(tabSurfaceKey) : -1;
-  const tabDockedCount = windowState.dockedRightOrder.length;
+  const tabWindowSummary = useTabItemWindowSummary(tab.id, focusedTabId);
+  const tabWindowMode = tabWindowSummary.mode;
+  const isActive = tabWindowSummary.focusedWindowed
+    ? focusedTabId === tab.id
+    : tabWindowMode === "floating" || tabWindowMode === "docked"
+      ? false
+      : propIsActive;
+  const tabDockedIndex = tabWindowSummary.dockedIndex;
+  const tabDockedCount = tabWindowSummary.dockedCount;
   const machineFilter = useSidebarMachineFilter();
   const wholeTeam = useContext(SidebarWholeTeam);
   const wholeWorkspace = useContext(SidebarWholeWorkspace);

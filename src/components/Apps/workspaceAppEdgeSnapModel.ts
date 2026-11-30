@@ -197,14 +197,24 @@ export function computeUnsnapFloatingRect(
   };
 }
 
+function isPointInsideRect(pointer: SnapPointer, rect: SnapPreviewRect): boolean {
+  return (
+    pointer.x >= rect.left &&
+    pointer.x <= rect.left + rect.width &&
+    pointer.y >= rect.top &&
+    pointer.y <= rect.top + rect.height
+  );
+}
+
 export function resolveEdgeSnap(input: {
   pointer: SnapPointer;
   windowRect: FloatingAppRect;
   shellRect: ShellBounds;
   dock: DockSnapContext;
   source?: EdgeSnapSource;
+  activeSnap?: EdgeSnapResult | null;
 }): EdgeSnapResult {
-  const { pointer, windowRect, shellRect, dock, source = "floating" } = input;
+  const { pointer, windowRect, shellRect, dock, source = "floating", activeSnap } = input;
   if (
     !Number.isFinite(pointer.x) ||
     !Number.isFinite(pointer.y) ||
@@ -217,6 +227,19 @@ export function resolveEdgeSnap(input: {
   ) {
     return { kind: "none" };
   }
+
+  const retainActiveSnap = (): EdgeSnapResult => {
+    if (!activeSnap || activeSnap.kind === "none") return { kind: "none" };
+    if (!isPointInsideRect(pointer, activeSnap.previewRect)) return { kind: "none" };
+    if (activeSnap.kind === "dock-right") {
+      return {
+        kind: "dock-right",
+        position: activeSnap.position,
+        previewRect: computeRightDockPreviewRect(shellRect, dock, activeSnap.position),
+      };
+    }
+    return activeSnap;
+  };
 
   const shellRight = shellRect.left + shellRect.width;
   const shellBottom = shellRect.top + shellRect.height;
@@ -295,7 +318,7 @@ export function resolveEdgeSnap(input: {
   else if (topChosen) anchor = "top";
   else if (bottomChosen) anchor = "bottom";
 
-  if (!anchor) return { kind: "none" };
+  if (!anchor) return retainActiveSnap();
 
   const rect = computeFlushFloatingRect(windowRect, anchor, shellRect);
   return {
@@ -491,6 +514,7 @@ export function resolveAppSidebarDragOut(input: {
   windowMetrics?: WindowScreenMetrics | null;
   wasDetachedFromSidebar?: boolean;
   wasTearOffArmed?: boolean;
+  activeSnap?: EdgeSnapResult | null;
   floatingSize?: { width: number; height: number };
   grabOffset?: { x: number; y: number };
 }): AppSidebarDragOutResolution {
@@ -560,6 +584,7 @@ export function resolveAppSidebarDragOut(input: {
     shellRect,
     dock,
     source: "floating",
+    activeSnap: input.activeSnap,
   });
   return { stage: "content", snap, floatingRect };
 }

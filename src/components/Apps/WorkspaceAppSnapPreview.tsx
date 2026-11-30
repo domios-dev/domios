@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { EdgeSnapResult, SnapPreviewRect, StickyEdgeAnchor } from "./workspaceAppEdgeSnapModel";
 import "./appWindowMotion.css";
 
@@ -65,6 +65,7 @@ export interface WorkspaceAppSnapPreviewProps {
 export function WorkspaceAppSnapPreview({ snap, dragActive }: WorkspaceAppSnapPreviewProps) {
   const [displayed, setDisplayed] = useState<DisplayedGhost | null>(() => toDisplayedGhost(snap));
   const [exiting, setExiting] = useState(false);
+  const nodeRef = useRef<HTMLDivElement | null>(null);
 
   const snapKind = snap.kind;
   const snapEdge =
@@ -97,6 +98,25 @@ export function WorkspaceAppSnapPreview({ snap, dragActive }: WorkspaceAppSnapPr
     setExiting((prev) => (displayed ? true : prev));
   }, [snapKind, snapEdge, snapLeft, snapTop, snapWidth, snapHeight, dragActive, displayed]);
 
+  useEffect(() => {
+    if (!exiting) return;
+    const node = nodeRef.current;
+    if (!node || typeof node.getAnimations !== "function") return;
+    let cancelled = false;
+    const rafId = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const opacity = Number.parseFloat(window.getComputedStyle(node).opacity);
+      if (Number.isFinite(opacity) && opacity <= 0.01 && node.getAnimations().length === 0) {
+        setDisplayed(null);
+        setExiting(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [exiting]);
+
   if (!displayed) return null;
 
   const style: CSSProperties = {
@@ -107,8 +127,16 @@ export function WorkspaceAppSnapPreview({ snap, dragActive }: WorkspaceAppSnapPr
     borderRadius: borderRadiusForSnap(displayed.kind, displayed.edge),
   };
 
+  const clearIfExiting = (propertyName: string) => {
+    if (exiting && propertyName === "opacity") {
+      setDisplayed(null);
+      setExiting(false);
+    }
+  };
+
   return (
     <div
+      ref={nodeRef}
       data-testid="workspace-app-snap-preview"
       data-snap-kind={displayed.kind}
       data-snap-edge={displayed.edge}
@@ -116,12 +144,8 @@ export function WorkspaceAppSnapPreview({ snap, dragActive }: WorkspaceAppSnapPr
       className="workspace-app-snap-ghost"
       style={style}
       aria-hidden="true"
-      onTransitionEnd={(event) => {
-        if (exiting && event.propertyName === "opacity") {
-          setDisplayed(null);
-          setExiting(false);
-        }
-      }}
+      onTransitionEnd={(event) => clearIfExiting(event.propertyName)}
+      onTransitionCancel={(event) => clearIfExiting(event.propertyName)}
     />
   );
 }

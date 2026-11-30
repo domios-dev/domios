@@ -428,7 +428,8 @@ export const workspaceAppWindowStore = {
     });
   },
   setDetachedBounds(appId: string, bounds: DetachedAppBounds): void {
-    commit(setDetachedSurfaceBounds(state, appSurface(appId), bounds), { persist: false });
+    // detachedBounds is read imperatively via getDetachedBounds; skip emit() so OS moves never wake React.
+    state = setDetachedSurfaceBounds(state, appSurface(appId), bounds);
   },
   getDetachedBounds(appId: string): DetachedAppBounds | undefined {
     return state.detachedBounds[surfaceKey(appSurface(appId))];
@@ -494,10 +495,41 @@ export function useWorkspaceAppWindowState(): WorkspaceAppWindowState {
 export const useSurfaceWindowState = useWorkspaceAppWindowState;
 
 export function useSurfaceWindowMode(surface: SurfaceRef): SurfaceWindowMode {
-  const snapshot = useSurfaceWindowState();
-  return getSurfaceEntry(snapshot, surface)?.mode ?? "full";
+  const key = surfaceKey(surface);
+  const readMode = (): SurfaceWindowMode => state.entries[key]?.mode ?? "full";
+  return useSyncExternalStore(workspaceAppWindowStore.subscribe, readMode, readMode);
 }
 
 export function useWorkspaceAppWindowMode(appId: string): WorkspaceAppWindowMode {
   return useSurfaceWindowMode(appSurface(appId));
+}
+
+export interface TabItemWindowSummary {
+  mode: SurfaceWindowMode;
+  focusedWindowed: boolean;
+  dockedIndex: number;
+  dockedCount: number;
+}
+
+export function useTabItemWindowSummary(
+  tabId: string,
+  focusedTabId: string | null | undefined,
+): TabItemWindowSummary {
+  const key = `tab:${tabId}`;
+  const focusedKey = focusedTabId ? `tab:${focusedTabId}` : "";
+  const readEncoded = (): string => {
+    const mode = state.entries[key]?.mode ?? "full";
+    const focusedMode = focusedKey ? state.entries[focusedKey]?.mode : undefined;
+    const focusedWindowed = focusedMode === "floating" || focusedMode === "docked" ? 1 : 0;
+    const dockedIndex = mode === "docked" ? state.dockedRightOrder.indexOf(key) : -1;
+    return `${mode}|${focusedWindowed}|${dockedIndex}|${state.dockedRightOrder.length}`;
+  };
+  const encoded = useSyncExternalStore(workspaceAppWindowStore.subscribe, readEncoded, readEncoded);
+  const [mode, focusedFlag, dockedIndexStr, dockedCountStr] = encoded.split("|");
+  return {
+    mode: mode as SurfaceWindowMode,
+    focusedWindowed: focusedFlag === "1",
+    dockedIndex: Number(dockedIndexStr),
+    dockedCount: Number(dockedCountStr),
+  };
 }

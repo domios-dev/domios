@@ -81,12 +81,27 @@ export interface SurfaceDragOverlayState {
   dragActive: boolean;
 }
 
+let externalSnap: EdgeSnapResult = NO_SNAP;
+let externalDragActive = false;
+let hostSnap: EdgeSnapResult = NO_SNAP;
+let hostDragActive = false;
+let dndPointerShieldActive = false;
 let dragOverlayState: SurfaceDragOverlayState = { snap: NO_SNAP, dragActive: false };
 let hostShellBoundsGetter: (() => ShellBounds) | null = null;
 let appTearOffHandler: ((appId: string, bounds: FloatingAppRect) => boolean) | null = null;
 const dragOverlayListeners = new Set<() => void>();
+const dndShieldListeners = new Set<() => void>();
 
-function emitDragOverlay(): void {
+function syncDragOverlaySnapshot(): void {
+  const nextSnap = hostSnap.kind !== "none" ? hostSnap : externalSnap;
+  const nextActive = hostDragActive || externalDragActive;
+  if (
+    dragOverlayState.dragActive === nextActive &&
+    edgeSnapResultsEqual(dragOverlayState.snap, nextSnap)
+  ) {
+    return;
+  }
+  dragOverlayState = { snap: nextSnap, dragActive: nextActive };
   for (const listener of dragOverlayListeners) listener();
 }
 
@@ -101,17 +116,46 @@ export const surfaceDragOverlayStore = {
     };
   },
   setSnap(snap: EdgeSnapResult, dragActive: boolean): void {
-    if (
-      dragOverlayState.dragActive === dragActive &&
-      edgeSnapResultsEqual(dragOverlayState.snap, snap)
-    ) {
+    if (externalDragActive === dragActive && edgeSnapResultsEqual(externalSnap, snap)) {
       return;
     }
-    dragOverlayState = { snap, dragActive };
-    emitDragOverlay();
+    externalSnap = snap;
+    externalDragActive = dragActive;
+    syncDragOverlaySnapshot();
+  },
+  setHostSnap(snap: EdgeSnapResult): void {
+    if (edgeSnapResultsEqual(hostSnap, snap)) return;
+    hostSnap = snap;
+    syncDragOverlaySnapshot();
+  },
+  setHostDragActive(dragActive: boolean): void {
+    if (hostDragActive === dragActive) return;
+    hostDragActive = dragActive;
+    syncDragOverlaySnapshot();
+  },
+  clearHost(): void {
+    hostSnap = NO_SNAP;
+    hostDragActive = false;
+    syncDragOverlaySnapshot();
   },
   clear(): void {
-    surfaceDragOverlayStore.setSnap(NO_SNAP, false);
+    externalSnap = NO_SNAP;
+    externalDragActive = false;
+    syncDragOverlaySnapshot();
+  },
+  getDndActive(): boolean {
+    return dndPointerShieldActive;
+  },
+  subscribeDndActive(listener: () => void): () => void {
+    dndShieldListeners.add(listener);
+    return () => {
+      dndShieldListeners.delete(listener);
+    };
+  },
+  setDndActive(active: boolean): void {
+    if (dndPointerShieldActive === active) return;
+    dndPointerShieldActive = active;
+    for (const listener of dndShieldListeners) listener();
   },
   registerShellBoundsGetter(getter: (() => ShellBounds) | null): () => void {
     hostShellBoundsGetter = getter;
@@ -145,6 +189,14 @@ export function useSurfaceDragOverlay(): SurfaceDragOverlayState {
     surfaceDragOverlayStore.subscribe,
     surfaceDragOverlayStore.get,
     surfaceDragOverlayStore.get,
+  );
+}
+
+export function useDndPointerShieldActive(): boolean {
+  return useSyncExternalStore(
+    surfaceDragOverlayStore.subscribeDndActive,
+    surfaceDragOverlayStore.getDndActive,
+    surfaceDragOverlayStore.getDndActive,
   );
 }
 

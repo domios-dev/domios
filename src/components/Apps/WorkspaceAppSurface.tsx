@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -75,7 +76,7 @@ export interface WorkspaceAppSurfaceProps {
   onStop: (appId: string) => void;
 }
 
-export function WorkspaceAppSurface({
+export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
   app,
   workspaceName,
   agentTabs,
@@ -155,9 +156,21 @@ export function WorkspaceAppSurface({
   const handleResizePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>) => {
       if (mode !== "floating" || event.button !== 0) return;
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
       event.preventDefault();
       event.stopPropagation();
       onBringToFront(app.app_id);
+
+      const handleEl = event.currentTarget;
+      const pointerId = event.pointerId;
+      const matchesPointer = (ev: PointerEvent) =>
+        pointerId === undefined || ev.pointerId === undefined || ev.pointerId === pointerId;
+      try {
+        handleEl.setPointerCapture?.(pointerId);
+      } catch {
+        // Ignore synthetic pointer events in tests.
+      }
 
       const startX = event.clientX;
       const startY = event.clientY;
@@ -165,12 +178,21 @@ export function WorkspaceAppSurface({
       const originY = floating.y;
       const originW = floating.width;
       const originH = floating.height;
+      let cachedVp = currentViewport();
+      let cachedShellRect = getShellBoundsRef.current();
+      const refreshGeometry = () => {
+        cachedVp = currentViewport();
+        cachedShellRect = getShellBoundsRef.current();
+      };
 
       onInteractionChange(true);
 
       const onMove = (moveEvent: PointerEvent) => {
-        const vp = currentViewport();
-        const shellRect = getShellBoundsRef.current();
+        if (!matchesPointer(moveEvent)) return;
+        if (moveEvent.isTrusted && moveEvent.pointerType === "mouse" && (moveEvent.buttons & 1) === 0) {
+          finish();
+          return;
+        }
         workspaceAppWindowStore.updateFloatingRect(
           app.app_id,
           {
@@ -179,15 +201,24 @@ export function WorkspaceAppSurface({
             width: originW + (moveEvent.clientX - startX),
             height: originH + (moveEvent.clientY - startY),
           },
-          vp,
-          { persist: false, shellRect },
+          cachedVp,
+          { persist: false, shellRect: cachedShellRect },
         );
       };
 
-      const finish = () => {
+      const finish = (endEvent?: PointerEvent) => {
+        if (endEvent && !matchesPointer(endEvent)) return;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("resize", refreshGeometry);
+        try {
+          if (handleEl.hasPointerCapture?.(pointerId)) {
+            handleEl.releasePointerCapture?.(pointerId);
+          }
+        } catch {
+          // Ignore synthetic pointer events in tests.
+        }
         resizeCleanupRef.current = null;
         onInteractionChange(false);
         workspaceAppWindowStore.persistLayout();
@@ -200,7 +231,8 @@ export function WorkspaceAppSurface({
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
-      resizeCleanupRef.current = finish;
+      window.addEventListener("resize", refreshGeometry);
+      resizeCleanupRef.current = () => finish();
     },
     [
       app.app_id,
@@ -334,7 +366,7 @@ export function WorkspaceAppSurface({
       data-tear-off-armed={tearOffArmed ? "true" : undefined}
       data-morph-card={morphingToCard ? "true" : undefined}
       data-morph-restore={morphRestoring ? "true" : undefined}
-      data-edge-anchor={mode === "floating" && edgeAnchor ? edgeAnchor : undefined}
+      data-edge-anchor={mode === "floating" && edgeAnchor && !dragging ? edgeAnchor : undefined}
       data-dock-index={dockedSlot ? String(dockedSlot.index) : undefined}
       className={`workspace-app-surface is-${mode}`}
       style={surfaceStyle}
@@ -366,4 +398,4 @@ export function WorkspaceAppSurface({
       />
     </div>
   );
-}
+});

@@ -119,6 +119,28 @@ pub(crate) fn resolve_detached_drag_end_phase(
     }
 }
 
+/// Decides which terminal drag phase (if any) must be emitted when a modal move loop exits.
+pub(crate) fn resolve_detached_exit_phase(
+    emitted_move: bool,
+    was_moving: bool,
+    start_pos: Option<(i32, i32)>,
+    last_moving_pos: Option<(i32, i32)>,
+    final_pos: Option<(i32, i32)>,
+) -> Option<DetachedAppWindowDragPhase> {
+    if was_moving {
+        Some(resolve_detached_drag_end_phase(
+            start_pos,
+            last_moving_pos,
+            final_pos,
+        ))
+    } else if emitted_move {
+        // A Move event already lit main-window overlays before sizing/abort intervened: always cancel.
+        Some(DetachedAppWindowDragPhase::Cancel)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn should_suppress_aero_snap(input: AeroSnapCheckInput) -> bool {
     if !input.moving || input.sizing || !input.main_visible {
         return false;
@@ -381,9 +403,9 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
         UI::{
             Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GetCursorPos, IsIconic, IsZoomed, SC_MAXIMIZE, SC_MOVE, SWP_NOSIZE, WINDOWPOS,
-                WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVING, WM_NCDESTROY,
-                WM_SIZING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
+                GetCursorPos, IsIconic, IsZoomed, SC_MAXIMIZE, SC_MOVE, SC_SIZE, SWP_NOSIZE,
+                WINDOWPOS, WM_CANCELMODE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+                WM_MOVING, WM_NCDESTROY, WM_SIZING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
             },
         },
     };
@@ -397,12 +419,39 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
         in_size_move: bool,
         saw_moving: bool,
         saw_sizing: bool,
+        emitted_move: bool,
         in_dpi_change: bool,
         start_pos: Option<(i32, i32)>,
         drag_phys_size: Option<(i32, i32)>,
         last_moving_pos: Option<(i32, i32)>,
         last_emitted_cursor: Option<(i32, i32)>,
         suppressed_snap_styles: u32,
+    }
+
+    fn emit_cancel_and_reset(hwnd: HWND, state: &mut DetachedDragHookState) {
+        let should_cancel = state.emitted_move && !CLOSING_ALL_FOR_QUIT.load(Ordering::Acquire);
+        sync_aero_snap_style(hwnd, &mut state.suppressed_snap_styles, false);
+        state.in_size_move = false;
+        state.pending_sys_move = false;
+        state.saw_moving = false;
+        state.saw_sizing = false;
+        state.emitted_move = false;
+        state.in_dpi_change = false;
+        state.drag_phys_size = None;
+        state.last_emitted_cursor = None;
+        if should_cancel {
+            if let Some(metrics) = read_main_window_metrics(&state.window) {
+                emit_detached_drag_event(
+                    &state.app_id,
+                    &state.window,
+                    metrics,
+                    DetachedAppWindowDragPhase::Cancel,
+                    (0.0, 0.0),
+                    (0.0, 0.0),
+                    (DEFAULT_WIDTH, DEFAULT_HEIGHT),
+                );
+            }
+        }
     }
 
     unsafe fn current_cursor_over_main(
@@ -444,6 +493,12 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
                 {
                     return 0;
                 }
+                if cmd == SC_SIZE {
+                    if state.emitted_move {
+                        emit_cancel_and_reset(hwnd, state);
+                    }
+                    state.saw_sizing = true;
+                }
                 if cmd == SC_MOVE
                     && !CLOSING_ALL_FOR_QUIT.load(Ordering::Acquire)
                     && IsIconic(hwnd) == 0
@@ -473,7 +528,10 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
                     {
                         let live_state = &mut *(live_ref as *mut DetachedDragHookState);
                         live_state.pending_sys_move = false;
-                        if !live_state.in_size_move {
+                        if live_state.emitted_move || live_state.in_size_move {
+                            // Modal SC_MOVE returned without WM_EXITSIZEMOVE; clear any live main-window overlay.
+                            emit_cancel_and_reset(hwnd, live_state);
+                        } else {
                             sync_aero_snap_style(
                                 hwnd,
                                 &mut live_state.suppressed_snap_styles,
@@ -489,6 +547,7 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
                 state.pending_sys_move = false;
                 state.saw_moving = false;
                 state.saw_sizing = false;
+                state.emitted_move = false;
                 state.in_dpi_change = false;
                 let outer = read_hwnd_outer_rect(hwnd);
                 state.start_pos = outer.map(|wr| (wr.left, wr.top));
@@ -503,6 +562,28 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
             WM_SIZING => {
                 state.saw_sizing = true;
                 sync_aero_snap_style(hwnd, &mut state.suppressed_snap_styles, false);
+                if state.emitted_move {
+                    state.emitted_move = false;
+                    state.saw_moving = false;
+                    if !CLOSING_ALL_FOR_QUIT.load(Ordering::Acquire) {
+                        if let Some(metrics) = read_main_window_metrics(&state.window) {
+                            emit_detached_drag_event(
+                                &state.app_id,
+                                &state.window,
+                                metrics,
+                                DetachedAppWindowDragPhase::Cancel,
+                                (0.0, 0.0),
+                                (0.0, 0.0),
+                                (DEFAULT_WIDTH, DEFAULT_HEIGHT),
+                            );
+                        }
+                    }
+                }
+            }
+            WM_CANCELMODE => {
+                if state.in_size_move || state.emitted_move {
+                    emit_cancel_and_reset(hwnd, state);
+                }
             }
             WM_DPICHANGED => {
                 if lparam != 0 {
@@ -547,6 +628,7 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
                     if let (Some(metrics), Some(pt)) = (metrics, cursor) {
                         if state.last_emitted_cursor != Some((pt.x, pt.y)) {
                             state.last_emitted_cursor = Some((pt.x, pt.y));
+                            state.emitted_move = true;
                             emit_detached_drag_event(
                                 &state.app_id,
                                 &state.window,
@@ -586,6 +668,7 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
             }
             WM_EXITSIZEMOVE => {
                 let was_moving = state.in_size_move && state.saw_moving && !state.saw_sizing;
+                let emitted_move = state.emitted_move;
                 let start_pos = state.start_pos;
                 let last_moving_pos = state.last_moving_pos;
                 sync_aero_snap_style(hwnd, &mut state.suppressed_snap_styles, false);
@@ -593,54 +676,48 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
                 state.pending_sys_move = false;
                 state.saw_moving = false;
                 state.saw_sizing = false;
+                state.emitted_move = false;
                 state.in_dpi_change = false;
                 state.drag_phys_size = None;
                 state.last_emitted_cursor = None;
-                if was_moving && !CLOSING_ALL_FOR_QUIT.load(Ordering::Acquire) {
+                if !CLOSING_ALL_FOR_QUIT.load(Ordering::Acquire) {
                     let outer = read_hwnd_outer_rect(hwnd);
                     let final_pos = outer.map(|wr| (wr.left, wr.top));
-                    let phase =
-                        resolve_detached_drag_end_phase(start_pos, last_moving_pos, final_pos);
-                    let mut pt = POINT { x: 0, y: 0 };
-                    let cursor = if GetCursorPos(&mut pt) != 0 {
-                        (f64::from(pt.x), f64::from(pt.y))
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    let pos = final_pos
-                        .map(|(x, y)| (f64::from(x), f64::from(y)))
-                        .unwrap_or((0.0, 0.0));
-                    let size = read_hwnd_client_size(hwnd)
-                        .map(|(w, h)| (f64::from(w), f64::from(h)))
-                        .unwrap_or((DEFAULT_WIDTH, DEFAULT_HEIGHT));
-                    if let Some(metrics) = read_main_window_metrics(&state.window) {
-                        emit_detached_drag_event(
-                            &state.app_id,
-                            &state.window,
-                            metrics,
-                            phase,
-                            cursor,
-                            pos,
-                            size,
-                        );
+                    if let Some(phase) = resolve_detached_exit_phase(
+                        emitted_move,
+                        was_moving,
+                        start_pos,
+                        last_moving_pos,
+                        final_pos,
+                    ) {
+                        let mut pt = POINT { x: 0, y: 0 };
+                        let cursor = if GetCursorPos(&mut pt) != 0 {
+                            (f64::from(pt.x), f64::from(pt.y))
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        let pos = final_pos
+                            .map(|(x, y)| (f64::from(x), f64::from(y)))
+                            .unwrap_or((0.0, 0.0));
+                        let size = read_hwnd_client_size(hwnd)
+                            .map(|(w, h)| (f64::from(w), f64::from(h)))
+                            .unwrap_or((DEFAULT_WIDTH, DEFAULT_HEIGHT));
+                        if let Some(metrics) = read_main_window_metrics(&state.window) {
+                            emit_detached_drag_event(
+                                &state.app_id,
+                                &state.window,
+                                metrics,
+                                phase,
+                                cursor,
+                                pos,
+                                size,
+                            );
+                        }
                     }
                 }
             }
             WM_NCDESTROY => {
-                sync_aero_snap_style(hwnd, &mut state.suppressed_snap_styles, false);
-                if state.in_size_move && state.saw_moving && !state.saw_sizing {
-                    if let Some(metrics) = read_main_window_metrics(&state.window) {
-                        emit_detached_drag_event(
-                            &state.app_id,
-                            &state.window,
-                            metrics,
-                            DetachedAppWindowDragPhase::Cancel,
-                            (0.0, 0.0),
-                            (0.0, 0.0),
-                            (DEFAULT_WIDTH, DEFAULT_HEIGHT),
-                        );
-                    }
-                }
+                emit_cancel_and_reset(hwnd, state);
                 RemoveWindowSubclass(hwnd, Some(detached_drag_subclass_proc), subclass_id);
                 drop(Box::from_raw(state_ptr as *mut DetachedDragHookState));
             }
@@ -673,6 +750,7 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
         in_size_move: false,
         saw_moving: false,
         saw_sizing: false,
+        emitted_move: false,
         in_dpi_change: false,
         start_pos: None,
         drag_phys_size: None,

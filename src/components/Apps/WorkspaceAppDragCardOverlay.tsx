@@ -33,9 +33,14 @@ const IDLE_CARD_STATE: InWindowAppDragCardState = {
 
 let cardState: InWindowAppDragCardState = IDLE_CARD_STATE;
 const listeners = new Set<() => void>();
+const pointerListeners = new Set<(pointer: SnapPointer) => void>();
 
 function emit(): void {
   for (const listener of listeners) listener();
+}
+
+function emitPointer(pointer: SnapPointer): void {
+  for (const listener of pointerListeners) listener(pointer);
 }
 
 export const inWindowAppDragCardStore = {
@@ -48,14 +53,24 @@ export const inWindowAppDragCardStore = {
       listeners.delete(listener);
     };
   },
+  subscribePointer(listener: (pointer: SnapPointer) => void): () => void {
+    pointerListeners.add(listener);
+    return () => {
+      pointerListeners.delete(listener);
+    };
+  },
   show(app: ActiveAppInstance, pointer: SnapPointer, tearOffArmed = false): void {
-    const unchanged =
+    if (
       cardState.phase === "visible" &&
       cardState.app?.app_id === app.app_id &&
-      cardState.pointer.x === pointer.x &&
-      cardState.pointer.y === pointer.y &&
-      cardState.tearOffArmed === tearOffArmed;
-    if (unchanged) return;
+      cardState.tearOffArmed === tearOffArmed
+    ) {
+      if (cardState.pointer.x === pointer.x && cardState.pointer.y === pointer.y) return;
+      // Fast path: move the visible card directly via DOM transform without re-rendering React.
+      cardState = { ...cardState, pointer };
+      emitPointer(pointer);
+      return;
+    }
     cardState = {
       phase: "visible",
       app,
@@ -108,6 +123,17 @@ export function WorkspaceAppDragCardOverlay() {
   const state = useInWindowAppDragCard();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    if (state.phase !== "visible") return;
+    return inWindowAppDragCardStore.subscribePointer((pointer) => {
+      const node = wrapperRef.current;
+      if (!node) return;
+      const x = Math.round(pointer.x - DRAG_CARD_ICON_ANCHOR_X);
+      const y = Math.round(pointer.y - DRAG_CARD_ICON_ANCHOR_Y);
+      node.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    });
+  }, [state.phase]);
+
   useLayoutEffect(() => {
     if (state.phase !== "dropping" || !state.dropTargetRect) return;
     const node = wrapperRef.current;
@@ -116,6 +142,8 @@ export function WorkspaceAppDragCardOverlay() {
       return;
     }
     let cancelled = false;
+    const baseX = Math.round(state.pointer.x - DRAG_CARD_ICON_ANCHOR_X);
+    const baseY = Math.round(state.pointer.y - DRAG_CARD_ICON_ANCHOR_Y);
     const rect = node.getBoundingClientRect();
     const target = state.dropTargetRect;
     const dx = target.left + target.width / 2 - (rect.left + rect.width / 2);
@@ -128,8 +156,8 @@ export function WorkspaceAppDragCardOverlay() {
         })
       : node.animate(
           [
-            { transform: "translate3d(0px, 0px, 0) scale(1)", opacity: 1 },
-            { transform: `translate3d(${dx}px, ${dy}px, 0) scale(0.24)`, opacity: 0 },
+            { transform: `translate3d(${baseX}px, ${baseY}px, 0) scale(1)`, opacity: 1 },
+            { transform: `translate3d(${baseX + dx}px, ${baseY + dy}px, 0) scale(0.24)`, opacity: 0 },
           ],
           {
             duration: 230,
@@ -144,7 +172,7 @@ export function WorkspaceAppDragCardOverlay() {
       cancelled = true;
       anim.cancel();
     };
-  }, [state.phase, state.dropTargetRect, state.seq]);
+  }, [state.phase, state.dropTargetRect, state.seq, state.pointer.x, state.pointer.y]);
 
   useEffect(() => {
     if (state.phase !== "exiting") return;
@@ -153,13 +181,28 @@ export function WorkspaceAppDragCardOverlay() {
       inWindowAppDragCardStore.clear();
       return;
     }
-    const anims = node.getAnimations();
-    if (anims.length === 0) {
-      inWindowAppDragCardStore.clear();
-    }
+    let cancelled = false;
+    const rafId = requestAnimationFrame(() => {
+      if (cancelled) return;
+      if (node.getAnimations().length === 0) {
+        inWindowAppDragCardStore.clear();
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
   }, [state.phase]);
 
   if (state.phase === "idle" || !state.app) return null;
+
+  const baseX = Math.round(state.pointer.x - DRAG_CARD_ICON_ANCHOR_X);
+  const baseY = Math.round(state.pointer.y - DRAG_CARD_ICON_ANCHOR_Y);
+  const clearIfExiting = (propertyName: string) => {
+    if (state.phase === "exiting" && propertyName === "opacity") {
+      inWindowAppDragCardStore.clear();
+    }
+  };
 
   return (
     <div
@@ -170,15 +213,11 @@ export function WorkspaceAppDragCardOverlay() {
       data-tear-off-armed={state.tearOffArmed ? "true" : undefined}
       className="workspace-app-drag-card-overlay"
       style={{
-        left: `${Math.round(state.pointer.x - DRAG_CARD_ICON_ANCHOR_X)}px`,
-        top: `${Math.round(state.pointer.y - DRAG_CARD_ICON_ANCHOR_Y)}px`,
+        transform: `translate3d(${baseX}px, ${baseY}px, 0)`,
       }}
       aria-hidden="true"
-      onTransitionEnd={(event) => {
-        if (state.phase === "exiting" && event.propertyName === "opacity") {
-          inWindowAppDragCardStore.clear();
-        }
-      }}
+      onTransitionEnd={(event) => clearIfExiting(event.propertyName)}
+      onTransitionCancel={(event) => clearIfExiting(event.propertyName)}
     >
       <div className="app-card-drag-preview">
         <span className="app-card-drag-preview-icon">

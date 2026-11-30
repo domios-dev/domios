@@ -371,6 +371,52 @@ fn resolve_detached_drag_end_phase_distinguishes_escape_cancel_from_drop_and_ret
 }
 
 #[test]
+fn resolve_detached_exit_phase_emits_cancel_when_sizing_or_abort_interrupts_active_move() {
+    assert_eq!(
+        resolve_detached_exit_phase(
+            true,
+            true,
+            Some((100, 200)),
+            Some((420, 310)),
+            Some((420, 310))
+        ),
+        Some(DetachedAppWindowDragPhase::End)
+    );
+    assert_eq!(
+        resolve_detached_exit_phase(
+            true,
+            true,
+            Some((100, 200)),
+            Some((420, 310)),
+            Some((100, 200))
+        ),
+        Some(DetachedAppWindowDragPhase::Cancel)
+    );
+    // If WM_SIZING interrupted a move after Move was already emitted, always emit Cancel so overlays clear.
+    assert_eq!(
+        resolve_detached_exit_phase(
+            true,
+            false,
+            Some((100, 200)),
+            Some((420, 310)),
+            Some((420, 310))
+        ),
+        Some(DetachedAppWindowDragPhase::Cancel)
+    );
+    // Pure resize with no Move emitted produces no drag event.
+    assert_eq!(
+        resolve_detached_exit_phase(
+            false,
+            false,
+            Some((100, 200)),
+            Some((100, 200)),
+            Some((100, 200))
+        ),
+        None
+    );
+}
+
+#[test]
 fn aero_snap_suppression_tracks_main_window_bounds_visibility_and_resize_state() {
     let main_rect = PhysicalRect {
         left: 0,
