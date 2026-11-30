@@ -627,3 +627,147 @@ fn purged_tab_never_recovers_storage_or_accepts_another_send() {
     assert!(!store.tab("opaque-tab").dir.exists());
     assert!(store.records("opaque-tab").is_err());
 }
+
+#[test]
+fn deferred_image_prep_uses_atomic_final_suffix_and_recovers_from_persist_failure_at_each_step() {
+    for fail_stage in ["payload", "index"] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = UserSendStore::open(dir.path()).unwrap();
+        let ticket = reserve(&store, 1);
+        let record = store
+            .admit_with_follow_up_deferred(
+                &ticket,
+                "opaque-raw",
+                "opaque-raw",
+                None,
+                None,
+                true,
+                true,
+            )
+            .unwrap();
+        drop(ticket);
+        let tab = store.tab("opaque-tab");
+        let original_prepared = tab.payload_path(&record.send_id, "prepared").unwrap();
+        let final_prepared = tab.payload_path(&record.send_id, "prepared_final").unwrap();
+        assert!(original_prepared.exists());
+
+        let stage_name = fail_stage.to_string();
+        store.set_persistence_boundary(Some(Arc::new(move |stage| {
+            if stage == stage_name {
+                Err(format!("injected {stage_name} failure"))
+            } else {
+                Ok(())
+            }
+        })));
+        assert!(store
+            .complete_deferred_image_prep(
+                &record,
+                "opaque-finalized",
+                None,
+                Some("opaque-follow-up".into()),
+            )
+            .is_err());
+        store.set_persistence_boundary(None);
+
+        // Committed index still points to untouched <send_id>.prepared; recovery cleans orphan final.
+        assert_eq!(fs::read(&original_prepared).unwrap(), b"opaque-raw");
+        let reopened = UserSendStore::open(dir.path()).unwrap();
+        let recovered = reopened.records("opaque-tab").unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert!(recovered[0].deferred_image_prep);
+        assert!(!final_prepared.exists());
+        assert_eq!(reopened.base_prepared(&recovered[0]).unwrap(), "opaque-raw");
+
+        // Retry after failure commits cleanly to <send_id>.prepared_final and removes <send_id>.prepared.
+        assert_eq!(
+            reopened
+                .complete_deferred_image_prep(
+                    &recovered[0],
+                    "opaque-finalized",
+                    None,
+                    Some("opaque-follow-up".into()),
+                )
+                .unwrap(),
+            DeferredPrepCommit::Committed
+        );
+        let committed = reopened.records("opaque-tab").unwrap().remove(0);
+        assert!(!committed.deferred_image_prep);
+        assert!(final_prepared.exists());
+        assert!(!original_prepared.exists());
+        assert_eq!(reopened.prepared(&committed).unwrap(), "opaque-finalized");
+        assert!(reopened.claim(&committed, "opaque-session").unwrap());
+        reopened.finish_handoff(&committed, false).unwrap();
+        assert!(reopened.complete(&committed).unwrap());
+        assert!(!final_prepared.exists());
+    }
+
+    // Failure after index_replaced: index already points to prepared_final; recovery cleans old prepared.
+    let dir = tempfile::tempdir().unwrap();
+    let store = UserSendStore::open(dir.path()).unwrap();
+    let ticket = reserve(&store, 1);
+    let record = store
+        .admit_with_follow_up_deferred(&ticket, "opaque-raw", "opaque-raw", None, None, true, true)
+        .unwrap();
+    drop(ticket);
+    let tab = store.tab("opaque-tab");
+    let original_prepared = tab.payload_path(&record.send_id, "prepared").unwrap();
+    let final_prepared = tab.payload_path(&record.send_id, "prepared_final").unwrap();
+    store.set_persistence_boundary(Some(Arc::new(|stage| {
+        if stage == "index_replaced" {
+            Err("injected sync failure after replace".into())
+        } else {
+            Ok(())
+        }
+    })));
+    assert!(store
+        .complete_deferred_image_prep(&record, "opaque-finalized", None, None)
+        .is_err());
+    store.set_persistence_boundary(None);
+
+    let recovered = store.records("opaque-tab").unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert!(!recovered[0].deferred_image_prep);
+    assert_eq!(recovered[0].state, UserSendState::Queued);
+    assert!(final_prepared.exists());
+    assert!(!original_prepared.exists());
+    assert_eq!(store.prepared(&recovered[0]).unwrap(), "opaque-finalized");
+}
+
+#[test]
+fn deferred_image_prep_blocks_queue_edit_until_commit_and_rejects_capacity_overflow_without_storage_failure(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = UserSendStore::open(dir.path()).unwrap();
+    let mut ticket = store
+        .reserve(authority(), Some("client-deferred-edit".into()), || {
+            (uuid::Uuid::new_v4().to_string(), 1)
+        })
+        .unwrap();
+    ticket.composer_pipeline = Some(false);
+    let deferred = store
+        .admit_with_follow_up_deferred(&ticket, "opaque-raw", "opaque-raw", None, None, true, true)
+        .unwrap();
+    drop(ticket);
+
+    // Queue edits must be refused while deferred_image_prep is pending.
+    let key = queue::QueuedSendKey {
+        send_id: deferred.send_id.clone(),
+        correlation_id: "client-deferred-edit".into(),
+        version: 0,
+    };
+    assert!(store
+        .queue_edit_target("opaque-tab", &key)
+        .unwrap()
+        .is_none());
+
+    // Fill remaining aggregate prepared budget with a second record so expanding deferred exceeds 4 MiB.
+    let filler = "x".repeat(MAX_PREPARED_BYTES - 128);
+    let _second = admit(&store, 2, &filler);
+    let oversized_final = "y".repeat(512);
+    let commit = store
+        .complete_deferred_image_prep(&deferred, &oversized_final, None, None)
+        .unwrap();
+    assert!(matches!(commit, DeferredPrepCommit::Rejected(_)));
+    assert!(!store.tab("opaque-tab").failed.load(Ordering::Acquire));
+    assert_eq!(store.base_prepared(&deferred).unwrap(), "opaque-raw");
+}

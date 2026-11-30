@@ -83,7 +83,7 @@ impl UserSendStore {
     }
     pub(super) fn cleanup_dismissed_payload(&self, record: &UserSendRecord) {
         let tab = self.tab(&record.authority.tab_id);
-        for suffix in ["original", "prepared", "body"] {
+        for suffix in ["original", "prepared", "prepared_final", "body"] {
             let result = tab.payload_path(&record.send_id, suffix).and_then(|path| {
                 match fs::remove_file(path) {
                     Ok(()) => Ok(()),

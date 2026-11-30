@@ -408,6 +408,12 @@ fn restore_unlocked(data_dir: &Path, tab_id: &str, role: AgentPadRole) -> Result
     AgentPad::open(data_dir, tab_id).or_else(|_| AgentPad::create(data_dir, tab_id, role))
 }
 
+pub(crate) enum DeferredImagePrep {
+    Ready(String, Option<PathBuf>),
+    AuthorityChanged,
+    Rejected(String),
+}
+
 impl super::ServiceContext {
     pub fn prepare_chat_send_text(
         &self,
@@ -501,14 +507,67 @@ impl super::ServiceContext {
         tab_id: &str,
         text: String,
         send_id: &str,
-    ) -> Result<(String, Option<PathBuf>), String> {
-        let authority = super::local_preview::model_copies::capture(self, tab_id, send_id)?;
-        let text = super::image_attachments::prepare(
+    ) -> DeferredImagePrep {
+        let authority = match super::local_preview::model_copies::capture(self, tab_id, send_id) {
+            Ok(authority) => authority,
+            Err(_) => return DeferredImagePrep::AuthorityChanged,
+        };
+        let mut authority_changed = false;
+        let mut recorded_copies: Vec<PathBuf> = Vec::new();
+        let cleanup_copies = |copies: &[PathBuf]| {
+            let pad = self.ensure_agent_pad(tab_id).ok();
+            for copy in copies {
+                if let Some(pad) = &pad {
+                    let _ = super::local_preview::model_copies::retire(&pad.path, copy);
+                }
+                let _ = fs::remove_file(copy);
+            }
+        };
+        let prepared = super::image_attachments::prepare(
             text,
             || self.ensure_agent_pad(tab_id)?.inbox_directory(),
-            |path| super::local_preview::model_copies::record(self, &authority, path),
-        )?;
-        self.substitute_paste_limited_body(tab_id, text.clone(), text.len())
+            |path| {
+                #[cfg(test)]
+                super::parked_user_delivery::test_support::run_before_deferred_model_record(
+                    self, tab_id, send_id,
+                );
+                match super::local_preview::model_copies::record(self, &authority, path) {
+                    Ok(()) => {
+                        recorded_copies.push(path.to_path_buf());
+                        Ok(())
+                    }
+                    Err(error)
+                        if error == super::local_preview::model_copies::AUTHORITY_CHANGED_ERROR =>
+                    {
+                        let _ = fs::remove_file(path);
+                        authority_changed = true;
+                        Err(error)
+                    }
+                    Err(error) => {
+                        let _ = fs::remove_file(path);
+                        Err(error)
+                    }
+                }
+            },
+        );
+        if authority_changed {
+            cleanup_copies(&recorded_copies);
+            return DeferredImagePrep::AuthorityChanged;
+        }
+        let text = match prepared {
+            Ok(text) => text,
+            Err(error) => {
+                cleanup_copies(&recorded_copies);
+                return DeferredImagePrep::Rejected(error);
+            }
+        };
+        match self.substitute_paste_limited_body(tab_id, text.clone(), text.len()) {
+            Ok((prepared, pad_file)) => DeferredImagePrep::Ready(prepared, pad_file),
+            Err(error) => {
+                cleanup_copies(&recorded_copies);
+                DeferredImagePrep::Rejected(error)
+            }
+        }
     }
 
     pub fn ensure_agent_pad(&self, tab_id: &str) -> Result<AgentPad, String> {

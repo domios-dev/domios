@@ -548,28 +548,33 @@ impl ChatSendLedger {
         send_id: &str,
         reason: &str,
     ) -> Option<ChatSendStatus> {
-        let mut state = self.state.lock();
-        if state.owned.get(send_id).is_none_or(|(_, active)| *active) {
-            return None;
-        }
-        let tab_id = {
-            let status = state.by_id.get_mut(send_id)?;
-            if status.state != ChatSendState::Pending {
+        let status = {
+            let mut state = self.state.lock();
+            if state.owned.get(send_id).is_none_or(|(_, active)| *active) {
                 return None;
             }
-            status.state = ChatSendState::Failed;
-            status.error = Some(reason.to_string());
-            status.pending_reason = None;
-            status.tab_id.clone()
+            let tab_id = {
+                let status = state.by_id.get_mut(send_id)?;
+                if status.state != ChatSendState::Pending {
+                    return None;
+                }
+                status.state = ChatSendState::Failed;
+                status.error = Some(reason.to_string());
+                status.pending_reason = None;
+                status.tab_id.clone()
+            };
+            state.owned.remove(send_id);
+            state.held_before_readiness_by_id.remove(send_id);
+            state.terminal_failures.insert(send_id.to_string());
+            state
+                .latest_failure_by_tab
+                .insert(tab_id, send_id.to_string());
+            let status = state.by_id.get(send_id).cloned()?;
+            Self::with_retention_window(&state, status)
         };
-        state.owned.remove(send_id);
-        state.held_before_readiness_by_id.remove(send_id);
-        state.terminal_failures.insert(send_id.to_string());
-        state
-            .latest_failure_by_tab
-            .insert(tab_id, send_id.to_string());
-        let status = state.by_id.get(send_id).cloned()?;
-        Some(Self::with_retention_window(&state, status))
+        // Drop any pre-claimed submit reservation so model commands are never blocked after failure.
+        self.submit_claims.lock().remove(send_id);
+        Some(status)
     }
 
     pub(crate) fn set_user_pending_reason(

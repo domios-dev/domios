@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const MAX_RECEIPT_BYTES: u64 = 16 * 1024;
+pub(crate) const AUTHORITY_CHANGED_ERROR: &str = "Model preview send authority changed";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Authority {
@@ -60,12 +61,23 @@ pub(crate) fn record(
     authority: &Authority,
     model: &Path,
 ) -> Result<(), String> {
-    if authority.send_id.is_empty()
-        || authority.scope.nonce.as_deref().is_none_or(str::is_empty)
-        || tab_authority(svc, &authority.tab_id)? != authority.scope
-    {
-        return Err("Model preview send authority changed".into());
+    if authority.send_id.is_empty() || authority.scope.nonce.as_deref().is_none_or(str::is_empty) {
+        return Err(AUTHORITY_CHANGED_ERROR.into());
     }
+    let current = tab_authority(svc, &authority.tab_id)?;
+    let pinned_scope = if current == authority.scope {
+        authority.scope.clone()
+    } else if authority.scope.session.is_none() && current.session.is_some() {
+        let mut launch = current.clone();
+        launch.session = None;
+        if authority.scope == launch {
+            current
+        } else {
+            return Err(AUTHORITY_CHANGED_ERROR.into());
+        }
+    } else {
+        return Err(AUTHORITY_CHANGED_ERROR.into());
+    };
     let pad = agent_pad_root(svc, &authority.tab_id).ok_or("Model preview tab pad is missing")?;
     let canonical = model.canonicalize().map_err(|error| error.to_string())?;
     let inbox = pad
@@ -80,7 +92,10 @@ pub(crate) fn record(
     store(
         &receipt,
         &Receipt {
-            authority: authority.clone(),
+            authority: Authority {
+                scope: pinned_scope,
+                ..authority.clone()
+            },
             path,
         },
     )

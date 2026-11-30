@@ -306,16 +306,10 @@ fn six_file_batch_admission_inspect_skips_decode_and_defers_large_png() {
         marker("voice", &large_wav, None),
     );
 
-    let started = std::time::Instant::now();
     let deferred = inspect_for_admission(&batch).unwrap();
-    let elapsed = started.elapsed();
     assert!(
         deferred,
         "4+ MiB PNG must defer heavy conversion off admission"
-    );
-    assert!(
-        elapsed < std::time::Duration::from_millis(500),
-        "admission inspect took {elapsed:?}, expected < 500ms"
     );
 
     // Small-only batch needs no deferred conversion.

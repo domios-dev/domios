@@ -73,7 +73,7 @@ impl UserSendStore {
             .records
             .iter()
             .flat_map(|record| {
-                ["original", "prepared", "body"]
+                ["original", record.prepared_suffix(), "body"]
                     .map(|suffix| format!("{}.{suffix}", record.send_id))
             })
             .collect();
@@ -87,7 +87,7 @@ impl UserSendStore {
             let owned = name == "index.next.json"
                 || name.rsplit_once('.').is_some_and(|(id, suffix)| {
                     uuid::Uuid::parse_str(id).is_ok()
-                        && matches!(suffix, "original" | "prepared" | "body")
+                        && matches!(suffix, "original" | "prepared" | "prepared_final" | "body")
                 });
             if owned && entry.file_type().map_err(io_error)?.is_file() {
                 fs::remove_file(entry.path()).map_err(io_error)?;

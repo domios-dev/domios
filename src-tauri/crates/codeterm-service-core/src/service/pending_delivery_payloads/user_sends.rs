@@ -19,6 +19,7 @@ pub use admission_evidence::UserAdmissionEvidence;
 use runtime_observers::RuntimeAdmission;
 pub(crate) mod continuity;
 mod deferred_prep;
+pub(crate) use deferred_prep::DeferredPrepCommit;
 pub(crate) mod ended_launch;
 mod handoff;
 pub mod queue;
@@ -34,7 +35,7 @@ pub(crate) const MAX_UNSETTLED: usize = 32;
 pub(crate) const MAX_PREPARED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BODY_LEASES: usize = 32;
 const MAX_INDEX_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_DIRECTORY_ENTRIES: usize = (MAX_UNSETTLED + MAX_BODY_LEASES) * 3 + 4;
+const MAX_DIRECTORY_ENTRIES: usize = (MAX_UNSETTLED + MAX_BODY_LEASES) * 4 + 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSendAuthority {
@@ -107,6 +108,8 @@ pub struct UserSendRecord {
     queue_claimed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) deferred_image_prep: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    prepared_finalized: bool,
     original_digest: String,
     original_bytes: usize,
     prepared_digest: String,
@@ -442,6 +445,7 @@ impl UserSendStore {
             edit: None,
             queue_claimed: false,
             deferred_image_prep: runtime.deferred_image_prep,
+            prepared_finalized: false,
             original_digest: digest(original.as_bytes()),
             original_bytes: original.len(),
             prepared_digest: digest(prepared.as_bytes()),
@@ -748,9 +752,19 @@ impl UserSendStore {
             .store(unsettled_count(&loaded.index), Ordering::Release);
         if record.body_digest.is_none() {
             let cleanup = (|| {
-                for suffix in ["original", "prepared"] {
+                for suffix in ["original", record.prepared_suffix()] {
                     fs::remove_file(tab.payload_path(&record.send_id, suffix)?)
                         .map_err(io_error)?;
+                }
+                let alternate = if record.prepared_finalized {
+                    "prepared"
+                } else {
+                    "prepared_final"
+                };
+                if let Err(error) = fs::remove_file(tab.payload_path(&record.send_id, alternate)?) {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        return Err(io_error(error));
+                    }
                 }
                 sync_directory(&tab.dir)
             })();
@@ -791,7 +805,7 @@ impl UserSendStore {
         }
         let prepared = self.read_payload(
             record,
-            "prepared",
+            record.prepared_suffix(),
             &record.prepared_digest,
             record.prepared_bytes,
         )?;
