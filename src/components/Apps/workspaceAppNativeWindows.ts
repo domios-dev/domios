@@ -2,10 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import {
   appScopeKey,
-  launchWorkspaceApp,
-  parseAppAlreadyRunningError,
   resolveAppScope,
-  sameAppScope,
   type ActiveAppInstance,
   type AppScope,
 } from "../../lib/workspaceApps";
@@ -470,8 +467,6 @@ export async function subscribeWorkspaceAppRedock(
 export interface RestoreDetachedAppsCallbacks {
   isCancelled: () => boolean;
   onSyncDetached: (appId: string, workspaceId: string, info?: DetachedAppWindowInfo) => void;
-  onLaunched: (app: ActiveAppInstance) => void;
-  onPendingAppId: (appId: string) => void;
 }
 
 export async function restoreRememberedDetachedApps(
@@ -494,45 +489,12 @@ export async function restoreRememberedDetachedApps(
   const remembered = readRememberedDetachedApps().filter((entry) => entry.detached);
   for (const entry of remembered) {
     if (callbacks.isCancelled()) return;
-    const matched =
-      activeApps.find((item) => item.app_id === entry.appId) ??
-      (entry.slug
-        ? activeApps.find(
-            (item) =>
-              item.slug === entry.slug && sameAppScope(resolveAppScope(item), entry.scope),
-          )
-        : undefined);
+    const matched = activeApps.find((item) => item.app_id === entry.appId);
+    if (!matched) continue;
 
-    if (matched) {
-      const alreadyOpen = existingByAppId.get(matched.app_id);
-      if (alreadyOpen) {
-        callbacks.onSyncDetached(matched.app_id, matched.workspace_id, alreadyOpen);
-        upsertRememberedDetachedApp({
-          appId: matched.app_id,
-          slug: matched.slug ?? entry.slug,
-          scope: resolveAppScope(matched),
-          workspaceId: matched.workspace_id,
-          title: matched.title,
-          detached: true,
-          x: alreadyOpen.x,
-          y: alreadyOpen.y,
-          width: alreadyOpen.width,
-          height: alreadyOpen.height,
-        });
-        continue;
-      }
-      const opened = await openWorkspaceAppWindow({
-        appId: matched.app_id,
-        workspaceId: matched.workspace_id,
-        title: matched.title,
-        x: entry.x,
-        y: entry.y,
-        width: entry.width,
-        height: entry.height,
-      }).catch(() => null);
-      if (callbacks.isCancelled()) return;
-      if (opened) existingByAppId.set(matched.app_id, opened);
-      callbacks.onSyncDetached(matched.app_id, matched.workspace_id, opened ?? undefined);
+    const alreadyOpen = existingByAppId.get(matched.app_id);
+    if (alreadyOpen) {
+      callbacks.onSyncDetached(matched.app_id, matched.workspace_id, alreadyOpen);
       upsertRememberedDetachedApp({
         appId: matched.app_id,
         slug: matched.slug ?? entry.slug,
@@ -540,67 +502,36 @@ export async function restoreRememberedDetachedApps(
         workspaceId: matched.workspace_id,
         title: matched.title,
         detached: true,
-        x: opened?.x ?? entry.x,
-        y: opened?.y ?? entry.y,
-        width: opened?.width ?? entry.width,
-        height: opened?.height ?? entry.height,
+        x: alreadyOpen.x,
+        y: alreadyOpen.y,
+        width: alreadyOpen.width,
+        height: alreadyOpen.height,
       });
       continue;
     }
-
-    if (!entry.slug) continue;
-    try {
-      const launched = await launchWorkspaceApp(
-        entry.slug,
-        entry.scope,
-        entry.workspaceId || undefined,
-      );
-      if (callbacks.isCancelled()) return;
-      callbacks.onLaunched(launched);
-      const opened = await openWorkspaceAppWindow({
-        appId: launched.app_id,
-        workspaceId: launched.workspace_id,
-        title: launched.title,
-        x: entry.x,
-        y: entry.y,
-        width: entry.width,
-        height: entry.height,
-      }).catch(() => null);
-      if (callbacks.isCancelled()) return;
-      if (opened) existingByAppId.set(launched.app_id, opened);
-      callbacks.onSyncDetached(launched.app_id, launched.workspace_id, opened ?? undefined);
-      upsertRememberedDetachedApp({
-        appId: launched.app_id,
-        slug: launched.slug ?? entry.slug,
-        scope: resolveAppScope(launched),
-        workspaceId: launched.workspace_id,
-        title: launched.title,
-        detached: true,
-        x: opened?.x ?? entry.x,
-        y: opened?.y ?? entry.y,
-        width: opened?.width ?? entry.width,
-        height: opened?.height ?? entry.height,
-      });
-    } catch (error) {
-      const conflict = parseAppAlreadyRunningError(error);
-      if (conflict && !callbacks.isCancelled()) {
-        callbacks.onPendingAppId(conflict.app_id);
-        const alreadyOpen = existingByAppId.get(conflict.app_id);
-        const opened = alreadyOpen
-          ? alreadyOpen
-          : await openWorkspaceAppWindow({
-              appId: conflict.app_id,
-              workspaceId: entry.workspaceId,
-              title: entry.title,
-              x: entry.x,
-              y: entry.y,
-              width: entry.width,
-              height: entry.height,
-            }).catch(() => null);
-        if (!callbacks.isCancelled()) {
-          callbacks.onSyncDetached(conflict.app_id, entry.workspaceId, opened ?? undefined);
-        }
-      }
-    }
+    const opened = await openWorkspaceAppWindow({
+      appId: matched.app_id,
+      workspaceId: matched.workspace_id,
+      title: matched.title,
+      x: entry.x,
+      y: entry.y,
+      width: entry.width,
+      height: entry.height,
+    }).catch(() => null);
+    if (callbacks.isCancelled()) return;
+    if (opened) existingByAppId.set(matched.app_id, opened);
+    callbacks.onSyncDetached(matched.app_id, matched.workspace_id, opened ?? undefined);
+    upsertRememberedDetachedApp({
+      appId: matched.app_id,
+      slug: matched.slug ?? entry.slug,
+      scope: resolveAppScope(matched),
+      workspaceId: matched.workspace_id,
+      title: matched.title,
+      detached: true,
+      x: opened?.x ?? entry.x,
+      y: opened?.y ?? entry.y,
+      width: opened?.width ?? entry.width,
+      height: opened?.height ?? entry.height,
+    });
   }
 }
