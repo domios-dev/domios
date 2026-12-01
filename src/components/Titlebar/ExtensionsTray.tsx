@@ -1,4 +1,4 @@
-import { ExtensionsIcon } from "../Icons";
+import { LayoutGrid } from "lucide-react";
 import { selectExtension } from "./extensionsTrayLogic";
 import { UI_TRAY_BTN } from "../shared/design";
 
@@ -11,7 +11,7 @@ export function ExtensionsTray({ onOpen }: { onOpen: () => void }) {
       title="Plugins"
       className={UI_TRAY_BTN}
     >
-      <ExtensionsIcon size={14} />
+      <LayoutGrid size={14} />
     </button>
   );
 }
