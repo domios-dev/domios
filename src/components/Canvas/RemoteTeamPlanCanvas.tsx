@@ -9,6 +9,7 @@ import { remotePlanGrantReason, type RemoteTeamPlanTarget } from "./remoteTeamPl
 import { RemotePlanTaskActions } from "./RemotePlanTaskActions";
 import { usePlanProjection } from "./usePlanProjection";
 import { useRemoteTeamPlan } from "./useRemoteTeamPlan";
+import { resolveRemotePlanCanvasJump } from "./workspacePlanEntry";
 
 export function RemoteTeamPlanCanvas({ api, target, onClose }: {
   api: ApiConfig; target: CanvasWorkspaceTarget & { remoteTeam: RemoteTeamPlanTarget }; onClose: () => void;
@@ -22,7 +23,7 @@ export function RemoteTeamPlanCanvas({ api, target, onClose }: {
   const grant = remote.plan?.remote_plan_actions;
   const grantReason = remotePlanGrantReason(grant);
   const error = remote.error ?? projection.error ?? (projection.plan && !plan ? "Plan belongs to a different Team." : null);
-  const jump = target.planId && target.planId !== planId ? undefined : target.jump;
+  const jump = resolveRemotePlanCanvasJump(target.planId, planId, target.jump);
   const workspaceTarget = useMemo(() => ({ ...target, planId: planId ?? undefined, jump }), [target, planId, jump]);
   return <DsRenderContext.Provider value={{ authority: remoteTeam.peerId, trusted: false, proseOnly: true }}>
     <div className="flex h-full flex-col" aria-label={`Plan for ${remoteTeam.name}`}>

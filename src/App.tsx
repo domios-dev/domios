@@ -54,7 +54,8 @@ import { SecureInputRequestHost } from "./components/SecureInput/SecureInputRequ
 import { UpdateProgressLayer } from "./components/UpdateProgressLayer";
 import { PlansProvider } from "./components/Canvas/PlansProvider";
 import { PlanSidePanelHost } from "./components/Canvas/PlanSidePanelHost";
-import { canvasFocusStore, useCanvasFocusOpen, useCanvasFocusTarget, useCanvasWorkspaceDismissed, useCanvasWorkspaceOpen } from "./components/Canvas/canvasFocusStore";
+import { canvasFocusStore, useCanvasFocusOpen, useCanvasFocusTarget, useCanvasWorkspaceDismissed, useCanvasWorkspaceOpen, useCanvasWorkspaceTarget } from "./components/Canvas/canvasFocusStore";
+import { resolveWorkspaceCanvasVisibility } from "./components/Canvas/workspacePlanEntry";
 import type { JobsTarget } from "./components/Jobs/JobsView";
 import { useReturnToChat } from "./hooks/useReturnToChat";
 import type { ReturnTo } from "./lib/returnTo";
@@ -579,18 +580,23 @@ function AppInner() {
     workspaces: state.workspaces,
     tabs: state.tabs,
   });
-  const showWorkspaceCanvas =
-    initialRouteReady(state.generation) && mainView === "workspace" && !pluginViewId && activeWs != null && !activeTab;
   const workspaceCanvasOpen = useCanvasWorkspaceOpen();
   const workspaceCanvasDismissed = useCanvasWorkspaceDismissed();
-  const showInlineWorkspaceCanvas = showWorkspaceCanvas && !workspaceCanvasDismissed;
-  const showOverlayWorkspaceCanvas =
-    workspaceCanvasOpen &&
-    !!activeTab &&
-    mainView === "workspace" &&
-    !pluginViewId &&
-    activeWs != null;
-  const workspaceCanvasVisible = showInlineWorkspaceCanvas || showOverlayWorkspaceCanvas;
+  const workspaceCanvasTarget = useCanvasWorkspaceTarget();
+  const {
+    inline: showInlineWorkspaceCanvas,
+    overlay: showOverlayWorkspaceCanvas,
+    visible: workspaceCanvasVisible,
+  } = resolveWorkspaceCanvasVisibility({
+    initialReady: initialRouteReady(state.generation),
+    mainView,
+    pluginViewOpen: Boolean(pluginViewId),
+    hasActiveWorkspace: activeWs != null,
+    hasActiveTab: Boolean(activeTab),
+    workspaceCanvasOpen,
+    workspaceCanvasDismissed,
+    workspaceTarget: workspaceCanvasTarget,
+  });
   const cronSelection = useCronSelection();
   const closeWorkspaceMap = useCallback(() => {
     setWorkspaceMapWorkspaceId(null);

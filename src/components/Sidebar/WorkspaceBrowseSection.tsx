@@ -15,7 +15,7 @@ import { selectRemoteTeamPlanProjection } from "./teamTaskStatus";
 import { partitionTeamMembers, type TeamTabMember } from "./workspaceTeamModel";
 import { countWorkingTabs } from "./tabStatuses";
 import { planSidePanelStore } from "../Canvas/planSidePanelStore";
-import { openWorkspacePlanCanvas } from "../Canvas/workspacePlanEntry";
+import { openWorkspacePlanCanvas, resolveRemoteTeamEffortAction } from "../Canvas/workspacePlanEntry";
 import { browsedWorkspaceRows } from "./browsedWorkspaceRows";
 import { resolveObservedWorkspaceSelectedViewerId } from "./sidebarSelection";
 import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachments";
@@ -236,13 +236,20 @@ export function WorkspaceBrowseSection({
           appDropScope={team && !foreign && remoteOnline ? { kind: "team", team_id: team.id } : undefined}
           appDropPeerId={team && !foreign && remoteOnline ? peerId : undefined}
           onOpenEffort={team ? ({ jump, planId }) => {
-            const remoteTeam = { peerId, teamId: team.id, name: name ?? workspace.name };
-            if (jump) {
+            const action = resolveRemoteTeamEffortAction({
+              peerId: hostPeer,
+              teamId: team.id,
+              name: name ?? workspace.name,
+              planId,
+              jump,
+            });
+            if (action.kind === "canvas") {
               planSidePanelStore.close();
               onOpenCanvas?.();
-              openWorkspacePlanCanvas({ remoteTeam, planId, jump });
+              openWorkspacePlanCanvas(action.target);
             } else {
-              planSidePanelStore.open({ remoteTeam, planId: planId ?? "" });
+              workspaceAppsSelectionStore.close();
+              planSidePanelStore.open(action.target);
             }
           } : undefined}
           onRenameTeam={team && teamMenu.renameTeam.visible && !teamMenu.renameTeam.disabled && onRenameTeam
