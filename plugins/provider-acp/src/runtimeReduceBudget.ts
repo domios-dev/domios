@@ -1,18 +1,37 @@
 import type { AgentEvent, JsonValue, RuntimeReduction } from "@codeterm/plugin-sdk";
-import { forgetAccounting } from "./runtimeReduceAccounting";
+import { forgetAccounting, utf8Length } from "./runtimeReduceAccounting";
 
 const omitted=(value:unknown):boolean=>value === undefined || typeof value === "function" || typeof value === "symbol";
 
 const MAX_BYTES=4*1024*1024-1024, MAX_EVENTS=1024, MAX_STATE_BYTES=256*1024;
+const CHUNK_UNITS=32768;
+const SAFE_JSON_ASCII=/^[\x20-\x21\x23-\x5b\x5d-\x7f]*$/;
+const ASCII_ONLY=/^[\x00-\x7f]*$/;
 const marker="\n[ACP row truncated: runtime reduction byte limit]";
 const utf8=(code:number):number=>code<=127 ? 1 : code<=2047 ? 2 : code<=65535 ? 3 : 4;
 const escaped=(code:number):number=>code<32 ? (code===8 || code===9 || code===10 || code===12 || code===13) ? 2 : 6
   : code===34 || code===92 ? 2 : code>=0xd800 && code<=0xdfff ? 6 : utf8(code);
+function chunkEnd(value:string, start:number, limit:number):number {
+  let end=Math.min(start+limit,value.length);
+  if (end < value.length) {
+    const last=value.charCodeAt(end-1), next=value.charCodeAt(end);
+    if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end--;
+  }
+  return end;
+}
+function chunkBytes(value:string):{json:number;raw:number} {
+  if (SAFE_JSON_ASCII.test(value)) return {json:value.length+2,raw:value.length};
+  if (ASCII_ONLY.test(value)) return {json:JSON.stringify(value).length,raw:value.length};
+  return {json:utf8Length(JSON.stringify(value)),raw:utf8Length(value)};
+}
 function stringBytes(value:string):{json:number;raw:number} {
+  if (SAFE_JSON_ASCII.test(value)) return {json:value.length+2,raw:value.length};
+  if (value.length <= CHUNK_UNITS) return chunkBytes(value);
   let json=2, raw=0;
-  for (let index=0;index<value.length;) {
-    const code=value.codePointAt(index)!;
-    json+=escaped(code);raw+=utf8(code);index+=code>65535 ? 2 : 1;
+  for (let pos=0;pos<value.length;) {
+    const end=chunkEnd(value,pos,CHUNK_UNITS);
+    const part=chunkBytes(value.slice(pos,end));
+    json+=part.json-2;raw+=part.raw;pos=end;
   }
   return {json,raw};
 }
@@ -48,14 +67,32 @@ function body(event:AgentEvent):{id:string;content:string}|undefined {
 function replace(event:AgentEvent, content:string):AgentEvent {
   return event.kind === "chatItem" ? {...event,item:{...event.item,content}} : {...event,content} as AgentEvent;
 }
-function prefix(value:string, budget:number):{value:string;cost:number;raw:number} {
-  let length=0, cost=0, raw=0;
-  while (length<value.length) {
-    const code=value.codePointAt(length)!, next=escaped(code);
-    if (next>budget) break;
-    budget-=next;cost+=next;raw+=utf8(code);length+=code>65535 ? 2 : 1;
+function prefix(value:string, budget:number, safeAscii=false):{value:string;cost:number;raw:number} {
+  if (budget <= 0 || !value.length) return {value:"",cost:0,raw:0};
+  if (safeAscii || SAFE_JSON_ASCII.test(value)) {
+    const take=Math.min(value.length,budget);
+    return {value:value.slice(0,take),cost:take,raw:take};
   }
-  return {value:value.slice(0,length),cost,raw};
+  let pos=0, cost=0, raw=0;
+  while (pos < value.length && budget > 0) {
+    const end=chunkEnd(value,pos,CHUNK_UNITS);
+    const slice=value.slice(pos,end);
+    const part=chunkBytes(slice);
+    const partCost=part.json-2;
+    if (partCost <= budget) {
+      pos=end;cost+=partCost;raw+=part.raw;budget-=partCost;
+      continue;
+    }
+    let index=0;
+    while (index < slice.length) {
+      const code=slice.codePointAt(index)!, next=escaped(code);
+      if (next > budget) break;
+      budget-=next;cost+=next;raw+=utf8(code);index+=code > 65535 ? 2 : 1;
+    }
+    pos+=index;
+    break;
+  }
+  return {value:value.slice(0,pos),cost,raw};
 }
 function shift(state:JsonValue, events:AgentEvent[], index:number, id:string, removed:number):number {
   // Budget cuts replace cursor entries after per-frame accounting has finished.
@@ -113,7 +150,11 @@ export function fitTextReduction(state:JsonValue, source:AgentEvent[]):RuntimeRe
   for (const {index,text,cost,raw} of candidates) {
     if (excess<=0) break;
     if (cost<=markerBytes.json) continue;
-    const kept=prefix(text.content,Math.max(0,cost-2-excess-(markerBytes.json-2)-64));
+    const kept=prefix(
+      text.content,
+      Math.max(0,cost-2-excess-(markerBytes.json-2)-64),
+      cost === text.content.length+2 && raw === text.content.length,
+    );
     events[index]=replace(events[index],kept.value+marker);
     excess-=cost-(kept.cost+markerBytes.json);
     excess+=shift(state,events,index,text.id,raw-kept.raw-markerBytes.raw);
