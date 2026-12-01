@@ -17,6 +17,7 @@ use parking_lot::Mutex;
 use url::Url;
 
 use super::builtin_apps;
+use super::core_apps;
 use super::types::WorkspaceAppError;
 use super::validation::{resolve_safe_file, PathResolveError};
 use crate::MeshStateHandle;
@@ -55,6 +56,10 @@ pub enum AppServerTarget {
     },
     Builtin {
         id: String,
+    },
+    Core {
+        slug: String,
+        entry: String,
     },
 }
 
@@ -188,6 +193,7 @@ async fn serve_entry(
             }
         },
         AppServerTarget::Builtin { id } => serve_builtin_content(&id, None, method),
+        AppServerTarget::Core { slug, entry } => serve_core_content(&slug, &entry, None, method),
     }
 }
 
@@ -249,18 +255,18 @@ async fn serve_asset(
             }
         },
         AppServerTarget::Builtin { id } => serve_builtin_content(&id, Some(&rel_path), method),
+        AppServerTarget::Core { slug, entry } => {
+            serve_core_content(&slug, &entry, Some(&rel_path), method)
+        }
     }
 }
 
-pub fn serve_builtin_content(id: &str, rel_path: Option<&str>, method: Method) -> Response {
-    if method != Method::GET && method != Method::HEAD {
-        return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
-    }
-    let Some((content_type, raw_bytes, is_html)) =
-        builtin_apps::resolve_builtin_asset(id, rel_path)
-    else {
-        return text_status(StatusCode::NOT_FOUND, "File not found");
-    };
+fn serve_embedded_asset(
+    content_type: &'static str,
+    raw_bytes: &'static [u8],
+    is_html: bool,
+    method: Method,
+) -> Response {
     let payload: Vec<u8> = if is_html {
         match std::str::from_utf8(raw_bytes) {
             Ok(html) => inject_bridge_script(html).into_bytes(),
@@ -288,6 +294,35 @@ pub fn serve_builtin_content(id: &str, rel_path: Option<&str>, method: Method) -
         HeaderValue::from_static("nosniff"),
     );
     response
+}
+
+pub fn serve_builtin_content(id: &str, rel_path: Option<&str>, method: Method) -> Response {
+    if method != Method::GET && method != Method::HEAD {
+        return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
+    }
+    let Some((content_type, raw_bytes, is_html)) =
+        builtin_apps::resolve_builtin_asset(id, rel_path)
+    else {
+        return text_status(StatusCode::NOT_FOUND, "File not found");
+    };
+    serve_embedded_asset(content_type, raw_bytes, is_html, method)
+}
+
+pub fn serve_core_content(
+    slug: &str,
+    entry: &str,
+    rel_path: Option<&str>,
+    method: Method,
+) -> Response {
+    if method != Method::GET && method != Method::HEAD {
+        return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
+    }
+    let Some((content_type, raw_bytes, is_html)) =
+        core_apps::resolve_core_asset(slug, entry, rel_path)
+    else {
+        return text_status(StatusCode::NOT_FOUND, "File not found");
+    };
+    serve_embedded_asset(content_type, raw_bytes, is_html, method)
 }
 
 pub fn backend_unavailable_response(error: Option<&str>) -> Response {

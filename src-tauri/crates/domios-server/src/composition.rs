@@ -514,6 +514,13 @@ pub(crate) fn compose_observed(
         }
     }
     {
+        let removed_stale =
+            codeterm_service_core::service::workspace_apps::core_apps::reconcile_disk_catalog(
+                &service_state.agent_pad_data_dir,
+            );
+        if removed_stale > 0 {
+            log::info!("[workspace-apps] removed {removed_stale} stale core app disk copy(ies)");
+        }
         let restored_apps = service_state
             .workspace_apps()
             .restore_from_storage(&service_state);
@@ -533,6 +540,7 @@ pub(crate) fn compose_observed(
             service_state
                 .ext::<codeterm_service_core::agent_commands::AgentCommandRegistryHandle>(),
         );
+        codeterm_service_core::service::workspace_apps::core_prompt::refresh();
         codeterm_service_core::service::plugin_skills::spawn_sync(
             service_state.mem.clone(),
             agent_command_registry.clone(),
