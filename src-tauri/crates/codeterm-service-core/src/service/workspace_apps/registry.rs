@@ -20,9 +20,10 @@ use super::types::{
     WorkspaceAppError, WorkspaceAppSource, WorkspaceAppsSnapshot,
 };
 use super::validation::{
-    is_path_within, normalize_bundled_by_team, normalize_title, resolve_backend_cwd, slugify_title,
-    validate_backend_spec, validate_entry, validate_local_url, validate_open_handles,
-    validate_path_segment, validate_required_description, validate_required_icon, validate_slug,
+    is_path_within, normalize_bundled_by_team, normalize_title, resolve_backend_cwd,
+    resolve_open_save_slug, validate_backend_spec, validate_cli_spec, validate_entry,
+    validate_local_url, validate_open_handles, validate_optional_skill, validate_path_segment,
+    validate_required_description, validate_required_icon, validate_slug, validate_when,
 };
 use crate::service::ServiceContext;
 use crate::MeshStateHandle;
@@ -101,34 +102,6 @@ pub(super) fn emit_app_updated(svc: &ServiceContext, instance: &ActiveAppInstanc
             "instance": instance,
         }),
     );
-}
-
-fn resolve_open_save_slug(
-    save: bool,
-    slug: Option<&str>,
-    title: &str,
-) -> Result<Option<String>, WorkspaceAppError> {
-    let explicit = slug.map(str::trim).filter(|s| !s.is_empty());
-    if !save {
-        if explicit.is_some() {
-            return Err(WorkspaceAppError::BadRequest(
-                "Specify 'save: true' when providing 'slug' on open".into(),
-            ));
-        }
-        return Ok(None);
-    }
-    let resolved = match explicit {
-        Some(raw) => {
-            validate_slug(raw)?;
-            raw.to_string()
-        }
-        None => {
-            let derived = slugify_title(title);
-            validate_slug(&derived)?;
-            derived
-        }
-    };
-    Ok(Some(resolved))
 }
 
 pub(super) fn emit_app_message(
@@ -460,6 +433,9 @@ impl WorkspaceAppsRegistry {
             Some(handles) => validate_open_handles(&handles)?,
             None => Vec::new(),
         };
+        let when = req.when.as_deref().map(validate_when).transpose()?;
+        let cli = req.cli.as_ref().map(validate_cli_spec).transpose()?;
+        let skill = validate_optional_skill(req.skill)?;
         let backend_spec = req
             .backend
             .as_ref()
@@ -744,6 +720,7 @@ impl WorkspaceAppsRegistry {
             return self.open_and_save_upgrade(
                 svc,
                 super::registry_ops::OpenSaveUpgradeParams {
+                    is_agent_caller: caller_tab_id.is_some(),
                     target,
                     new_app_id: app_id,
                     slug,
@@ -752,6 +729,9 @@ impl WorkspaceAppsRegistry {
                     icon,
                     bundled_by_team,
                     open_handles,
+                    when,
+                    cli,
+                    skill,
                     source,
                     backend_spec,
                     created_temp_ephemeral,
@@ -787,6 +767,10 @@ impl WorkspaceAppsRegistry {
             description,
             icon,
             open_handles,
+            when: when.unwrap_or_default(),
+            cli,
+            skill,
+            forked_from: None,
             saved: false,
             source,
             backend: backend_spec,
@@ -1001,6 +985,10 @@ impl WorkspaceAppsRegistry {
             description: saved.description,
             icon: saved.icon,
             open_handles: saved.open_handles,
+            when: saved.when,
+            cli: saved.cli,
+            skill: saved.skill,
+            forked_from: saved.forked_from,
             saved: true,
             source,
             backend: backend_spec,

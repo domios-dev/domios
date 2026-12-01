@@ -21,9 +21,9 @@ const WORKER_BODY_TOKEN: &str = "OPAQUE-TASK-BODY-2c8e1";
 const PLANNER_ASSIGNMENT_TOKEN: &str = "OPAQUE-PLANNER-ASSIGNMENT-d41a7";
 const CHARTER_TASK_TOKEN: &str = "task_opaque_6f3b2";
 
-// Primer and worker launch re-measured for the owner-requested Sentinel command line
-// (bench case 9 needs the concrete flags) and the `ds-guide` rendering sentence.
-const PRIMER_MAX_BYTES: usize = 2_600;
+// Primer and worker launch re-measured for the owner-requested Sentinel command line,
+// the `ds-guide` rendering sentence, and the Workspace Apps capabilities discovery line.
+const PRIMER_MAX_BYTES: usize = 2_760;
 const PROVIDER_RULES_MAX_BYTES: usize = 9_700;
 const WORKER_CHARTER_MAX_BYTES: usize = 1_450;
 const WORKER_LAUNCH_OVERHEAD_MAX_BYTES: usize = 9_000;

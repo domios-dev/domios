@@ -94,6 +94,18 @@ pub enum AppAction {
         /// Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
         #[arg(long = "open-handle", value_name = "NAME")]
         open_handles: Vec<String>,
+        /// Trigger phrase describing when agents should use this app (repeatable)
+        #[arg(long = "when", value_name = "PHRASE")]
+        when: Vec<String>,
+        /// CLI command agents use to drive this app (e.g. vs)
+        #[arg(long = "cli", value_name = "CMD")]
+        cli: Option<String>,
+        /// Help command for the app CLI (e.g. "vs --help"; requires --cli)
+        #[arg(long = "cli-help", value_name = "CMD", requires = "cli")]
+        cli_help: Option<String>,
+        /// Optional mem skill slug teaching agents how to drive this app (e.g. video-studio)
+        #[arg(long = "skill", value_name = "SLUG")]
+        skill: Option<String>,
         /// Command executable for a managed local app backend supervised by Domios (conflicts with --url)
         #[arg(long = "backend-cmd", value_name = "CMD", conflicts_with = "url")]
         backend_cmd: Option<String>,
@@ -129,6 +141,35 @@ pub enum AppAction {
         #[arg(long, value_name = "ID")]
         workspace: Option<String>,
     },
+    /// Fork an existing saved or bundled Workspace App into an editable local copy
+    Fork {
+        /// Source saved or bundled Workspace App slug to fork
+        slug: String,
+        /// New slug for the forked app (defaults to `<slug>-fork`)
+        #[arg(long = "slug", value_name = "NEW_SLUG")]
+        new_slug: Option<String>,
+        /// Destination directory for the copied app source files (defaults to `<workspace>/apps/<new-slug>/`)
+        #[arg(long, value_name = "DEST")]
+        dir: Option<String>,
+        /// Optional title override (defaults to "<original title> (fork)")
+        #[arg(long, value_name = "TITLE")]
+        title: Option<String>,
+        /// Target app scope (tab, team, or general)
+        #[arg(long, value_enum, value_name = "SCOPE")]
+        scope: Option<AppScopeArg>,
+        /// Team ID when --scope team (defaults to the calling tab's team)
+        #[arg(long, value_name = "TEAM_ID")]
+        team: Option<String>,
+        /// Tab ID when --scope tab (defaults to the calling tab)
+        #[arg(long, value_name = "TAB_ID")]
+        tab: Option<String>,
+        /// Optional workspace ID
+        #[arg(long, value_name = "ID")]
+        workspace: Option<String>,
+        /// Launch the forked app immediately into the target scope
+        #[arg(long)]
+        launch: bool,
+    },
     /// Install a saved Workspace App from the global catalog into a tab, team, or general scope
     Install {
         /// Saved Workspace App slug
@@ -162,6 +203,18 @@ pub enum AppAction {
         /// Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)
         #[arg(long = "open-handle", value_name = "NAME")]
         open_handles: Vec<String>,
+        /// Trigger phrases describing when agents should use this app (repeatable; omitted keeps existing)
+        #[arg(long = "when", value_name = "PHRASE")]
+        when: Vec<String>,
+        /// CLI command agents use to drive this app (e.g. vs; omitted keeps existing)
+        #[arg(long = "cli", value_name = "CMD")]
+        cli: Option<String>,
+        /// Help command for the app CLI (e.g. "vs --help"; requires --cli)
+        #[arg(long = "cli-help", value_name = "CMD", requires = "cli")]
+        cli_help: Option<String>,
+        /// Mem skill slug teaching agents how to drive this app (omitted keeps existing)
+        #[arg(long = "skill", value_name = "SLUG")]
+        skill: Option<String>,
     },
     /// Update declared open handles on a running Workspace App live
     Handles {

@@ -13,19 +13,21 @@ use super::registry::{
 use super::scope;
 use super::store;
 use super::types::{
-    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppScope,
+    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
     BindWorkspaceAppRequest, InstallWorkspaceAppRequest, SaveWorkspaceAppRequest,
     SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
     UninstallWorkspaceAppRequest, WorkspaceAppBackendLogsResponse, WorkspaceAppError,
     WorkspaceAppSource, WorkspaceAppStateResponse, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 use super::validation::{
-    normalize_bundled_by_team, normalize_title, validate_backend_spec, validate_open_handles,
-    validate_post_handle, validate_required_description, validate_required_icon, validate_slug,
+    normalize_bundled_by_team, normalize_title, validate_backend_spec, validate_cli_spec,
+    validate_open_handles, validate_optional_skill, validate_post_handle,
+    validate_required_description, validate_required_icon, validate_slug, validate_when,
 };
 use crate::service::ServiceContext;
 
 pub(super) struct OpenSaveUpgradeParams {
+    pub(super) is_agent_caller: bool,
     pub(super) target: scope::ResolvedTarget,
     pub(super) new_app_id: String,
     pub(super) slug: String,
@@ -34,83 +36,13 @@ pub(super) struct OpenSaveUpgradeParams {
     pub(super) icon: String,
     pub(super) bundled_by_team: Option<String>,
     pub(super) open_handles: Vec<String>,
+    pub(super) when: Option<Vec<String>>,
+    pub(super) cli: Option<AppCliSpec>,
+    pub(super) skill: Option<String>,
     pub(super) source: WorkspaceAppSource,
     pub(super) backend_spec: Option<AppBackendSpec>,
     pub(super) created_temp_ephemeral: Option<PathBuf>,
     pub(super) backend_fallback_dir: Option<PathBuf>,
-}
-
-fn scope_matches_team(svc: &ServiceContext, target_scope: &AppScope, team_id: &str) -> bool {
-    match target_scope {
-        AppScope::Team { team_id: id } => id == team_id,
-        AppScope::Tab { tab_id } => {
-            svc.mux
-                .read()
-                .get_tab(tab_id)
-                .and_then(|t| t.team_id.as_deref())
-                == Some(team_id)
-        }
-        AppScope::General => false,
-    }
-}
-
-fn scope_controls_saved_app(
-    svc: &ServiceContext,
-    target_scope: &AppScope,
-    existing: &SavedWorkspaceApp,
-) -> bool {
-    if let Some(owner_team) = existing.bundled_by_team.as_deref() {
-        return scope_matches_team(svc, target_scope, owner_team);
-    }
-    match &existing.scope {
-        AppScope::Tab { tab_id } => {
-            matches!(target_scope, AppScope::Tab { tab_id: id } if id == tab_id)
-        }
-        AppScope::Team { team_id } => scope_matches_team(svc, target_scope, team_id),
-        AppScope::General => matches!(target_scope, AppScope::General),
-    }
-}
-
-fn caller_controls_saved_app(
-    svc: &ServiceContext,
-    caller_tab_id: Option<&str>,
-    existing: &SavedWorkspaceApp,
-) -> bool {
-    let Some(caller) = caller_tab_id else {
-        return true;
-    };
-    let mux = svc.mux.read();
-    if let Some(owner_team) = existing.bundled_by_team.as_deref() {
-        return mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(owner_team);
-    }
-    match &existing.scope {
-        AppScope::Tab { tab_id } => tab_id == caller,
-        AppScope::Team { team_id } => {
-            mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(team_id.as_str())
-        }
-        AppScope::General => scope::is_general_tab(&mux, caller),
-    }
-}
-
-fn check_bundled_by_team_for_caller(
-    svc: &ServiceContext,
-    caller_tab_id: Option<&str>,
-    bundled_by_team: Option<&str>,
-) -> Result<(), WorkspaceAppError> {
-    let (Some(caller), Some(team_id)) = (caller_tab_id, bundled_by_team) else {
-        return Ok(());
-    };
-    let caller_team = svc
-        .mux
-        .read()
-        .get_tab(caller)
-        .and_then(|t| t.team_id.clone());
-    if caller_team.as_deref() != Some(team_id) {
-        return Err(WorkspaceAppError::Forbidden(
-            "Agent tabs may only set bundled_by_team to their own team".into(),
-        ));
-    }
-    Ok(())
 }
 
 impl WorkspaceAppsRegistry {
@@ -168,6 +100,10 @@ impl WorkspaceAppsRegistry {
                 entry.instance.description = saved_app.description.clone();
                 entry.instance.icon = saved_app.icon.clone();
                 entry.instance.open_handles = saved_app.open_handles.clone();
+                entry.instance.when = saved_app.when.clone();
+                entry.instance.cli = saved_app.cli.clone();
+                entry.instance.skill = saved_app.skill.clone();
+                entry.instance.forked_from = saved_app.forked_from.clone();
                 entry.instance.bundled_by_team = saved_app.bundled_by_team.clone();
                 entry.instance.source = saved_app.source.clone();
                 entry.instance.backend = saved_app.backend.clone();
@@ -268,6 +204,7 @@ impl WorkspaceAppsRegistry {
         params: OpenSaveUpgradeParams,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
         let OpenSaveUpgradeParams {
+            is_agent_caller,
             target,
             new_app_id,
             slug,
@@ -276,6 +213,9 @@ impl WorkspaceAppsRegistry {
             icon,
             bundled_by_team,
             open_handles,
+            when,
+            cli,
+            skill,
             source,
             backend_spec,
             created_temp_ephemeral,
@@ -295,13 +235,13 @@ impl WorkspaceAppsRegistry {
             return Err(WorkspaceAppError::AppBundledWithPlugin {
                 bundled_by_plugin: desc.plugin_id,
                 message: format!(
-                    "Cannot overwrite an app bundled with installed plugin '{}'",
+                    "App '{slug}' is bundled with plugin '{}' and is read-only; fork it first with `domios app fork {slug}`.",
                     desc.plugin_display_name
                 ),
             });
         }
         if let Some(team_id) = bundled_by_team.as_deref() {
-            if !scope_matches_team(svc, &target.scope, team_id) {
+            if !scope::scope_matches_team(svc, &target.scope, team_id) {
                 if let Some(temp_dir) = &created_temp_ephemeral {
                     store::cleanup_ephemeral_dir(data_dir, temp_dir);
                 }
@@ -314,7 +254,7 @@ impl WorkspaceAppsRegistry {
         let existing =
             store::load_saved_app_by_slug(data_dir, &slug, Some(&target.workspace_id)).ok();
         if let Some(app) = existing.as_ref() {
-            if !scope_controls_saved_app(svc, &target.scope, app) {
+            if !scope::scope_controls_saved_app(svc, &target.scope, app) {
                 if let Some(temp_dir) = &created_temp_ephemeral {
                     store::cleanup_ephemeral_dir(data_dir, temp_dir);
                 }
@@ -322,34 +262,70 @@ impl WorkspaceAppsRegistry {
                     "Cannot overwrite saved app '{slug}' owned by another scope or team"
                 )));
             }
-        }
-        let (saved_id, created_at, saved_scope, mut installed_scopes, inherited_bundle) =
-            match existing {
-                Some(app) => {
-                    let mut scopes = app.installed_scopes;
-                    if !scopes.contains(&app.scope) {
-                        scopes.push(app.scope.clone());
+            if is_agent_caller {
+                if let Some(owner_team) = app.bundled_by_team.as_deref() {
+                    if let Some(temp_dir) = &created_temp_ephemeral {
+                        store::cleanup_ephemeral_dir(data_dir, temp_dir);
                     }
-                    (
-                        app.id,
-                        app.created_at,
-                        app.scope,
-                        scopes,
-                        app.bundled_by_team,
-                    )
+                    return Err(WorkspaceAppError::AppBundledWithTeam {
+                        bundled_by_team: owner_team.to_string(),
+                        message: format!(
+                            "App '{slug}' is bundled with a team and is read-only; fork it first with `domios app fork {slug}`."
+                        ),
+                    });
                 }
-                None => (
-                    new_app_id.clone(),
-                    now,
-                    target.scope.clone(),
-                    Vec::new(),
-                    None,
-                ),
-            };
+            }
+        }
+        let (
+            saved_id,
+            created_at,
+            saved_scope,
+            mut installed_scopes,
+            inherited_bundle,
+            inherited_when,
+            inherited_cli,
+            inherited_skill,
+            inherited_forked_from,
+            next_revision,
+        ) = match existing {
+            Some(app) => {
+                let mut scopes = app.installed_scopes;
+                if !scopes.contains(&app.scope) {
+                    scopes.push(app.scope.clone());
+                }
+                (
+                    app.id,
+                    app.created_at,
+                    app.scope,
+                    scopes,
+                    app.bundled_by_team,
+                    app.when,
+                    app.cli,
+                    app.skill,
+                    app.forked_from,
+                    app.revision.max(1).saturating_add(1),
+                )
+            }
+            None => (
+                new_app_id.clone(),
+                now,
+                target.scope.clone(),
+                Vec::new(),
+                None,
+                Vec::new(),
+                None,
+                None,
+                None,
+                1,
+            ),
+        };
         if !installed_scopes.contains(&target.scope) {
             installed_scopes.push(target.scope.clone());
         }
         let final_bundled = bundled_by_team.or(inherited_bundle);
+        let final_when = when.unwrap_or(inherited_when);
+        let final_cli = cli.or(inherited_cli);
+        let final_skill = skill.or(inherited_skill);
 
         let base_manifest = SavedWorkspaceApp {
             id: saved_id,
@@ -364,6 +340,11 @@ impl WorkspaceAppsRegistry {
             description: description.clone(),
             icon: icon.clone(),
             open_handles: open_handles.clone(),
+            when: final_when,
+            cli: final_cli,
+            skill: final_skill,
+            forked_from: inherited_forked_from,
+            revision: next_revision,
             source: source.clone(),
             backend: backend_spec.clone(),
             protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,
@@ -466,6 +447,10 @@ impl WorkspaceAppsRegistry {
             description: saved_app.description,
             icon: saved_app.icon,
             open_handles: saved_app.open_handles,
+            when: saved_app.when,
+            cli: saved_app.cli,
+            skill: saved_app.skill,
+            forked_from: saved_app.forked_from,
             saved: true,
             source: saved_app.source,
             backend: saved_app.backend,
@@ -510,17 +495,6 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         req: SaveWorkspaceAppRequest,
     ) -> Result<SaveWorkspaceAppResponse, WorkspaceAppError> {
-        validate_slug(&req.slug)?;
-        builtin_apps::forbid_builtin_mutation(&req.slug, "overwrite")?;
-        if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
-            return Err(WorkspaceAppError::AppBundledWithPlugin {
-                bundled_by_plugin: desc.plugin_id,
-                message: format!(
-                    "Cannot overwrite an app bundled with installed plugin '{}'",
-                    desc.plugin_display_name
-                ),
-            });
-        }
         let current = {
             let guard = self.inner.lock();
             guard
@@ -530,6 +504,22 @@ impl WorkspaceAppsRegistry {
                 .instance
                 .clone()
         };
+        let slug = if req.slug.trim().is_empty() {
+            current.slug.clone().unwrap_or_default()
+        } else {
+            req.slug.trim().to_string()
+        };
+        validate_slug(&slug)?;
+        builtin_apps::forbid_builtin_mutation(&slug, "overwrite")?;
+        if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &slug) {
+            return Err(WorkspaceAppError::AppBundledWithPlugin {
+                bundled_by_plugin: desc.plugin_id,
+                message: format!(
+                    "App '{slug}' is bundled with plugin '{}' and is read-only; fork it first with `domios app fork {slug}`.",
+                    desc.plugin_display_name
+                ),
+            });
+        }
 
         check_control(svc, caller_tab_id, &current)?;
 
@@ -549,14 +539,17 @@ impl WorkspaceAppsRegistry {
             Some(handles) => validate_open_handles(&handles)?,
             None => current.open_handles.clone(),
         };
+        let requested_when = req.when.as_deref().map(validate_when).transpose()?;
+        let requested_cli = req.cli.as_ref().map(validate_cli_spec).transpose()?;
+        let requested_skill = validate_optional_skill(req.skill)?;
         let bundled_by_team = match req.bundled_by_team {
             Some(team) => {
                 let normalized = normalize_bundled_by_team(Some(team))?;
-                check_bundled_by_team_for_caller(svc, caller_tab_id, normalized.as_deref())?;
+                scope::check_bundled_by_team_for_caller(svc, caller_tab_id, normalized.as_deref())?;
                 normalized
             }
             None => {
-                check_bundled_by_team_for_caller(
+                scope::check_bundled_by_team_for_caller(
                     svc,
                     caller_tab_id,
                     current.bundled_by_team.as_deref(),
@@ -577,47 +570,87 @@ impl WorkspaceAppsRegistry {
         let now = now_epoch_ms();
         let existing = store::load_saved_app_by_slug(
             &svc.agent_pad_data_dir,
-            &req.slug,
+            &slug,
             Some(&current.workspace_id),
         )
         .ok();
         if let Some(app) = existing.as_ref() {
-            if !caller_controls_saved_app(svc, caller_tab_id, app) {
+            if !scope::caller_controls_saved_app(svc, caller_tab_id, app) {
                 return Err(WorkspaceAppError::Forbidden(format!(
-                    "Cannot overwrite saved app '{}' owned by another scope or team",
-                    req.slug
+                    "Cannot overwrite saved app '{slug}' owned by another scope or team",
                 )));
             }
-        }
-        let (saved_id, created_at, saved_scope, mut installed_scopes, inherited_bundle) =
-            match existing {
-                Some(app) => {
-                    let mut scopes = app.installed_scopes;
-                    if !scopes.contains(&app.scope) {
-                        scopes.push(app.scope.clone());
-                    }
-                    (
-                        app.id,
-                        app.created_at,
-                        app.scope,
-                        scopes,
-                        app.bundled_by_team,
-                    )
+            if caller_tab_id.is_some() {
+                if let Some(owner_team) = app.bundled_by_team.as_deref() {
+                    return Err(WorkspaceAppError::AppBundledWithTeam {
+                        bundled_by_team: owner_team.to_string(),
+                        message: format!(
+                            "App '{slug}' is bundled with a team and is read-only; fork it first with `domios app fork {slug}`."
+                        ),
+                    });
                 }
-                None => (
-                    current.app_id.clone(),
-                    current.created_at,
-                    current.scope.clone(),
-                    Vec::new(),
-                    None,
-                ),
-            };
+            }
+        }
+        let (
+            saved_id,
+            created_at,
+            saved_scope,
+            mut installed_scopes,
+            inherited_bundle,
+            inherited_when,
+            inherited_cli,
+            inherited_skill,
+            inherited_forked_from,
+            next_revision,
+        ) = match existing {
+            Some(app) => {
+                let mut scopes = app.installed_scopes;
+                if !scopes.contains(&app.scope) {
+                    scopes.push(app.scope.clone());
+                }
+                (
+                    app.id,
+                    app.created_at,
+                    app.scope,
+                    scopes,
+                    app.bundled_by_team,
+                    app.when,
+                    app.cli,
+                    app.skill,
+                    app.forked_from,
+                    app.revision.max(1).saturating_add(1),
+                )
+            }
+            None => (
+                current.app_id.clone(),
+                current.created_at,
+                current.scope.clone(),
+                Vec::new(),
+                None,
+                Vec::new(),
+                None,
+                None,
+                current.forked_from.clone(),
+                1,
+            ),
+        };
         if !installed_scopes.contains(&current.scope) {
             installed_scopes.push(current.scope.clone());
         }
         let final_bundled = bundled_by_team.or(inherited_bundle);
+        let when = match requested_when {
+            Some(w) => w,
+            None if !current.when.is_empty() => current.when.clone(),
+            None => inherited_when,
+        };
+        let cli = requested_cli
+            .or_else(|| current.cli.clone())
+            .or(inherited_cli);
+        let skill = requested_skill
+            .or_else(|| current.skill.clone())
+            .or(inherited_skill);
 
-        let saved_dir = store::global_saved_app_dir(&svc.agent_pad_data_dir, &req.slug)?;
+        let saved_dir = store::global_saved_app_dir(&svc.agent_pad_data_dir, &slug)?;
         let resolved_source = self.resolve_save_source(
             svc,
             caller_tab_id,
@@ -627,7 +660,7 @@ impl WorkspaceAppsRegistry {
         )?;
         let base_manifest = SavedWorkspaceApp {
             id: saved_id,
-            slug: req.slug.clone(),
+            slug: slug.clone(),
             workspace_id: current.workspace_id.clone(),
             scope: saved_scope,
             installed_scopes,
@@ -638,6 +671,11 @@ impl WorkspaceAppsRegistry {
             description,
             icon,
             open_handles,
+            when,
+            cli,
+            skill,
+            forked_from: inherited_forked_from,
+            revision: next_revision,
             source: resolved_source,
             backend,
             protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,
@@ -652,11 +690,11 @@ impl WorkspaceAppsRegistry {
                     Path::new(path),
                     entry,
                     base_manifest,
-                    || self.stop_backends_for_saved_dir(&req.slug, &saved_dir, Some(app_id)),
+                    || self.stop_backends_for_saved_dir(&slug, &saved_dir, Some(app_id)),
                     || {
                         self.recover_stopped_backends_for_saved_dir(
                             svc,
-                            &req.slug,
+                            &slug,
                             &saved_dir,
                             Some(app_id),
                         )
@@ -667,7 +705,7 @@ impl WorkspaceAppsRegistry {
             WorkspaceAppSource::Url { .. }
             | WorkspaceAppSource::Backend
             | WorkspaceAppSource::Builtin { .. } => {
-                self.stop_backends_for_saved_dir(&req.slug, &saved_dir, Some(app_id));
+                self.stop_backends_for_saved_dir(&slug, &saved_dir, Some(app_id));
                 store::save_url_app(&svc.agent_pad_data_dir, base_manifest)?
             }
         };
@@ -680,7 +718,7 @@ impl WorkspaceAppsRegistry {
                     continue;
                 }
                 if let Some(entry) = guard.active.get(id) {
-                    if entry.instance.slug.as_deref() == Some(req.slug.as_str()) {
+                    if entry.instance.slug.as_deref() == Some(slug.as_str()) {
                         ids.push(id.clone());
                     }
                 }

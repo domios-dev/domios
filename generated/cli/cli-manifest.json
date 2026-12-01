@@ -2363,6 +2363,108 @@
           "subcommands": []
         },
         {
+          "name": "fork",
+          "about": "Fork an existing saved or bundled Workspace App into an editable local copy",
+          "aliases": [],
+          "args": [
+            {
+              "name": "dir",
+              "positional": false,
+              "required": false,
+              "value_name": "DEST",
+              "possible_values": [],
+              "default": null,
+              "help": "Destination directory for the copied app source files (defaults to `<workspace>/apps/<new-slug>/`)",
+              "aliases": []
+            },
+            {
+              "name": "launch",
+              "positional": false,
+              "required": false,
+              "value_name": "LAUNCH",
+              "possible_values": [],
+              "default": null,
+              "help": "Launch the forked app immediately into the target scope",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target app scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Source saved or bundled Workspace App slug to fork",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": false,
+              "required": false,
+              "value_name": "NEW_SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "New slug for the forked app (defaults to `<slug>-fork`)",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "title",
+              "positional": false,
+              "required": false,
+              "value_name": "TITLE",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional title override (defaults to \"<original title> (fork)\")",
+              "aliases": []
+            },
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional workspace ID",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "handles",
           "about": "Update declared open handles on a running Workspace App live",
           "aliases": [],
@@ -2660,6 +2762,26 @@
               "aliases": []
             },
             {
+              "name": "cli",
+              "positional": false,
+              "required": false,
+              "value_name": "CMD",
+              "possible_values": [],
+              "default": null,
+              "help": "CLI command agents use to drive this app (e.g. vs)",
+              "aliases": []
+            },
+            {
+              "name": "cli-help",
+              "positional": false,
+              "required": false,
+              "value_name": "CMD",
+              "possible_values": [],
+              "default": null,
+              "help": "Help command for the app CLI (e.g. \"vs --help\"; requires --cli)",
+              "aliases": []
+            },
+            {
               "name": "description",
               "positional": false,
               "required": true,
@@ -2734,6 +2856,16 @@
               "aliases": []
             },
             {
+              "name": "skill",
+              "positional": false,
+              "required": false,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional mem skill slug teaching agents how to drive this app (e.g. video-studio)",
+              "aliases": []
+            },
+            {
               "name": "slug",
               "positional": false,
               "required": false,
@@ -2791,6 +2923,16 @@
               "possible_values": [],
               "default": null,
               "help": "Local directory to watch for live refresh of a --url app (resolved to an absolute path; requires --url)",
+              "aliases": []
+            },
+            {
+              "name": "when",
+              "positional": false,
+              "required": false,
+              "value_name": "PHRASE",
+              "possible_values": [],
+              "default": null,
+              "help": "Trigger phrase describing when agents should use this app (repeatable)",
               "aliases": []
             },
             {
@@ -2896,6 +3038,26 @@
               "aliases": []
             },
             {
+              "name": "cli",
+              "positional": false,
+              "required": false,
+              "value_name": "CMD",
+              "possible_values": [],
+              "default": null,
+              "help": "CLI command agents use to drive this app (e.g. vs; omitted keeps existing)",
+              "aliases": []
+            },
+            {
+              "name": "cli-help",
+              "positional": false,
+              "required": false,
+              "value_name": "CMD",
+              "possible_values": [],
+              "default": null,
+              "help": "Help command for the app CLI (e.g. \"vs --help\"; requires --cli)",
+              "aliases": []
+            },
+            {
               "name": "description",
               "positional": false,
               "required": false,
@@ -2926,6 +3088,16 @@
               "aliases": []
             },
             {
+              "name": "skill",
+              "positional": false,
+              "required": false,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Mem skill slug teaching agents how to drive this app (omitted keeps existing)",
+              "aliases": []
+            },
+            {
               "name": "slug",
               "positional": false,
               "required": false,
@@ -2943,6 +3115,16 @@
               "possible_values": [],
               "default": null,
               "help": "Optional display title override",
+              "aliases": []
+            },
+            {
+              "name": "when",
+              "positional": false,
+              "required": false,
+              "value_name": "PHRASE",
+              "possible_values": [],
+              "default": null,
+              "help": "Trigger phrases describing when agents should use this app (repeatable; omitted keeps existing)",
               "aliases": []
             }
           ],

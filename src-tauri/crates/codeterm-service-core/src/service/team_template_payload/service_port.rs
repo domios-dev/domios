@@ -29,56 +29,6 @@ const MEMORY_KINDS: [(MemoryKind, &str); 3] = [
 /// Chats and session history belong to the people who had them; bake leaves them behind.
 const HISTORY_KINDS: [&str; 3] = ["conversation", "daily", "summary"];
 
-const STRIPPED_APP_DIRS: &[&str] = &[
-    "node_modules",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    "target",
-    ".git",
-    ".next",
-    ".nuxt",
-    ".turbo",
-    ".parcel-cache",
-    ".cache",
-    "dist-cache",
-];
-
-const STRIPPED_APP_FILES: &[&str] = &[".ds_store", "thumbs.db", ".env"];
-
-const STRIPPED_APP_EXTENSIONS: &[&str] = &[
-    ".pyc",
-    ".pyo",
-    ".db",
-    ".db-wal",
-    ".db-shm",
-    ".db-journal",
-    ".sqlite",
-    ".sqlite3",
-    ".sqlite-wal",
-    ".sqlite-shm",
-    ".sqlite3-wal",
-    ".sqlite3-shm",
-    ".sqlite-journal",
-    ".log",
-    ".pem",
-    ".key",
-    ".p12",
-    ".pfx",
-];
-
-fn is_stripped_app_file(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    STRIPPED_APP_FILES.contains(&lower.as_str())
-        || lower.starts_with(".env.")
-        || STRIPPED_APP_EXTENSIONS
-            .iter()
-            .any(|ext| lower.ends_with(ext))
-}
-
 pub(super) struct AppTreeScan {
     pub files: Vec<(String, Vec<u8>)>,
 }
@@ -101,7 +51,7 @@ pub(super) fn read_app_tree(root: &Path) -> Result<AppTreeScan, String> {
             }
             let name = entry.file_name().to_string_lossy().into_owned();
             if metadata.is_dir() {
-                if STRIPPED_APP_DIRS.contains(&name.as_str()) {
+                if workspace_apps::store::is_portable_stripped_dir(&name) {
                     continue;
                 }
                 let relative = if prefix.is_empty() {
@@ -112,7 +62,7 @@ pub(super) fn read_app_tree(root: &Path) -> Result<AppTreeScan, String> {
                 pending.push((entry.path(), relative));
             } else if metadata.is_file() {
                 if (prefix.is_empty() && name == workspace_apps::store::MANIFEST_FILE)
-                    || is_stripped_app_file(&name)
+                    || workspace_apps::store::is_portable_stripped_file(&name)
                 {
                     continue;
                 }
@@ -537,6 +487,9 @@ impl PayloadPort for ServicePort<'_> {
                     entry: entry.clone(),
                     auto_open: false,
                     open_handles: app.open_handles,
+                    when: app.when,
+                    cli: app.cli,
+                    skill: app.skill,
                     backend,
                     setup,
                 },

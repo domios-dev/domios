@@ -29,9 +29,10 @@ domios app logs <APP_ID> --tail 100
 domios app post <APP_ID> '{"cmd":"load","asset":"hero.glb"}'
 domios app post <APP_ID> --handle checkin '{"status":"ready"}'
 domios app state <APP_ID> --json
-domios app save <APP_ID> --slug scene-viewer --title "Scene Viewer" --description "Reusable inspector" --icon box --open-handle checkin
+domios app save <APP_ID> --slug scene-viewer --title "Scene Viewer" --description "Reusable inspector" --icon box --open-handle checkin --when "inspect 3D model" --cli scene-cli --cli-help "scene-cli --help" --skill scene-viewer
 domios app install scene-viewer --scope team --team <TEAM_ID>
 domios app launch scene-viewer --scope team --team <TEAM_ID>
+domios app fork scene-viewer --slug my-scene-viewer --dir ./apps/my-scene-viewer --scope team --launch
 domios app close <APP_ID>
 ```
 
@@ -52,6 +53,8 @@ Quick zero-boilerplate flow when building a fresh app:
   - Bare workspace-scoped apps without a tab, team, or general scope are refused (`400`).
 - **Ephemeral (`saved: false`):** Created on demand for immediate work. Closing an unsaved app deletes **only** its managed directory under `<data_dir>/runtime/apps/<app_id>/`; user or workspace directories passed via `--dir` are never deleted.
 - **Global saved catalog (`saved: true`):** Persisted to `<data_dir>/apps/<slug>/` with a `domios-app.json` manifest (`protocol_version: 1`, bounded copy up to 50 MiB and 500 files; slug matches `[a-z0-9][a-z0-9-]{0,63}`, excluding Windows reserved names). Any Team, General, or Tab can install an existing saved app into its own scope with `domios app install <SLUG> --scope <tab|team|general>` and launch instances with `domios app launch <SLUG> --scope <tab|team|general>`.
+- **Discovery metadata & capabilities registry:** Saved apps may declare optional agent-discovery fields on `domios app open` or `domios app save`: repeatable `--when <PHRASE>` triggers (up to 16 phrases, 1..=120 chars each), `--cli <CMD>` with optional `--cli-help <CMD>` (`{ "command", "help" }`), and `--skill <SLUG>` (a mem skill slug). Omitting them on hot-upgrade or re-save preserves existing values, and Team distill/export/import carries them in ATP `x-domios.apps[]`. `domios capabilities` (and `--json`) projects one compact line per visible saved app — General catalog, caller's Team, and caller's Tab — showing `editable` or `bundled (fork to modify: domios app fork <slug>)`, `forked_from`, description, `when`, installed scopes, running instance IDs, `cli`, `skill`, and `domios app launch <slug> --scope team|general|tab`.
+- **Bundled apps are read-only; fork to customize:** Agents cannot overwrite or hot-upgrade a `bundled_by_team` or plugin-bundled slug in place (`403` pointing at `domios app fork <SLUG>`). Run `domios app fork <SLUG> [--slug <NEW>] [--dir <DEST>] [--title <TITLE>] [--scope team|general|tab] [--launch]` to copy stripped source files (no `node_modules`, `.venv`, secrets, or SQLite DBs — the same strip rules as Team export) into `<DEST>` (default `<workspace>/apps/<new-slug>/`), save an editable catalog entry with `forked_from: { slug, revision }` provenance carrying over `when`/`cli`/`skill`, and optionally launch it immediately. Edits inside `<DEST>` live-reload every running instance of the fork while the bundled original stays untouched and continues receiving its own upgrades.
 - **In-place hot-upgrade & live reload:** Rebuilding or editing an existing saved app and running `domios app open --dir <DIR> --save --slug <EXISTING_SLUG> ...` (or overwriting it with `domios app save <APP_ID> --slug <EXISTING_SLUG>`) automatically upgrades the saved bundle on disk in-place, avoids creating duplicate instances in the target scope, cleanly restarts managed backends, bumps `revision`, and live-reloads **all** running instances of `<EXISTING_SLUG>` across every scope and window mode (tab, docked, floating, and detached OS windows).
 - **Slug ownership:** Saved slugs are protected by scope and team ownership. Agent `save` and `open --save --slug` refuse overwriting an existing saved app owned by another tab, team, or scope (`403`), and only accept `--bundled-by-team` matching the caller's own team (Owner UI retains full control).
 - **Bundled-team & plugin-bundled protection:** Apps shipped bundled with a team (`--bundled-by-team <TEAM>` or installed from an ATP `.team` package's `x-domios.apps` vendor extension) cannot be deleted (`403 app_bundled_with_team`) or uninstalled from their bundled team, though other teams can still install and uninstall them freely. When a Team is distilled/exported to `.team`, folder, or UTF-8 `.team.yaml`, saved directory-backed Team apps pack automatically under `apps/<slug>/...` (standard `files:`) with metadata in `x-domios.apps`:
@@ -185,4 +188,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 10 -->
+<!-- revision: 11 -->

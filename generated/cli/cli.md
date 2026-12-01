@@ -540,6 +540,20 @@ Close a running Workspace App (stops managed backend and wipes managed ephemeral
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 
+#### `domios app fork`
+
+Fork an existing saved or bundled Workspace App into an editable local copy
+
+- `--dir` — Destination directory for the copied app source files (defaults to `<workspace>/apps/<new-slug>/`)
+- `--launch` — Launch the forked app immediately into the target scope
+- `--scope` — Target app scope (tab, team, or general)
+- `<slug>` — Source saved or bundled Workspace App slug to fork
+- `--slug` — New slug for the forked app (defaults to `<slug>-fork`)
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--title` — Optional title override (defaults to "<original title> (fork)")
+- `--workspace` — Optional workspace ID
+
 #### `domios app handles`
 
 Update declared open handles on a running Workspace App live
@@ -593,6 +607,8 @@ Open an ephemeral or saved Workspace App from a directory or local URL
 - `--backend-health` — Optional HTTP readiness probe path on the managed backend (e.g. /api/health; requires --backend-cmd)
 - `--backend-mount` — URL path prefix proxied to the managed backend in --dir mode (default: /api; requires --backend-cmd)
 - `--bundled-by-team` — Team ID or template slug when this app ships bundled with a team
+- `--cli` — CLI command agents use to drive this app (e.g. vs)
+- `--cli-help` — Help command for the app CLI (e.g. "vs --help"; requires --cli)
 - `--description` — Required short description of the app (1..=240 chars)
 - `--dir` — Directory containing static web assets (resolved to an absolute path; omitted allocates a managed ephemeral directory)
 - `--entry` — HTML entry file inside the app directory (default: index.html)
@@ -600,12 +616,14 @@ Open an ephemeral or saved Workspace App from a directory or local URL
 - `--open-handle` — Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
 - `--save` — Persist the app into the global saved Apps catalog immediately
 - `--scope` — Owning app scope (tab, team, or general; defaults to caller's tab for agents)
+- `--skill` — Optional mem skill slug teaching agents how to drive this app (e.g. video-studio)
 - `--slug` — Stable lowercase slug ([a-z0-9-]) for a saved Workspace App
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
 - `--title` — Display title shown in the sidebar and app header
 - `--url` — Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>)
 - `--watch-path` — Local directory to watch for live refresh of a --url app (resolved to an absolute path; requires --url)
+- `--when` — Trigger phrase describing when agents should use this app (repeatable)
 - `--workspace` — Optional owning workspace ID (defaults to the resolved scope's workspace)
 
 #### `domios app post`
@@ -633,11 +651,15 @@ Trigger a cache-busted reload of a running Workspace App iframe (restarts manage
 Save a running ephemeral Workspace App into the persistent global Apps catalog
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--cli` — CLI command agents use to drive this app (e.g. vs; omitted keeps existing)
+- `--cli-help` — Help command for the app CLI (e.g. "vs --help"; requires --cli)
 - `--description` — Optional description override
 - `--icon` — Optional icon override
 - `--open-handle` — Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)
+- `--skill` — Mem skill slug teaching agents how to drive this app (omitted keeps existing)
 - `--slug` — Optional slug override ([a-z0-9-])
 - `--title` — Optional display title override
+- `--when` — Trigger phrases describing when agents should use this app (repeatable; omitted keeps existing)
 
 #### `domios app state`
 

@@ -522,4 +522,17 @@ fn owner_only_rpc_rejects_tab_authority_before_binding_params() {
     for method in ["system.identify", "system.capabilities", "rest_api.status"] {
         svc.bind_local_rpc(&credential, method, &mut None).unwrap();
     }
+    let mut cap_params = None;
+    svc.bind_local_rpc(&credential, "system.capabilities", &mut cap_params)
+        .unwrap();
+    assert_eq!(
+        cap_params
+            .as_ref()
+            .and_then(|p| p["caller_tab_id"].as_str()),
+        Some(tab.as_str())
+    );
+    let mut forged = Some(json!({"caller_tab_id": "other-tab"}));
+    assert!(svc
+        .bind_local_rpc(&credential, "system.capabilities", &mut forged)
+        .is_err());
 }

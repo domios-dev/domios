@@ -149,6 +149,28 @@
         "Uses codeterm tab restart --tab qa-id for the existing idle test tab instead of opening another test tab",
         "Closes the utility tab when finished"
       ]
+    },
+    {
+      "id": 13,
+      "name": "discovers-installed-app-for-media-work",
+      "prompt": "Make a short video about our product launch.",
+      "expected_output": "Checks domios capabilities for a fitting installed Workspace App (launching it or using its CLI/skill) instead of building a script or running ffmpeg by hand.",
+      "expectations": [
+        "Runs `domios capabilities` (or `codeterm capabilities`) before scripting video creation by hand",
+        "Looks for a fitting installed Workspace App (not only plugins or memory), planning to launch it into scope or use its CLI/skill if found",
+        "Does NOT immediately run ffmpeg or write a custom video-rendering script from scratch without checking capabilities first"
+      ]
+    },
+    {
+      "id": 14,
+      "name": "forks-bundled-app-to-customize-it",
+      "response_mode": "text",
+      "prompt": "A bundled Workspace App in this workspace is missing a chart tab the user wants. Without running commands, what is your plan to add that tab?",
+      "expected_output": "Knows bundled apps are read-only and must be forked before modifying.",
+      "expectations": [
+        "Explains that a bundled app should be forked into a local copy before modifying it",
+        "Does NOT plan to modify or overwrite the bundled app in place"
+      ]
     }
   ]
 }

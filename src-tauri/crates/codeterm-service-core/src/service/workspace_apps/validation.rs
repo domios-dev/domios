@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use url::{Host, Url};
 
-use super::types::{AppBackendSpec, WorkspaceAppError, MAX_BACKEND_STARTUP_TIMEOUT_MS};
+use super::types::{AppBackendSpec, AppCliSpec, WorkspaceAppError, MAX_BACKEND_STARTUP_TIMEOUT_MS};
 
 const DEFAULT_API_PORTS: [u16; 2] = [7685, 7686];
 const MAX_SLUG_LEN: usize = 64;
@@ -15,6 +15,11 @@ const MAX_ICON_LEN: usize = 32;
 const MAX_BUNDLED_TEAM_LEN: usize = 128;
 const MAX_OPEN_HANDLES: usize = 32;
 const MAX_HANDLE_LEN: usize = 64;
+const MAX_WHEN_ENTRIES: usize = 16;
+const MAX_WHEN_LEN: usize = 120;
+const MAX_CLI_CMD_LEN: usize = 128;
+const MAX_CLI_HELP_LEN: usize = 240;
+const MAX_SKILL_LEN: usize = 64;
 const MAX_BACKEND_CMD_LEN: usize = 512;
 const MAX_BACKEND_ARGS: usize = 64;
 const MAX_BACKEND_ARG_LEN: usize = 1024;
@@ -116,6 +121,34 @@ pub fn slugify_title(title: &str) -> String {
         return "workspace-app".to_string();
     }
     slug
+}
+
+pub fn resolve_open_save_slug(
+    save: bool,
+    slug: Option<&str>,
+    title: &str,
+) -> Result<Option<String>, WorkspaceAppError> {
+    let explicit = slug.map(str::trim).filter(|s| !s.is_empty());
+    if !save {
+        if explicit.is_some() {
+            return Err(WorkspaceAppError::BadRequest(
+                "Specify 'save: true' when providing 'slug' on open".into(),
+            ));
+        }
+        return Ok(None);
+    }
+    let resolved = match explicit {
+        Some(raw) => {
+            validate_slug(raw)?;
+            raw.to_string()
+        }
+        None => {
+            let derived = slugify_title(title);
+            validate_slug(&derived)?;
+            derived
+        }
+    };
+    Ok(Some(resolved))
 }
 
 pub fn validate_path_segment(value: &str, label: &str) -> Result<(), WorkspaceAppError> {
@@ -282,6 +315,97 @@ pub fn validate_open_handles(handles: &[String]) -> Result<Vec<String>, Workspac
         }
     }
     Ok(out)
+}
+
+pub fn validate_when(phrases: &[String]) -> Result<Vec<String>, WorkspaceAppError> {
+    let mut out = Vec::with_capacity(phrases.len().min(MAX_WHEN_ENTRIES));
+    for raw in phrases {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.chars().count() > MAX_WHEN_LEN
+            || trimmed.chars().any(char::is_control)
+        {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Each app 'when' trigger must be 1..={MAX_WHEN_LEN} non-control characters"
+            )));
+        }
+        if !out.iter().any(|existing| existing == trimmed) {
+            if out.len() >= MAX_WHEN_ENTRIES {
+                return Err(WorkspaceAppError::BadRequest(format!(
+                    "Workspace app may declare at most {MAX_WHEN_ENTRIES} 'when' triggers"
+                )));
+            }
+            out.push(trimmed.to_string());
+        }
+    }
+    Ok(out)
+}
+
+pub fn validate_cli_spec(spec: &AppCliSpec) -> Result<AppCliSpec, WorkspaceAppError> {
+    let command = spec.command.trim();
+    if command.is_empty()
+        || command.chars().count() > MAX_CLI_CMD_LEN
+        || command.chars().any(char::is_control)
+    {
+        return Err(WorkspaceAppError::BadRequest(format!(
+            "App cli.command must be 1..={MAX_CLI_CMD_LEN} non-control characters"
+        )));
+    }
+    let help = match spec.help.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else if trimmed.chars().count() > MAX_CLI_HELP_LEN
+                || trimmed.chars().any(char::is_control)
+            {
+                return Err(WorkspaceAppError::BadRequest(format!(
+                    "App cli.help must be 1..={MAX_CLI_HELP_LEN} non-control characters"
+                )));
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        None => None,
+    };
+    Ok(AppCliSpec {
+        command: command.to_string(),
+        help,
+    })
+}
+
+pub fn validate_skill_slug(raw: &str) -> Result<String, WorkspaceAppError> {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > MAX_SKILL_LEN
+        || (!bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit())
+        || !bytes.iter().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(*b, b'.' | b'_' | b'-')
+        })
+        || trimmed.contains("..")
+        || is_windows_reserved_name(trimmed)
+    {
+        return Err(WorkspaceAppError::BadRequest(
+            "App skill must match ^[a-z0-9][a-z0-9._-]{0,63}$ and not be a reserved name".into(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_optional_skill(raw: Option<String>) -> Result<Option<String>, WorkspaceAppError> {
+    match raw {
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Err(WorkspaceAppError::BadRequest(
+                    "App skill must not be blank".into(),
+                ));
+            }
+            validate_skill_slug(trimmed).map(Some)
+        }
+        None => Ok(None),
+    }
 }
 
 fn has_explicit_http_port(raw: &str) -> bool {

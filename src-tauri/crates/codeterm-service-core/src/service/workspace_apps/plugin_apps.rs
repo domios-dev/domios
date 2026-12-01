@@ -43,6 +43,11 @@ pub(super) fn descriptor_to_saved_app(
         description: desc.description.clone(),
         icon: desc.icon.clone(),
         open_handles: desc.open_handles.clone(),
+        when: Vec::new(),
+        cli: None,
+        skill: None,
+        forked_from: None,
+        revision: 1,
         source: WorkspaceAppSource::Dir {
             path: clean_display_path(&desc.dir),
             entry: desc.entry.clone(),

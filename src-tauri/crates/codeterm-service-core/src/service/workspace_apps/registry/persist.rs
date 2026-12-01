@@ -572,6 +572,22 @@ impl WorkspaceAppsRegistry {
                 (None, None, app_dir_opt.or(fallback_base))
             };
 
+            let saved_meta = if row.saved {
+                row.slug.as_deref().and_then(|slug| {
+                    store::load_saved_app_by_slug(
+                        &svc.agent_pad_data_dir,
+                        slug,
+                        (!row.workspace_id.is_empty()).then_some(row.workspace_id.as_str()),
+                    )
+                    .ok()
+                })
+            } else {
+                None
+            };
+            let (when, cli, skill, forked_from) = match saved_meta {
+                Some(meta) => (meta.when, meta.cli, meta.skill, meta.forked_from),
+                None => (Vec::new(), None, None, None),
+            };
             let mut instance = ActiveAppInstance {
                 app_id: row.app_id.clone(),
                 slug: row.slug,
@@ -584,6 +600,10 @@ impl WorkspaceAppsRegistry {
                 description: row.description,
                 icon: row.icon,
                 open_handles: decoded.open_handles,
+                when,
+                cli,
+                skill,
+                forked_from,
                 saved: row.saved,
                 source,
                 backend: decoded.backend_spec,
