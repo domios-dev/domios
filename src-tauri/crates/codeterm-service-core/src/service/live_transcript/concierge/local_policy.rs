@@ -105,10 +105,11 @@ pub(super) fn rationale_ranges_consistent(rationale: &str, selected: TranscriptR
                         if from != selected.from_seq || to != selected.to_seq {
                             return false;
                         }
-                    } else if i == 0 && after_from.trim_start().starts_with(':') {
-                        if from != selected.from_seq || from != selected.to_seq {
-                            return false;
-                        }
+                    } else if i == 0
+                        && after_from.trim_start().starts_with(':')
+                        && (from != selected.from_seq || from != selected.to_seq)
+                    {
+                        return false;
                     }
                 }
             }

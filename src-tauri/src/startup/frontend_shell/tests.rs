@@ -994,7 +994,6 @@ fn resolved_window_browser_arguments_matches_main_window_configuration() {
     let app = tauri::test::mock_builder().build(context).unwrap();
     app.manage(crate::ClientStartupOptions {
         local_webview_diagnostics: crate::LocalWebviewDiagnosticsMode::RequestedPort(9441),
-        ..Default::default()
     });
     initialize_with_preflight(app.handle(), |_| {
         PortPreflight::evaluate(true, true, || Ok(()))

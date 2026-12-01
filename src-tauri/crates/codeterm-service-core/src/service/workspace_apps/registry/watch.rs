@@ -495,7 +495,8 @@ impl AppWatchManager {
             let mut apps = self.state.apps.lock();
             let matching: Vec<String> = apps
                 .iter()
-                .filter_map(|(id, reg)| case.within(&reg.root, &canonical_dir).then(|| id.clone()))
+                .filter(|(_, reg)| case.within(&reg.root, &canonical_dir))
+                .map(|(id, _)| id.clone())
                 .collect();
             for id in &matching {
                 apps.remove(id);
