@@ -178,6 +178,11 @@ pub(crate) const DOCS: &[EmbeddedDoc] = &[
         "../../../prod-docs/WORKSPACE-APPS.md"
     ),
     doc!(
+        "APP-AUTHORING",
+        "Agent-first Workspace App guide: ops API, CLI, discovery, adapters, UI rules, lifecycle, and tests",
+        "../../../prod-docs/APP-AUTHORING.md"
+    ),
+    doc!(
         "MESH",
         "Peer discovery, trust, and remote routing",
         "../../../prod-docs/MESH.md"

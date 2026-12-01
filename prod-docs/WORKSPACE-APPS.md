@@ -2,6 +2,8 @@
 
 A Domios App is a full-viewport interactive web application scoped to a **Tab**, a **Team**, or **General**, served on an isolated loopback origin and stored in the shared global Apps catalog (`protocol: "domios.app/1"`). Bare workspace-scoped apps are not supported; every app requires an explicit `--icon` and `--description`.
 
+Building an app for agents: `domios docs APP-AUTHORING`.
+
 ## When to use an App vs chat blocks
 
 - **`<ds-html>`** — small self-contained chat widgets (200 KiB max, no network, inline inside a single turn). See `domios docs HTML`.
@@ -188,4 +190,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 11 -->
+<!-- revision: 12 -->
