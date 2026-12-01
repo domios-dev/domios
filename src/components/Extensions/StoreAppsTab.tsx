@@ -164,14 +164,6 @@ function OwnerGlyph({
 }
 
 function appOriginMeta(item: StoreAppItem) {
-  if (item.core) {
-    return (
-      <>
-        <Shield size={13} strokeWidth={1.8} aria-hidden="true" />
-        <span className="store-meta-text" data-testid="store-app-core-badge">Core</span>
-      </>
-    );
-  }
   if (item.bundledByPlugin) {
     return (
       <>
@@ -329,14 +321,14 @@ export function StoreAppsTab({
             if (explicitPeerId) {
               launched = await resolveWorkspaceAppsClient(explicitPeerId).launch(
                 item.slug,
-                item.bundledByPlugin || item.core ? { kind: "general" } : undefined,
+                item.bundledByPlugin ? { kind: "general" } : undefined,
                 item.workspaceId || undefined,
               );
             } else {
               const launchBody: Record<string, unknown> = {
                 slug: item.slug,
               };
-              if (item.bundledByPlugin || item.core) {
+              if (item.bundledByPlugin) {
                 launchBody.scope = { kind: "general" };
                 if (item.workspaceId) launchBody.workspace_id = item.workspaceId;
               } else {
@@ -408,7 +400,7 @@ export function StoreAppsTab({
 
   const removeAppConfirmed = useCallback(
     async (item: StoreAppItem) => {
-      if (item.core || item.bundledByTeam || item.bundledByPlugin) return;
+      if (item.bundledByTeam || item.bundledByPlugin) return;
       setConfirmRemoveApp(null);
       setBusyKey(`remove:${item.id}`);
       setActionError(null);
@@ -648,7 +640,6 @@ export function StoreAppsTab({
                   "data-testid": "store-app-card",
                   "data-app-id": item.id,
                   "data-app-owner-kind": item.ownerKind,
-                  "data-app-core": item.core ? "true" : "false",
                   "data-app-bundled": item.bundledByTeam || item.bundledByPlugin ? "true" : "false",
                   "data-app-bundled-plugin": item.bundledByPlugin ?? undefined,
                   "data-app-status": item.status ?? "idle",
@@ -822,7 +813,7 @@ export function StoreAppsTab({
             : null
         }
         footerDangerAction={
-          selected && !selected.core && !selected.bundledByTeam && !selected.bundledByPlugin
+          selected && !selected.bundledByTeam && !selected.bundledByPlugin
             ? {
                 label: "Remove",
                 testId: "store-app-remove",
@@ -833,13 +824,11 @@ export function StoreAppsTab({
             : null
         }
         footerNote={
-          selected?.core
-            ? "Core app shipped with Domios — fork with `domios app fork` to customize."
-            : selected?.bundledByPlugin
-              ? `Bundled with ${selected.bundledByPluginName ?? selected.bundledByPlugin} — uninstall the plugin to remove.`
-              : selected?.bundledByTeam
-                ? `Bundled with ${selected.bundledByTeamName ?? selected.ownerName} — cannot be removed separately.`
-                : null
+          selected?.bundledByPlugin
+            ? `Bundled with ${selected.bundledByPluginName ?? selected.bundledByPlugin} — uninstall the plugin to remove.`
+            : selected?.bundledByTeam
+              ? `Bundled with ${selected.bundledByTeamName ?? selected.ownerName} — cannot be removed separately.`
+              : null
         }
         dataAttributes={selected ? { "data-app-id": selected.id } : undefined}
       />

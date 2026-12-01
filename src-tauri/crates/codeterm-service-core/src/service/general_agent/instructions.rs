@@ -252,37 +252,17 @@ fn append_capability_hints(mut prompt: String, fragment: Option<&str>) -> String
 }
 
 fn compose_system_prompt(agent: &str) -> String {
-    compose_system_prompt_with_sections(
+    compose_system_prompt_with_plugins(
         agent,
         crate::service::plugin_prompt::built_in_plugins_section().as_deref(),
-        crate::service::workspace_apps::core_prompt::section_for_audience(
-            crate::service::workspace_apps::core_prompt::PromptAudience::Managers,
-        )
-        .as_deref(),
     )
 }
 
-#[cfg(test)]
 fn compose_system_prompt_with_plugins(agent: &str, built_in_plugins: Option<&str>) -> String {
-    compose_system_prompt_with_sections(agent, built_in_plugins, None)
-}
-
-fn compose_system_prompt_with_sections(
-    agent: &str,
-    built_in_plugins: Option<&str>,
-    core_apps: Option<&str>,
-) -> String {
-    let mut primer = crate::prompts::AGENT_CODETERM_PRIMER.to_string();
-    if let Some(section) = built_in_plugins {
-        primer.push('\n');
-        primer.push_str(section);
-        primer.push('\n');
-    }
-    if let Some(section) = core_apps {
-        primer.push('\n');
-        primer.push_str(section);
-        primer.push('\n');
-    }
+    let mut primer = match built_in_plugins {
+        Some(section) => format!("{}\n{section}\n", crate::prompts::AGENT_CODETERM_PRIMER),
+        None => crate::prompts::AGENT_CODETERM_PRIMER.to_string(),
+    };
     primer.push_str("\n\n");
     primer.push_str(crate::service::orchestrator::ROLE_AUTHORITY);
     format!(
@@ -335,7 +315,6 @@ fn unmarked_contract_bounds(existing: &str) -> Option<(usize, usize)> {
     .find_map(|primer| {
         let prelude = existing[..heading].strip_suffix("\n\n---\n\n")?;
         let prelude = without_role_authority(prelude, crate::service::orchestrator::ROLE_AUTHORITY);
-        let prelude = without_core_apps_section(prelude);
         without_built_in_plugins_section(prelude)
             .strip_suffix(primer)
             .map(|notes| notes.len())
@@ -350,8 +329,11 @@ fn without_role_authority<'a>(prelude: &'a str, authority: &str) -> &'a str {
         .unwrap_or(prelude)
 }
 
-fn without_trailing_bullet_section<'a>(prelude: &'a str, heading: &str) -> &'a str {
-    let marker = format!("\n{heading}\n");
+fn without_built_in_plugins_section(prelude: &str) -> &str {
+    let marker = format!(
+        "\n{}\n",
+        codeterm_plugin::agent_prompt_lines::BUILT_IN_PLUGINS_HEADING
+    );
     match prelude.rfind(&marker) {
         Some(index)
             if prelude[index + marker.len()..]
@@ -362,20 +344,6 @@ fn without_trailing_bullet_section<'a>(prelude: &'a str, heading: &str) -> &'a s
         }
         _ => prelude,
     }
-}
-
-fn without_built_in_plugins_section(prelude: &str) -> &str {
-    without_trailing_bullet_section(
-        prelude,
-        codeterm_plugin::agent_prompt_lines::BUILT_IN_PLUGINS_HEADING,
-    )
-}
-
-fn without_core_apps_section(prelude: &str) -> &str {
-    without_trailing_bullet_section(
-        prelude,
-        crate::service::workspace_apps::core_prompt::CORE_APPS_HEADING,
-    )
 }
 
 fn generated_contract_file(existing: &str, contract: &str) -> String {

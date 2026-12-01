@@ -101,7 +101,6 @@ fn opaque_fragments() -> RuntimeFragments<'static> {
     RuntimeFragments {
         primer: "opaque-primer",
         plugins: Some("opaque-plugins"),
-        core_apps: None,
         authority: "opaque-authority",
         context: "opaque-context",
         pad: "opaque-pad",
@@ -388,67 +387,4 @@ fn restored_runtime_worker_keeps_its_saved_persona_once() {
         .unwrap();
     assert_eq!(prompt.matches("opaque-worker-persona").count(), 1);
     assert_eq!(prompt.matches(ROLE_AUTHORITY).count(), 1);
-}
-
-#[test]
-fn runtime_prompt_filters_core_apps_by_manager_vs_worker_audience() {
-    use include_dir::{Dir, DirEntry, File};
-
-    static MGR_ENTRIES: &[DirEntry<'static>] = &[
-        DirEntry::File(File::new(
-            "rt-mgr/domios-app.json",
-            br#"{"title":"Runtime Mgr","description":"Manager board","icon":"layout","audience":"managers"}"#,
-        )),
-        DirEntry::File(File::new("rt-mgr/index.html", b"<html></html>")),
-    ];
-    static ALL_ENTRIES: &[DirEntry<'static>] = &[
-        DirEntry::File(File::new(
-            "rt-all/domios-app.json",
-            br#"{"title":"Runtime All","description":"All-agent helper","icon":"box","audience":"all"}"#,
-        )),
-        DirEntry::File(File::new("rt-all/index.html", b"<html></html>")),
-    ];
-    static ROOT: Dir<'static> = Dir::new(
-        "",
-        &[
-            DirEntry::Dir(Dir::new("rt-mgr", MGR_ENTRIES)),
-            DirEntry::Dir(Dir::new("rt-all", ALL_ENTRIES)),
-        ],
-    );
-
-    let _guard = crate::service::workspace_apps::core_apps::install_for_test(
-        &[
-            (
-                "rt-mgr",
-                "0000000000000000000000000000000000000000000000000000000000000000",
-            ),
-            (
-                "rt-all",
-                "1111111111111111111111111111111111111111111111111111111111111111",
-            ),
-        ],
-        &ROOT,
-    );
-
-    let mut manager_params = SpawnAgentParams {
-        role: Some("Manager".into()),
-        role_profile: Some("planner".into()),
-        ..Default::default()
-    };
-    let manager_prompt = compose_runtime_system_prompt(&mut manager_params).unwrap();
-    assert!(manager_prompt.contains("rt-mgr"));
-    assert!(manager_prompt.contains("rt-all"));
-
-    let mut roleless_params = SpawnAgentParams::default();
-    let roleless_prompt = compose_runtime_system_prompt(&mut roleless_params).unwrap();
-    assert!(roleless_prompt.contains("rt-mgr"));
-    assert!(roleless_prompt.contains("rt-all"));
-
-    let mut worker_params = SpawnAgentParams {
-        role: Some("Worker".into()),
-        ..Default::default()
-    };
-    let worker_prompt = compose_runtime_system_prompt(&mut worker_params).unwrap();
-    assert!(!worker_prompt.contains("rt-mgr"));
-    assert!(worker_prompt.contains("rt-all"));
 }

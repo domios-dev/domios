@@ -39,8 +39,6 @@ pub(super) fn descriptor_to_saved_app(
         bundled_by_team: None,
         bundled_by_plugin: Some(desc.plugin_id.clone()),
         bundled_by_plugin_name: Some(desc.plugin_display_name.clone()),
-        core: false,
-        audience: None,
         title: desc.title.clone(),
         description: desc.description.clone(),
         icon: desc.icon.clone(),

@@ -2,8 +2,6 @@ pub mod app_server;
 pub mod backend;
 pub mod builtin_apps;
 pub mod capabilities;
-pub mod core_apps;
-pub mod core_prompt;
 pub mod fork;
 mod plugin_apps;
 pub mod registry;
@@ -17,7 +15,7 @@ pub mod validation;
 pub use registry::WorkspaceAppsRegistry;
 pub use types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
-    AppForkProvenance, AppScope, BindWorkspaceAppRequest, CapabilityAppEntry, CoreAppAudience,
+    AppForkProvenance, AppScope, BindWorkspaceAppRequest, CapabilityAppEntry,
     ForkWorkspaceAppRequest, ForkWorkspaceAppResponse, InstallWorkspaceAppRequest,
     LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
     SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,

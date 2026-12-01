@@ -334,36 +334,6 @@ fn built_in_plugins_section_follows_the_primer_and_strips_with_the_contract() {
 }
 
 #[test]
-fn core_apps_section_follows_primer_and_plugins_and_strips_with_unmarked_contract() {
-    const PLUGINS: &str = "Built-in plugins:\n- OPAQUE_PLUGIN_LINE_r2";
-    const CORE_APPS: &str = "Core apps:\n- opaque-core (Opaque Core): Visual board — launch: `domios app launch opaque-core --scope <tab|team|general>`";
-    let dir = tempfile::tempdir().unwrap();
-    let role = render_role_contract_at(dir.path(), "opaque-provider", "");
-    let with_both = compose_system_prompt_with_sections(&role, Some(PLUGINS), Some(CORE_APPS));
-    assert!(with_both.find(PLUGINS) < with_both.find(CORE_APPS));
-    assert!(with_both.find(CORE_APPS) < with_both.find(&role));
-
-    let prefix = "OPAQUE_USER_PREFIX\r\n";
-    let suffix = "\nOPAQUE_USER_SUFFIX  \r\n";
-    let rewritten =
-        generated_contract_file(&format!("{prefix}{with_both}{suffix}"), "CURRENT_CONTRACT");
-    assert_eq!(
-        rewritten,
-        format!("{prefix}{GENERATED_START}\nCURRENT_CONTRACT\n{GENERATED_END}{suffix}")
-    );
-
-    let with_core_only = compose_system_prompt_with_sections(&role, None, Some(CORE_APPS));
-    let rewritten_core = generated_contract_file(
-        &format!("{prefix}{with_core_only}{suffix}"),
-        "CURRENT_CONTRACT",
-    );
-    assert_eq!(
-        rewritten_core,
-        format!("{prefix}{GENERATED_START}\nCURRENT_CONTRACT\n{GENERATED_END}{suffix}")
-    );
-}
-
-#[test]
 fn renamed_unmarked_generated_contract_preserves_notes_without_duplicate_body() {
     let dir = tempfile::tempdir().unwrap();
     let original = render_agent_md_at(dir.path(), "codex", "");

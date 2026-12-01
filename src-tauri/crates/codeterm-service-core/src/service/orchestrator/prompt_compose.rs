@@ -107,40 +107,26 @@ pub fn provider_launch_task(
 }
 
 pub(crate) fn agent_system_prompt(assignment: Option<&str>) -> String {
-    agent_system_prompt_with_sections(
+    agent_system_prompt_with_plugins(
         assignment,
         crate::service::plugin_prompt::built_in_plugins_section().as_deref(),
-        crate::service::workspace_apps::core_prompt::section_for_audience(
-            crate::service::workspace_apps::core_prompt::PromptAudience::Managers,
-        )
-        .as_deref(),
     )
 }
 
-fn primer_sections(built_in_plugins: Option<&str>, core_apps: Option<&str>) -> Vec<String> {
+fn primer_sections(built_in_plugins: Option<&str>) -> Vec<String> {
     let mut sections = vec![
         crate::prompts::AGENT_CODETERM_PRIMER.trim().to_string(),
         crate::prompts::AGENT_ROUTING_CONTRACT.trim().to_string(),
     ];
     sections.extend(built_in_plugins.map(str::to_string));
-    sections.extend(core_apps.map(str::to_string));
     sections
 }
 
-#[cfg(test)]
 fn agent_system_prompt_with_plugins(
     assignment: Option<&str>,
     built_in_plugins: Option<&str>,
 ) -> String {
-    agent_system_prompt_with_sections(assignment, built_in_plugins, None)
-}
-
-fn agent_system_prompt_with_sections(
-    assignment: Option<&str>,
-    built_in_plugins: Option<&str>,
-    core_apps: Option<&str>,
-) -> String {
-    let mut sections = primer_sections(built_in_plugins, core_apps);
+    let mut sections = primer_sections(built_in_plugins);
     sections.extend([
         crate::prompts::UTILITY_TAB_GUIDANCE.trim().to_string(),
         crate::prompts::AGENT_PAD_RULE.trim().to_string(),
@@ -171,44 +157,21 @@ fn worker_agent_system_prompt_from_identity(
     role_profile: Option<&str>,
     team_id: Option<&str>,
 ) -> String {
-    worker_agent_system_prompt_with_sections(
+    worker_agent_system_prompt_with_plugins(
         identity,
         assignment,
         role_profile,
         team_id,
         crate::service::plugin_prompt::built_in_plugins_section().as_deref(),
-        crate::service::workspace_apps::core_prompt::section_for_audience(
-            crate::service::workspace_apps::core_prompt::PromptAudience::Workers,
-        )
-        .as_deref(),
     )
 }
 
-#[cfg(test)]
 fn worker_agent_system_prompt_with_plugins(
     identity: Option<&str>,
     assignment: &str,
     role_profile: Option<&str>,
     team_id: Option<&str>,
     built_in_plugins: Option<&str>,
-) -> String {
-    worker_agent_system_prompt_with_sections(
-        identity,
-        assignment,
-        role_profile,
-        team_id,
-        built_in_plugins,
-        None,
-    )
-}
-
-fn worker_agent_system_prompt_with_sections(
-    identity: Option<&str>,
-    assignment: &str,
-    role_profile: Option<&str>,
-    team_id: Option<&str>,
-    built_in_plugins: Option<&str>,
-    core_apps: Option<&str>,
 ) -> String {
     let mut sections = vec![crate::service::persona::guidance_for(
         crate::service::persona::Occasion::WorkerLaunchIdentity,
@@ -217,7 +180,7 @@ fn worker_agent_system_prompt_with_sections(
         role_profile,
         identity,
     )];
-    sections.extend(primer_sections(built_in_plugins, core_apps));
+    sections.extend(primer_sections(built_in_plugins));
     sections.push(crate::prompts::WORKER_CODETERM_CONTEXT.trim().to_string());
     sections.push(crate::prompts::AGENT_PAD_RULE.trim().to_string());
     sections.push(crate::prompts::RICH_RENDERING_GUIDANCE.trim().to_string());

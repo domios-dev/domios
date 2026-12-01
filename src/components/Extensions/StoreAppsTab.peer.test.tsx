@@ -19,7 +19,6 @@ import { appCardTarget } from "../Apps/appCardDropModel";
 import { useAppScopeDrop } from "../Apps/useAppScopeDrop";
 import { SharedSidebarDnd, SidebarDnd, SortableRow } from "../Sidebar/sortable";
 import { ExtensionsView } from "./ExtensionsView";
-import { buildStoreAppItems, filterFlatStoreApps } from "./storeModel";
 import { StoreAppsTab, type StoreAppsData } from "./StoreAppsTab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -508,67 +507,5 @@ describe("Store Apps tab and card drag for an observed remote peer", () => {
     expect(peerLaunch).toHaveBeenCalledExactlyOnceWith("mesh-board", expectedScope, REMOTE_WS_ID);
     expect(localCalls).toEqual([]);
     expect(workspaceAppsSelectionStore.get().activeAppPeerId).toBe(PEER_ID);
-  });
-
-  it("renders a core app with a Core badge, searchable as core, and no Remove action", async () => {
-    const coreSaved: SavedWorkspaceApp = {
-      id: "core:canvas",
-      slug: "canvas",
-      workspace_id: REMOTE_GENERAL_WS_ID,
-      scope: { kind: "general" },
-      installed_scopes: [{ kind: "general" }],
-      core: true,
-      audience: "managers",
-      title: "Canvas",
-      description: "Collaborative visual board",
-      icon: "layout",
-      source: { kind: "core", slug: "canvas", entry: "index.html" },
-      protocol_version: 1,
-      created_at: 0,
-      updated_at: 0,
-    };
-    const modelItems = buildStoreAppItems(
-      { active: [], saved: [coreSaved] },
-      { workspaces: [], teams: [], tabs: {}, activeWorkspaceId: null },
-    );
-    expect(modelItems).toHaveLength(1);
-    expect(modelItems[0].core).toBe(true);
-    expect(filterFlatStoreApps(modelItems, "all", "core")).toHaveLength(1);
-
-    const data: StoreAppsData = {
-      response: { active: [], saved: [coreSaved] },
-      loading: false,
-      loaded: true,
-      error: null,
-      refresh: async () => {},
-    };
-    let selectedId: string | null = null;
-    const renderTab = async () => {
-      await act(async () => {
-        root.render(
-          <StoreAppsTab
-            data={data}
-            peerId={PEER_ID}
-            filter="all"
-            query=""
-            onClearSearch={() => {}}
-            onShowAll={() => {}}
-            selectedId={selectedId}
-            onSelectId={(id) => {
-              selectedId = id;
-            }}
-          />,
-        );
-      });
-    };
-    await renderTab();
-    const card = host.querySelector<HTMLElement>('[data-testid="store-app-card"]');
-    expect(card?.getAttribute("data-app-core")).toBe("true");
-    expect(card?.querySelector('[data-testid="store-app-core-badge"]')?.textContent).toBe("Core");
-
-    selectedId = coreSaved.id;
-    await renderTab();
-    expect(host.querySelector('[data-testid="store-app-remove"]')).toBeNull();
-    expect(host.textContent).toContain("domios app fork");
   });
 });
