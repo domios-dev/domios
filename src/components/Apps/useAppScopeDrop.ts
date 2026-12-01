@@ -5,6 +5,7 @@ import { normalizeAppPeerId } from "../../lib/workspaceAppsClient";
 import type { SortableGroupData } from "../Sidebar/sidebarReorderModel";
 import { appCardTarget, isAppCardDrag } from "./appCardDropModel";
 import { detachedAppDragStore, detachedOwnerTarget, useDetachedAppDrag } from "./detachedAppDragStore";
+import { isSidebarAppDropTargetAllowed } from "./sidebarAppDropModel";
 import "./appCardDrag.css";
 
 export function useAppScopeDrop(
@@ -31,7 +32,16 @@ export function useAppScopeDrop(
     }),
     [explicitPeerId, scopeKey, scope, workspaceId, onAppCardDrop],
   );
-  const ready = !disabled && isAppCardDrag(card) && Boolean(appCardTarget("scope", scopeData, card.source, { peerId: card.peerId }));
+  const cardReady = !disabled && isAppCardDrag(card) && Boolean(appCardTarget("scope", scopeData, card.source, { peerId: card.peerId }));
+  const rowData = !isAppCardDrag(card) ? (card as SortableGroupData | undefined) : undefined;
+  const rowReady = !disabled && rowData?.group === "app" && isSidebarAppDropTargetAllowed({
+    activeScope: rowData.appScope,
+    activePeerId: rowData.peerId,
+    activeSource: rowData.appSource,
+    targetScope: scope,
+    targetPeerId: explicitPeerId,
+  });
+  const ready = cardReady || rowReady;
   const detachedReady =
     !disabled &&
     !explicitPeerId &&

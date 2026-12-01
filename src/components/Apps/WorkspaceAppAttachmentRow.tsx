@@ -1,6 +1,13 @@
 import { useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { resolveAppScope, type ActiveAppInstance } from "../../lib/workspaceApps";
+import { reducedMotion } from "../../lib/appearanceMotion";
+import {
+  normalizeAppPeerId,
+  resolveAppScope,
+  shouldBreatheDot,
+  useWorkspaceAppsPending,
+  type ActiveAppInstance,
+} from "../../lib/workspaceApps";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
@@ -42,11 +49,17 @@ export function WorkspaceAppAttachmentRow({
   const rowRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const windowMode = useWorkspaceAppWindowMode(app.app_id);
-  const isDetached = windowMode === "detached";
+  const pending = useWorkspaceAppsPending();
+  const stopping = pending.stoppingAppIds.has(app.app_id);
+  const rowState = stopping ? "stopping" : "running";
+  const breathing = shouldBreatheDot(rowState, reducedMotion());
+  const explicitPeerId = normalizeAppPeerId(peerId);
+  const isDetached = !explicitPeerId && windowMode === "detached";
   const inlineGlyph = touchMode || isActive;
   const tabText = pickUiFontScaleValue(uiFontScale, ["text-[10px]", "text-[10.5px]", "text-xs", "text-sm"]);
   const resolvedScope = resolveAppScope(app);
   const controllerTabId = resolvedScope.kind === "tab" ? resolvedScope.tab_id : app.controller_tab_id;
+  const effectiveScope = controllerTabId ? { kind: "tab" as const, tab_id: controllerTabId } : resolvedScope;
   const transcript = useLiveTranscriptHost();
   const isLiveTranscript = isLiveTranscriptApp(app);
   const liveIndicator =
@@ -57,7 +70,9 @@ export function WorkspaceAppAttachmentRow({
   const menuItems = buildRunningAppMenuItems({
     app,
     workspaceId: app.workspace_id || workspaceId,
-    peerId,
+    scope: effectiveScope,
+    peerId: explicitPeerId,
+    stopping,
     onStop: onClose,
   });
 
@@ -67,6 +82,7 @@ export function WorkspaceAppAttachmentRow({
       data-testid="workspace-app-attachment-row"
       data-app-id={app.app_id}
       data-variant="attachment"
+      data-state={rowState}
       data-detached={isDetached ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined}
       aria-description={isDetached ? "Open in its own window" : undefined}
@@ -79,10 +95,11 @@ export function WorkspaceAppAttachmentRow({
       <button
         type="button"
         aria-current={isActive ? "page" : undefined}
-        aria-label={app.title}
+        aria-label={stopping ? `${app.title}, stopping` : app.title}
+        aria-busy={stopping ? "true" : undefined}
         aria-description={isDetached ? "Open in its own window" : undefined}
         title={isDetached ? undefined : app.title}
-        onClick={() => onOpen(app.workspace_id || workspaceId, app.app_id)}
+        onClick={() => { if (!stopping) onOpen(app.workspace_id || workspaceId, app.app_id); }}
         className={`sidebar-tab-activation flex flex-1 items-center min-w-0 relative z-[1] border-0 bg-transparent p-0 text-left text-inherit font-inherit cursor-pointer ${
           touchMode ? "gap-2.5" : "gap-2"
         }`}
@@ -102,7 +119,17 @@ export function WorkspaceAppAttachmentRow({
             >
               {app.title}
             </span>
-            {liveIndicator !== "off" && (
+            {stopping ? (
+              <span className="scoped-app-running" data-testid="scoped-app-running" data-state="stopping">
+                <span
+                  className="scoped-app-running-dot"
+                  data-testid="scoped-app-running-dot"
+                  data-breathing={breathing ? "true" : undefined}
+                  aria-hidden="true"
+                />
+                <span>stopping</span>
+              </span>
+            ) : liveIndicator !== "off" && (
               <span
                 className="workspace-app-attachment-live-dot"
                 data-testid="live-transcript-row-dot"
@@ -168,11 +195,28 @@ export function WorkspaceAppAttachmentRow({
       id={`${APP_PREFIX}${app.app_id}`}
       data={{
         group: "app",
-        groupKey: peerId ? `${peerId}:tab:${controllerTabId ?? ""}` : `tab:${controllerTabId ?? ""}`,
+        groupKey: explicitPeerId ? `${explicitPeerId}:tab:${controllerTabId ?? ""}` : `tab:${controllerTabId ?? ""}`,
         workspaceId: app.workspace_id || workspaceId,
-        ...(peerId ? { peerId } : {}),
+        ...(explicitPeerId ? { peerId: explicitPeerId } : {}),
         controllerTabId,
-        appScope: controllerTabId ? { kind: "tab", tab_id: controllerTabId } : resolvedScope,
+        appScope: effectiveScope,
+        appRowKind: "running",
+        appTitle: app.title,
+        appIcon: app.icon ?? null,
+        appSource: app.source,
+        appDragSource: {
+          kind: "running",
+          appId: app.app_id,
+          slug: app.slug ?? null,
+          title: app.title,
+          icon: app.icon ?? null,
+          source: app.source,
+          scope: effectiveScope,
+          workspaceId: app.workspace_id || workspaceId,
+          peerId: explicitPeerId,
+          bundledByTeam: app.bundled_by_team ?? null,
+          installedInSourceScope: false,
+        },
       }}
     >
       {row}

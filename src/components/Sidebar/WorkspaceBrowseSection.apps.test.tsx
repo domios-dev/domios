@@ -264,7 +264,7 @@ describe("Observed remote workspace apps", () => {
     const teamAppsSection = host.querySelector('[data-testid="team-apps-section"]');
     expect(teamAppsSection).not.toBeNull();
     expect(teamAppsSection?.querySelector('[data-testid="scoped-app-row"][data-app-id="app-rog-team"]')).not.toBeNull();
-    expect(teamAppsSection?.querySelector('[data-testid="scoped-app-row"][data-app-slug="team-board"]')).not.toBeNull();
+    expect(teamAppsSection?.querySelector('[data-testid="scoped-app-row"][data-app-slug="team-board"]')).toBeNull();
 
     await act(async () => {
       boundRow?.querySelector<HTMLButtonElement>('button[aria-label="Codex Preview"]')?.click();

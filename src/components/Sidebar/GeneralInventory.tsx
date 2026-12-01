@@ -18,7 +18,9 @@ import { useGeneralJobs } from "./useGeneralJobs";
 import { isJobRunning, jobStateLabel, mergedJobId, type MergedJob } from "../Jobs/jobsModel";
 import { openTabJob } from "../Jobs/useTabJobs";
 import {
-  useGeneralApps,
+  filterAppsByScope,
+  scopeAgentTabIds,
+  useAllApps,
   type ActiveAppInstance,
   type SavedWorkspaceApp,
 } from "../../lib/workspaceApps";
@@ -69,6 +71,7 @@ export interface GeneralInventoryProps {
 export interface GeneralInventoryAppsProp {
   active: readonly ActiveAppInstance[];
   saved: readonly SavedWorkspaceApp[];
+  allActive?: readonly ActiveAppInstance[];
 }
 
 export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, apps, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
@@ -91,13 +94,16 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
       icon={row.schedule ? <Clock3 size={11} aria-hidden="true" /> : <Circle size={7} fill="currentColor" aria-hidden="true" />}
       onOpen={() => setDrawer({ kind: "service", id: row.resource.id, sourcePeerId: row.resource.source_peer_id ?? row.resource.source_peer })} />
   </li>);
+  const generalAgentTabIds = scopeAgentTabIds({ kind: "general" }, tabs);
   return <div className="min-w-0">
     <ScopedAppsSidebarSection
       scope={{ kind: "general" }}
       workspaceId={generalWorkspaceId}
       sectionLabel="Apps"
       active={apps?.active ?? EMPTY_ACTIVE_APPS}
-      saved={EMPTY_SAVED_APPS}
+      saved={apps?.saved ?? EMPTY_SAVED_APPS}
+      allActive={apps?.allActive ?? apps?.active ?? EMPTY_ACTIVE_APPS}
+      scopeTabIds={generalAgentTabIds}
       touchMode={touchMode}
       testId="general-apps-section"
     />
@@ -138,6 +144,7 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
 export function GeneralInventory(props: GeneralInventoryProps) {
   const inventory = useMeshData(0);
   const { jobs, failed, refresh } = useGeneralJobs(props.workspaces, props.generalWorkspaceId);
-  const generalApps = useGeneralApps();
-  return <GeneralInventorySections {...props} inventory={inventory} jobs={jobs} apps={{ active: generalApps.active, saved: generalApps.saved }} jobsFailed={failed} onJobsChanged={refresh} />;
+  const allApps = useAllApps();
+  const generalApps = filterAppsByScope(allApps.active, allApps.saved, { kind: "general" });
+  return <GeneralInventorySections {...props} inventory={inventory} jobs={jobs} apps={{ active: generalApps.active, saved: generalApps.saved, allActive: allApps.active }} jobsFailed={failed} onJobsChanged={refresh} />;
 }

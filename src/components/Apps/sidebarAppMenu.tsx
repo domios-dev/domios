@@ -3,15 +3,20 @@ import { ArrowDownLeft, Copy, ExternalLink, PanelRight, Play, RotateCw, Square, 
 import { publishNotice } from "../../lib/notices";
 import { relayTarget } from "../../lib/webApi";
 import {
+  canRemoveAppFromScope,
   closeWorkspaceApp,
-  deleteSavedWorkspaceApp,
   getLocalWorkspaceAppOrigin,
   normalizeAppPeerId,
   peekLocalWorkspaceAppOrigin,
   reloadWorkspaceApp,
   resolveAppScope,
+  sidebarScopeRemoveLabel,
+  sidebarScopeStopAndRemoveLabel,
+  uninstallWorkspaceApp,
+  workspaceAppsPendingStore,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
+  type AppScope,
 } from "../../lib/workspaceApps";
 import type { DropdownMenuEntry } from "../shared/DropdownMenu";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
@@ -116,6 +121,16 @@ async function copyWorkspaceAppUrl(app: ActiveAppInstance, peerId?: string | nul
   }
 }
 
+function rawErrorDetail(err: unknown): string {
+  if (err instanceof Error) return err.message || err.name;
+  const text = String(err ?? "").trim();
+  return text || "Unknown error";
+}
+
+export function formatSidebarStopErrorTitle(title: string | undefined): string {
+  return `Couldn't stop ${title?.trim() || "app"}.`;
+}
+
 export function formatStopAppError(title: string | undefined, err: unknown): string {
   const name = title?.trim() || "app";
   const raw = err instanceof Error ? err.message : String(err ?? "");
@@ -135,7 +150,9 @@ export async function stopWorkspaceAppById(
   appId: string,
   title?: string,
   closeFn: (id: string) => Promise<void> = closeWorkspaceApp,
+  options?: { conciseTitle?: boolean },
 ): Promise<boolean> {
+  workspaceAppsPendingStore.markStopping(appId);
   try {
     await closeFn(appId);
     markRememberedDetachedState(appId, false);
@@ -148,19 +165,56 @@ export async function stopWorkspaceAppById(
       kind: "toast",
       severity: "Error",
       id: `workspace-app-stop:${appId}`,
-      title: formatStopAppError(title, err),
+      title: options?.conciseTitle ? formatSidebarStopErrorTitle(title) : formatStopAppError(title, err),
+      detail: rawErrorDetail(err),
+    });
+    return false;
+  } finally {
+    workspaceAppsPendingStore.clearStopping(appId);
+  }
+}
+
+export function stopSidebarWorkspaceApp(
+  appId: string,
+  title?: string,
+  peerId?: string | null,
+): Promise<boolean> {
+  const normalizedPeerId = normalizeAppPeerId(peerId);
+  return stopWorkspaceAppById(
+    appId,
+    title,
+    normalizedPeerId ? (id) => closeWorkspaceApp(id, normalizedPeerId) : closeWorkspaceApp,
+    { conciseTitle: true },
+  );
+}
+
+export async function removeSidebarAppFromScope(
+  slug: string,
+  scope: AppScope,
+  title?: string,
+): Promise<boolean> {
+  try {
+    await uninstallWorkspaceApp(slug, scope);
+    return true;
+  } catch (err) {
+    publishNotice({
+      kind: "toast",
+      severity: "Error",
+      id: `workspace-app-remove:${slug}`,
+      title: `Couldn't remove ${title?.trim() || "app"}.`,
+      detail: rawErrorDetail(err),
     });
     return false;
   }
 }
 
-function stopWorkspaceApp(appId: string, title?: string, peerId?: string | null): void {
-  const normalizedPeerId = normalizeAppPeerId(peerId);
-  void stopWorkspaceAppById(
-    appId,
-    title,
-    normalizedPeerId ? (id) => closeWorkspaceApp(id, normalizedPeerId) : closeWorkspaceApp,
-  );
+export async function stopAndRemoveSidebarApp(
+  app: ActiveAppInstance,
+  scope: AppScope,
+): Promise<boolean> {
+  const stopped = await stopSidebarWorkspaceApp(app.app_id, app.title);
+  if (!stopped || !app.slug) return false;
+  return removeSidebarAppFromScope(app.slug, scope, app.title);
 }
 
 function showDetachedWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
@@ -191,16 +245,27 @@ function returnDetachedAppToDomios(app: ActiveAppInstance, workspaceId: string):
 export function buildRunningAppMenuItems({
   app,
   workspaceId,
+  scope,
   peerId,
+  bundledByTeam,
+  installedInScope = false,
+  stopping = false,
   onStop,
+  onStopAndRemove,
 }: {
   app: ActiveAppInstance;
   workspaceId: string;
+  scope?: AppScope;
   peerId?: string | null;
+  bundledByTeam?: string | null;
+  installedInScope?: boolean;
+  stopping?: boolean;
   onStop?: (appId: string) => void;
+  onStopAndRemove?: () => void;
 }): DropdownMenuEntry[] {
   const normalizedPeerId = normalizeAppPeerId(peerId);
   const targetWorkspaceId = app.workspace_id || workspaceId;
+  const effectiveScope = scope ?? resolveAppScope(app);
   const isDetached = !normalizedPeerId && workspaceAppWindowStore.isDetached(app.app_id);
   const items: DropdownMenuEntry[] = [
     {
@@ -257,29 +322,60 @@ export function buildRunningAppMenuItems({
       label: "Stop app",
       icon: <Square size={12} strokeWidth={1.8} aria-hidden="true" />,
       danger: true,
+      disabled: stopping,
       "data-testid": "app-menu-stop",
       onClick: () => {
         if (onStop) onStop(app.app_id);
-        else stopWorkspaceApp(app.app_id, app.title, normalizedPeerId);
+        else void stopSidebarWorkspaceApp(app.app_id, app.title, normalizedPeerId);
       },
     },
   );
+
+  const stopRemoveLabel = sidebarScopeStopAndRemoveLabel(effectiveScope);
+  if (
+    stopRemoveLabel &&
+    canRemoveAppFromScope({
+      scope: effectiveScope,
+      peerId: normalizedPeerId,
+      slug: app.slug ?? null,
+      bundledByTeam: bundledByTeam ?? app.bundled_by_team,
+      installedInScope,
+    })
+  ) {
+    items.push({
+      label: stopRemoveLabel,
+      icon: <Trash2 size={12} strokeWidth={1.8} aria-hidden="true" />,
+      danger: true,
+      disabled: stopping,
+      "data-testid": "app-menu-stop-remove",
+      onClick: () => {
+        if (onStopAndRemove) onStopAndRemove();
+        else void stopAndRemoveSidebarApp(app, effectiveScope);
+      },
+    });
+  }
 
   return items;
 }
 
 export function buildSavedAppMenuItems({
   slug,
-  workspaceId,
+  title,
+  scope,
   peerId,
+  bundledByTeam,
   launching,
   onLaunch,
+  onRemove,
 }: {
   slug: string | null;
-  workspaceId: string;
+  title?: string;
+  scope?: AppScope;
   peerId?: string | null;
+  bundledByTeam?: string | null;
   launching: boolean;
   onLaunch: () => void;
+  onRemove?: () => void;
 }): DropdownMenuEntry[] {
   const normalizedPeerId = normalizeAppPeerId(peerId);
   const items: DropdownMenuEntry[] = [
@@ -292,16 +388,29 @@ export function buildSavedAppMenuItems({
     },
   ];
 
-  if (slug) {
+  const removeLabel = scope ? sidebarScopeRemoveLabel(scope) : null;
+  if (
+    scope &&
+    removeLabel &&
+    slug &&
+    canRemoveAppFromScope({
+      scope,
+      peerId: normalizedPeerId,
+      slug,
+      bundledByTeam,
+      installedInScope: true,
+    })
+  ) {
     items.push(
       { separator: true, key: "saved-app-danger-sep" },
       {
-        label: "Delete saved app",
+        label: removeLabel,
         icon: <Trash2 size={12} strokeWidth={1.8} aria-hidden="true" />,
         danger: true,
-        "data-testid": "app-menu-delete",
+        "data-testid": "app-menu-remove",
         onClick: () => {
-          void deleteSavedWorkspaceApp(slug, workspaceId, normalizedPeerId).catch(() => undefined);
+          if (onRemove) onRemove();
+          else void removeSidebarAppFromScope(slug, scope, title);
         },
       },
     );

@@ -23,6 +23,8 @@
   border-radius: calc(10px * var(--ct-roundness, 1)); color: var(--ct-accent);
   background: color-mix(in srgb, var(--ct-accent) 12%, var(--ct-bg));
 }
+.app-card-drag-preview.is-stopped > span:last-child { color: var(--ct-muted-fg); }
+.app-card-drag-preview.is-stopped .app-card-drag-preview-icon { opacity: 0.6; }
 [data-app-card-target] {
   background: color-mix(in srgb, var(--ct-accent) 4%, transparent);
   transition: outline-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;

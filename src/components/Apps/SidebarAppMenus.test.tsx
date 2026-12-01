@@ -131,6 +131,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     const reloadSpy = vi.fn(async () => runningApp);
     const closeSpy = vi.fn(async () => undefined);
     const launchSpy = vi.fn(async () => launchedApp);
+    const uninstallSpy = vi.fn(async () => undefined);
     const deleteSavedSpy = vi.fn(async () => undefined);
     const onOpenApp = vi.fn();
     const writeTextSpy = vi.fn(async () => undefined);
@@ -144,6 +145,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
       reload: reloadSpy,
       close: closeSpy,
       launch: launchSpy,
+      uninstall: uninstallSpy,
       deleteSaved: deleteSavedSpy,
     });
     __seedAllAppsForTest({ active: [runningApp], saved: [savedApp, savedDeleteApp] });
@@ -221,17 +223,20 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     expect(launchSpy).toHaveBeenCalledWith("saved-tool", { kind: "team", team_id: "team-alpha" }, "ws-1");
     expect(onOpenApp).toHaveBeenCalledWith("ws-1", "app-launched-2");
 
-    const deleteRow = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"][data-app-slug="saved-delete"]');
-    const deleteTrigger = deleteRow?.querySelector<HTMLButtonElement>('button[aria-label="App actions for Delete Me Tool"]') ?? null;
-    await openMenuTrigger(deleteTrigger);
-    const deleteItem = document.querySelector<HTMLButtonElement>('[data-testid="app-menu-delete"]');
-    expect(deleteItem?.getAttribute("data-danger")).toBe("true");
+    const removeRow = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"][data-app-slug="saved-delete"]');
+    const removeTrigger = removeRow?.querySelector<HTMLButtonElement>('button[aria-label="App actions for Delete Me Tool"]') ?? null;
+    await openMenuTrigger(removeTrigger);
+    expect(document.querySelector('[data-testid="app-menu-delete"]')).toBeNull();
+    const removeItem = document.querySelector<HTMLButtonElement>('[data-testid="app-menu-remove"]');
+    expect(removeItem?.textContent?.trim()).toBe("Remove from Team");
+    expect(removeItem?.getAttribute("data-danger")).toBe("true");
     await act(async () => {
-      deleteItem?.click();
+      removeItem?.click();
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(deleteSavedSpy).toHaveBeenCalledWith("saved-delete");
+    expect(uninstallSpy).toHaveBeenCalledWith("saved-delete", { kind: "team", team_id: "team-alpha" });
+    expect(deleteSavedSpy).not.toHaveBeenCalled();
     expect(onOpenApp).toHaveBeenCalledTimes(1);
   });
 

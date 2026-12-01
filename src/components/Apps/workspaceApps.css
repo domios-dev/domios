@@ -95,6 +95,7 @@
   background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
   color: var(--ct-muted-fg);
   flex-shrink: 0;
+  transition: opacity 160ms var(--ct-ease-decel, cubic-bezier(0, 0, 0.2, 1));
 }
 
 .scoped-app-title {
@@ -105,6 +106,15 @@
   white-space: nowrap;
   font-size: 11px;
   color: var(--ct-fg);
+  transition: color 160ms var(--ct-ease-decel, cubic-bezier(0, 0, 0.2, 1));
+}
+
+.scoped-app-row[data-state="stopped"] .scoped-app-title {
+  color: var(--ct-muted-fg);
+}
+
+.scoped-app-row[data-state="stopped"] .scoped-app-icon-tile {
+  opacity: 0.6;
 }
 
 .scoped-app-running {
@@ -123,6 +133,21 @@
   border-radius: 999px;
   background: var(--ct-green);
   flex-shrink: 0;
+}
+
+.scoped-app-running-dot[data-breathing="true"] {
+  animation: ct-run-breathe 1.6s var(--ct-ease-liquid-breathe, cubic-bezier(0.42, 0, 0.58, 1)) infinite;
+}
+
+@media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .scoped-app-running-dot[data-breathing="true"] {
+    animation: none;
+  }
+
+  .scoped-app-icon-tile,
+  .scoped-app-title {
+    transition: none;
+  }
 }
 
 .scoped-app-row-menu {

@@ -8,7 +8,16 @@ import {
 import { flushSync } from "react-dom";
 import { useDraggable, type DraggableAttributes } from "@dnd-kit/core";
 import { markAppCardArrival } from "./useAppCardDropAnimation";
-import { bindWorkspaceApp, installWorkspaceApp, launchWorkspaceApp, uninstallWorkspaceApp, workspaceAppsSelectionStore, type AppScope } from "../../lib/workspaceApps";
+import {
+  bindWorkspaceApp,
+  installWorkspaceApp,
+  launchWorkspaceApp,
+  parseAppAlreadyRunningError,
+  refreshAllApps,
+  uninstallWorkspaceApp,
+  workspaceAppsSelectionStore,
+  type AppScope,
+} from "../../lib/workspaceApps";
 import { normalizeAppPeerId } from "../../lib/workspaceAppsClient";
 import { appCardDropError, resolveAppCardDrop, type AppCardSource, type AppCardDragData } from "./appCardDropModel";
 import "./appCardDrag.css";
@@ -73,9 +82,25 @@ export function useAppCardDrag({ dragId, source, workspaceId, peerId, onError }:
         workspaceAppsSelectionStore.openApp(app.workspace_id || targetWorkspaceId || workspaceId, app.app_id, effectivePeerId);
       });
       markAppCardArrival(app.app_id);
-    } catch {
+    } catch (error) {
+      const conflict = parseAppAlreadyRunningError(error);
       if (installed && action.kind === "install-launch") {
-        try { await uninstallWorkspaceApp(action.slug, scope, effectivePeerId); } catch { onError(appCardDropError(source, true)); return; }
+        try {
+          await uninstallWorkspaceApp(action.slug, scope, effectivePeerId);
+        } catch {
+          if (!conflict) {
+            onError(appCardDropError(source, true));
+            return;
+          }
+        }
+      }
+      if (conflict) {
+        await refreshAllApps(effectivePeerId);
+        flushSync(() => {
+          onSuccess?.();
+          workspaceAppsSelectionStore.openApp(targetWorkspaceId || workspaceId, conflict.app_id, effectivePeerId);
+        });
+        return;
       }
       onError(appCardDropError(source));
     } finally {
