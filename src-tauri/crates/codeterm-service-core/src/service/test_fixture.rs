@@ -759,6 +759,7 @@ impl Drop for ServiceFixture {
         for reaper in reapers {
             reaper.reap_in_background();
         }
+        self.service.revoke_all_tab_credentials();
     }
 }
 
