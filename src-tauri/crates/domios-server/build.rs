@@ -1,4 +1,6 @@
 mod build_frontend;
+#[path = "../../build/core_app_bundles.rs"]
+mod core_app_bundles;
 #[path = "../../build/plugin_bundles.rs"]
 mod plugin_bundles;
 
@@ -25,6 +27,7 @@ fn main() {
     );
     println!("cargo:rustc-env=DOMIOS_VERSION={version}");
     plugin_bundles::generate_system_plugin_hashes(&app);
+    core_app_bundles::generate_core_app_bundles(&app);
     for (key, args) in [
         ("BUILD_SHA", vec!["rev-parse", "HEAD"]),
         ("BUILD_HASH", vec!["rev-parse", "--short", "HEAD"]),

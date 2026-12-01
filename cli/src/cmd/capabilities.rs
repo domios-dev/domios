@@ -147,6 +147,7 @@ fn render_apps(value: &Value) -> String {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
         let editable = app.get("editable").and_then(Value::as_bool).unwrap_or(true);
+        let is_core = app.get("core").and_then(Value::as_bool).unwrap_or(false);
         let fork_hint = app
             .get("fork_hint")
             .and_then(Value::as_str)
@@ -172,6 +173,11 @@ fn render_apps(value: &Value) -> String {
         }
         if editable {
             line.push_str("  editable");
+        } else if is_core {
+            match fork_hint {
+                Some(hint) => line.push_str(&format!("  core (fork to modify: `{hint}`)")),
+                None => line.push_str("  core"),
+            }
         } else if let Some(hint) = fork_hint {
             line.push_str(&format!("  bundled (fork to modify: `{hint}`)"));
         } else {
@@ -310,6 +316,18 @@ mod tests {
                     "editable": false,
                     "fork_hint": "domios app fork minimal-tool",
                     "launch": "domios app launch minimal-tool --scope team|general|tab"
+                },
+                {
+                    "slug": "canvas",
+                    "title": "Canvas",
+                    "description": "Core visual board",
+                    "core": true,
+                    "when": ["draw diagram"],
+                    "installed_scopes": ["general"],
+                    "running": [],
+                    "editable": false,
+                    "fork_hint": "domios app fork canvas",
+                    "launch": "domios app launch canvas --scope team|general|tab"
                 }
             ]
         }));
@@ -338,5 +356,11 @@ mod tests {
         assert!(!minimal_line.contains("cli:"));
         assert!(!minimal_line.contains("skill:"));
         assert!(minimal_line.contains("domios app launch minimal-tool --scope team|general|tab"));
+
+        let core_line = out
+            .lines()
+            .find(|line| line.starts_with("app canvas (Canvas)"))
+            .expect("core app line");
+        assert!(core_line.contains("core (fork to modify: `domios app fork canvas`)"));
     }
 }

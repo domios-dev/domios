@@ -3,11 +3,24 @@ export type AppScope =
   | { kind: "team"; team_id: string }
   | { kind: "general" };
 
+export type CoreAppAudience = "managers" | "all";
+
+export interface AppCliSpec {
+  command: string;
+  help?: string | null;
+}
+
+export interface AppForkProvenance {
+  slug: string;
+  revision: number;
+}
+
 export type WorkspaceAppSource =
   | { kind: "dir"; path: string; entry?: string }
   | { kind: "url"; url: string; watch_path?: string }
   | { kind: "backend" }
-  | { kind: "builtin"; id: string };
+  | { kind: "builtin"; id: string }
+  | { kind: "core"; slug: string; entry?: string };
 
 export interface AppBackendSpec {
   command: string;
@@ -43,6 +56,12 @@ export interface SavedWorkspaceApp {
   bundled_by_team?: string | null;
   bundled_by_plugin?: string | null;
   bundled_by_plugin_name?: string | null;
+  core?: boolean;
+  audience?: CoreAppAudience | null;
+  when?: string[];
+  cli?: AppCliSpec | null;
+  skill?: string | null;
+  forked_from?: AppForkProvenance | null;
   installed_scopes?: AppScope[];
   created_at: number;
   updated_at: number;
@@ -67,6 +86,12 @@ export interface ActiveAppInstance {
   bundled_by_team?: string | null;
   bundled_by_plugin?: string | null;
   bundled_by_plugin_name?: string | null;
+  core?: boolean;
+  audience?: CoreAppAudience | null;
+  when?: string[];
+  cli?: AppCliSpec | null;
+  skill?: string | null;
+  forked_from?: AppForkProvenance | null;
   installed_scopes?: AppScope[];
   revision: number;
   state?: unknown;

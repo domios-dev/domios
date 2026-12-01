@@ -26,6 +26,8 @@ fn saved_fixture(
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        core: false,
+        audience: None,
         title: format!("Title {slug}"),
         description: format!("Desc {slug}"),
         icon: "box".to_string(),
