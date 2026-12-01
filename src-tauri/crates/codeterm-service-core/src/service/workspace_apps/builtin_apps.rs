@@ -115,6 +115,8 @@ fn descriptor_to_saved_app(
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        core: false,
+        audience: None,
         title: desc.title.to_string(),
         description: desc.description.to_string(),
         icon: desc.icon.to_string(),

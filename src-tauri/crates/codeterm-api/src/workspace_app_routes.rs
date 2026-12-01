@@ -234,6 +234,14 @@ fn map_error(error: WorkspaceAppError) -> Refusal {
                 "message": message,
             })),
         ),
+        WorkspaceAppError::AppIsCore { slug, message } => (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "app_is_core",
+                "slug": slug,
+                "message": message,
+            })),
+        ),
         WorkspaceAppError::OwnerOnly(message) => (
             StatusCode::FORBIDDEN,
             Json(json!({ "error": "owner_only", "message": message })),
@@ -677,6 +685,9 @@ async fn serve_app_content(
         }
         WorkspaceAppSource::Builtin { id } => {
             app_server::serve_builtin_content(&id, rel_path.as_deref(), method)
+        }
+        WorkspaceAppSource::Core { slug, entry } => {
+            app_server::serve_core_content(&slug, &entry, rel_path.as_deref(), method)
         }
     }
 }

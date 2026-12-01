@@ -1088,6 +1088,60 @@ test("plugin-bundled app shows Bundled with <Plugin>, hides Remove with uninstal
   }
 });
 
+test("core app shows Core badge, hides Remove with fork note, and launches into general scope", async () => {
+  const coreAppsResponse = {
+    active: [],
+    saved: [
+      {
+        id: "core:canvas",
+        slug: "canvas",
+        workspace_id: "general",
+        scope: { kind: "general" },
+        installed_scopes: [{ kind: "general" }],
+        core: true,
+        audience: "managers",
+        title: "Canvas",
+        description: "Collaborative multi-agent visual board.",
+        icon: "layout",
+        source: { kind: "core", slug: "canvas", entry: "index.html" },
+        protocol_version: 1,
+        created_at: 0,
+        updated_at: 0,
+      },
+    ],
+  } as unknown as typeof APPS_RESPONSE;
+
+  const view = await mountStore({ initialSection: "apps", appsResponse: coreAppsResponse });
+  try {
+    const card = view.host.querySelector<HTMLElement>('[data-testid="store-app-card"]');
+    assert(card, "core app card should render");
+    assert(card.getAttribute("data-app-core") === "true", "card should mark data-app-core=true");
+    assert(card.querySelector('[data-testid="store-app-core-badge"]')?.textContent === "Core", "Core badge missing");
+
+    await act(async () => card.click());
+    assert(view.host.querySelector('[data-testid="store-app-remove"]') === null, "Remove button must be hidden for core apps");
+    assert(
+      (view.host.textContent ?? "").includes("domios app fork"),
+      "Detail sheet footer note should point to domios app fork",
+    );
+
+    const openBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-sheet-app-open"]');
+    assert(openBtn, "Open button should render on core app detail sheet");
+    await act(async () => openBtn.click());
+    await flush();
+
+    const launchCall = view.fetchCalls.find((call) => call.method === "POST" && call.url.endsWith("/api/apps/launch"));
+    assert(launchCall, "clicking Open should POST /api/apps/launch");
+    const launchBody = (typeof launchCall.body === "string"
+      ? JSON.parse(launchCall.body)
+      : launchCall.body ?? {}) as { slug?: string; scope?: { kind?: string } };
+    assert(launchBody.slug === "canvas", `expected slug canvas, got ${launchBody.slug}`);
+    assert(launchBody.scope?.kind === "general", `expected general scope, got ${JSON.stringify(launchBody.scope)}`);
+  } finally {
+    await view.unmount();
+  }
+});
+
 async function main() {
   const started = performance.now();
   let failed = 0;

@@ -112,6 +112,7 @@ pub fn run(
     codeterm_build_info::install_version(env!("DOMIOS_VERSION"));
     crate::headless_update::register_if_managed();
     crate::bundle::install();
+    crate::core_apps_bundle::install();
     codeterm_orchestration::register_orchestration();
     codeterm_agent_lifecycle::register_agent_lifecycle();
     codeterm_neighbors_service::register_neighbors();

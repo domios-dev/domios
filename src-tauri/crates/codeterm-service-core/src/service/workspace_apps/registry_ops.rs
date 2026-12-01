@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::backend::start_backend_for_app;
 use super::builtin_apps;
+use super::core_apps;
 use super::plugin_apps;
 use super::registry::{
     check_control, controlled_by_another_tab, emit_app_message, emit_app_state, emit_app_updated,
@@ -65,6 +66,10 @@ impl WorkspaceAppsRegistry {
                 let port = self.ensure_server_port(svc)?;
                 Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/index.html"))
             }
+            WorkspaceAppSource::Core { entry, .. } => {
+                let port = self.ensure_server_port(svc)?;
+                Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}"))
+            }
             WorkspaceAppSource::Url { url, .. } => Ok(url.clone()),
         }
     }
@@ -86,7 +91,9 @@ impl WorkspaceAppsRegistry {
             let base_dir = match &saved_app.source {
                 WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
                 WorkspaceAppSource::Backend => Some(saved_dir.to_path_buf()),
-                WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Builtin { .. } => None,
+                WorkspaceAppSource::Url { .. }
+                | WorkspaceAppSource::Builtin { .. }
+                | WorkspaceAppSource::Core { .. } => None,
             };
 
             let (old_backend, old_ephemeral, fallback_base) = {
@@ -104,6 +111,8 @@ impl WorkspaceAppsRegistry {
                 entry.instance.cli = saved_app.cli.clone();
                 entry.instance.skill = saved_app.skill.clone();
                 entry.instance.forked_from = saved_app.forked_from.clone();
+                entry.instance.core = saved_app.core;
+                entry.instance.audience = saved_app.audience;
                 entry.instance.bundled_by_team = saved_app.bundled_by_team.clone();
                 entry.instance.source = saved_app.source.clone();
                 entry.instance.backend = saved_app.backend.clone();
@@ -222,23 +231,11 @@ impl WorkspaceAppsRegistry {
             backend_fallback_dir,
         } = params;
         let data_dir = &svc.agent_pad_data_dir;
-        if let Err(err) = builtin_apps::forbid_builtin_mutation(&slug, "overwrite") {
+        if let Err(err) = core_apps::forbid_protected_mutation(svc, &slug, "overwrite") {
             if let Some(temp_dir) = &created_temp_ephemeral {
                 store::cleanup_ephemeral_dir(data_dir, temp_dir);
             }
             return Err(err);
-        }
-        if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &slug) {
-            if let Some(temp_dir) = &created_temp_ephemeral {
-                store::cleanup_ephemeral_dir(data_dir, temp_dir);
-            }
-            return Err(WorkspaceAppError::AppBundledWithPlugin {
-                bundled_by_plugin: desc.plugin_id,
-                message: format!(
-                    "App '{slug}' is bundled with plugin '{}' and is read-only; fork it first with `domios app fork {slug}`.",
-                    desc.plugin_display_name
-                ),
-            });
         }
         if let Some(team_id) = bundled_by_team.as_deref() {
             if !scope::scope_matches_team(svc, &target.scope, team_id) {
@@ -336,6 +333,8 @@ impl WorkspaceAppsRegistry {
             bundled_by_team: final_bundled.clone(),
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            core: false,
+            audience: None,
             title: title.clone(),
             description: description.clone(),
             icon: icon.clone(),
@@ -365,7 +364,8 @@ impl WorkspaceAppsRegistry {
             .map(|(_, saved)| saved),
             WorkspaceAppSource::Url { .. }
             | WorkspaceAppSource::Backend
-            | WorkspaceAppSource::Builtin { .. } => {
+            | WorkspaceAppSource::Builtin { .. }
+            | WorkspaceAppSource::Core { .. } => {
                 self.stop_backends_for_saved_dir(&slug, &saved_dir, None);
                 store::save_url_app(data_dir, base_manifest)
             }
@@ -419,7 +419,9 @@ impl WorkspaceAppsRegistry {
         let app_dir_opt = match &saved_app.source {
             WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
             WorkspaceAppSource::Backend => Some(saved_dir),
-            WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Builtin { .. } => None,
+            WorkspaceAppSource::Url { .. }
+            | WorkspaceAppSource::Builtin { .. }
+            | WorkspaceAppSource::Core { .. } => None,
         };
         let (managed_backend, backend_base_dir) = if let Some(spec) = saved_app.backend.as_ref() {
             let (b, base) = start_backend_for_app(
@@ -443,6 +445,8 @@ impl WorkspaceAppsRegistry {
             bundled_by_team: saved_app.bundled_by_team,
             bundled_by_plugin: saved_app.bundled_by_plugin,
             bundled_by_plugin_name: saved_app.bundled_by_plugin_name,
+            core: saved_app.core,
+            audience: saved_app.audience,
             title: saved_app.title,
             description: saved_app.description,
             icon: saved_app.icon,
@@ -510,16 +514,7 @@ impl WorkspaceAppsRegistry {
             req.slug.trim().to_string()
         };
         validate_slug(&slug)?;
-        builtin_apps::forbid_builtin_mutation(&slug, "overwrite")?;
-        if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &slug) {
-            return Err(WorkspaceAppError::AppBundledWithPlugin {
-                bundled_by_plugin: desc.plugin_id,
-                message: format!(
-                    "App '{slug}' is bundled with plugin '{}' and is read-only; fork it first with `domios app fork {slug}`.",
-                    desc.plugin_display_name
-                ),
-            });
-        }
+        core_apps::forbid_protected_mutation(svc, &slug, "overwrite")?;
 
         check_control(svc, caller_tab_id, &current)?;
 
@@ -667,6 +662,8 @@ impl WorkspaceAppsRegistry {
             bundled_by_team: final_bundled,
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            core: false,
+            audience: None,
             title,
             description,
             icon,
@@ -704,7 +701,8 @@ impl WorkspaceAppsRegistry {
             }
             WorkspaceAppSource::Url { .. }
             | WorkspaceAppSource::Backend
-            | WorkspaceAppSource::Builtin { .. } => {
+            | WorkspaceAppSource::Builtin { .. }
+            | WorkspaceAppSource::Core { .. } => {
                 self.stop_backends_for_saved_dir(&slug, &saved_dir, Some(app_id));
                 store::save_url_app(&svc.agent_pad_data_dir, base_manifest)?
             }
@@ -753,6 +751,9 @@ impl WorkspaceAppsRegistry {
         if let Some((saved, _)) = builtin_apps::find_builtin_app_by_slug(svc, &req.slug) {
             return Ok(saved);
         }
+        if let Some(saved) = core_apps::find_core_app_by_slug(svc, &req.slug) {
+            return Ok(saved);
+        }
         if let Some((_, saved, _)) = plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
             if matches!(resolved_scope, super::types::AppScope::General) {
                 return Ok(saved);
@@ -786,16 +787,7 @@ impl WorkspaceAppsRegistry {
             let mux = svc.mux.read();
             scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?
         };
-        builtin_apps::forbid_builtin_mutation(&req.slug, "uninstall")?;
-        if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
-            return Err(WorkspaceAppError::AppBundledWithPlugin {
-                bundled_by_plugin: desc.plugin_id,
-                message: format!(
-                    "Cannot uninstall an app bundled with installed plugin '{}'",
-                    desc.plugin_display_name
-                ),
-            });
-        }
+        core_apps::forbid_protected_mutation(svc, &req.slug, "uninstall")?;
         let (dir, mut saved) =
             store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;
         if scope::is_bundled_scope(&saved, &resolved_scope) {
