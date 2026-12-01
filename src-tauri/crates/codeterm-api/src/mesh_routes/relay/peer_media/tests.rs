@@ -20,7 +20,7 @@ fn relay_media_bearer_exemption_matches_only_exact_get_head_lease_urls() {
         assert!(!crate::auth::is_custom_auth(&method, &path));
     }
     for bad in [
-        format!("/api/mesh/relay-media/peer-1/tab-1/short"),
+        "/api/mesh/relay-media/peer-1/tab-1/short".to_string(),
         format!("{path}/extra"),
         format!("/api/mesh/relay-media/../tab-1/{lease}"),
         format!("/api/mesh/relay-media/peer-1/../{lease}"),

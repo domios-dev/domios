@@ -111,11 +111,8 @@ fn inspect_jpeg(file: &mut File) -> Option<((u32, u32), bool)> {
             return None;
         }
         let mut byte = [0u8; 1];
-        loop {
-            file.read_exact(&mut byte).ok()?;
-            if byte[0] == 0xff {
-                break;
-            }
+        file.read_exact(&mut byte).ok()?;
+        if byte[0] != 0xff {
             return None;
         }
         let marker = loop {

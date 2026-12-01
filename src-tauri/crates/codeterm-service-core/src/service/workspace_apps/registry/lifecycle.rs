@@ -262,9 +262,8 @@ impl WorkspaceAppsRegistry {
             let to_close: Vec<String> = guard
                 .active
                 .iter()
-                .filter_map(|(id, entry)| {
-                    (entry.instance.scope == target_scope).then(|| id.clone())
-                })
+                .filter(|(_, entry)| entry.instance.scope == target_scope)
+                .map(|(id, _)| id.clone())
                 .collect();
             let mut backends = Vec::new();
             let mut ephemerals = Vec::new();

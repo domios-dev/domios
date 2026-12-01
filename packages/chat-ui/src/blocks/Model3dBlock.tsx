@@ -12,7 +12,19 @@ import {
 } from "./mediaBlockShared";
 import "./mediaBlocks.css";
 
-const LazyModel3dViewport = lazy(() => import("./Model3dViewport"));
+let viewportModulePromise: Promise<typeof import("./Model3dViewport")> | null = null;
+
+export function preloadModel3dViewport(): Promise<typeof import("./Model3dViewport")> {
+  if (!viewportModulePromise) {
+    viewportModulePromise = import("./Model3dViewport").catch((error) => {
+      viewportModulePromise = null;
+      throw error;
+    });
+  }
+  return viewportModulePromise;
+}
+
+const LazyModel3dViewport = lazy(preloadModel3dViewport);
 
 export interface Model3dBlockProps {
   src: string;
