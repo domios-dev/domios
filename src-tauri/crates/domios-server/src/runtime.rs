@@ -637,6 +637,7 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
         Err(error) => errors.push(error.to_string()),
     }
     surfaces.wait();
+    running.service.revoke_all_tab_credentials();
     let stopped_git = codeterm_plugins::stop_live_git_children();
     if stopped_git > 0 {
         log::info!(

@@ -165,9 +165,12 @@ fn service_shutdown_removes_uncertain_file_before_its_independent_directory_is_d
         .retain_launch_credential_file(&tab, &nonce, "own-pty", CredentialFile(path.clone()))
         .unwrap();
     assert!(path.exists());
+    // Shutdown must retire retained files even while background tasks still hold ServiceContext clones.
+    let lingering = fixture.service.clone();
     drop(fixture);
     assert!(root.path().exists());
     assert!(!path.exists());
+    drop(lingering);
 }
 
 fn execute_handoff(command: &str, expected: &str, probe: &Path) -> std::process::Output {

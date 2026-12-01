@@ -1,5 +1,16 @@
 use super::*;
 
+fn written_listener(fixture: &ServiceFixture, tab: &str) -> (usize, mpsc::Receiver<String>) {
+    let (tx, rx) = mpsc::channel();
+    let tab = tab.to_string();
+    let listener = fixture.ui.listen("chat-send-status", move |event| {
+        if event["tab_id"].as_str() == Some(tab.as_str()) && event["state"] == "written" {
+            let _ = tx.send(event["send_id"].as_str().unwrap_or_default().to_string());
+        }
+    });
+    (listener, rx)
+}
+
 #[test]
 fn qualified_store_failure_and_revocation_refuse_fresh_and_replay_reservations() {
     let (fixture, tab) = queue_fixture(true, None);
@@ -249,13 +260,7 @@ fn reversed_service_preparation_keeps_intake_order_before_first_handoff() {
         }),
     );
     // The boundary reports a write before the owner marks it written; evidence must follow the mark.
-    let (written_tx, written_rx) = mpsc::channel();
-    let written_tab = tab.clone();
-    fixture.ui.listen("chat-send-status", move |event| {
-        if event["tab_id"].as_str() == Some(written_tab.as_str()) && event["state"] == "written" {
-            let _ = written_tx.send(event["send_id"].as_str().unwrap_or_default().to_string());
-        }
-    });
+    let (written_listener, written_rx) = written_listener(&fixture, &tab);
     mark_ready(&fixture, &tab);
     let b = fixture
         .service
@@ -313,6 +318,7 @@ fn reversed_service_preparation_keeps_intake_order_before_first_handoff() {
     );
     assert_eq!(second_confirmation.len(), 1);
     assert_eq!(second_confirmation[0].send_id, b.status.send_id);
+    fixture.ui.unlisten(written_listener);
     await_owner_idle(&fixture, &tab);
     assert!(fixture
         .service
@@ -477,6 +483,7 @@ fn pty_large_png_admission_defers_conversion_off_admission_and_delivers_with_exa
             })
         }),
     );
+    let (written_listener, written_rx) = written_listener(&fixture, &tab);
     mark_ready(&fixture, &tab);
     fixture.service.wake_parked_user_send(&tab);
 
@@ -488,6 +495,7 @@ fn pty_large_png_admission_defers_conversion_off_admission_and_delivers_with_exa
     );
     assert!(written_text.contains(&small_png.display().to_string()));
     assert!(written_text.contains(&wav.display().to_string()));
+    assert_eq!(written_rx.recv_timeout(TEST_DEADLINE).unwrap(), written_id);
 
     // Exact own-session turn evidence matches the finalized written payload.
     append_turn(&fixture, &written_text);
@@ -502,6 +510,7 @@ fn pty_large_png_admission_defers_conversion_off_admission_and_delivers_with_exa
     assert_eq!(confirmed.len(), 1);
     assert_eq!(confirmed[0].send_id, admitted.status.send_id);
     assert_eq!(confirmed[0].state, ChatSendState::Sent);
+    fixture.ui.unlisten(written_listener);
     await_owner_idle(&fixture, &tab);
 }
 
@@ -772,6 +781,7 @@ fn pty_deferred_image_retries_after_cwd_drift_during_conversion_and_delivers() {
             })
         }),
     );
+    let (written_listener, written_rx) = written_listener(&fixture, &tab);
     mark_ready(&fixture, &tab);
     let reservation = fixture
         .service
@@ -790,6 +800,7 @@ fn pty_deferred_image_retries_after_cwd_drift_during_conversion_and_delivers() {
     assert!(drifted.load(Ordering::Acquire));
     assert_eq!(written_id, admitted.status.send_id);
     assert!(written_text.contains("-model.jpg"));
+    assert_eq!(written_rx.recv_timeout(TEST_DEADLINE).unwrap(), written_id);
     append_turn(&fixture, &written_text);
     let confirmed = live_turn(
         &fixture,
@@ -802,6 +813,7 @@ fn pty_deferred_image_retries_after_cwd_drift_during_conversion_and_delivers() {
     assert_eq!(confirmed.len(), 1);
     assert_eq!(confirmed[0].send_id, admitted.status.send_id);
     assert_eq!(confirmed[0].state, ChatSendState::Sent);
+    fixture.ui.unlisten(written_listener);
     await_owner_idle(&fixture, &tab);
 }
 
@@ -855,15 +867,24 @@ fn small_send_queued_behind_deferred_large_image_preserves_admission_order() {
             })
         }),
     );
+    let (written_listener, written_rx) = written_listener(&fixture, &tab);
     mark_ready(&fixture, &tab);
     fixture.service.wake_parked_user_send(&tab);
 
     let (first_written_id, first_written_text) = writes_rx.recv_timeout(TEST_DEADLINE).unwrap();
     assert_eq!(first_written_id, first.status.send_id);
     assert!(first_written_text.contains("-model.jpg"));
+    assert_eq!(
+        written_rx.recv_timeout(TEST_DEADLINE).unwrap(),
+        first_written_id
+    );
     let (second_written_id, second_written_text) = writes_rx.recv_timeout(TEST_DEADLINE).unwrap();
     assert_eq!(second_written_id, second.status.send_id);
     assert!(second_written_text.ends_with(SECOND_PAYLOAD));
+    assert_eq!(
+        written_rx.recv_timeout(TEST_DEADLINE).unwrap(),
+        second_written_id
+    );
 
     append_turn(&fixture, &first_written_text);
     let c1 = live_turn(
@@ -887,6 +908,7 @@ fn small_send_queued_behind_deferred_large_image_preserves_admission_order() {
     );
     assert_eq!(c2.len(), 1);
     assert_eq!(c2[0].send_id, second.status.send_id);
+    fixture.ui.unlisten(written_listener);
     await_owner_idle(&fixture, &tab);
 }
 
