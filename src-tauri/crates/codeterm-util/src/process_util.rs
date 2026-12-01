@@ -4,6 +4,8 @@
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const CREATE_SUSPENDED: u32 = 0x0000_0004;
 
 #[cfg(all(windows, debug_assertions))]
 pub mod diagnostics;
@@ -14,6 +16,12 @@ pub mod diagnostics;
 pub fn no_window_std(cmd: &mut std::process::Command) {
     use std::os::windows::process::CommandExt;
     cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(windows)]
+pub fn no_window_std_suspended(cmd: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
 }
 
 #[cfg(not(windows))]
@@ -30,7 +38,7 @@ pub fn no_window_tokio(cmd: &mut tokio::process::Command) {
 
 #[cfg(windows)]
 pub fn no_window_tokio_suspended(cmd: &mut tokio::process::Command) {
-    cmd.creation_flags(CREATE_NO_WINDOW | 0x0000_0004);
+    cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
 }
 
 #[cfg(windows)]
