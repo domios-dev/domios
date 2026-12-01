@@ -5,6 +5,7 @@ import { ChatBlockHostProvider, configureHtmlFileLoader, configureLocalArtifactL
 import { clearMediaLeaseCache, configureMediaLeaseLoader } from "../../../packages/chat-ui/src/blocks/mediaLease";
 import { configureMediaInspector } from "../../../packages/chat-ui/src/blocks/mediaInspector";
 import { mediaCoordinator } from "../../../packages/chat-ui/src/blocks/mediaCoordinator";
+import { preloadModel3dViewport } from "../../../packages/chat-ui/src/blocks/Model3dBlock";
 import { setThreeRuntimeLoaderForTest, type ThreeRuntime } from "../../../packages/chat-ui/src/blocks/threeLoader";
 import { PlanSidePanelLayer } from "../Canvas/PlanSidePanelHost";
 import { DocumentsButton } from "./DocumentsPanel";
@@ -483,15 +484,17 @@ it("keeps Model3dBlock click-to-mount with zero WebGL before click and enforces 
   expect(host.querySelector('[data-testid="model3d-viewport"]')).toBeNull();
   expect(host.querySelectorAll('[data-testid="model3d-poster-card"]')).toHaveLength(2);
 
-  await act(async () => button("Load 3D viewer for Model A").click());
-  await vi.waitFor(() => {
-    expect(runtimeLoader).toHaveBeenCalledTimes(1);
-    expect(host.querySelectorAll('[data-testid="model3d-viewport"]')).toHaveLength(1);
+  await act(async () => {
+    button("Load 3D viewer for Model A").click();
+    await preloadModel3dViewport();
   });
+  expect(runtimeLoader).toHaveBeenCalledTimes(1);
+  expect(host.querySelectorAll('[data-testid="model3d-viewport"]')).toHaveLength(1);
   expect(spies.loadedUrls).toEqual(["http://127.0.0.1:7686/api/tabs/3d-tab/media/%2Fmedia%2Fa.glb"]);
 
-  const clipSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Animation clip"]')!;
-  expect(clipSelect.value).toBe("1");
+  const clipSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Animation clip"]');
+  expect(clipSelect).not.toBeNull();
+  expect(clipSelect!.value).toBe("1");
   await act(async () => {
     const deakins = Array.from(host.querySelectorAll("button")).find((el) => el.textContent === "Deakins")!;
     deakins.click();
@@ -499,8 +502,10 @@ it("keeps Model3dBlock click-to-mount with zero WebGL before click and enforces 
     clay.click();
   });
 
-  await act(async () => button("Load 3D viewer for Model B").click());
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => {
+    button("Load 3D viewer for Model B").click();
+    await preloadModel3dViewport();
+  });
   expect(host.querySelectorAll('[data-testid="model3d-viewport"]')).toHaveLength(1);
   expect(spies.disposedRenderers).toBe(1);
   expect(spies.disposedGeometries).toBe(1);
@@ -540,8 +545,10 @@ it("opens the right-side inspector from Inspect on model3d, video and compare bl
     </>,
   );
 
-  await act(async () => button("Inspect Hero 3D").click());
-  await act(async () => { await Promise.resolve(); });
+  await act(async () => {
+    button("Inspect Hero 3D").click();
+    await preloadModel3dViewport();
+  });
   expect(host.querySelector('[data-testid="media-inspector-view"]')?.getAttribute("data-inspector-kind")).toBe("model3d");
   expect(host.querySelector('[data-testid="media-inspector-view"] [data-testid="model3d-viewport"]')).toBeTruthy();
 
