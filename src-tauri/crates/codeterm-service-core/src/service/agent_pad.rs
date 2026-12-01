@@ -479,33 +479,9 @@ impl super::ServiceContext {
         run_stages: bool,
         send_id: &str,
     ) -> Result<(String, Option<PathBuf>), String> {
-        let is_chat_backend = self
-            .mux
-            .read()
-            .get_tab(tab_id)
-            .is_some_and(|tab| tab.is_chat_backend());
-        let authority = if is_chat_backend {
-            None
-        } else {
-            Some(super::local_preview::model_copies::capture(
-                self, tab_id, send_id,
-            )?)
-        };
-        let text = if run_stages {
-            self.run_outbound_stages(tab_id, text)
-        } else {
-            text
-        };
-        let text = if let Some(authority) = authority {
-            super::image_attachments::prepare(
-                text,
-                || self.ensure_agent_pad(tab_id)?.inbox_directory(),
-                |path| super::local_preview::model_copies::record(self, &authority, path),
-            )?
-        } else {
-            text
-        };
-        self.substitute_paste_limited_body(tab_id, text.clone(), text.len())
+        let (prepared, pad_file, _) =
+            self.prepare_chat_send_text_inner(tab_id, text, run_stages, send_id, false)?;
+        Ok((prepared, pad_file))
     }
 
     /// Fast admission preparation: validates attachment headers/limits before acceptance and
@@ -517,23 +493,47 @@ impl super::ServiceContext {
         run_stages: bool,
         send_id: &str,
     ) -> Result<(String, Option<PathBuf>, bool), String> {
+        self.prepare_chat_send_text_inner(tab_id, text, run_stages, send_id, true)
+    }
+
+    fn prepare_chat_send_text_inner(
+        &self,
+        tab_id: &str,
+        text: String,
+        run_stages: bool,
+        send_id: &str,
+        defer_pty_images: bool,
+    ) -> Result<(String, Option<PathBuf>, bool), String> {
         let is_chat_backend = self
             .mux
             .read()
             .get_tab(tab_id)
             .is_some_and(|tab| tab.is_chat_backend());
+        let authority = if is_chat_backend || defer_pty_images {
+            None
+        } else {
+            Some(super::local_preview::model_copies::capture(
+                self, tab_id, send_id,
+            )?)
+        };
         let text = if run_stages {
             self.run_outbound_stages(tab_id, text)
         } else {
             text
         };
-        if !is_chat_backend && super::image_attachments::inspect_for_admission(&text)? {
+        if defer_pty_images
+            && !is_chat_backend
+            && super::image_attachments::inspect_for_admission(&text)?
+        {
             return Ok((text, None, true));
         }
         let text = if is_chat_backend {
             text
         } else {
-            let authority = super::local_preview::model_copies::capture(self, tab_id, send_id)?;
+            let authority = match authority {
+                Some(authority) => authority,
+                None => super::local_preview::model_copies::capture(self, tab_id, send_id)?,
+            };
             super::image_attachments::prepare(
                 text,
                 || self.ensure_agent_pad(tab_id)?.inbox_directory(),

@@ -29,11 +29,6 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SETUP_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_SLUG_LEN: usize = 64;
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(windows)]
-const CREATE_SUSPENDED: u32 = 0x0000_0004;
-
 struct StagingGuard {
     path: PathBuf,
     armed: bool,
@@ -114,6 +109,7 @@ fn resolve_setup_command(command: &str, cwd: &Path) -> PathBuf {
 
 fn build_setup_command(program: &Path, app_dir: &Path, args: &[String]) -> Command {
     let mut cmd = Command::new(program);
+    crate::process_util::no_window_std(&mut cmd);
     cmd.args(args)
         .current_dir(app_dir)
         .stdin(Stdio::null())
@@ -171,10 +167,8 @@ fn spawn_setup_process(
     app_dir: &Path,
     setup: &AppSetupSpec,
 ) -> Result<(Child, Option<codeterm_util::windows_job::Job>), WorkspaceAppError> {
-    use std::os::windows::process::CommandExt;
-
     let mut cmd = build_setup_command(program, app_dir, &setup.args);
-    cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    crate::process_util::no_window_std_suspended(&mut cmd);
     let mut child = cmd.spawn().map_err(|error| {
         WorkspaceAppError::Internal(format!(
             "failed to run bundled app setup `{}`: {error}",
@@ -192,7 +186,7 @@ fn spawn_setup_process(
             let _ = child.kill();
             let _ = child.wait();
             let mut fallback = build_setup_command(program, app_dir, &setup.args);
-            fallback.creation_flags(CREATE_NO_WINDOW);
+            crate::process_util::no_window_std(&mut fallback);
             let fallback_child = fallback.spawn().map_err(|error| {
                 WorkspaceAppError::Internal(format!(
                     "failed to run bundled app setup `{}`: {error}",
@@ -238,8 +232,6 @@ fn spawn_setup_process(
 
 #[cfg(windows)]
 fn kill_setup_tree(child: &mut Child, job: Option<codeterm_util::windows_job::Job>) {
-    use std::os::windows::process::CommandExt;
-
     if let Some(job) = job {
         if job.terminate_and_wait(Duration::from_millis(1500)).is_err() {
             job.terminate();
@@ -252,12 +244,13 @@ fn kill_setup_tree(child: &mut Child, job: Option<codeterm_util::windows_job::Jo
     }
 
     let pid = child.id();
-    let _ = Command::new("taskkill")
+    let mut kill_cmd = Command::new("taskkill");
+    crate::process_util::no_window_std(&mut kill_cmd);
+    let _ = kill_cmd
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
         .status();
     let _ = child.kill();
     let _ = child.wait();

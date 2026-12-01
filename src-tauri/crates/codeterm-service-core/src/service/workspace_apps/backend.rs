@@ -39,11 +39,6 @@ const MAX_PORT_BIND_ATTEMPTS: usize = 3;
 const PROBE_CONNECT_TIMEOUT: Duration = Duration::from_millis(150);
 const PROBE_IO_TIMEOUT: Duration = Duration::from_millis(500);
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(windows)]
-const CREATE_SUSPENDED: u32 = 0x0000_0004;
-
 pub struct BackendLaunchContext<'a> {
     pub app_id: &'a str,
     pub slug: Option<&'a str>,
@@ -532,6 +527,7 @@ fn build_backend_command(
     let merged_path = codeterm_plugin::js_runtime::merged_search_path_with_extra_dirs(&[]);
     let program = resolve_command_path(&spec.command, ctx.cwd, merged_path.as_deref());
     let mut cmd = Command::new(program);
+    crate::process_util::no_window_std(&mut cmd);
     cmd.args(&spec.args)
         .current_dir(ctx.cwd)
         .stdin(Stdio::null())
@@ -565,10 +561,8 @@ fn spawn_backend_process(
     ctx: &BackendLaunchContext<'_>,
     port: u16,
 ) -> Result<(Child, Option<codeterm_util::windows_job::Job>), WorkspaceAppError> {
-    use std::os::windows::process::CommandExt;
-
     let mut cmd = build_backend_command(spec, ctx, port);
-    cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    crate::process_util::no_window_std_suspended(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| {
         WorkspaceAppError::BackendStartFailed(format!(
             "Failed to spawn backend '{}': {e}",
@@ -587,7 +581,7 @@ fn spawn_backend_process(
             let _ = child.wait();
 
             let mut fallback = build_backend_command(spec, ctx, port);
-            fallback.creation_flags(CREATE_NO_WINDOW);
+            crate::process_util::no_window_std(&mut fallback);
             let fallback_child = fallback.spawn().map_err(|e| {
                 WorkspaceAppError::BackendStartFailed(format!(
                     "Failed to spawn backend '{}': {e}",
@@ -631,8 +625,6 @@ fn spawn_backend_process(
 
 #[cfg(windows)]
 fn stop_windows(mut child: Option<Child>, job: Option<codeterm_util::windows_job::Job>) {
-    use std::os::windows::process::CommandExt;
-
     if let Some(job) = job {
         if job.terminate_and_wait(Duration::from_millis(1500)).is_err() {
             job.terminate();
@@ -648,12 +640,13 @@ fn stop_windows(mut child: Option<Child>, job: Option<codeterm_util::windows_job
 
     if let Some(mut c) = child.take() {
         let pid = c.id();
-        let _ = Command::new("taskkill")
+        let mut kill_cmd = Command::new("taskkill");
+        crate::process_util::no_window_std(&mut kill_cmd);
+        let _ = kill_cmd
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
             .status();
         let _ = c.kill();
         let _ = c.wait();
@@ -666,8 +659,6 @@ fn stop_windows_watched(
     job: Option<codeterm_util::windows_job::Job>,
     reaped: &(Mutex<bool>, Condvar),
 ) {
-    use std::os::windows::process::CommandExt;
-
     if let Some(job) = job {
         if job.terminate_and_wait(Duration::from_millis(1500)).is_err() {
             job.terminate();
@@ -678,12 +669,13 @@ fn stop_windows_watched(
     }
 
     if !*reaped.0.lock() {
-        let _ = Command::new("taskkill")
+        let mut kill_cmd = Command::new("taskkill");
+        crate::process_util::no_window_std(&mut kill_cmd);
+        let _ = kill_cmd
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
             .status();
         let _ = wait_flag(reaped, Duration::from_millis(1500));
     }
