@@ -51,6 +51,51 @@ where
         .unwrap_or_else(default_legacy_description))
 }
 
+fn deserialize_optional_slug<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn default_manifest_revision() -> u64 {
+    1
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppCliSpec {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppForkProvenance {
+    pub slug: String,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilityAppEntry {
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
+    pub installed_scopes: Vec<String>,
+    pub running: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    pub editable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<AppForkProvenance>,
+    pub launch: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppScope {
@@ -144,6 +189,16 @@ pub struct SavedWorkspaceApp {
     pub icon: String,
     #[serde(default)]
     pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<AppForkProvenance>,
+    #[serde(default = "default_manifest_revision")]
+    pub revision: u64,
     pub source: WorkspaceAppSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<AppBackendSpec>,
@@ -178,6 +233,14 @@ pub struct ActiveAppInstance {
     pub icon: String,
     #[serde(default)]
     pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<AppForkProvenance>,
     pub saved: bool,
     pub source: WorkspaceAppSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -223,6 +286,12 @@ pub struct OpenWorkspaceAppRequest {
     #[serde(default)]
     pub open_handles: Option<Vec<String>>,
     #[serde(default)]
+    pub when: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    #[serde(default)]
     pub source: Option<WorkspaceAppSource>,
     #[serde(default)]
     pub dir: Option<String>,
@@ -251,8 +320,34 @@ pub struct LaunchWorkspaceAppRequest {
     pub slug: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ForkWorkspaceAppRequest {
+    pub slug: String,
+    #[serde(default)]
+    pub new_slug: Option<String>,
+    #[serde(default)]
+    pub dir: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub scope: Option<AppScope>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub launch: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ForkWorkspaceAppResponse {
+    pub saved_app: SavedWorkspaceApp,
+    pub dir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<ActiveAppInstance>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct SaveWorkspaceAppRequest {
+    #[serde(default, deserialize_with = "deserialize_optional_slug")]
     pub slug: String,
     #[serde(default)]
     pub title: Option<String>,
@@ -262,6 +357,12 @@ pub struct SaveWorkspaceAppRequest {
     pub icon: Option<String>,
     #[serde(default)]
     pub open_handles: Option<Vec<String>>,
+    #[serde(default)]
+    pub when: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
     #[serde(default)]
     pub bundled_by_team: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -21,6 +21,11 @@ fn sample_manifest(slug: &str) -> SavedWorkspaceApp {
         description: "Demo app".into(),
         icon: "box".into(),
         open_handles: vec![],
+        when: vec![],
+        cli: None,
+        skill: None,
+        forked_from: None,
+        revision: 1,
         source: WorkspaceAppSource::Dir {
             path: String::new(),
             entry: "index.html".into(),

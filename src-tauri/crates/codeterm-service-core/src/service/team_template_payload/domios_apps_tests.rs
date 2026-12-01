@@ -38,6 +38,9 @@ fn sample_app(slug: &str, auto_open: bool, with_backend: bool) -> TeamBundledApp
         } else {
             Vec::new()
         },
+        when: Vec::new(),
+        cli: None,
+        skill: None,
         backend: with_backend.then(sample_backend),
         setup: with_backend.then(|| AppSetupSpec {
             command: "npm".into(),
@@ -449,4 +452,27 @@ fn malformed_x_domios_never_leaks_apps_files_into_team_knowledge() {
     assert!(result.failed.iter().any(|f| f.id == "x-domios:apps"));
     let written = port.written.borrow();
     assert_eq!(*written, vec!["notes/ok.md".to_string()]);
+}
+
+#[test]
+fn x_domios_apps_round_trip_when_cli_and_skill_and_reject_invalid_values() {
+    use crate::service::workspace_apps::types::AppCliSpec;
+
+    let mut app = sample_app("studio", false, false);
+    app.when = vec!["make a video".into(), "edit video".into()];
+    app.cli = Some(AppCliSpec {
+        command: "vs".into(),
+        help: Some("vs --help".into()),
+    });
+    app.skill = Some("video-studio".into());
+
+    let pkg = package_with_apps(&[app.clone()], None);
+    let parsed = parse_x_domios_apps(&pkg.extensions).expect("parse discovery fields");
+    assert_eq!(parsed, vec![app]);
+
+    let mut bad_skill = sample_app("bad-skill", false, false);
+    bad_skill.skill = Some("../escape".into());
+    let bad_pkg = package_with_apps(&[bad_skill], None);
+    let err = parse_x_domios_apps(&bad_pkg.extensions).unwrap_err();
+    assert!(err.contains("skill"), "expected skill error, got: {err}");
 }

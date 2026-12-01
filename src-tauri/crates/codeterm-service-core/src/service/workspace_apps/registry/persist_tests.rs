@@ -266,6 +266,9 @@ fn restored_team_app_plus_auto_open_keeps_single_instance_without_error() {
         entry: "index.html".into(),
         auto_open: true,
         open_handles: vec![],
+        when: vec![],
+        cli: None,
+        skill: None,
         backend: None,
         setup: None,
     };
@@ -509,12 +512,7 @@ fn save_rename_persists_updated_title_and_revision_across_restart() {
             SaveWorkspaceAppRequest {
                 slug: "renamed-app".into(),
                 title: Some("Renamed App".into()),
-                description: None,
-                icon: None,
-                open_handles: None,
-                bundled_by_team: None,
-                backend: None,
-                watch_path: None,
+                ..Default::default()
             },
         )
         .expect("save rename");

@@ -93,6 +93,11 @@ fn bake_preserves_app_bytes_strips_runtime_secrets_infers_python_venv_and_refuse
             description: "Charting dashboard".into(),
             icon: "chart".into(),
             open_handles: Vec::new(),
+            when: Vec::new(),
+            cli: None,
+            skill: None,
+            forked_from: None,
+            revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),
                 entry: "index.html".into(),
@@ -143,6 +148,11 @@ fn bake_preserves_app_bytes_strips_runtime_secrets_infers_python_venv_and_refuse
             description: "Python backend app".into(),
             icon: "cpu".into(),
             open_handles: Vec::new(),
+            when: Vec::new(),
+            cli: None,
+            skill: None,
+            forked_from: None,
+            revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),
                 entry: "index.html".into(),
@@ -296,6 +306,11 @@ fn team_start_never_clobbers_other_teams_or_users_slug_and_team_close_cleans_up(
             description: "Personal board".into(),
             icon: "layout".into(),
             open_handles: Vec::new(),
+            when: Vec::new(),
+            cli: None,
+            skill: None,
+            forked_from: None,
+            revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),
                 entry: "index.html".into(),
@@ -324,6 +339,9 @@ fn team_start_never_clobbers_other_teams_or_users_slug_and_team_close_cleans_up(
                         entry: "index.html".into(),
                         auto_open: false,
                         open_handles: Vec::new(),
+                        when: Vec::new(),
+                        cli: None,
+                        skill: None,
                         backend: None,
                         setup: None,
                     },
@@ -340,6 +358,9 @@ fn team_start_never_clobbers_other_teams_or_users_slug_and_team_close_cleans_up(
                         entry: "index.html".into(),
                         auto_open: false,
                         open_handles: Vec::new(),
+                        when: Vec::new(),
+                        cli: None,
+                        skill: None,
                         backend: None,
                         setup: None,
                     },
@@ -454,6 +475,9 @@ fn failed_setup_in_staging_leaves_existing_working_app_untouched() {
                     entry: "index.html".into(),
                     auto_open: false,
                     open_handles: Vec::new(),
+                    when: Vec::new(),
+                    cli: None,
+                    skill: None,
                     backend: None,
                     setup: None,
                 },
@@ -481,6 +505,9 @@ fn failed_setup_in_staging_leaves_existing_working_app_untouched() {
                     entry: "index.html".into(),
                     auto_open: false,
                     open_handles: Vec::new(),
+                    when: Vec::new(),
+                    cli: None,
+                    skill: None,
                     backend: None,
                     setup: Some(AppSetupSpec {
                         command: "domios-nonexistent-setup-binary-xyz".into(),
@@ -634,13 +661,7 @@ fn agent_save_and_open_save_enforce_slug_ownership_and_bundled_by_team() {
         &inst_b.app_id,
         SaveWorkspaceAppRequest {
             slug: "team-a-tool".into(),
-            title: None,
-            description: None,
-            icon: None,
-            open_handles: None,
-            bundled_by_team: None,
-            backend: None,
-            watch_path: None,
+            ..Default::default()
         },
     );
     assert!(
@@ -653,13 +674,8 @@ fn agent_save_and_open_save_enforce_slug_ownership_and_bundled_by_team() {
         &inst_b.app_id,
         SaveWorkspaceAppRequest {
             slug: "team-b-own".into(),
-            title: None,
-            description: None,
-            icon: None,
-            open_handles: None,
             bundled_by_team: Some(team_a.id.clone()),
-            backend: None,
-            watch_path: None,
+            ..Default::default()
         },
     );
     assert!(

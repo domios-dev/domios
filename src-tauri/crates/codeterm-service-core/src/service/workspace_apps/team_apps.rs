@@ -18,8 +18,8 @@ use super::types::{
 };
 use super::validation::{
     is_windows_reserved_name, normalize_title, resolve_safe_file, validate_backend_spec,
-    validate_entry, validate_open_handles, validate_required_description, validate_required_icon,
-    validate_slug,
+    validate_cli_spec, validate_entry, validate_open_handles, validate_optional_skill,
+    validate_required_description, validate_required_icon, validate_slug, validate_when,
 };
 use crate::service::team_template_payload::domios_apps::validate_setup_spec;
 use crate::service::team_template_payload::{AppSetupSpec, TeamBundledAppSpec};
@@ -616,6 +616,9 @@ impl WorkspaceAppsRegistry {
         let icon = validate_required_icon(Some(spec.icon.clone()))?;
         let entry = validate_entry(&spec.entry)?;
         let open_handles = validate_open_handles(&spec.open_handles)?;
+        let when = validate_when(&spec.when)?;
+        let cli = spec.cli.as_ref().map(validate_cli_spec).transpose()?;
+        let skill = validate_optional_skill(spec.skill.clone())?;
         let backend = spec
             .backend
             .as_ref()
@@ -703,9 +706,14 @@ impl WorkspaceAppsRegistry {
             team_id: team_id.to_string(),
         };
         let now = now_epoch_ms();
-        let (saved_id, created_at, mut installed_scopes) = match existing {
-            Some(app) => (app.id, app.created_at, app.installed_scopes),
-            None => (new_app_id(), now, Vec::new()),
+        let (saved_id, created_at, mut installed_scopes, revision) = match existing {
+            Some(app) => (
+                app.id,
+                app.created_at,
+                app.installed_scopes,
+                app.revision.max(1).saturating_add(1),
+            ),
+            None => (new_app_id(), now, Vec::new(), 1),
         };
         if !installed_scopes.contains(&team_scope) {
             installed_scopes.push(team_scope.clone());
@@ -725,6 +733,11 @@ impl WorkspaceAppsRegistry {
             description,
             icon,
             open_handles,
+            when,
+            cli,
+            skill,
+            forked_from: None,
+            revision,
             source: WorkspaceAppSource::Dir {
                 path: clean_display_path(&saved_dir),
                 entry: entry.clone(),

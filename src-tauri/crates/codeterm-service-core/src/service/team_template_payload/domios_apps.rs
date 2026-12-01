@@ -5,10 +5,11 @@ use codeterm_team_package::{
     payload_items, ExtensionValue, OrderedMap, Package, PayloadKind, TemplatePayloadItem,
 };
 
-use crate::service::workspace_apps::types::{AppBackendSpec, DEFAULT_BACKEND_MOUNT};
+use crate::service::workspace_apps::types::{AppBackendSpec, AppCliSpec, DEFAULT_BACKEND_MOUNT};
 use crate::service::workspace_apps::validation::{
-    is_windows_reserved_name, normalize_title, validate_backend_spec, validate_entry,
-    validate_open_handles, validate_required_description, validate_required_icon, validate_slug,
+    is_windows_reserved_name, normalize_title, validate_backend_spec, validate_cli_spec,
+    validate_entry, validate_open_handles, validate_optional_skill, validate_required_description,
+    validate_required_icon, validate_slug, validate_when,
 };
 
 pub const X_DOMIOS_KEY: &str = "x-domios";
@@ -36,6 +37,9 @@ pub struct TeamBundledAppSpec {
     pub entry: String,
     pub auto_open: bool,
     pub open_handles: Vec<String>,
+    pub when: Vec<String>,
+    pub cli: Option<AppCliSpec>,
+    pub skill: Option<String>,
     pub backend: Option<AppBackendSpec>,
     pub setup: Option<AppSetupSpec>,
 }
@@ -249,6 +253,24 @@ fn parse_setup(value: &ExtensionValue, path: &str) -> Result<AppSetupSpec, Strin
     validate_setup_spec(&AppSetupSpec { command, args }).map_err(|error| format!("{path}: {error}"))
 }
 
+fn parse_cli(value: &ExtensionValue, path: &str) -> Result<AppCliSpec, String> {
+    let ExtensionValue::Map(entries) = value else {
+        return Err(format!("`{path}` must be a mapping"));
+    };
+    let mut command = None;
+    let mut help = None;
+    for (key, val) in entries.iter() {
+        let field = format!("{path}.{key}");
+        match key {
+            "command" => command = Some(expect_string(val, &field)?),
+            "help" => help = Some(expect_string(val, &field)?),
+            other => return Err(format!("unknown field `{path}.{other}`")),
+        }
+    }
+    let command = command.ok_or_else(|| format!("`{path}.command` is required"))?;
+    validate_cli_spec(&AppCliSpec { command, help }).map_err(|error| format!("{path}: {error}"))
+}
+
 fn parse_app_entry(value: &ExtensionValue, index: usize) -> Result<TeamBundledAppSpec, String> {
     let path = format!("{X_DOMIOS_KEY}.{X_DOMIOS_APPS_KEY}[{index}]");
     let ExtensionValue::Map(entries) = value else {
@@ -263,6 +285,9 @@ fn parse_app_entry(value: &ExtensionValue, index: usize) -> Result<TeamBundledAp
     let mut entry = None;
     let mut auto_open = false;
     let mut open_handles = Vec::new();
+    let mut when = Vec::new();
+    let mut cli = None;
+    let mut skill = None;
     let mut backend = None;
     let mut setup = None;
 
@@ -277,6 +302,9 @@ fn parse_app_entry(value: &ExtensionValue, index: usize) -> Result<TeamBundledAp
             "entry" => entry = Some(expect_string(val, &field)?),
             "auto_open" => auto_open = expect_bool(val, &field)?,
             "open_handles" => open_handles = expect_string_list(val, &field)?,
+            "when" => when = expect_string_list(val, &field)?,
+            "cli" => cli = Some(parse_cli(val, &field)?),
+            "skill" => skill = Some(expect_string(val, &field)?),
             "backend" => backend = Some(parse_backend(val, &field)?),
             "setup" => setup = Some(parse_setup(val, &field)?),
             other => return Err(format!("unknown field `{path}.{other}`")),
@@ -304,6 +332,9 @@ fn parse_app_entry(value: &ExtensionValue, index: usize) -> Result<TeamBundledAp
     let open_handles = validate_open_handles(&open_handles)
         .map_err(|error| format!("{path}.open_handles: {error}"))?;
 
+    let when = validate_when(&when).map_err(|error| format!("{path}.when: {error}"))?;
+    let skill = validate_optional_skill(skill).map_err(|error| format!("{path}.skill: {error}"))?;
+
     Ok(TeamBundledAppSpec {
         slug,
         title,
@@ -313,6 +344,9 @@ fn parse_app_entry(value: &ExtensionValue, index: usize) -> Result<TeamBundledAp
         entry,
         auto_open,
         open_handles,
+        when,
+        cli,
+        skill,
         backend,
         setup,
     })
@@ -423,6 +457,15 @@ fn encode_setup(setup: &AppSetupSpec) -> ExtensionValue {
     ExtensionValue::Map(map)
 }
 
+fn encode_cli(cli: &AppCliSpec) -> ExtensionValue {
+    let mut map = OrderedMap::new();
+    map.insert("command".into(), text_scalar(&cli.command));
+    if let Some(help) = &cli.help {
+        map.insert("help".into(), text_scalar(help));
+    }
+    ExtensionValue::Map(map)
+}
+
 fn encode_app(spec: &TeamBundledAppSpec) -> ExtensionValue {
     let mut map = OrderedMap::new();
     map.insert("slug".into(), text_scalar(&spec.slug));
@@ -439,6 +482,18 @@ fn encode_app(spec: &TeamBundledAppSpec) -> ExtensionValue {
             "open_handles".into(),
             ExtensionValue::Seq(spec.open_handles.iter().map(text_scalar).collect()),
         );
+    }
+    if !spec.when.is_empty() {
+        map.insert(
+            "when".into(),
+            ExtensionValue::Seq(spec.when.iter().map(text_scalar).collect()),
+        );
+    }
+    if let Some(cli) = &spec.cli {
+        map.insert("cli".into(), encode_cli(cli));
+    }
+    if let Some(skill) = &spec.skill {
+        map.insert("skill".into(), text_scalar(skill));
     }
     if let Some(backend) = &spec.backend {
         map.insert("backend".into(), encode_backend(backend));

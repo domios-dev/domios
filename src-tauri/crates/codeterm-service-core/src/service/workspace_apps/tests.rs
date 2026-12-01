@@ -390,13 +390,9 @@ fn ephemeral_dir_wiped_on_close_while_project_dir_preserved_and_save_persists() 
             &to_save.app_id,
             SaveWorkspaceAppRequest {
                 slug: "saved-game".into(),
-                title: None,
                 description: Some("Persistent game".into()),
                 icon: Some("gamepad".into()),
-                open_handles: None,
-                bundled_by_team: None,
-                backend: None,
-                watch_path: None,
+                ..Default::default()
             },
         )
         .expect("save app");
@@ -546,13 +542,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
         &opened.app_id,
         SaveWorkspaceAppRequest {
             slug: "board".into(),
-            title: None,
-            description: None,
-            icon: None,
-            open_handles: None,
-            bundled_by_team: None,
-            backend: None,
-            watch_path: None,
+            ..Default::default()
         },
     )
     .expect("save board");
@@ -1094,13 +1084,8 @@ fn open_handles_authorize_same_workspace_non_controllers_block_foreign_workspace
             &opened.app_id,
             SaveWorkspaceAppRequest {
                 slug: "standup-board".into(),
-                title: None,
-                description: None,
-                icon: None,
                 open_handles: Some(vec!["checkin".into(), "status.update".into()]),
-                bundled_by_team: None,
-                backend: None,
-                watch_path: None,
+                ..Default::default()
             },
         )
         .expect("save app with open_handles");

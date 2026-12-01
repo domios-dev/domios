@@ -12,6 +12,62 @@ pub const MAX_SAVE_BYTES: u64 = 50 * 1024 * 1024;
 pub const MAX_RUNTIME_DEP_FILES: usize = 10_000;
 pub const MAX_RUNTIME_DEP_BYTES: u64 = 250 * 1024 * 1024;
 
+pub(crate) const PORTABLE_STRIPPED_DIRS: &[&str] = &[
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "target",
+    ".git",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".parcel-cache",
+    ".cache",
+    "dist-cache",
+];
+
+pub(crate) const PORTABLE_STRIPPED_FILES: &[&str] = &[".ds_store", "thumbs.db", ".env"];
+
+pub(crate) const PORTABLE_STRIPPED_EXTENSIONS: &[&str] = &[
+    ".pyc",
+    ".pyo",
+    ".db",
+    ".db-wal",
+    ".db-shm",
+    ".db-journal",
+    ".sqlite",
+    ".sqlite3",
+    ".sqlite-wal",
+    ".sqlite-shm",
+    ".sqlite3-wal",
+    ".sqlite3-shm",
+    ".sqlite3-journal",
+    ".log",
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+];
+
+pub(crate) fn is_portable_stripped_dir(name: &str) -> bool {
+    PORTABLE_STRIPPED_DIRS
+        .iter()
+        .any(|skip| name.eq_ignore_ascii_case(skip))
+}
+
+pub(crate) fn is_portable_stripped_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    PORTABLE_STRIPPED_FILES.contains(&lower.as_str())
+        || lower.starts_with(".env.")
+        || PORTABLE_STRIPPED_EXTENSIONS
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+}
+
 pub fn ephemeral_apps_root(data_dir: &Path) -> PathBuf {
     data_dir.join("runtime").join("apps")
 }

@@ -1,6 +1,8 @@
 pub mod app_server;
 pub mod backend;
 pub mod builtin_apps;
+pub mod capabilities;
+pub mod fork;
 mod plugin_apps;
 pub mod registry;
 mod registry_ops;
@@ -12,13 +14,14 @@ pub mod validation;
 
 pub use registry::WorkspaceAppsRegistry;
 pub use types::{
-    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppScope,
-    BindWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
-    OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
-    SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
-    UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody, WorkspaceAppBackendLogsResponse,
-    WorkspaceAppError, WorkspaceAppSource, WorkspaceAppStateResponse, WorkspaceAppsSnapshot,
-    WORKSPACE_APP_PROTOCOL_VERSION,
+    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
+    AppForkProvenance, AppScope, BindWorkspaceAppRequest, CapabilityAppEntry,
+    ForkWorkspaceAppRequest, ForkWorkspaceAppResponse, InstallWorkspaceAppRequest,
+    LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
+    SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,
+    SetWorkspaceAppOpenHandlesRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
+    WorkspaceAppBackendLogsResponse, WorkspaceAppError, WorkspaceAppSource,
+    WorkspaceAppStateResponse, WorkspaceAppsSnapshot, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 
 impl super::ServiceContext {

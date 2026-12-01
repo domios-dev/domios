@@ -12,9 +12,9 @@ use axum::{
 use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
-        app_server, BindWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest,
-        ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
-        SetWorkspaceAppOpenHandlesRequest, UninstallWorkspaceAppRequest,
+        app_server, BindWorkspaceAppRequest, ForkWorkspaceAppRequest, InstallWorkspaceAppRequest,
+        LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
+        SaveWorkspaceAppRequest, SetWorkspaceAppOpenHandlesRequest, UninstallWorkspaceAppRequest,
         UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
     },
 };
@@ -59,6 +59,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps", get(list_apps))
         .route("/api/apps/open", post(open_app))
         .route("/api/apps/launch", post(launch_app))
+        .route("/api/apps/fork", post(fork_app))
         .route("/api/apps/install", post(install_app))
         .route("/api/apps/uninstall", post(uninstall_app))
         .route("/api/apps/{app_id}/save", post(save_app))
@@ -325,6 +326,22 @@ async fn launch_app(
     run_blocking(move || {
         svc.workspace_apps()
             .launch(&svc, tab_id.as_deref(), req, api_port)
+    })
+    .await
+}
+
+async fn fork_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Json(req): Json<ForkWorkspaceAppRequest>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    let api_port = state.api_port;
+    run_blocking(move || {
+        svc.workspace_apps()
+            .fork(&svc, tab_id.as_deref(), req, api_port)
     })
     .await
 }
