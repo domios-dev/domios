@@ -1,6 +1,10 @@
-use super::core_apps;
+use std::collections::HashSet;
+
+use super::builtin_apps;
+use super::plugin_apps;
 use super::registry::WorkspaceAppsRegistry;
-use super::types::{AppScope, CapabilityAppEntry, SavedWorkspaceApp, WorkspaceAppSource};
+use super::store;
+use super::types::{AppScope, CapabilityAppEntry, SavedWorkspaceApp};
 use crate::service::ServiceContext;
 
 pub const MAX_CAPABILITY_APPS: usize = 64;
@@ -86,16 +90,13 @@ pub fn project_capability_apps(
             }
         }
         let is_bundled = app.bundled_by_team.is_some() || app.bundled_by_plugin.is_some();
-        let is_builtin = matches!(app.source, WorkspaceAppSource::Builtin { .. });
-        let is_core = app.core || matches!(app.source, WorkspaceAppSource::Core { .. });
-        let editable = !is_bundled && !is_builtin && !is_core;
-        let fork_hint = (is_bundled || is_core).then(|| format!("domios app fork {}", app.slug));
+        let is_builtin = matches!(app.source, super::types::WorkspaceAppSource::Builtin { .. });
+        let editable = !is_bundled && !is_builtin;
+        let fork_hint = is_bundled.then(|| format!("domios app fork {}", app.slug));
         entries.push(CapabilityAppEntry {
             slug: app.slug.clone(),
             title: app.title.clone(),
             description: app.description.clone(),
-            core: is_core,
-            audience: app.audience,
             when: app.when.clone(),
             installed_scopes,
             running,
@@ -150,7 +151,20 @@ impl WorkspaceAppsRegistry {
                 .collect()
         };
 
-        let combined_saved = core_apps::collect_all_saved_apps(svc);
+        let builtin_saved = builtin_apps::list_builtin_saved_apps(svc);
+        let plugin_saved = plugin_apps::list_plugin_saved_apps(svc);
+        let reserved_slugs: HashSet<&str> = builtin_saved
+            .iter()
+            .chain(plugin_saved.iter())
+            .map(|app| app.slug.as_str())
+            .collect();
+        let mut combined_saved: Vec<SavedWorkspaceApp> =
+            store::list_all_saved_apps(&svc.agent_pad_data_dir)
+                .into_iter()
+                .filter(|app| !reserved_slugs.contains(app.slug.as_str()))
+                .collect();
+        combined_saved.extend(plugin_saved);
+        combined_saved.extend(builtin_saved);
 
         project_capability_apps(&combined_saved, &active_refs, &visibility)
     }

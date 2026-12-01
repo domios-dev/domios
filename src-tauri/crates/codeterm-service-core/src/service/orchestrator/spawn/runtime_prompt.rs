@@ -40,7 +40,6 @@ pub(crate) fn bind_manager_launch_identity(
 struct RuntimeFragments<'a> {
     primer: &'a str,
     plugins: Option<&'a str>,
-    core_apps: Option<&'a str>,
     context: &'a str,
     pad: &'a str,
     rendering: &'a str,
@@ -58,7 +57,6 @@ fn compose_with(
         crate::prompts::AGENT_ROUTING_CONTRACT.trim().to_string(),
     ];
     sections.extend(fragments.plugins.map(str::to_string));
-    sections.extend(fragments.core_apps.map(str::to_string));
     sections.push(fragments.authority.to_string());
     let (identity, assignment) = params
         .task
@@ -130,13 +128,6 @@ pub fn compose_runtime_system_prompt(params: &mut SpawnAgentParams) -> Option<St
     let worker = preset
         .as_ref()
         .is_some_and(|preset| preset.role == AgentRole::Worker);
-    let core_apps_audience = if worker {
-        crate::service::workspace_apps::core_prompt::PromptAudience::Workers
-    } else {
-        crate::service::workspace_apps::core_prompt::PromptAudience::Managers
-    };
-    let core_apps =
-        crate::service::workspace_apps::core_prompt::section_for_audience(core_apps_audience);
     let context = if worker {
         crate::prompts::WORKER_CODETERM_CONTEXT.trim().to_string()
     } else if preset.is_none() {
@@ -155,7 +146,6 @@ pub fn compose_runtime_system_prompt(params: &mut SpawnAgentParams) -> Option<St
         RuntimeFragments {
             primer: crate::prompts::AGENT_CODETERM_PRIMER.trim(),
             plugins: plugins.as_deref(),
-            core_apps: core_apps.as_deref(),
             context: &context,
             pad: if params.execution_intent == Some(crate::plan::ExecutionIntent::ReadOnly) {
                 crate::prompts::READ_ONLY_WORKER_GUIDANCE.trim()

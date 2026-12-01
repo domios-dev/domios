@@ -1177,19 +1177,4 @@ fn fork_command_builds_request_and_formats_summary_and_bundled_refusals() {
         r#"{"error":"app_bundled_with_plugin","bundled_by_plugin":"demo","message":"App 'demo' is bundled with plugin 'Demo' and is read-only; fork it first with `domios app fork demo`."}"#,
     );
     assert!(plugin_err.message.contains("domios app fork demo"));
-
-    let core_err = format_http_error(
-        &action,
-        403,
-        r#"{"error":"app_is_core","slug":"canvas","message":"Cannot delete core app 'canvas'; fork it first with `domios app fork canvas`."}"#,
-    );
-    assert!(core_err.message.contains("domios app fork canvas"));
-
-    let listed = list_lines(&json!({
-        "active": [],
-        "saved": [{ "slug": "canvas", "title": "Canvas", "icon": "layout", "core": true, "scope": { "kind": "general" }, "description": "Visual board" }]
-    }));
-    assert!(listed
-        .iter()
-        .any(|l| l.contains("canvas") && l.contains("[core]")));
 }

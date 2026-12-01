@@ -642,22 +642,6 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
                 data: Some(data),
             };
         }
-        if status == 403 && code == Some("app_is_core") {
-            let slug = data.get("slug").and_then(Value::as_str).unwrap_or("app");
-            let message = data
-                .get("message")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    format!("Cannot modify core app '{slug}'; fork it first with `domios app fork {slug}`.")
-                });
-            data["http_status"] = json!(status);
-            return CliError {
-                message,
-                code: None,
-                data: Some(data),
-            };
-        }
     }
     CliError::http(status, body)
 }
@@ -856,13 +840,9 @@ fn list_lines(value: &Value) -> Vec<String> {
             str_field(row, "controller_tab_title"),
         );
         let serve_url = str_field(row, "serve_url").unwrap_or("-");
-        let origin_suffix = if row.get("core").and_then(Value::as_bool) == Some(true) {
-            "  [core]".to_string()
-        } else {
-            match str_field(row, "bundled_by_team") {
-                Some(team) => format!("  bundled_by_team:{team}"),
-                None => String::new(),
-            }
+        let bundled_suffix = match str_field(row, "bundled_by_team") {
+            Some(team) => format!("  bundled_by_team:{team}"),
+            None => String::new(),
         };
         let handles = open_handles_from(row);
         let handles_suffix = if handles.is_empty() {
@@ -875,7 +855,7 @@ fn list_lines(value: &Value) -> Vec<String> {
             None => String::new(),
         };
         lines.push(format!(
-            "  {app_id}  [{icon}]  {title}  scope:{scope}  [{lifecycle}]  {controller}{origin_suffix}{handles_suffix}  {serve_url}{desc_suffix}"
+            "  {app_id}  [{icon}]  {title}  scope:{scope}  [{lifecycle}]  {controller}{bundled_suffix}{handles_suffix}  {serve_url}{desc_suffix}"
         ));
     }
 
@@ -892,13 +872,9 @@ fn list_lines(value: &Value) -> Vec<String> {
             Some(app_id) => format!("running ({app_id})"),
             None => "stopped".to_string(),
         };
-        let origin_suffix = if row.get("core").and_then(Value::as_bool) == Some(true) {
-            "  [core]".to_string()
-        } else {
-            match str_field(row, "bundled_by_team") {
-                Some(team) => format!("  bundled_by_team:{team}"),
-                None => String::new(),
-            }
+        let bundled_suffix = match str_field(row, "bundled_by_team") {
+            Some(team) => format!("  bundled_by_team:{team}"),
+            None => String::new(),
         };
         let handles = open_handles_from(row);
         let handles_suffix = if handles.is_empty() {
@@ -909,11 +885,11 @@ fn list_lines(value: &Value) -> Vec<String> {
         match str_field(row, "description") {
             Some(desc) => {
                 lines.push(format!(
-                    "  {slug}  [{icon}]  {title}  scope:{scope}  [{status}]{origin_suffix}{handles_suffix}  — {desc}"
+                    "  {slug}  [{icon}]  {title}  scope:{scope}  [{status}]{bundled_suffix}{handles_suffix}  — {desc}"
                 ));
             }
             None => lines.push(format!(
-                "  {slug}  [{icon}]  {title}  scope:{scope}  [{status}]{origin_suffix}{handles_suffix}"
+                "  {slug}  [{icon}]  {title}  scope:{scope}  [{status}]{bundled_suffix}{handles_suffix}"
             )),
         }
     }

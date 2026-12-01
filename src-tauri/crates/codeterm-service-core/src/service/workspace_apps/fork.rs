@@ -4,7 +4,6 @@ use std::path::{Component, Path, PathBuf};
 
 use super::builtin_apps;
 use super::capabilities::{is_scope_visible, CallerScopeVisibility};
-use super::core_apps;
 use super::plugin_apps;
 use super::registry::{
     clean_display_path, emit_apps_changed, new_app_id, now_epoch_ms, WorkspaceAppsRegistry,
@@ -55,7 +54,6 @@ impl Drop for CreatedDirGuard {
 
 fn slug_exists(svc: &ServiceContext, slug: &str) -> bool {
     builtin_apps::is_builtin_slug(slug)
-        || core_apps::is_core_slug(slug)
         || plugin_apps::find_plugin_app_by_slug(svc, slug).is_some()
         || store::load_saved_app_by_slug(&svc.agent_pad_data_dir, slug, None).is_ok()
 }
@@ -369,19 +367,13 @@ impl WorkspaceAppsRegistry {
             )));
         }
 
-        let source_saved = match core_apps::find_core_app_by_slug(svc, &req.slug) {
-            Some(saved) => saved,
-            None => match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
-                Some((_, saved, _)) => saved,
-                None => {
-                    store::load_saved_app_with_dir(
-                        &svc.agent_pad_data_dir,
-                        &req.slug,
-                        req.workspace_id.as_deref(),
-                    )?
-                    .1
-                }
-            },
+        let (_, source_saved) = match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
+            Some((dir, saved, _)) => (dir, saved),
+            None => store::load_saved_app_with_dir(
+                &svc.agent_pad_data_dir,
+                &req.slug,
+                req.workspace_id.as_deref(),
+            )?,
         };
 
         let visibility = caller_visibility(svc, caller_tab_id);
@@ -392,40 +384,9 @@ impl WorkspaceAppsRegistry {
             )));
         }
 
-        enum ForkOrigin {
-            Dir {
-                canonical_source: PathBuf,
-                entry: String,
-            },
-            Core {
-                slug: String,
-                entry: String,
-            },
-        }
-
-        let origin = match &source_saved.source {
-            WorkspaceAppSource::Core { slug, entry } => ForkOrigin::Core {
-                slug: slug.clone(),
-                entry: validate_entry(entry)?,
-            },
+        let (source_path, entry) = match &source_saved.source {
             WorkspaceAppSource::Dir { path, entry } => {
-                let entry = validate_entry(entry)?;
-                let source_path = PathBuf::from(path);
-                if !source_path.is_dir() {
-                    return Err(WorkspaceAppError::NotFound(format!(
-                        "Source directory for app '{}' is missing on disk",
-                        req.slug
-                    )));
-                }
-                let canonical_source = source_path.canonicalize().map_err(|e| {
-                    WorkspaceAppError::Internal(format!("canonicalize source app directory: {e}"))
-                })?;
-                codeterm_util::safe_tree::refuse_linked_ancestors(&canonical_source)
-                    .map_err(WorkspaceAppError::Forbidden)?;
-                ForkOrigin::Dir {
-                    canonical_source,
-                    entry,
-                }
+                (PathBuf::from(path), validate_entry(entry)?)
             }
             _ => {
                 return Err(WorkspaceAppError::BadRequest(format!(
@@ -434,6 +395,17 @@ impl WorkspaceAppsRegistry {
                 )));
             }
         };
+        if !source_path.is_dir() {
+            return Err(WorkspaceAppError::NotFound(format!(
+                "Source directory for app '{}' is missing on disk",
+                req.slug
+            )));
+        }
+        let canonical_source = source_path.canonicalize().map_err(|e| {
+            WorkspaceAppError::Internal(format!("canonicalize source app directory: {e}"))
+        })?;
+        codeterm_util::safe_tree::refuse_linked_ancestors(&canonical_source)
+            .map_err(WorkspaceAppError::Forbidden)?;
 
         let effective_scope = match req.scope {
             Some(scope) => Some(scope),
@@ -449,36 +421,8 @@ impl WorkspaceAppsRegistry {
 
         let new_slug = resolve_fork_slug(svc, &source_saved.slug, req.new_slug.as_deref())?;
         let title = resolve_fork_title(&source_saved.title, req.title)?;
-        let requested_dir = req.dir.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        let dest_dir = match (&origin, requested_dir) {
-            (ForkOrigin::Core { .. }, None) => {
-                let dir = store::global_saved_app_dir(&svc.agent_pad_data_dir, &new_slug)?;
-                if dir.exists() {
-                    if !dir.is_dir() {
-                        return Err(WorkspaceAppError::BadRequest(format!(
-                            "Fork destination '{}' already exists and is not a directory",
-                            dir.display()
-                        )));
-                    }
-                    let has_entries = fs::read_dir(&dir)
-                        .map_err(|e| {
-                            WorkspaceAppError::BadRequest(format!(
-                                "Fork destination unreadable: {e}"
-                            ))
-                        })?
-                        .next()
-                        .is_some();
-                    if has_entries {
-                        return Err(WorkspaceAppError::BadRequest(format!(
-                            "Fork destination '{}' already exists and is not empty",
-                            dir.display()
-                        )));
-                    }
-                }
-                dir
-            }
-            _ => resolve_fork_dest(svc, caller_tab_id, &target, requested_dir, &new_slug)?,
-        };
+        let dest_dir =
+            resolve_fork_dest(svc, caller_tab_id, &target, req.dir.as_deref(), &new_slug)?;
         let dest_created = !dest_dir.exists();
         if dest_created {
             fs::create_dir_all(&dest_dir).map_err(|e| {
@@ -489,37 +433,24 @@ impl WorkspaceAppsRegistry {
         let canonical_dest = dest_dir.canonicalize().map_err(|e| {
             WorkspaceAppError::Internal(format!("canonicalize fork destination directory: {e}"))
         })?;
+        if canonical_dest == canonical_source
+            || canonical_dest.starts_with(&canonical_source)
+            || canonical_source.starts_with(&canonical_dest)
+        {
+            return Err(WorkspaceAppError::BadRequest(
+                "Fork destination must not overlap the source app directory".into(),
+            ));
+        }
 
-        let (entry, backend) = match origin {
-            ForkOrigin::Core { slug, entry } => {
-                core_apps::extract_core_app_files(&slug, &canonical_dest)?;
-                (entry, None)
-            }
-            ForkOrigin::Dir {
-                canonical_source,
-                entry,
-            } => {
-                if canonical_dest == canonical_source
-                    || canonical_dest.starts_with(&canonical_source)
-                    || canonical_source.starts_with(&canonical_dest)
-                {
-                    return Err(WorkspaceAppError::BadRequest(
-                        "Fork destination must not overlap the source app directory".into(),
-                    ));
-                }
-                let mut stats = ForkCopyStats::default();
-                copy_portable_tree(
-                    &canonical_source,
-                    &canonical_source,
-                    &canonical_dest,
-                    &mut stats,
-                )?;
-                let backend =
-                    sanitize_fork_backend(source_saved.backend.as_ref(), &canonical_source);
-                (entry, backend)
-            }
-        };
+        let mut stats = ForkCopyStats::default();
+        copy_portable_tree(
+            &canonical_source,
+            &canonical_source,
+            &canonical_dest,
+            &mut stats,
+        )?;
 
+        let backend = sanitize_fork_backend(source_saved.backend.as_ref(), &canonical_source);
         let now = now_epoch_ms();
         let display_dest = clean_display_path(&canonical_dest);
         let fork_manifest = SavedWorkspaceApp {
@@ -531,8 +462,6 @@ impl WorkspaceAppsRegistry {
             bundled_by_team: None,
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
-            core: false,
-            audience: None,
             title,
             description: source_saved.description.clone(),
             icon: source_saved.icon.clone(),

@@ -9,7 +9,6 @@ use std::time::Duration;
 use wait_timeout::ChildExt;
 
 use super::backend::ManagedBackend;
-use super::core_apps;
 use super::plugin_apps;
 use super::registry::{emit_apps_changed, new_app_id, now_epoch_ms, WorkspaceAppsRegistry};
 use super::store;
@@ -439,7 +438,6 @@ fn resolve_bundled_slug(
     team_id: &str,
     requested_slug: &str,
 ) -> Result<(String, Option<SavedWorkspaceApp>), WorkspaceAppError> {
-    core_apps::forbid_core_mutation(requested_slug, "overwrite")?;
     if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, requested_slug) {
         return Err(WorkspaceAppError::AppBundledWithPlugin {
             bundled_by_plugin: desc.plugin_id,
@@ -462,7 +460,6 @@ fn resolve_bundled_slug(
     }
 
     let candidate = disambiguated_team_slug(requested_slug, team_id)?;
-    core_apps::forbid_core_mutation(&candidate, "overwrite")?;
     if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &candidate) {
         return Err(WorkspaceAppError::AppBundledWithPlugin {
             bundled_by_plugin: desc.plugin_id,
@@ -732,8 +729,6 @@ impl WorkspaceAppsRegistry {
             bundled_by_team: Some(team_id.to_string()),
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
-            core: false,
-            audience: None,
             title,
             description,
             icon,

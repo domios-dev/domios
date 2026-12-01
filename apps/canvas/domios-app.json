@@ -1,0 +1,9 @@
+{
+  "protocol_version": 1,
+  "slug": "canvas",
+  "title": "Canvas",
+  "icon": "layout",
+  "description": "Shared visual canvas for images, HTML, pages, documents, notes, audio, video, 3D models, and comparisons.",
+  "open_handles": ["board"],
+  "entry": "index.html"
+}

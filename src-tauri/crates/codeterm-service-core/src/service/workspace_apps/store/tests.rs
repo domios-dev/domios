@@ -17,8 +17,6 @@ fn sample_manifest(slug: &str) -> SavedWorkspaceApp {
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
-        core: false,
-        audience: None,
         title: "Demo".into(),
         description: "Demo app".into(),
         icon: "box".into(),

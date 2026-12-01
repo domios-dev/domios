@@ -75,23 +75,11 @@ pub struct AppForkProvenance {
     pub revision: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CoreAppAudience {
-    #[default]
-    Managers,
-    All,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityAppEntry {
     pub slug: String,
     pub title: String,
     pub description: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub core: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audience: Option<CoreAppAudience>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     pub installed_scopes: Vec<String>,
@@ -132,11 +120,6 @@ pub enum WorkspaceAppSource {
     Backend,
     Builtin {
         id: String,
-    },
-    Core {
-        slug: String,
-        #[serde(default = "default_entry")]
-        entry: String,
     },
 }
 
@@ -193,10 +176,6 @@ pub struct SavedWorkspaceApp {
     pub bundled_by_plugin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundled_by_plugin_name: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub core: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audience: Option<CoreAppAudience>,
     pub title: String,
     #[serde(
         default = "default_legacy_description",
@@ -241,10 +220,6 @@ pub struct ActiveAppInstance {
     pub bundled_by_plugin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundled_by_plugin_name: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub core: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audience: Option<CoreAppAudience>,
     pub title: String,
     #[serde(
         default = "default_legacy_description",
@@ -509,10 +484,6 @@ pub enum WorkspaceAppError {
         bundled_by_plugin: String,
         message: String,
     },
-    AppIsCore {
-        slug: String,
-        message: String,
-    },
     OwnerOnly(String),
     Forbidden(String),
     NotFound(String),
@@ -531,8 +502,7 @@ impl fmt::Display for WorkspaceAppError {
                 write!(f, "workspace app is controlled by another tab or the owner")
             }
             Self::AppBundledWithTeam { message, .. }
-            | Self::AppBundledWithPlugin { message, .. }
-            | Self::AppIsCore { message, .. } => f.write_str(message),
+            | Self::AppBundledWithPlugin { message, .. } => f.write_str(message),
             Self::OwnerOnly(msg)
             | Self::Forbidden(msg)
             | Self::NotFound(msg)

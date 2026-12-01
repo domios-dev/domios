@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { DsCanvasItem } from "@codeterm/chat-core";
 import { buildHtmlPreviewDocument, HTML_PREVIEW_MESSAGE_SOURCE, sanitizeLocalHtml, SandboxedHtmlFrame, type ThemeVars } from "../HtmlPreviewBlock";
 import { CameraRestContext, sharpFrameZoom } from "../canvasRest";
@@ -7,12 +7,14 @@ import { loadHtmlFile } from "../htmlFileLoader";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { RichMarkdown } from "../MarkdownBody";
 import { canvasItemLabel, isLiveFrameItem, type PlacedCanvasItem } from "./canvasBlockModel";
-import { CanvasItemRecoveryContext, CanvasSourceContext } from "./canvasFilePort";
 import type { CanvasItemEdit } from "./canvasEditing";
 import { AudioBlock } from "./AudioBlock";
 import { VideoBlock } from "./VideoBlock";
 import { Model3dBlock } from "./Model3dBlock";
 import { CompareBlock } from "./CompareBlock";
+
+/** The `<ds-canvas src>` file whose items are being read; its items are authorized through it. */
+export const CanvasSourceContext = createContext<string | undefined>(undefined);
 
 type FileContent = { kind: "image"; src: string } | { kind: "text"; text: string; markdown: boolean } | { kind: "html"; html: string };
 type FileState = { status: "loading" } | { status: "ready"; content: FileContent } | { status: "error"; reason: string; retry(): void };
@@ -46,7 +48,6 @@ async function readItemFile(kind: DsCanvasItem["kind"], src: string, tabId: stri
 function useItemFile(item: DsCanvasItem): FileState | null {
   const tabId = useLocalArtifactTabId();
   const canvas = useContext(CanvasSourceContext);
-  const recovery = useContext(CanvasItemRecoveryContext);
   const src = "src" in item && !isMediaCanvasItem(item.kind) ? item.src : null;
   const kind = item.kind;
   const [state, setState] = useState<{ key: string; value: FileState } | null>(null);
@@ -55,25 +56,21 @@ function useItemFile(item: DsCanvasItem): FileState | null {
     if (src === null) return;
     let current = true;
     let reading = false;
-    let failed = false;
     const read = () => {
       if (!current || reading) return;
       reading = true;
-      failed = false;
       setState({ key, value: { status: "loading" } });
       void readItemFile(kind, src, tabId, canvas).then(
         (content) => { if (current) setState({ key, value: { status: "ready", content } }); },
         (error: unknown) => {
           if (!current) return;
-          failed = true;
           setState({ key, value: { status: "error", reason: error instanceof Error ? error.message : String(error), retry: read } });
         },
       ).finally(() => { reading = false; });
     };
-    const unsubscribe = recovery?.subscribe(() => { if (failed) read(); });
     read();
-    return () => { current = false; unsubscribe?.(); };
-  }, [key, kind, src, tabId, canvas, recovery]);
+    return () => { current = false; };
+  }, [key, kind, src, tabId, canvas]);
   if (src === null) return null;
   return state?.key === key ? state.value : { status: "loading" };
 }

@@ -15,9 +15,12 @@ export { LocalArtifactBlock, parseLocalArtifactDirective } from "./LocalArtifact
 export { RichMarkdown, parseVoiceMessage } from "./MarkdownBody";
 export { MarkdownLink, configureMarkdownLinkOpener, openMarkdownLink } from "./MarkdownLink";
 export { GuideNavigationProvider, useGuideNavigation } from "./GuideDirective";
-export { HtmlPreviewBlock, buildHtmlPreviewDocument } from "./HtmlPreviewBlock";
+export { HtmlPreviewBlock, buildHtmlPreviewDocument, readThemeVars, type ThemeVars } from "./HtmlPreviewBlock";
 export { configureHtmlFileLoader } from "./htmlFileLoader";
-export { configureCanvasFilePort, type CanvasFilePort, type CanvasFileWatch, type CanvasWriteResult } from "./blocks/canvasFilePort";
+export { CanvasBoardSurface, type CanvasBoardSurfaceProps } from "./blocks/CanvasBoardSurface";
+export { layoutCanvas, type CanvasLayout } from "./blocks/canvasBlockModel";
+export type { CanvasEditor } from "./blocks/canvasEditing";
+export { configureMediaLeaseLoader, clearMediaLeaseCache, type MediaLeaseLoader } from "./blocks/mediaLease";
 export type { HtmlFileLoader } from "./htmlFileLoader";
 export { configureLocalArtifactLoader, configureLocalArtifactOpener, openLocalArtifact } from "./localArtifactLoader";
 export { FileDiffCards, FileDiffPreview } from "./toolcard/FileDiffCards";

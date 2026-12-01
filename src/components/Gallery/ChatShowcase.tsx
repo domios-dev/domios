@@ -9,7 +9,6 @@ import {
   GuideNavigationProvider,
   LocalArtifactScope,
   MessageBubble,
-  configureCanvasFilePort,
   configureHtmlFileLoader,
   configureLocalArtifactLoader,
   configureLocalArtifactOpener,
@@ -275,7 +274,6 @@ export function ChatShowcase() {
     }
     configureLocalArtifactLoader((path, kind) => active.loadLocalArtifact(path, kind));
     configureHtmlFileLoader((path) => active.loadHtmlFile(path));
-    configureCanvasFilePort(active.canvasFilePort);
     configureMediaLeaseLoader((tabId, path) => active.leaseMedia(tabId, path));
     configureMediaInspector(openInspector);
     configureLocalArtifactOpener(
@@ -288,7 +286,6 @@ export function ChatShowcase() {
       active.dispose();
       configureLocalArtifactLoader(null);
       configureHtmlFileLoader(null);
-      configureCanvasFilePort(null);
       configureMediaLeaseLoader(null);
       configureMediaInspector(null);
       configureLocalArtifactOpener(null);
