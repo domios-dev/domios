@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeRightDockPreviewRect,
   computeTearOffDetachedBounds,
+  computeTearOffDragHandoff,
   computeUnsnapFloatingRect,
   resolveAppSidebarDragOut,
   resolveEdgeSnap,
@@ -21,6 +22,7 @@ import {
   detachSurfaceToOsWindow,
   DOCKED_STACK_DIVIDER_HEIGHT,
   dockSurfaceRight,
+  FLOATING_HEADER_HEIGHT,
   getSurfaceEntry,
   MAX_DOCKED_RIGHT_SURFACES,
   MAX_PERSISTED_APP_LAYOUTS,
@@ -1031,5 +1033,43 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
         liveTranscriptSource,
       ),
     ).toEqual({ kind: "tab", tab_id: "tab-1" });
+  });
+
+  it("computes clamped tear-off drag hand-off offsets only when continuing an active drag", () => {
+    expect(
+      computeTearOffDragHandoff({
+        continueDrag: false,
+        grabOffsetX: 120,
+        grabOffsetY: 16,
+        floatingSize: { width: 640, height: 480 },
+      }),
+    ).toBeUndefined();
+
+    expect(
+      computeTearOffDragHandoff({
+        continueDrag: true,
+        grabOffsetX: 142.4,
+        grabOffsetY: 18.6,
+        floatingSize: { width: 640, height: 480 },
+      }),
+    ).toEqual({ grabOffsetX: 142, grabOffsetY: 19 });
+
+    expect(
+      computeTearOffDragHandoff({
+        continueDrag: true,
+        grabOffsetX: 999,
+        grabOffsetY: 120,
+        floatingSize: { width: 460, height: 400 },
+      }),
+    ).toEqual({ grabOffsetX: 460, grabOffsetY: FLOATING_HEADER_HEIGHT });
+
+    expect(
+      computeTearOffDragHandoff({
+        continueDrag: true,
+        grabOffsetX: Number.NaN,
+        grabOffsetY: Number.POSITIVE_INFINITY,
+        floatingSize: { width: 500, height: 400 },
+      }),
+    ).toEqual({ grabOffsetX: 250, grabOffsetY: 16 });
   });
 });

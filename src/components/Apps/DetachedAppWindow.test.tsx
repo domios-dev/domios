@@ -325,4 +325,23 @@ describe("DetachedAppWindow frameless chrome", () => {
     });
     expect(onRedockRight).toHaveBeenCalledOnce();
   });
+
+  it("shows the injected detached app title synchronously on the loading header before native window.title() resolves", async () => {
+    nativeState.window.title.mockReturnValue(new Promise<string>(() => {}));
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(() => new Promise<never>(() => {})),
+    });
+    const win = window as { __CODETERM_DETACHED_APP__?: { title?: string } };
+    win.__CODETERM_DETACHED_APP__ = { title: "Instant Telemetry" };
+    try {
+      const host = await renderNode(<DetachedAppWindow appId="app-instant" workspaceId="ws-1" />);
+      const header = host.querySelector<HTMLElement>('[data-testid="workspace-app-header"]')!;
+      expect(header.getAttribute("data-state")).toBe("loading");
+      expect(header.querySelector(".workspace-app-header-title")?.textContent).toBe(
+        "Instant Telemetry",
+      );
+    } finally {
+      delete win.__CODETERM_DETACHED_APP__;
+    }
+  });
 });

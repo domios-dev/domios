@@ -1,11 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
+import { readCachedTheme } from "../../lib/themeCss";
 import {
   appScopeKey,
   resolveAppScope,
   type ActiveAppInstance,
   type AppScope,
 } from "../../lib/workspaceApps";
+import type { TearOffDragHandoff } from "./workspaceAppEdgeSnapModel";
 
 export const DETACHED_APPS_STORAGE_KEY = "codeterm.detachedWorkspaceApps.v1";
 export const DETACHED_APP_REDOCK_STORAGE_KEY = "codeterm.detachedWorkspaceAppRedock.v1";
@@ -68,6 +70,7 @@ export interface OpenWorkspaceAppWindowParams {
   y?: number;
   width?: number;
   height?: number;
+  dragHandoff?: TearOffDragHandoff;
 }
 
 export interface RememberedDetachedAppEntry {
@@ -327,6 +330,19 @@ export function markRememberedDetachedState(
   return updated;
 }
 
+function sanitizeDragHandoff(
+  handoff?: TearOffDragHandoff | null,
+): TearOffDragHandoff | undefined {
+  if (!handoff) return undefined;
+  if (!Number.isFinite(handoff.grabOffsetX) || !Number.isFinite(handoff.grabOffsetY)) {
+    return undefined;
+  }
+  return {
+    grabOffsetX: Math.max(0, Math.round(handoff.grabOffsetX)),
+    grabOffsetY: Math.max(0, Math.round(handoff.grabOffsetY)),
+  };
+}
+
 export async function openWorkspaceAppWindow(
   params: OpenWorkspaceAppWindowParams,
 ): Promise<DetachedAppWindowInfo | null> {
@@ -337,13 +353,16 @@ export async function openWorkspaceAppWindow(
     width: params.width,
     height: params.height,
   });
+  const dragHandoff = sanitizeDragHandoff(params.dragHandoff);
   const payload: OpenWorkspaceAppWindowParams = {
     appId: params.appId,
     workspaceId: params.workspaceId,
     title: params.title,
     ...bounds,
+    ...(dragHandoff ? { dragHandoff } : {}),
   };
   if (adapterOverride) return adapterOverride.openWindow(payload);
+  const backgroundColor = readCachedTheme()?.background ?? null;
   return invoke<DetachedAppWindowInfo>("open_workspace_app_window", {
     appId: payload.appId,
     workspaceId: payload.workspaceId,
@@ -352,6 +371,8 @@ export async function openWorkspaceAppWindow(
     y: payload.y ?? null,
     width: payload.width ?? null,
     height: payload.height ?? null,
+    dragHandoff: payload.dragHandoff ?? null,
+    backgroundColor,
   });
 }
 

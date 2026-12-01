@@ -36,6 +36,7 @@ import {
   type EdgeSnapResult,
   type ShellBounds,
   type StickyEdgeAnchor,
+  type TearOffDragHandoff,
 } from "./workspaceAppEdgeSnapModel";
 import {
   closeWorkspaceAppWindow,
@@ -802,7 +803,7 @@ export function WorkspaceAppHostLayer({
   }, []);
 
   const handlePopOut = useCallback(
-    (app: ActiveAppInstance, overrideBounds?: FloatingAppRect) => {
+    (app: ActiveAppInstance, overrideBounds?: FloatingAppRect, dragHandoff?: TearOffDragHandoff) => {
       const ownerPeer = appPeerByIdRef.current.get(app.app_id) ?? workspaceAppsSelectionStore.getAppPeer(app.app_id);
       if (ownerPeer || !isNativeDesktopAppWindowsSupported()) {
         handleModeChange(app, "floating");
@@ -838,9 +839,10 @@ export function WorkspaceAppHostLayer({
         y,
         width,
         height,
+        ...(dragHandoff ? { dragHandoff } : {}),
       })
         .then((opened) => {
-          if (!opened) return;
+          if (!opened || !workspaceAppWindowStore.isDetached(app.app_id)) return;
           workspaceAppWindowStore.setDetachedBounds(app.app_id, opened);
           upsertRememberedDetachedApp({
             appId: app.app_id,
@@ -870,11 +872,11 @@ export function WorkspaceAppHostLayer({
   activeAppsByIdRef.current = activeAppsById;
 
   useEffect(() => {
-    return surfaceDragOverlayStore.registerAppTearOffHandler((appId, bounds) => {
+    return surfaceDragOverlayStore.registerAppTearOffHandler((appId, bounds, dragHandoff) => {
       const targetApp =
         activeAppsByIdRef.current.get(appId) ?? lastKnownAppsRef.current.get(appId) ?? null;
       if (!targetApp) return false;
-      handlePopOut(targetApp, bounds);
+      handlePopOut(targetApp, bounds, dragHandoff);
       return true;
     });
   }, [handlePopOut]);

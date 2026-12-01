@@ -95,6 +95,24 @@
       .ct-boot { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center;
         background: var(--ct-bg, #0d1117); transition: opacity .18s ease-out; }
       .ct-boot[data-released] { opacity: 0; pointer-events: none; }
+      .ct-boot--detached { display: flex; flex-direction: column; place-items: stretch; transition: none; }
+      .ct-boot--detached::before { display: none; }
+      .ct-boot-detached-bar { box-sizing: border-box; display: flex; align-items: center; flex: 0 0 40px; height: 40px;
+        padding-left: 14px; user-select: none;
+        background: var(--ct-surface, var(--ct-titlebar-bg, var(--ct-bg, #0d1117)));
+        border-bottom: 1px solid color-mix(in srgb, var(--ct-fg, #d8dee9) 9%, transparent);
+        color: var(--ct-muted-fg, #94a3b8); font: 500 13px/1 system-ui, -apple-system, sans-serif; }
+      .ct-boot-detached-bar.is-mac { padding: 0 12px 0 14px; gap: 8px; }
+      .ct-boot-detached-icon { width: 22px; height: 22px; flex: 0 0 22px; border-radius: 6px; margin-right: 8px;
+        background: color-mix(in srgb, var(--ct-fg, #d8dee9) 8%, transparent); }
+      .ct-boot-detached-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .ct-boot-detached-spacer { flex: 1 1 4px; min-width: 4px; height: 100%; }
+      .ct-boot-detached-controls { display: flex; height: 100%; flex-shrink: 0; }
+      .ct-boot-detached-btn { width: 46px; height: 100%; border: 0; padding: 0; background: transparent;
+        color: var(--ct-muted-fg, #94a3b8); font: 12px/1 system-ui, sans-serif; cursor: default; }
+      .ct-boot-detached-btn:hover { background: color-mix(in srgb, var(--ct-fg, #d8dee9) 8%, transparent); color: var(--ct-fg, #d8dee9); }
+      .ct-boot-detached-btn[data-window-action="close"]:hover { background: #e81123; color: #fff; }
+      .ct-boot-detached-body { flex: 1; background: var(--ct-bg, #0d1117); }
       .ct-boot svg { position: relative; width: 4.75rem; height: 4.75rem; color: var(--ct-accent, #58a6ff);
         animation: ct-boot-knock .7s cubic-bezier(.4, 0, .2, 1) both; }
       .ct-boot::before { content: ""; position: absolute; inset: 0; pointer-events: none;
@@ -178,6 +196,71 @@
   <body>
     <div id="root"></div>
     <div id="ct-boot" class="ct-boot" role="status" aria-label="Loading Domios"><svg viewBox="-4 -4 72 72" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 8H32C46 8 56 18 56 32S46 56 32 56H24L40 40V24H24V40L8 56Z"/></svg></div>
+    <script>
+      (function () {
+        if (!new URLSearchParams(window.location.search).get("appWindow")) return;
+        var cover = document.getElementById("ct-boot");
+        if (!cover) return;
+        var meta = window.__CODETERM_DETACHED_APP__;
+        var rawTitle = meta && typeof meta.title === "string" ? meta.title.trim() : "";
+        var title = rawTitle && rawTitle !== "Domios" && rawTitle !== "CodeTerm" ? rawTitle : "";
+        if (title) document.title = title;
+        var isMac = /mac/i.test(navigator.platform || navigator.userAgent || "");
+        cover.className = "ct-boot ct-boot--detached";
+        cover.dataset.instantRelease = "true";
+        cover.setAttribute("aria-label", title ? "Loading " + title : "Loading workspace app");
+        cover.textContent = "";
+        var bar = document.createElement("header");
+        bar.className = "ct-boot-detached-bar" + (isMac ? " is-mac" : "");
+        bar.setAttribute("data-tauri-drag-region", "");
+        var icon = document.createElement("span");
+        icon.className = "ct-boot-detached-icon";
+        icon.setAttribute("data-tauri-drag-region", "");
+        icon.setAttribute("aria-hidden", "true");
+        bar.appendChild(icon);
+        if (title) {
+          var titleEl = document.createElement("span");
+          titleEl.className = "ct-boot-detached-title";
+          titleEl.setAttribute("data-tauri-drag-region", "");
+          titleEl.textContent = title;
+          bar.appendChild(titleEl);
+        }
+        var spacer = document.createElement("div");
+        spacer.className = "ct-boot-detached-spacer";
+        spacer.setAttribute("data-tauri-drag-region", "");
+        spacer.setAttribute("aria-hidden", "true");
+        bar.appendChild(spacer);
+        var internals = window.__TAURI_INTERNALS__;
+        if (!isMac && internals && internals.metadata && internals.metadata.currentWindow) {
+          var nav = document.createElement("nav");
+          nav.className = "ct-boot-detached-controls";
+          nav.setAttribute("aria-label", "Window controls");
+          [
+            ["minimize", "Minimize", "—"],
+            ["toggle_maximize", "Maximize", "□"],
+            ["close", "Close", "×"],
+          ].forEach(function (spec) {
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "ct-boot-detached-btn";
+            btn.dataset.windowAction = spec[0];
+            btn.setAttribute("aria-label", spec[1]);
+            btn.textContent = spec[2];
+            btn.addEventListener("click", function () {
+              internals.invoke("plugin:window|" + spec[0], {
+                label: internals.metadata.currentWindow.label,
+              });
+            });
+            nav.appendChild(btn);
+          });
+          bar.appendChild(nav);
+        }
+        var body = document.createElement("div");
+        body.className = "ct-boot-detached-body";
+        cover.appendChild(bar);
+        cover.appendChild(body);
+      })();
+    </script>
     <script>
       (function () {
         function messageOf(value) {
