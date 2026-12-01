@@ -29,22 +29,20 @@ export function chatWindowProjection(
   items: readonly TimelineItem[],
   anchorKey: string | null,
   size: number = CHAT_WINDOW_SIZE,
+  startAnchorKey: string | null = null,
 ): ChatWindowProjection {
-  const tailRange = chatWindowRange(items, null, size);
-  const tail = items.slice(tailRange.start, tailRange.end);
-  if (anchorKey == null) return { items: tail, newerCount: 0 };
-
-  const anchorIndex = items.findIndex((item) => timelineItemKey(item) === anchorKey);
-  if (anchorIndex < 0) return { items: tail, newerCount: 0 };
-  return { items: items.slice(Math.max(0, anchorIndex + 1 - size), anchorIndex + 1), newerCount: items.length - anchorIndex - 1 };
+  const range = chatWindowRange(items, anchorKey, size, startAnchorKey);
+  return { items: items.slice(range.start, range.end), newerCount: items.length - range.end };
 }
 
-/** Anchor `null` = follow the tail. An anchor names the LAST visible item, so
- *  appends never move an anchored window and prepends shift it intact. */
+/** Anchor `null` = follow the tail. An end anchor names the LAST visible item
+ *  for deep-history windows slid past the reading cap; a start anchor pins the
+ *  top of a detached tail-reaching window so arrivals render without shifting it. */
 export function chatWindowRange(
   items: readonly TimelineItem[],
   anchorKey: string | null,
   size: number = CHAT_WINDOW_SIZE,
+  startAnchorKey: string | null = null,
 ): ChatWindowRange {
   const len = items.length;
   if (anchorKey != null) {
@@ -55,7 +53,12 @@ export function chatWindowRange(
       }
     }
   }
-  return { start: Math.max(0, len - size), end: len };
+  const tailStart = Math.max(0, len - size);
+  if (startAnchorKey != null) {
+    const startIndex = items.findIndex((item) => timelineItemKey(item) === startAnchorKey);
+    if (startIndex >= 0) return { start: Math.min(startIndex, tailStart), end: len };
+  }
+  return { start: tailStart, end: len };
 }
 
 export interface ChatWindowAnchorIdentity {
@@ -110,14 +113,30 @@ export function slideChatWindowOlder(
   return timelineItemKey(items[newEnd - 1]);
 }
 
-export function chatReadingWindowAnchor(
-  items: readonly TimelineItem[],
-  anchorKey: string | null,
-  followTail: boolean,
-  previousTail: ChatWindowAnchorIdentity | null,
-): string | null {
-  if (anchorKey != null || followTail || previousTail == null) return anchorKey;
-  return rekeyedChatWindowAnchor(items, previousTail);
+export function resolveChatWindowAnchors({
+  items,
+  anchorKey,
+  followTail,
+  startIdentity,
+  endIdentity,
+}: {
+  items: readonly TimelineItem[];
+  anchorKey: string | null;
+  followTail: boolean;
+  startIdentity: ChatWindowAnchorIdentity | null;
+  endIdentity: ChatWindowAnchorIdentity | null;
+}): { endAnchorKey: string | null; startAnchorKey: string | null } {
+  if (followTail) return { endAnchorKey: null, startAnchorKey: null };
+  if (anchorKey != null) {
+    const endAnchorKey = items.some((item) => timelineItemKey(item) === anchorKey)
+      ? anchorKey
+      : endIdentity
+        ? rekeyedChatWindowAnchor(items, endIdentity)
+        : null;
+    return { endAnchorKey, startAnchorKey: null };
+  }
+  const startAnchorKey = startIdentity ? rekeyedChatWindowAnchor(items, startIdentity) : null;
+  return { endAnchorKey: null, startAnchorKey };
 }
 
 export type OlderChatAction = { kind: "reveal"; anchorKey: string | null }

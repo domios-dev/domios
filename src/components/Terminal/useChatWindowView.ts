@@ -39,11 +39,10 @@ import {
 } from "./chatSendDurableModel";
 import {
   chatWindowAnchorIdentity,
-  chatReadingWindowAnchor,
   chatMessageAnchor,
   chatWindowProjection,
   chatWindowRange,
-  rekeyedChatWindowAnchor,
+  resolveChatWindowAnchors,
   timelineItemKey,
   type ChatWindowAnchorIdentity,
 } from "./chatWindow";
@@ -181,31 +180,23 @@ export function useChatWindowView({
     return stabilized;
   }, [allEntries]);
 
-  // A re-keyed or committed anchor row keeps the reading window in the same render,
-  // so the tail is never projected under a detached reader in between.
-  const committedTailRef = useRef<ChatWindowAnchorIdentity | null>(null);
-  const tailWindowKeyRef = useRef(windowKey);
-  if (tailWindowKeyRef.current !== windowKey) {
-    tailWindowKeyRef.current = windowKey;
-    committedTailRef.current = null;
-  }
-  const readingAnchorKey = chatReadingWindowAnchor(allTimelineItems, anchorKey, followTailRef.current, committedTailRef.current);
-  useLayoutEffect(() => {
-    if (!followTailRef.current) {
-      if (anchorKey == null && readingAnchorKey != null) updateWindowAnchor(readingAnchorKey);
-      return;
-    }
-    const tail = allTimelineItems[allTimelineItems.length - 1];
-    committedTailRef.current = tail ? chatWindowAnchorIdentity(allTimelineItems, timelineItemKey(tail)) : null;
-  }, [allTimelineItems, anchorKey, followTailRef, readingAnchorKey, updateWindowAnchor]);
-
+  // Keeps the top of a detached tail-reaching reading window fixed so arrivals render immediately
+  // without evicting rows above the reader; deep-history pages still use an explicit end anchor.
+  const committedStartRef = useRef<ChatWindowAnchorIdentity | null>(null);
   const anchorIdentityRef = useRef<ChatWindowAnchorIdentity | null>(null);
-  const loadedAnchorKey = useMemo(() => {
-    if (readingAnchorKey == null) return null;
-    if (allTimelineItems.some((item) => timelineItemKey(item) === readingAnchorKey)) return readingAnchorKey;
-    const identity = anchorIdentityRef.current;
-    return identity ? rekeyedChatWindowAnchor(allTimelineItems, identity) : null;
-  }, [allTimelineItems, readingAnchorKey]);
+  const startWindowKeyRef = useRef(windowKey);
+  if (startWindowKeyRef.current !== windowKey) {
+    startWindowKeyRef.current = windowKey;
+    committedStartRef.current = null;
+    anchorIdentityRef.current = null;
+  }
+  const { endAnchorKey: loadedAnchorKey, startAnchorKey } = resolveChatWindowAnchors({
+    items: allTimelineItems,
+    anchorKey,
+    followTail: followTailRef.current,
+    startIdentity: committedStartRef.current,
+    endIdentity: anchorIdentityRef.current,
+  });
   const anchorIdentity = useMemo(
     () => chatWindowAnchorIdentity(allTimelineItems, loadedAnchorKey),
     [allTimelineItems, loadedAnchorKey],
@@ -213,13 +204,25 @@ export function useChatWindowView({
   anchorIdentityRef.current = anchorIdentity;
 
   const windowRange = useMemo(
-    () => chatWindowRange(allTimelineItems, loadedAnchorKey, windowSize),
-    [allTimelineItems, loadedAnchorKey, windowSize],
+    () => chatWindowRange(allTimelineItems, loadedAnchorKey, windowSize, startAnchorKey),
+    [allTimelineItems, loadedAnchorKey, startAnchorKey, windowSize],
   );
 
+  useLayoutEffect(() => {
+    const first = allTimelineItems[windowRange.start];
+    if (followTailRef.current) {
+      committedStartRef.current = first ? chatWindowAnchorIdentity(allTimelineItems, timelineItemKey(first)) : null;
+      return;
+    }
+    if (loadedAnchorKey == null) {
+      const resolvedStart = startAnchorKey ?? (first ? timelineItemKey(first) : null);
+      committedStartRef.current = resolvedStart ? chatWindowAnchorIdentity(allTimelineItems, resolvedStart) : null;
+    }
+  }, [allTimelineItems, followTailRef, loadedAnchorKey, startAnchorKey, windowRange.start]);
+
   const windowProjection = useMemo(
-    () => chatWindowProjection(allTimelineItems, loadedAnchorKey, windowSize),
-    [allTimelineItems, loadedAnchorKey, windowSize],
+    () => chatWindowProjection(allTimelineItems, loadedAnchorKey, windowSize, startAnchorKey),
+    [allTimelineItems, loadedAnchorKey, startAnchorKey, windowSize],
   );
   const diagnosticTail = allTimelineItems.length > 0 ? timelineItemKey(allTimelineItems[allTimelineItems.length - 1]) : null;
   useLayoutEffect(() => {
@@ -245,10 +248,15 @@ export function useChatWindowView({
   const olderMessageLabel = earlierMessageLabel(hiddenMessageCount, canBackfillOlder);
 
   const revealOlder = useLatestCallback(() => {
-    const next = revealEarlierMessages(allTimelineItems, loadedAnchorKey, windowSize);
+    const next = revealEarlierMessages(allTimelineItems, loadedAnchorKey, windowSize, startAnchorKey);
+    const nextStart = Math.max(0, windowRange.start - next.count);
+    const first = allTimelineItems[nextStart];
+    committedStartRef.current = next.anchor == null && first
+      ? chatWindowAnchorIdentity(allTimelineItems, timelineItemKey(first))
+      : null;
     setWindowSize(next.size);
     updateWindowAnchor(next.anchor);
-  }, [allTimelineItems, loadedAnchorKey, windowSize, updateWindowAnchor]);
+  }, [allTimelineItems, loadedAnchorKey, startAnchorKey, windowRange.start, windowSize, updateWindowAnchor]);
 
   const loadOlder = useLatestCallback(async (initial = false) => {
     if (backfillInFlightRef.current) return;
@@ -263,10 +271,11 @@ export function useChatWindowView({
     }
     const first = allTimelineItems[windowRange.start];
     const firstKey = first ? timelineItemKey(first) : null;
-    const tail = allTimelineItems[windowRange.end - 1];
     if (!initial) {
       setWindowSize(windowRange.end - windowRange.start);
-      if (tail) updateWindowAnchor(timelineItemKey(tail));
+      if (loadedAnchorKey == null && firstKey != null) {
+        committedStartRef.current = chatWindowAnchorIdentity(allTimelineItems, firstKey);
+      }
     }
     backfillInFlightRef.current = signal;
     setBackfillLoading(true);
@@ -320,11 +329,16 @@ export function useChatWindowView({
     void loadOlder(true);
   }, [allTimelineItems.length, attachmentGeneration, canBackfillOlder, historyReady, loadOlder, transcript.authority, windowKey]);
 
-  // A detached reader resting on the frozen bottom edge gets the newer rows below it, so a scroll can re-pin.
+  // A detached reader resting on the frozen bottom edge of a deep-history page gets the newer rows below it.
   const revealNewer = useLatestCallback(() => {
     if (followTailRef.current) return false;
     const next = revealNewerMessages(allTimelineItems, loadedAnchorKey, windowSize);
     if (!next) return false;
+    const nextRange = chatWindowRange(allTimelineItems, next.anchor, next.size);
+    const first = allTimelineItems[nextRange.start];
+    committedStartRef.current = next.anchor == null && first
+      ? chatWindowAnchorIdentity(allTimelineItems, timelineItemKey(first))
+      : null;
     setWindowSize(next.size);
     updateWindowAnchor(next.anchor);
     return true;
@@ -332,6 +346,7 @@ export function useChatWindowView({
 
   const showLatest = useLatestCallback(() => {
     followTailRef.current = true;
+    committedStartRef.current = null;
     setWindowSize(CHAT_PAGE_SIZE);
     updateWindowAnchor(null);
   }, [followTailRef, updateWindowAnchor]);
@@ -339,10 +354,19 @@ export function useChatWindowView({
   const prepareMessage = useLatestCallback((messageId: string) => {
     const anchor = chatMessageAnchor(allTimelineItems, messageId);
     if (!anchor || loadedAnchorKey === anchor) return false;
+    const index = allTimelineItems.findIndex((item) => timelineItemKey(item) === anchor);
+    if (index < 0 || (index >= windowRange.start && index < windowRange.end)) return false;
     followTailRef.current = false;
+    if (allTimelineItems.length - index <= CHAT_READING_SIZE) {
+      committedStartRef.current = chatWindowAnchorIdentity(allTimelineItems, anchor);
+      setWindowSize(Math.max(windowSize, allTimelineItems.length - index));
+      updateWindowAnchor(null);
+      return true;
+    }
+    committedStartRef.current = null;
     updateWindowAnchor(anchor);
     return true;
-  }, [allTimelineItems, loadedAnchorKey, followTailRef, updateWindowAnchor]);
+  }, [allTimelineItems, loadedAnchorKey, followTailRef, updateWindowAnchor, windowRange.end, windowRange.start, windowSize]);
 
   useLayoutEffect(() => {
     if (anchorKey == null || loadedAnchorKey === anchorKey) return;
@@ -357,9 +381,9 @@ export function useChatWindowView({
     }
     followTailRef.current = false;
     if (anchorKey != null) return;
-    const item = allTimelineItems[windowRange.end - 1];
-    updateWindowAnchor(readingAnchorKey ?? (item ? timelineItemKey(item) : null));
-  }, [allTimelineItems, anchorKey, followTailRef, readingAnchorKey, showLatest, updateWindowAnchor, windowRange.end]);
+    const first = allTimelineItems[windowRange.start];
+    committedStartRef.current = first ? chatWindowAnchorIdentity(allTimelineItems, timelineItemKey(first)) : null;
+  }, [allTimelineItems, anchorKey, followTailRef, showLatest, windowRange.start]);
 
   // The send key is captured here, once, when the composer accepts the send.
   const addOptimistic = useLatestCallback((content: string) => {
@@ -392,8 +416,6 @@ export function useChatWindowView({
       const signal = pagingLifetimeRef.current?.signal;
       if (!signal) return;
       followTailRef.current = false;
-      const tail = allTimelineItems[windowRange.end - 1];
-      if (tail) updateWindowAnchor(timelineItemKey(tail));
       const count = await gaps.load(message, signal);
       if (!signal.aborted && count > 0) setWindowSize(Math.min(CHAT_READING_SIZE, windowSize + count));
     },
