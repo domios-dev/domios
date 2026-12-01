@@ -13,6 +13,7 @@ import {
 } from "../Apps/surfaceWindowModel";
 import {
   computeTearOffDetachedBounds,
+  computeTearOffDragHandoff,
   resolveAppSidebarDragOut,
   type EdgeSnapResult,
   type SnapPointer,
@@ -158,13 +159,21 @@ export function startAppSidebarDragOut(input: {
       snap: NO_SNAP,
       floatingRect: null,
     });
+    const grabOffsetX = Math.round(floatingSize.width * 0.35);
+    const grabOffsetY = 16;
     const bounds = computeTearOffDetachedBounds({
       pointerScreen: screenPoint,
-      grabOffsetX: Math.round(floatingSize.width * 0.35),
-      grabOffsetY: 16,
+      grabOffsetX,
+      grabOffsetY,
       floatingSize,
     });
-    surfaceDragOverlayStore.tearOffApp(appId, bounds);
+    const dragHandoff = computeTearOffDragHandoff({
+      continueDrag: true,
+      grabOffsetX,
+      grabOffsetY,
+      floatingSize,
+    });
+    surfaceDragOverlayStore.tearOffApp(appId, bounds, dragHandoff);
   };
 
   const evaluate = (point: SnapPointer, screenPoint: SnapPointer) => {

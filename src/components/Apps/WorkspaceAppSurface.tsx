@@ -18,6 +18,7 @@ import type {
   EdgeSnapResult,
   ShellBounds,
   StickyEdgeAnchor,
+  TearOffDragHandoff,
 } from "./workspaceAppEdgeSnapModel";
 import {
   DEFAULT_VIEWPORT,
@@ -66,7 +67,11 @@ export interface WorkspaceAppSurfaceProps {
   onModeChange: (app: ActiveAppInstance, nextMode: WorkspaceAppWindowMode) => void;
   onDockRight: (app: ActiveAppInstance, position?: DockRightPosition) => void;
   onStickFloating: (app: ActiveAppInstance, rect: FloatingAppRect, anchor: StickyEdgeAnchor) => void;
-  onTearOffToDetached: (app: ActiveAppInstance, bounds: FloatingAppRect) => void;
+  onTearOffToDetached: (
+    app: ActiveAppInstance,
+    bounds: FloatingAppRect,
+    dragHandoff?: TearOffDragHandoff,
+  ) => void;
   onMoveDocked: (appId: string, direction: DockMoveDirection) => void;
   onPopOut: (app: ActiveAppInstance) => void;
   onBringToFront: (appId: string) => void;

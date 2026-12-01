@@ -10,6 +10,7 @@ import {
 import {
   edgeSnapResultsEqual,
   type EdgeSnapResult,
+  type TearOffDragHandoff,
 } from "./workspaceAppEdgeSnapModel";
 import type { DockedSurfaceSlot } from "../Terminal/tabWindowModel";
 
@@ -89,7 +90,9 @@ let hostPointerShieldActive = false;
 let dndPointerShieldActive = false;
 let dragOverlayState: SurfaceDragOverlayState = { snap: NO_SNAP, dragActive: false };
 let hostShellBoundsGetter: (() => ShellBounds) | null = null;
-let appTearOffHandler: ((appId: string, bounds: FloatingAppRect) => boolean) | null = null;
+let appTearOffHandler:
+  | ((appId: string, bounds: FloatingAppRect, dragHandoff?: TearOffDragHandoff) => boolean)
+  | null = null;
 const dragOverlayListeners = new Set<() => void>();
 const dndShieldListeners = new Set<() => void>();
 
@@ -189,7 +192,9 @@ export const surfaceDragOverlayStore = {
     return DEFAULT_SHELL_VALUE.getShellBounds();
   },
   registerAppTearOffHandler(
-    handler: ((appId: string, bounds: FloatingAppRect) => boolean) | null,
+    handler:
+      | ((appId: string, bounds: FloatingAppRect, dragHandoff?: TearOffDragHandoff) => boolean)
+      | null,
   ): () => void {
     appTearOffHandler = handler;
     return () => {
@@ -198,8 +203,8 @@ export const surfaceDragOverlayStore = {
       }
     };
   },
-  tearOffApp(appId: string, bounds: FloatingAppRect): boolean {
-    return appTearOffHandler ? appTearOffHandler(appId, bounds) : false;
+  tearOffApp(appId: string, bounds: FloatingAppRect, dragHandoff?: TearOffDragHandoff): boolean {
+    return appTearOffHandler ? appTearOffHandler(appId, bounds, dragHandoff) : false;
   },
 };
 

@@ -20,6 +20,7 @@ import { markAppCardArrival } from "./useAppCardDropAnimation";
 import { inWindowAppDragCardStore } from "./WorkspaceAppDragCardOverlay";
 import {
   computeTearOffDetachedBounds,
+  computeTearOffDragHandoff,
   computeUnsnapFloatingRect,
   resolveEdgeSnap,
   resolveTearOffDecision,
@@ -29,6 +30,7 @@ import {
   type ShellBounds,
   type SnapPointer,
   type StickyEdgeAnchor,
+  type TearOffDragHandoff,
 } from "./workspaceAppEdgeSnapModel";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
 import {
@@ -80,7 +82,11 @@ export interface UseWorkspaceAppHeaderDragOptions {
   onBringToFront: (appId: string) => void;
   onDockRight: (app: ActiveAppInstance, position?: DockRightPosition) => void;
   onStickFloating: (app: ActiveAppInstance, rect: FloatingAppRect, anchor: StickyEdgeAnchor) => void;
-  onTearOffToDetached: (app: ActiveAppInstance, bounds: FloatingAppRect) => void;
+  onTearOffToDetached: (
+    app: ActiveAppInstance,
+    bounds: FloatingAppRect,
+    dragHandoff?: TearOffDragHandoff,
+  ) => void;
   onSnapPreviewChange: (snap: EdgeSnapResult) => void;
   onInteractionChange: (active: boolean) => void;
 }
@@ -303,18 +309,25 @@ export function useWorkspaceAppHeaderDrag({
         cleanupRef.current = null;
       };
 
-      const tearOffNow = (ev: PointerEvent) => {
+      const tearOffNow = (ev: PointerEvent, continueDrag: boolean) => {
         tornOff = true;
         detachListeners();
         inWindowAppDragCardStore.clear();
         resetVisualDragState();
+        const floatingSize = { width: startFloatingW, height: startFloatingH };
         onTearOffToDetached(
           appRef.current,
           computeTearOffDetachedBounds({
             pointerScreen: pointerScreenPoint(ev),
             grabOffsetX,
             grabOffsetY,
-            floatingSize: { width: startFloatingW, height: startFloatingH },
+            floatingSize,
+          }),
+          computeTearOffDragHandoff({
+            continueDrag,
+            grabOffsetX,
+            grabOffsetY,
+            floatingSize,
           }),
         );
       };
@@ -384,7 +397,7 @@ export function useWorkspaceAppHeaderDrag({
         prevPointerScreen = screenPoint;
 
         if (tearOff.kind === "immediate") {
-          tearOffNow(moveEvent);
+          tearOffNow(moveEvent, true);
           return;
         }
 
@@ -497,7 +510,7 @@ export function useWorkspaceAppHeaderDrag({
             wasArmed: armed,
           });
           if (tearOff.kind === "immediate" || tearOff.kind === "armed") {
-            tearOffNow(endEvent);
+            tearOffNow(endEvent, false);
             return;
           }
         }

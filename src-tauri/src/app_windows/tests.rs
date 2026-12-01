@@ -617,3 +617,279 @@ fn win32_set_window_subclass_rejects_cross_thread_and_succeeds_on_owning_thread(
         DestroyWindow(hwnd);
     }
 }
+
+#[test]
+fn resolve_initial_detached_bounds_preserves_edge_overhang_for_tear_off_and_clamps_otherwise() {
+    let primary = MonitorWorkRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1040.0,
+    };
+    let handoff = TearOffDragHandoff {
+        grab_offset_x: 200.0,
+        grab_offset_y: 18.0,
+    };
+
+    // Without hand-off, a window overhanging the right monitor edge clamps back inside the monitor.
+    let normal = resolve_initial_detached_bounds(
+        Some(1500.0),
+        Some(120.0),
+        Some(960.0),
+        Some(700.0),
+        &[primary],
+        None,
+    );
+    assert_eq!(normal.x, Some(1920.0 - 960.0));
+
+    // With active tear-off hand-off, the overhang position around the live cursor is preserved.
+    let tear_off = resolve_initial_detached_bounds(
+        Some(1500.0),
+        Some(120.0),
+        Some(960.0),
+        Some(700.0),
+        &[primary],
+        Some(handoff),
+    );
+    assert_eq!(
+        tear_off,
+        ClampedWindowBounds {
+            x: Some(1500.0),
+            y: Some(120.0),
+            width: 960.0,
+            height: 700.0,
+        }
+    );
+
+    // Non-finite tear-off coordinates fall back to centered placement with clamped minimum size.
+    let invalid = resolve_initial_detached_bounds(
+        Some(f64::NAN),
+        Some(100.0),
+        Some(100.0),
+        Some(100.0),
+        &[primary],
+        Some(handoff),
+    );
+    assert_eq!(
+        invalid,
+        ClampedWindowBounds {
+            x: None,
+            y: None,
+            width: MIN_WIDTH,
+            height: MIN_HEIGHT,
+        }
+    );
+}
+
+#[test]
+fn tear_off_window_origin_phys_preserves_grab_offset_across_dpi_and_multi_monitor_coords() {
+    // 100% DPI: cursor (1400, 220), grab (180, 16) -> origin (1220, 204).
+    assert_eq!(
+        compute_tear_off_window_origin_phys(
+            (1400, 220),
+            (640, 480),
+            1.0,
+            TearOffDragHandoff {
+                grab_offset_x: 180.0,
+                grab_offset_y: 16.0,
+            },
+        ),
+        (1220, 204)
+    );
+
+    // 150% DPI: logical grab (200, 20) -> physical grab (300, 30).
+    assert_eq!(
+        compute_tear_off_window_origin_phys(
+            (2500, 300),
+            (960, 720),
+            1.5,
+            TearOffDragHandoff {
+                grab_offset_x: 200.0,
+                grab_offset_y: 20.0,
+            },
+        ),
+        (2200, 270)
+    );
+
+    // Negative left-monitor coordinates at 125% DPI preserve negative origin accurately.
+    assert_eq!(
+        compute_tear_off_window_origin_phys(
+            (-400, 100),
+            (800, 600),
+            1.25,
+            TearOffDragHandoff {
+                grab_offset_x: 160.0,
+                grab_offset_y: 16.0,
+            },
+        ),
+        (-600, 80)
+    );
+
+    // Out-of-range and non-finite offsets clamp safely within window width and detached header height.
+    assert_eq!(
+        compute_tear_off_window_origin_phys(
+            (500, 300),
+            (400, 300),
+            1.0,
+            TearOffDragHandoff {
+                grab_offset_x: 999.0,
+                grab_offset_y: 200.0,
+            },
+        ),
+        (500 - 399, 300 - DETACHED_HEADER_HEIGHT as i32)
+    );
+    assert_eq!(
+        compute_tear_off_window_origin_phys(
+            (500, 300),
+            (400, 300),
+            0.0,
+            TearOffDragHandoff {
+                grab_offset_x: f64::NAN,
+                grab_offset_y: f64::INFINITY,
+            },
+        ),
+        (300, 284)
+    );
+}
+
+#[test]
+fn tear_off_handoff_action_skips_when_button_released_or_window_ineligible() {
+    let eligible = TearOffHandoffCheckInput {
+        primary_button_down: true,
+        closing_for_quit: false,
+        window_visible: true,
+        window_minimized: false,
+        already_in_size_move: false,
+    };
+    assert_eq!(
+        resolve_tear_off_handoff_action(eligible),
+        TearOffHandoffDecision::BeginNativeMove
+    );
+    assert_eq!(
+        resolve_tear_off_handoff_action(TearOffHandoffCheckInput {
+            primary_button_down: false,
+            ..eligible
+        }),
+        TearOffHandoffDecision::Skip
+    );
+    assert_eq!(
+        resolve_tear_off_handoff_action(TearOffHandoffCheckInput {
+            closing_for_quit: true,
+            ..eligible
+        }),
+        TearOffHandoffDecision::Skip
+    );
+    assert_eq!(
+        resolve_tear_off_handoff_action(TearOffHandoffCheckInput {
+            window_visible: false,
+            ..eligible
+        }),
+        TearOffHandoffDecision::Skip
+    );
+    assert_eq!(
+        resolve_tear_off_handoff_action(TearOffHandoffCheckInput {
+            window_minimized: true,
+            ..eligible
+        }),
+        TearOffHandoffDecision::Skip
+    );
+    assert_eq!(
+        resolve_tear_off_handoff_action(TearOffHandoffCheckInput {
+            already_in_size_move: true,
+            ..eligible
+        }),
+        TearOffHandoffDecision::Skip
+    );
+}
+
+#[test]
+fn primary_mouse_button_helpers_and_lparam_packing_handle_swapped_and_negative_coords() {
+    assert_eq!(primary_mouse_button_vk(false), VK_LBUTTON_CODE);
+    assert_eq!(primary_mouse_button_vk(true), VK_RBUTTON_CODE);
+    assert!(is_async_key_down(-32768));
+    assert!(is_async_key_down(-32767));
+    assert!(!is_async_key_down(0));
+    assert!(!is_async_key_down(1));
+
+    let packed_pos = pack_screen_point_lparam(1420, 315);
+    assert_eq!((packed_pos & 0xFFFF) as i16 as i32, 1420);
+    assert_eq!(((packed_pos >> 16) & 0xFFFF) as i16 as i32, 315);
+
+    let packed_neg = pack_screen_point_lparam(-640, -120);
+    assert_eq!((packed_neg & 0xFFFF) as i16 as i32, -640);
+    assert_eq!(((packed_neg >> 16) & 0xFFFF) as i16 as i32, -120);
+}
+
+#[test]
+fn window_background_color_and_meta_script_parse_and_escape_safely() {
+    assert_eq!(
+        parse_window_background_color(Some("#1e2430")),
+        tauri::window::Color(0x1e, 0x24, 0x30, 0xff)
+    );
+    assert_eq!(
+        parse_window_background_color(Some("ffffff")),
+        tauri::window::Color(0xff, 0xff, 0xff, 0xff)
+    );
+    assert_eq!(
+        parse_window_background_color(Some("not-a-color")),
+        tauri::window::Color(0x0d, 0x11, 0x17, 0xff)
+    );
+    assert_eq!(
+        parse_window_background_color(None),
+        tauri::window::Color(0x0d, 0x11, 0x17, 0xff)
+    );
+
+    let script = detached_window_meta_script("PC </script> \"Monitor\"");
+    assert!(script.contains("window.top !== window"));
+    assert!(script.contains("window.__CODETERM_DETACHED_APP__"));
+    assert!(!script.contains("</script>"));
+    assert!(script.contains("\\\"Monitor\\\""));
+}
+
+#[cfg(windows)]
+#[test]
+fn win32_early_release_handoff_never_acquires_mouse_capture() {
+    use std::ptr;
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::GetCapture,
+        WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP},
+    };
+
+    let class_name: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let title: Vec<u16> = "domios-handoff-guard-test\0".encode_utf16().collect();
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            400,
+            300,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null(),
+        )
+    };
+    assert!(!hwnd.is_null(), "expected hidden test HWND");
+
+    // When primary button is up (early release), handoff resolves to Skip and leaves capture untouched.
+    let decision = resolve_tear_off_handoff_action(TearOffHandoffCheckInput {
+        primary_button_down: false,
+        closing_for_quit: false,
+        window_visible: true,
+        window_minimized: false,
+        already_in_size_move: false,
+    });
+    assert_eq!(decision, TearOffHandoffDecision::Skip);
+    assert!(
+        unsafe { GetCapture() }.is_null(),
+        "skipped tear-off handoff must not leave mouse capture stuck"
+    );
+
+    unsafe {
+        DestroyWindow(hwnd);
+    }
+}
