@@ -1,12 +1,22 @@
 import { act, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { peerEventRail } from "../../lib/peerEventRail";
 import type { ApiConfig } from "../../lib/types";
 import { setRelayTarget } from "../../lib/webApi";
+import { MuxStateStoreContext } from "../../store/multiplexer/context";
+import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
+import type { ExtendedState } from "../../store/multiplexer/tree";
 import { canvasFocusStore } from "./canvasFocusStore";
+import { RemoteTeamPlanCanvas } from "./RemoteTeamPlanCanvas";
 import { RemoteTeamPlanDrawer } from "./RemoteTeamPlanDrawer";
 import { readRemoteTeamPlan, runRemotePlanAction } from "./remoteTeamPlanModel";
+import {
+  openWorkspacePlanCanvas,
+  resolveRemotePlanCanvasJump,
+  resolveRemoteTeamEffortAction,
+  resolveWorkspaceCanvasVisibility,
+} from "./workspacePlanEntry";
 
 const ports = vi.hoisted(() => ({ fetch: vi.fn<typeof fetch>(), subscribe: vi.fn() }));
 vi.mock("../../lib/daemonBootstrap", async importOriginal => {
@@ -134,6 +144,180 @@ it("refreshes the open Team drawer on the owner's Plan rail and preserves the ta
     await act(async () => root.unmount());
     host.remove();
     for (const stop of stops) stop();
+    if (previous) Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", previous);
+    else Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+  }
+});
+
+describe("remote Team plan navigation model", () => {
+  it("maps board jump to canvas target on the owning peer and task-status action to drawer target", () => {
+    expect(resolveRemoteTeamEffortAction({
+      peerId: "owner-B",
+      teamId: "team-B",
+      name: "Remote team",
+      planId: "plan-B",
+      jump: { view: "board" },
+    })).toEqual({
+      kind: "canvas",
+      target: {
+        remoteTeam: target,
+        planId: "plan-B",
+        jump: { view: "board" },
+      },
+    });
+
+    expect(resolveRemoteTeamEffortAction({
+      peerId: "owner-B",
+      teamId: "team-B",
+      name: "Remote team",
+    })).toEqual({
+      kind: "drawer",
+      target: {
+        remoteTeam: target,
+        planId: "",
+      },
+    });
+  });
+
+  it("preserves view jumps across rotated remote plans while dropping stale task jumps", () => {
+    expect(resolveRemotePlanCanvasJump("plan-old", "plan-B", { view: "board" })).toEqual({ view: "board" });
+    expect(resolveRemotePlanCanvasJump("plan-old", "plan-B", { view: "plan" })).toEqual({ view: "plan" });
+    expect(resolveRemotePlanCanvasJump("plan-old", "plan-B", { view: "task", taskId: "task-1" })).toBeUndefined();
+    expect(resolveRemotePlanCanvasJump("plan-B", "plan-B", { view: "task", taskId: "task-1" })).toEqual({ view: "task", taskId: "task-1" });
+    expect(resolveRemotePlanCanvasJump(undefined, "plan-B", { view: "task", taskId: "task-1" })).toEqual({ view: "task", taskId: "task-1" });
+    expect(resolveRemotePlanCanvasJump("plan-B", "plan-B", undefined)).toBeUndefined();
+  });
+
+  it("mounts remote Team canvas as an overlay over remote chat and closes cleanly without altering local Team behavior", () => {
+    const base = {
+      initialReady: true,
+      mainView: "workspace",
+      pluginViewOpen: false,
+      hasActiveWorkspace: true,
+      hasActiveTab: true,
+      workspaceCanvasOpen: true,
+      workspaceCanvasDismissed: false,
+    };
+
+    const remoteTarget = { remoteTeam: target, planId: "plan-B", jump: { view: "board" as const } };
+    expect(resolveWorkspaceCanvasVisibility({ ...base, workspaceTarget: remoteTarget })).toEqual({
+      inline: false, overlay: true, visible: true,
+    });
+    expect(resolveWorkspaceCanvasVisibility({
+      ...base, hasActiveWorkspace: false, hasActiveTab: false, workspaceTarget: remoteTarget,
+    })).toEqual({
+      inline: false, overlay: true, visible: true,
+    });
+    expect(resolveWorkspaceCanvasVisibility({
+      ...base, workspaceCanvasOpen: false, workspaceTarget: remoteTarget,
+    })).toEqual({
+      inline: false, overlay: false, visible: false,
+    });
+    expect(resolveWorkspaceCanvasVisibility({
+      ...base, mainView: "extensions", workspaceTarget: remoteTarget,
+    })).toEqual({
+      inline: false, overlay: false, visible: false,
+    });
+    expect(resolveWorkspaceCanvasVisibility({
+      ...base, pluginViewOpen: true, workspaceTarget: remoteTarget,
+    })).toEqual({
+      inline: false, overlay: false, visible: false,
+    });
+
+    const localTarget = { teamId: "team-local", planId: "plan-local", jump: { view: "board" as const } };
+    expect(resolveWorkspaceCanvasVisibility({ ...base, workspaceTarget: localTarget })).toEqual({
+      inline: false, overlay: true, visible: true,
+    });
+    expect(resolveWorkspaceCanvasVisibility({
+      ...base, hasActiveWorkspace: false, workspaceTarget: localTarget,
+    })).toEqual({
+      inline: false, overlay: false, visible: false,
+    });
+    expect(resolveWorkspaceCanvasVisibility({
+      ...base, hasActiveTab: false, workspaceCanvasOpen: false, workspaceTarget: localTarget,
+    })).toEqual({
+      inline: true, overlay: false, visible: true,
+    });
+    expect(resolveWorkspaceCanvasVisibility({
+      ...base, hasActiveTab: false, workspaceCanvasOpen: false, workspaceCanvasDismissed: true, workspaceTarget: localTarget,
+    })).toEqual({
+      inline: false, overlay: false, visible: false,
+    });
+  });
+});
+
+it("opens remote Team Plan canvas on Board via per-peer API after plan rotation and closes back to remote view", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
+  localStorage.setItem("codeterm.planViewMode", "plan");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const muxState: ExtendedState = {
+    workspaces: [], tabs: {}, teams: [], active_workspace_id: null, focused_tab_id: null,
+    notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 0, pendingCloses: [],
+  };
+  const store = createMuxStateStore(() => muxState);
+  ports.subscribe.mockImplementation(() => () => {});
+  ports.fetch.mockImplementation(async (_url, init) => {
+    const request = JSON.parse(String(init?.body));
+    expect(request.target_instance_id).toBe("owner-B");
+    if (request.path.startsWith("/api/plans/plan-B/projection")) {
+      return relay({
+        id: "plan-B",
+        team_id: "team-B",
+        title: "Remote Plan",
+        status: "active",
+        revision: "1",
+        updated_at: 1,
+        owner: { tab_id: null, session_id: null, title: null },
+        goal: null,
+        sections: [],
+        tasks: [],
+        elements: [],
+        loops: [],
+      });
+    }
+    if (request.path.startsWith("/api/teams/team-B/mission-control/state")) {
+      return relay(state);
+    }
+    return relay({});
+  });
+
+  const action = resolveRemoteTeamEffortAction({
+    peerId: "owner-B",
+    teamId: "team-B",
+    name: "Remote team",
+    planId: "plan-stale",
+    jump: { view: "board" },
+  });
+  expect(action.kind).toBe("canvas");
+  if (action.kind !== "canvas") return;
+  openWorkspacePlanCanvas(action.target);
+
+  try {
+    await act(async () => root.render(
+      <MuxStateStoreContext.Provider value={store}>
+        <RemoteTeamPlanCanvas
+          api={api}
+          target={action.target}
+          onClose={() => canvasFocusStore.closeWorkspace()}
+        />
+      </MuxStateStoreContext.Provider>,
+    ));
+    expect(host.querySelector('[data-testid="plan-view-shell"]')?.getAttribute("data-plan-view-mode")).toBe("board");
+    const boardSurface = host.querySelector('[data-testid="mission-control-plan-surface"]');
+    expect(boardSurface).not.toBeNull();
+    expect(boardSurface?.parentElement?.hasAttribute("hidden")).toBe(false);
+    expect(canvasFocusStore.isWorkspaceOpen()).toBe(true);
+
+    const closeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Close plan"]');
+    expect(closeBtn).not.toBeNull();
+    await act(async () => closeBtn!.click());
+    expect(canvasFocusStore.isWorkspaceOpen()).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
     if (previous) Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", previous);
     else Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
   }
