@@ -98,12 +98,15 @@ var methods = {
 // plugins/provider-acp/src/runtimeReduceAccounting.ts
 var mapKeys = ["items", "controls", "warnings", "offsetById"];
 var totalsByState = /* @__PURE__ */ new WeakMap();
+var ASCII_ONLY = /^[\x00-\x7f]*$/;
+var NON_ASCII_RUN = /[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
 function utf8Length(value) {
-  let bytes = 0;
-  for (let index = 0; index < value.length; ) {
-    const code = value.codePointAt(index);
-    bytes += code <= 127 ? 1 : code <= 2047 ? 2 : code <= 65535 ? 3 : 4;
-    index += code > 65535 ? 2 : 1;
+  if (ASCII_ONLY.test(value)) return value.length;
+  let bytes = value.length;
+  NON_ASCII_RUN.lastIndex = 0;
+  for (let match = NON_ASCII_RUN.exec(value); match; match = NON_ASCII_RUN.exec(value)) {
+    const code = match[0].charCodeAt(0);
+    bytes += code <= 2047 || code >= 55296 && code <= 56319 && match[0].length >= 2 ? match[0].length : match[0].length * 2;
   }
   return bytes;
 }
@@ -1500,16 +1503,35 @@ var omitted = (value) => value === void 0 || typeof value === "function" || type
 var MAX_BYTES = 4 * 1024 * 1024 - 1024;
 var MAX_EVENTS = 1024;
 var MAX_STATE_BYTES = 256 * 1024;
+var CHUNK_UNITS = 32768;
+var SAFE_JSON_ASCII = /^[\x20-\x21\x23-\x5b\x5d-\x7f]*$/;
+var ASCII_ONLY2 = /^[\x00-\x7f]*$/;
 var marker = "\n[ACP row truncated: runtime reduction byte limit]";
 var utf8 = (code) => code <= 127 ? 1 : code <= 2047 ? 2 : code <= 65535 ? 3 : 4;
 var escaped = (code) => code < 32 ? code === 8 || code === 9 || code === 10 || code === 12 || code === 13 ? 2 : 6 : code === 34 || code === 92 ? 2 : code >= 55296 && code <= 57343 ? 6 : utf8(code);
+function chunkEnd(value, start, limit) {
+  let end = Math.min(start + limit, value.length);
+  if (end < value.length) {
+    const last = value.charCodeAt(end - 1), next = value.charCodeAt(end);
+    if (last >= 55296 && last <= 56319 && next >= 56320 && next <= 57343) end--;
+  }
+  return end;
+}
+function chunkBytes(value) {
+  if (SAFE_JSON_ASCII.test(value)) return { json: value.length + 2, raw: value.length };
+  if (ASCII_ONLY2.test(value)) return { json: JSON.stringify(value).length, raw: value.length };
+  return { json: utf8Length(JSON.stringify(value)), raw: utf8Length(value) };
+}
 function stringBytes(value) {
+  if (SAFE_JSON_ASCII.test(value)) return { json: value.length + 2, raw: value.length };
+  if (value.length <= CHUNK_UNITS) return chunkBytes(value);
   let json2 = 2, raw = 0;
-  for (let index = 0; index < value.length; ) {
-    const code = value.codePointAt(index);
-    json2 += escaped(code);
-    raw += utf8(code);
-    index += code > 65535 ? 2 : 1;
+  for (let pos = 0; pos < value.length; ) {
+    const end = chunkEnd(value, pos, CHUNK_UNITS);
+    const part = chunkBytes(value.slice(pos, end));
+    json2 += part.json - 2;
+    raw += part.raw;
+    pos = end;
   }
   return { json: json2, raw };
 }
@@ -1552,17 +1574,38 @@ function body(event) {
 function replace(event, content) {
   return event.kind === "chatItem" ? { ...event, item: { ...event.item, content } } : { ...event, content };
 }
-function prefix(value, budget) {
-  let length = 0, cost = 0, raw = 0;
-  while (length < value.length) {
-    const code = value.codePointAt(length), next = escaped(code);
-    if (next > budget) break;
-    budget -= next;
-    cost += next;
-    raw += utf8(code);
-    length += code > 65535 ? 2 : 1;
+function prefix(value, budget, safeAscii = false) {
+  if (budget <= 0 || !value.length) return { value: "", cost: 0, raw: 0 };
+  if (safeAscii || SAFE_JSON_ASCII.test(value)) {
+    const take = Math.min(value.length, budget);
+    return { value: value.slice(0, take), cost: take, raw: take };
   }
-  return { value: value.slice(0, length), cost, raw };
+  let pos = 0, cost = 0, raw = 0;
+  while (pos < value.length && budget > 0) {
+    const end = chunkEnd(value, pos, CHUNK_UNITS);
+    const slice = value.slice(pos, end);
+    const part = chunkBytes(slice);
+    const partCost = part.json - 2;
+    if (partCost <= budget) {
+      pos = end;
+      cost += partCost;
+      raw += part.raw;
+      budget -= partCost;
+      continue;
+    }
+    let index = 0;
+    while (index < slice.length) {
+      const code = slice.codePointAt(index), next = escaped(code);
+      if (next > budget) break;
+      budget -= next;
+      cost += next;
+      raw += utf8(code);
+      index += code > 65535 ? 2 : 1;
+    }
+    pos += index;
+    break;
+  }
+  return { value: value.slice(0, pos), cost, raw };
 }
 function shift(state, events, index, id, removed) {
   forgetAccounting(state);
@@ -1624,7 +1667,11 @@ function fitTextReduction(state, source) {
   for (const { index, text: text2, cost, raw } of candidates) {
     if (excess <= 0) break;
     if (cost <= markerBytes.json) continue;
-    const kept = prefix(text2.content, Math.max(0, cost - 2 - excess - (markerBytes.json - 2) - 64));
+    const kept = prefix(
+      text2.content,
+      Math.max(0, cost - 2 - excess - (markerBytes.json - 2) - 64),
+      cost === text2.content.length + 2 && raw === text2.content.length
+    );
     events[index] = replace(events[index], kept.value + marker);
     excess -= cost - (kept.cost + markerBytes.json);
     excess += shift(state, events, index, text2.id, raw - kept.raw - markerBytes.raw);
