@@ -256,3 +256,24 @@ async fn search_sessions_api_matches_windows_leading_slash_and_backslash_project
         assert_eq!(hits[0]["meta"]["session_id"], "acp-win-session");
     }
 }
+
+#[test]
+fn resumed_session_routes_provider_title_to_description_and_keeps_tab_name_free() {
+    let (title, provenance, description) =
+        resumed_tab_identity(None, Some("  Drafting\tCanvas App Plan Tasks  "));
+    assert_eq!(title, None);
+    assert_eq!(provenance, None);
+    assert_eq!(
+        description.as_deref(),
+        Some("Drafting Canvas App Plan Tasks")
+    );
+
+    let (title, provenance, description) =
+        resumed_tab_identity(Some("Scout".into()), Some("Windows ACP session"));
+    assert_eq!(title.as_deref(), Some("Scout"));
+    assert_eq!(
+        provenance,
+        Some(codeterm_service_core::service::SpawnIdentityProvenance::UserSupplied)
+    );
+    assert_eq!(description.as_deref(), Some("Windows ACP session"));
+}

@@ -46,7 +46,7 @@ Paired peers are the same user's machines on a private Tailnet, so a host-inject
 
 ### Tab titles
 
-A tab title is one word. A tab that is not task-bound may pick a stable name with `domios tab rename --tab "$CODETERM_TAB_ID" "Scout"`. Activity text is the description: `agent spawn --description`, derived from the task on dispatch (`--description` overrides), updated with `domios tab describe`. Task-bound tabs keep their executor name; the General Agent home tab (`main` / `general`) keeps its title.
+Your tab title is your one-word name — never rename it to describe work; use `domios tab describe` for activity (`agent spawn --description` or dispatch-derived at launch). Task-bound tabs keep their executor name; the General Agent home tab (`main` / `general`) keeps its title.
 
 ### Editing files
 
@@ -62,4 +62,4 @@ Where a credential lives depends on whose it is. Domios's own credentials, anyth
 
 Telegram setup and config live in `domios docs TELEGRAM-SETUP` and `domios docs CONFIG`; `domios config get/set` reads/writes config. Agent-to-agent traffic (tasks, reports, mesh, cron) is in English; reply to the user in their language.
 
-<!-- revision: 47 -->
+<!-- revision: 48 -->

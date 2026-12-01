@@ -915,6 +915,7 @@ pub struct Tab {
 pub enum TabDescriptionOrigin {
     #[default]
     Default,
+    Session,
     Task,
     User,
 }

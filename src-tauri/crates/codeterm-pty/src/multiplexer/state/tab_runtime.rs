@@ -352,6 +352,32 @@ impl MultiplexerState {
         Ok(true)
     }
 
+    // Precedence: explicit (`User`, or legacy `Default` with text) > task-derived (`Task`) > provider `SessionTitle` (`Session`).
+    pub fn set_session_tab_description(
+        &mut self,
+        tab_id: &str,
+        description: String,
+    ) -> Result<bool, String> {
+        self.refuse_locked_tab(tab_id)?;
+        let tab = self
+            .tabs
+            .get_mut(tab_id)
+            .ok_or_else(|| format!("Tab not found: {}", tab_id))?;
+        let blocked = matches!(
+            tab.description_origin,
+            super::super::types::TabDescriptionOrigin::User
+                | super::super::types::TabDescriptionOrigin::Task
+        ) || (tab.description_origin
+            == super::super::types::TabDescriptionOrigin::Default
+            && tab.description.is_some());
+        if blocked || tab.description.as_deref() == Some(description.as_str()) {
+            return Ok(false);
+        }
+        tab.description = Some(description);
+        tab.description_origin = super::super::types::TabDescriptionOrigin::Session;
+        Ok(true)
+    }
+
     /// Find an agent tab whose CWD starts with `project_root`. Used by the
     /// runaway-sweeper to nudge the owning lane tab.
     pub fn find_agent_tab_for_project(&self, project_root: &str) -> Option<String> {
