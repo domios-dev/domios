@@ -58,6 +58,7 @@
   "src/components/MeshPanel/CronDrawerSection/CronRunHistory.test.tsx",
   "src/components/AgentPicker/FirstRunGate.test.tsx",
   "src/components/Terminal/chatPagingModel.test.ts",
+  "src/components/Terminal/chatWindowArrivals.test.tsx",
   "src/components/Terminal/useChatWindowView.paging.test.tsx",
   "src/components/Jobs/jobsCount.test.ts",
   "src/components/Canvas/missionControl/ConnectedPlanSettings.test.tsx",

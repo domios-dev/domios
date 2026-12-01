@@ -24,14 +24,27 @@ export function revealNewerMessages(items: readonly TimelineItem[], anchor: stri
   const count = Math.min(CHAT_PAGE_SIZE, items.length - range.end);
   if (count <= 0) return null;
   const end = range.end + count;
-  return { anchor: timelineItemKey(items[end - 1]), size: Math.min(CHAT_READING_SIZE, range.end - range.start + count), count };
+  return {
+    anchor: end < items.length ? timelineItemKey(items[end - 1]) : null,
+    size: Math.min(CHAT_READING_SIZE, range.end - range.start + count),
+    count,
+  };
 }
 
-export function revealEarlierMessages(items: readonly TimelineItem[], anchor: string | null, size: number) {
-  const range = chatWindowRange(items, anchor, size);
+export function revealEarlierMessages(
+  items: readonly TimelineItem[],
+  anchor: string | null,
+  size: number,
+  startAnchor: string | null = null,
+) {
+  const range = chatWindowRange(items, anchor, size, startAnchor);
   const count = Math.min(CHAT_PAGE_SIZE, range.start);
   const previousSize = range.end - range.start;
   const nextSize = Math.min(CHAT_READING_SIZE, previousSize + count);
   const end = range.end - (previousSize + count - nextSize);
-  return { anchor: end > 0 ? timelineItemKey(items[end - 1]) : anchor, size: nextSize, count };
+  return {
+    anchor: end > 0 && end < items.length ? timelineItemKey(items[end - 1]) : null,
+    size: nextSize,
+    count,
+  };
 }
