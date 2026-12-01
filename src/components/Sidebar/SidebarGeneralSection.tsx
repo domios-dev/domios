@@ -31,7 +31,7 @@ import { attachmentInset, ownerRowInset } from "./surfaceAttachmentModel";
 import { APP_PREFIX, SortableRow, TAB_PREFIX } from "./sortable";
 import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
 import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
-import { stopWorkspaceAppById } from "../Apps/sidebarAppMenu";
+import { stopSidebarWorkspaceApp } from "../Apps/sidebarAppMenu";
 import {
   filterAppsByScope,
   resolveAppScope,
@@ -212,7 +212,7 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
                 uiFontScale={data.uiFontScale}
                 sortable={selectedPeerReachable}
                 onOpen={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId, peer.peerId)}
-                onClose={(appId) => { void stopWorkspaceAppById(appId, app.title, selectedPeerApps.close); }}
+                onClose={(appId) => { void stopSidebarWorkspaceApp(appId, app.title, peer.peerId); }}
               />
             ),
           }));

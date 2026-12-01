@@ -29,11 +29,14 @@ import {
   useWorkspaceAppsSelection,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
+  type SavedWorkspaceApp,
 } from "../../lib/workspaceApps";
 import { APP_PREFIX, SortableRow, TAB_PREFIX } from "./sortable";
 import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
 import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
-import { stopWorkspaceAppById } from "../Apps/sidebarAppMenu";
+import { stopSidebarWorkspaceApp } from "../Apps/sidebarAppMenu";
+
+const EMPTY_SAVED_APPS: readonly SavedWorkspaceApp[] = [];
 
 interface WorkspaceBrowseSectionProps {
   workspace: BrowsedWorkspace;
@@ -63,7 +66,7 @@ export function WorkspaceBrowseSection({
   const remotePlans = usePeerPlanSummaries(peerId, {
     enabled: remoteOnline,
   });
-  const { active: activeApps, saved: savedApps, close: closeApp } = useAllApps(remoteOnline, peerId);
+  const { active: activeApps } = useAllApps(remoteOnline, peerId);
   const appOrder = useWorkspaceAppsOrder(`${peerId}:${workspace.id}`);
   const appSelection = useWorkspaceAppsSelection();
   const activeAppId = (appSelection.activeAppPeerId ?? null) === peerId ? appSelection.activeAppId : null;
@@ -142,7 +145,7 @@ export function WorkspaceBrowseSection({
           touchMode={touchMode}
           sortable={remoteOnline}
           onOpen={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId, peerId)}
-          onClose={(appId) => { void stopWorkspaceAppById(appId, app.title, closeApp); }}
+          onClose={(appId) => { void stopSidebarWorkspaceApp(appId, app.title, peerId); }}
         />
       ),
     }));
@@ -206,7 +209,7 @@ export function WorkspaceBrowseSection({
       const section = (items: readonly TeamTabMember[]) => items.map(member => withSurfaces(member, "team", name));
       const working = (items: readonly TeamTabMember[]) => countWorkingTabs(items.map(member => member.tab), statuses);
       const teamApps = team && !foreign
-        ? filterAppsByScope(activeApps, savedApps, { kind: "team", team_id: team.id })
+        ? filterAppsByScope(activeApps, EMPTY_SAVED_APPS, { kind: "team", team_id: team.id })
         : null;
       const teamAppsLabel = `${name ?? team?.name?.trim() ?? "Team"} apps`;
       return <Fragment key={key}>
@@ -227,7 +230,7 @@ export function WorkspaceBrowseSection({
               peerId={peerId}
               sectionLabel={teamAppsLabel}
               active={teamApps.active}
-              saved={teamApps.saved}
+              saved={EMPTY_SAVED_APPS}
               touchMode={touchMode}
               testId="team-apps-section"
               onOpenApp={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId, peerId)}
