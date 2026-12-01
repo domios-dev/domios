@@ -259,14 +259,19 @@ export {
   nextDsCanvasNoteId,
   reconcileDsCanvas,
   DS_CANVAS_FILE_FORMAT,
+  DS_CANVAS_OLD_FORMAT_MESSAGE,
   DS_CANVAS_ITEM_KINDS,
   DS_CANVAS_ITEM_LIMIT,
+  DS_CANVAS_REGION_LIMIT,
   type DsCanvas,
+  type DsCanvasAuthor,
   type DsCanvasEdit,
   type DsCanvasItem,
   type DsCanvasItemKind,
+  type DsCanvasRegion,
   type DsCanvasView,
   type DsCanvasParse,
+  type DsCanvasParseErrorKind,
 } from "./dsCanvas";
 export { DsBlockScanner, parseDsBlocks, serializeDsBlock, DS_KINDS, DS_TASK_STATUSES, decodeDsEntities, isDsAbsolutePath, isDsTaskRef, type DsBlock, type DsKind, type DsTaskStatus, type DsTaskItem, type DsTaskSnapshot, type DsLifecycle, type DsAuthority, type DsSegment, type DsFenceSpan } from "./dsBlocks";
 export { pendingSendPosition } from "./sendPlacement";

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DsCanvas } from "@codeterm/chat-core";
 import { readThemeVars } from "../HtmlPreviewBlock";
+import { CanvasRegionsLayer } from "./CanvasRegionsLayer";
 import { CanvasItemView } from "./canvasItems";
 import { CanvasViewer } from "./CanvasViewer";
 import { useVisibleIds } from "./useVisibleIds";
@@ -48,7 +49,12 @@ export function CanvasPreview({ canvas, view, fullscreenRequest = 0, notice, onO
   const fit = fitPreview(viewBounds ?? layout.bounds, width, CANVAS_INLINE_HEIGHT);
   const onScreen = !open && width > 0 && isVisible("preview");
   const live = chooseLiveFrames(layout.items.filter((placed) => isLiveFrameItem(placed.item)).map((placed) => ({ id: placed.item.id, visible: onScreen })), null);
-  const items = layout.items.map((placed) => <CanvasItemView key={placed.item.id} placed={placed} live={live.has(placed.item.id)} interactive={false} theme={theme} />);
+  const items = (
+    <>
+      <CanvasRegionsLayer regions={canvas.regions} />
+      {layout.items.map((placed) => <CanvasItemView key={placed.item.id} placed={placed} live={live.has(placed.item.id)} interactive={false} theme={theme} />)}
+    </>
+  );
   const title = canvas.title || "Canvas";
   const count = `${layout.items.length} ${layout.items.length === 1 ? "item" : "items"}`;
   return (

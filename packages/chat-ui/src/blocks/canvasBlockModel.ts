@@ -67,7 +67,13 @@ export function layoutCanvas(canvas: DsCanvas): CanvasLayout {
     return placed;
   });
   const items = [...fixed, ...flowed].sort((a, b) => a.index - b.index);
-  return { items, bounds: union(items.map(placedBox)) };
+  const regionBoxes: ViewportBox[] = (canvas.regions ?? []).map((region) => ({
+    x: region.x,
+    y: region.y,
+    width: region.w,
+    height: region.h,
+  }));
+  return { items, bounds: union([...items.map(placedBox), ...regionBoxes]) };
 }
 
 /** A view name such as `side_by-side` reads as "Side by side"; written titles keep their case. */
@@ -76,9 +82,22 @@ export function sentenceCase(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** The pager steps through named views, or through items when a canvas names none. */
+/** The pager steps through named views (plus regions), or regions, or items when none are named. */
 export function canvasPagerTargets(canvas: DsCanvas, layout: CanvasLayout): CanvasPagerTarget[] {
-  if (canvas.views.length) return canvas.views.map((view) => ({ key: `view:${view.name}`, label: sentenceCase(view.name), bounds: { x: view.x, y: view.y, width: view.w, height: view.h } }));
+  const regionTargets: CanvasPagerTarget[] = (canvas.regions ?? []).map((region) => ({
+    key: `region:${region.id}`,
+    label: region.owner_label && region.owner_label !== region.name ? `${region.name} · ${region.owner_label}` : region.name,
+    bounds: { x: region.x, y: region.y, width: region.w, height: region.h },
+  }));
+  if (canvas.views.length) {
+    const viewTargets = canvas.views.map((view) => ({
+      key: `view:${view.name}`,
+      label: sentenceCase(view.name),
+      bounds: { x: view.x, y: view.y, width: view.w, height: view.h },
+    }));
+    return [...viewTargets, ...regionTargets];
+  }
+  if (regionTargets.length) return regionTargets;
   return layout.items.map((placed) => ({ key: `item:${placed.item.id}`, label: canvasItemLabel(placed.item), bounds: placedBox(placed) }));
 }
 

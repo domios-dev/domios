@@ -307,15 +307,18 @@ fn canvas_files_need_the_format_header_first_and_a_known_major_version() {
         )),
         Some(vec!["/work/a.png".to_string()])
     );
-    assert!(canvas_file_paths(&format!(r#"{{"format":"domios.canvas/1.4",{items}}}"#)).is_some());
+    assert!(canvas_file_paths(&format!(r#"{{"format":"domios.canvas/2.4",{items}}}"#)).is_some());
+    assert!(canvas_file_paths(r#"{"format":"domios.canvas/2","revision":2,"regions":[{"id":"r1","name":"UI","owner_tab_id":"t1","owner_label":"Milo","x":0,"y":0,"w":400,"h":300}],"items":[{"id":"i1","kind":"image","src":"/work/a.png","region":"r1","author":{"tab_id":"t1","label":"Milo"}}]}"#).is_some());
     for refused in [
         format!("{{{items}}}"),
-        format!(r#"{{{items},"format":"domios.canvas/1"}}"#),
-        format!(r#"{{"format":"domios.canvas/2",{items}}}"#),
-        format!(r#"{{"format":"domios.canvas/1.",{items}}}"#),
-        format!(r#"{{"format":"canvas/1",{items}}}"#),
-        format!(r#"{{"format":1,{items}}}"#),
-        format!(r#"{{"format":"domios.canvas/1","extra":true,{items}}}"#),
+        format!(r#"{{{items},"format":"domios.canvas/2"}}"#),
+        format!(r#"{{"format":"domios.canvas/1",{items}}}"#),
+        format!(r#"{{"format":"domios.canvas/1.4",{items}}}"#),
+        format!(r#"{{"format":"domios.canvas/99",{items}}}"#),
+        format!(r#"{{"format":"domios.canvas/2.",{items}}}"#),
+        format!(r#"{{"format":"canvas/2",{items}}}"#),
+        format!(r#"{{"format":2,{items}}}"#),
+        format!(r#"{{"format":"domios.canvas/2","extra":true,{items}}}"#),
     ] {
         assert_eq!(canvas_file_paths(&refused), None, "{refused}");
     }

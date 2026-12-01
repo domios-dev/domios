@@ -8,9 +8,11 @@ globalThis.requestAnimationFrame = () => 0;
 globalThis.cancelAnimationFrame = () => undefined;
 
 const SRC = "/work/board.canvas.json";
-const board = (note: string) => JSON.stringify({ format: "domios.canvas/1", title: "Board", items: [
-  { id: "shot", kind: "image", src: "/work/shot.png", x: 0, y: 0, w: 640, h: 400 },
-  { id: "n", kind: "note", markdown: note, x: 0, y: 440, w: 320, h: 120 },
+const board = (note: string) => JSON.stringify({ format: "domios.canvas/2", title: "Board", revision: 1, regions: [
+  { id: "ui", name: "UI", owner_label: "Milo", x: 0, y: 0, w: 720, h: 620 },
+], items: [
+  { id: "shot", kind: "image", src: "/work/shot.png", x: 0, y: 0, w: 640, h: 400, region: "ui", author: { label: "Milo" } },
+  { id: "n", kind: "note", markdown: note, x: 0, y: 440, w: 320, h: 120, region: "ui", author: { label: "Owner" } },
 ], views: [{ name: "notes", x: 0, y: 440, w: 320, h: 120 }] });
 const settle = () => act(async () => { for (let index = 0; index < 6; index++) await Promise.resolve(); });
 const click = (element: Element | null | undefined) => act(async () => { (element as HTMLElement).click(); });
@@ -119,17 +121,31 @@ test("a retry from an old tab cannot overwrite or read through the new tab", asy
   } finally { await view.close(); reset(); }
 });
 
-test("malformed canvas files and non-canvas paths show a calm notice without crashing", async () => {
-  const view = await mount();
-  const broken = "/work/malformed.canvas.json";
-  configureLocalArtifactLoader(async (path) => {
-    assert.equal(path, broken);
-    return { data: "{", media_type: "application/json" };
-  });
-  try {
-    await view.render(<LocalArtifactScope tabId="owner"><RichMarkdown text={`<ds-canvas src="${broken}" />`} /></LocalArtifactScope>);
-    await settle();
-    assert.equal(view.host.querySelector("[data-canvas-invalid] p")?.textContent, "This canvas could not be shown because its description is not valid.");
-    assert.match(view.host.querySelector("[data-canvas-invalid] details")?.textContent ?? "", /The JSON is invalid/);
-  } finally { await view.close(); reset(); }
+test("legacy domios.canvas/1, unknown versions, missing format headers, and malformed JSON render the calm old-format notice without crashing", async () => {
+  const cases = [
+    ["/work/old-v1.canvas.json", JSON.stringify({ format: "domios.canvas/1", title: "Legacy", items: [{ kind: "note", markdown: "old" }] })],
+    ["/work/future-v99.canvas.json", JSON.stringify({ format: "domios.canvas/99", items: [{ kind: "note", markdown: "future" }] })],
+    ["/work/no-format.canvas.json", JSON.stringify({ title: "No header", items: [{ kind: "note", markdown: "missing" }] })],
+    ["/work/malformed.canvas.json", "{"],
+  ] as const;
+  for (const [src, payload] of cases) {
+    const view = await mount();
+    configureLocalArtifactLoader(async (path) => {
+      assert.equal(path, src);
+      return { data: payload, media_type: "application/json" };
+    });
+    try {
+      await view.render(<LocalArtifactScope tabId="owner"><RichMarkdown text={`<ds-canvas src="${src}" />`} /></LocalArtifactScope>);
+      await settle();
+      assert.equal(
+        view.host.querySelector("[data-canvas-invalid] p")?.textContent,
+        "This board uses an old format and cannot be shown.",
+        src,
+      );
+      assert.equal(view.host.querySelector("[data-testid='chat-canvas-viewer']"), null, src);
+    } finally {
+      await view.close();
+      reset();
+    }
+  }
 });

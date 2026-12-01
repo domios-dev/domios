@@ -2087,6 +2087,9 @@ build_and_launch_dev() {
   dev_build_phase bundle-cli.end
   local split_logs="$(tauri_debug_dir)/.domios-dev-build"
   export CODETERM_SERVER_CLI_SHA256="$built_cli_hash"
+  dev_build_phase core-apps.begin
+  build_dev_core_apps
+  dev_build_phase core-apps.end
   dev_build_phase firebase-server.begin
   ct_with_firebase_build_config build_dev_server "$split_logs/server.jsonl"
   dev_build_phase firebase-server.end
@@ -2258,6 +2261,15 @@ windows_dev_leftover_cleanup() {
   "${cleanup_args[@]}" || true
 }
 
+build_dev_core_apps() {
+  local log="/tmp/codeterm-web-watch${CT_SUFFIX}.log"
+  echo "Building dev core apps (log $log)..."
+  if ! node scripts/build-core-apps.mjs </dev/null >> "$log" 2>&1; then
+    echo "ERROR: dev core apps build failed; see $log" >&2
+    return 1
+  fi
+}
+
 # Provenance must hash the bytes the prebuilt watcher regenerates for this HEAD, not a prior session's dist/.
 build_dev_frontend() {
   local log="/tmp/codeterm-web-watch${CT_SUFFIX}.log"
@@ -2266,6 +2278,7 @@ build_dev_frontend() {
     echo "ERROR: dev frontend bundle build failed; see $log" >&2
     return 1
   fi
+  build_dev_core_apps
 }
 
 # The static server serves dist/ during the watcher's first rebuild, so the watcher overwrites in place.
@@ -2490,6 +2503,7 @@ prepare_release_bundle_inputs() {
   # A release run builds the frontend once; its jobs install those bytes with a verified digest.
   if [ -n "${CODETERM_FRONTEND_ARCHIVE:-}" ]; then
     node scripts/release-frontend-dist.mjs install "$CODETERM_FRONTEND_ARCHIVE" "${CODETERM_FRONTEND_SHA256:-}" dist
+    pnpm build:core-apps
   else
     pnpm build
   fi

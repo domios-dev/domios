@@ -241,7 +241,7 @@ async fn mesh_owner_relay_opens_jsonl_chat_page_document_image_and_canvas_while_
     let items = json!([{"id": "pic", "kind": "image", "src": canvas_img, "x": 0, "y": 0, "w": 100, "h": 100}]);
     std::fs::write(
         &canvas,
-        format!(r#"{{"format":"domios.canvas/1","title":"Mesh board","items":{items}}}"#),
+        format!(r#"{{"format":"domios.canvas/2","title":"Mesh board","items":{items}}}"#),
     )
     .unwrap();
     std::fs::write(&unreferenced, "<main>unreferenced</main>").unwrap();

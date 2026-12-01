@@ -278,6 +278,14 @@ impl WorkspaceAppsRegistry {
             .map(|entry| entry.instance.source.clone())
     }
 
+    pub fn resolve_content_scope(&self, app_id: &str) -> Option<super::types::AppScope> {
+        let guard = self.inner.lock();
+        guard
+            .active
+            .get(app_id)
+            .map(|entry| entry.instance.scope.clone())
+    }
+
     pub fn resolve_content_target(
         &self,
         app_id: &str,
@@ -326,11 +334,12 @@ impl WorkspaceAppsRegistry {
         }
         let inner = Arc::clone(&self.inner);
         let lookup = Arc::new(move |app_id: &str| {
-            let (source, backend, spec_mount, runtime_err) = {
+            let (source, scope, backend, spec_mount, runtime_err) = {
                 let guard = inner.lock();
                 let entry = guard.active.get(app_id)?;
                 (
                     entry.instance.source.clone(),
+                    entry.instance.scope.clone(),
                     entry.backend.clone(),
                     entry.instance.backend.as_ref().map(|b| b.mount.clone()),
                     entry
@@ -361,12 +370,12 @@ impl WorkspaceAppsRegistry {
                 }),
                 WorkspaceAppSource::Builtin { id } => Some(AppServerTarget::Builtin { id }),
                 WorkspaceAppSource::Core { slug, entry } => {
-                    Some(AppServerTarget::Core { slug, entry })
+                    Some(AppServerTarget::Core { slug, entry, scope })
                 }
                 WorkspaceAppSource::Url { .. } => None,
             }
         });
-        let handle = start_app_server(&svc.rt, lookup, Arc::clone(&self.mesh))?;
+        let handle = start_app_server(&svc.rt, lookup, Arc::clone(&self.mesh), svc.weak_self())?;
         let port = handle.port();
         *slot = Some(handle);
         Ok(port)

@@ -687,6 +687,29 @@ async fn serve_app_content(
             app_server::serve_builtin_content(&id, rel_path.as_deref(), method)
         }
         WorkspaceAppSource::Core { slug, entry } => {
+            if slug == codeterm_service_core::service::workspace_apps::canvas_boards::storage::CANVAS_APP_SLUG
+            {
+                if let Some(subpath) = rel_path
+                    .as_deref()
+                    .map(|p| p.trim_start_matches('/'))
+                    .and_then(|p| p.strip_prefix("api/"))
+                {
+                    let Some(scope) = state.svc.workspace_apps().resolve_content_scope(app_id)
+                    else {
+                        return (StatusCode::NOT_FOUND, "App not found").into_response();
+                    };
+                    return codeterm_service_core::service::workspace_apps::canvas_boards::handle_app_api_request(
+                        state.svc.clone(),
+                        scope,
+                        subpath,
+                        uri.query(),
+                        method,
+                        headers,
+                        body,
+                    )
+                    .await;
+                }
+            }
             app_server::serve_core_content(&slug, &entry, rel_path.as_deref(), method)
         }
     }

@@ -17,9 +17,11 @@ use parking_lot::Mutex;
 use url::Url;
 
 use super::builtin_apps;
+use super::canvas_boards;
 use super::core_apps;
-use super::types::WorkspaceAppError;
+use super::types::{AppScope, WorkspaceAppError};
 use super::validation::{resolve_safe_file, PathResolveError};
+use crate::service::ServiceContext;
 use crate::MeshStateHandle;
 
 mod bridge;
@@ -60,6 +62,7 @@ pub enum AppServerTarget {
     Core {
         slug: String,
         entry: String,
+        scope: AppScope,
     },
 }
 
@@ -70,6 +73,7 @@ pub type MeshStateSlot = Arc<Mutex<Option<MeshStateHandle>>>;
 pub(super) struct AppServerState {
     pub(super) lookup: AppTargetLookup,
     pub(super) mesh: MeshStateSlot,
+    pub(super) svc: std::sync::Weak<ServiceContext>,
 }
 
 pub(super) static LOOPBACK_PROXY_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -104,6 +108,7 @@ pub fn start_app_server(
     rt: &tokio::runtime::Handle,
     lookup: AppTargetLookup,
     mesh: MeshStateSlot,
+    svc: std::sync::Weak<ServiceContext>,
 ) -> Result<AppServerHandle, WorkspaceAppError> {
     let std_listener = std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .map_err(|e| WorkspaceAppError::Internal(format!("bind isolated app server: {e}")))?;
@@ -119,7 +124,7 @@ pub fn start_app_server(
     let listener = tokio::net::TcpListener::from_std(std_listener)
         .map_err(|e| WorkspaceAppError::Internal(format!("adopt app server listener: {e}")))?;
 
-    let router = build_router(AppServerState { lookup, mesh });
+    let router = build_router(AppServerState { lookup, mesh, svc });
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     rt.spawn(async move {
         let server = axum::serve(listener, router).with_graceful_shutdown(async move {
@@ -193,7 +198,9 @@ async fn serve_entry(
             }
         },
         AppServerTarget::Builtin { id } => serve_builtin_content(&id, None, method),
-        AppServerTarget::Core { slug, entry } => serve_core_content(&slug, &entry, None, method),
+        AppServerTarget::Core { slug, entry, .. } => {
+            serve_core_content(&slug, &entry, None, method)
+        }
     }
 }
 
@@ -255,7 +262,27 @@ async fn serve_asset(
             }
         },
         AppServerTarget::Builtin { id } => serve_builtin_content(&id, Some(&rel_path), method),
-        AppServerTarget::Core { slug, entry } => {
+        AppServerTarget::Core { slug, entry, scope } => {
+            if slug == canvas_boards::storage::CANVAS_APP_SLUG {
+                if let Some(subpath) = rel_path.trim_start_matches('/').strip_prefix("api/") {
+                    let Some(svc) = state.svc.upgrade() else {
+                        return text_status(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "Canvas service unavailable",
+                        );
+                    };
+                    return canvas_boards::handle_app_api_request(
+                        svc,
+                        scope,
+                        subpath,
+                        uri.query(),
+                        method,
+                        headers,
+                        body,
+                    )
+                    .await;
+                }
+            }
             serve_core_content(&slug, &entry, Some(&rel_path), method)
         }
     }

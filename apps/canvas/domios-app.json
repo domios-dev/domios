@@ -5,5 +5,7 @@
   "icon": "layout",
   "description": "Shared visual canvas for images, HTML, pages, documents, notes, audio, video, 3D models, and comparisons.",
   "open_handles": ["board"],
+  "skill": "canvas",
+  "revision": 2,
   "entry": "index.html"
 }

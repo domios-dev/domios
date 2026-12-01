@@ -175,70 +175,79 @@ a `NAME.canvas.json` file and show it with a self-closing tag:
 <ds-canvas src="/absolute/board.canvas.json" view="compare" />
 ```
 
-A minimal board file starts with the format field and can mix screenshots,
-sandboxed HTML cards and notes:
+A minimal board file starts with `"format": "domios.canvas/2"` as its first
+field and can mix screenshots, sandboxed HTML cards, notes, and named regions:
 
 ```json
 {
-  "format": "domios.canvas/1",
+  "format": "domios.canvas/2",
   "title": "Header options",
+  "revision": 1,
+  "regions": [
+    {"id": "ui", "name": "UI", "owner_label": "Milo", "x": 0, "y": 0, "w": 1200, "h": 520}
+  ],
   "items": [
-    {"kind": "image", "src": "/absolute/before.png", "x": 0, "y": 0, "w": 640, "h": 400},
-    {"kind": "html", "html": "<div class='p-4'>Option B</div>", "x": 680, "y": 0, "w": 480, "h": 400},
+    {"kind": "image", "src": "/absolute/before.png", "x": 24, "y": 48, "w": 640, "h": 400, "region": "ui", "author": {"label": "Milo"}},
+    {"kind": "html", "html": "<div class='p-4'>Option B</div>", "x": 688, "y": 48, "w": 480, "h": 400, "region": "ui"},
     {"kind": "note", "markdown": "**A** is calmer, **B** is denser."}
   ],
-  "views": [{"name": "compare", "x": 0, "y": 0, "w": 1160, "h": 400}]
+  "views": [{"name": "compare", "x": 0, "y": 0, "w": 1200, "h": 520}]
 }
 ```
 
-A canvas file has 1 to 64 items. `kind` is:
+A canvas file has up to 64 items and up to 32 named `regions`. `kind` is:
 
 - `image`, `page`, `document`, `audio`, `video`, or `model3d` with an absolute `src` (media items may also include optional `poster`, `clip`, `label`, and `meta` matching their standalone chat blocks);
 - `compare` with absolute `before` and `after` raster image paths (plus optional `label` and `meta`);
 - `html` with an `html` body that runs in the same sandbox as `ds-html`; or
 - `note` with `markdown`.
 
-Every item may add an `id` (letters, digits, `_` and `-`), a `title`, and `x`, `y`, `w` and `h` in canvas pixels.
-Give `x` and `y` together; items without both flow into rows below the placed
-ones at a default size. Up to 16 `views` name rectangles. Unknown fields,
-relative paths and duplicate ids or view names make the canvas invalid. The
-file is limited to 200,000 bytes, and its file items count toward the message's
-32 file previews.
+Every item may add an `id` (letters, digits, `_` and `-`), a `title`, `region`
+(referencing a region id), `author` (`{ "tab_id"?: "...", "label": "..." }`),
+and `x`, `y`, `w` and `h` in canvas pixels. Give `x` and `y` together; items
+without both flow into rows below the placed ones at a default size. Up to 16
+`views` name rectangles, and up to 32 `regions` (`{ id, name, owner_tab_id?, owner_label?, x, y, w, h, color? }`)
+frame collaborative areas. Unknown fields, relative paths and duplicate ids or
+view names make the canvas invalid. The file is limited to 200,000 bytes, and
+its file items count toward the message's 32 file previews.
 
 In the chat the canvas shows a static preview about 320px high that never pans
-or zooms; click it or press Enter to open the full canvas with Fit, zoom, pan
-and a pager that steps through the views, or through the items when there are
-none. Click an item to select it: a selected HTML item or document takes the
-pointer and wheel, and Escape returns to the canvas. HTML items load only while
-visible, and at most 4 run at once; the rest show their title until selected.
-An item that cannot load shows one quiet sentence with its cause under Details.
-Invalid JSON shows one sentence and the reason under Details. Notes are
-Markdown only, so ds tags inside them stay text. Mesh delivery does not
-transfer canvas files, so a canvas sent to another machine shows those items
-as unavailable.
+or zooms; click it or press Enter to open the read-only fullscreen canvas with
+Fit, zoom, pan, region frames, author attribution, and a pager that steps
+through views and regions (or through items when there are none). Click an item
+to select it: a selected HTML item or document takes the pointer and wheel, and
+Escape returns to the canvas. HTML items load only while visible, and at most 4
+run at once; the rest show their title until selected. An item that cannot load
+shows one quiet sentence with its cause under Details. Legacy `domios.canvas/1`
+files, unknown format versions, missing format headers, and malformed JSON are
+refused calmly with `"This board uses an old format and cannot be shown."` and
+never crash chat or the Canvas App. Notes are Markdown only, so ds tags inside
+them stay text. Mesh delivery does not transfer canvas files, so a canvas sent
+to another machine shows those items as unavailable.
 
 In the opened viewer, Space+drag or middle-button drag pans from anywhere on
 the board, including over items. Primary-button drag on empty board space also
-pans. Space keeps its normal meaning while a note editor or an HTML item has
-focus. The static chat preview does not pan or zoom.
+pans. Space keeps its normal meaning while an HTML item has focus. The static
+chat preview does not pan or zoom.
 
-### Canvas files
+### Canvas files and multi-agent boards
 
-A board that should last, and that you and the owner keep changing, belongs
-in a file:
+A standalone board snapshot belongs in a `NAME.canvas.json` file:
 
 ```text
 <ds-canvas src="/absolute/board.canvas.json" view="compare" />
 ```
 
 Name the file `NAME.canvas.json`. Don't use a bare `.canvas`, which is another
-format. The file's first field is `"format": "domios.canvas/1"`, followed by
-the board fields, up to 200,000 bytes in all:
+format. The file's first field MUST be `"format": "domios.canvas/2"`, followed
+by the board fields, up to 200,000 bytes in all:
 
 ```json
 {
-  "format": "domios.canvas/1",
+  "format": "domios.canvas/2",
   "title": "Header options",
+  "revision": 1,
+  "regions": [],
   "items": [
     {"id": "a", "kind": "image", "src": "/absolute/a.png", "x": 0, "y": 0, "w": 640, "h": 400},
     {"id": "n", "kind": "note", "markdown": "**A** is calmer.", "x": 0, "y": 440, "w": 640, "h": 120}
@@ -246,22 +255,23 @@ the board fields, up to 200,000 bytes in all:
 }
 ```
 
-A file without the header first, or with another major version, shows one
-sentence with the reason under Details.
+Legacy `domios.canvas/1` files, files without the `"format"` header first,
+unknown major versions, and malformed JSON are not migrated or read — both chat
+`<ds-canvas>` and the Core Canvas App display `"This board uses an old format and cannot be shown."`.
 `view` is optional and opens the board on that named view. The file follows the same rules as `ds-document`: the tab
 must reference it, private paths stay refused, and mesh delivery copies the
 file itself but not its items. Its items need no reference of their own, but
 private paths still apply to them. The file also appears in the tab's file
 list.
 
-Edit the file in place, for example with `jq` or by rewriting it whole. Open
-boards update as soon as the file changes, without moving the view. The owner
-can move, resize, delete and add notes, and edit note text, in the opened
-canvas. Each change is written back into the file at once, keeping the header
-and the field order. Ids you omit are written into the file, so give items an
-`id` and keep it. Owner edits never
-add file items. Read the file again before you rewrite it, because a change
-that lands while you rewrite it is lost.
+`<ds-canvas>` blocks in chat are read-only snapshots. For live interactive
+editing and multi-agent collaboration, launch the preinstalled Core Canvas App
+(`domios app launch canvas --scope team|tab|general`) and mutate boards through
+the sole daemon-serialized ops API (`POST /api/canvas/boards/{id}/ops` with
+`expected_revision` / `If-Match`, `POST /api/canvas/boards/{id}/regions/claim`,
+and `GET /api/canvas/boards/{id}/export`). Stale revisions return `409 Conflict`
+with `{ current_revision, board }`, cross-agent mutations return `403 region_owned_by_another_tab`,
+and committed ops stream immediately to open Canvas App views over SSE.
 
 ## File previews and HTML
 
@@ -396,4 +406,4 @@ leases instead of base64-in-DOM or Bearer tokens in URLs.
 - **Mesh streaming:** Remote Mesh tabs stream passive media on demand with Range header forwarding
   and chunked piping (no full-file buffering or upfront cross-host copy required).
 
-<!-- revision: 21 -->
+<!-- revision: 22 -->

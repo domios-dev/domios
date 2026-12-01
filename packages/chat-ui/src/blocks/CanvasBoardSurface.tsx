@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LayoutDashboard, StickyNote, X } from "lucide-react";
-import type { DsCanvas } from "@codeterm/chat-core";
+import type { DsCanvas, DsCanvasRegion } from "@codeterm/chat-core";
 import { CanvasHeader } from "../CanvasHeader";
 import { CANVAS_GHOST_BUTTON } from "../CanvasToolbar";
 import { ZoomCanvas } from "../ZoomCanvas";
 import { readThemeVars, type ThemeVars } from "../HtmlPreviewBlock";
 import { CanvasNoticeBody } from "./CanvasNotice";
+import { CanvasRegionsLayer } from "./CanvasRegionsLayer";
 import { CanvasItemView } from "./canvasItems";
 import { useCanvasEditing, type CanvasEditor, type CanvasItemEdit } from "./canvasEditing";
 import { useVisibleIds } from "./useVisibleIds";
@@ -51,6 +52,7 @@ function useSelectionEscape(selected: RefObject<string | null>, root: RefObject<
 
 function CanvasStageItems({
   layout,
+  regions,
   selected,
   onSelect,
   release,
@@ -59,6 +61,7 @@ function CanvasStageItems({
   theme,
 }: {
   layout: CanvasLayout;
+  regions: readonly DsCanvasRegion[];
   selected: string | null;
   onSelect: (id: string) => void;
   release: () => void;
@@ -85,6 +88,7 @@ function CanvasStageItems({
           height: layout.bounds.height + 8000,
         }}
       />
+      <CanvasRegionsLayer regions={regions} />
       {layout.items.map((placed) => (
         <CanvasItemView
           key={placed.item.id}
@@ -190,7 +194,8 @@ export function CanvasBoardSurface({
     surfaceRef.current?.querySelector<HTMLElement>('[aria-label="Zoomable canvas"]')?.focus({ preventScroll: true });
   };
   const select = (index: number) => setSelected(editing.displayLayout.items[index]?.item.id ?? null);
-  const unit = canvas.views.length ? "views" : "items";
+  const unit = canvas.views.length ? "views" : canvas.regions.length ? "regions" : "items";
+  const singularUnit = unit === "views" ? "view" : unit === "regions" ? "region" : "item";
   const showClose = mode === "modal" && Boolean(onClose);
   const resolvedTestId = testId ?? (mode === "modal" ? "chat-canvas-viewer" : "canvas-board-surface");
   return (
@@ -224,7 +229,7 @@ export function CanvasBoardSurface({
                     <button
                       type="button"
                       className={CANVAS_GHOST_BUTTON}
-                      aria-label={`Previous ${unit === "views" ? "view" : "item"}`}
+                      aria-label={`Previous ${singularUnit}`}
                       onClick={() => navigate(-1)}
                     >
                       ‹
@@ -246,7 +251,7 @@ export function CanvasBoardSurface({
                     <button
                       type="button"
                       className={CANVAS_GHOST_BUTTON}
-                      aria-label={`Next ${unit === "views" ? "view" : "item"}`}
+                      aria-label={`Next ${singularUnit}`}
                       onClick={() => navigate(1)}
                     >
                       ›
@@ -292,6 +297,7 @@ export function CanvasBoardSurface({
       >
         <CanvasStageItems
           layout={editing.displayLayout}
+          regions={canvas.regions}
           selected={selected}
           onSelect={setSelected}
           release={release}

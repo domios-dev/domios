@@ -306,7 +306,7 @@ describe("CollapsibleMessageBody synthetic stress suite", () => {
     const blockHost = createHostStub((value) => chosen.push(value));
     const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     const canvasDoc = JSON.stringify({
-      format: "domios.canvas/1",
+      format: "domios.canvas/2",
       title: "Release Board",
       items: [{ id: "note-1", kind: "note", title: "Release Note", markdown: "Verified board item" }],
     });
