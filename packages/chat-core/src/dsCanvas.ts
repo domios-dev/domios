@@ -27,6 +27,13 @@ export interface DsCanvasView { name: string; x: number; y: number; w: number; h
 export interface DsCanvas { title?: string; items: DsCanvasItem[]; views: DsCanvasView[] }
 export type DsCanvasParse = { ok: true; canvas: DsCanvas } | { ok: false; reason: string };
 
+/** One owner edit of a canvas board. `frame` sets x, y, w or h, and `null` returns that field to the flow layout. */
+export type DsCanvasEdit =
+  | { kind: "frame"; id: string; frame: Partial<Record<"x" | "y" | "w" | "h", number | null>> }
+  | { kind: "text"; id: string; markdown: string }
+  | { kind: "delete"; id: string }
+  | { kind: "insert"; index: number; item: Record<string, unknown> };
+
 const CONTENT_FIELD: Record<DsCanvasItemKind, "src" | "html" | "markdown" | "compare"> = {
   image: "src", page: "src", document: "src", audio: "src", video: "src", model3d: "src", compare: "compare", html: "html", note: "markdown",
 };
@@ -167,4 +174,27 @@ function readCanvas(document: unknown): DsCanvasParse {
     if (error instanceof CanvasError) return { ok: false, reason: error.message };
     throw error;
   }
+}
+
+/** A note id the canvas does not use yet. */
+export function nextDsCanvasNoteId(canvas: DsCanvas): string {
+  const used = new Set(canvas.items.map((item) => item.id));
+  let index = 1;
+  while (used.has(`note-${index}`)) index++;
+  return `note-${index}`;
+}
+
+const sameCanvasItem = (a: DsCanvasItem, b: DsCanvasItem) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Keeps unchanged item references across reloads and live updates so untouched items never remount. */
+export function reconcileDsCanvas(previous: DsCanvas | null, next: DsCanvas): DsCanvas {
+  if (!previous) return next;
+  const byId = new Map(previous.items.map((item) => [item.id, item]));
+  const items = next.items.map((item) => {
+    const prior = byId.get(item.id);
+    return prior && sameCanvasItem(prior, item) ? prior : item;
+  });
+  const views = JSON.stringify(previous.views) === JSON.stringify(next.views) ? previous.views : next.views;
+  const unchanged = previous.title === next.title && views === previous.views && items.length === previous.items.length && items.every((item, index) => item === previous.items[index]);
+  return unchanged ? previous : { ...(next.title !== undefined ? { title: next.title } : {}), items, views };
 }

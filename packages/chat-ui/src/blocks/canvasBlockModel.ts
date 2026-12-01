@@ -45,6 +45,7 @@ export const canvasItemLabel = (item: DsCanvasItem) => {
 };
 
 function union(boxes: ViewportBox[]): ViewportBox {
+  if (boxes.length === 0) return { x: 0, y: 0, width: 800, height: 600 };
   const left = Math.min(...boxes.map((box) => box.x)), top = Math.min(...boxes.map((box) => box.y));
   const right = Math.max(...boxes.map((box) => box.x + box.width)), bottom = Math.max(...boxes.map((box) => box.y + box.height));
   return { x: left, y: top, width: right - left, height: bottom - top };
