@@ -1,6 +1,8 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
+import { peerEventRail } from "../../lib/peerEventRail";
 import {
+  normalizeAppPeerId,
   setWorkspaceAppState,
   type ActiveAppInstance,
   type WorkspaceAppMessageEvent,
@@ -29,6 +31,7 @@ export interface BridgeNotice {
 }
 
 export interface WorkspaceAppBridgeOptions {
+  peerId?: string | null;
   pendingIframeRef?: RefObject<HTMLIFrameElement | null>;
   onPendingReady?: () => void;
   onActiveReady?: () => void;
@@ -39,9 +42,12 @@ export function useWorkspaceAppBridge(
   controllerLabel: string | null,
   options?: WorkspaceAppBridgeOptions,
 ) {
+  const explicitPeerId = normalizeAppPeerId(options?.peerId);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const appRef = useRef(app);
   appRef.current = app;
+  const peerIdRef = useRef(explicitPeerId);
+  peerIdRef.current = explicitPeerId;
   const controllerLabelRef = useRef(controllerLabel);
   controllerLabelRef.current = controllerLabel;
   const pendingIframeRef = options?.pendingIframeRef;
@@ -109,15 +115,34 @@ export function useWorkspaceAppBridge(
     let unlisten: UnlistenFn | undefined;
     const appId = app.app_id;
     messageListenerReadyRef.current = false;
-    listen<WorkspaceAppMessageEvent>("workspace-app-message", (event) => {
-      if (!alive || event.payload?.app_id !== appId) return;
+    const deliverMessage = (payload: WorkspaceAppMessageEvent) => {
+      if (!alive || payload?.app_id !== appId) return;
       postToIframe(
-        buildDomiosPayloadMessage(event.payload.payload, {
-          handle: event.payload.handle ?? null,
-          sender_tab_id: event.payload.sender_tab_id ?? null,
-          sender_tab_title: event.payload.sender_tab_title ?? null,
+        buildDomiosPayloadMessage(payload.payload, {
+          handle: payload.handle ?? null,
+          sender_tab_id: payload.sender_tab_id ?? null,
+          sender_tab_title: payload.sender_tab_title ?? null,
         }),
       );
+    };
+    if (explicitPeerId) {
+      unlisten = peerEventRail.observe(explicitPeerId, (event) => {
+        if (event.type === "workspace-app-message") {
+          deliverMessage(event.data);
+        }
+      });
+      messageListenerReadyRef.current = true;
+      if (readySeenRef.current && isLiveTranscriptApp(appRef.current)) {
+        notifyLiveTranscriptReady(appRef.current.app_id);
+      }
+      return () => {
+        alive = false;
+        messageListenerReadyRef.current = false;
+        unlisten?.();
+      };
+    }
+    listen<WorkspaceAppMessageEvent>("workspace-app-message", (event) => {
+      deliverMessage(event.payload);
     })
       .then((release) => {
         if (!alive) {
@@ -136,7 +161,7 @@ export function useWorkspaceAppBridge(
       messageListenerReadyRef.current = false;
       unlisten?.();
     };
-  }, [app.app_id, postToIframe]);
+  }, [app.app_id, explicitPeerId, postToIframe]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -178,10 +203,11 @@ export function useWorkspaceAppBridge(
       if (type === "domios:state") {
         const nextState = data.state;
         const appId = appRef.current.app_id;
+        const targetPeer = peerIdRef.current;
         if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
         stateTimerRef.current = setTimeout(() => {
           stateTimerRef.current = null;
-          void setWorkspaceAppState(appId, nextState).catch(() => undefined);
+          void setWorkspaceAppState(appId, nextState, targetPeer).catch(() => undefined);
         }, STATE_DEBOUNCE_MS);
         return;
       }
@@ -200,7 +226,9 @@ export function useWorkspaceAppBridge(
           showNotice({ kind: "warn", text: "Bind an agent to send actions" });
           return;
         }
-        const tabId = current.controller_tab_id;
+        const rawTabId = current.controller_tab_id;
+        const targetPeer = peerIdRef.current;
+        const tabId = targetPeer && !rawTabId.startsWith("mesh:") ? `mesh:${targetPeer}/${rawTabId}` : rawTabId;
         const label = controllerLabelRef.current ?? "agent";
         void invoke("chat_send_text", { tabId, text })
           .then(() => {

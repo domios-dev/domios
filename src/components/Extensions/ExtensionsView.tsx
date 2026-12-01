@@ -10,6 +10,8 @@ import {
 } from "../../lib/pluginSnapshotStore";
 import type { AppConfig, PluginActivity } from "../../lib/types";
 import type { PluginActivityDisplayMap } from "../../lib/usePluginActivity";
+import { relayTarget } from "../../lib/webApi";
+import { useWorkspaceBrowseTarget } from "../../lib/workspaceBrowseTarget";
 import { channelFormError } from "../Channels/channelForm";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
@@ -137,8 +139,17 @@ export function ExtensionsView({
     return () => observer.disconnect();
   }, [visible]);
 
+  const browseTarget = useWorkspaceBrowseTarget();
+  const relayPeerId = relayTarget()?.id ?? null;
+  const storePeerId = browseTarget && browseTarget.id !== relayPeerId ? browseTarget.id : null;
+
+  useEffect(() => {
+    setSelectedAppId(null);
+  }, [storePeerId]);
+
   const appsData = useGlobalStoreApps(
     visible && (section === "apps" || section === "teams" || selectedPluginId !== null),
+    storePeerId,
   );
 
   const refreshConfig = useCallback(async () => {
@@ -575,6 +586,7 @@ export function ExtensionsView({
             {section === "apps" && (
               <StoreAppsTab
                 data={appsData}
+                peerId={storePeerId}
                 filter={appsFilter}
                 query={query}
                 onClearSearch={() => setQuery("")}

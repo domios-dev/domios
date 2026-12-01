@@ -50,6 +50,7 @@ export interface DockedSlotLayout {
 
 export interface WorkspaceAppSurfaceProps {
   app: ActiveAppInstance;
+  peerId?: string | null;
   workspaceName?: string;
   agentTabs: readonly WorkspaceAppAgentTab[];
   mode: WorkspaceAppWindowMode;
@@ -78,6 +79,7 @@ export interface WorkspaceAppSurfaceProps {
 
 export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
   app,
+  peerId,
   workspaceName,
   agentTabs,
   mode,
@@ -379,9 +381,11 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
     >
       <WorkspaceAppView
         app={app}
+        peerId={peerId}
         workspaceName={workspaceName}
         agentTabs={agentTabs}
         mode={mode}
+        canPopOut={peerId ? false : undefined}
         dockedIndex={dockedSlot?.index}
         dockedCount={mode === "docked" ? (dockedSlot?.count ?? dockedCount) : dockedCount}
         isDragging={dragging}

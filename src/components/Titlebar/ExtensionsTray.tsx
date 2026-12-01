@@ -9,6 +9,7 @@ export function ExtensionsTray({ onOpen }: { onOpen: () => void }) {
       data-testid="titlebar-extensions"
       onClick={() => selectExtension(null, onOpen)}
       title="Plugins"
+      aria-label="Plugins"
       className={UI_TRAY_BTN}
     >
       <ExtensionsIcon size={14} />

@@ -4,6 +4,11 @@ import { createRemoteChannelRecovery, createSilenceDeadline, streamResponseFailu
 import type { TransportClient } from "./transportClient";
 import type { TabStatus } from "./types";
 import type { CommittedPlanChange } from "../../gen/CommittedPlanChange";
+import type {
+  WorkspaceAppMessageEvent,
+  WorkspaceAppUpdatedEvent,
+  WorkspaceAppsChangedEvent,
+} from "./workspaceAppsTypes";
 
 export type PeerEvent =
   | { type: "reconcile" }
@@ -15,6 +20,9 @@ export type PeerEvent =
   | { type: "mux-state-changed"; data: { generation?: number } }
   | { type: "config-changed" }
   | { type: "appearance-committed"; data: { event: string; machine: string; proposal: string | null; undo: boolean } }
+  | { type: "workspace-apps-changed"; data: WorkspaceAppsChangedEvent }
+  | { type: "workspace-app-updated"; data: WorkspaceAppUpdatedEvent }
+  | { type: "workspace-app-message"; data: WorkspaceAppMessageEvent }
   | {
       type: "provider-cli-started" | "provider-cli-completed" | "provider-cli-update-available";
       data: { provider: string; tab_id?: string; operation?: string; summary?: string; success?: boolean };
@@ -163,6 +171,35 @@ function openPeerLink(
               machine: data.machine,
               proposal: typeof data.proposal === "string" ? data.proposal : null,
               undo: data.undo === true,
+            },
+          });
+        }
+      }
+      if (frame.event_type === "workspace-apps-changed") {
+        const data = frame.data as { workspace_id?: unknown } | null;
+        publish({
+          type: "workspace-apps-changed",
+          data: typeof data?.workspace_id === "string" ? { workspace_id: data.workspace_id } : {},
+        });
+      }
+      if (frame.event_type === "workspace-app-updated") {
+        const data = frame.data as Partial<WorkspaceAppUpdatedEvent> | null;
+        if (typeof data?.app_id === "string" && typeof data.revision === "number") {
+          publish({ type: "workspace-app-updated", data: data as WorkspaceAppUpdatedEvent });
+        }
+      }
+      if (frame.event_type === "workspace-app-message") {
+        const data = frame.data as Partial<WorkspaceAppMessageEvent> | null;
+        if (typeof data?.app_id === "string") {
+          publish({
+            type: "workspace-app-message",
+            data: {
+              app_id: data.app_id,
+              workspace_id: typeof data.workspace_id === "string" ? data.workspace_id : "",
+              handle: typeof data.handle === "string" ? data.handle : null,
+              sender_tab_id: typeof data.sender_tab_id === "string" ? data.sender_tab_id : null,
+              sender_tab_title: typeof data.sender_tab_title === "string" ? data.sender_tab_title : null,
+              payload: data.payload,
             },
           });
         }

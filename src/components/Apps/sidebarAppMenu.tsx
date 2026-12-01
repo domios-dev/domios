@@ -6,6 +6,7 @@ import {
   closeWorkspaceApp,
   deleteSavedWorkspaceApp,
   getLocalWorkspaceAppOrigin,
+  normalizeAppPeerId,
   peekLocalWorkspaceAppOrigin,
   reloadWorkspaceApp,
   resolveAppScope,
@@ -29,14 +30,16 @@ export function stopSidebarMenuEvent(event: SyntheticEvent): void {
   event.stopPropagation();
 }
 
-function dockWorkspaceAppRight(app: ActiveAppInstance, workspaceId: string): void {
+function dockWorkspaceAppRight(app: ActiveAppInstance, workspaceId: string, peerId?: string | null): void {
   const targetWorkspaceId = app.workspace_id || workspaceId;
-  if (workspaceAppWindowStore.isDetached(app.app_id)) {
+  const normalizedPeerId = normalizeAppPeerId(peerId);
+  workspaceAppsSelectionStore.rememberAppPeer(app.app_id, normalizedPeerId);
+  if (!normalizedPeerId && workspaceAppWindowStore.isDetached(app.app_id)) {
     markRememberedDetachedState(app.app_id, false);
     void closeWorkspaceAppWindow(app.app_id).catch(() => undefined);
   }
   workspaceAppWindowStore.dockRight(app.app_id, targetWorkspaceId);
-  workspaceAppsSelectionStore.closeApp(app.app_id);
+  workspaceAppsSelectionStore.closeApp(app.app_id, normalizedPeerId ?? undefined);
 }
 
 function popOutWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
@@ -100,8 +103,8 @@ function popOutWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
     });
 }
 
-async function copyWorkspaceAppUrl(app: ActiveAppInstance): Promise<void> {
-  const remotePeerId = relayTarget()?.id ?? null;
+async function copyWorkspaceAppUrl(app: ActiveAppInstance, peerId?: string | null): Promise<void> {
+  const remotePeerId = normalizeAppPeerId(peerId) ?? relayTarget()?.id ?? null;
   let localAppOrigin = remotePeerId ? peekLocalWorkspaceAppOrigin() : null;
   if (remotePeerId && !localAppOrigin) {
     localAppOrigin = await getLocalWorkspaceAppOrigin().catch(() => null);
@@ -151,8 +154,13 @@ export async function stopWorkspaceAppById(
   }
 }
 
-function stopWorkspaceApp(appId: string, title?: string): void {
-  void stopWorkspaceAppById(appId, title);
+function stopWorkspaceApp(appId: string, title?: string, peerId?: string | null): void {
+  const normalizedPeerId = normalizeAppPeerId(peerId);
+  void stopWorkspaceAppById(
+    appId,
+    title,
+    normalizedPeerId ? (id) => closeWorkspaceApp(id, normalizedPeerId) : closeWorkspaceApp,
+  );
 }
 
 function showDetachedWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
@@ -183,20 +191,23 @@ function returnDetachedAppToDomios(app: ActiveAppInstance, workspaceId: string):
 export function buildRunningAppMenuItems({
   app,
   workspaceId,
+  peerId,
   onStop,
 }: {
   app: ActiveAppInstance;
   workspaceId: string;
+  peerId?: string | null;
   onStop?: (appId: string) => void;
 }): DropdownMenuEntry[] {
+  const normalizedPeerId = normalizeAppPeerId(peerId);
   const targetWorkspaceId = app.workspace_id || workspaceId;
-  const isDetached = workspaceAppWindowStore.isDetached(app.app_id);
+  const isDetached = !normalizedPeerId && workspaceAppWindowStore.isDetached(app.app_id);
   const items: DropdownMenuEntry[] = [
     {
       label: "Open in split",
       icon: <PanelRight size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-split",
-      onClick: () => dockWorkspaceAppRight(app, targetWorkspaceId),
+      onClick: () => dockWorkspaceAppRight(app, targetWorkspaceId, normalizedPeerId),
     },
   ];
 
@@ -215,7 +226,7 @@ export function buildRunningAppMenuItems({
         onClick: () => returnDetachedAppToDomios(app, targetWorkspaceId),
       },
     );
-  } else if (isNativeDesktopAppWindowsSupported()) {
+  } else if (!normalizedPeerId && isNativeDesktopAppWindowsSupported()) {
     items.push({
       label: "Pop out to window",
       icon: <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />,
@@ -230,7 +241,7 @@ export function buildRunningAppMenuItems({
       icon: <RotateCw size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-reload",
       onClick: () => {
-        void reloadWorkspaceApp(app.app_id).catch(() => undefined);
+        void reloadWorkspaceApp(app.app_id, normalizedPeerId).catch(() => undefined);
       },
     },
     {
@@ -238,7 +249,7 @@ export function buildRunningAppMenuItems({
       icon: <Copy size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-copy-url",
       onClick: () => {
-        void copyWorkspaceAppUrl(app);
+        void copyWorkspaceAppUrl(app, normalizedPeerId);
       },
     },
     { separator: true, key: "app-danger-sep" },
@@ -249,7 +260,7 @@ export function buildRunningAppMenuItems({
       "data-testid": "app-menu-stop",
       onClick: () => {
         if (onStop) onStop(app.app_id);
-        else stopWorkspaceApp(app.app_id, app.title);
+        else stopWorkspaceApp(app.app_id, app.title, normalizedPeerId);
       },
     },
   );
@@ -260,14 +271,17 @@ export function buildRunningAppMenuItems({
 export function buildSavedAppMenuItems({
   slug,
   workspaceId,
+  peerId,
   launching,
   onLaunch,
 }: {
   slug: string | null;
   workspaceId: string;
+  peerId?: string | null;
   launching: boolean;
   onLaunch: () => void;
 }): DropdownMenuEntry[] {
+  const normalizedPeerId = normalizeAppPeerId(peerId);
   const items: DropdownMenuEntry[] = [
     {
       label: "Launch app",
@@ -287,7 +301,7 @@ export function buildSavedAppMenuItems({
         danger: true,
         "data-testid": "app-menu-delete",
         onClick: () => {
-          void deleteSavedWorkspaceApp(slug, workspaceId).catch(() => undefined);
+          void deleteSavedWorkspaceApp(slug, workspaceId, normalizedPeerId).catch(() => undefined);
         },
       },
     );

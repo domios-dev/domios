@@ -30,6 +30,7 @@ import {
   bindWorkspaceApp,
   closeWorkspaceApp,
   getLocalWorkspaceAppOrigin,
+  normalizeAppPeerId,
   peekLocalWorkspaceAppOrigin,
   reloadWorkspaceApp,
   saveWorkspaceApp,
@@ -62,6 +63,7 @@ export interface WorkspaceAppAgentTab {
 
 export interface WorkspaceAppViewProps {
   app: ActiveAppInstance;
+  peerId?: string | null;
   agentTabs: readonly WorkspaceAppAgentTab[];
   workspaceName?: string;
   mode?: WorkspaceAppWindowMode;
@@ -89,6 +91,7 @@ export interface WorkspaceAppViewProps {
 
 export function WorkspaceAppView({
   app,
+  peerId,
   agentTabs,
   workspaceName,
   mode = "full",
@@ -126,7 +129,8 @@ export function WorkspaceAppView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [localNotice, setLocalNotice] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const remotePeerId = relayTarget()?.id ?? null;
+  const explicitPeerId = normalizeAppPeerId(peerId);
+  const remotePeerId = explicitPeerId ?? relayTarget()?.id ?? null;
   const [localAppOrigin, setLocalAppOrigin] = useState<string | null>(() =>
     remotePeerId ? peekLocalWorkspaceAppOrigin() : null,
   );
@@ -199,6 +203,7 @@ export function WorkspaceAppView({
     bridgeApp,
     controllerLabel,
     {
+      peerId: explicitPeerId,
       pendingIframeRef,
       onPendingReady: () => pendingReadyRef.current(),
       onActiveReady: () => activeReadyRef.current(),
@@ -263,7 +268,7 @@ export function WorkspaceAppView({
     setActionError(null);
     setBindMenuOpen(false);
     try {
-      const updated = await bindWorkspaceApp(app.app_id, controllerTabId);
+      const updated = await bindWorkspaceApp(app.app_id, controllerTabId, undefined, explicitPeerId);
       onAppUpdated?.(updated);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
@@ -278,7 +283,7 @@ export function WorkspaceAppView({
     try {
       const title = saveTitle.trim() || app.title;
       const slug = saveSlug.trim() || slugifyAppTitle(title);
-      const updated = await saveWorkspaceApp(app.app_id, { title, slug });
+      const updated = await saveWorkspaceApp(app.app_id, { title, slug }, explicitPeerId);
       onAppUpdated?.(updated);
       setSaveOpen(false);
       showLocalNotice("Saved to workspace");
@@ -312,7 +317,7 @@ export function WorkspaceAppView({
         .split(/[,\n]/)
         .map((item) => item.trim())
         .filter((item) => item.length > 0);
-      const updated = await setWorkspaceAppHandles(app.app_id, parsed);
+      const updated = await setWorkspaceAppHandles(app.app_id, parsed, explicitPeerId);
       onAppUpdated?.(updated);
       setHandlesOpen(false);
       showLocalNotice("Handles updated");
@@ -327,7 +332,7 @@ export function WorkspaceAppView({
     setBusyAction("reload");
     setActionError(null);
     try {
-      const updated = await reloadWorkspaceApp(app.app_id);
+      const updated = await reloadWorkspaceApp(app.app_id, explicitPeerId);
       onAppUpdated?.(updated);
       if (updated.revision === app.revision) {
         setReloadNonce((count) => count + 1);
@@ -349,7 +354,7 @@ export function WorkspaceAppView({
     setBusyAction("stop");
     setActionError(null);
     try {
-      await closeWorkspaceApp(app.app_id);
+      await closeWorkspaceApp(app.app_id, explicitPeerId);
       onStop?.();
     } catch (err) {
       setActionError(formatStopAppError(app.title, err));

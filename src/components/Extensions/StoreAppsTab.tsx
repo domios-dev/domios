@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentProps } from "react";
 import { Bot, Folder, Link2, Puzzle, Shield, Users } from "lucide-react";
 import { listen } from "../../lib/bridge";
+import { peerEventRail } from "../../lib/peerEventRail";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
 import {
   parseAppAlreadyRunningError,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
+import { normalizeAppPeerId, resolveWorkspaceAppsClient } from "../../lib/workspaceAppsClient";
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { AppIcon } from "../Apps/appIcons";
 import { useAppCardDrag } from "../Apps/AppDragCard";
@@ -29,7 +31,7 @@ import {
   type StoreAppItem,
   type StoreAppsListResponse,
 } from "./storeModel";
-import { useOptionalMuxActions, useOptionalMuxSnapshot } from "./useOptionalMux";
+import { useOptionalMuxActions, useStoreMuxSnapshot } from "./useOptionalMux";
 
 const EMPTY_RESPONSE: StoreAppsListResponse = { active: [], saved: [] };
 
@@ -41,21 +43,30 @@ export interface StoreAppsData {
   refresh: () => Promise<void>;
 }
 
-export function useGlobalStoreApps(visible: boolean): StoreAppsData {
+export function useGlobalStoreApps(visible: boolean, peerId?: string | null): StoreAppsData {
+  const explicitPeerId = normalizeAppPeerId(peerId);
   const [response, setResponse] = useState<StoreAppsListResponse>(EMPTY_RESPONSE);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setResponse(EMPTY_RESPONSE);
+    setLoaded(false);
+    setError(null);
+  }, [explicitPeerId]);
+
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const data = await webJson<StoreAppsListResponse>(
-        "GET",
-        "/api/apps",
-        undefined,
-        signal ? { signal } : undefined,
-      );
+      const data: StoreAppsListResponse = explicitPeerId
+        ? await resolveWorkspaceAppsClient(explicitPeerId).list()
+        : await webJson<StoreAppsListResponse>(
+            "GET",
+            "/api/apps",
+            undefined,
+            signal ? { signal } : undefined,
+          );
       if (signal?.aborted) return;
       setResponse({
         active: Array.isArray(data?.active) ? data.active : [],
@@ -70,7 +81,7 @@ export function useGlobalStoreApps(visible: boolean): StoreAppsData {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, []);
+  }, [explicitPeerId]);
 
   useEffect(() => {
     if (!visible) return;
@@ -79,6 +90,25 @@ export function useGlobalStoreApps(visible: boolean): StoreAppsData {
 
     let unlisten: (() => void) | null = null;
     let disposed = false;
+
+    if (explicitPeerId) {
+      unlisten = peerEventRail.observe(explicitPeerId, (event) => {
+        if (
+          !disposed &&
+          (event.type === "reconcile" ||
+            event.type === "workspace-apps-changed" ||
+            event.type === "workspace-app-updated")
+        ) {
+          void load(controller.signal);
+        }
+      });
+      return () => {
+        disposed = true;
+        controller.abort();
+        unlisten?.();
+      };
+    }
+
     void listen("workspace-apps-changed", () => {
       if (!disposed) void load();
     })
@@ -99,7 +129,7 @@ export function useGlobalStoreApps(visible: boolean): StoreAppsData {
       unlisten?.();
       window.removeEventListener("codeterm-refresh-mux-state", onMuxRefresh);
     };
-  }, [visible, load]);
+  }, [explicitPeerId, visible, load]);
 
   const refresh = useCallback(async () => {
     await load();
@@ -159,18 +189,21 @@ function appOriginMeta(item: StoreAppItem) {
 function StoreAppCard({
   item,
   workspaceId,
+  peerId,
   onDragError,
   ...cardProps
 }: Omit<ComponentProps<typeof HubCard>, "drag"> & {
   item: StoreAppItem;
   workspaceId: string;
+  peerId?: string | null;
   onDragError: (message: string | null) => void;
 }) {
   const source = useMemo(() => storeAppCardSource(item), [item]);
   const drag = useAppCardDrag({
-    dragId: item.key,
+    dragId: peerId ? `${peerId}:${item.key}` : item.key,
     source,
     workspaceId,
+    peerId,
     onError: onDragError,
   });
   return <HubCard {...cardProps} drag={drag} />;
@@ -178,6 +211,7 @@ function StoreAppCard({
 
 export function StoreAppsTab({
   data,
+  peerId,
   filter,
   query,
   onClearSearch,
@@ -186,6 +220,7 @@ export function StoreAppsTab({
   onSelectId,
 }: {
   data: StoreAppsData;
+  peerId?: string | null;
   filter: AppsFilter;
   query: string;
   onClearSearch: () => void;
@@ -193,7 +228,8 @@ export function StoreAppsTab({
   selectedId: string | null;
   onSelectId: (id: string | null) => void;
 }) {
-  const mux = useOptionalMuxSnapshot();
+  const explicitPeerId = normalizeAppPeerId(peerId);
+  const mux = useStoreMuxSnapshot(explicitPeerId);
   const muxActions = useOptionalMuxActions();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -206,7 +242,7 @@ export function StoreAppsTab({
   useEffect(() => {
     setStoppedSnapshots(new Map());
     setStoppedInstanceIds(new Set());
-  }, [filter]);
+  }, [filter, explicitPeerId]);
 
   const baseItems = useMemo(() => buildStoreAppItems(data.response, mux), [data.response, mux]);
 
@@ -261,10 +297,10 @@ export function StoreAppsTab({
 
   const openInstance = useCallback(
     (workspaceId: string, appId: string) => {
-      if (workspaceId) muxActions?.setActiveWorkspace(workspaceId);
-      workspaceAppsSelectionStore.openApp(workspaceId, appId);
+      if (!explicitPeerId && workspaceId) muxActions?.setActiveWorkspace(workspaceId);
+      workspaceAppsSelectionStore.openApp(workspaceId, appId, explicitPeerId);
     },
-    [muxActions],
+    [explicitPeerId, muxActions],
   );
 
   const openApp = useCallback(
@@ -281,16 +317,25 @@ export function StoreAppsTab({
         let targetWorkspaceId = item.instances[0]?.workspaceId ?? item.workspaceId;
         if (!appId && item.slug) {
           try {
-            const launchBody: Record<string, unknown> = {
-              slug: item.slug,
-            };
-            if (item.bundledByPlugin) {
-              launchBody.scope = { kind: "general" };
-              if (item.workspaceId) launchBody.workspace_id = item.workspaceId;
+            let launched: ActiveAppInstance;
+            if (explicitPeerId) {
+              launched = await resolveWorkspaceAppsClient(explicitPeerId).launch(
+                item.slug,
+                item.bundledByPlugin ? { kind: "general" } : undefined,
+                item.workspaceId || undefined,
+              );
             } else {
-              launchBody.workspace_id = item.workspaceId;
+              const launchBody: Record<string, unknown> = {
+                slug: item.slug,
+              };
+              if (item.bundledByPlugin) {
+                launchBody.scope = { kind: "general" };
+                if (item.workspaceId) launchBody.workspace_id = item.workspaceId;
+              } else {
+                launchBody.workspace_id = item.workspaceId;
+              }
+              launched = await webJson<ActiveAppInstance>("POST", "/api/apps/launch", launchBody);
             }
-            const launched = await webJson<ActiveAppInstance>("POST", "/api/apps/launch", launchBody);
             appId = launched.app_id;
             const generalWsId = mux.workspaces.find((ws) => ws.protected)?.id ?? "";
             targetWorkspaceId = launched.workspace_id || item.workspaceId || generalWsId;
@@ -316,7 +361,7 @@ export function StoreAppsTab({
         setBusyKey(null);
       }
     },
-    [data, mux.workspaces, onSelectId, openInstance],
+    [data, explicitPeerId, mux.workspaces, onSelectId, openInstance],
   );
 
   const stopInstance = useCallback(
@@ -324,9 +369,13 @@ export function StoreAppsTab({
       setBusyKey(`stop:${instance.appId}`);
       setActionError(null);
       try {
-        const path = `/api/apps/${encodeURIComponent(instance.appId)}`;
-        const res = await webFetch(path, { method: "DELETE" });
-        if (!res.ok) throw new WebApiError(res.status, path, await res.text());
+        if (explicitPeerId) {
+          await resolveWorkspaceAppsClient(explicitPeerId).close(instance.appId);
+        } else {
+          const path = `/api/apps/${encodeURIComponent(instance.appId)}`;
+          const res = await webFetch(path, { method: "DELETE" });
+          if (!res.ok) throw new WebApiError(res.status, path, await res.text());
+        }
         setStoppedInstanceIds((prev) => {
           const next = new Set(prev);
           next.add(instance.appId);
@@ -346,7 +395,7 @@ export function StoreAppsTab({
         setBusyKey(null);
       }
     },
-    [data],
+    [data, explicitPeerId],
   );
 
   const removeAppConfirmed = useCallback(
@@ -356,21 +405,41 @@ export function StoreAppsTab({
       setBusyKey(`remove:${item.id}`);
       setActionError(null);
       try {
-        for (const inst of item.instances) {
-          const stopPath = `/api/apps/${encodeURIComponent(inst.appId)}`;
-          const stopRes = await webFetch(stopPath, { method: "DELETE" });
-          if (!stopRes.ok && stopRes.status !== 404) {
-            throw new WebApiError(stopRes.status, stopPath, await stopRes.text());
+        if (explicitPeerId) {
+          const client = resolveWorkspaceAppsClient(explicitPeerId);
+          for (const inst of item.instances) {
+            try {
+              await client.close(inst.appId);
+            } catch (err) {
+              if (!(err instanceof WebApiError && err.status === 404)) throw err;
+            }
           }
-        }
-        if (item.savedApp && item.slug) {
-          const path = `/api/apps/saved/${encodeURIComponent(item.slug)}`;
-          const res = await webFetch(path, { method: "DELETE" });
-          if (!res.ok) throw new WebApiError(res.status, path, await res.text());
-        } else if (item.instances.length === 0 && item.activeInstance) {
-          const path = `/api/apps/${encodeURIComponent(item.activeInstance.app_id)}`;
-          const res = await webFetch(path, { method: "DELETE" });
-          if (!res.ok && res.status !== 404) throw new WebApiError(res.status, path, await res.text());
+          if (item.savedApp && item.slug) {
+            await client.deleteSaved(item.slug);
+          } else if (item.instances.length === 0 && item.activeInstance) {
+            try {
+              await client.close(item.activeInstance.app_id);
+            } catch (err) {
+              if (!(err instanceof WebApiError && err.status === 404)) throw err;
+            }
+          }
+        } else {
+          for (const inst of item.instances) {
+            const stopPath = `/api/apps/${encodeURIComponent(inst.appId)}`;
+            const stopRes = await webFetch(stopPath, { method: "DELETE" });
+            if (!stopRes.ok && stopRes.status !== 404) {
+              throw new WebApiError(stopRes.status, stopPath, await stopRes.text());
+            }
+          }
+          if (item.savedApp && item.slug) {
+            const path = `/api/apps/saved/${encodeURIComponent(item.slug)}`;
+            const res = await webFetch(path, { method: "DELETE" });
+            if (!res.ok) throw new WebApiError(res.status, path, await res.text());
+          } else if (item.instances.length === 0 && item.activeInstance) {
+            const path = `/api/apps/${encodeURIComponent(item.activeInstance.app_id)}`;
+            const res = await webFetch(path, { method: "DELETE" });
+            if (!res.ok && res.status !== 404) throw new WebApiError(res.status, path, await res.text());
+          }
         }
         setStoppedSnapshots((prev) => {
           if (!prev.has(item.id)) return prev;
@@ -386,7 +455,7 @@ export function StoreAppsTab({
         setBusyKey(null);
       }
     },
-    [data, onSelectId],
+    [data, explicitPeerId, onSelectId],
   );
 
   const installInTarget = useCallback(
@@ -395,14 +464,23 @@ export function StoreAppsTab({
       setActionError(null);
       setInstallNotice(null);
       try {
-        await webJson("POST", "/api/apps/install", {
-          source_workspace_id: item.workspaceId,
-          slug: item.slug,
-          app_id: item.activeInstance?.app_id ?? item.id,
-          target_workspace_id: target.workspaceId,
-          target_team_id: target.teamId ?? null,
-          target_scope: target.kind,
-        });
+        if (explicitPeerId) {
+          await resolveWorkspaceAppsClient(explicitPeerId).install(
+            item.slug ?? item.id,
+            target.kind === "team" && target.teamId
+              ? { kind: "team", team_id: target.teamId }
+              : { kind: "general" },
+          );
+        } else {
+          await webJson("POST", "/api/apps/install", {
+            source_workspace_id: item.workspaceId,
+            slug: item.slug,
+            app_id: item.activeInstance?.app_id ?? item.id,
+            target_workspace_id: target.workspaceId,
+            target_team_id: target.teamId ?? null,
+            target_scope: target.kind,
+          });
+        }
         setInstallNotice(`Installed in ${target.label}.`);
         await data.refresh();
       } catch (err) {
@@ -411,7 +489,7 @@ export function StoreAppsTab({
         setBusyKey(null);
       }
     },
-    [data],
+    [data, explicitPeerId],
   );
 
   const installTargets = useMemo(() => {
@@ -547,6 +625,7 @@ export function StoreAppsTab({
                 key={item.key}
                 item={item}
                 workspaceId={item.workspaceId || generalWorkspaceId}
+                peerId={explicitPeerId}
                 onDragError={setDragError}
                 title={item.title}
                 description={item.description}

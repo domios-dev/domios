@@ -154,7 +154,7 @@ export interface AppsIndicator {
 export interface WorkspaceAppsClient {
   list(filter?: string | ListAppsFilter): Promise<WorkspaceAppsListResponse>;
   open(req: OpenWorkspaceAppRequest): Promise<ActiveAppInstance>;
-  launch(slug: string, scope: AppScope, workspaceId?: string): Promise<ActiveAppInstance>;
+  launch(slug: string, scope?: AppScope, workspaceId?: string): Promise<ActiveAppInstance>;
   install(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
   uninstall(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
   save(appId: string, req?: SaveWorkspaceAppRequest): Promise<ActiveAppInstance>;
@@ -169,6 +169,10 @@ export interface WorkspaceAppsClient {
   localOrigin(): Promise<string>;
 }
 
+export type WorkspaceAppsClientOverride =
+  | Partial<WorkspaceAppsClient>
+  | ((peerId: string | null) => Partial<WorkspaceAppsClient> | null | undefined);
+
 export interface WorkspaceAppsSnapshot {
   active: ActiveAppInstance[];
   saved: SavedWorkspaceApp[];
@@ -180,4 +184,5 @@ export interface WorkspaceAppsSnapshot {
 export interface WorkspaceAppsSelection {
   activeAppId: string | null;
   activeAppWorkspaceId: string | null;
+  activeAppPeerId?: string | null;
 }
