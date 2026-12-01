@@ -107,20 +107,6 @@ pub(super) fn create_router_with_preview_admission(
                 &preview_check_admission,
             ),
         )
-        .route(
-            "/api/tabs/{id}/preview/canvas/write",
-            super::local_preview_routes::canvas_bounded(
-                post(super::local_preview_routes::canvas_write),
-                &super::local_preview_routes::admission(),
-            ),
-        )
-        .route(
-            "/api/tabs/{id}/preview/canvas/watch",
-            super::local_preview_routes::canvas_bounded(
-                post(super::local_preview_routes::canvas_watch),
-                &super::local_preview_routes::admission(),
-            ),
-        )
         .merge(super::tab_media_routes::router())
         .route(
             "/api/automation/blueprints/solutions/list",

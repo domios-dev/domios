@@ -65,24 +65,11 @@ fn item_id(value: Option<&Value>, index: usize) -> Option<String> {
     }
 }
 
-/// `None` rejects the canvas; `Some(None)` is a valid item without a file.
-/// A file item of a canvas, as the board shows it: its shown id, its kind and its path.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct CanvasFileItem {
-    pub id: String,
-    pub kind: String,
-    pub src: String,
-}
-
-fn item_files(
-    value: &Value,
-    index: usize,
-    ids: &mut HashSet<String>,
-) -> Option<Vec<CanvasFileItem>> {
+fn item_paths(value: &Value, index: usize, ids: &mut HashSet<String>) -> Option<Vec<String>> {
     let record = value.as_object()?;
     let kind = record.get("kind")?.as_str()?;
     let id = item_id(record.get("id"), index)?;
-    if !ids.insert(id.clone()) {
+    if !ids.insert(id) {
         return None;
     }
     let frame_valid = ["x", "y"]
@@ -109,23 +96,15 @@ fn item_files(
         if !absolute(src) {
             return None;
         }
-        let mut items = vec![CanvasFileItem {
-            id: id.clone(),
-            kind: kind.to_string(),
-            src: src.to_string(),
-        }];
+        let mut paths = vec![src.to_string()];
         if let Some(poster_val) = record.get("poster") {
             let poster = poster_val.as_str()?;
             if !absolute(poster) {
                 return None;
             }
-            items.push(CanvasFileItem {
-                id,
-                kind: kind.to_string(),
-                src: poster.to_string(),
-            });
+            paths.push(poster.to_string());
         }
-        return Some(items);
+        return Some(paths);
     }
     if kind == "compare" {
         if !record.keys().all(|key| {
@@ -142,18 +121,7 @@ fn item_files(
         if !absolute(before) || !absolute(after) {
             return None;
         }
-        return Some(vec![
-            CanvasFileItem {
-                id: id.clone(),
-                kind: kind.to_string(),
-                src: before.to_string(),
-            },
-            CanvasFileItem {
-                id,
-                kind: kind.to_string(),
-                src: after.to_string(),
-            },
-        ]);
+        return Some(vec![before.to_string(), after.to_string()]);
     }
     let content = content_field(kind)?;
     if !record
@@ -166,13 +134,7 @@ fn item_files(
     if content != "src" {
         return Some(Vec::new());
     }
-    absolute(body).then(|| {
-        vec![CanvasFileItem {
-            id,
-            kind: kind.to_string(),
-            src: body.to_string(),
-        }]
-    })
+    absolute(body).then(|| vec![body.to_string()])
 }
 
 fn valid_view(value: &Value, names: &mut HashSet<String>) -> bool {
@@ -196,35 +158,6 @@ pub fn valid_view_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= VIEW_NAME_BYTES
 }
 
-/// An owner edit may move, resize, rewrite or remove items and add notes, but never adds a file:
-/// the files a canvas previews stay those its author referenced.
-/// `restorable` holds file items that owner edits removed from this file; undo may put back
-/// exactly those, with the same id, kind and path, and nothing else.
-pub fn canvas_write_permitted(
-    current: &str,
-    next: &str,
-    restorable: &HashSet<CanvasFileItem>,
-) -> Result<(), &'static str> {
-    let next = canvas_file_items(next).ok_or("Canvas edit is not a valid canvas")?;
-    let current: HashSet<String> = canvas_file_items(current)
-        .ok_or("Canvas file is not a valid canvas")?
-        .into_iter()
-        .map(|item| item.src)
-        .collect();
-    if next
-        .iter()
-        .all(|item| current.contains(&item.src) || restorable.contains(item))
-    {
-        Ok(())
-    } else {
-        Err("Canvas edits cannot add files")
-    }
-}
-
-fn sources(items: Vec<CanvasFileItem>) -> Vec<String> {
-    items.into_iter().map(|item| item.src).collect()
-}
-
 /// The header that opens every canvas file.
 pub const CANVAS_FILE_FORMAT: &str = "domios.canvas/1";
 
@@ -246,22 +179,17 @@ fn supported_format(format: &str) -> bool {
 /// Mirrors `parseDsCanvasFile` in chat-core: a `.canvas.json` opens with `"format"` as its first
 /// field, names major version 1, and otherwise holds the board fields.
 pub fn canvas_file_paths(text: &str) -> Option<Vec<String>> {
-    canvas_file_items(text).map(sources)
-}
-
-/// The file items of a canvas file that renders, in item order.
-pub fn canvas_file_items(text: &str) -> Option<Vec<CanvasFileItem>> {
     if text.len() > BODY_LIMIT || !format_first(text) {
         return None;
     }
     let mut document: Value = serde_json::from_str(text).ok()?;
     let format = document.as_object_mut()?.remove("format")?;
     supported_format(format.as_str()?)
-        .then(|| canvas_value_items(&document))
+        .then(|| canvas_value_paths(&document))
         .flatten()
 }
 
-fn canvas_value_items(document: &Value) -> Option<Vec<CanvasFileItem>> {
+fn canvas_value_paths(document: &Value) -> Option<Vec<String>> {
     let record = document.as_object()?;
     if !only(record, &["title", "items", "views"])
         || !record.get("title").is_none_or(Value::is_string)
@@ -280,7 +208,7 @@ fn canvas_value_items(document: &Value) -> Option<Vec<CanvasFileItem>> {
     let mut ids = HashSet::new();
     let mut files = Vec::new();
     for (index, item) in items.iter().enumerate() {
-        files.extend(item_files(item, index, &mut ids)?);
+        files.extend(item_paths(item, index, &mut ids)?);
     }
     let mut names = HashSet::new();
     (files.len() <= FILE_LIMIT && views.iter().all(|view| valid_view(view, &mut names)))

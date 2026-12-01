@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DS_CANVAS_FILE_FORMAT, isDsCanvasFilePath, parseDsCanvasFile } from "./dsCanvas";
+import { DS_CANVAS_FILE_FORMAT, isDsCanvasFilePath, nextDsCanvasNoteId, parseDsCanvasFile, reconcileDsCanvas } from "./dsCanvas";
 
 const file = (document: unknown) => JSON.stringify({ format: DS_CANVAS_FILE_FORMAT, ...(document as Record<string, unknown>) });
 
@@ -81,4 +81,25 @@ test("canvas files accept rich media item kinds and reject invalid media paths",
   assert.deepEqual(parsed.canvas.items.map((item) => item.kind), ["audio", "video", "model3d", "compare"]);
   assert.equal(parseDsCanvasFile(file({ items: [{ kind: "compare", before: "/a.png", after: "rel.png" }] })).ok, false);
   assert.equal(parseDsCanvasFile(file({ items: [{ kind: "model3d", src: "/a.glb", poster: "rel.png" }] })).ok, false);
+});
+
+test("reconcileDsCanvas keeps unchanged item objects and nextDsCanvasNoteId picks the next unused note id", () => {
+  const first = parseDsCanvasFile(file({
+    items: [
+      { id: "shot", kind: "image", src: "/a.png" },
+      { id: "note-1", kind: "note", markdown: "before" },
+    ],
+  }));
+  const second = parseDsCanvasFile(file({
+    items: [
+      { id: "shot", kind: "image", src: "/a.png" },
+      { id: "note-1", kind: "note", markdown: "after" },
+    ],
+  }));
+  assert.ok(first.ok && second.ok);
+  assert.equal(reconcileDsCanvas(first.canvas, first.canvas), first.canvas);
+  const merged = reconcileDsCanvas(first.canvas, second.canvas);
+  assert.equal(merged.items[0], first.canvas.items[0], "unchanged items keep reference identity");
+  assert.notEqual(merged.items[1], first.canvas.items[1], "changed items receive the new reference");
+  assert.equal(nextDsCanvasNoteId(first.canvas), "note-2");
 });

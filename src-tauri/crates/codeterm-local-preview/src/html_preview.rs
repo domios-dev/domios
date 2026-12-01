@@ -3,9 +3,7 @@ use serde::Serialize;
 
 mod canvas_file;
 mod file;
-pub use canvas_file::{
-    is_canvas_file, probe_canvas_file, write_canvas_file, CanvasWrite, CANVAS_FILE_LIMIT,
-};
+pub use canvas_file::{is_canvas_file, CANVAS_FILE_LIMIT};
 pub use file::checked_path;
 mod pad_inbox;
 use file::PreviewSource;

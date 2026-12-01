@@ -23,6 +23,7 @@
   },
   "include": [
     "src",
+    "apps/canvas/src",
     "packages/chat-ui/src",
     "packages/plugin-sdk/src",
     "plugins/provider-claude/src/plugin.ts",
@@ -37,6 +38,8 @@
     "plugins/browser/tests"
   ],
   "exclude": [
+    "apps/canvas/src/**/*.test.ts",
+    "apps/canvas/src/**/*.test.tsx",
     "packages/chat-ui/src/**/*.test.ts",
     "packages/chat-ui/src/**/*.test.tsx",
     "packages/chat-ui/src/**/*.testdata.ts"
