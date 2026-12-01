@@ -940,7 +940,7 @@ fn canvas_file_items_authorize_through_the_board_and_write_back_skips_upload_buc
     for path in [&item, &hidden, &secret, &other] {
         std::fs::write(path, b"image").unwrap();
     }
-    let body = serde_json::json!({"format": "domios.canvas/1", "items": [
+    let body = serde_json::json!({"format": "domios.canvas/2", "items": [
         {"kind": "image", "src": item.to_string_lossy()},
         {"kind": "image", "src": hidden.to_string_lossy()},
         {"kind": "image", "src": secret.to_string_lossy()},

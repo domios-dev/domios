@@ -1,6 +1,7 @@
 pub mod app_server;
 pub mod backend;
 pub mod builtin_apps;
+pub mod canvas_boards;
 pub mod capabilities;
 pub mod core_apps;
 pub mod core_prompt;

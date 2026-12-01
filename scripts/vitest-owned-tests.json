@@ -539,5 +539,6 @@
   "src/components/Apps/sidebarAppDropModel.test.ts",
   "src/lib/workspaceAppsSidebarModel.test.ts",
   "packages/chat-ui/src/blocks/CanvasBoardSurface.test.tsx",
-  "apps/canvas/src/canvasAppPort.test.ts"
+  "apps/canvas/src/canvasAppPort.test.ts",
+  "apps/canvas/src/CanvasApp.test.tsx"
 ]

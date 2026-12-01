@@ -12,12 +12,16 @@ import { clearMediaLeaseCache, configureMediaLeaseLoader } from "./mediaLease";
 
 const ALL_NINE_KINDS_BOARD: DsCanvas = {
   title: "All Nine Kinds",
+  revision: 2,
+  regions: [
+    { id: "r-ui", name: "UI", owner_tab_id: "tab_1", owner_label: "Milo", x: 0, y: 0, w: 1100, h: 720, color: "#38bdf8" },
+  ],
   items: [
-    { id: "i-img", kind: "image", src: "/work/a.png", x: 0, y: 0, w: 320, h: 200 },
+    { id: "i-img", kind: "image", src: "/work/a.png", x: 0, y: 0, w: 320, h: 200, region: "r-ui", author: { tab_id: "tab_1", label: "Milo" } },
     { id: "i-html", kind: "html", html: "<p>Hello HTML</p>", x: 360, y: 0, w: 320, h: 200 },
     { id: "i-page", kind: "page", src: "/work/page.html", x: 720, y: 0, w: 320, h: 200 },
     { id: "i-doc", kind: "document", src: "/work/readme.md", x: 0, y: 240, w: 320, h: 200 },
-    { id: "i-note", kind: "note", markdown: "Note body", x: 360, y: 240, w: 320, h: 200 },
+    { id: "i-note", kind: "note", markdown: "Note body", x: 360, y: 240, w: 320, h: 200, author: { label: "Owner" } },
     { id: "i-audio", kind: "audio", src: "/work/clip.mp3", label: "Voice clip", x: 720, y: 240, w: 320, h: 110 },
     { id: "i-video", kind: "video", src: "/work/clip.mp4", label: "Turntable", x: 0, y: 480, w: 320, h: 200 },
     { id: "i-model", kind: "model3d", src: "/work/mesh.glb", label: "Crystal", x: 360, y: 480, w: 320, h: 200 },
@@ -103,7 +107,12 @@ describe("CanvasBoardSurface", () => {
 
     const board: DsCanvas = {
       title: "Editable",
-      items: [{ id: "n1", kind: "note", markdown: "First", x: 0, y: 0, w: 320, h: 180 }],
+      revision: 1,
+      regions: [
+        { id: "r1", name: "Backend", owner_label: "Sora", x: 0, y: 0, w: 480, h: 320 },
+        { id: "r2", name: "Frontend", owner_label: "Milo", x: 560, y: 0, w: 480, h: 320 },
+      ],
+      items: [{ id: "n1", kind: "note", markdown: "First", x: 24, y: 48, w: 320, h: 180, region: "r1", author: { label: "Sora" } }],
       views: [],
     };
 
@@ -111,6 +120,19 @@ describe("CanvasBoardSurface", () => {
       root.render(<CanvasBoardSurface canvas={board} mode="modal" onClose={onClose} editor={editor} />);
     });
     await settle();
+
+    // Regions layer, owner labels, item author attribution, and region pager render identically.
+    expect(host.querySelector("[data-canvas-regions-layer]")).not.toBeNull();
+    expect(host.querySelector("[data-canvas-region='r1']")?.textContent).toContain("Backend");
+    expect(host.querySelector("[data-canvas-region='r1']")?.textContent).toContain("Sora");
+    expect(host.querySelector("[data-canvas-region='r2']")?.textContent).toContain("Frontend");
+    expect(host.querySelector("[data-canvas-item='n1'] [data-canvas-item-author='Sora']")?.textContent).toBe("Sora");
+    const nextRegion = host.querySelector<HTMLButtonElement>("button[aria-label='Next region']");
+    expect(nextRegion).not.toBeNull();
+    await act(async () => {
+      nextRegion?.click();
+    });
+    expect(host.querySelector("nav[aria-label='Canvas regions']")?.textContent).toContain("Backend · Sora");
 
     const closeBtn = host.querySelector<HTMLButtonElement>("button[aria-label='Close canvas']");
     expect(closeBtn).not.toBeNull();

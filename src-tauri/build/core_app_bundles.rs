@@ -15,6 +15,8 @@ const SKIP_NAMES: &[&str] = &[
     "desktop.ini",
     "node_modules",
     "target",
+    "src",
+    "__tests__",
 ];
 
 pub fn generate_core_app_bundles(manifest_dir: &Path) {
@@ -45,22 +47,16 @@ pub fn generate_core_app_bundles(manifest_dir: &Path) {
             if slug.starts_with('.') {
                 continue;
             }
-            let entry = verify_core_app_manifest(&path, &slug);
-
+            let _entry = verify_core_app_manifest(&path, &slug);
             let dist_dir = path.join("dist");
-            let use_dist = dist_dir.is_dir() && dist_dir.join(&entry).is_file();
 
             let mut files = Vec::new();
-            if use_dist {
-                files.push((MANIFEST_FILE.to_string(), path.join(MANIFEST_FILE)));
-                let skill_path = path.join("SKILL.md");
-                if skill_path.is_file() {
-                    files.push(("SKILL.md".to_string(), skill_path));
-                }
-                collect_files(&dist_dir, &dist_dir, &mut files);
-            } else {
-                collect_files(&path, &path, &mut files);
+            files.push((MANIFEST_FILE.to_string(), path.join(MANIFEST_FILE)));
+            let skill_path = path.join("SKILL.md");
+            if skill_path.is_file() {
+                files.push(("SKILL.md".to_string(), skill_path));
             }
+            collect_files(&dist_dir, &dist_dir, &mut files);
             files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
 
             let hash = hash_collected_files(&files);
@@ -68,7 +64,10 @@ pub fn generate_core_app_bundles(manifest_dir: &Path) {
 
             let dst_root = embed_root.join(&slug);
             fs::create_dir_all(&dst_root).expect("mkdir bundled core app dir");
-            println!("cargo:rerun-if-changed={}", path.display());
+            println!(
+                "cargo:rerun-if-changed={}",
+                path.join(MANIFEST_FILE).display()
+            );
             println!("cargo:rerun-if-changed={}", dist_dir.display());
             for (rel_path, abs_path) in &files {
                 let dst = dst_root.join(rel_path);
@@ -123,17 +122,18 @@ fn verify_core_app_manifest(app_dir: &Path, slug: &str) -> String {
         !entry.is_empty()
             && !entry.starts_with('/')
             && !entry.contains('\\')
-            && !entry.split('/').any(|seg| seg.is_empty() || seg == "." || seg == ".."),
+            && !entry
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == ".."),
         "core app {} declares invalid entry {:?}",
         slug,
         entry
     );
-    let dist_entry = app_dir.join("dist").join(entry);
+    let dist_dir = app_dir.join("dist");
+    let dist_entry = dist_dir.join(entry);
     assert!(
-        dist_entry.is_file() || app_dir.join(entry).is_file(),
-        "core app {} is missing entry file {:?}",
-        slug,
-        entry
+        dist_dir.is_dir() && dist_entry.is_file(),
+        "Core app '{slug}' is missing its built output at apps/{slug}/dist/{entry}; run `npm run build:core-apps` before building."
     );
     entry.to_string()
 }
@@ -211,8 +211,7 @@ fn collect_files(root: &Path, cur: &Path, out: &mut Vec<(String, PathBuf)>) {
 fn hash_collected_files(files: &[(String, PathBuf)]) -> String {
     let mut outer = Sha256::new();
     for (rel_path, abs_path) in files {
-        let raw = fs::read(abs_path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", abs_path.display()));
+        let raw = fs::read(abs_path).unwrap_or_else(|e| panic!("read {}: {e}", abs_path.display()));
         let content = if is_text(rel_path) {
             normalise_line_endings(&raw)
         } else {

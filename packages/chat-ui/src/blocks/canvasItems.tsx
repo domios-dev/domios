@@ -271,6 +271,19 @@ export function CanvasItemView({ placed, live, selected = false, interactive, th
       onDoubleClick={edit && item.kind === "note" ? (event) => { event.stopPropagation(); edit.onOpenNote(); } : undefined}
       onClick={interactive ? (event) => { event.stopPropagation(); onSelect?.(item.id); } : undefined}>
       {editing ? <NoteEditor text={edit!.draft!} edit={edit!} /> : <ItemContent item={item} live={live && isLiveFrameItem(item)} active={takesInput} interactive={interactive} theme={theme} />}
+      {item.author?.label && (
+        <span
+          data-canvas-item-author={item.author.label}
+          className="pointer-events-none absolute -top-5 left-0 max-w-full truncate rounded px-1.5 py-0.5 text-[10px] leading-none"
+          style={{
+            background: "color-mix(in srgb, var(--ct-surface) 92%, transparent)",
+            color: "var(--ct-muted-fg)",
+            border: "1px solid var(--ct-border)",
+          }}
+        >
+          {item.author.label}
+        </span>
+      )}
       {interactive && !selected && !directMediaInput && <button type="button" aria-label={`Select ${label}`} data-canvas-select="" className="absolute inset-0 border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]" style={{ cursor: "inherit" }} />}
       {edit && selected && !editing && <ResizeHandle edit={edit} />}
     </div>

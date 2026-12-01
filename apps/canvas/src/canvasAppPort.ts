@@ -1,4 +1,10 @@
-import { parseDsCanvasFile, type DsCanvas, type DsCanvasEdit } from "@codeterm/chat-core";
+import {
+  DS_CANVAS_FILE_FORMAT,
+  DS_CANVAS_OLD_FORMAT_MESSAGE,
+  parseDsCanvasFile,
+  type DsCanvas,
+  type DsCanvasEdit,
+} from "@codeterm/chat-core";
 import {
   clearMediaLeaseCache,
   configureHtmlFileLoader,
@@ -13,7 +19,9 @@ export interface CanvasBoardSummary {
   title: string;
   revision?: number;
   item_count?: number;
+  region_count?: number;
   updated_at?: number;
+  unreadable?: boolean;
 }
 
 export interface CanvasBoardSnapshot {
@@ -24,9 +32,9 @@ export interface CanvasBoardSnapshot {
 }
 
 export type CanvasBoardOp =
-  | { op: "add_item"; item: Record<string, unknown>; index?: number }
-  | { op: "move_item"; id: string; x?: number | null; y?: number | null; w?: number | null; h?: number | null }
-  | { op: "update_item"; id: string; markdown?: string; title?: string }
+  | { op: "add_item"; item: Record<string, unknown>; index?: number; region?: string }
+  | { op: "move_item"; id: string; x?: number | null; y?: number | null; w?: number | null; h?: number | null; region?: string | null }
+  | { op: "update_item"; id: string; markdown?: string; html?: string; title?: string | null; region?: string | null }
   | { op: "remove_item"; id: string };
 
 export type CanvasBoardOpsResult =
@@ -58,11 +66,15 @@ async function readErrorMessage(response: Response): Promise<{ code?: string; me
   if (text) {
     try {
       const parsed = JSON.parse(text) as { error?: string; message?: string };
-      if (typeof parsed.message === "string" && parsed.message) {
-        return { code: typeof parsed.error === "string" ? parsed.error : undefined, message: parsed.message };
+      const code = typeof parsed.error === "string" ? parsed.error : undefined;
+      if (code === "old_format" || code === "malformed" || code === "malformed_board") {
+        return { code, message: DS_CANVAS_OLD_FORMAT_MESSAGE };
       }
-      if (typeof parsed.error === "string" && parsed.error) {
-        return { code: parsed.error, message: parsed.error };
+      if (typeof parsed.message === "string" && parsed.message) {
+        return { code, message: parsed.message };
+      }
+      if (code) {
+        return { code, message: code };
       }
     } catch {
       return { message: text };
@@ -75,45 +87,86 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Normalizes either a `{ id, revision, board }` envelope or a raw canvas JSON payload. */
+function parseV2Object(candidate: Record<string, unknown>): ReturnType<typeof parseDsCanvasFile> {
+  if (typeof candidate.format !== "string") {
+    return {
+      ok: false,
+      kind: "old_format",
+      reason: `A canvas file starts with "format": "${DS_CANVAS_FILE_FORMAT}" as its first field.`,
+    };
+  }
+  const ordered: Record<string, unknown> = { format: candidate.format };
+  for (const [key, value] of Object.entries(candidate)) {
+    if (key !== "format") ordered[key] = value;
+  }
+  return parseDsCanvasFile(JSON.stringify(ordered));
+}
+
+function parseErrorToSnapshot(
+  boardId: string,
+  revision: number,
+  parsed: Extract<ReturnType<typeof parseDsCanvasFile>, { ok: false }>,
+): CanvasBoardSnapshot {
+  const message =
+    parsed.kind === "old_format" || parsed.kind === "malformed"
+      ? DS_CANVAS_OLD_FORMAT_MESSAGE
+      : parsed.reason;
+  return { id: boardId, revision, board: null, error: { code: parsed.kind, message } };
+}
+
+/** Normalizes either a `{ id, revision, board }` envelope or a raw `domios.canvas/2` payload; refuses v1/malformed calmly. */
 export function normalizeBoardSnapshot(boardId: string, payload: unknown): CanvasBoardSnapshot {
   if (typeof payload === "string") {
     const parsed = parseDsCanvasFile(payload);
     return parsed.ok
-      ? { id: boardId, revision: 0, board: parsed.canvas }
-      : { id: boardId, revision: 0, board: null, error: { code: "invalid_board", message: parsed.reason } };
+      ? { id: boardId, revision: parsed.canvas.revision, board: parsed.canvas }
+      : parseErrorToSnapshot(boardId, 0, parsed);
   }
   if (!isRecord(payload)) {
-    return { id: boardId, revision: 0, board: null, error: { code: "invalid_board", message: "Board response is not an object." } };
+    return {
+      id: boardId,
+      revision: 0,
+      board: null,
+      error: { code: "malformed", message: DS_CANVAS_OLD_FORMAT_MESSAGE },
+    };
   }
   const id = typeof payload.id === "string" && payload.id ? payload.id : boardId;
   const revision = typeof payload.revision === "number" && Number.isFinite(payload.revision) ? payload.revision : 0;
   if (typeof payload.error === "string" || isRecord(payload.error)) {
     const errObj = isRecord(payload.error) ? payload.error : undefined;
-    const message =
-      (typeof payload.message === "string" && payload.message) ||
-      (typeof errObj?.message === "string" && errObj.message) ||
-      (typeof payload.error === "string" ? payload.error : "Unable to load canvas board.");
-    const code = typeof payload.error === "string" ? payload.error : typeof errObj?.code === "string" ? errObj.code : undefined;
+    const code =
+      typeof payload.error === "string"
+        ? payload.error
+        : typeof errObj?.code === "string"
+          ? errObj.code
+          : undefined;
+    const isOld = code === "old_format" || code === "malformed" || code === "malformed_board";
+    const message = isOld
+      ? DS_CANVAS_OLD_FORMAT_MESSAGE
+      : (typeof payload.message === "string" && payload.message) ||
+        (typeof errObj?.message === "string" && errObj.message) ||
+        (typeof payload.error === "string" ? payload.error : "Unable to load canvas board.");
     return { id, revision, board: null, error: { code, message } };
   }
   const candidate = payload.board !== undefined ? payload.board : payload;
   if (typeof candidate === "string") {
     const parsed = parseDsCanvasFile(candidate);
     return parsed.ok
-      ? { id, revision, board: parsed.canvas }
-      : { id, revision, board: null, error: { code: "invalid_board", message: parsed.reason } };
+      ? { id, revision: revision || parsed.canvas.revision, board: parsed.canvas }
+      : parseErrorToSnapshot(id, revision, parsed);
   }
-  if (isRecord(candidate) && Array.isArray(candidate.items)) {
-    const views = Array.isArray(candidate.views) ? candidate.views : [];
-    const board: DsCanvas = {
-      ...(typeof candidate.title === "string" ? { title: candidate.title } : {}),
-      items: candidate.items as DsCanvas["items"],
-      views: views as DsCanvas["views"],
-    };
-    return { id, revision, board };
+  if (isRecord(candidate)) {
+    const parsed = parseV2Object(candidate);
+    if (!parsed.ok) return parseErrorToSnapshot(id, revision, parsed);
+    const effectiveRevision = typeof payload.revision === "number" ? payload.revision : parsed.canvas.revision;
+    return { id, revision: effectiveRevision, board: { ...parsed.canvas, revision: effectiveRevision } };
   }
-  return { id, revision, board: null, error: { code: "invalid_board", message: "Board response is missing items." } };
+  return {
+    id,
+    revision,
+    board: null,
+    error: { code: "malformed", message: DS_CANVAS_OLD_FORMAT_MESSAGE },
+  };
 }
 
 export function editToBoardOp(edit: DsCanvasEdit): CanvasBoardOp {
@@ -152,7 +205,9 @@ export async function listCanvasBoards(signal?: AbortSignal, fetchImpl: typeof f
       title: typeof entry.title === "string" && entry.title.trim() ? entry.title : (entry.id as string),
       ...(typeof entry.revision === "number" ? { revision: entry.revision } : {}),
       ...(typeof entry.item_count === "number" ? { item_count: entry.item_count } : {}),
+      ...(typeof entry.region_count === "number" ? { region_count: entry.region_count } : {}),
       ...(typeof entry.updated_at === "number" ? { updated_at: entry.updated_at } : {}),
+      ...(entry.unreadable === true ? { unreadable: true } : {}),
     }));
 }
 
@@ -166,8 +221,18 @@ export async function loadCanvasBoard(boardId: string, signal?: AbortSignal, fet
     const err = await readErrorMessage(response);
     return { id: boardId, revision: 0, board: null, error: err };
   }
-  const payload = (await response.json()) as unknown;
-  return normalizeBoardSnapshot(boardId, payload);
+  const rawText = await response.text();
+  try {
+    const payload = JSON.parse(rawText) as unknown;
+    return normalizeBoardSnapshot(boardId, payload);
+  } catch {
+    return {
+      id: boardId,
+      revision: 0,
+      board: null,
+      error: { code: "malformed", message: DS_CANVAS_OLD_FORMAT_MESSAGE },
+    };
+  }
 }
 
 export async function applyCanvasBoardOps(

@@ -30,6 +30,7 @@ pub mod agent_routes;
 pub mod ai_helper_routes;
 mod appearance_routes;
 pub mod bridge_routes;
+pub mod canvas_board_routes;
 pub mod chat_history_routes;
 pub(crate) mod cli_rpc_routes;
 mod client_selection_routes;

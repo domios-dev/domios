@@ -77,7 +77,11 @@ pub(super) fn is_legacy_workspace_app_path(bare: &str) -> bool {
 
 pub(super) fn is_workspace_app_path(path: &str) -> bool {
     let bare = codeterm_service_core::api_support::access_policy::request_path(path);
-    bare == "/api/apps" || bare.starts_with("/api/apps/") || is_legacy_workspace_app_path(bare)
+    bare == "/api/apps"
+        || bare.starts_with("/api/apps/")
+        || bare == "/api/canvas/boards"
+        || bare.starts_with("/api/canvas/boards/")
+        || is_legacy_workspace_app_path(bare)
 }
 
 pub(super) fn preflight_outbound(

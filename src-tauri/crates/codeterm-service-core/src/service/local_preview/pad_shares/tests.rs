@@ -27,7 +27,7 @@ fn admission_pins_exact_own_pad_files_and_canvas_items() {
     let standalone = pad.join("image.png");
     let child_paths = [&child, &foreign, &arbitrary, &linked, &escaped];
     let canvas = format!(
-        r#"{{"format":"domios.canvas/1","items":{}}}"#,
+        r#"{{"format":"domios.canvas/2","items":{}}}"#,
         serde_json::json!(child_paths.map(|path| serde_json::json!({"kind":"document","src":path})))
     );
     let card = |kind, path: &Path| serialize_file_card(kind, &[raw(path)], None).unwrap();

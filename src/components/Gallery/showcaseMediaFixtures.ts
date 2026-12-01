@@ -700,7 +700,7 @@ const TELEMETRY_PAGE_HTML = `<!doctype html>
 
 const CANVAS_BOARD_JSON = JSON.stringify(
   {
-    format: "domios.canvas/1",
+    format: "domios.canvas/2",
     title: "v24 Media Review Board",
     items: [
       {
@@ -792,7 +792,7 @@ const CANVAS_BOARD_JSON = JSON.stringify(
   </div>
   <div class="flex gap-2 mt-3">
     <span class="px-2 py-0.5 text-[11px] rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Offline Blob</span>
-    <span class="px-2 py-0.5 text-[11px] rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">domios.canvas/1</span>
+    <span class="px-2 py-0.5 text-[11px] rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">domios.canvas/2</span>
   </div>
 </div>`,
       },

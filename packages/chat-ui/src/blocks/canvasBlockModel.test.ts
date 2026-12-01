@@ -5,7 +5,7 @@ import { CANVAS_LIVE_FRAME_BUDGET, canvasPagerLabel, canvasPagerTargets, canvasV
 import { gestureEdit } from "./canvasEditing";
 
 function canvas(document: unknown): DsCanvas {
-  const parsed = parseDsCanvasFile(JSON.stringify({ format: "domios.canvas/1", ...document as object }));
+  const parsed = parseDsCanvasFile(JSON.stringify({ format: "domios.canvas/2", ...document as object }));
   assert.ok(parsed.ok, parsed.ok ? "" : parsed.reason);
   return parsed.canvas;
 }

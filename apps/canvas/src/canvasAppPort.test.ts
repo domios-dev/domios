@@ -79,7 +79,7 @@ describe("canvasAppPort", () => {
           JSON.stringify({
             id: "b1",
             revision: 3,
-            board: { title: "Studio", items: [{ id: "n1", kind: "note", markdown: "Hi" }], views: [] },
+            board: { format: "domios.canvas/2", title: "Studio", revision: 3, regions: [], items: [{ id: "n1", kind: "note", markdown: "Hi" }], views: [] },
           }),
           { status: 200 },
         );
@@ -90,7 +90,7 @@ describe("canvasAppPort", () => {
             error: "revision_conflict",
             current_revision: 4,
             message: "Stale revision",
-            board: { title: "Studio", items: [{ id: "n1", kind: "note", markdown: "Latest" }], views: [] },
+            board: { format: "domios.canvas/2", title: "Studio", revision: 4, regions: [], items: [{ id: "n1", kind: "note", markdown: "Latest" }], views: [] },
           }),
           { status: 409 },
         );

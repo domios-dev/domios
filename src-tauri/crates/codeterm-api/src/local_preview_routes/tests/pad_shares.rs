@@ -14,7 +14,7 @@ async fn tab_send_grants_an_exact_canvas_and_its_items_to_owner_chat() {
     std::fs::write(&item, "shared item").unwrap();
     std::fs::write(&ungranted, "private item").unwrap();
     let contents = |item| {
-        format!(r#"{{"format":"domios.canvas/1","items":[{{"kind":"document","src":{item}}}]}}"#)
+        format!(r#"{{"format":"domios.canvas/2","items":[{{"kind":"document","src":{item}}}]}}"#)
     };
     let original = contents(serde_json::json!(item));
     std::fs::write(&board, &original).unwrap();
@@ -131,7 +131,7 @@ async fn copy_attachment_snapshots_canvas_items_in_the_recipient_inbox() {
     let board = source.join("board.canvas.json");
     std::fs::write(&item, "before copying").unwrap();
     let content = format!(
-        r#"{{"format":"domios.canvas/1","items":[{{"kind":"document","src":{}}}]}}"#,
+        r#"{{"format":"domios.canvas/2","items":[{{"kind":"document","src":{}}}]}}"#,
         serde_json::json!(item),
     );
     std::fs::write(&board, content).unwrap();

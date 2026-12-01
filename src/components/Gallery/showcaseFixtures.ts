@@ -281,7 +281,7 @@ Across the transcript and any embedded \`<ds-canvas>\` boards, \`mediaCoordinato
 
 Domios separates small synchronous-style previews from large binary streams across two ports:
 
-- \`configureLocalArtifactLoader\`: serves base64 \`data:image/*\` thumbnails, Markdown \`<ds-document>\` text, and \`domios.canvas/1\` JSON boards with in-memory caching across virtualized transcript remounts.
+- \`configureLocalArtifactLoader\`: serves base64 \`data:image/*\` thumbnails, Markdown \`<ds-document>\` text, and \`domios.canvas/2\` JSON boards with in-memory caching across virtualized transcript remounts.
 - \`configureMediaLeaseLoader\`: issues short-lived streamable URLs (in-memory \`blob:\` URLs in this offline showcase) for \`<ds-audio>\`, \`<ds-video>\`, \`<ds-model3d>\`, \`<ds-compare>\`, and high-resolution posters.
 - \`configureHtmlFileLoader\`: loads file-backed \`<ds-page>\` HTML documents into sandboxed iframes isolated from host DOM and storage.
 
@@ -730,7 +730,7 @@ export const RICH_BLOCK_MESSAGES: readonly NormalizedChatMessage[] = [
     id: "sc-block-canvas",
     type: "assistant",
     timestamp: ts(45),
-    content: `**\`<ds-canvas>\`** — mixed \`domios.canvas/1\` board containing \`image\`, \`audio\`, \`video\`, \`model3d\`, \`compare\`, \`html\`, and \`note\` cards with **Fullscreen** pan/zoom:
+    content: `**\`<ds-canvas>\`** — mixed \`domios.canvas/2\` board containing \`image\`, \`audio\`, \`video\`, \`model3d\`, \`compare\`, \`html\`, and \`note\` cards with **Fullscreen** pan/zoom:
 
 <ds-canvas src="${SHOWCASE_PATHS.canvasBoard}" />`,
   },

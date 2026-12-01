@@ -13,7 +13,7 @@ use crate::service::local_preview::html_preview::{
 use codeterm_local_preview::PreviewPolicy;
 pub use codeterm_local_preview::{html_preview, references};
 
-fn agent_pad_root(svc: &super::ServiceContext, tab_id: &str) -> Option<PathBuf> {
+pub(crate) fn agent_pad_root(svc: &super::ServiceContext, tab_id: &str) -> Option<PathBuf> {
     svc.mux.read().get_tab(tab_id)?;
     let pad = super::agent_pad::AgentPad::open(&svc.agent_pad_data_dir, tab_id).ok()?;
     let root = pad.path().canonicalize().ok()?;
@@ -227,6 +227,14 @@ pub fn open_owner_share_passive_media(
     canvas: Option<&str>,
 ) -> Result<Option<html_preview::PassiveMediaSource>, String> {
     pad_shares::open_passive_media(svc, tab_id, configured, path, canvas)
+}
+
+pub(crate) fn read_with_policy(
+    policy: PreviewPolicy,
+    path: &str,
+    kind: &str,
+) -> Result<LocalPreviewFile, String> {
+    read_with(Ok(policy), path, kind)
 }
 
 fn read_with(

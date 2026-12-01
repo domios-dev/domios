@@ -218,9 +218,11 @@ impl Snapshot {
             .and_then(serde_json::Value::as_array_mut)
             .ok_or("Pad snapshot canvas items are missing")?;
         for item in items {
-            if let Some(source) = item.get_mut("src") {
-                let raw = source.as_str().ok_or("Invalid canvas item source")?;
-                *source = self.copy(source_pad, policy, raw, false)?.into();
+            for field in ["src", "poster", "before", "after"] {
+                if let Some(source) = item.get_mut(field) {
+                    let raw = source.as_str().ok_or("Invalid canvas item source")?;
+                    *source = self.copy(source_pad, policy, raw, false)?.into();
+                }
             }
         }
         let fields = serde_json::to_string(&board).map_err(|error| error.to_string())?;
