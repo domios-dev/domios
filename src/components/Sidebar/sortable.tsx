@@ -73,11 +73,19 @@ export function SortableRow({
   const detachedDrag = useDetachedAppDrag();
   const card = active?.data.current;
   const cardDrag = isAppCardDrag(card);
+  const activeSortData = card as SortableGroupData | undefined;
+  const samePeerAppDrag = Boolean(
+    active &&
+      !cardDrag &&
+      (activeSortData?.group === "app" || String(active.id).startsWith(APP_PREFIX)) &&
+      (activeSortData?.peerId ?? null) === (data.peerId ?? null),
+  );
   const { setNodeRef, attributes, listeners, isDragging, items } =
-    useSortable({ id, data, disabled: { draggable: disabled || hidden, droppable: hidden || (disabled && !cardDrag) } });
-  const cardTarget = cardDrag && Boolean(appCardTarget(id, data, cardDrag ? card.source : undefined));
+    useSortable({ id, data, disabled: { draggable: disabled || hidden, droppable: hidden || (disabled && !cardDrag && !samePeerAppDrag) } });
+  const cardTarget = cardDrag && Boolean(appCardTarget(id, data, cardDrag ? card.source : undefined, { peerId: cardDrag ? card.peerId : undefined }));
   const detachedTarget =
     !hidden &&
+    !data.peerId &&
     detachedDrag.active &&
     Boolean(detachedDrag.source) &&
     Boolean(
@@ -90,7 +98,7 @@ export function SortableRow({
   const unregisterRef = useRef<(() => void) | null>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
-  const canAcceptDetached = !hidden && Boolean(detachedOwnerTarget(id, data));
+  const canAcceptDetached = !hidden && !data.peerId && Boolean(detachedOwnerTarget(id, data));
 
   useEffect(() => {
     const el = nodeRef.current;
@@ -132,8 +140,9 @@ export function SortableRow({
     active
     && over?.id === id
     && (activeData?.group === "app" || String(active.id).startsWith(APP_PREFIX))
+    && (activeData?.peerId ?? null) === (data.peerId ?? null)
     && (
-      (id.startsWith(TAB_PREFIX) && data.canBindApp !== false && (activeData?.controllerTabId ?? null) !== rawId(id))
+      (id.startsWith(TAB_PREFIX) && data.canBindApp !== false && (activeData?.controllerTabId ?? null) !== (data.bindTabId ?? rawId(id)))
       || (data.group === "app" && activeData?.groupKey !== data.groupKey && (activeData?.controllerTabId ?? null) !== (data.controllerTabId ?? null))
     ),
   );
@@ -233,8 +242,9 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
       surfaceDragOverlayStore.setDndActive(false);
       const card = event.active.data.current;
       if (isAppCardDrag(card)) {
-        const target = event.over && appCardTarget(String(event.over.id), event.over.data.current as SortableGroupData | undefined, card.source);
-        if (target) card.onDrop(target, event.over?.data.current?.workspaceId, event.over?.data.current?.onAppCardDrop);
+        const overData = event.over?.data.current as SortableGroupData | undefined;
+        const target = event.over && appCardTarget(String(event.over.id), overData, card.source, { peerId: card.peerId });
+        if (target) card.onDrop(target, overData?.workspaceId, overData?.onAppCardDrop, overData?.peerId ?? card.peerId);
         return;
       }
       const tabId = String(event.active.id).startsWith("tab:") ? rawId(String(event.active.id)) : undefined;
@@ -317,13 +327,17 @@ function appDragCollision(args: Parameters<CollisionDetection>[0], activeData: S
   if (isPointerPastSidebarRight(args.pointerCoordinates?.x)) {
     return [];
   }
+  const activePeerId = activeData.peerId ?? null;
+  const samePeer = (data: SortableGroupData | undefined) => (data?.peerId ?? null) === activePeerId;
   const workspaceId = activeData.workspaceId;
   const activeId = String(args.active.id);
   const pointerY = args.pointerCoordinates?.y
     ?? (args.collisionRect ? args.collisionRect.top + args.collisionRect.height / 2 : null);
 
-  const sameGroupApps = args.droppableContainers.filter((container) =>
-    !container.disabled && sameGroup(activeData, container.data.current as SortableGroupData | undefined));
+  const sameGroupApps = args.droppableContainers.filter((container) => {
+    const data = container.data.current as SortableGroupData | undefined;
+    return !container.disabled && samePeer(data) && sameGroup(activeData, data);
+  });
 
   if (pointerY !== null) {
     const sameRows = sameGroupApps.flatMap((container) => {
@@ -339,7 +353,7 @@ function appDragCollision(args: Parameters<CollisionDetection>[0], activeData: S
     const otherApps = args.droppableContainers.filter((container) => {
       if (container.disabled) return false;
       const data = container.data.current as SortableGroupData | undefined;
-      return data?.group === "app" && data.groupKey !== activeData.groupKey;
+      return samePeer(data) && data?.group === "app" && data.groupKey !== activeData.groupKey;
     });
     for (const container of otherApps) {
       const rect = args.droppableRects.get(container.id);
@@ -352,6 +366,7 @@ function appDragCollision(args: Parameters<CollisionDetection>[0], activeData: S
       if (container.disabled) return false;
       const id = String(container.id);
       const data = container.data.current as SortableGroupData | undefined;
+      if (!samePeer(data)) return false;
       if (data?.group !== "app-scope-drop" && !id.startsWith(APP_SCOPE_DROP_PREFIX)) return false;
       const rect = args.droppableRects.get(container.id);
       return Boolean(rect && pointerY >= rect.top && pointerY <= rect.bottom);
@@ -364,6 +379,7 @@ function appDragCollision(args: Parameters<CollisionDetection>[0], activeData: S
       if (container.disabled) return false;
       const id = String(container.id);
       const data = container.data.current as SortableGroupData | undefined;
+      if (!samePeer(data)) return false;
       if (data?.group !== "app-owner-drop" && !id.startsWith(APP_OWNER_DROP_PREFIX)) return false;
       if (workspaceId && (data?.workspaceId ?? rawId(id)) !== workspaceId) return false;
       const rect = args.droppableRects.get(container.id);
@@ -378,7 +394,7 @@ function appDragCollision(args: Parameters<CollisionDetection>[0], activeData: S
       const id = String(container.id);
       if (!id.startsWith(TAB_PREFIX)) return [];
       const data = container.data.current as SortableGroupData | undefined;
-      if (!data || data.canBindApp === false) return [];
+      if (!data || !samePeer(data) || data.canBindApp === false) return [];
       const rect = args.droppableRects.get(container.id);
       if (!rect || pointerY < rect.top || pointerY > rect.bottom) return [];
       return [{ container, height: rect.bottom - rect.top }];
@@ -402,7 +418,7 @@ export const sameGroupCollision: CollisionDetection = (args) => {
   const card = args.active.data.current;
   if (isAppCardDrag(card)) {
     const droppableContainers = args.droppableContainers.filter(container => !container.disabled
-      && appCardTarget(String(container.id), container.data.current as SortableGroupData | undefined, card.source));
+      && appCardTarget(String(container.id), container.data.current as SortableGroupData | undefined, card.source, { peerId: card.peerId }));
     const hits = (args.pointerCoordinates ? pointerWithin : rectIntersection)({ ...args, droppableContainers });
     return hits.sort((a, b) => {
       const area = (id: UniqueIdentifier) => { const rect = args.droppableRects.get(id); return rect ? rect.width * rect.height : Infinity; };

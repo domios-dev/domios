@@ -17,6 +17,7 @@ import "./workspaceApps.css";
 export interface WorkspaceAppAttachmentRowProps {
   app: ActiveAppInstance;
   workspaceId: string;
+  peerId?: string | null;
   isActive: boolean;
   insetPx: number;
   touchMode?: boolean;
@@ -29,6 +30,7 @@ export interface WorkspaceAppAttachmentRowProps {
 export function WorkspaceAppAttachmentRow({
   app,
   workspaceId,
+  peerId,
   isActive,
   insetPx,
   touchMode = false,
@@ -55,6 +57,7 @@ export function WorkspaceAppAttachmentRow({
   const menuItems = buildRunningAppMenuItems({
     app,
     workspaceId: app.workspace_id || workspaceId,
+    peerId,
     onStop: onClose,
   });
 
@@ -165,8 +168,9 @@ export function WorkspaceAppAttachmentRow({
       id={`${APP_PREFIX}${app.app_id}`}
       data={{
         group: "app",
-        groupKey: `tab:${controllerTabId ?? ""}`,
+        groupKey: peerId ? `${peerId}:tab:${controllerTabId ?? ""}` : `tab:${controllerTabId ?? ""}`,
         workspaceId: app.workspace_id || workspaceId,
+        ...(peerId ? { peerId } : {}),
         controllerTabId,
         appScope: controllerTabId ? { kind: "tab", tab_id: controllerTabId } : resolvedScope,
       }}

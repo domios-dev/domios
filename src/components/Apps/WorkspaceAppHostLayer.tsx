@@ -11,6 +11,7 @@ import {
 import { DEV_BUILD } from "../../lib/devBuild";
 import type { Tab, Workspace } from "../../lib/types";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
+import { usePairedWorkspaceInventory } from "../../store/multiplexer/context";
 import {
   resolveAppScope,
   useAllApps,
@@ -77,6 +78,12 @@ import {
   useWorkspaceAppWindowState,
   workspaceAppWindowStore,
 } from "./workspaceAppWindowStore";
+import {
+  ExtraPeerAppsFeed,
+  ExtraWorkspaceAppsFeed,
+  updateExtraFeedRecord,
+  type ExtraWorkspaceSnapshot,
+} from "./workspaceAppHostFeeds";
 import "./workspaceApps.css";
 
 export { WorkspaceAppSurface, useWorkspaceAppWindowState, type WorkspaceAppSurfaceProps };
@@ -95,26 +102,6 @@ function currentViewport(): ViewportSize {
     width: window.innerWidth || DEFAULT_VIEWPORT.width,
     height: window.innerHeight || DEFAULT_VIEWPORT.height,
   };
-}
-
-interface ExtraWorkspaceSnapshot {
-  active: readonly ActiveAppInstance[];
-  loaded: boolean;
-  loading: boolean;
-}
-
-function ExtraWorkspaceAppsFeed({
-  workspaceId,
-  onSnapshot,
-}: {
-  workspaceId: string;
-  onSnapshot: (workspaceId: string, snapshot: ExtraWorkspaceSnapshot) => void;
-}) {
-  const { active, loaded, loading } = useWorkspaceApps(workspaceId, true);
-  useEffect(() => {
-    onSnapshot(workspaceId, { active, loaded, loading });
-  }, [workspaceId, active, loaded, loading, onSnapshot]);
-  return null;
 }
 
 export interface WorkspaceAppHostLayerProps {
@@ -140,6 +127,7 @@ export function WorkspaceAppHostLayer({
 }: WorkspaceAppHostLayerProps) {
   const selection = useWorkspaceAppsSelection();
   const windowState = useWorkspaceAppWindowState();
+  const { peerWorkspaces } = usePairedWorkspaceInventory();
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const lastSelectionKeyRef = useRef<string | null>(null);
@@ -156,6 +144,7 @@ export function WorkspaceAppHostLayer({
   );
   const shellSize: ViewportSize = { width: shellBounds.width, height: shellBounds.height };
   const [extraFeeds, setExtraFeeds] = useState<Record<string, ExtraWorkspaceSnapshot>>({});
+  const [extraPeerFeeds, setExtraPeerFeeds] = useState<Record<string, ExtraWorkspaceSnapshot>>({});
   const dndPointerShieldActive = useDndPointerShieldActive();
   const [floatingInteractingCount, setFloatingInteractingCount] = useState(0);
   const [resizingSplit, setResizingSplit] = useState(false);
@@ -213,9 +202,12 @@ export function WorkspaceAppHostLayer({
     }, []),
   });
 
+  const selectedPeerId = selection.activeAppPeerId ?? null;
   const primaryWorkspaceId = selection.activeAppWorkspaceId ?? activeWorkspaceId ?? null;
-  const primaryFeed = useWorkspaceApps(primaryWorkspaceId, Boolean(primaryWorkspaceId));
+  const primaryPeerId = selection.activeAppWorkspaceId ? selectedPeerId : null;
+  const primaryFeed = useWorkspaceApps(primaryWorkspaceId, Boolean(primaryWorkspaceId), primaryPeerId);
   const allAppsFeed = useAllApps(true);
+  const selectedPeerAllAppsFeed = useAllApps(Boolean(selectedPeerId), selectedPeerId);
   const allAppsFeedRef = useRef(allAppsFeed);
   allAppsFeedRef.current = allAppsFeed;
   const allActiveAppsRef = useRef<readonly ActiveAppInstance[]>(allAppsFeed.active);
@@ -228,6 +220,7 @@ export function WorkspaceAppHostLayer({
       if (
         entry.surfaceKind === "app" &&
         (entry.mode === "docked" || entry.mode === "floating") &&
+        !workspaceAppsSelectionStore.getAppPeer(entry.surfaceId) &&
         entry.workspaceId !== primaryWorkspaceId
       ) {
         ids.add(entry.workspaceId);
@@ -236,19 +229,23 @@ export function WorkspaceAppHostLayer({
     return Array.from(ids).sort();
   }, [windowState.entries, primaryWorkspaceId]);
 
-  const handleExtraSnapshot = useCallback((workspaceId: string, snapshot: ExtraWorkspaceSnapshot) => {
-    setExtraFeeds((prev) => {
-      const existing = prev[workspaceId];
-      if (
-        existing &&
-        existing.active === snapshot.active &&
-        existing.loaded === snapshot.loaded &&
-        existing.loading === snapshot.loading
-      ) {
-        return prev;
+  const extraPeerIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of Object.values(windowState.entries)) {
+      if (entry.surfaceKind === "app" && (entry.mode === "docked" || entry.mode === "floating")) {
+        const ownerPeer = workspaceAppsSelectionStore.getAppPeer(entry.surfaceId);
+        if (ownerPeer && ownerPeer !== selectedPeerId) ids.add(ownerPeer);
       }
-      return { ...prev, [workspaceId]: snapshot };
-    });
+    }
+    return Array.from(ids).sort();
+  }, [windowState.entries, selectedPeerId]);
+
+  const handleExtraSnapshot = useCallback((workspaceId: string, snapshot: ExtraWorkspaceSnapshot) => {
+    setExtraFeeds((prev) => updateExtraFeedRecord(prev, workspaceId, snapshot));
+  }, []);
+
+  const handleExtraPeerSnapshot = useCallback((peerId: string, snapshot: ExtraWorkspaceSnapshot) => {
+    setExtraPeerFeeds((prev) => updateExtraFeedRecord(prev, peerId, snapshot));
   }, []);
 
   const handleDetachedDraggingChange = useCallback(
@@ -269,7 +266,7 @@ export function WorkspaceAppHostLayer({
   });
 
   useEffect(() => {
-    if (!primaryWorkspaceId || !primaryFeed.loaded || primaryFeed.loading) return;
+    if (!primaryWorkspaceId || primaryPeerId || !primaryFeed.loaded || primaryFeed.loading) return;
     const activeIds = new Set(primaryFeed.active.map((item) => item.app_id));
     const gate = canPruneWorkspaceApps({
       loaded: primaryFeed.loaded,
@@ -284,6 +281,7 @@ export function WorkspaceAppHostLayer({
     for (const entry of Object.values(currentEntries)) {
       if (
         entry.surfaceKind === "app" &&
+        !workspaceAppsSelectionStore.getAppPeer(entry.surfaceId) &&
         entry.mode === "detached" &&
         entry.workspaceId === primaryWorkspaceId &&
         !activeIds.has(entry.surfaceId) &&
@@ -295,7 +293,7 @@ export function WorkspaceAppHostLayer({
       }
     }
     workspaceAppWindowStore.pruneWorkspaceApps(primaryWorkspaceId, Array.from(activeIds));
-  }, [primaryWorkspaceId, primaryFeed.active, primaryFeed.loaded, primaryFeed.loading, flushDetachedBounds]);
+  }, [primaryWorkspaceId, primaryPeerId, primaryFeed.active, primaryFeed.loaded, primaryFeed.loading, flushDetachedBounds]);
 
   useEffect(() => {
     if (!allAppsFeed.loaded || allAppsFeed.loading) return;
@@ -309,10 +307,11 @@ export function WorkspaceAppHostLayer({
     });
     pruneGateOpenRef.current = gate.nextGateOpen;
     if (!gate.allowed) return;
-    const primaryLiveIds = new Set(primaryFeed.active.map((item) => item.app_id));
+    const primaryLiveIds = primaryPeerId ? new Set<string>() : new Set(primaryFeed.active.map((item) => item.app_id));
     const currentEntries = workspaceAppWindowStore.get().entries;
     for (const entry of Object.values(currentEntries)) {
       if (entry.surfaceKind !== "app") continue;
+      if (workspaceAppsSelectionStore.getAppPeer(entry.surfaceId)) continue;
       if (allLiveIds.has(entry.surfaceId)) continue;
       if (entry.workspaceId === primaryWorkspaceId && primaryLiveIds.has(entry.surfaceId)) continue;
       if (entry.mode === "detached") {
@@ -329,6 +328,7 @@ export function WorkspaceAppHostLayer({
     allAppsFeed.loaded,
     allAppsFeed.loading,
     primaryFeed.active,
+    primaryPeerId,
     primaryWorkspaceId,
     flushDetachedBounds,
   ]);
@@ -371,10 +371,10 @@ export function WorkspaceAppHostLayer({
 
   useEffect(() => {
     const key = selection.activeAppId
-      ? `app:${selection.activeAppWorkspaceId ?? ""}:${selection.activeAppId}`
+      ? `app:${selectedPeerId ?? "self"}:${selection.activeAppWorkspaceId ?? ""}:${selection.activeAppId}`
       : null;
     if (key && key !== lastSelectionKeyRef.current) {
-      if (selection.activeAppId) {
+      if (selection.activeAppId && !selectedPeerId) {
         const selectedAppId = selection.activeAppId;
         const selectedWorkspaceId = selection.activeAppWorkspaceId ?? "";
         const currentMode = workspaceAppWindowStore.get().entries[selectedAppId]?.mode;
@@ -405,7 +405,7 @@ export function WorkspaceAppHostLayer({
           return;
         }
       }
-      if (targetWorkspaceId && workspaces.some((workspace) => workspace.id === targetWorkspaceId)) {
+      if (!selectedPeerId && targetWorkspaceId && workspaces.some((workspace) => workspace.id === targetWorkspaceId)) {
         onActivateWorkspace(targetWorkspaceId);
       }
       onClearOverlays();
@@ -414,6 +414,7 @@ export function WorkspaceAppHostLayer({
   }, [
     selection.activeAppId,
     selection.activeAppWorkspaceId,
+    selectedPeerId,
     targetWorkspaceId,
     workspaces,
     onActivateWorkspace,
@@ -429,14 +430,14 @@ export function WorkspaceAppHostLayer({
   }, [mainView, selection.activeAppId]);
 
   useEffect(() => {
-    if (!navigationReady || !targetWorkspaceId) return;
+    if (!navigationReady || !targetWorkspaceId || selectedPeerId) return;
     if (
       !workspaces.some((workspace) => workspace.id === targetWorkspaceId) &&
       !allAppsFeed.active.some((app) => app.app_id === selection.activeAppId)
     ) {
       workspaceAppsSelectionStore.close();
     }
-  }, [navigationReady, targetWorkspaceId, workspaces, allAppsFeed.active, selection.activeAppId]);
+  }, [navigationReady, targetWorkspaceId, selectedPeerId, workspaces, allAppsFeed.active, selection.activeAppId]);
 
   useEffect(() => {
     if (!navigationReady) return;
@@ -510,74 +511,111 @@ export function WorkspaceAppHostLayer({
     };
   }, []);
 
-  const activeAppsById = useMemo(() => {
+  const { activeAppsById, appPeerById } = useMemo(() => {
     const map = new Map<string, ActiveAppInstance>();
+    const peers = new Map<string, string>();
     const authoritativeWorkspaces = new Set<string>();
-    const mergeApp = (app: ActiveAppInstance) => {
+    const mergeApp = (app: ActiveAppInstance, ownerPeer: string | null = null) => {
       const existing = map.get(app.app_id);
-      if (!existing || app.revision >= existing.revision) {
+      if (!existing || app.revision >= existing.revision || ownerPeer !== null) {
         map.set(app.app_id, app);
+        if (ownerPeer) peers.set(app.app_id, ownerPeer);
+        else peers.delete(app.app_id);
         lastKnownAppsRef.current.set(app.app_id, app);
       }
     };
-    for (const app of allAppsFeed.active) {
-      mergeApp(app);
-    }
-    if (primaryWorkspaceId) {
-      for (const app of primaryFeed.active) {
-        mergeApp(app);
-      }
-      if (primaryFeed.loaded && !primaryFeed.loading) {
-        authoritativeWorkspaces.add(primaryWorkspaceId);
-      }
+    for (const app of allAppsFeed.active) mergeApp(app);
+    if (primaryWorkspaceId && !primaryPeerId) {
+      for (const app of primaryFeed.active) mergeApp(app);
+      if (primaryFeed.loaded && !primaryFeed.loading) authoritativeWorkspaces.add(primaryWorkspaceId);
     }
     for (const wsId of extraWorkspaceIds) {
       const feed = extraFeeds[wsId];
       if (!feed) continue;
-      for (const app of feed.active) {
-        mergeApp(app);
-      }
-      if (feed.loaded && !feed.loading) {
-        authoritativeWorkspaces.add(wsId);
+      for (const app of feed.active) mergeApp(app);
+      if (feed.loaded && !feed.loading) authoritativeWorkspaces.add(wsId);
+    }
+    for (const peerId of extraPeerIds) {
+      const feed = extraPeerFeeds[peerId];
+      if (!feed) continue;
+      for (const app of feed.active) mergeApp(app, peerId);
+    }
+    if (selectedPeerId) {
+      for (const app of selectedPeerAllAppsFeed.active) mergeApp(app, selectedPeerId);
+      if (primaryPeerId === selectedPeerId) {
+        for (const app of primaryFeed.active) mergeApp(app, selectedPeerId);
       }
     }
     for (const [appId, cached] of lastKnownAppsRef.current.entries()) {
       if (map.has(appId)) continue;
-      if (authoritativeWorkspaces.has(cached.workspace_id)) {
+      const rememberedPeer = workspaceAppsSelectionStore.getAppPeer(appId);
+      if (!rememberedPeer && authoritativeWorkspaces.has(cached.workspace_id)) {
         lastKnownAppsRef.current.delete(appId);
       } else if (windowState.entries[appId]) {
         map.set(appId, cached);
+        if (rememberedPeer) peers.set(appId, rememberedPeer);
       } else {
         lastKnownAppsRef.current.delete(appId);
       }
     }
-    return map;
+    return { activeAppsById: map, appPeerById: peers };
   }, [
     allAppsFeed.active,
     primaryWorkspaceId,
+    primaryPeerId,
     primaryFeed.active,
     primaryFeed.loaded,
     primaryFeed.loading,
+    selectedPeerId,
+    selectedPeerAllAppsFeed.active,
     extraWorkspaceIds,
     extraFeeds,
+    extraPeerIds,
+    extraPeerFeeds,
     windowState.entries,
   ]);
 
-  const fullSelectedApp = selection.activeAppId ? activeAppsById.get(selection.activeAppId) ?? null : null;
+  const appPeerByIdRef = useRef(appPeerById);
+  appPeerByIdRef.current = appPeerById;
+
+  const fullSelectedApp = useMemo(() => {
+    if (!selection.activeAppId) return null;
+    if (selectedPeerId) {
+      return (
+        selectedPeerAllAppsFeed.active.find((app) => app.app_id === selection.activeAppId) ??
+        (primaryPeerId === selectedPeerId
+          ? primaryFeed.active.find((app) => app.app_id === selection.activeAppId) ?? null
+          : null)
+      );
+    }
+    return activeAppsById.get(selection.activeAppId) ?? null;
+  }, [selection.activeAppId, selectedPeerId, selectedPeerAllAppsFeed.active, primaryPeerId, primaryFeed.active, activeAppsById]);
 
   useEffect(() => {
+    if (!selection.activeAppId || fullSelectedApp) return;
+    if (selectedPeerId) {
+      if (
+        selectedPeerAllAppsFeed.loaded &&
+        !selectedPeerAllAppsFeed.loading &&
+        (!primaryWorkspaceId || (primaryFeed.loaded && !primaryFeed.loading))
+      ) {
+        workspaceAppsSelectionStore.closeApp(selection.activeAppId, selectedPeerId);
+      }
+      return;
+    }
     if (
-      selection.activeAppId &&
       selection.activeAppWorkspaceId === primaryWorkspaceId &&
       primaryFeed.loaded &&
-      !primaryFeed.loading &&
-      !fullSelectedApp
+      !primaryFeed.loading
     ) {
       workspaceAppsSelectionStore.closeApp(selection.activeAppId);
     }
   }, [
     selection.activeAppId,
     selection.activeAppWorkspaceId,
+    selectedPeerId,
+    selectedPeerAllAppsFeed.loaded,
+    selectedPeerAllAppsFeed.loading,
     primaryWorkspaceId,
     primaryFeed.loaded,
     primaryFeed.loading,
@@ -589,6 +627,24 @@ export function WorkspaceAppHostLayer({
     for (const ws of workspaces) map.set(ws.id, ws);
     return map;
   }, [workspaces]);
+
+  const remoteWorkspaceMeta = useMemo(() => {
+    const names = new Map<string, string>();
+    const agentTabs = new Map<string, WorkspaceAppAgentTab[]>();
+    for (const entry of peerWorkspaces ?? []) {
+      const key = `${entry.peerId}:${entry.workspace.id}`;
+      names.set(key, entry.workspace.name);
+      const list: WorkspaceAppAgentTab[] = [];
+      for (const session of entry.tabs) {
+        if (session.peerId) continue;
+        if (session.tab.agent_type || session.tab.backing?.kind === "chat_backend") {
+          list.push({ id: session.tab.id, title: displayTitleForTab(session.tab) });
+        }
+      }
+      agentTabs.set(key, list);
+    }
+    return { names, agentTabs };
+  }, [peerWorkspaces]);
 
   const agentTabsByWorkspace = useMemo(() => {
     const map = new Map<string, WorkspaceAppAgentTab[]>();
@@ -707,21 +763,27 @@ export function WorkspaceAppHostLayer({
   }, [mountedSurfaces, flushPendingFocus]);
 
   const handleModeChange = useCallback((app: ActiveAppInstance, nextMode: WorkspaceAppWindowMode) => {
+    const ownerPeer = appPeerByIdRef.current.get(app.app_id) ?? workspaceAppsSelectionStore.getAppPeer(app.app_id);
+    workspaceAppsSelectionStore.rememberAppPeer(app.app_id, ownerPeer);
     workspaceAppWindowStore.setMode(app.app_id, app.workspace_id, nextMode, currentViewport());
     if (nextMode === "full") {
-      workspaceAppsSelectionStore.openApp(app.workspace_id, app.app_id);
+      workspaceAppsSelectionStore.openApp(app.workspace_id, app.app_id, ownerPeer);
     } else {
-      workspaceAppsSelectionStore.closeApp(app.app_id);
+      workspaceAppsSelectionStore.closeApp(app.app_id, ownerPeer ?? undefined);
     }
   }, []);
 
   const handleDockRight = useCallback((app: ActiveAppInstance, position?: DockRightPosition) => {
+    const ownerPeer = appPeerByIdRef.current.get(app.app_id) ?? workspaceAppsSelectionStore.getAppPeer(app.app_id);
+    workspaceAppsSelectionStore.rememberAppPeer(app.app_id, ownerPeer);
     workspaceAppWindowStore.dockRight(app.app_id, app.workspace_id, position, currentViewport());
-    workspaceAppsSelectionStore.closeApp(app.app_id);
+    workspaceAppsSelectionStore.closeApp(app.app_id, ownerPeer ?? undefined);
   }, []);
 
   const handleStickFloating = useCallback(
     (app: ActiveAppInstance, rect: FloatingAppRect, anchor: StickyEdgeAnchor) => {
+      const ownerPeer = appPeerByIdRef.current.get(app.app_id) ?? workspaceAppsSelectionStore.getAppPeer(app.app_id);
+      workspaceAppsSelectionStore.rememberAppPeer(app.app_id, ownerPeer);
       workspaceAppWindowStore.stickFloating(
         app.app_id,
         app.workspace_id,
@@ -730,7 +792,7 @@ export function WorkspaceAppHostLayer({
         currentViewport(),
         getShellBounds(),
       );
-      workspaceAppsSelectionStore.closeApp(app.app_id);
+      workspaceAppsSelectionStore.closeApp(app.app_id, ownerPeer ?? undefined);
     },
     [getShellBounds],
   );
@@ -741,7 +803,8 @@ export function WorkspaceAppHostLayer({
 
   const handlePopOut = useCallback(
     (app: ActiveAppInstance, overrideBounds?: FloatingAppRect) => {
-      if (!isNativeDesktopAppWindowsSupported()) {
+      const ownerPeer = appPeerByIdRef.current.get(app.app_id) ?? workspaceAppsSelectionStore.getAppPeer(app.app_id);
+      if (ownerPeer || !isNativeDesktopAppWindowsSupported()) {
         handleModeChange(app, "floating");
         return;
       }
@@ -986,6 +1049,9 @@ export function WorkspaceAppHostLayer({
       {extraWorkspaceIds.map((wsId) => (
         <ExtraWorkspaceAppsFeed key={wsId} workspaceId={wsId} onSnapshot={handleExtraSnapshot} />
       ))}
+      {extraPeerIds.map((peerId) => (
+        <ExtraPeerAppsFeed key={peerId} peerId={peerId} onSnapshot={handleExtraPeerSnapshot} />
+      ))}
 
       <div className="workspace-app-host-workspace">
         <div className="workspace-app-host-main">
@@ -1034,12 +1100,16 @@ export function WorkspaceAppHostLayer({
       <WorkspaceAppDragCardOverlay />
 
       <div className="workspace-app-surfaces-layer" data-testid="workspace-app-surfaces-layer">
-        {mountedSurfaces.map(({ app, mode, floating, edgeAnchor, visible }) => (
+        {mountedSurfaces.map(({ app, mode, floating, edgeAnchor, visible }) => {
+          const surfacePeerId = appPeerById.get(app.app_id) ?? null;
+          const remoteKey = surfacePeerId ? `${surfacePeerId}:${app.workspace_id}` : null;
+          return (
           <WorkspaceAppSurface
             key={app.app_id}
             app={app}
-            workspaceName={workspaceMap.get(app.workspace_id)?.name}
-            agentTabs={agentTabsByWorkspace.get(app.workspace_id) ?? EMPTY_AGENT_TABS}
+            peerId={surfacePeerId}
+            workspaceName={remoteKey ? remoteWorkspaceMeta.names.get(remoteKey) : workspaceMap.get(app.workspace_id)?.name}
+            agentTabs={(remoteKey ? remoteWorkspaceMeta.agentTabs.get(remoteKey) : agentTabsByWorkspace.get(app.workspace_id)) ?? EMPTY_AGENT_TABS}
             mode={mode}
             visible={visible}
             floating={floating}
@@ -1063,7 +1133,8 @@ export function WorkspaceAppHostLayer({
             onClose={handleDismissAppView}
             onStop={handleStopApp}
           />
-        ))}
+          );
+        })}
         {dockedStackMetrics.dividerTops.map((topCss, index) => {
           const upperRatio = dockedStackMetrics.ratios[index] ?? 0.5;
           const pairTotal = upperRatio + (dockedStackMetrics.ratios[index + 1] ?? 0.5);
