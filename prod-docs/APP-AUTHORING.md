@@ -1,0 +1,191 @@
+# Authoring Workspace Apps for agents
+
+Build Workspace Apps so agents do the heavy editing and the owner watches, steers, and approves. For technical mechanics — `domios app` CLI, scopes, managed backends, open handles, packaging, and `window.domios` bridge — read `domios docs WORKSPACE-APPS`.
+
+## 1. Agent-first model
+
+- **Agents edit; the owner watches.** Keep manual editing forms out of the inspector. Render agent-owned properties read-only (metadata, parameters, source attribution, task link, usage).
+- **Small owner surface.** Give the owner navigation, playback or zoom, selection, commenting, and a few explicit direct actions (export, approve, drag-to-place, settings). Everything else flows through agents.
+- **Comments route to the controller agent.** Pin comments to an item, timestamp, or normalized region `{ x, y, w, h }` with optional captured stills, and deliver them over an open handle (`--open-handle review_note`) or `window.domios.action(...)`. Agents reply and resolve through the CLI or ops API.
+
+```js
+window.domios.action("review_note", {
+  project: slug,
+  itemId,
+  region: { x: 0.15, y: 0.2, w: 0.4, h: 0.3 },
+  text: "Tighten spacing on the second card.",
+});
+```
+
+## 2. State and API
+
+Keep one typed project or board document per unit of work and serve its JSON Schema at `GET ./api/schema` (document, ops, and adapter/config schemas).
+
+- **Serialized ops endpoint:** Route all routine writes through `POST ./api/projects/:slug/ops` (or `POST ./api/boards/:id/ops`). Validate every op against the schema, stamp actor attribution (`tab`, `task`, or `owner`) from verified caller context when available, append a reversible changelog entry for undo (`POST ./api/projects/:slug/ops/:entryId/undo`), and return the new `revision` and diff.
+- **Optimistic concurrency (`409`) and ownership (`403`):** Require `expectedRevision` (or `If-Match: "<rev>"`). On mismatch, write nothing and return HTTP `409` with `{ "error": "revision_conflict", "currentRevision": 12 }`. In multi-agent workspaces with owned regions, reject foreign mutations with HTTP `403` (`region_owned_by_another_tab`). Reserve whole-document `PUT` for import or restore only.
+- **Live SSE updates:** Stream events from `GET ./api/events` (for example `ops_applied`). Highlight changed items with a brief subtle outline and append to a readable Changes list; never steal the owner's focus, scroll, or playhead, and avoid noisy toasts.
+- **Mesh-safe relative URLs:** Always use `./api/...` from the UI so requests resolve identically locally (`/apps/<id>/api/...`) and over Owner Mesh (`/mesh-apps/<peer>/<id>/api/...`). Never hard-code `127.0.0.1:<port>` or absolute `/api/...`.
+
+```js
+export const apiUrl = (path) => `./api/${path.replace(/^\/+|api\/+/g, "")}`;
+
+const res = await fetch(apiUrl(`projects/${slug}/ops`), {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    expectedRevision: 7,
+    actor: { kind: "agent", tab: tabId, task: taskKey },
+    ops: [{ op: "update_item", id: "item_1", title: "Revised draft" }],
+  }),
+});
+const events = new EventSource(apiUrl("events"));
+```
+
+## 3. The CLI for agents
+
+The app's CLI is the primary agent interface. Ship a small zero-URL command and declare it in the manifest's `cli` field.
+
+- **Auto-discover the running app:** Check `DOMIOS_APP_URL` / `DOMIOS_APP_PORT`, then fall back to `domios app list --json` filtered by slug (`serve_url` or `backend_runtime.port`) and probe `./api/health`. Agents never paste URLs or ports.
+- **Consistent `<noun> <verb>` grammar:** Group subcommands cleanly (`item list|show|add|rm`, `ops apply <file|->`, `comment ls|reply|resolve`, `config get|set`, `undo`, `log`).
+- **Predictable output and errors:** Support `--json` on every command, concise human-readable defaults, and `--help` with runnable examples. Print one plain sentence to stderr with a non-zero exit code on failure — for `409`: `project changed (rev 12), re-read with myapp status`. Accept optional `--expect-rev <N>`; without it, retry at most once only for provably non-conflicting ops.
+- **Ship `doctor`:** Provide `myapp doctor` to verify backend health, required local tools, config validity, and active project state in one command.
+
+```bash
+myapp status
+myapp item add --title "Hero block" --json
+myapp ops apply - <<'JSON'
+{"expectedRevision":7,"ops":[{"op":"move_item","id":"item_1","x":120,"y":80}]}
+JSON
+myapp comment ls --status open
+myapp doctor --json
+```
+
+## 4. Discovery
+
+Declare discovery metadata in `domios-app.json` (or via `domios app open` / `domios app save`):
+
+- `when`: up to 16 short trigger phrases describing when an agent should pick this app.
+- `cli`: `{ "command": "myapp", "help": "myapp --help" }`.
+- `skill`: a skill slug paired with a `SKILL.md` that teaches the end-to-end workflow (inspect, apply ops, lint/verify, handle comments, export).
+- `open_handles`: named handles other tabs in the same workspace may post to.
+- `audience` (preinstalled core apps only): `"managers"` (default — General, Orchestrator, Planner, Curator) or `"all"` (also injected into Worker launch prompts).
+
+Agents discover visible saved, bundled, and core apps through `domios capabilities` (one compact line per app showing `editable` / `bundled` / `core`, `when`, scopes, running instances, `cli`, `skill`, and launch command).
+
+```json
+{
+  "protocol_version": 1,
+  "slug": "review-board",
+  "title": "Review Board",
+  "icon": "layout",
+  "description": "Agent-driven workspace board with revisioned ops and review notes.",
+  "entry": "index.html",
+  "open_handles": ["review_note"],
+  "when": ["organize visual review", "collect owner feedback on assets"],
+  "cli": { "command": "rboard", "help": "rboard --help" },
+  "skill": "review-board",
+  "audience": "managers"
+}
+```
+
+## 5. In-bundle documentation
+
+Ship a `SKILL.md` at the root of every app bundle so agents can read how to use it without launching the app — via the manifest's `skill` pointer or `domios app docs <slug>` (works for core, bundled, imported, and forked apps). Keep a fixed 8-section shape:
+
+1. **What it is for:** 2–3 lines stating the app's job and scope.
+2. **When to use it:** mirrors the manifest `when` triggers.
+3. **Quick start:** launch command plus the first 3 commands.
+4. **CLI reference:** verbs with one example each, or point to `<cli> --help`.
+5. **Core workflow:** end-to-end sequence with copy-paste commands.
+6. **Data model essentials:** IDs, revisions, and conflict handling (`409` / `403`).
+7. **Owner surface:** what the owner can do directly and how comments reach agents.
+8. **Limits and troubleshooting:** one-sentence error messages and the exact recovery step.
+
+Keep `SKILL.md` in sync with the CLI automatically: include a test asserting that every CLI verb referenced in `SKILL.md` exists.
+
+```markdown
+# Review Board
+
+Agent-driven visual review board for grouping artifacts and collecting owner notes.
+
+## When to use it
+- Organize visual review for a deliverable
+- Collect owner feedback pinned to items or regions
+
+## Quick start
+- Launch: `domios app launch review-board --scope team`
+- Inspect: `rboard status --json`
+- Add item: `rboard item add --title "Draft A" --json`
+- Check notes: `rboard comment ls --status open`
+
+## CLI reference
+Run `rboard --help`. Core verbs: `status`, `item list|show|add|rm`, `ops apply`, `comment ls|reply|resolve`, `undo`, `doctor`.
+
+## Core workflow
+1. `rboard status --json` (read `revision`).
+2. `rboard ops apply - <<'JSON'` with `expectedRevision` and typed ops.
+3. `rboard comment reply <id> --text "Updated"` then `rboard comment resolve <id>`.
+
+## Data model essentials
+One board document per project with monotonic `revision`. Stale writes return `409` with `currentRevision`; foreign-region writes return `403`.
+
+## Owner surface
+The owner pans, selects, exports, and pins comments on regions (`review_note` handle).
+
+## Limits and troubleshooting
+- `project changed (rev N), re-read with rboard status` — fetch latest state and retry.
+- `backend unreachable` — run `rboard doctor` or `domios app reload <APP_ID>`.
+```
+
+## 6. Pluggable integrations
+
+Treat external engines, generators, importers, and delivery targets as **adapters declared as data**, never hard-coded branches in app code.
+
+- **Declarative adapter manifests:** Validate adapter files against `GET ./api/schema`. Declare typed `inputs` (slot name, role, cardinality, required), `params` (type, default, range, unit), `outputs`, `recipes` (named parameter presets), `transport` (local command, HTTP job API, file queue, mesh peer, or open handle), and capability flags (`progress`, `eta`, `thumbnail`, `cancel`).
+- **Generic UI:** Render declared inputs and params in manifest order using manifest labels. Omit undeclared capabilities completely — if `cancel` or `eta` is absent, render no button or placeholder.
+- **No hard-coded environment:** Never embed machine names, hostnames, ports, personal paths, model identifiers, or agent names in source or defaults. Keep runtime settings in a project-local config file so forks work standalone.
+- **Secrets by reference only:** Never store raw secrets in config files or render paste fields in the UI. Store a reference (`Uses secret <NAME>`) and trigger Domios secure input (`domios secret request --target vault:<NAME> --kind token --reason "..."`; see `domios docs SECRETS`).
+
+```json
+{
+  "id": "generic-http-worker",
+  "name": "HTTP Job Adapter",
+  "inputs": [{ "id": "source", "role": "input_file", "cardinality": 1, "required": true }],
+  "params": [{ "id": "quality", "label": "Quality", "type": "number", "default": 80, "min": 1, "max": 100, "unit": "%" }],
+  "outputs": [{ "kind": "artifact" }],
+  "transport": { "kind": "http", "submitUrl": "configured-per-node", "authSecretRef": "Uses secret worker_token" },
+  "capabilities": { "progress": true, "eta": false, "thumbnail": false, "cancel": true }
+}
+```
+
+## 7. UI rules
+
+- **Theme tokens only:** Style with Domios `--ct-*` CSS variables (`--ct-bg`, `--ct-fg`, `--ct-border`, `--ct-accent`, `--ct-muted-fg`, `--ct-titlebar-bg`, `--ct-font-ui`) injected by `bridge.js`, so the app follows light, dark, and custom themes live. Literal colours appear only as fallbacks inside `var(...)`.
+- **Status is a dot plus a word:** Show state as a tone dot and label (`Online`, `Busy`, `Offline`) — never colour alone.
+- **One primary action:** Keep at most one primary button per view; use quiet or outline buttons for secondary and row actions.
+- **Sheets, not modals:** Open secondary editors, export controls, and settings in side sheets or full views rather than blocking centered modals.
+- **Sentence case everywhere:** No `ALL CAPS` headings, badges, or tracked uppercase labels. Lead rows with human names rather than raw IDs, and give empty or failed states one short title plus one next-step line.
+
+```css
+.status { display: inline-flex; align-items: center; gap: 6px; color: var(--ct-muted-fg, #94a3b8); }
+.status-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--ct-accent, #3b82f6); }
+.sheet { background: var(--ct-bg, #0d1117); color: var(--ct-fg, #e6edf3); border-left: 1px solid var(--ct-border, #334155); }
+```
+
+## 8. Lifecycle and packaging
+
+- **Live reload and hot-upgrade:** Edits in a `--dir` app reload static assets automatically without restarting the managed backend (`domios app reload <ID>` restarts the backend and bumps `revision`). Re-saving or running `domios app open --dir <DIR> --save --slug <SLUG>` hot-upgrades the same slug in place and live-reloads every running instance across tabs, docks, floating windows, and detached windows.
+- **Team bundling and fork:** Bundled apps (Team, plugin, or core) are read-only — overwriting them returns `403`. Customize by running `domios app fork <SLUG> --launch`, which copies clean source files into an editable directory with `forked_from` provenance while leaving the bundled original untouched.
+- **Keep packages small and self-contained:** Ship built frontend output, backend entry, manifest, CLI, and `SKILL.md` within the catalog copy limit (50 MiB, 500 files). Exclude `node_modules`, `.venv`, `.git`, local databases, `.env`/key files, and user media. See `domios docs WORKSPACE-APPS` for automatic Team export stripping and setup consent.
+
+## 9. Tests
+
+Maintain a fast, curated test suite with **zero network calls**, **zero arbitrary sleeps**, and **synthesized/generated fixtures only** (see `domios docs TEST-AUTHORING`):
+
+- **Ops contract:** Atomic batch apply, HTTP `409` with `currentRevision` on stale `expectedRevision`, HTTP `403` on foreign-owned regions, verified actor attribution, and per-entry undo.
+- **CLI end-to-end and docs sync:** Run the real CLI entrypoint against an in-process test backend covering auto-discovery, `--json`, exit codes, `409` single-sentence errors, and `doctor`; assert that every CLI verb named in `SKILL.md` exists.
+- **Adapter rendering:** Feed a synthetic adapter manifest with unusual slots/params and disabled capabilities to prove the UI renders declared fields generically and hides undeclared controls.
+- **Preview-equals-export:** Where the app renders or exports media, graphics, or structured documents, verify generated reference fixtures match between live preview and exported output within a deterministic tolerance.
+- **Generalization guard:** Include a static grep test over app sources that fails if any hard-coded hostname, local port, absolute workspace path, model ID, or personal/agent name leaks into shipped code.
+
+<!-- revision: 1 -->
