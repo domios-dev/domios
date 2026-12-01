@@ -11,7 +11,7 @@ lives in `git log` with no aggregated narrative.
 
 ### Highlights
 
-- **Workspace Apps**: Run, build, and share interactive apps inside Domios across General, Team, and tab scopes. Apps support isolated managed backends, live file-watch refresh, restart persistence, ATP team bundling, and full sidebar viewing, control, and Store drag-and-drop on observed remote machines over the Mesh.
+- **Workspace Apps**: Run, build, and share interactive apps inside Domios across General, Team, and tab scopes. Apps support isolated managed backends, live file-watch refresh, restart persistence, ATP team bundling, full sidebar viewing, control, and Store drag-and-drop on observed remote machines over the Mesh, and clear sidebar app rows with home vs borrowed state, visible Stop, scope Remove, and safe drags.
 - **Floating Windows & Tear-Off**: Float and magnetically edge-snap both Workspace Apps and tabs inside Domios, tear apps off seamlessly into native frameless OS windows that keep following the cursor while loading, drag detached windows back onto Domios edges or owners, and drag app cards directly from Store Apps onto General, a Team, or an agent.
 - **Live Transcript Workspace App**: Live Transcript is now a built-in Workspace App with swipe-up open, a fast deterministic explicit Send path, Concierge Thoughts with clearer error states, local runtime auto-wake, and LARK trigger integration.
 - **Rich Media & Documents**: Chat and canvases now render `ds-audio`, `ds-video`, `ds-model3d`, and `ds-compare` blocks with Range streaming, Mesh relay, a Media Inspector, and a unified fullscreen lightbox. The Documents panel adds smart grouping, type filters, and CSV/TSV table views.
@@ -27,6 +27,7 @@ lives in `git log` with no aggregated narrative.
 ### Fixed
 
 - Arriving chat messages render immediately without needing the jump-to-latest arrow, and opening a remote Team board or task status navigates to that peer's Plan canvas.
+- ACP stream reduction runs in linear time for faster stream accounting, and launch credential files clean up deterministically on daemon shutdown.
 - Oversized images and large audio attachments fall back cleanly to Agent Pad paths instead of failing inline size limits; PTY image attachment admission uses fast header-only checks with deferred atomic preparation, and chat-backend tabs skip lossy JPEG prep.
 - Window header drags shield app iframes from press and recover cleanly across pointer-capture loss; detached app windows stay alive on tray close, preserve backend runtime dependencies on save, and keep revision updates idempotent across restarts.
 - Transient `degraded` or `spawn_failed` agent resumes recover automatically within bounded retries.
