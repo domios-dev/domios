@@ -34,7 +34,33 @@ export {
   useWorkspaceAppsOrder,
   workspaceAppsOrderStore,
 } from "./workspaceAppsOrder";
-import { applyWorkspaceAppOrder, workspaceAppsOrderStore } from "./workspaceAppsOrder";
+export {
+  borrowedSlugsForScope,
+  buildScopedAppItems,
+  canRemoveAppFromScope,
+  filterAppsForSidebarScope,
+  findRunningInstanceInScope,
+  isBundledInScope,
+  isHomeAppScope,
+  resolveSidebarAppRowState,
+  scopeAgentTabIds,
+  shouldBreatheDot,
+  SIDEBAR_APPS_AUTO_EXPAND_MAX_ITEMS,
+  sidebarAppRowAriaLabel,
+  sidebarAppsGroupSummary,
+  sidebarScopeRemoveLabel,
+  sidebarScopeStopAndRemoveLabel,
+  type ScopeAgentTabLike,
+  type ScopedAppRowItem,
+  type SidebarAppRowState,
+} from "./workspaceAppsSidebarModel";
+export {
+  startingAppKey,
+  useWorkspaceAppsPending,
+  workspaceAppsPendingStore,
+} from "./workspaceAppsPending";
+import { workspaceAppsOrderStore } from "./workspaceAppsOrder";
+import { workspaceAppsPendingStore } from "./workspaceAppsPending";
 
 const GLOBAL_ENTRY_ID = "__all__";
 
@@ -99,57 +125,6 @@ export function filterAppsByScope(
     active: active.filter((app) => activeAppMatchesScope(app, scope)),
     saved: saved.filter((app) => savedAppMatchesScope(app, scope)),
   };
-}
-
-export interface ScopedAppRowItem {
-  key: string;
-  title: string;
-  icon: string | null;
-  description: string | null;
-  running: boolean;
-  activeInstance: ActiveAppInstance | null;
-  savedApp: SavedWorkspaceApp | null;
-  slug: string | null;
-}
-
-export function buildScopedAppItems(
-  active: readonly ActiveAppInstance[],
-  saved: readonly SavedWorkspaceApp[],
-  order: readonly string[] = [],
-): ScopedAppRowItem[] {
-  const savedBySlug = new Map<string, SavedWorkspaceApp>();
-  for (const item of saved) savedBySlug.set(item.slug, item);
-  const runningSlugs = new Set<string>();
-  const orderedActive = applyWorkspaceAppOrder(active, order);
-  const items: ScopedAppRowItem[] = [];
-  for (const instance of orderedActive) {
-    if (instance.slug) runningSlugs.add(instance.slug);
-    const matchingSaved = instance.slug ? savedBySlug.get(instance.slug) ?? null : null;
-    items.push({
-      key: `active:${instance.app_id}`,
-      title: instance.title,
-      icon: instance.icon ?? matchingSaved?.icon ?? null,
-      description: instance.description ?? matchingSaved?.description ?? null,
-      running: true,
-      activeInstance: instance,
-      savedApp: matchingSaved,
-      slug: instance.slug ?? null,
-    });
-  }
-  for (const savedApp of saved) {
-    if (runningSlugs.has(savedApp.slug)) continue;
-    items.push({
-      key: `saved:${savedApp.slug}`,
-      title: savedApp.title,
-      icon: savedApp.icon ?? null,
-      description: savedApp.description ?? null,
-      running: false,
-      activeInstance: null,
-      savedApp,
-      slug: savedApp.slug,
-    });
-  }
-  return items;
 }
 
 let cachedLocalOrigin: string | null = null;
@@ -726,12 +701,58 @@ export async function launchWorkspaceApp(
   return instance;
 }
 
+function patchSavedScopeInCache(
+  slug: string,
+  scope: AppScope,
+  mode: "install" | "uninstall",
+  updated: SavedWorkspaceApp | void,
+  peerId?: string | null,
+): void {
+  const explicitPeerId = normalizeAppPeerId(peerId);
+  const targetPeer = explicitPeerId ?? currentPeerKey();
+  for (const entry of entries.values()) {
+    if (entry.peerKey !== targetPeer) continue;
+    let changed = false;
+    const saved = entry.snapshot.saved.map((item) => {
+      if (item.slug !== slug) return item;
+      changed = true;
+      if (updated) return updated;
+      const currentScopes = Array.isArray(item.installed_scopes)
+        ? item.installed_scopes
+        : item.scope
+          ? [item.scope]
+          : [];
+      const nextScopes =
+        mode === "install"
+          ? currentScopes.some((s) => sameAppScope(s, scope))
+            ? currentScopes
+            : [...currentScopes, scope]
+          : currentScopes.filter((s) => !sameAppScope(s, scope));
+      return {
+        ...item,
+        installed_scopes: nextScopes,
+        scope: mode === "uninstall" && sameAppScope(item.scope, scope) ? undefined : item.scope,
+      };
+    });
+    if (changed) {
+      updateEntry(entry.entryId, { ...entry.snapshot, saved, error: null }, targetPeer, explicitPeerId);
+    }
+  }
+}
+
+export function peekAllActiveApps(peerId?: string | null): readonly ActiveAppInstance[] {
+  const explicitPeerId = normalizeAppPeerId(peerId);
+  const peerKey = explicitPeerId ?? currentPeerKey();
+  return entries.get(entryKey(GLOBAL_ENTRY_ID, peerKey))?.snapshot.active ?? [];
+}
+
 export async function installWorkspaceApp(
   slug: string,
   scope: AppScope,
   peerId?: string | null,
 ): Promise<SavedWorkspaceApp | void> {
   const updated = await resolveWorkspaceAppsClient(peerId).install(slug, scope);
+  patchSavedScopeInCache(slug, scope, "install", updated, peerId);
   refreshTouchedEntries(undefined, peerId);
   return updated;
 }
@@ -742,6 +763,7 @@ export async function uninstallWorkspaceApp(
   peerId?: string | null,
 ): Promise<SavedWorkspaceApp | void> {
   const updated = await resolveWorkspaceAppsClient(peerId).uninstall(slug, scope);
+  patchSavedScopeInCache(slug, scope, "uninstall", updated, peerId);
   refreshTouchedEntries(undefined, peerId);
   return updated;
 }
@@ -928,6 +950,7 @@ export function __resetWorkspaceAppsStoreForTest(): void {
   }
   workspaceAppsSelectionStore.close();
   workspaceAppsOrderStore.reset();
+  workspaceAppsPendingStore.reset();
 }
 
 function subscribeEntry(

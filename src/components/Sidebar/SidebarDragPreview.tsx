@@ -6,7 +6,7 @@ import { useAppCardDropAnimation } from "../Apps/useAppCardDropAnimation";
 import "../Apps/appCardDrag.css";
 import "../Terminal/tabWindow.css";
 import { useAppSidebarDragOut } from "./appSidebarDragOut";
-import { APP_PREFIX, TAB_PREFIX } from "./sidebarReorderModel";
+import { APP_PREFIX, STOPPED_APP_PREFIX, TAB_PREFIX, type SortableGroupData } from "./sidebarReorderModel";
 import { useTabSidebarDragOut } from "./tabSidebarDragOut";
 
 export function SidebarDragPreview() {
@@ -15,9 +15,17 @@ export function SidebarDragPreview() {
   const tabDragOut = useTabSidebarDragOut();
   const appDragOut = useAppSidebarDragOut();
   const data = active?.data.current;
+  const sortData = data as SortableGroupData | undefined;
   const activeId = active ? String(active.id) : null;
   const isTabDrag = Boolean(activeId && !isAppCardDrag(data) && activeId.startsWith(TAB_PREFIX));
-  const isAppRowDrag = Boolean(activeId && !isAppCardDrag(data) && activeId.startsWith(APP_PREFIX));
+  const isStoppedAppRowDrag = Boolean(
+    activeId
+    && !isAppCardDrag(data)
+    && (activeId.startsWith(STOPPED_APP_PREFIX) || (sortData?.group === "app" && sortData.appRowKind === "stopped")),
+  );
+  const isAppRowDrag = Boolean(
+    activeId && !isAppCardDrag(data) && !isStoppedAppRowDrag && activeId.startsWith(APP_PREFIX),
+  );
 
   return (
     <DragOverlay dropAnimation={dropAnimation}>
@@ -27,6 +35,18 @@ export function SidebarDragPreview() {
             <AppIcon icon={data.source.app.icon} size={20} />
           </span>
           <span>{data.source.app.title}</span>
+        </div>
+      ) : isStoppedAppRowDrag ? (
+        <div
+          className="app-card-drag-preview is-stopped"
+          data-testid="stopped-app-drag-preview"
+          data-stopped="true"
+          aria-hidden="true"
+        >
+          <span className="app-card-drag-preview-icon">
+            <AppIcon icon={sortData?.appIcon ?? null} size={20} />
+          </span>
+          <span>{sortData?.appTitle ?? "App"}</span>
         </div>
       ) : isTabDrag && activeId ? (
         <RowDragCrossfadePreview

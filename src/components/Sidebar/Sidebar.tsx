@@ -21,6 +21,7 @@ import { pickUiFontScaleValue } from "../../lib/uiFontScale";
 import type { AppConfig, Tab } from "../../lib/types";
 import { anchorsTeam } from "../../lib/roleKind";
 import { bindWorkspaceApp, reorderApps, type AppScope } from "../../lib/workspaceApps";
+import { executeSidebarAppDrop } from "../Apps/sidebarAppDropModel";
 import { MemoryGraphIcon, MeshIcon, NeighborsIcon, SidebarNavButton } from "./SidebarNavButton";
 import { SidebarStructuralSection } from "./SidebarStructuralSection";
 import { activateSidebarTab } from "../Terminal/tabWindowActions";
@@ -811,8 +812,9 @@ export const Sidebar = memo(function Sidebar({
       reorderTabs,
       reorderDisplay,
       reorderWorkspaces: (keys: string[]) => reorderWorkspaces(keys.flatMap(key => localWorkspaceIds.get(key) ?? [])),
-      reorderApps: ({ workspaceId, groupKey, peerId, orderedAppIds }: { workspaceId: string; groupKey?: string; peerId?: string | null; orderedAppIds: string[] }) => reorderApps(groupKey ?? (peerId ? `${peerId}:${workspaceId}` : workspaceId), orderedAppIds),
+      reorderApps: ({ workspaceId, groupKey, peerId, orderedAppIds, orderedOrderKeys }: { workspaceId: string; groupKey?: string; peerId?: string | null; orderedAppIds: string[]; orderedOrderKeys?: string[] }) => reorderApps(groupKey ?? (peerId ? `${peerId}:${workspaceId}` : workspaceId), orderedOrderKeys ?? orderedAppIds),
       onBindApp: (_workspaceId: string, appId: string, controllerTabId: string | null, scope?: AppScope, peerId?: string | null) => { void bindWorkspaceApp(appId, controllerTabId, scope, peerId).catch(() => undefined); },
+      onSidebarAppDrop: (args: Parameters<typeof executeSidebarAppDrop>[0]) => { void executeSidebarAppDrop(args); },
     }),
     [reorderTabs, reorderDisplay, reorderWorkspaces, localWorkspaceIds],
   );

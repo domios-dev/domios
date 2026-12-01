@@ -48,7 +48,7 @@ import {
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
-import { stopWorkspaceAppById } from "../Apps/sidebarAppMenu";
+import { stopSidebarWorkspaceApp } from "../Apps/sidebarAppMenu";
 
 import {
   addableTeamRoles,
@@ -246,7 +246,7 @@ export function SidebarWorkspaceTabs({
   const configuredFilter = useSidebarMachineFilter();
   const filter = useContext(SidebarWholeWorkspace) ? "all" : configuredFilter;
   const { jobs: workspaceCrons, refresh: refreshCrons } = useWorkspaceCrons(ws.id);
-  const { active: activeApps, saved: savedApps, close: closeWorkspaceAppRow } = useAllApps();
+  const { active: activeApps, saved: savedApps } = useAllApps();
   const appOrder = useWorkspaceAppsOrder(ws.id);
   const appSelection = useWorkspaceAppsSelection();
   const activeAppId = appSelection.activeAppId;
@@ -332,7 +332,7 @@ export function SidebarWorkspaceTabs({
   }, []);
   const closeBoundApp = useLatestCallback((appId: string) => {
     const title = activeApps.find((item) => item.app_id === appId)?.title;
-    void stopWorkspaceAppById(appId, title, closeWorkspaceAppRow);
+    void stopSidebarWorkspaceApp(appId, title);
   }, [activeApps]);
   const sharedRow = {
     workspaceId: ws.id,
@@ -505,6 +505,7 @@ export function SidebarWorkspaceTabs({
       : undefined;
     const teamCrons = workspaceCrons.filter((job) => job.team_id === teamId);
     const teamApps = filterAppsByScope(activeApps, savedApps, { kind: "team", team_id: teamId });
+    const teamAgentTabIds = members.map((member) => member.tab.id);
     const teamAppsLabel = `${plan?.title.trim() || team.name?.trim() || "Team"} apps`;
 
     rows.push(
@@ -530,6 +531,8 @@ export function SidebarWorkspaceTabs({
             sectionLabel={teamAppsLabel}
             active={teamApps.active}
             saved={teamApps.saved}
+            allActive={activeApps}
+            scopeTabIds={teamAgentTabIds}
             touchMode={touchMode}
             testId="team-apps-section"
           />

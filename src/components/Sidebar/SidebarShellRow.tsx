@@ -3,7 +3,6 @@ import { memo, useContext, type ReactNode } from "react";
 import type { Tab } from "../../lib/types";
 import {
   applyWorkspaceAppOrder,
-  closeWorkspaceApp,
   useWorkspaceAppsOrder,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
@@ -12,7 +11,7 @@ import type { PlanIndexEntry } from "../Canvas/plansApi";
 import { resolveTabTabActivity } from "../Canvas/tabTabActivity";
 import { surfaceOwnerTitle } from "../../lib/surfaceTab";
 import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
-import { stopWorkspaceAppById } from "../Apps/sidebarAppMenu";
+import { stopSidebarWorkspaceApp } from "../Apps/sidebarAppMenu";
 import { sameIds, sameTabItemRow, SidebarSingleTabRow, type SidebarSingleTabRowProps, type SidebarTabItemRowProps } from "./SidebarPlanPeerPair";
 import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachments";
 import { attachmentInset, ownerRowInset, type OwnerRowContext } from "./surfaceAttachmentModel";
@@ -137,7 +136,7 @@ export const SidebarOwnerTabRow = memo(function SidebarOwnerTabRow({
   });
   const closeBoundApp = onCloseApp ?? ((appId: string) => {
     const title = orderedBoundApps.find((item) => item.app_id === appId)?.title;
-    void stopWorkspaceAppById(appId, title, closeWorkspaceApp);
+    void stopSidebarWorkspaceApp(appId, title);
   });
   const extraAttachments: ExtraSurfaceAttachment[] = orderedBoundApps.map((app) => ({
     id: `${APP_PREFIX}${app.app_id}`,

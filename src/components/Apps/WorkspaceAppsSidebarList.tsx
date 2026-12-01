@@ -1,23 +1,34 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDndContext, useDroppable } from "@dnd-kit/core";
 import { ExternalLink } from "lucide-react";
+import { reducedMotion } from "../../lib/appearanceMotion";
+import { publishNotice } from "../../lib/notices";
 import {
   appScopeKey,
   buildScopedAppItems,
-  filterAppsByScope,
+  filterAppsForSidebarScope,
   launchWorkspaceApp,
   normalizeAppPeerId,
   parseAppAlreadyRunningError,
   refreshAllApps,
+  resolveSidebarAppRowState,
   sameAppScope,
+  shouldBreatheDot,
+  SIDEBAR_APPS_AUTO_EXPAND_MAX_ITEMS,
+  sidebarAppRowAriaLabel,
+  sidebarAppsGroupSummary,
+  startingAppKey,
   useAllApps,
   useWorkspaceAppsOrder,
+  useWorkspaceAppsPending,
   useWorkspaceAppsSelection,
+  workspaceAppsPendingStore,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type AppScope,
   type SavedWorkspaceApp,
   type ScopedAppRowItem,
+  type SidebarAppRowState,
 } from "../../lib/workspaceApps";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
@@ -25,6 +36,7 @@ import { SidebarSectionHeader } from "../Sidebar/SidebarSectionHeader";
 import {
   APP_PREFIX,
   APP_SCOPE_DROP_PREFIX,
+  STOPPED_APP_PREFIX,
   SortableContext,
   SortableRow,
   type SortableGroupData,
@@ -33,6 +45,7 @@ import {
 import { AppIcon } from "./appIcons";
 import { appCardTarget, isAppCardDrag, type AppCardDragData } from "./appCardDropModel";
 import { detachedAppDragStore, detachedOwnerTarget, useDetachedAppDrag } from "./detachedAppDragStore";
+import { isSidebarAppDropTargetAllowed, type SidebarAppDragSource } from "./sidebarAppDropModel";
 import {
   buildRunningAppMenuItems,
   buildSavedAppMenuItems,
@@ -44,7 +57,7 @@ import "./workspaceApps.css";
 
 const APPS_DISCLOSURE_STORAGE_KEY = "codeterm.sidebar.apps-disclosures.v1";
 const MAX_STORED_SCOPES = 64;
-const AUTO_EXPAND_MAX_ITEMS = 3;
+const AUTO_EXPAND_MAX_ITEMS = SIDEBAR_APPS_AUTO_EXPAND_MAX_ITEMS;
 
 function readDisclosureMap(): Map<string, boolean> {
   const map = new Map<string, boolean>();
@@ -105,20 +118,36 @@ export function defaultAppsSectionExpanded(count: number, storedOverride: boolea
   return count <= AUTO_EXPAND_MAX_ITEMS;
 }
 
+function isInstalledInScope(item: ScopedAppRowItem, scope: AppScope): boolean {
+  if (item.savedApp) return true;
+  const inst = item.activeInstance;
+  if (!inst || !inst.saved || !inst.slug) return false;
+  if (Array.isArray(inst.installed_scopes)) {
+    return inst.installed_scopes.some((s) => sameAppScope(s, scope));
+  }
+  return true;
+}
+
 function ScopedAppRow({
   item,
+  scope,
   workspaceId,
   peerId,
   isSelected,
-  launching,
+  rowState,
+  installedInScope,
+  bundledByTeam,
   touchMode,
   onActivate,
 }: {
   item: ScopedAppRowItem;
+  scope: AppScope;
   workspaceId: string;
   peerId?: string | null;
   isSelected: boolean;
-  launching: boolean;
+  rowState: SidebarAppRowState;
+  installedInScope: boolean;
+  bundledByTeam: string | null;
   touchMode: boolean;
   onActivate: () => void;
 }) {
@@ -127,18 +156,25 @@ function ScopedAppRow({
   const windowMode = useWorkspaceAppWindowMode(item.activeInstance?.app_id ?? "");
   const isDetached = Boolean(!peerId && item.activeInstance && windowMode === "detached");
   const inlineGlyph = touchMode || isSelected;
+  const breathing = shouldBreatheDot(rowState, reducedMotion());
 
   const menuItems = item.activeInstance
     ? buildRunningAppMenuItems({
         app: item.activeInstance,
         workspaceId: item.activeInstance.workspace_id || workspaceId,
+        scope,
         peerId,
+        bundledByTeam,
+        installedInScope,
+        stopping: rowState === "stopping",
       })
     : buildSavedAppMenuItems({
         slug: item.savedApp?.slug ?? item.slug,
-        workspaceId,
+        title: item.title,
+        scope,
         peerId,
-        launching,
+        bundledByTeam,
+        launching: rowState === "starting",
         onLaunch: onActivate,
       });
 
@@ -149,6 +185,7 @@ function ScopedAppRow({
       data-app-id={item.activeInstance?.app_id}
       data-app-slug={item.slug ?? undefined}
       data-running={item.running ? "true" : "false"}
+      data-state={rowState}
       data-detached={isDetached ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined}
       aria-description={isDetached ? "Open in its own window" : undefined}
@@ -158,20 +195,25 @@ function ScopedAppRow({
         type="button"
         className="scoped-app-row-main"
         aria-current={isSelected ? "page" : undefined}
-        aria-label={item.running ? `${item.title}, running` : item.title}
+        aria-label={sidebarAppRowAriaLabel(item.title, rowState)}
+        aria-busy={rowState === "starting" || rowState === "stopping" ? "true" : undefined}
         aria-description={isDetached ? "Open in its own window" : undefined}
         title={isDetached ? undefined : item.title}
-        disabled={!item.running && launching}
         onClick={onActivate}
       >
         <span className="scoped-app-icon-tile" aria-hidden="true">
           <AppIcon icon={item.icon} size={touchMode ? 13 : 11} />
         </span>
         <span className="scoped-app-title">{item.title}</span>
-        {item.running && (
-          <span className="scoped-app-running" data-testid="scoped-app-running">
-            <span className="scoped-app-running-dot" aria-hidden="true" />
-            <span>running</span>
+        {rowState !== "stopped" && (
+          <span className="scoped-app-running" data-testid="scoped-app-running" data-state={rowState}>
+            <span
+              className="scoped-app-running-dot"
+              data-testid="scoped-app-running-dot"
+              data-breathing={breathing ? "true" : undefined}
+              aria-hidden="true"
+            />
+            <span>{rowState}</span>
           </span>
         )}
       </button>
@@ -217,6 +259,9 @@ export interface ScopedAppsSidebarSectionProps {
   sectionLabel: string;
   active?: readonly ActiveAppInstance[];
   saved?: readonly SavedWorkspaceApp[];
+  allActive?: readonly ActiveAppInstance[];
+  scopeTabIds?: ReadonlySet<string> | readonly string[];
+  borrowedSlugs?: ReadonlySet<string>;
   touchMode?: boolean;
   testId?: string;
   onOpenApp?: (workspaceId: string, appId: string) => void;
@@ -229,6 +274,9 @@ export function ScopedAppsSidebarSection({
   sectionLabel,
   active: activeProp,
   saved: savedProp,
+  allActive: allActiveProp,
+  scopeTabIds,
+  borrowedSlugs,
   touchMode = false,
   testId = "scoped-apps-section",
   onOpenApp,
@@ -239,20 +287,35 @@ export function ScopedAppsSidebarSection({
   const controlled = activeProp !== undefined || savedProp !== undefined;
   const allApps = useAllApps(!controlled, explicitPeerId);
   const appOrder = useWorkspaceAppsOrder(storageScopeKey);
+  const pending = useWorkspaceAppsPending();
   const selection = useWorkspaceAppsSelection();
   const listId = useId();
   const [userExpanded, setUserExpanded] = useState<boolean | null>(() => loadScopedAppsDisclosure(storageScopeKey));
-  const [launchingSlug, setLaunchingSlug] = useState<string | null>(null);
 
   const scoped = useMemo(() => {
-    if (controlled) {
-      return {
-        active: activeProp ?? [],
-        saved: savedProp ?? [],
-      };
-    }
-    return filterAppsByScope(allApps.active, allApps.saved, scope);
-  }, [controlled, activeProp, savedProp, allApps.active, allApps.saved, scope]);
+    const rawActive = controlled ? (activeProp ?? []) : allApps.active;
+    const rawSaved = controlled ? (savedProp ?? []) : allApps.saved;
+    return filterAppsForSidebarScope({
+      active: rawActive,
+      saved: rawSaved,
+      scope,
+      remote: Boolean(explicitPeerId),
+      allActive: allActiveProp ?? (controlled ? rawActive : allApps.active),
+      scopeTabIds,
+      borrowedSlugs,
+    });
+  }, [
+    controlled,
+    activeProp,
+    savedProp,
+    allApps.active,
+    allApps.saved,
+    scope,
+    explicitPeerId,
+    allActiveProp,
+    scopeTabIds,
+    borrowedSlugs,
+  ]);
 
   const items = useMemo(
     () => buildScopedAppItems(scoped.active, scoped.saved, appOrder),
@@ -276,8 +339,13 @@ export function ScopedAppsSidebarSection({
           { peerId: dragData.peerId },
         )
       : dragData?.group === "app"
-        && (dragData.peerId ?? null) === explicitPeerId
-        && (!dragData.appScope || !sameAppScope(dragData.appScope, scope)),
+        && isSidebarAppDropTargetAllowed({
+          activeScope: dragData.appScope,
+          activePeerId: dragData.peerId,
+          activeSource: dragData.appSource,
+          targetScope: scope,
+          targetPeerId: explicitPeerId,
+        }),
   );
 
   const targetId = `${APP_SCOPE_DROP_PREFIX}${storageScopeKey}`;
@@ -347,34 +415,45 @@ export function ScopedAppsSidebarSection({
     [setDropRef, targetId],
   );
 
-  // Avoid painting empty headless drop boxes for card/detached drags when the owner header already carries the drop target.
-  if (items.length === 0 && !(isDraggingForeignApp && !isAppCardDrag(dragData))) return null;
+  const showEmptyDropTarget = Boolean(isDraggingForeignApp && !isAppCardDrag(dragData));
+  const group = sidebarAppsGroupSummary(items, userExpanded, showEmptyDropTarget, AUTO_EXPAND_MAX_ITEMS);
+  if (!group.visible) return null;
 
-  const expanded = defaultAppsSectionExpanded(items.length, userExpanded);
+  const expanded = group.expanded;
   const openTargetApp = (targetWorkspaceId: string, appId: string) => {
     if (onOpenApp) onOpenApp(targetWorkspaceId, appId);
     else workspaceAppsSelectionStore.openApp(targetWorkspaceId, appId, explicitPeerId);
   };
 
-  const handleRowClick = async (item: ScopedAppRowItem) => {
+  const handleRowClick = async (item: ScopedAppRowItem, rowState: SidebarAppRowState) => {
+    if (rowState === "starting" || rowState === "stopping") return;
     if (item.activeInstance) {
       openTargetApp(item.activeInstance.workspace_id || workspaceId, item.activeInstance.app_id);
       return;
     }
+    if (explicitPeerId) return;
     const slug = item.savedApp?.slug ?? item.slug;
-    if (!slug || launchingSlug === slug) return;
-    setLaunchingSlug(slug);
+    if (!slug) return;
+    workspaceAppsPendingStore.markStarting(storageScopeKey, slug);
     try {
-      const launched = await launchWorkspaceApp(slug, scope, workspaceId, explicitPeerId);
+      const launched = await launchWorkspaceApp(slug, scope, workspaceId, null);
       openTargetApp(launched.workspace_id || workspaceId, launched.app_id);
     } catch (error) {
       const conflict = parseAppAlreadyRunningError(error);
       if (conflict) {
-        await refreshAllApps(explicitPeerId);
+        await refreshAllApps(null);
         openTargetApp(workspaceId, conflict.app_id);
+      } else {
+        publishNotice({
+          kind: "toast",
+          severity: "Error",
+          id: `workspace-app-launch:${slug}`,
+          title: `Couldn't launch ${item.title}.`,
+          detail: error instanceof Error ? error.message || error.name : String(error ?? "Unknown error"),
+        });
       }
     } finally {
-      setLaunchingSlug((current) => (current === slug ? null : current));
+      workspaceAppsPendingStore.clearStarting(storageScopeKey, slug);
     }
   };
 
@@ -384,9 +463,15 @@ export function ScopedAppsSidebarSection({
     persistScopedAppsDisclosure(storageScopeKey, next);
   };
 
-  const runningSortIds = items
-    .filter((item): item is ScopedAppRowItem & { activeInstance: ActiveAppInstance } => item.activeInstance !== null)
-    .map((item) => `${APP_PREFIX}${item.activeInstance.app_id}`);
+  const sortIds: string[] = [];
+  const orderKeys: Record<string, string> = {};
+  for (const item of items) {
+    const sortId = item.activeInstance
+      ? `${APP_PREFIX}${item.activeInstance.app_id}`
+      : `${STOPPED_APP_PREFIX}${storageScopeKey}:${item.slug ?? item.orderKey}`;
+    sortIds.push(sortId);
+    orderKeys[sortId] = item.orderKey;
+  }
 
   const dropHighlight = isDraggingForeignApp && isOver;
   const appCardTargetAttr =
@@ -411,10 +496,10 @@ export function ScopedAppsSidebarSection({
       data-app-card-scope={appCardTargetAttr ? "" : undefined}
       className={`sidebar-team-section scoped-apps-section min-w-0${isDraggingForeignApp || detachedTarget ? " is-drop-ready" : ""}${dropHighlight ? " is-drop-over" : ""}`}
     >
-      {items.length > 0 && (
+      {group.count > 0 && (
         <SidebarSectionHeader
           kind="apps"
-          count={items.length}
+          count={group.count}
           expanded={expanded}
           aria-controls={listId}
           touchMode={touchMode}
@@ -422,48 +507,94 @@ export function ScopedAppsSidebarSection({
           onClick={toggleExpanded}
         />
       )}
-      {items.length > 0 && (
+      {group.count > 0 && (
         <ul
           id={listId}
           aria-label={sectionLabel}
           hidden={!expanded}
           className="sidebar-team-member-list scoped-apps-list min-w-0"
         >
-          <SortableContext items={runningSortIds} strategy={verticalListSortingStrategy}>
-            {items.map((item) => {
+          <SortableContext items={sortIds} strategy={verticalListSortingStrategy}>
+            {items.map((item, index) => {
+              const sortId = sortIds[index];
               const isSelected = Boolean(
                 item.activeInstance
                 && selection.activeAppId === item.activeInstance.app_id
                 && (selection.activeAppPeerId ?? null) === explicitPeerId,
               );
-              const launching = Boolean(!item.running && item.slug && launchingSlug === item.slug);
+              const stopping = Boolean(
+                item.activeInstance && pending.stoppingAppIds.has(item.activeInstance.app_id),
+              );
+              const starting = Boolean(
+                !item.running && item.slug && pending.startingKeys.has(startingAppKey(storageScopeKey, item.slug)),
+              );
+              const rowState = resolveSidebarAppRowState({
+                running: item.running,
+                starting,
+                stopping,
+              });
+              const installedInScope = isInstalledInScope(item, scope);
+              const bundledByTeam = item.savedApp?.bundled_by_team ?? item.activeInstance?.bundled_by_team ?? null;
               const rowContent = (
                 <ScopedAppRow
                   item={item}
+                  scope={scope}
                   workspaceId={workspaceId}
                   peerId={explicitPeerId}
                   isSelected={isSelected}
-                  launching={launching}
+                  rowState={rowState}
+                  installedInScope={installedInScope}
+                  bundledByTeam={bundledByTeam}
                   touchMode={touchMode}
-                  onActivate={() => void handleRowClick(item)}
+                  onActivate={() => void handleRowClick(item, rowState)}
                 />
               );
 
-              if (!item.activeInstance) {
-                return <li key={item.key}>{rowContent}</li>;
-              }
+              const dragSource: SidebarAppDragSource | undefined = item.activeInstance
+                ? {
+                    kind: "running",
+                    appId: item.activeInstance.app_id,
+                    slug: item.slug,
+                    title: item.title,
+                    icon: item.icon,
+                    source: item.activeInstance.source,
+                    scope,
+                    workspaceId: item.activeInstance.workspace_id || workspaceId,
+                    peerId: explicitPeerId,
+                    bundledByTeam,
+                    installedInSourceScope: installedInScope,
+                  }
+                : !explicitPeerId && item.slug
+                  ? {
+                      kind: "stopped",
+                      slug: item.slug,
+                      title: item.title,
+                      icon: item.icon,
+                      source: item.savedApp?.source,
+                      scope,
+                      workspaceId,
+                      peerId: null,
+                      bundledByTeam,
+                    }
+                  : undefined;
 
               return (
                 <li key={item.key}>
                   <SortableRow
-                    id={`${APP_PREFIX}${item.activeInstance.app_id}`}
+                    id={sortId}
                     data={{
                       group: "app",
                       groupKey: storageScopeKey,
-                      workspaceId: item.activeInstance.workspace_id || workspaceId,
+                      workspaceId: item.activeInstance?.workspace_id || workspaceId,
                       ...(explicitPeerId ? { peerId: explicitPeerId } : {}),
                       controllerTabId: null,
                       appScope: scope,
+                      appRowKind: item.activeInstance ? "running" : "stopped",
+                      appTitle: item.title,
+                      appIcon: item.icon,
+                      appSource: item.activeInstance?.source ?? item.savedApp?.source,
+                      appDragSource: dragSource,
+                      orderKeys,
                     }}
                   >
                     {rowContent}
@@ -474,7 +605,7 @@ export function ScopedAppsSidebarSection({
           </SortableContext>
         </ul>
       )}
-      {items.length === 0 && isDraggingForeignApp && !isAppCardDrag(dragData) && (
+      {group.count === 0 && showEmptyDropTarget && (
         <div data-testid="scoped-apps-drop-zone" className="workspace-apps-owner-drop-hint">
           {scope.kind === "team" ? "Drop to assign to team" : "Drop to move to General"}
         </div>
