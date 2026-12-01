@@ -5,6 +5,7 @@ pub use composition::ComposedService;
 pub mod bootstrap;
 pub use codeterm_service_core::mesh::cloud_ingress;
 mod bundle;
+mod core_apps_bundle;
 pub mod headless_update;
 pub mod launch;
 mod launch_ownership;
