@@ -17,6 +17,8 @@ pub struct PreviewPolicy {
     exact_pad_read: Option<(PathBuf, PathBuf)>,
     agent_pads: Option<(PathBuf, PathBuf)>,
     pad_denied: Vec<String>,
+    provisioned_homes: Vec<(String, String)>,
+    provisioned_denied: Vec<String>,
     workspace: Option<PathBuf>,
     workspace_denied: Vec<String>,
 }
@@ -40,7 +42,7 @@ impl PreviewPolicy {
         denied.extend(private.iter().cloned());
         denied.extend(roots.ssh.clone());
         let mut evidence_denied = roots.configured.clone();
-        evidence_denied.extend(roots.ssh);
+        evidence_denied.extend(roots.ssh.clone());
         let mut policy = Self::new(references, &denied)?;
         for uploads in roots.uploads {
             policy = policy.with_uploads(&uploads, &roots.configured)?;
@@ -51,10 +53,12 @@ impl PreviewPolicy {
                 policy.agent_pads = Some((root, canonical));
             }
         }
+        policy.provisioned_homes = provisioned_homes(&private, roots.ssh.as_deref());
+        policy.provisioned_denied = Self::new(HashSet::new(), &evidence_denied)?.denied;
         if let Some(pad) = roots.own_pad {
             policy = policy.with_own_pad(&pad, &evidence_denied)?;
         } else if policy.agent_pads.is_some() {
-            policy.pad_denied = Self::new(HashSet::new(), &evidence_denied)?.denied;
+            policy.pad_denied = policy.provisioned_denied.clone();
         }
         if let Some(workspace) = roots.workspace {
             let mut workspace_denied = evidence_denied;
@@ -85,6 +89,8 @@ impl PreviewPolicy {
             exact_pad_read: None,
             agent_pads: None,
             pad_denied: Vec::new(),
+            provisioned_homes: Vec::new(),
+            provisioned_denied: Vec::new(),
             workspace: None,
             workspace_denied: Vec::new(),
         })
@@ -252,6 +258,48 @@ impl PreviewPolicy {
         })
     }
 
+    fn allows_provisioned_workspace_media(
+        &self,
+        requested: &Path,
+        canonical: Option<&Path>,
+        accept: impl Fn(&Path) -> bool,
+    ) -> bool {
+        if self.exact_pad_read.is_some() || !self.referenced(requested) || !accept(requested) {
+            return false;
+        }
+        let requested_key = denial_key(requested);
+        if self
+            .provisioned_denied
+            .iter()
+            .any(|root| within(&requested_key, root))
+        {
+            return false;
+        }
+        let resolved = canonical
+            .map(Path::to_path_buf)
+            .or_else(|| requested.canonicalize().ok());
+        let Some(resolved) = resolved.as_deref() else {
+            return false;
+        };
+        if !accept(resolved) {
+            return false;
+        }
+        let resolved_key = denial_key(resolved);
+        if self
+            .provisioned_denied
+            .iter()
+            .any(|root| within(&resolved_key, root))
+        {
+            return false;
+        }
+        self.provisioned_homes.iter().any(|(home, canonical_home)| {
+            let requested_workspace = provisioned_workspace_id(&requested_key, home)
+                .or_else(|| provisioned_workspace_id(&requested_key, canonical_home));
+            let resolved_workspace = provisioned_workspace_id(&resolved_key, canonical_home);
+            requested_workspace.is_some() && requested_workspace == resolved_workspace
+        })
+    }
+
     pub(crate) fn authorize_image(
         &self,
         requested: &Path,
@@ -267,6 +315,9 @@ impl PreviewPolicy {
         {
             return Ok(());
         }
+        if self.allows_provisioned_workspace_media(requested, canonical, is_passive_image) {
+            return Ok(());
+        }
         self.authorize(requested, canonical)
     }
 
@@ -280,7 +331,12 @@ impl PreviewPolicy {
         {
             return Err("Unsupported passive media file extension".into());
         }
-        if self.exact_pad_read.is_none() && self.allows_cross_tab_pad(requested, canonical) {
+        if self.exact_pad_read.is_none()
+            && (self.allows_cross_tab_pad(requested, canonical)
+                || self.allows_provisioned_workspace_media(requested, canonical, |path| {
+                    passive_media_mime(path).is_some()
+                }))
+        {
             return Ok(());
         }
         self.authorize(requested, canonical)
@@ -379,6 +435,79 @@ impl PreviewPolicy {
     }
 }
 
+fn is_passive_image(path: &Path) -> bool {
+    passive_media_mime(path).is_some_and(|mime| mime.starts_with("image/"))
+}
+
+fn is_domios_instance_dir(component: &str) -> bool {
+    let name = component.to_ascii_lowercase();
+    name.starts_with(".domios") || name.starts_with(".codeterm")
+}
+
+fn provisioned_homes(private: &[PathBuf], ssh: Option<&Path>) -> Vec<(String, String)> {
+    let mut candidates: Vec<PathBuf> = private
+        .iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?;
+            is_domios_instance_dir(name).then(|| path.parent().map(Path::to_path_buf))?
+        })
+        .collect();
+    if let Some(parent) = ssh.and_then(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| name.eq_ignore_ascii_case(".ssh"))
+            .and_then(|_| path.parent())
+            .map(Path::to_path_buf)
+    }) {
+        candidates.push(parent);
+    }
+    if let Some(home) = dirs::home_dir() {
+        candidates.push(home);
+    }
+    let mut homes = Vec::new();
+    for candidate in candidates {
+        let Ok(root) = checked_path(&candidate.to_string_lossy()) else {
+            continue;
+        };
+        let Ok(canonical) = root.canonicalize() else {
+            continue;
+        };
+        let pair = (denial_key(&root), denial_key(&canonical));
+        if !homes.contains(&pair) {
+            homes.push(pair);
+        }
+    }
+    homes
+}
+
+fn provisioned_workspace_id<'a>(key: &'a str, home: &str) -> Option<(&'a str, &'a str)> {
+    let rest = if home.ends_with('/') {
+        key.strip_prefix(home)?
+    } else {
+        key.strip_prefix(home)?.strip_prefix('/')?
+    };
+    let mut parts = rest.split('/');
+    let instance = parts.next()?;
+    let container = parts.next()?;
+    let workspace = parts.next()?;
+    if !is_domios_instance_dir(instance)
+        || container != "provisioned-workspaces"
+        || workspace.is_empty()
+        || matches!(workspace, "." | "..")
+        || secret_component(workspace)
+    {
+        return None;
+    }
+    let mut has_entry = false;
+    for part in parts {
+        if part.is_empty() || matches!(part, "." | "..") || secret_component(part) {
+            return None;
+        }
+        has_entry = true;
+    }
+    has_entry.then_some((instance, workspace))
+}
+
 fn within(key: &str, root: &str) -> bool {
     key == root
         || key
@@ -398,8 +527,7 @@ fn denial_key(path: &Path) -> String {
 fn secret_component(component: &str) -> bool {
     let name = component.to_ascii_lowercase();
     // Tracked legacy directories stay private until the owner moves them.
-    if name.starts_with(".domios")
-        || name.starts_with(".codeterm")
+    if is_domios_instance_dir(&name)
         || name == ".env"
         || name.starts_with(".env.")
         || matches!(
