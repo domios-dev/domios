@@ -192,7 +192,7 @@ describe("Observed remote workspace apps", () => {
           agent_type: "claude",
           pty_id: "pty-main",
           tab_type: "Terminal",
-          cwd: "/home/rog",
+          cwd: "/srv/peer-workspace",
           workspace_id: "ws-rog-general",
           sort_order: 1,
         },
