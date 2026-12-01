@@ -741,7 +741,7 @@ fn apply(
         }
         RuntimeEvent::ThreadReverted { .. } => {}
         RuntimeEvent::SessionTitleUpdated { thread_id, title } if owned(&thread_id) => {
-            apply_session_auto_title(svc, &context.tab_id, &title);
+            apply_session_description(svc, &context.tab_id, &title);
         }
         _ => {}
     }
@@ -754,44 +754,18 @@ fn apply(
 #[path = "apply/neighbor_tests.rs"]
 mod neighbor_tests;
 
-fn apply_session_auto_title(svc: &ServiceContext, tab_id: &str, raw_title: &str) {
-    let cleaned: String = raw_title
-        .chars()
-        .map(|character| {
-            if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
-    let title: String = cleaned
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(crate::service::tab::MAX_TAB_TITLE_CHARS)
-        .collect();
-    if title.is_empty() {
+// Precedence: explicit (`--description` / `tab describe`) > task-derived > provider `SessionTitle`.
+fn apply_session_description(svc: &ServiceContext, tab_id: &str, raw_title: &str) {
+    let Some(description) = crate::service::tab::sanitize_auto_tab_description(raw_title) else {
         return;
-    }
-    let renamed = {
-        let mut mux = svc.mux.write();
-        let Some(tab) = mux.get_tab(tab_id) else {
-            return;
-        };
-        if tab.protected
-            || tab.task_binding.is_some()
-            || tab.title_level >= crate::multiplexer::types::TitleLevel::User
-            || tab.title == title
-        {
-            return;
-        }
-        mux.rename_tab_at_level(tab_id, &title, crate::multiplexer::types::TitleLevel::Agent)
-            .is_ok()
     };
-    if renamed {
-        svc.emit_state_changed(MuxEmitCause::Title);
+    let updated = svc
+        .mux
+        .write()
+        .set_session_tab_description(tab_id, description)
+        .unwrap_or(false);
+    if updated {
+        svc.emit_state_changed(MuxEmitCause::TabMetadata);
         let _ = crate::service::session_persist::persist_session_after_mutation(
             svc,
             crate::service::session_persist::SessionPersistUrgency::Prompt,
