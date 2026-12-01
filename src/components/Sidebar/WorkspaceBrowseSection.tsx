@@ -15,22 +15,24 @@ import { selectRemoteTeamPlanProjection } from "./teamTaskStatus";
 import { partitionTeamMembers, type TeamTabMember } from "./workspaceTeamModel";
 import { countWorkingTabs } from "./tabStatuses";
 import { planSidePanelStore } from "../Canvas/planSidePanelStore";
-import { openWorkspacePlanCanvas } from "../Canvas/workspacePlanEntry";
+import { openWorkspacePlanCanvas, resolveRemoteTeamEffortAction } from "../Canvas/workspacePlanEntry";
 import { browsedWorkspaceRows } from "./browsedWorkspaceRows";
 import { resolveObservedWorkspaceSelectedViewerId } from "./sidebarSelection";
 import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachments";
 import { attachmentInset, ownerRowInset, type OwnerRowContext } from "./surfaceAttachmentModel";
 import {
   applyWorkspaceAppOrder,
+  filterAppsByScope,
   resolveAppScope,
-  useWorkspaceApps,
+  useAllApps,
   useWorkspaceAppsOrder,
   useWorkspaceAppsSelection,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
-import { APP_PREFIX } from "./sortable";
+import { APP_PREFIX, SortableRow, TAB_PREFIX } from "./sortable";
 import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
+import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
 import { stopWorkspaceAppById } from "../Apps/sidebarAppMenu";
 
 interface WorkspaceBrowseSectionProps {
@@ -61,10 +63,10 @@ export function WorkspaceBrowseSection({
   const remotePlans = usePeerPlanSummaries(peerId, {
     enabled: remoteOnline,
   });
-  const { active: activeApps, close: closeApp } = useWorkspaceApps(workspace.id, remoteOnline);
-  const appOrder = useWorkspaceAppsOrder(workspace.id);
+  const { active: activeApps, saved: savedApps, close: closeApp } = useAllApps(remoteOnline, peerId);
+  const appOrder = useWorkspaceAppsOrder(`${peerId}:${workspace.id}`);
   const appSelection = useWorkspaceAppsSelection();
-  const activeAppId = appSelection.activeAppWorkspaceId === workspace.id ? appSelection.activeAppId : null;
+  const activeAppId = (appSelection.activeAppPeerId ?? null) === peerId ? appSelection.activeAppId : null;
   const verifiedViewers = new Set([
     ...generals.filter(machine => !machine.cached).flatMap(machine => machine.sessions.map(session => session.viewerId)),
     ...(peerWorkspaces ?? []).flatMap(source => source.tabs.filter(session => !session.peerId).map(session => session.viewerId)),
@@ -99,7 +101,7 @@ export function WorkspaceBrowseSection({
     const canOpen = Boolean(attached) || (machine?.availability === "online" && (!session.peerId || verifiedViewers.has(tab.id)));
     const displayTab = attached ? { ...tab, remote_peer_id: attached.remote_peer_id, remote_tab_id: attached.remote_tab_id,
       remote_peer_name: attached.remote_peer_name } : tab;
-    return <TabItem key={tab.id} tab={displayTab} index={index}
+    const item = <TabItem key={tab.id} tab={displayTab} index={index}
       isActive={selected === tab.id} onClick={() => onSelectViewer(tab.id)}
       onClose={() => onCloseViewer(tab.id, tab.title, session.peerId ? (attached?.remote_workspace_id ?? tab.remote_workspace_id ?? undefined) : workspace.id)}
       onRename={!tab.protected ? title => onRenameViewer(attached ?? { ...tab, workspace_id: workspace.id }, title) : undefined}
@@ -108,6 +110,22 @@ export function WorkspaceBrowseSection({
       insetPx={attachment ? attachmentInset(ownerRowInset(context, touchMode)) : undefined}
       status={session.status ?? null} touchMode={touchMode}
       observedMachine={{ peerId: physicalPeer, name: machine?.name ?? "Machine", availability: machine?.availability ?? "offline", cached: !canOpen, teamName }} />;
+    if (attachment) return item;
+    return <SortableRow
+      key={tab.id}
+      id={`${TAB_PREFIX}${tab.id}`}
+      disabled
+      data={{
+        group: "tab",
+        groupKey: `${peerId}:${workspace.id}`,
+        workspaceId: workspace.id,
+        peerId,
+        bindTabId: session.tab.id,
+        canBindApp: remoteOnline && !session.peerId,
+      }}
+    >
+      {item}
+    </SortableRow>;
   };
   const withSurfaces = ({ tab, index }: TeamTabMember, context: OwnerRowContext, name?: string) => {
     const boundApps = boundAppsByViewer.get(tab.id) ?? [];
@@ -118,11 +136,12 @@ export function WorkspaceBrowseSection({
         <WorkspaceAppAttachmentRow
           app={app}
           workspaceId={workspace.id}
+          peerId={peerId}
           isActive={activeAppId === app.app_id}
           insetPx={insetPx}
           touchMode={touchMode}
-          sortable={false}
-          onOpen={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId)}
+          sortable={remoteOnline}
+          onOpen={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId, peerId)}
           onClose={(appId) => { void stopWorkspaceAppById(appId, app.title, closeApp); }}
         />
       ),
@@ -186,6 +205,10 @@ export function WorkspaceBrowseSection({
         : null;
       const section = (items: readonly TeamTabMember[]) => items.map(member => withSurfaces(member, "team", name));
       const working = (items: readonly TeamTabMember[]) => countWorkingTabs(items.map(member => member.tab), statuses);
+      const teamApps = team && !foreign
+        ? filterAppsByScope(activeApps, savedApps, { kind: "team", team_id: team.id })
+        : null;
+      const teamAppsLabel = `${name ?? team?.name?.trim() ?? "Team"} apps`;
       return <Fragment key={key}>
         <TeamUnit team={{
           ...team,
@@ -197,14 +220,36 @@ export function WorkspaceBrowseSection({
           remote_peer_id: hostPeer,
           remote_peer_name: host?.name ?? foreign?.peerName,
         }} workspaceName={workspace.name} plan={remoteProjection.plan} planCountMeta={remoteProjection.meta} tabs={rowsById}
+          appsSection={team && teamApps ? (
+            <ScopedAppsSidebarSection
+              scope={{ kind: "team", team_id: team.id }}
+              workspaceId={workspace.id}
+              peerId={peerId}
+              sectionLabel={teamAppsLabel}
+              active={teamApps.active}
+              saved={teamApps.saved}
+              touchMode={touchMode}
+              testId="team-apps-section"
+              onOpenApp={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId, peerId)}
+            />
+          ) : undefined}
+          appDropScope={team && !foreign && remoteOnline ? { kind: "team", team_id: team.id } : undefined}
+          appDropPeerId={team && !foreign && remoteOnline ? peerId : undefined}
           onOpenEffort={team ? ({ jump, planId }) => {
-            const remoteTeam = { peerId, teamId: team.id, name: name ?? workspace.name };
-            if (jump) {
+            const action = resolveRemoteTeamEffortAction({
+              peerId: hostPeer,
+              teamId: team.id,
+              name: name ?? workspace.name,
+              planId,
+              jump,
+            });
+            if (action.kind === "canvas") {
               planSidePanelStore.close();
               onOpenCanvas?.();
-              openWorkspacePlanCanvas({ remoteTeam, planId, jump });
+              openWorkspacePlanCanvas(action.target);
             } else {
-              planSidePanelStore.open({ remoteTeam, planId: planId ?? "" });
+              workspaceAppsSelectionStore.close();
+              planSidePanelStore.open(action.target);
             }
           } : undefined}
           onRenameTeam={team && teamMenu.renameTeam.visible && !teamMenu.renameTeam.disabled && onRenameTeam

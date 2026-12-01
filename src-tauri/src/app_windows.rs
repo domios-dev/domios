@@ -21,6 +21,7 @@ pub(crate) const DEFAULT_HEIGHT: f64 = 700.0;
 pub(crate) const MIN_WIDTH: f64 = 360.0;
 pub(crate) const MIN_HEIGHT: f64 = 280.0;
 const MAX_APP_ID_LEN: usize = 128;
+const DEFAULT_WINDOW_BG: tauri::window::Color = tauri::window::Color(0x0d, 0x11, 0x17, 0xff);
 
 /// Suppresses closed-event emission during shutdown teardown so detached apps auto-restore next launch.
 static CLOSING_ALL_FOR_QUIT: AtomicBool = AtomicBool::new(false);
@@ -232,6 +233,59 @@ pub(crate) fn clamp_bounds_to_monitors(
         width: clamped_width,
         height: clamped_height,
     }
+}
+
+pub(crate) fn resolve_initial_detached_bounds(
+    x: Option<f64>,
+    y: Option<f64>,
+    width: Option<f64>,
+    height: Option<f64>,
+    monitors: &[MonitorWorkRect],
+    drag_handoff: Option<TearOffDragHandoff>,
+) -> ClampedWindowBounds {
+    if drag_handoff.is_none() {
+        return clamp_bounds_to_monitors(x, y, width, height, monitors);
+    }
+    let width = finite_dimension(width, DEFAULT_WIDTH, MIN_WIDTH);
+    let height = finite_dimension(height, DEFAULT_HEIGHT, MIN_HEIGHT);
+    match (
+        x.filter(|value| value.is_finite()),
+        y.filter(|value| value.is_finite()),
+    ) {
+        (Some(req_x), Some(req_y)) => ClampedWindowBounds {
+            x: Some(req_x),
+            y: Some(req_y),
+            width,
+            height,
+        },
+        _ => clamp_bounds_to_monitors(x, y, Some(width), Some(height), monitors),
+    }
+}
+
+pub(crate) fn parse_window_background_color(hex: Option<&str>) -> tauri::window::Color {
+    let Some(raw) = hex.map(str::trim) else {
+        return DEFAULT_WINDOW_BG;
+    };
+    let digits = raw.strip_prefix('#').unwrap_or(raw);
+    if digits.len() != 6 {
+        return DEFAULT_WINDOW_BG;
+    }
+    let (Ok(r), Ok(g), Ok(b)) = (
+        u8::from_str_radix(&digits[0..2], 16),
+        u8::from_str_radix(&digits[2..4], 16),
+        u8::from_str_radix(&digits[4..6], 16),
+    ) else {
+        return DEFAULT_WINDOW_BG;
+    };
+    tauri::window::Color(r, g, b, 0xff)
+}
+
+pub(crate) fn detached_window_meta_script(title: &str) -> String {
+    let serialized = serde_json::to_string(title).unwrap_or_else(|_| "\"\"".to_owned());
+    let safe = serialized.replace('<', "\\u003c");
+    format!(
+        "(() => {{ if (window.top !== window) return; window.__CODETERM_DETACHED_APP__ = {{ title: {safe} }}; }})();"
+    )
 }
 
 fn available_monitor_rects(app: &AppHandle) -> Vec<MonitorWorkRect> {
@@ -463,6 +517,8 @@ pub(crate) async fn open_workspace_app_window(
     y: Option<f64>,
     width: Option<f64>,
     height: Option<f64>,
+    drag_handoff: Option<TearOffDragHandoff>,
+    background_color: Option<String>,
 ) -> Result<DetachedAppWindowInfo, String> {
     CLOSING_ALL_FOR_QUIT.store(false, Ordering::Release);
     let label = window_label(&app_id)?;
@@ -479,7 +535,7 @@ pub(crate) async fn open_workspace_app_window(
         if existing.title().ok().as_deref() != Some(window_title.as_str()) {
             let _ = existing.set_title(&window_title);
         }
-        ensure_detached_drag_hook(&app, &app_id, &existing).await;
+        prepare_detached_drag_hook(&app, &app_id, &existing, false, drag_handoff).await;
         return Ok(read_webview_window_info(&app_id, &existing));
     }
 
@@ -488,8 +544,9 @@ pub(crate) async fn open_workspace_app_window(
     ensure_detached_window_capabilities(&app, &target_url);
 
     let monitors = available_monitor_rects(&app);
-    let bounds = clamp_bounds_to_monitors(x, y, width, height, &monitors);
+    let bounds = resolve_initial_detached_bounds(x, y, width, height, &monitors, drag_handoff);
     let webview_url = webview_url_for_detached(&target_url);
+    let defer_reveal = cfg!(windows) && drag_handoff.is_some();
 
     let mut builder = WebviewWindowBuilder::new(&app, &label, webview_url)
         .title(&window_title)
@@ -499,8 +556,9 @@ pub(crate) async fn open_workspace_app_window(
         .shadow(true)
         .resizable(true)
         .skip_taskbar(false)
-        .visible(true)
-        .focused(true);
+        .background_color(parse_window_background_color(background_color.as_deref()))
+        .visible(!defer_reveal)
+        .focused(!defer_reveal);
 
     if let (Some(pos_x), Some(pos_y)) = (bounds.x, bounds.y) {
         builder = builder.position(pos_x, pos_y);
@@ -511,6 +569,7 @@ pub(crate) async fn open_workspace_app_window(
     if let Some(script) = detached_bootstrap_script(&app, &target_url) {
         builder = builder.initialization_script(&script);
     }
+    builder = builder.initialization_script(&detached_window_meta_script(&window_title));
 
     // WebView2 rejects secondary windows in the same profile if browser args differ from main.
     if let Some(browser_args) =
@@ -523,7 +582,7 @@ pub(crate) async fn open_workspace_app_window(
         .build()
         .map_err(|error| format!("Failed to create detached app window '{label}': {error}"))?;
     crate::startup::setup_window_styling(&created);
-    ensure_detached_drag_hook(&app, &app_id, &created).await;
+    prepare_detached_drag_hook(&app, &app_id, &created, defer_reveal, drag_handoff).await;
 
     Ok(read_webview_window_info(&app_id, &created))
 }

@@ -589,6 +589,30 @@ export function resolveAppSidebarDragOut(input: {
   return { stage: "content", snap, floatingRect };
 }
 
+export interface TearOffDragHandoff {
+  grabOffsetX: number;
+  grabOffsetY: number;
+}
+
+export function computeTearOffDragHandoff(input: {
+  continueDrag: boolean;
+  grabOffsetX: number;
+  grabOffsetY: number;
+  floatingSize: { width: number; height: number };
+}): TearOffDragHandoff | undefined {
+  if (!input.continueDrag) return undefined;
+  const width = Math.max(
+    MIN_FLOATING_WIDTH,
+    Math.round(finiteOr(input.floatingSize.width, DEFAULT_FLOATING_WIDTH)),
+  );
+  return {
+    grabOffsetX: Math.round(Math.max(0, Math.min(width, finiteOr(input.grabOffsetX, width * 0.5)))),
+    grabOffsetY: Math.round(
+      Math.max(0, Math.min(FLOATING_HEADER_HEIGHT, finiteOr(input.grabOffsetY, 16))),
+    ),
+  };
+}
+
 export function computeTearOffDetachedBounds(input: {
   pointerScreen: SnapPointer;
   grabOffsetX: number;

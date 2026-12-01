@@ -1,24 +1,40 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useDndContext, useDroppable } from "@dnd-kit/core";
 import { appScopeKey, type AppScope } from "../../lib/workspaceApps";
+import { normalizeAppPeerId } from "../../lib/workspaceAppsClient";
 import type { SortableGroupData } from "../Sidebar/sidebarReorderModel";
 import { appCardTarget, isAppCardDrag } from "./appCardDropModel";
 import { detachedAppDragStore, detachedOwnerTarget, useDetachedAppDrag } from "./detachedAppDragStore";
 import "./appCardDrag.css";
 
-export function useAppScopeDrop(scope: AppScope, workspaceId: string, disabled = false, onAppCardDrop?: () => void) {
+export function useAppScopeDrop(
+  scope: AppScope,
+  workspaceId: string,
+  disabled = false,
+  onAppCardDrop?: () => void,
+  peerId?: string | null,
+) {
   const { active } = useDndContext();
   const detachedDrag = useDetachedAppDrag();
   const card = active?.data.current;
+  const explicitPeerId = normalizeAppPeerId(peerId);
   const scopeKey = appScopeKey(scope);
-  const targetId = `app-card-scope:${scopeKey}`;
+  const targetId = explicitPeerId ? `app-card-scope:${explicitPeerId}:${scopeKey}` : `app-card-scope:${scopeKey}`;
   const scopeData: SortableGroupData = useMemo(
-    () => ({ group: "app-scope-drop", groupKey: scopeKey, targetScope: scope, workspaceId, onAppCardDrop }),
-    [scopeKey, scope, workspaceId, onAppCardDrop],
+    () => ({
+      group: "app-scope-drop",
+      groupKey: explicitPeerId ? `${explicitPeerId}:${scopeKey}` : scopeKey,
+      targetScope: scope,
+      workspaceId,
+      ...(explicitPeerId ? { peerId: explicitPeerId } : {}),
+      onAppCardDrop,
+    }),
+    [explicitPeerId, scopeKey, scope, workspaceId, onAppCardDrop],
   );
-  const ready = !disabled && isAppCardDrag(card) && Boolean(appCardTarget("scope", scopeData, card.source));
+  const ready = !disabled && isAppCardDrag(card) && Boolean(appCardTarget("scope", scopeData, card.source, { peerId: card.peerId }));
   const detachedReady =
     !disabled &&
+    !explicitPeerId &&
     detachedDrag.active &&
     Boolean(detachedDrag.source) &&
     Boolean(
@@ -44,7 +60,7 @@ export function useAppScopeDrop(scope: AppScope, workspaceId: string, disabled =
     const el = nodeRef.current;
     unregisterRef.current?.();
     unregisterRef.current = null;
-    if (!disabled && el) {
+    if (!disabled && !explicitPeerId && el) {
       unregisterRef.current = detachedAppDragStore.registerTarget({
         targetId,
         data: scopeData,
@@ -56,7 +72,7 @@ export function useAppScopeDrop(scope: AppScope, workspaceId: string, disabled =
       unregisterRef.current?.();
       unregisterRef.current = null;
     };
-  }, [disabled, targetId, scopeData]);
+  }, [disabled, explicitPeerId, targetId, scopeData]);
 
   const mergedRef = useCallback(
     (node: HTMLElement | null) => {
@@ -64,7 +80,7 @@ export function useAppScopeDrop(scope: AppScope, workspaceId: string, disabled =
       setNodeRef(node);
       unregisterRef.current?.();
       unregisterRef.current = null;
-      if (!disabled && node) {
+      if (!disabled && !explicitPeerId && node) {
         unregisterRef.current = detachedAppDragStore.registerTarget({
           targetId,
           data: scopeDataRef.current,
@@ -73,7 +89,7 @@ export function useAppScopeDrop(scope: AppScope, workspaceId: string, disabled =
         });
       }
     },
-    [disabled, setNodeRef, targetId],
+    [disabled, explicitPeerId, setNodeRef, targetId],
   );
 
   const targetState = ready

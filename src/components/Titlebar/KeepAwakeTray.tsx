@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Power } from "lucide-react";
+import { Coffee } from "lucide-react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { UI_TRAY_BTN } from "../shared/design";
 import { LiquidToggleTrack, useLiquidTravel } from "../shared/LiquidToggle";
@@ -84,7 +84,7 @@ export function KeepAwakeTray() {
             : UI_TRAY_BTN
         }
       >
-        <Power size={14} />
+        <Coffee size={14} />
       </button>
 
       <AnchoredPopover open={open} anchor={triggerRef} placement="bottom-end" width={260} onClose={() => setOpen(false)}>

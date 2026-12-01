@@ -811,8 +811,8 @@ export const Sidebar = memo(function Sidebar({
       reorderTabs,
       reorderDisplay,
       reorderWorkspaces: (keys: string[]) => reorderWorkspaces(keys.flatMap(key => localWorkspaceIds.get(key) ?? [])),
-      reorderApps: ({ workspaceId, groupKey, orderedAppIds }: { workspaceId: string; groupKey?: string; orderedAppIds: string[] }) => reorderApps(groupKey ?? workspaceId, orderedAppIds),
-      onBindApp: (_workspaceId: string, appId: string, controllerTabId: string | null, scope?: AppScope) => { void bindWorkspaceApp(appId, controllerTabId, scope).catch(() => undefined); },
+      reorderApps: ({ workspaceId, groupKey, peerId, orderedAppIds }: { workspaceId: string; groupKey?: string; peerId?: string | null; orderedAppIds: string[] }) => reorderApps(groupKey ?? (peerId ? `${peerId}:${workspaceId}` : workspaceId), orderedAppIds),
+      onBindApp: (_workspaceId: string, appId: string, controllerTabId: string | null, scope?: AppScope, peerId?: string | null) => { void bindWorkspaceApp(appId, controllerTabId, scope, peerId).catch(() => undefined); },
     }),
     [reorderTabs, reorderDisplay, reorderWorkspaces, localWorkspaceIds],
   );

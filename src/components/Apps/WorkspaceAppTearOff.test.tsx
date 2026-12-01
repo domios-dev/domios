@@ -282,7 +282,7 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
       "active",
     );
 
-    // Push back to screen edge and release -> commits tear-off into detached OS window.
+    // Push back to screen edge and release -> commits tear-off into detached OS window (no dragHandoff since released).
     await act(async () => {
       dispatchPointer(window, "pointermove", { clientX: 1279, clientY: 220 });
       dispatchPointer(window, "pointerup", { clientX: 1279, clientY: 220 });
@@ -291,6 +291,8 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
     expect(mockNative.adapter.openWindow).toHaveBeenCalledWith(
       expect.objectContaining({ appId: app.app_id, workspaceId: "ws-1" }),
     );
+    const armedCall = vi.mocked(mockNative.adapter.openWindow).mock.calls[0]?.[0];
+    expect(armedCall?.dragHandoff).toBeUndefined();
     expect(workspaceAppWindowStore.isDetached(app.app_id)).toBe(true);
   });
 
@@ -347,7 +349,14 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
       await Promise.resolve();
     });
     expect(mockNative.adapter.openWindow).toHaveBeenCalledWith(
-      expect.objectContaining({ appId: app.app_id, workspaceId: "ws-1" }),
+      expect.objectContaining({
+        appId: app.app_id,
+        workspaceId: "ws-1",
+        dragHandoff: {
+          grabOffsetX: expect.any(Number),
+          grabOffsetY: 18,
+        },
+      }),
     );
     expect(workspaceAppWindowStore.isDetached(app.app_id)).toBe(true);
   });

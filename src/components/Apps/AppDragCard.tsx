@@ -9,6 +9,7 @@ import { flushSync } from "react-dom";
 import { useDraggable, type DraggableAttributes } from "@dnd-kit/core";
 import { markAppCardArrival } from "./useAppCardDropAnimation";
 import { bindWorkspaceApp, installWorkspaceApp, launchWorkspaceApp, uninstallWorkspaceApp, workspaceAppsSelectionStore, type AppScope } from "../../lib/workspaceApps";
+import { normalizeAppPeerId } from "../../lib/workspaceAppsClient";
 import { appCardDropError, resolveAppCardDrop, type AppCardSource, type AppCardDragData } from "./appCardDropModel";
 import "./appCardDrag.css";
 
@@ -18,6 +19,7 @@ export interface AppCardDragOptions {
   dragId: string;
   source: AppCardSource | null;
   workspaceId: string;
+  peerId?: string | null;
   onError: (message: string | null) => void;
 }
 
@@ -36,6 +38,7 @@ export interface AppCardDragBinding {
 interface AppDragCardProps {
   source: AppCardSource;
   workspaceId: string;
+  peerId?: string | null;
   testId: string;
   dragId?: string;
   className?: string;
@@ -43,41 +46,45 @@ interface AppDragCardProps {
   children: ReactNode;
 }
 
-export function useAppCardDrag({ dragId, source, workspaceId, onError }: AppCardDragOptions): AppCardDragBinding | null {
+export function useAppCardDrag({ dragId, source, workspaceId, peerId, onError }: AppCardDragOptions): AppCardDragBinding | null {
+  const explicitPeerId = normalizeAppPeerId(peerId);
   const pending = useRef(false);
   const pointerDown = useRef(false);
   const wasDragging = useRef(false);
   const suppressClick = useRef(false);
-  const onDrop = async (scope: AppScope, targetWorkspaceId?: string, onSuccess?: () => void) => {
+  const onDrop = async (scope: AppScope, targetWorkspaceId?: string, onSuccess?: () => void, targetPeerId?: string | null) => {
     if (!source || pending.current) return;
     const action = resolveAppCardDrop(source, scope);
     if (action.kind === "noop") return;
+    const effectivePeerId = normalizeAppPeerId(targetPeerId ?? explicitPeerId);
     pending.current = true;
     onError(null);
     let installed = false;
     try {
       if (action.kind === "install-launch") {
-        await installWorkspaceApp(action.slug, scope);
+        await installWorkspaceApp(action.slug, scope, effectivePeerId);
         installed = true;
       }
       const app = action.kind === "bind"
-        ? await bindWorkspaceApp(action.appId, scope.kind === "tab" ? scope.tab_id : null, scope)
-        : await launchWorkspaceApp(action.slug, scope, targetWorkspaceId || workspaceId);
+        ? await bindWorkspaceApp(action.appId, scope.kind === "tab" ? scope.tab_id : null, scope, effectivePeerId)
+        : await launchWorkspaceApp(action.slug, scope, targetWorkspaceId || workspaceId, effectivePeerId);
       flushSync(() => {
         onSuccess?.();
-        workspaceAppsSelectionStore.openApp(app.workspace_id || targetWorkspaceId || workspaceId, app.app_id);
+        workspaceAppsSelectionStore.openApp(app.workspace_id || targetWorkspaceId || workspaceId, app.app_id, effectivePeerId);
       });
       markAppCardArrival(app.app_id);
     } catch {
       if (installed && action.kind === "install-launch") {
-        try { await uninstallWorkspaceApp(action.slug, scope); } catch { onError(appCardDropError(source, true)); return; }
+        try { await uninstallWorkspaceApp(action.slug, scope, effectivePeerId); } catch { onError(appCardDropError(source, true)); return; }
       }
       onError(appCardDropError(source));
     } finally {
       pending.current = false;
     }
   };
-  const data: AppCardDragData | undefined = source ? { group: "app-card", source, onDrop } : undefined;
+  const data: AppCardDragData | undefined = source
+    ? { group: "app-card", source, ...(explicitPeerId ? { peerId: explicitPeerId } : {}), onDrop }
+    : undefined;
   const id = `app-card:${dragId}`;
   const { setNodeRef, listeners, attributes, isDragging } = useDraggable({ id, data, disabled: !source });
 
@@ -123,8 +130,8 @@ export function useAppCardDrag({ dragId, source, workspaceId, onError }: AppCard
   };
 }
 
-export function AppDragCard({ children, testId, dragId, className, source, workspaceId, onError }: AppDragCardProps) {
-  const drag = useAppCardDrag({ dragId: dragId ?? testId, source, workspaceId, onError });
+export function AppDragCard({ children, testId, dragId, className, source, workspaceId, peerId, onError }: AppDragCardProps) {
+  const drag = useAppCardDrag({ dragId: dragId ?? testId, source, workspaceId, peerId, onError });
   if (!drag) return <>{children}</>;
   return <article ref={drag.ref} data-testid={testId} data-dnd-id={drag.id} data-card-dragging={drag.isDragging || undefined}
     className={className ? `${className} ${drag.className}` : drag.className} {...drag.attributes}

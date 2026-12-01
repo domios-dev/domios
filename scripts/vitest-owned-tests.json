@@ -58,6 +58,7 @@
   "src/components/MeshPanel/CronDrawerSection/CronRunHistory.test.tsx",
   "src/components/AgentPicker/FirstRunGate.test.tsx",
   "src/components/Terminal/chatPagingModel.test.ts",
+  "src/components/Terminal/chatWindowArrivals.test.tsx",
   "src/components/Terminal/useChatWindowView.paging.test.tsx",
   "src/components/Jobs/jobsCount.test.ts",
   "src/components/Canvas/missionControl/ConnectedPlanSettings.test.tsx",
@@ -530,5 +531,8 @@
   "src/components/Terminal/PromptSuggestion.test.tsx",
   "src/components/Extensions/StoreDetailSidePanel.test.tsx",
   "src/components/Terminal/tabWindowModel.test.ts",
-  "src/components/Terminal/WorkspaceTabFloating.test.tsx"
+  "src/components/Terminal/WorkspaceTabFloating.test.tsx",
+  "src/lib/workspaceApps.peer.test.tsx",
+  "src/components/Sidebar/WorkspaceBrowseSection.apps.test.tsx",
+  "src/components/Extensions/StoreAppsTab.peer.test.tsx"
 ]

@@ -18,6 +18,7 @@ import type {
   EdgeSnapResult,
   ShellBounds,
   StickyEdgeAnchor,
+  TearOffDragHandoff,
 } from "./workspaceAppEdgeSnapModel";
 import {
   DEFAULT_VIEWPORT,
@@ -50,6 +51,7 @@ export interface DockedSlotLayout {
 
 export interface WorkspaceAppSurfaceProps {
   app: ActiveAppInstance;
+  peerId?: string | null;
   workspaceName?: string;
   agentTabs: readonly WorkspaceAppAgentTab[];
   mode: WorkspaceAppWindowMode;
@@ -65,7 +67,11 @@ export interface WorkspaceAppSurfaceProps {
   onModeChange: (app: ActiveAppInstance, nextMode: WorkspaceAppWindowMode) => void;
   onDockRight: (app: ActiveAppInstance, position?: DockRightPosition) => void;
   onStickFloating: (app: ActiveAppInstance, rect: FloatingAppRect, anchor: StickyEdgeAnchor) => void;
-  onTearOffToDetached: (app: ActiveAppInstance, bounds: FloatingAppRect) => void;
+  onTearOffToDetached: (
+    app: ActiveAppInstance,
+    bounds: FloatingAppRect,
+    dragHandoff?: TearOffDragHandoff,
+  ) => void;
   onMoveDocked: (appId: string, direction: DockMoveDirection) => void;
   onPopOut: (app: ActiveAppInstance) => void;
   onBringToFront: (appId: string) => void;
@@ -78,6 +84,7 @@ export interface WorkspaceAppSurfaceProps {
 
 export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
   app,
+  peerId,
   workspaceName,
   agentTabs,
   mode,
@@ -379,9 +386,11 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
     >
       <WorkspaceAppView
         app={app}
+        peerId={peerId}
         workspaceName={workspaceName}
         agentTabs={agentTabs}
         mode={mode}
+        canPopOut={peerId ? false : undefined}
         dockedIndex={dockedSlot?.index}
         dockedCount={mode === "docked" ? (dockedSlot?.count ?? dockedCount) : dockedCount}
         isDragging={dragging}

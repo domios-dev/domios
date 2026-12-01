@@ -15,6 +15,98 @@ use tauri::{Emitter, Manager};
 pub(crate) const AERO_SNAP_STYLE_MASK: u32 = 0x0004_0000 | 0x0001_0000;
 const SWP_NOSIZE_FLAG: u32 = 0x0001;
 const MAIN_WINDOW_AERO_SNAP_MARGIN_PX: i32 = 2;
+pub(crate) const DETACHED_HEADER_HEIGHT: f64 = 40.0;
+pub(crate) const VK_LBUTTON_CODE: i32 = 0x01;
+pub(crate) const VK_RBUTTON_CODE: i32 = 0x02;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TearOffDragHandoff {
+    pub(crate) grab_offset_x: f64,
+    pub(crate) grab_offset_y: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TearOffHandoffDecision {
+    BeginNativeMove,
+    Skip,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TearOffHandoffCheckInput {
+    pub(crate) primary_button_down: bool,
+    pub(crate) closing_for_quit: bool,
+    pub(crate) window_visible: bool,
+    pub(crate) window_minimized: bool,
+    pub(crate) already_in_size_move: bool,
+}
+
+pub(crate) fn primary_mouse_button_vk(buttons_swapped: bool) -> i32 {
+    if buttons_swapped {
+        VK_RBUTTON_CODE
+    } else {
+        VK_LBUTTON_CODE
+    }
+}
+
+pub(crate) fn is_async_key_down(key_state: i16) -> bool {
+    (key_state as u16 & 0x8000) != 0
+}
+
+pub(crate) fn pack_screen_point_lparam(x: i32, y: i32) -> isize {
+    let low = (x as i16 as u16) as usize;
+    let high = ((y as i16 as u16) as usize) << 16;
+    (high | low) as isize
+}
+
+pub(crate) fn compute_tear_off_window_origin_phys(
+    cursor_phys: (i32, i32),
+    window_size_phys: (i32, i32),
+    scale_factor: f64,
+    handoff: TearOffDragHandoff,
+) -> (i32, i32) {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let width_phys = window_size_phys.0.max(1);
+    let height_phys = window_size_phys.1.max(1);
+    let width_logical = f64::from(width_phys) / scale;
+    let grab_x_logical = if handoff.grab_offset_x.is_finite() {
+        handoff.grab_offset_x.clamp(0.0, width_logical)
+    } else {
+        width_logical * 0.5
+    };
+    let grab_y_logical = if handoff.grab_offset_y.is_finite() {
+        handoff.grab_offset_y.clamp(0.0, DETACHED_HEADER_HEIGHT)
+    } else {
+        16.0
+    };
+    let max_offset_x = width_phys - 1;
+    let max_offset_y = height_phys - 1;
+    let offset_x_phys = ((grab_x_logical * scale).round() as i32).clamp(0, max_offset_x);
+    let offset_y_phys = ((grab_y_logical * scale).round() as i32).clamp(0, max_offset_y);
+    (
+        cursor_phys.0.saturating_sub(offset_x_phys),
+        cursor_phys.1.saturating_sub(offset_y_phys),
+    )
+}
+
+pub(crate) fn resolve_tear_off_handoff_action(
+    input: TearOffHandoffCheckInput,
+) -> TearOffHandoffDecision {
+    if input.primary_button_down
+        && !input.closing_for_quit
+        && input.window_visible
+        && !input.window_minimized
+        && !input.already_in_size_move
+    {
+        TearOffHandoffDecision::BeginNativeMove
+    } else {
+        TearOffHandoffDecision::Skip
+    }
+}
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -310,22 +402,33 @@ fn emit_detached_drag_event(
 }
 
 #[cfg(windows)]
-pub(crate) async fn ensure_detached_drag_hook(
+pub(crate) async fn prepare_detached_drag_hook(
     app: &AppHandle,
     app_id: &str,
     window: &WebviewWindow,
+    reveal_hidden: bool,
+    drag_handoff: Option<TearOffDragHandoff>,
 ) {
     // Win32 SetWindowSubclass rejects cross-thread calls; open_workspace_app_window runs on Tokio.
     let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
     let hook_app_id = app_id.to_owned();
     let hook_window = window.clone();
     if let Err(error) = app.run_on_main_thread(move || {
-        let installed = install_detached_drag_hook_on_main_thread(&hook_app_id, &hook_window);
+        let installed = prepare_detached_drag_hook_on_main_thread(
+            &hook_app_id,
+            &hook_window,
+            reveal_hidden,
+            drag_handoff,
+        );
         let _ = tx.send(installed);
     }) {
         log::warn!(
             "[app-windows] failed to dispatch detached drag hook onto main thread for '{app_id}': {error}"
         );
+        if reveal_hidden {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
         return;
     }
     match rx.await {
@@ -339,16 +442,82 @@ pub(crate) async fn ensure_detached_drag_hook(
             log::warn!(
                 "[app-windows] detached drag hook main-thread installer dropped for '{app_id}'"
             );
+            if reveal_hidden {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
         }
     }
 }
 
 #[cfg(not(windows))]
-pub(crate) async fn ensure_detached_drag_hook(
+pub(crate) async fn prepare_detached_drag_hook(
     _app: &AppHandle,
-    _app_id: &str,
-    _window: &WebviewWindow,
+    app_id: &str,
+    window: &WebviewWindow,
+    reveal_hidden: bool,
+    drag_handoff: Option<TearOffDragHandoff>,
 ) {
+    if reveal_hidden {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    if drag_handoff.is_some() {
+        if let Err(error) = window.start_dragging() {
+            log::debug!(
+                "[app-windows] non-Windows tear-off start_dragging skipped for '{app_id}': {error}"
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn is_primary_mouse_button_down() -> bool {
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::GetAsyncKeyState,
+        WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON},
+    };
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    let vk = primary_mouse_button_vk(swapped);
+    is_async_key_down(unsafe { GetAsyncKeyState(vk) })
+}
+
+#[cfg(windows)]
+fn align_hwnd_to_live_cursor(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    window: &WebviewWindow,
+    handoff: TearOffDragHandoff,
+) -> Option<windows_sys::Win32::Foundation::POINT> {
+    use windows_sys::Win32::{
+        Foundation::POINT,
+        UI::WindowsAndMessaging::{
+            GetCursorPos, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        },
+    };
+    let mut pt = POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut pt) } == 0 {
+        return None;
+    }
+    let outer = read_hwnd_outer_rect(hwnd)?;
+    let outer_w = (outer.right - outer.left).max(1);
+    let outer_h = (outer.bottom - outer.top).max(1);
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let (target_x, target_y) =
+        compute_tear_off_window_origin_phys((pt.x, pt.y), (outer_w, outer_h), scale, handoff);
+    if outer.left != target_x || outer.top != target_y {
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                target_x,
+                target_y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+    Some(pt)
 }
 
 #[cfg(windows)]
@@ -397,25 +566,35 @@ fn read_hwnd_client_size(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<(
 }
 
 #[cfg(windows)]
-fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindow) -> bool {
+fn prepare_detached_drag_hook_on_main_thread(
+    app_id: &str,
+    window: &WebviewWindow,
+    reveal_hidden: bool,
+    drag_handoff: Option<TearOffDragHandoff>,
+) -> bool {
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         UI::{
+            Input::KeyboardAndMouse::ReleaseCapture,
             Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                GetCursorPos, IsIconic, IsZoomed, SC_MAXIMIZE, SC_MOVE, SC_SIZE, SWP_NOSIZE,
-                WINDOWPOS, WM_CANCELMODE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
-                WM_MOVING, WM_NCDESTROY, WM_SIZING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
+                GetCursorPos, IsIconic, IsWindowVisible, IsZoomed, PostMessageW, SendMessageW,
+                SetForegroundWindow, HTCAPTION, SC_MAXIMIZE, SC_MOVE, SC_SIZE, SWP_NOSIZE,
+                WINDOWPOS, WM_APP, WM_CANCELMODE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+                WM_MOVING, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_SIZING, WM_SYSCOMMAND,
+                WM_WINDOWPOSCHANGING,
             },
         },
     };
 
     const DETACHED_DRAG_SUBCLASS_ID: usize = 0x4354_4447;
+    const WM_APP_BEGIN_TEAR_OFF_DRAG: u32 = WM_APP + 0x3447;
 
     struct DetachedDragHookState {
         app_id: String,
         window: WebviewWindow,
         pending_sys_move: bool,
+        pending_tear_off_handoff: Option<TearOffDragHandoff>,
         in_size_move: bool,
         saw_moving: bool,
         saw_sizing: bool,
@@ -433,6 +612,7 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
         sync_aero_snap_style(hwnd, &mut state.suppressed_snap_styles, false);
         state.in_size_move = false;
         state.pending_sys_move = false;
+        state.pending_tear_off_handoff = None;
         state.saw_moving = false;
         state.saw_sizing = false;
         state.emitted_move = false;
@@ -581,9 +761,33 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
                 }
             }
             WM_CANCELMODE => {
+                state.pending_tear_off_handoff = None;
                 if state.in_size_move || state.emitted_move {
                     emit_cancel_and_reset(hwnd, state);
                 }
+            }
+            WM_APP_BEGIN_TEAR_OFF_DRAG => {
+                let handoff = state.pending_tear_off_handoff.take();
+                let already_in_size_move = state.in_size_move || state.pending_sys_move;
+                let window = state.window.clone();
+                if let Some(handoff) = handoff {
+                    let decision = resolve_tear_off_handoff_action(TearOffHandoffCheckInput {
+                        primary_button_down: is_primary_mouse_button_down(),
+                        closing_for_quit: CLOSING_ALL_FOR_QUIT.load(Ordering::Acquire),
+                        window_visible: IsWindowVisible(hwnd) != 0,
+                        window_minimized: IsIconic(hwnd) != 0,
+                        already_in_size_move,
+                    });
+                    if decision == TearOffHandoffDecision::BeginNativeMove {
+                        if let Some(pt) = align_hwnd_to_live_cursor(hwnd, &window, handoff) {
+                            let _ = SetForegroundWindow(hwnd);
+                            let _ = ReleaseCapture();
+                            let lparam = pack_screen_point_lparam(pt.x, pt.y);
+                            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, lparam);
+                        }
+                    }
+                }
+                return 0;
             }
             WM_DPICHANGED => {
                 if lparam != 0 {
@@ -727,11 +931,15 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
     }
 
     let Ok(raw_hwnd) = window.hwnd() else {
+        if reveal_hidden {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
         return false;
     };
     let hwnd = raw_hwnd.0 as HWND;
     let mut existing_ref: usize = 0;
-    if unsafe {
+    let subclass_ready = if unsafe {
         GetWindowSubclass(
             hwnd,
             Some(detached_drag_subclass_proc),
@@ -740,35 +948,74 @@ fn install_detached_drag_hook_on_main_thread(app_id: &str, window: &WebviewWindo
         )
     } != 0
     {
-        return true;
+        true
+    } else {
+        let state = Box::into_raw(Box::new(DetachedDragHookState {
+            app_id: app_id.to_owned(),
+            window: window.clone(),
+            pending_sys_move: false,
+            pending_tear_off_handoff: None,
+            in_size_move: false,
+            saw_moving: false,
+            saw_sizing: false,
+            emitted_move: false,
+            in_dpi_change: false,
+            start_pos: None,
+            drag_phys_size: None,
+            last_moving_pos: None,
+            last_emitted_cursor: None,
+            suppressed_snap_styles: 0,
+        }));
+        let installed = unsafe {
+            SetWindowSubclass(
+                hwnd,
+                Some(detached_drag_subclass_proc),
+                DETACHED_DRAG_SUBCLASS_ID,
+                state as usize,
+            )
+        };
+        if installed == 0 {
+            unsafe { drop(Box::from_raw(state)) };
+            false
+        } else {
+            true
+        }
+    };
+
+    if let Some(handoff) = drag_handoff {
+        if is_primary_mouse_button_down() {
+            let _ = align_hwnd_to_live_cursor(hwnd, window, handoff);
+        }
     }
 
-    let state = Box::into_raw(Box::new(DetachedDragHookState {
-        app_id: app_id.to_owned(),
-        window: window.clone(),
-        pending_sys_move: false,
-        in_size_move: false,
-        saw_moving: false,
-        saw_sizing: false,
-        emitted_move: false,
-        in_dpi_change: false,
-        start_pos: None,
-        drag_phys_size: None,
-        last_moving_pos: None,
-        last_emitted_cursor: None,
-        suppressed_snap_styles: 0,
-    }));
-    let installed = unsafe {
-        SetWindowSubclass(
-            hwnd,
-            Some(detached_drag_subclass_proc),
-            DETACHED_DRAG_SUBCLASS_ID,
-            state as usize,
-        )
-    };
-    if installed == 0 {
-        unsafe { drop(Box::from_raw(state)) };
-        return false;
+    if reveal_hidden {
+        let _ = window.show();
+        let _ = window.set_focus();
     }
-    true
+
+    if subclass_ready {
+        let mut live_ref: usize = 0;
+        if unsafe {
+            GetWindowSubclass(
+                hwnd,
+                Some(detached_drag_subclass_proc),
+                DETACHED_DRAG_SUBCLASS_ID,
+                &mut live_ref,
+            )
+        } != 0
+            && live_ref != 0
+        {
+            let live_state = unsafe { &mut *(live_ref as *mut DetachedDragHookState) };
+            if let Some(handoff) = drag_handoff.filter(|_| is_primary_mouse_button_down()) {
+                live_state.pending_tear_off_handoff = Some(handoff);
+                unsafe {
+                    let _ = PostMessageW(hwnd, WM_APP_BEGIN_TEAR_OFF_DRAG, 0, 0);
+                }
+            } else {
+                live_state.pending_tear_off_handoff = None;
+            }
+        }
+    }
+
+    subclass_ready
 }

@@ -6,6 +6,8 @@ export interface SortableGroupData {
   group: "workspace" | "tab" | "team" | "child" | "app" | "app-owner-drop" | "app-scope-drop";
   groupKey: string;
   workspaceId?: string;
+  peerId?: string | null;
+  bindTabId?: string;
   controllerTabId?: string | null;
   appScope?: AppScope;
   targetScope?: AppScope;
@@ -47,6 +49,7 @@ export interface ReorderHandlers {
   reorderApps?: (args: {
     workspaceId: string;
     groupKey?: string;
+    peerId?: string | null;
     controllerTabId: string | null;
     orderedAppIds: string[];
   }) => void;
@@ -55,6 +58,7 @@ export interface ReorderHandlers {
     appId: string,
     controllerTabId: string | null,
     scope?: AppScope,
+    peerId?: string | null,
   ) => void;
 }
 
@@ -71,10 +75,26 @@ function commitAppDrag(
   overData: SortableEventData,
   handlers: ReorderHandlers,
 ): void {
+  const activePeerId = activeData.peerId ?? null;
+  const overPeerId = overData.peerId ?? null;
+  if (activePeerId !== overPeerId) return;
   const workspaceId = activeData.workspaceId ?? "";
   const appId = rawId(activeId);
   const currentController = activeData.controllerTabId ?? null;
   const currentScope = resolveDragAppScope(activeData);
+  const invokeBind = (
+    targetWorkspaceId: string,
+    controllerTabId: string | null,
+    scope?: AppScope,
+  ) => {
+    if (activePeerId) {
+      handlers.onBindApp?.(targetWorkspaceId, appId, controllerTabId, scope, activePeerId);
+    } else if (scope !== undefined) {
+      handlers.onBindApp?.(targetWorkspaceId, appId, controllerTabId, scope);
+    } else {
+      handlers.onBindApp?.(targetWorkspaceId, appId, controllerTabId);
+    }
+  };
 
   if (overData.group === "app" && overData.groupKey === activeData.groupKey) {
     if (workspaceId && overData.workspaceId && overData.workspaceId !== workspaceId) return;
@@ -87,6 +107,7 @@ function commitAppDrag(
     handlers.reorderApps?.({
       workspaceId,
       groupKey: activeData.groupKey,
+      ...(activePeerId ? { peerId: activePeerId } : {}),
       controllerTabId: currentController,
       orderedAppIds: reordered.map(rawId),
     });
@@ -98,7 +119,7 @@ function commitAppDrag(
     if (!targetScope) return;
     if (currentScope && sameAppScope(currentScope, targetScope)) return;
     const targetController = targetScope.kind === "tab" ? targetScope.tab_id : null;
-    handlers.onBindApp?.(overData.workspaceId ?? workspaceId, appId, targetController, targetScope);
+    invokeBind(overData.workspaceId ?? workspaceId, targetController, targetScope);
     return;
   }
 
@@ -106,7 +127,7 @@ function commitAppDrag(
     const targetWorkspaceId = overData.workspaceId ?? rawId(overId);
     if (workspaceId && targetWorkspaceId !== workspaceId) return;
     if (currentController !== null) {
-      handlers.onBindApp?.(targetWorkspaceId, appId, null, { kind: "general" });
+      invokeBind(targetWorkspaceId, null, { kind: "general" });
     }
     return;
   }
@@ -116,23 +137,23 @@ function commitAppDrag(
     const targetController = overData.controllerTabId ?? (targetScope?.kind === "tab" ? targetScope.tab_id : null);
     if (targetScope) {
       if (!currentScope || !sameAppScope(currentScope, targetScope)) {
-        handlers.onBindApp?.(overData.workspaceId ?? workspaceId, appId, targetController, targetScope);
+        invokeBind(overData.workspaceId ?? workspaceId, targetController, targetScope);
       }
       return;
     }
     if (workspaceId && overData.workspaceId && overData.workspaceId !== workspaceId) return;
     if (currentController !== targetController) {
-      handlers.onBindApp?.(workspaceId, appId, targetController);
+      invokeBind(workspaceId, targetController);
     }
     return;
   }
 
   if (overId.startsWith(TAB_PREFIX) && overData.canBindApp !== false) {
-    const targetTabId = rawId(overId);
+    const targetTabId = overData.bindTabId ?? rawId(overId);
     if (!targetTabId) return;
     const targetScope: AppScope = { kind: "tab", tab_id: targetTabId };
     if (currentController !== targetTabId || (currentScope && !sameAppScope(currentScope, targetScope))) {
-      handlers.onBindApp?.(overData.workspaceId ?? workspaceId, appId, targetTabId, targetScope);
+      invokeBind(overData.workspaceId ?? workspaceId, targetTabId, targetScope);
     }
   }
 }

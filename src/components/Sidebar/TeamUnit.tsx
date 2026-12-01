@@ -36,6 +36,7 @@ import { useProviderModelUsage } from "../../hooks/useProviderModelUsage";
 import { formatModelUsage, hasModelUsage, usageForModel } from "../../lib/modelGroups";
 import { remoteTeamName } from "./remoteOwnership";
 import { useAppScopeDrop } from "../Apps/useAppScopeDrop";
+import type { AppScope } from "../../lib/workspaceApps";
 import { TeamMachinePill, useTeamMachine } from "./RemoteTabPresentation";
 
 export interface SidebarTeamActions {
@@ -445,6 +446,8 @@ export interface TeamUnitProps {
   workspaceName?: string;
   tabs: Record<string, Tab>;
   appsSection?: ReactNode;
+  appDropScope?: AppScope;
+  appDropPeerId?: string | null;
   managers: ReactNode;
   managerCount: number;
   workers: ReactNode;
@@ -491,6 +494,8 @@ export function TeamUnit({
   workspaceName,
   tabs,
   appsSection,
+  appDropScope,
+  appDropPeerId,
   managers,
   managerCount,
   workers,
@@ -553,10 +558,16 @@ export function TeamUnit({
   useEffect(() => setName(team.name?.trim() || "Team"), [team.name]);
 
   const headerRef = useRef<HTMLDivElement>(null);
-  const appDrop = useAppScopeDrop({ kind: "team", team_id: team.id }, team.workspace_id, Boolean(team.remote_peer_id || team.locked), () => {
-    setExpanded(true);
-    persistTeamDisclosureState(team.id, { expanded: true });
-  });
+  const appDrop = useAppScopeDrop(
+    appDropScope ?? { kind: "team", team_id: team.id },
+    team.workspace_id,
+    Boolean(team.locked || (team.remote_peer_id && !appDropPeerId)),
+    () => {
+      setExpanded(true);
+      persistTeamDisclosureState(team.id, { expanded: true });
+    },
+    appDropPeerId,
+  );
 
   const toggleExpanded = () => {
     setExpanded((current) => {

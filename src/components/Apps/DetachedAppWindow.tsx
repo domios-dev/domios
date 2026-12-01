@@ -42,6 +42,19 @@ function sanitizeInitialTitle(raw: string | null | undefined): string {
   return trimmed;
 }
 
+function readInitialDetachedTitle(): string {
+  if (typeof window !== "undefined") {
+    const injected = (window as { __CODETERM_DETACHED_APP__?: { title?: string } })
+      .__CODETERM_DETACHED_APP__?.title;
+    const cleanInjected = sanitizeInitialTitle(injected);
+    if (cleanInjected) return cleanInjected;
+  }
+  if (typeof document !== "undefined") {
+    return sanitizeInitialTitle(document.title);
+  }
+  return "";
+}
+
 export function DetachedAppWindow({
   appId,
   workspaceId,
@@ -53,9 +66,7 @@ export function DetachedAppWindow({
   const liveFrameState = useWindowFrameState();
   const [muxSnapshot, setMuxSnapshot] = useState<MuxStateSnapshot | null>(null);
   const [appOverride, setAppOverride] = useState<ActiveAppInstance | null>(null);
-  const [initialWindowTitle, setInitialWindowTitle] = useState<string>(() =>
-    typeof document !== "undefined" ? sanitizeInitialTitle(document.title) : "",
-  );
+  const [initialWindowTitle, setInitialWindowTitle] = useState<string>(readInitialDetachedTitle);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
   const closingRef = useRef(false);
 

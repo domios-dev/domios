@@ -109,11 +109,13 @@ export function appCardTarget(
   id: string,
   data: SortableGroupData | undefined,
   source?: AppCardSource,
-  options?: { allowSameScope?: boolean },
+  options?: { allowSameScope?: boolean; peerId?: string | null },
 ): AppScope | undefined {
   if (!data) return;
+  if ((options?.peerId ?? null) !== (data.peerId ?? null)) return;
+  const tabId = data.bindTabId ?? id.slice(4);
   const scope: AppScope | undefined = id.startsWith("tab:") && data.canBindApp !== false
-    ? { kind: "tab", tab_id: id.slice(4) }
+    ? { kind: "tab", tab_id: tabId }
     : data.group === "app-scope-drop" ? data.targetScope
     : data.group === "app-owner-drop" ? { kind: "general" } : undefined;
   if (scope && source?.app.source?.kind === "builtin" && source.app.source.id === "live-transcript" && scope.kind !== "tab") {
@@ -132,7 +134,8 @@ export function appCardDropError(source: AppCardSource, rollbackFailed = false):
 export interface AppCardDragData {
   group: "app-card";
   source: AppCardSource;
-  onDrop: (scope: AppScope, workspaceId?: string, onSuccess?: () => void) => void;
+  peerId?: string | null;
+  onDrop: (scope: AppScope, workspaceId?: string, onSuccess?: () => void, peerId?: string | null) => void;
 }
 
 export function isAppCardDrag(data: unknown): data is AppCardDragData {

@@ -206,7 +206,10 @@ describe("team plan view shell", () => {
       updated_at: 1000,
     };
     __setWorkspaceAppsClientForTest({
-      list: vi.fn(async () => ({ active: [], saved: [bundledSaved, savedTeamApp, generalApp] })),
+      list: vi.fn(async () => ({
+        active: launchSpy.mock.calls.length > 0 ? [launchedInstance] : [],
+        saved: [bundledSaved, savedTeamApp, generalApp],
+      })),
       launch: launchSpy,
       close: closeSpy,
     });
