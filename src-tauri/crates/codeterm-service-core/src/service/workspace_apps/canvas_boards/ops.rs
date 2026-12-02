@@ -101,6 +101,8 @@ pub enum CanvasBoardOp {
         markdown: Option<String>,
         #[serde(default)]
         html: Option<String>,
+        #[serde(default)]
+        src: Option<String>,
         #[serde(default, deserialize_with = "deserialize_double_option")]
         title: Option<Option<String>>,
         #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -399,6 +401,7 @@ fn apply_single_op(
             id,
             markdown,
             html,
+            src,
             title,
             label,
             meta,
@@ -440,6 +443,17 @@ fn apply_single_op(
                     ));
                 }
                 obj.insert("html".to_string(), Value::String(markup.clone()));
+            }
+            if let Some(path) = src {
+                if !matches!(
+                    obj.get("kind").and_then(Value::as_str),
+                    Some("image" | "page" | "document" | "audio" | "video" | "model3d")
+                ) {
+                    return Err(CanvasBoardError::BadRequest(
+                        "Only src-backed items accept src updates".into(),
+                    ));
+                }
+                obj.insert("src".to_string(), Value::String(path.clone()));
             }
             if let Some(opt_title) = title {
                 match opt_title {

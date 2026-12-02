@@ -183,6 +183,11 @@ pub(crate) const DOCS: &[EmbeddedDoc] = &[
         "../../../prod-docs/APP-AUTHORING.md"
     ),
     doc!(
+        "CANVAS",
+        "Collaborative Canvas boards (domios.canvas/2): domios canvas CLI, multi-agent regions, revisioned ops and all 9 item kinds",
+        "../../../prod-docs/CANVAS.md"
+    ),
+    doc!(
         "MESH",
         "Peer discovery, trust, and remote routing",
         "../../../prod-docs/MESH.md"

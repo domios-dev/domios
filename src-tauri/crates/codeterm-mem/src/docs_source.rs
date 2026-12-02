@@ -111,6 +111,7 @@ const DOCS: &[EmbeddedDoc] = embedded_docs![
     "SURFACES",
     "WORKSPACE-APPS",
     "APP-AUTHORING",
+    "CANVAS",
     "MESH",
     "MESH-SERVICES",
     "MEMORY",

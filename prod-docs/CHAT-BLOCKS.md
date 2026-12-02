@@ -53,7 +53,7 @@ say a plugin is installed when its card shows otherwise.
 | `<ds-job ref="JOB_ID_OR_NAME" />` | Show a Cron or Blueprint with its schedule and last result, and Run now, Pause or Resume. |
 | `<ds-checklist id="getting-started" />` | Show a setup checklist whose steps tick themselves; `getting-started` for a new user. |
 | `<ds-tasks plan="pl_example" />` | Show plan tasks grouped by status, live from the plan. |
-| `<ds-canvas src="ABSOLUTE_PATH.canvas.json" />` | Show images, media, 3D, compare, HTML cards and notes together on a board kept in a file that agents and the owner both edit. |
+| `<ds-canvas src="ABSOLUTE_PATH.canvas.json" />` | Show a read-only `domios.canvas/2` snapshot of images, media, 3D, compare, HTML cards and notes; use `domios canvas` (`domios docs CANVAS`) for live collaborative boards. |
 | `<ds-audio src="ABSOLUTE_PATH" label="..." meta="..." />` | Play an audio clip or voice audition inline with Range streaming. |
 | `<ds-video src="ABSOLUTE_PATH" poster="..." label="..." meta="..." />` | Play a video render inline with Range streaming, offscreen auto-pause and side inspector. |
 | `<ds-model3d src="ABSOLUTE_PATH.glb" poster="..." clip="..." label="..." meta="..." />` | Preview an animated 3D `.glb` model with click-to-mount WebGL, NLA clips and side inspector. |
@@ -265,10 +265,10 @@ private paths still apply to them. The file also appears in the tab's file
 list.
 
 `<ds-canvas>` blocks in chat are read-only snapshots. For live interactive
-editing and multi-agent collaboration, launch the preinstalled Core Canvas App
-(`domios app launch canvas --scope team|tab|general`) and mutate boards through
-the sole daemon-serialized ops API (`POST /api/canvas/boards/{id}/ops` with
-`expected_revision` / `If-Match`, `POST /api/canvas/boards/{id}/regions/claim`,
+editing and multi-agent collaboration, use `domios canvas` (`domios docs CANVAS`)
+or launch the preinstalled Core Canvas App (`domios app launch canvas --scope team|tab|general`).
+Mutations flow exclusively through the daemon-serialized ops API (`POST /api/canvas/boards/{id}/ops`
+with `expected_revision` / `If-Match`, `POST /api/canvas/boards/{id}/regions/claim`,
 and `GET /api/canvas/boards/{id}/export`). Stale revisions return `409 Conflict`
 with `{ current_revision, board }`, cross-agent mutations return `403 region_owned_by_another_tab`,
 and committed ops stream immediately to open Canvas App views over SSE.
@@ -406,4 +406,4 @@ leases instead of base64-in-DOM or Bearer tokens in URLs.
 - **Mesh streaming:** Remote Mesh tabs stream passive media on demand with Range header forwarding
   and chunked piping (no full-file buffering or upfront cross-host copy required).
 
-<!-- revision: 22 -->
+<!-- revision: 23 -->

@@ -57,6 +57,7 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(local_owner_routes)
         .merge(owner_routes)
         .route("/api/apps", get(list_apps))
+        .route("/api/apps/saved/{slug}/docs", get(get_saved_app_docs))
         .route("/api/apps/open", post(open_app))
         .route("/api/apps/launch", post(launch_app))
         .route("/api/apps/fork", post(fork_app))
@@ -334,6 +335,21 @@ async fn launch_app(
     run_blocking(move || {
         svc.workspace_apps()
             .launch(&svc, tab_id.as_deref(), req, api_port)
+    })
+    .await
+}
+
+async fn get_saved_app_docs(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        svc.workspace_apps()
+            .read_app_docs(&svc, tab_id.as_deref(), &slug)
     })
     .await
 }

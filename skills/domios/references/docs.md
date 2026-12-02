@@ -34,6 +34,7 @@ Read one whole document with the command below. The installed CLI lists the curr
 - `domios docs SURFACES` — Plugin surface tabs: declaring, opening and closing app tabs.
 - `domios docs WORKSPACE-APPS` — Workspace Apps: `domios app` CLI, exclusive controller protocol, and `window.domios` JS bridge.
 - `domios docs APP-AUTHORING` — Agent-first Workspace App guide: ops API, CLI, discovery, adapters, UI rules, lifecycle, and tests.
+- `domios docs CANVAS` — Collaborative Canvas boards (`domios.canvas/2`): `domios canvas` CLI, multi-agent regions, revisioned ops, and all 9 item kinds.
 - `domios docs MESH` — Peer discovery, trust, and remote routing.
 - `domios docs MESH-SERVICES` — Mesh service registry, health, and peer management.
 - `domios docs MEMORY` — Persistent memory, search, and graph behavior.
@@ -63,4 +64,4 @@ Read one whole document with the command below. The installed CLI lists the curr
 - `domios docs CLI-GUIDE` — Domios CLI capability map, environment contract, and hard invariants.
 - `domios docs CHILD-PTY` — Interactive child PTY recovery procedure for prompt-bound or missing-ACK launches.
 
-<!-- revision: 14 -->
+<!-- revision: 15 -->

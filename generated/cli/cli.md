@@ -540,6 +540,12 @@ Close a running Workspace App (stops managed backend and wipes managed ephemeral
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 
+#### `domios app docs`
+
+Print the bundled SKILL.md documentation for an installed Workspace App (core, bundled, imported, or fork)
+
+- `<slug>` — Installed Workspace App slug
+
 #### `domios app fork`
 
 Fork an existing saved or bundled Workspace App into an editable local copy
@@ -961,7 +967,56 @@ Open or reuse a tab's Telegram topic and print where to find it
 
 #### `domios canvas`
 
-Canvas control commands
+Canvas boards (domios.canvas/2) and plan-canvas focus/filter controls
+
+#### `domios canvas add`
+
+Add an item to a Canvas board through the revisioned ops API
+
+- `--after` — Absolute after-image path for compare items (requires --before)
+- `--before` — Absolute before-image path for compare items (requires --after)
+- `<board_id>` — Target Canvas board ID
+- `--clip` — Optional initial animation clip name for model3d items
+- `--h` — Item height in canvas pixels
+- `--html` — Sandboxed HTML markup for html items
+- `--id` — Optional stable item ID (1..=64 ASCII letters, digits, '_' or '-')
+- `--kind` — Item kind (image, html, page, document, note, audio, video, model3d, compare)
+- `--label` — Optional short label for media or compare items
+- `--markdown` — Markdown body for note items
+- `--meta` — Optional metadata line for media or compare items
+- `--poster` — Optional absolute poster image path for video or model3d items
+- `--region` — Target region ID (agents default to their own region, auto-claiming if needed)
+- `--revision` — Expected board revision (omit to fetch current revision first)
+- `--src` — Absolute file path for image, page, document, audio, video, or model3d items
+- `--title` — Optional display title shown on the item card
+- `--w` — Item width in canvas pixels
+- `--x` — Item X coordinate in canvas pixels (provide together with --y)
+- `--y` — Item Y coordinate in canvas pixels (provide together with --x)
+
+#### `domios canvas boards`
+
+List Canvas boards visible in your scope
+
+- `--scope` — Filter by board scope (tab, team, or general)
+- `--tab` — Filter by tab ID
+- `--team` — Filter by team ID
+
+#### `domios canvas create`
+
+Create a new collaborative Canvas board (domios.canvas/2)
+
+- `--open` — Launch or focus the Canvas app on the created board
+- `--scope` — Target board scope (tab, team, or general; defaults to caller's Team, General, or Tab)
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--title` — Optional board display title
+
+#### `domios canvas export`
+
+Export a Canvas board as a standalone domios.canvas/2 JSON file
+
+- `<board_id>` — Target Canvas board ID
+- `--out` — Destination absolute path ending in .canvas.json
 
 #### `domios canvas filter`
 
@@ -976,6 +1031,66 @@ Focus the open canvas on a task, tab, or plan
 - `--plan`
 - `--tab`
 - `--task`
+
+#### `domios canvas list`
+
+List items and regions on a Canvas board
+
+- `<board_id>` — Target Canvas board ID
+- `--region` — Filter items by region ID
+
+#### `domios canvas move`
+
+Move or resize an item on a Canvas board
+
+- `<board_id>` — Target Canvas board ID
+- `--h` — Optional new height in canvas pixels
+- `<item_id>` — Target item ID
+- `--revision` — Expected board revision (omit to fetch current revision first)
+- `--w` — Optional new width in canvas pixels
+- `--x` — New X coordinate in canvas pixels
+- `--y` — New Y coordinate in canvas pixels
+
+#### `domios canvas open`
+
+Launch or focus the Canvas app, optionally opening a specific board
+
+- `<board_id>` — Optional board ID to focus in the Canvas app
+- `--scope` — Target app scope (tab, team, or general)
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+
+#### `domios canvas region`
+
+Claim or resize your named collaborative region on a Canvas board
+
+- `<board_id>` — Target Canvas board ID
+- `--h` — Region height in canvas pixels
+- `--name` — Display name for your region (defaults to your tab title)
+- `--revision` — Optional optimistic-concurrency board revision check
+- `--w` — Region width in canvas pixels
+- `--x` — Region X coordinate in canvas pixels (omit to auto-place)
+- `--y` — Region Y coordinate in canvas pixels (omit to auto-place)
+
+#### `domios canvas remove`
+
+Remove an item from a Canvas board
+
+- `<board_id>` — Target Canvas board ID
+- `<item_id>` — Target item ID
+- `--revision` — Expected board revision (omit to fetch current revision first)
+
+#### `domios canvas update`
+
+Update an item's title or content on a Canvas board
+
+- `<board_id>` — Target Canvas board ID
+- `--html` — Updated sandboxed HTML body for html items
+- `<item_id>` — Target item ID
+- `--markdown` — Updated Markdown body for note items
+- `--revision` — Expected board revision (omit to fetch current revision first)
+- `--src` — Updated absolute file path for src-backed items
+- `--title` — Updated item title
 
 #### `domios capabilities`
 

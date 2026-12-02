@@ -507,6 +507,11 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
             ),
             body: None,
         }),
+        AppAction::Docs { slug } => Ok(AppRequest {
+            method: "GET",
+            path: format!("/api/apps/saved/{}/docs", urlencoding::encode(slug)),
+            body: None,
+        }),
         AppAction::Close { app_id } => Ok(AppRequest {
             method: "DELETE",
             path: format!("/api/apps/{}", urlencoding::encode(app_id)),
@@ -1010,6 +1015,10 @@ fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
                 lines
             }
         }
+        AppAction::Docs { .. } => match value.get("content").and_then(Value::as_str) {
+            Some(content) => vec![content.trim_end().to_string()],
+            None => vec!["(no SKILL.md bundled)".to_string()],
+        },
         AppAction::Close { app_id } => {
             let id = str_field(value, "app_id").unwrap_or(app_id);
             vec![format!("Closed {id}")]

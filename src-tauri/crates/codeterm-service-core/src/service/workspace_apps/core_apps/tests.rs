@@ -363,6 +363,24 @@ fn core_apps_refuse_in_place_mutations_and_fork_extracts_editable_local_copy() {
     assert!(expected_dir.join("SKILL.md").is_file());
     assert!(expected_dir.join(store::MANIFEST_FILE).is_file());
 
+    // Both the embedded core app and the forked copy serve their bundled SKILL.md via read_app_docs.
+    let core_doc = registry
+        .read_app_docs(&fixture.service, None, "canvas")
+        .expect("read core app SKILL.md");
+    assert_eq!(core_doc["slug"], "canvas");
+    assert!(core_doc["content"]
+        .as_str()
+        .unwrap()
+        .contains("# Canvas Skill"));
+    let fork_doc = registry
+        .read_app_docs(&fixture.service, None, "my-canvas")
+        .expect("read forked app SKILL.md");
+    assert_eq!(fork_doc["slug"], "my-canvas");
+    assert!(fork_doc["content"]
+        .as_str()
+        .unwrap()
+        .contains("# Canvas Skill"));
+
     // Forked local copy is editable and deletable.
     registry
         .delete_saved(&fixture.service, None, None, "my-canvas")

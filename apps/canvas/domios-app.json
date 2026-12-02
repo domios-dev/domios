@@ -3,7 +3,19 @@
   "slug": "canvas",
   "title": "Canvas",
   "icon": "layout",
-  "description": "Shared visual canvas for images, HTML, pages, documents, notes, audio, video, 3D models, and comparisons.",
+  "description": "Visual board for images, HTML, docs, notes, media, 3D, and compare.",
+  "audience": "managers",
+  "when": [
+    "visual boards",
+    "side-by-side comparisons",
+    "design reviews",
+    "moodboards",
+    "sharing images, HTML, docs, notes, video, or 3D across a Team or privately"
+  ],
+  "cli": {
+    "command": "domios canvas",
+    "help": "domios canvas --help"
+  },
   "open_handles": ["board"],
   "skill": "canvas",
   "revision": 2,
