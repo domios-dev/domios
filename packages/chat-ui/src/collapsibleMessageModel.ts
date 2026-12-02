@@ -10,12 +10,16 @@ export function shouldCollapseMessage(
   return Number.isFinite(contentHeight) && contentHeight > maxHeightPx + 1;
 }
 
-export function collapsibleBodyLayout(maxHeightPx: number, collapsed: boolean): CSSProperties {
-  if (!collapsed) return {};
-  const fadeMask = `linear-gradient(to bottom, black calc(100% - ${ASSISTANT_MESSAGE_FADE_HEIGHT_PX}px), transparent)`;
-  return {
+export function collapsibleBodyLayout(maxHeightPx: number, collapsed: boolean, capHeight = collapsed): CSSProperties {
+  if (!collapsed && !capHeight) return {};
+  const layout: CSSProperties = {
     maxHeight: `${maxHeightPx}px`,
     overflowY: "hidden",
+  };
+  if (!collapsed) return layout;
+  const fadeMask = `linear-gradient(to bottom, black calc(100% - ${ASSISTANT_MESSAGE_FADE_HEIGHT_PX}px), transparent)`;
+  return {
+    ...layout,
     maskImage: fadeMask,
     WebkitMaskImage: fadeMask,
   };

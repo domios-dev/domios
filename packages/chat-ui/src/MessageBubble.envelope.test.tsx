@@ -237,3 +237,81 @@ for (const pasted of [false, true]) {
     }
   });
 }
+
+test("routed frames with peer/mesh attributes and from=mesh render as inbound cards, never raw bubbles", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const cases: Array<{ id: string; raw: string; segments: MessageSegment[]; expectedSender: string }> = [
+    {
+      id: "tab-peer-nested-tip",
+      raw: '<domios from="tab" label="OpaquePeer" tab="a1b2c3d4" peer="peer-opaque">**Opaque bold** <tip>outer <tip>inner</tip></tip></domios>',
+      segments: [{
+        type: "frame",
+        kind: "tab",
+        from: "tab",
+        attrs: { from: "tab", label: "OpaquePeer", tab: "a1b2c3d4", peer: "peer-opaque" },
+        body: "**Opaque bold**",
+        tip: "outer <tip>inner</tip>",
+      }],
+      expectedSender: "OpaquePeer",
+    },
+    {
+      id: "from-mesh-labeled",
+      raw: '<domios from="mesh" peer="peer-opaque" label="OpaqueMesh" tab="b2c3d4e5">**Mesh bold** <tip>opaque-tip</tip></domios>',
+      segments: [{
+        type: "frame",
+        kind: "mesh",
+        from: "mesh",
+        attrs: { from: "mesh", peer: "peer-opaque", label: "OpaqueMesh", tab: "b2c3d4e5" },
+        body: "**Mesh bold**",
+        tip: "opaque-tip",
+      }],
+      expectedSender: "OpaqueMesh",
+    },
+  ];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    for (const item of cases) {
+      const [entry] = enrichTimelineItems(
+        [{ kind: "message", message: { id: item.id, type: "user", content: item.raw, segments: item.segments } }],
+        new WeakMap(),
+      );
+      await act(async () => root.render(<MessageBubble key={item.id} message={entry.msg} origin={entry.origin} />));
+      const card = host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"]');
+      expect(card).not.toBeNull();
+      expect(card?.textContent).toContain(`Received from ${item.expectedSender}`);
+      expect(host.querySelector('[data-testid="user-bubble-row"]')).toBeNull();
+      expect(host.querySelector("strong")).not.toBeNull();
+      expect(host.textContent).not.toContain("<domios");
+      expect(host.textContent).not.toContain("<tip>");
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("deferred parsePending user rows render a neutral skeleton without raw markup", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    const pending: NormalizedChatMessage = {
+      id: "pending-user",
+      type: "user",
+      content: "",
+      parsePending: true,
+    };
+    await act(async () => root.render(<MessageBubble message={pending} />));
+    const skeleton = host.querySelector<HTMLElement>('[data-testid="chat-parse-skeleton"]');
+    expect(skeleton).not.toBeNull();
+    expect(skeleton?.getAttribute("role")).toBe("status");
+    expect(host.querySelector('[data-testid="user-bubble-row"]')).toBeNull();
+    expect(host.textContent).not.toContain("<domios");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

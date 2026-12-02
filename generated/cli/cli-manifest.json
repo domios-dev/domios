@@ -18195,6 +18195,34 @@
           "subcommands": []
         },
         {
+          "name": "export",
+          "about": "Export an installed plugin as a portable `.dompl` package archive",
+          "aliases": [],
+          "args": [
+            {
+              "name": "id",
+              "positional": true,
+              "required": true,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Installed plugin id to export",
+              "aliases": []
+            },
+            {
+              "name": "out",
+              "positional": false,
+              "required": false,
+              "value_name": "FILE",
+              "possible_values": [],
+              "default": null,
+              "help": "Output `.dompl` file path (defaults to `./<id>.dompl` in the current directory)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "get",
           "about": "Show a plugin's agent-facing config and guidance: its config.yaml, settings schema, secret field presence, configHelp, agent verbs, agent guide, and installed/configured/reload state",
           "aliases": [],
@@ -18207,6 +18235,34 @@
               "possible_values": [],
               "default": null,
               "help": null,
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "import",
+          "about": "Preview or install a portable `.dompl` plugin package (requires explicit owner consent with `--accept`)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "accept",
+              "positional": false,
+              "required": false,
+              "value_name": "ACCEPT",
+              "possible_values": [],
+              "default": null,
+              "help": "Confirm and install the validated plugin (owner-only; agents can preview but never accept)",
+              "aliases": []
+            },
+            {
+              "name": "file",
+              "positional": true,
+              "required": true,
+              "value_name": "FILE",
+              "possible_values": [],
+              "default": null,
+              "help": "Path to the `.dompl` package file",
               "aliases": []
             }
           ],

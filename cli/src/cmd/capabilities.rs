@@ -214,8 +214,9 @@ fn render_apps(value: &Value) -> String {
 }
 
 pub fn render(value: &Value) -> String {
-    let mut header = render_plugins(value);
-    header.push_str(&render_apps(value));
+    // Apps lead so `capabilities | head` keeps them as the plugin list grows.
+    let mut header = render_apps(value);
+    header.push_str(&render_plugins(value));
     let Some(methods) = value
         .get("methods")
         .and_then(Value::as_array)

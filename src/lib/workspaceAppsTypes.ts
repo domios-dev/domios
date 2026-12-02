@@ -93,6 +93,82 @@ export interface DomappImportResponse {
   instance?: ActiveAppInstance | null;
 }
 
+export interface PluginPermissionSummary {
+  category: "network" | "secrets" | "receivers" | "agent_runtime" | "host_io" | string;
+  key: string;
+  label: string;
+  details?: string[];
+}
+
+export interface PluginBundledAppPreview {
+  slug: string;
+  title: string;
+  description: string;
+  icon: string;
+  entry: string;
+  has_backend: boolean;
+  backend_command?: string | null;
+}
+
+export interface DomplImportPreview {
+  format: string;
+  id: string;
+  version: string;
+  display_name: string;
+  description?: string | null;
+  license?: string | null;
+  homepage?: string | null;
+  entry: string;
+  host_api?: number | null;
+  min_codeterm?: string | null;
+  host_version: string;
+  compatible: boolean;
+  compatibility_error?: string | null;
+  already_installed: boolean;
+  installed_version?: string | null;
+  requires_reload: boolean;
+  unsigned: boolean;
+  capabilities?: string[];
+  agent_verbs?: string[];
+  sensitive_permissions?: PluginPermissionSummary[];
+  bundled_apps?: PluginBundledAppPreview[];
+  content_hash: string;
+  file_hash: string;
+  exported_by: string;
+  file_count: number;
+  total_bytes: number;
+  doc_source?: string | null;
+  doc_preview?: string | null;
+  warnings?: string[];
+  consent: DomappImportConsent;
+}
+
+export interface DomplExportResponse {
+  id: string;
+  version: string;
+  filename: string;
+  path?: string | null;
+  content_hash: string;
+  file_hash: string;
+  exported_by: string;
+  size_bytes: number;
+  file_count: number;
+  archive_base64?: string | null;
+}
+
+export interface DomplImportResponse {
+  id: string;
+  version: string;
+  display_name: string;
+  path: string;
+  content_hash: string;
+  file_hash: string;
+  exported_by: string;
+  reload_required: boolean;
+  bundled_apps?: string[];
+  agent_verbs?: string[];
+}
+
 export type WorkspaceAppSource =
   | { kind: "dir"; path: string; entry?: string }
   | { kind: "url"; url: string; watch_path?: string }
@@ -267,6 +343,40 @@ export interface WorkspaceAppPlacementEvent {
   peerId?: string | null;
 }
 
+export interface WorkspaceAppDropProgressEvent {
+  app_id: string;
+  drop_id: string;
+  phase: string;
+  file_index: number;
+  file_count: number;
+  file_name: string;
+  bytes_copied: number;
+  total_bytes: number;
+  file_bytes_copied: number;
+  file_total_bytes: number;
+}
+
+export type RevealWorkspaceAppPathResult =
+  | { ok: true; path: string }
+  | { ok: false; error: string; message: string };
+
+export interface WorkspaceAppDroppedFile {
+  path: string;
+  name: string;
+  size: number;
+  mime: string;
+}
+
+export type DropWorkspaceAppFilesResult =
+  | { ok: true; drop_id: string; files: WorkspaceAppDroppedFile[] }
+  | {
+      ok: false;
+      drop_id?: string;
+      error: string;
+      message: string;
+      total_bytes?: number;
+      max_bytes?: number;
+    };
 export interface AppsIndicator {
   count: number;
   running: number;
@@ -299,6 +409,12 @@ export interface WorkspaceAppsClient {
     file: File | Blob,
     options?: { slug?: string; scope?: AppScope; workspaceId?: string; launch?: boolean; decisionId?: string },
   ): Promise<DomappImportResponse>;
+  revealPath?(appId: string, path: string): Promise<RevealWorkspaceAppPathResult>;
+  dropFiles?(
+    appId: string,
+    paths: string[],
+    options?: { dropId?: string; maxBytes?: number },
+  ): Promise<DropWorkspaceAppFilesResult>;
   localOrigin(): Promise<string>;
 }
 

@@ -1004,129 +1004,152 @@ async fn core_app_routes_expose_core_origin_refuse_mutations_403_and_fork_extrac
     assert_eq!(forked["saved_app"]["forked_from"]["slug"], "canvas");
 }
 
-#[tokio::test]
-async fn app_placement_authority_accepts_controller_and_owner_and_refuses_foreign_and_worker() {
-    let h = setup();
-    // Mark tab_b as a Worker to prove Workers receive no new placement access.
-    if let Some(tab) = h.fixture.service.mux.write().get_tab_mut(&h.tab_b) {
-        tab.role = Some(codeterm_service_core::multiplexer::types::AgentRole::Worker);
-    }
+#[path = "placement_tests.rs"]
+mod placement_tests;
 
-    // Tab A opens its own tab-scoped app.
+#[tokio::test]
+async fn reveal_path_and_drop_files_routes_enforce_local_owner_roots_and_drop_caps() {
+    use codeterm_service_core::mesh::crown::{sign_request_with_origin, AuthenticatedOrigin};
+
+    let h = setup();
+    let owner_mesh_token = sign_request_with_origin(
+        &h.peer_private_key,
+        "remote-peer",
+        AuthenticatedOrigin::Owner,
+    )
+    .unwrap();
+
     let (status, opened) = send_json(
         &h.state,
         Method::POST,
         "/api/apps/open",
-        Some(&h.tab_a_token),
+        Some(OWNER_TOKEN),
         Some(json!({
-            "title": "Dockable Tool",
-            "icon": "layout",
-            "description": "Placement test app",
-            "html": "<h1>dockable</h1>"
+            "workspace_id": h.ws_id,
+            "scope": { "kind": "general" },
+            "title": "Media Studio",
+            "icon": "film",
+            "description": "Local media reveal and drop test",
+            "html": "<html><body>Studio</body></html>"
         })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "open failed: {opened}");
-    let app_id = opened["app_id"].as_str().expect("app_id").to_string();
+    let app_id = opened["app_id"].as_str().unwrap().to_string();
+    let app_dir = std::path::PathBuf::from(opened["source"]["path"].as_str().unwrap());
+    let clip_path = app_dir.join("clip.mp4");
+    std::fs::write(&clip_path, b"video-bytes").unwrap();
 
-    // Controller tab A can dock into all four zones, focus, and undock to floating/tab.
-    for zone in ["top", "bottom", "bottom-right", "right"] {
-        let (st, resp) = send_json(
+    // Outside-root file in a separate temp directory.
+    let outside = tempfile::tempdir().unwrap();
+    let outside_file = outside.path().join("outside.png");
+    std::fs::write(&outside_file, b"image-bytes").unwrap();
+
+    // Agents and remote owner Mesh are refused with 403 local_owner_only on both routes.
+    for token in [h.tab_a_token.as_str(), owner_mesh_token.as_str()] {
+        let (status, body) = send_json(
             &h.state,
             Method::POST,
-            &format!("/api/apps/{app_id}/dock"),
-            Some(&h.tab_a_token),
-            Some(json!({ "zone": zone })),
+            &format!("/api/apps/{app_id}/reveal-path"),
+            Some(token),
+            Some(json!({ "path": clip_path.to_string_lossy() })),
         )
         .await;
-        assert_eq!(st, StatusCode::OK, "dock {zone} failed: {resp}");
-        assert_eq!(resp["ok"], true);
-        assert_eq!(resp["action"], "dock");
-        assert_eq!(resp["zone"], zone);
-        assert_eq!(resp["actor"], "agent");
-        assert_eq!(resp["caller_tab_id"], h.tab_a);
-        assert_eq!(resp["reopen_collapsed"], true);
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "local_owner_only");
+
+        let (status, body) = send_json(
+            &h.state,
+            Method::POST,
+            &format!("/api/apps/{app_id}/drop-files"),
+            Some(token),
+            Some(json!({ "paths": [outside_file.to_string_lossy()] })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "local_owner_only");
     }
 
-    let (st, resp) = send_json(
+    // Local owner reveal succeeds inside root and refuses outside root / traversal.
+    let (status, ok_reveal) = send_json(
         &h.state,
         Method::POST,
-        &format!("/api/apps/{app_id}/focus"),
-        Some(&h.tab_a_token),
-        None,
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "focus failed: {resp}");
-    assert_eq!(resp["action"], "focus");
-    assert_eq!(resp["reopen_collapsed"], true);
-
-    let (st, resp) = send_json(
-        &h.state,
-        Method::POST,
-        &format!("/api/apps/{app_id}/undock"),
-        Some(&h.tab_a_token),
-        Some(json!({ "target": "floating" })),
-    )
-    .await;
-    assert_eq!(st, StatusCode::OK, "undock failed: {resp}");
-    assert_eq!(resp["action"], "undock");
-    assert_eq!(resp["target"], "floating");
-
-    // Verify placement events were emitted to the UI rail.
-    let events = h.fixture.ui.0.lock().clone();
-    assert!(events.iter().any(|(ev, p)| ev == "workspace-app-placement"
-        && p["app_id"] == app_id
-        && p["action"] == "dock"
-        && p["zone"] == "bottom-right"
-        && p["reopen_collapsed"] == true));
-
-    // Foreign Worker tab (tab B) and foreign-workspace tab are refused on dock, undock, and focus.
-    for (label, tok) in [
-        ("same-ws worker", h.tab_b_token.as_str()),
-        ("foreign-ws tab", h.tab_foreign_token.as_str()),
-    ] {
-        for (path, payload) in [
-            (
-                format!("/api/apps/{app_id}/dock"),
-                Some(json!({ "zone": "top" })),
-            ),
-            (
-                format!("/api/apps/{app_id}/undock"),
-                Some(json!({ "target": "tab" })),
-            ),
-            (format!("/api/apps/{app_id}/focus"), None),
-        ] {
-            let (st, body) = send_json(&h.state, Method::POST, &path, Some(tok), payload).await;
-            assert_eq!(
-                st,
-                StatusCode::FORBIDDEN,
-                "{label} should be refused on {path}: {body}"
-            );
-            assert_eq!(body["error"], "app_controlled_by_another_tab");
-        }
-    }
-
-    // Caller-supplied tab_id in body is rejected (deny_unknown_fields), never trusted.
-    let (st, _) = send_json(
-        &h.state,
-        Method::POST,
-        &format!("/api/apps/{app_id}/dock"),
-        Some(&h.tab_b_token),
-        Some(json!({ "zone": "top", "tab_id": h.tab_a })),
-    )
-    .await;
-    assert!(st == StatusCode::UNPROCESSABLE_ENTITY || st == StatusCode::BAD_REQUEST);
-
-    // Owner UI is unrestricted on any app.
-    let (st, owner_resp) = send_json(
-        &h.state,
-        Method::POST,
-        &format!("/api/apps/{app_id}/dock"),
+        &format!("/api/apps/{app_id}/reveal-path"),
         Some(OWNER_TOKEN),
-        Some(json!({ "zone": "bottom-right" })),
+        Some(json!({ "path": "clip.mp4" })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK, "owner dock failed: {owner_resp}");
-    assert_eq!(owner_resp["actor"], "owner");
-    assert!(owner_resp.get("caller_tab_id").is_none() || owner_resp["caller_tab_id"].is_null());
+    assert_eq!(status, StatusCode::OK, "reveal failed: {ok_reveal}");
+    assert_eq!(ok_reveal["ok"], true);
+
+    let (status, out_err) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/reveal-path"),
+        Some(OWNER_TOKEN),
+        Some(json!({ "path": outside_file.to_string_lossy() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(out_err["error"], "path_outside_roots");
+
+    // Local owner drop copies into .domios-inbox, streams progress, leaves original intact,
+    // and the dropped inbox file is immediately revealable via reveal-path.
+    let (status, dropped) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/drop-files"),
+        Some(OWNER_TOKEN),
+        Some(json!({
+            "paths": [outside_file.to_string_lossy()],
+            "drop_id": "drop-route-1"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "drop failed: {dropped}");
+    assert_eq!(dropped["ok"], true);
+    let dropped_rel = dropped["files"][0]["path"].as_str().unwrap();
+    assert_eq!(dropped_rel, ".domios-inbox/outside.png");
+    assert_eq!(dropped["files"][0]["name"], "outside.png");
+    assert_eq!(dropped["files"][0]["mime"], "image/png");
+    assert!(outside_file.exists(), "original must stay untouched");
+
+    let (status, inbox_reveal) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/reveal-path"),
+        Some(OWNER_TOKEN),
+        Some(json!({ "path": dropped_rel })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "inbox reveal failed: {inbox_reveal}"
+    );
+
+    let events = h.fixture.ui.0.lock().clone();
+    assert!(
+        events
+            .iter()
+            .any(|(ev, payload)| ev == "workspace-app-drop-progress"
+                && payload["drop_id"] == "drop-route-1"
+                && payload["phase"] == "done"),
+        "expected workspace-app-drop-progress done event"
+    );
+
+    // Tight max_bytes returns 413 drop_size_cap_exceeded.
+    let (status, cap_err) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/drop-files"),
+        Some(OWNER_TOKEN),
+        Some(json!({
+            "paths": [outside_file.to_string_lossy()],
+            "max_bytes": 4
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(cap_err["error"], "drop_size_cap_exceeded");
 }

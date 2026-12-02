@@ -5,7 +5,9 @@ Build Workspace Apps so agents do the heavy editing and the owner watches, steer
 ## 1. Agent-first model
 
 - **Agents edit; the owner watches.** Keep manual editing forms out of the inspector. Render agent-owned properties read-only (metadata, parameters, source attribution, task link, usage).
-- **Small owner surface.** Give the owner navigation, playback or zoom, selection, commenting, and a few explicit direct actions (export, approve, drag-to-place, settings). Everything else flows through agents.
+- **Small owner surface.** Give the owner navigation, playback or zoom, selection, commenting, and a few explicit direct actions (export, approve, drag-to-place, "Show in folder", settings). Everything else flows through agents.
+- **Reveal files safely (`window.domios.revealPath`).** Wire item context / `⋯` menus to `await window.domios.revealPath(path)` directly inside the owner's click handler — the host verifies transient user activation, confines paths strictly inside the app's own roots (workspace/`--dir`, app data dir, or granted library roots), and reveals without executing. In remote Mesh views (`window.domios.isRemoteMesh` is `true`, and `revealPath` returns `{ ok: false, error: "reveal_local_only" }`), show **"Copy path"** instead.
+- **Accept OS file drops (`window.domios.onDrag` / `onFiles` / `onFilesProgress`).** Subscribe to `onDrag` for hover feedback (`phase`, frame-relative `x`/`y`, `count`, extension-only `kinds`), `onFilesProgress` for large-file copy progress, and `onFiles` for dropped files. Handle both desktop (`source === "host-inbox"`, where each entry carries relative `path` inside `.domios-inbox/` alongside `name`, `size`, `mime`) and browser web client over Tailnet (`source === "html5"`, where each entry carries the browser `file` object with no host copy). Folders and over-cap drops return `{ ok: false, error, message }` clearly.
 - **Comments route to the controller agent.** Pin comments to an item, timestamp, or normalized region `{ x, y, w, h }` with optional captured stills, and deliver them over an open handle (`--open-handle review_note`) or `window.domios.action(...)`. Agents reply and resolve through the CLI or ops API.
 
 ```js
@@ -176,8 +178,8 @@ Treat external engines, generators, importers, and delivery targets as **adapter
 ## 8. Lifecycle and packaging
 
 - **Live reload and hot-upgrade:** Edits in a `--dir` app reload static assets automatically without restarting the managed backend (`domios app reload <ID>` restarts the backend and bumps `revision`). Re-saving or running `domios app open --dir <DIR> --save --slug <SLUG>` hot-upgrades the same slug in place and live-reloads every running instance across tabs, docks, floating windows, and detached windows.
-- **Team bundling and fork:** Bundled apps (Team, plugin, or core) are read-only — overwriting them returns `403`. Customize by running `domios app fork <SLUG> --launch`, which copies clean source files into an editable directory with `forked_from` provenance while leaving the bundled original untouched.
-- **Keep packages small and self-contained:** Ship built frontend output, backend entry, manifest, CLI, and `SKILL.md` within the catalog copy limit (50 MiB, 500 files). Exclude `node_modules`, `.venv`, `.git`, local databases, `.env`/key files, and user media. See `domios docs WORKSPACE-APPS` for automatic Team export stripping and setup consent.
+- **Team bundling and fork:** Bundled apps (Team, plugin, or core) are read-only — overwriting them returns `403`. Customize by running `domios app fork <SLUG> --launch`, which copies clean source files into an editable directory with `forked_from` provenance while leaving the bundled original untouched. Plugin-bundled apps declared in a plugin's `plugin.json` travel inside portable `.dompl` plugin packages and remain read-only until the plugin is removed.
+- **Keep packages small and self-contained:** Both `.domapp` app packages and `.dompl` plugin packages share the `domios.package/1` ZIP container (`manifest.json`, `files/`, optional root `SKILL.md`). Ship built frontend output, backend entry, manifest, CLI, and `SKILL.md` within the catalog copy limit (50 MiB, 500 files). Exclude `node_modules`, `.venv`, `.git`, local databases, `.env`/key files, and user media. See `domios docs WORKSPACE-APPS` for automatic stripping, secret scanning, and owner consent.
 
 ## 9. Tests
 
@@ -189,4 +191,4 @@ Maintain a fast, curated test suite with **zero network calls**, **zero arbitrar
 - **Preview-equals-export:** Where the app renders or exports media, graphics, or structured documents, verify generated reference fixtures match between live preview and exported output within a deterministic tolerance.
 - **Generalization guard:** Include a static grep test over app sources that fails if any hard-coded hostname, local port, absolute workspace path, model ID, or personal/agent name leaks into shipped code.
 
-<!-- revision: 2 -->
+<!-- revision: 4 -->

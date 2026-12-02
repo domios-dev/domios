@@ -1,0 +1,10 @@
+{
+  "protectedDevInstances": [
+    "acceptance-r161",
+    "curated"
+  ],
+  "qaResidueTtlDays": 3,
+  "incrementalIdleHours": 2,
+  "incrementalMaxVariants": 1,
+  "sccacheLogMaxMb": 50
+}

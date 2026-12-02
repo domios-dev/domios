@@ -80,15 +80,14 @@ Quick zero-boilerplate flow when building a fresh app:
   - Apps bundled by an installed plugin (`plugin.json` `"apps": [...]`) register automatically in the catalog with default `general` scope (`GENERAL > APPS`), can be launched by slug into `general`, `team`, or `tab` scope, cannot be deleted separately (`403 app_bundled_with_plugin`), and close automatically when their plugin is uninstalled.
 - **Loopback URLs (`--url`):** Only `http://127.0.0.1:<port>` or `http://localhost:<port>` are accepted. Domios's own API ports are strictly refused.
 
-## Shareable `.domapp` packages
+## Shareable `.domapp` and `.dompl` packages (`domios.package/1`)
 
-Any saved, core, or bundled directory-backed Workspace App can be exported and shared independently of a Team as a single `.domapp` ZIP archive (`format: "domios.domapp/1"`):
+Workspace Apps (`.domapp`) and Plugins (`.dompl`) share one portable ZIP container format (`format: "domios.package/1"`), one strict reader, and one Store consent sheet while keeping app and plugin runtimes separate:
 
-- **Archive layout:** `domapp.json` (slug, title, icon, description, protocol version, entry, optional backend/setup specs, secret asks, `when`/`cli`/`skill`/`audience`, `forked_from`, SHA-256 `content_hash`, and `exported_by` Domios version), stripped app files under `app/`, and an optional root `SKILL.md`.
-- **Same strip and secret rules as Team export:** `node_modules`, `.venv`, `.git`, `.env*`, databases, keys, and logs are stripped automatically; sensitive `backend.env` keys travel as `secrets` asks rather than raw values; source files containing leaked credentials are refused on both export and import.
-- **Core and bundled exports are editable copies:** Exporting a core, Team-bundled, or plugin-bundled app records `forked_from` provenance and imports as a normal editable saved app (`imported_from: { file_hash, exported_by }`).
-- **Strict reader and owner consent:** Import enforces bounded size and file count, refuses zip-slip (`..`), absolute paths, links, unsupported format versions, and tampered `content_hash` archives. Without `--yes`, `domios app import` prints a preview of files, the first lines of `SKILL.md` when bundled, exact `setup`/`backend` commands, and requested secrets. Packages with `setup` or `backend` commands require owner consent (`new_grants`) before running — agents cannot skip consent with `--yes`. Install stages files, runs `setup` inside staging with `CODETERM_*` stripped, disambiguates colliding slugs (`<slug>-2`, …), and swaps atomically into the catalog.
-- **Store UI & Mesh:** Open an app's menu in Store → Apps to **Export .domapp**, or click **Import app…** (or drop a `.domapp` file onto the Store) to inspect `SKILL.md` preview, commands, and secrets in the consent preview sheet and install locally or onto a paired Mesh peer over the owner relay (up to 25 MiB over Mesh).
+- **Unified archive layout:** `manifest.json` (`format: "domios.package/1"`, `kind: "app" | "plugin"`, SHA-256 `content_hash`, `exported_by` Domios version, and kind-specific `meta`), payload files under `files/`, and an optional root `SKILL.md`. Both formats enforce the same size and file-count bounds and refuse zip-slip (`..`), absolute paths, symlinks, Windows reserved device names, unsupported formats, kind mismatches, and tampered `content_hash` archives.
+- **Workspace App (`.domapp`) export/import:** Any saved, core, or bundled directory-backed app exports with the same strip and secret-scan rules as Team export (`node_modules`, `.venv`, `.git`, `.env*`, databases, keys, and logs stripped; sensitive `backend.env` keys become `secrets` asks; leaked credentials are refused on both export and import). Exporting a core, Team-bundled, or plugin-bundled app records `forked_from` provenance and imports as a normal editable saved app (`imported_from: { file_hash, exported_by }`). Without `--yes`, `domios app import` previews files, `SKILL.md` head, exact `setup`/`backend` commands, and secrets; packages with `setup` or `backend` commands require explicit owner consent (`new_grants`) — agents cannot bypass consent. Install stages files, runs `setup` inside staging with `CODETERM_*` stripped, disambiguates colliding slugs (`<slug>-2`, …), and swaps atomically into the catalog.
+- **Plugin (`.dompl`) export/import:** `domios plugin export <ID> [--out FILE]` packs an installed plugin's clean source files (excluding host-local `.codeterm-install.json`, `config.yaml`, `grants.yaml`, and `state.json`). `domios plugin import <FILE> [--accept]` previews by default; full manifest, command-template, and real QuickJS runtime validation run in a staging directory before anything touches `<data_dir>/plugins/`. Reserved/system IDs and official-channel (`codeterm-core`, `codeterm-plugins`) IDs are refused so third-party packages cannot shadow official plugins. Every `.dompl` install requires explicit owner consent (`domios plugin import <FILE> --accept` from an owner shell, or via the Store consent sheet); agents can preview a `.dompl` package but never accept installation. Bundled apps declared in `plugin.json` (`apps`) register as read-only plugin-bundled apps removed when the plugin is uninstalled.
+- **Unified Store consent sheet & Mesh:** In Store → Apps or Store → Plugins, click **Import app…** / **Import plugin…** (or drop a `.domapp` or `.dompl` file anywhere onto the Store) to inspect files, `SKILL.md`/README preview, sensitive permissions, bundled apps, `minCodeterm` compatibility, commands, and secrets in the shared consent sheet and install locally or onto a paired Full-access Owner Mesh peer over the owner relay (up to 25 MiB over Mesh).
 
 ## Managed App Backends
 
@@ -165,19 +164,24 @@ In `index.html`, call `fetch("./api/ping").then(r => r.json())`.
 For static `--dir` apps, Domios injects `<script src="/__domios/bridge.js"></script>` into HTML entrypoints automatically, exposing `window.domios` and applying Domios `--ct-*` CSS theme tokens to `:root`.
 
 All `postMessage` frames carry `protocol: "domios.app/1"`:
-- **Host to App:** `theme` (`theme`: `"light" | "dark"`, `vars` containing all active `--ct-*` CSS tokens — synced onto `:root`, `data-ct-theme`, and `colorScheme` with a `domios-theme-change` CustomEvent and `window.domiosApp.getTheme()`), `domios:init` (`appId`, `title`, `controllerTabId`, `openHandles`, `theme`), `domios:theme` (`theme`), `domios:message` (`handle`, `sender_tab_id`, `sender_tab_title`, `payload` from `domios app post`).
-- **App to Host** (host verifies `event.source === iframe.contentWindow`): `domios:ready`, `domios:state` (`state`), `domios:action` (`action`, `payload`), `domios:send` (`text`).
+- **Host to App:** `theme` (`theme`: `"light" | "dark"`, `vars` containing all active `--ct-*` CSS tokens — synced onto `:root`, `data-ct-theme`, and `colorScheme` with a `domios-theme-change` CustomEvent and `window.domiosApp.getTheme()`), `domios:init` (`appId`, `title`, `controllerTabId`, `openHandles`, `isRemoteMesh`, `theme`), `domios:theme` (`theme`), `domios:message` (`handle`, `sender_tab_id`, `sender_tab_title`, `payload` from `domios app post`), `domios:reveal-result` (`id`, `ok`, `error?`, `message?`), `domios:drag` (`phase`: `"enter" | "over" | "leave"`, frame-relative `x`/`y`, `count`, `kinds` extensions only — no paths), `domios:files` (`ok`, `source`: `"host-inbox" | "html5"`, `dropId?`, `files`, `error?`, `message?`, `totalBytes?`, `maxBytes?`), `domios:files-progress` (`dropId`, `phase`, `fileIndex`, `fileCount`, `fileName`, `bytesCopied`, `totalBytes`, `fileBytesCopied`, `fileTotalBytes`).
+- **App to Host** (host verifies `event.source === iframe.contentWindow`): `domios:ready`, `domios:state` (`state`), `domios:action` (`action`, `payload`), `domios:send` (`text`), `domios:reveal` (`id`, `path`).
 
 | API | Purpose |
 | --- | --- |
 | `window.domios.theme` | Current `{ mode, vars }` theme snapshot (`--ct-*` CSS tokens are synced on `:root`) |
 | `window.domios.openHandles` | Active array of declared open handles for this app |
+| `window.domios.isRemoteMesh` | `true` when viewing this app over a remote Owner Mesh relay (`revealPath` returns `reveal_local_only`; show "Copy path" instead) |
 | `window.domios.onTheme(fn)` | Subscribe to live theme changes (`fn(theme)`) |
 | `window.domios.onMessage(fn)` | Receive all pushed messages: `fn(payload, { handle, senderTabId, senderTabTitle })` |
 | `window.domios.onHandle(name, fn)` | Subscribe to a specific handle (or `"*"` for all handle events); returns unsubscribe function |
 | `window.domios.setState(obj)` | Publish bounded JSON snapshot readable via `domios app state <APP_ID>` |
 | `window.domios.sendToAgent(text)` | Send a message to the bound controller agent tab (no-op when `OwnerOnly`) |
 | `window.domios.action(name, payload)` | Forward a structured `{ action, payload }` event to the bound controller agent tab |
+| `window.domios.revealPath(path)` | Reveal one of the app's own files in the OS file manager (Explorer `/select`, Finder `open -R`, Linux `FileManager1.ShowItems` with `xdg-open` parent fallback). Requires a fresh owner gesture verified host-side, resolves strictly inside the app's own roots (app dir/workspace, app data dir, or granted library roots) after canonicalization and symlink resolution, never executes/opens the file, and returns `{ ok: false, error: "reveal_local_only" }` over remote Mesh (show "Copy path" instead). No CLI equivalent exists for agents. |
+| `window.domios.onDrag(fn)` | Subscribe to OS file drag hover events over the app frame: `fn({ phase, x, y, count, kinds })` (`kinds` carries lowercase extensions only, never OS paths). Returns unsubscribe function. |
+| `window.domios.onFiles(fn)` | Subscribe to OS files dropped onto the app frame. On desktop (`source: "host-inbox"`), the host copies files (never moves or links) into the app's `.domios-inbox/` root with unique names, refuses folders (`directory_not_allowed`) and over-cap drops (`drop_size_cap_exceeded`, configurable via `DOMIOS_APP_DROP_MAX_BYTES`, default 2 GiB), and delivers `{ ok, source, dropId, files: [{ path, name, size, mime }] }`. On the web client (browser over Tailnet), ordinary HTML5 drop delivers `{ ok: true, source: "html5", files: [{ file, name, size, mime }] }` with browser `File` objects and no host copy. Returns unsubscribe function. |
+| `window.domios.onFilesProgress(fn)` | Subscribe to streaming copy progress while desktop host copies dropped files into the app inbox: `fn({ dropId, phase, fileIndex, fileCount, fileName, bytesCopied, totalBytes, fileBytesCopied, fileTotalBytes })`. Returns unsubscribe function. |
 | `window.domios.ready()` | Signal readiness and request a fresh `domios:init` + theme payload |
 
 ### Starter template
@@ -214,4 +218,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 14 -->
+<!-- revision: 16 -->

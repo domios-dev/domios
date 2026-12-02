@@ -18,7 +18,7 @@ mod blueprint_step_tests;
 mod fs_events;
 mod install;
 mod registration;
-pub use install::with_quiesced_install;
+pub use install::{has_watcher, with_quiesced_install};
 
 #[derive(Clone)]
 struct Tracked {

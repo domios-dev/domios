@@ -28,6 +28,7 @@ pub(crate) const PORTABLE_STRIPPED_DIRS: &[&str] = &[
     ".parcel-cache",
     ".cache",
     "dist-cache",
+    ".domios-inbox",
 ];
 
 pub(crate) const PORTABLE_STRIPPED_FILES: &[&str] = &[".ds_store", "thumbs.db", ".env"];
@@ -294,7 +295,7 @@ struct CopyStats {
     runtime_dep_bytes: u64,
 }
 
-const ALWAYS_SKIPPED_SAVE_DIR_NAMES: &[&str] = &["__pycache__", ".git", "target"];
+const ALWAYS_SKIPPED_SAVE_DIR_NAMES: &[&str] = &["__pycache__", ".git", "target", ".domios-inbox"];
 const RUNTIME_DEP_DIR_NAMES: &[&str] = &["node_modules", ".venv", "venv"];
 const SKIPPED_SAVE_FILE_NAMES: &[&str] = &[".ds_store", "thumbs.db", ".git"];
 

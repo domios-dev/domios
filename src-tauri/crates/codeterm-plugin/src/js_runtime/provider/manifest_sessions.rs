@@ -260,12 +260,19 @@ impl JsProvider {
 }
 
 const MAX_SESSION_SEARCH_DIRECTORY_DEPTH: usize = 8;
+const MAX_ENUMERATED_SESSION_FILES: usize = 10_000;
 
 fn collect_session_files(root: &Path, directory_depth: usize, files: &mut Vec<PathBuf>) {
+    if files.len() >= MAX_ENUMERATED_SESSION_FILES {
+        return;
+    }
     let Ok(entries) = crate::provider_account::read_directory(root) else {
         return;
     };
     for entry in entries.flatten() {
+        if files.len() >= MAX_ENUMERATED_SESSION_FILES {
+            break;
+        }
         let Ok(file_type) = entry.file_type() else {
             continue;
         };

@@ -1,7 +1,8 @@
 import type { FileDiff, ToolEvent } from "@codeterm/chat-core";
 import { ChevronRight, Copy, Maximize2 } from "lucide-react";
 import { CardChevron } from "../CompactCard";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo } from "react";
+import { usePersistedRowUiState } from "../chatRowUiState";
 import { ChatCardMenu, copyPlainText } from "../ChatCardMenu";
 import { useChatBlockHost } from "../blocks/ChatBlockHost";
 import { COMMAND_TREE_CAP, LINE_CLASS } from "./CommandTree";
@@ -77,7 +78,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
   const members = event.editRun ?? [];
   const files = useMemo(() => runFiles(members), [members]);
   const raw = useFileChangeRaw(members);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = usePersistedRowUiState<string | null>("editRun:openId", null);
   const host = useChatBlockHost();
   const regionId = useId();
   const visual = toolKindVisual.edit;

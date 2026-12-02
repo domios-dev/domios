@@ -34,6 +34,7 @@ pub(super) struct ActiveEntry {
     pub(super) ephemeral_dir: Option<PathBuf>,
     pub(super) backend: Option<Arc<ManagedBackend>>,
     pub(super) backend_base_dir: Option<PathBuf>,
+    pub(super) granted_library_roots: Vec<PathBuf>,
     pub(super) watch_generation: u64,
 }
 
@@ -81,7 +82,7 @@ pub(super) fn new_app_id() -> String {
     format!("app_{}", &hex[..8])
 }
 
-pub(super) fn clean_display_path(path: &Path) -> String {
+pub(crate) fn clean_display_path(path: &Path) -> String {
     codeterm_paths::strip_verbatim_prefix(&path.to_string_lossy())
 }
 
@@ -800,6 +801,7 @@ impl WorkspaceAppsRegistry {
                     ephemeral_dir,
                     backend: managed_backend,
                     backend_base_dir,
+                    granted_library_roots: Vec::new(),
                     watch_generation: 1,
                 },
             );
@@ -1029,6 +1031,7 @@ impl WorkspaceAppsRegistry {
                     ephemeral_dir: None,
                     backend: managed_backend,
                     backend_base_dir,
+                    granted_library_roots: Vec::new(),
                     watch_generation: 1,
                 },
             );

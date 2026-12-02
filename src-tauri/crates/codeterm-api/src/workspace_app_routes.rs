@@ -12,12 +12,12 @@ use axum::{
 use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
-        app_server, BindWorkspaceAppRequest, DockWorkspaceAppRequest, ForkWorkspaceAppRequest,
-        InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
-        OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
-        SetWorkspaceAppOpenHandlesRequest, UndockWorkspaceAppRequest, UninstallWorkspaceAppRequest,
-        UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
-        DOMAPP_MAX_UPLOAD_BODY_BYTES,
+        app_server, BindWorkspaceAppRequest, DockWorkspaceAppRequest, DropError,
+        ForkWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest,
+        ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody, RevealPathError,
+        SaveWorkspaceAppRequest, SetWorkspaceAppOpenHandlesRequest, UndockWorkspaceAppRequest,
+        UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody, WorkspaceAppError,
+        WorkspaceAppSource, DOMAPP_MAX_UPLOAD_BODY_BYTES,
     },
 };
 
@@ -36,6 +36,8 @@ type RouteResult = Result<Json<Value>, Refusal>;
 pub(crate) fn router() -> Router<AppState> {
     let local_owner_routes = Router::new()
         .route("/api/apps/local-origin", get(local_origin))
+        .route("/api/apps/{app_id}/reveal-path", post(reveal_app_path))
+        .route("/api/apps/{app_id}/drop-files", post(drop_app_files))
         .route_layer(middleware::from_fn(local_owner_only));
 
     let owner_routes = Router::new()
@@ -688,6 +690,120 @@ async fn local_origin(State(state): State<AppState>) -> RouteResult {
         Ok(json!({ "origin": origin }))
     })
     .await
+}
+
+#[derive(Deserialize)]
+struct RevealAppPathBody {
+    path: String,
+}
+
+async fn reveal_app_path(
+    State(state): State<AppState>,
+    Path(app_id): Path<String>,
+    Json(body): Json<RevealAppPathBody>,
+) -> RouteResult {
+    let svc = state.svc.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        svc.workspace_apps()
+            .resolve_reveal_path(&svc, &app_id, &body.path)
+    })
+    .await
+    .map_err(|e| map_error(WorkspaceAppError::Internal(e.to_string())))?;
+
+    match result {
+        Ok(resolved) => Ok(Json(json!({
+            "ok": true,
+            "path": resolved.to_string_lossy().into_owned(),
+        }))),
+        Err(err) => {
+            let status = match &err {
+                RevealPathError::InvalidPath(_) => StatusCode::BAD_REQUEST,
+                RevealPathError::OutsideRoots(_) => StatusCode::FORBIDDEN,
+                RevealPathError::NotFound(_) => StatusCode::NOT_FOUND,
+            };
+            Err((
+                status,
+                Json(json!({
+                    "ok": false,
+                    "error": err.code(),
+                    "message": err.message(),
+                })),
+            ))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct DropAppFilesBody {
+    paths: Vec<String>,
+    #[serde(default)]
+    drop_id: Option<String>,
+    #[serde(default)]
+    max_bytes: Option<u64>,
+}
+
+async fn drop_app_files(
+    State(state): State<AppState>,
+    Path(app_id): Path<String>,
+    Json(body): Json<DropAppFilesBody>,
+) -> RouteResult {
+    let svc = state.svc.clone();
+    let drop_id = body
+        .drop_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.len() <= 64)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("drop_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]));
+    let sources: Vec<PathBuf> = body.paths.into_iter().map(PathBuf::from).collect();
+    let max_bytes = body.max_bytes;
+    let drop_id_for_task = drop_id.clone();
+
+    let result = tokio::task::spawn_blocking(move || {
+        svc.workspace_apps().import_dropped_files(
+            &svc,
+            &app_id,
+            &sources,
+            &drop_id_for_task,
+            max_bytes,
+        )
+    })
+    .await
+    .map_err(|e| map_error(WorkspaceAppError::Internal(e.to_string())))?;
+
+    match result {
+        Ok(files) => Ok(Json(json!({
+            "ok": true,
+            "drop_id": drop_id,
+            "files": files,
+        }))),
+        Err(err) => {
+            let status = match &err {
+                DropError::AppNotFound(_) => StatusCode::NOT_FOUND,
+                DropError::SizeCapExceeded { .. } => StatusCode::PAYLOAD_TOO_LARGE,
+                DropError::EmptyDrop
+                | DropError::TooManyFiles { .. }
+                | DropError::DirectoryNotAllowed { .. }
+                | DropError::InvalidSource { .. } => StatusCode::BAD_REQUEST,
+                DropError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            let mut payload = json!({
+                "ok": false,
+                "drop_id": drop_id,
+                "error": err.code(),
+                "message": err.message(),
+            });
+            if let DropError::SizeCapExceeded {
+                total_bytes,
+                max_bytes,
+            } = err
+            {
+                payload["total_bytes"] = json!(total_bytes);
+                payload["max_bytes"] = json!(max_bytes);
+            }
+            Err((status, Json(payload)))
+        }
+    }
 }
 
 async fn app_content_entry(

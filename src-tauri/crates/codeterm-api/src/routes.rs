@@ -12,10 +12,10 @@ use super::{
     clipboard_routes, config_routes, cron_routes, debug_routes, essence_map_routes, fs_routes,
     health_routes, inbound_webhook, logs_routes, mem_routes, mesh_inventory, mesh_routes,
     network_routes, notification_routes, output_stream, pasteboard_routes, plan_routes,
-    plugin_host_action_routes, plugin_tab_menu_routes, pty_routes, services_routes, session_routes,
-    stream_mux, surface_routes, tab_agent_routes, tab_routes, team_mission_control_routes,
-    team_spend, theme_routes, updater_routes, usage_routes, web_routes, webhook_routes,
-    workspace_app_routes, workspace_routes,
+    plugin_host_action_routes, plugin_package_routes, plugin_tab_menu_routes, pty_routes,
+    services_routes, session_routes, stream_mux, surface_routes, tab_agent_routes, tab_routes,
+    team_mission_control_routes, team_spend, theme_routes, updater_routes, usage_routes,
+    web_routes, webhook_routes, workspace_app_routes, workspace_routes,
 };
 
 mod cors;
@@ -392,6 +392,7 @@ pub(super) fn create_router_with_preview_admission(
         .merge(super::runtime_login::router())
         .merge(super::tab_todo_routes::router())
         .merge(workspace_app_routes::router())
+        .merge(plugin_package_routes::router())
         .merge(canvas_board_routes::router())
         .merge(super::client_selection_routes::router())
         .route(

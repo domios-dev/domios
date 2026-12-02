@@ -57,6 +57,7 @@ Peer actions retain Mesh access checks; plugin operations retain their granted c
 | GET | `/api/mesh/inventory` | Read Mesh peer inventory. |
 | GET | `/api/plugins/snapshot` | Read installed plugin snapshot. |
 | GET | `/api/plugins/tab-menu` | Read plugin-provided tab menu entries. |
+| GET | `/api/plugins/{id}/export` | Local owner or paired Full-access Owner Mesh: download an installed plugin as a binary `.dompl` (`domios.package/1`) archive. |
 | GET | `/api/plugins/{id}/receiver-target` | Read a plugin receiver destination. |
 | GET | `/api/plugins/{id}/ui/{*path}` | Read a sandboxed plugin UI asset. |
 | PATCH | `/api/services/{id}` | Patch service fields. |
@@ -71,7 +72,10 @@ Peer actions retain Mesh access checks; plugin operations retain their granted c
 | POST | `/api/plugins/chatbackend/open` | Open a plugin chat-backend tab. |
 | POST | `/api/plugins/chatbackend/session-info` | Read a plugin chat-backend session. |
 | POST | `/api/plugins/chatbackend/switch-model` | Switch a plugin chat-backend model. |
+| POST | `/api/plugins/export` | Local callers or paired Full-access Owner Mesh: `{id, out?, inline_base64?}` export an installed plugin as a `.dompl` (`domios.package/1`) package to disk or inline base64. |
 | POST | `/api/plugins/glance` | Read a plugin glance. |
+| POST | `/api/plugins/import` | Local owner or paired Full-access Owner Mesh (requires explicit owner consent `decision_id` or owner `accept: true`; agents refused `403`): install a validated `.dompl` package after staging manifest + QuickJS checks, refusing reserved/system/official-channel IDs. |
+| POST | `/api/plugins/import/preview` | Local callers or paired Full-access Owner Mesh: multipart / binary / `{path\|archive_base64}` validate a `.dompl` archive (integrity, path safety, manifest, QuickJS load, `minCodeterm`, ID policy) and return permissions, bundled apps, doc preview, and owner consent `decision_id`. |
 | POST | `/api/plugins/tab-menu/action` | Invoke a plugin tab-menu action. |
 | POST | `/api/plugins/remote-task-call` | Local owner only: `{tabId,pluginId,sessionId,method,args?}`, only live remote `read/refresh/submit`; claims must match live backing. |
 | POST | `/api/plugins/recording-setup` | Local owner only: read recording status/input devices or enable/disable local recording for a declared plugin. |
@@ -87,4 +91,4 @@ Peer actions retain Mesh access checks; plugin operations retain their granted c
 | POST | `/api/services/smart-add-inspect` | Inspect a candidate service before registration. |
 | PUT | `/api/plugins/{id}/receiver-target` | Set a plugin receiver destination. |
 
-<!-- revision: 17 -->
+<!-- revision: 18 -->

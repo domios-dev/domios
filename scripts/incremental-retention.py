@@ -18,9 +18,11 @@ def snapshot(directory, safe_path):
     return newest, size
 
 
-def trim_incremental(directory, safe_path, cargo_lock, dry_run=False, idle_hours=12, now=None):
+def trim_incremental(directory, safe_path, cargo_lock, dry_run=False, idle_hours=2, max_variants=None, now=None):
     if not 0 < idle_hours < float('inf'):
         raise ValueError('invalid CODETERM_INCREMENTAL_IDLE_HOURS')
+    if max_variants is not None and (not isinstance(max_variants, int) or isinstance(max_variants, bool) or max_variants < 1):
+        raise ValueError('invalid CODETERM_INCREMENTAL_MAX_VARIANTS')
     cutoff = (time.time() if now is None else now) - idle_hours * 3600
     reclaimed = 0
     skipped = 0
@@ -53,14 +55,14 @@ def trim_incremental(directory, safe_path, cargo_lock, dry_run=False, idle_hours
                     with contextlib.ExitStack() as sessions:
                         for lock in sorted(variant.glob('*.lock')):
                             sessions.enter_context(cargo_lock(safe_path(lock)))
-                        if index and state[0] < cutoff:
+                        if (max_variants is not None and index >= max_variants) or (index and state[0] < cutoff):
                             targets = [(variant, state)]
                         else:
                             entries = [(entry, snapshot(safe_path(entry), safe_path))
                                        for entry in variant.iterdir()
                                        if entry.name.startswith('s-') and entry.is_dir()]
                             entries.sort(key=lambda item: (-item[1][0], str(item[0])))
-                            targets = [item for item in entries[1:] if item[1][0] < cutoff]
+                            targets = [item for item in entries[1:] if max_variants == 1 or item[1][0] < cutoff]
                         for target, prior in targets:
                             if snapshot(target, safe_path) != prior:
                                 skipped += 1

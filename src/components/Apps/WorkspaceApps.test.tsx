@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { nativeBridge } from "../../lib/nativeBridge";
 import { clearRelayTarget, setRelayTarget } from "../../lib/webApi";
 import {
   __resetWorkspaceAppsStoreForTest,
@@ -1075,5 +1076,105 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     root.style.removeProperty("--ct-red");
     root.style.removeProperty("--ct-custom-token");
     delete root.dataset.ctTheme;
+  });
+
+  it("enforces host-side gesture gating and mesh refusal for domios:reveal at the message handler", async () => {
+    const revealPathSpy = vi.fn(async (_appId: string, path: string) => ({
+      ok: true as const,
+      path: `/tmp/sprite-studio/${path}`,
+    }));
+    const nativeRevealCalls: string[] = [];
+    const origWindow = nativeBridge.window;
+    const origRevealFile = nativeBridge.revealFile;
+    nativeBridge.window = {} as typeof nativeBridge.window;
+    nativeBridge.revealFile = async (path: string) => {
+      nativeRevealCalls.push(path);
+    };
+
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [], saved: [] })),
+      revealPath: revealPathSpy,
+    });
+
+    try {
+      const app = makeActiveApp({ app_id: "app-reveal" });
+      const host = await renderNode(<WorkspaceAppView app={app} agentTabs={[]} />);
+      const iframe = host.querySelector("iframe") as HTMLIFrameElement;
+      const posted: Array<{ message: Record<string, unknown>; origin: string }> = [];
+      const fakeFrameWindow = {
+        postMessage: (message: Record<string, unknown>, origin: string) => {
+          posted.push({ message, origin });
+        },
+      } as unknown as Window;
+      Object.defineProperty(iframe, "contentWindow", { configurable: true, value: fakeFrameWindow });
+
+      // 1. Without transient user activation (even with a forged flag from the iframe), reveal is refused.
+      Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: false } });
+      iframe.focus();
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { protocol: "domios.app/1", type: "domios:reveal", id: 1, path: "clip.mp4", gesture: true },
+            source: fakeFrameWindow,
+          }),
+        );
+        await Promise.resolve();
+      });
+      expect(posted.find((p) => p.message.type === "domios:reveal-result" && p.message.id === 1)?.message).toEqual({
+        protocol: "domios.app/1",
+        type: "domios:reveal-result",
+        id: 1,
+        ok: false,
+        error: "gesture_required",
+        message: "Show in folder requires a direct user gesture in the app",
+      });
+      expect(revealPathSpy).not.toHaveBeenCalled();
+      expect(nativeRevealCalls).toEqual([]);
+
+      // 2. With fresh activation and focused iframe, reveal is admitted and dispatched to OS file manager.
+      Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: true } });
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { protocol: "domios.app/1", type: "domios:reveal", id: 2, path: "clip.mp4" },
+            source: fakeFrameWindow,
+          }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(revealPathSpy).toHaveBeenCalledWith("app-reveal", "clip.mp4");
+      expect(nativeRevealCalls).toEqual(["/tmp/sprite-studio/clip.mp4"]);
+      expect(posted.find((p) => p.message.type === "domios:reveal-result" && p.message.id === 2)?.message).toEqual({
+        protocol: "domios.app/1",
+        type: "domios:reveal-result",
+        id: 2,
+        ok: true,
+      });
+
+      // 3. Over remote Mesh view, reveal is refused with reveal_local_only.
+      setRelayTarget("peer-remote", "Mac");
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { protocol: "domios.app/1", type: "domios:reveal", id: 3, path: "clip.mp4" },
+            source: fakeFrameWindow,
+          }),
+        );
+        await Promise.resolve();
+      });
+      expect(posted.find((p) => p.message.type === "domios:reveal-result" && p.message.id === 3)?.message).toEqual({
+        protocol: "domios.app/1",
+        type: "domios:reveal-result",
+        id: 3,
+        ok: false,
+        error: "reveal_local_only",
+        message: "Show in folder is only available on the local machine",
+      });
+    } finally {
+      delete (navigator as { userActivation?: unknown }).userActivation;
+      nativeBridge.window = origWindow;
+      nativeBridge.revealFile = origRevealFile;
+    }
   });
 });

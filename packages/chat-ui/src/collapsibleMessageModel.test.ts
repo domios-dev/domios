@@ -29,6 +29,10 @@ describe("collapsibleMessageModel", () => {
     expect(collapsed.WebkitMaskImage).toBe(collapsed.maskImage);
 
     expect(collapsibleBodyLayout(1100, false)).toEqual({});
+
+    const preMeasureCap = collapsibleBodyLayout(1100, false, true);
+    expect(preMeasureCap).toEqual({ maxHeight: "1100px", overflowY: "hidden" });
+    expect(preMeasureCap.maskImage).toBeUndefined();
   });
 
   it("formats live streaming character counts compactly", () => {

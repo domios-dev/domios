@@ -12,8 +12,10 @@ import { FormDialog } from "../shared/FormDialog";
 import { BusySpinner } from "../shared/BusyState";
 import { describeError } from "../../lib/describeError";
 import { providerSwitchStatusView } from "./providerSwitchStatusModel";
+import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
 
 export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab: Tab; initialProviderId: string; onClose(): void }) {
+  const ptyPrompt = usePtyStartupPromptState(tab.id);
   const titleId = useId();
   const descriptionId = useId();
   const errorId = useId();
@@ -89,7 +91,7 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
       <Button size="sm" onClick={closeDialog}>{closeLabel}</Button>
       {phase === "choosing" && !ready && <>
         <Button size="sm" onClick={() => setPhase("waiting")} disabled={!provider || retryAfterSeconds !== null}>Wait for idle</Button>
-        <Button size="sm" variant="danger" onClick={() => void submit(true)} disabled={!provider || activity.launching || retryAfterSeconds !== null}>Stop and switch</Button>
+        <Button size="sm" variant="danger" onClick={() => void submit(true)} disabled={!provider || (activity.launching && ptyPrompt.phase !== "startup_timeout") || retryAfterSeconds !== null}>Stop and switch</Button>
       </>}
       {phase === "choosing" && ready && <Button size="sm" variant="primary" type="submit" disabled={!provider || retryAfterSeconds !== null}>{retryAfterSeconds !== null ? `Switch in ${retryAfterSeconds} s` : "Switch"}</Button>}
     </div>

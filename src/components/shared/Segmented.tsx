@@ -14,6 +14,7 @@ export interface SegmentedOption<T extends string> {
   title?: string;
   count?: ReactNode;
   disabled?: boolean;
+  pip?: boolean;
 }
 
 interface SegmentedProps<T extends string> {
@@ -178,6 +179,7 @@ export function Segmented<T extends string>({
           {option.icon && <span className="ct-liquid-segmented__icon">{option.icon}</span>}
           {!iconOnly && <span>{option.label}</span>}
           {!iconOnly && option.count != null && <span className="ct-liquid-segmented__count">{option.count}</span>}
+          {option.pip && <span className="ct-liquid-segmented__pip" data-testid="segmented-pip" aria-hidden="true" />}
         </button>
       ))}
     </div>
