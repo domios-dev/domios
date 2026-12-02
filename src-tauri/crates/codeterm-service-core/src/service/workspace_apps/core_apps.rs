@@ -23,7 +23,7 @@ use super::types::{
 };
 use super::validation::{
     is_windows_reserved_name, normalize_title, validate_cli_spec, validate_entry,
-    validate_open_handles, validate_optional_skill, validate_required_description,
+    validate_open_handles, validate_opens, validate_optional_skill, validate_required_description,
     validate_required_icon, validate_slug, validate_when,
 };
 use crate::service::ServiceContext;
@@ -155,6 +155,8 @@ struct CoreAppManifest {
     #[serde(default)]
     open_handles: Vec<String>,
     #[serde(default)]
+    opens: Vec<String>,
+    #[serde(default)]
     when: Vec<String>,
     #[serde(default)]
     cli: Option<AppCliSpec>,
@@ -176,6 +178,7 @@ pub struct CoreAppDescriptor {
     pub icon: String,
     pub entry: String,
     pub open_handles: Vec<String>,
+    pub opens: Vec<String>,
     pub when: Vec<String>,
     pub cli: Option<AppCliSpec>,
     pub skill: Option<String>,
@@ -249,6 +252,7 @@ fn parse_descriptor(
     let entry = validate_entry(&parsed.entry).ok()?;
     find_embedded_file(app_dir, &entry)?;
     let open_handles = validate_open_handles(&parsed.open_handles).ok()?;
+    let opens = validate_opens(&parsed.opens).ok()?;
     let when = validate_when(&parsed.when).ok()?;
     let cli = parsed
         .cli
@@ -264,6 +268,7 @@ fn parse_descriptor(
         icon,
         entry,
         open_handles,
+        opens,
         when,
         cli,
         skill,
@@ -375,6 +380,7 @@ fn descriptor_to_saved_app(
         description: desc.description.clone(),
         icon: desc.icon.clone(),
         open_handles: desc.open_handles.clone(),
+        opens: desc.opens.clone(),
         when: desc.when.clone(),
         cli: desc.cli.clone(),
         skill: desc.skill.clone(),

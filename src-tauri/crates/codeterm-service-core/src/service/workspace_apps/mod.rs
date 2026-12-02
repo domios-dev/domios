@@ -5,6 +5,7 @@ pub mod canvas_boards;
 pub mod capabilities;
 pub mod core_apps;
 pub mod core_prompt;
+pub mod deep_link;
 pub mod domapp;
 pub mod drop_inbox;
 pub mod fork;
@@ -33,11 +34,12 @@ pub use types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
     AppForkProvenance, AppImportProvenance, AppScope, BindWorkspaceAppRequest, CapabilityAppEntry,
     CoreAppAudience, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse, InstallWorkspaceAppRequest,
-    LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
-    SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,
-    SetWorkspaceAppOpenHandlesRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
-    WorkspaceAppBackendLogsResponse, WorkspaceAppError, WorkspaceAppSource,
-    WorkspaceAppStateResponse, WorkspaceAppsSnapshot, WORKSPACE_APP_PROTOCOL_VERSION,
+    LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenAppLinkResponse,
+    OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
+    SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
+    UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody, WorkspaceAppBackendLogsResponse,
+    WorkspaceAppError, WorkspaceAppSource, WorkspaceAppStateResponse, WorkspaceAppsSnapshot,
+    DEFAULT_OPEN_LINK_HANDLE, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 
 impl super::ServiceContext {

@@ -506,6 +506,7 @@ impl PayloadPort for ServicePort<'_> {
                     entry: entry.clone(),
                     auto_open: false,
                     open_handles: app.open_handles,
+                    opens: app.opens,
                     when: app.when,
                     cli: app.cli,
                     skill: app.skill,

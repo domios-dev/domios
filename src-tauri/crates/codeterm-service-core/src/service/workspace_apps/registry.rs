@@ -23,8 +23,9 @@ use super::types::{
 use super::validation::{
     is_path_within, normalize_bundled_by_team, normalize_title, resolve_backend_cwd,
     resolve_open_save_slug, validate_backend_spec, validate_cli_spec, validate_entry,
-    validate_local_url, validate_open_handles, validate_optional_skill, validate_path_segment,
-    validate_required_description, validate_required_icon, validate_slug, validate_when,
+    validate_local_url, validate_open_handles, validate_opens, validate_optional_skill,
+    validate_path_segment, validate_required_description, validate_required_icon, validate_slug,
+    validate_when,
 };
 use crate::service::ServiceContext;
 use crate::MeshStateHandle;
@@ -433,6 +434,7 @@ impl WorkspaceAppsRegistry {
             Some(handles) => validate_open_handles(&handles)?,
             None => Vec::new(),
         };
+        let opens = req.opens.as_deref().map(validate_opens).transpose()?;
         let when = req.when.as_deref().map(validate_when).transpose()?;
         let cli = req.cli.as_ref().map(validate_cli_spec).transpose()?;
         let skill = validate_optional_skill(req.skill)?;
@@ -734,6 +736,7 @@ impl WorkspaceAppsRegistry {
                     icon,
                     bundled_by_team,
                     open_handles,
+                    opens,
                     when,
                     cli,
                     skill,
@@ -774,6 +777,7 @@ impl WorkspaceAppsRegistry {
             description,
             icon,
             open_handles,
+            opens: opens.unwrap_or_default(),
             when: when.unwrap_or_default(),
             cli,
             skill,
@@ -1004,6 +1008,7 @@ impl WorkspaceAppsRegistry {
             description: saved.description,
             icon: saved.icon,
             open_handles: saved.open_handles,
+            opens: saved.opens,
             when: saved.when,
             cli: saved.cli,
             skill: saved.skill,

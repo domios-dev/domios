@@ -16,7 +16,7 @@ use crate::service::workspace_apps::types::{
 };
 use crate::service::workspace_apps::validation::{
     normalize_title, validate_backend_spec, validate_cli_spec, validate_entry,
-    validate_open_handles, validate_optional_skill, validate_required_description,
+    validate_open_handles, validate_opens, validate_optional_skill, validate_required_description,
     validate_required_icon, validate_slug, validate_when,
 };
 
@@ -115,6 +115,8 @@ fn validate_and_normalize_meta(meta: AppPackageMeta) -> Result<AppPackageMeta, W
         .map_err(|error| WorkspaceAppError::InvalidPackage(error.to_string()))?;
     let open_handles = validate_open_handles(&meta.open_handles)
         .map_err(|error| WorkspaceAppError::InvalidPackage(error.to_string()))?;
+    let opens = validate_opens(&meta.opens)
+        .map_err(|error| WorkspaceAppError::InvalidPackage(error.to_string()))?;
     let backend = meta
         .backend
         .as_ref()
@@ -150,6 +152,7 @@ fn validate_and_normalize_meta(meta: AppPackageMeta) -> Result<AppPackageMeta, W
         protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,
         entry,
         open_handles,
+        opens,
         backend,
         setup,
         secrets,
@@ -171,6 +174,7 @@ fn manifest_to_meta(manifest: DomappManifest) -> (AppPackageMeta, String) {
         protocol_version: manifest.protocol_version,
         entry: manifest.entry,
         open_handles: manifest.open_handles,
+        opens: manifest.opens,
         backend: manifest.backend,
         setup: manifest.setup,
         secrets: manifest.secrets,
@@ -201,6 +205,7 @@ fn package_to_domapp(pkg: PackedPackage<AppPackageMeta>) -> DomappPackage {
             protocol_version: meta.protocol_version,
             entry: meta.entry,
             open_handles: meta.open_handles,
+            opens: meta.opens,
             backend: meta.backend,
             setup: meta.setup,
             secrets: meta.secrets,

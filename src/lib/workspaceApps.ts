@@ -748,6 +748,10 @@ export function peekAllActiveApps(peerId?: string | null): readonly ActiveAppIns
   return entries.get(entryKey(GLOBAL_ENTRY_ID, peerKey))?.snapshot.active ?? [];
 }
 
+export function upsertActiveWorkspaceApp(instance: ActiveAppInstance, peerId?: string | null): void {
+  upsertActiveInCache(instance, peerId);
+}
+
 export async function installWorkspaceApp(
   slug: string,
   scope: AppScope,

@@ -54,6 +54,7 @@ fn bundled_team_app_refuses_agent_inplace_mutation_and_fork_creates_editable_str
         entry: "index.html".into(),
         auto_open: false,
         open_handles: vec!["checkin".into()],
+        opens: Vec::new(),
         when: vec!["track team sprints".into()],
         cli: Some(AppCliSpec {
             command: "sb".into(),
@@ -323,6 +324,7 @@ fn plugin_bundled_app_refuses_overwrite_with_fork_hint_and_forks_with_launch() {
         dir: plugin_app_dir.path().canonicalize().unwrap(),
         entry: "index.html".into(),
         open_handles: vec![],
+        opens: vec![],
         backend: None,
     };
     fixture

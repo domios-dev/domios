@@ -169,7 +169,10 @@ fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
         SystemEvent::Generic { event_type, .. }
             if matches!(
                 event_type.as_str(),
-                "workspace-apps-changed" | "workspace-app-updated" | "workspace-app-message"
+                "workspace-apps-changed"
+                    | "workspace-app-updated"
+                    | "workspace-app-message"
+                    | "workspace-app-open-link"
             ) =>
         {
             Some(PeerScope::new(
