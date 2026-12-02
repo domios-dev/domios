@@ -151,7 +151,7 @@
 }
 
 @container (width < 640px) {
-  .ct-tab-header-title__subtitle:not([data-restoring]),
+  .ct-tab-header-title__subtitle:not([data-restoring]):not([data-pty-prompt="true"]),
   .ct-tab-header-title__settled,
   .ct-tab-header-title__role {
     display: none;
