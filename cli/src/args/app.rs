@@ -170,6 +170,43 @@ pub enum AppAction {
         #[arg(long)]
         launch: bool,
     },
+    /// Export a saved, core, or bundled Workspace App to a portable .domapp archive
+    Export {
+        /// Workspace App slug to export
+        slug: String,
+        /// Output .domapp file path (defaults to ./<slug>.domapp)
+        #[arg(long, value_name = "FILE")]
+        out: Option<String>,
+        /// Optional workspace ID to help locate legacy saved apps
+        #[arg(long, value_name = "ID")]
+        workspace: Option<String>,
+    },
+    /// Preview or import a portable .domapp Workspace App package
+    Import {
+        /// Path to the .domapp archive file
+        file: String,
+        /// Optional slug override for the imported app
+        #[arg(long = "slug", value_name = "NEW")]
+        new_slug: Option<String>,
+        /// Target app scope (tab, team, or general)
+        #[arg(long, value_enum, value_name = "SCOPE")]
+        scope: Option<AppScopeArg>,
+        /// Team ID when --scope team (defaults to the calling tab's team)
+        #[arg(long, value_name = "TEAM_ID")]
+        team: Option<String>,
+        /// Tab ID when --scope tab (defaults to the calling tab)
+        #[arg(long, value_name = "TAB_ID")]
+        tab: Option<String>,
+        /// Optional workspace ID
+        #[arg(long, value_name = "ID")]
+        workspace: Option<String>,
+        /// Launch the imported app immediately into the target scope
+        #[arg(long)]
+        launch: bool,
+        /// Confirm and install the package (agents cannot use --yes when host commands require owner consent)
+        #[arg(long)]
+        yes: bool,
+    },
     /// Install a saved Workspace App from the global catalog into a tab, team, or general scope
     Install {
         /// Saved Workspace App slug

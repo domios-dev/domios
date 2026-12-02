@@ -546,6 +546,14 @@ Print the bundled SKILL.md documentation for an installed Workspace App (core, b
 
 - `<slug>` — Installed Workspace App slug
 
+#### `domios app export`
+
+Export a saved, core, or bundled Workspace App to a portable .domapp archive
+
+- `--out` — Output .domapp file path (defaults to ./<slug>.domapp)
+- `<slug>` — Workspace App slug to export
+- `--workspace` — Optional workspace ID to help locate legacy saved apps
+
 #### `domios app fork`
 
 Fork an existing saved or bundled Workspace App into an editable local copy
@@ -567,6 +575,19 @@ Update declared open handles on a running Workspace App live
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 - `--clear` — Clear all open handles (restricts posting back to controller and owner only)
 - `--open-handle` — Open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
+
+#### `domios app import`
+
+Preview or import a portable .domapp Workspace App package
+
+- `<file>` — Path to the .domapp archive file
+- `--launch` — Launch the imported app immediately into the target scope
+- `--scope` — Target app scope (tab, team, or general)
+- `--slug` — Optional slug override for the imported app
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--workspace` — Optional workspace ID
+- `--yes` — Confirm and install the package (agents cannot use --yes when host commands require owner consent)
 
 #### `domios app install`
 

@@ -125,6 +125,7 @@ fn descriptor_to_saved_app(
         cli: None,
         skill: None,
         forked_from: None,
+        imported_from: None,
         revision: 1,
         source: WorkspaceAppSource::Builtin {
             id: desc.id.to_string(),

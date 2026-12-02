@@ -36,6 +36,7 @@ fn saved_fixture(
         cli: None,
         skill: None,
         forked_from: None,
+        imported_from: None,
         revision: 1,
         source: WorkspaceAppSource::Url {
             url: "http://127.0.0.1:4100".to_string(),

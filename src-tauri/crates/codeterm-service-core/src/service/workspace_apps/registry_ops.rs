@@ -273,6 +273,7 @@ impl WorkspaceAppsRegistry {
                 }
             }
         }
+        let inherited_imported_from = existing.as_ref().and_then(|a| a.imported_from.clone());
         let (
             saved_id,
             created_at,
@@ -343,6 +344,7 @@ impl WorkspaceAppsRegistry {
             cli: final_cli,
             skill: final_skill,
             forked_from: inherited_forked_from,
+            imported_from: inherited_imported_from,
             revision: next_revision,
             source: source.clone(),
             backend: backend_spec.clone(),
@@ -586,6 +588,7 @@ impl WorkspaceAppsRegistry {
                 }
             }
         }
+        let inherited_imported_from = existing.as_ref().and_then(|a| a.imported_from.clone());
         let (
             saved_id,
             created_at,
@@ -672,6 +675,7 @@ impl WorkspaceAppsRegistry {
             cli,
             skill,
             forked_from: inherited_forked_from,
+            imported_from: inherited_imported_from,
             revision: next_revision,
             source: resolved_source,
             backend,

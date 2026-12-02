@@ -18,7 +18,7 @@ use super::ServiceContext;
 
 mod deferred;
 pub mod domios_apps;
-mod service_port;
+pub(crate) mod service_port;
 
 pub use deferred::{attach_held_skills_for_plan, live_orchestrator, settle_automation_for_tab};
 pub use domios_apps::{AppSetupSpec, CollectedTeamApp, TeamBundledAppSpec};

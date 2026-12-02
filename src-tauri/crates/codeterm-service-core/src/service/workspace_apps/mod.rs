@@ -5,6 +5,7 @@ pub mod canvas_boards;
 pub mod capabilities;
 pub mod core_apps;
 pub mod core_prompt;
+pub mod domapp;
 pub mod fork;
 mod plugin_apps;
 pub mod registry;
@@ -15,11 +16,16 @@ mod team_apps;
 pub mod types;
 pub mod validation;
 
+pub use domapp::{
+    DomappExportRequest, DomappExportResponse, DomappExportedBytes, DomappImportConsent,
+    DomappImportPreview, DomappImportRequest, DomappImportResponse, DomappManifest, DomappPackage,
+    DomappSecretAsk, DOMAPP_FORMAT_VERSION, DOMAPP_MAX_ARCHIVE_BYTES, DOMAPP_MAX_UPLOAD_BODY_BYTES,
+};
 pub use registry::WorkspaceAppsRegistry;
 pub use types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
-    AppForkProvenance, AppScope, BindWorkspaceAppRequest, CapabilityAppEntry, CoreAppAudience,
-    ForkWorkspaceAppRequest, ForkWorkspaceAppResponse, InstallWorkspaceAppRequest,
+    AppForkProvenance, AppImportProvenance, AppScope, BindWorkspaceAppRequest, CapabilityAppEntry,
+    CoreAppAudience, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse, InstallWorkspaceAppRequest,
     LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
     SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,
     SetWorkspaceAppOpenHandlesRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,

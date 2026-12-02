@@ -49,6 +49,7 @@ pub(super) fn descriptor_to_saved_app(
         cli: None,
         skill: None,
         forked_from: None,
+        imported_from: None,
         revision: 1,
         source: WorkspaceAppSource::Dir {
             path: clean_display_path(&desc.dir),

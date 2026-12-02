@@ -15,6 +15,84 @@ export interface AppForkProvenance {
   revision: number;
 }
 
+export interface AppImportProvenance {
+  file_hash: string;
+  exported_by: string;
+}
+
+export interface AppSetupSpec {
+  command: string;
+  args?: string[];
+}
+
+export interface DomappSecretAsk {
+  name: string;
+  purpose?: string | null;
+  required?: boolean;
+}
+
+export interface DomappImportConsent {
+  required: boolean;
+  accepted: boolean;
+  reasons: string[];
+  decision_id?: string | null;
+}
+
+export interface DomappImportPreview {
+  format: string;
+  slug: string;
+  resolved_slug: string;
+  slug_collision: boolean;
+  title: string;
+  icon: string;
+  description: string;
+  protocol_version: number;
+  entry: string;
+  open_handles?: string[];
+  when?: string[];
+  cli?: AppCliSpec | null;
+  skill?: string | null;
+  audience?: CoreAppAudience | null;
+  forked_from?: AppForkProvenance | null;
+  content_hash: string;
+  file_hash: string;
+  exported_by: string;
+  file_count: number;
+  total_bytes: number;
+  has_skill_md: boolean;
+  skill_md_preview?: string | null;
+  setup?: AppSetupSpec | null;
+  setup_command?: string | null;
+  backend?: AppBackendSpec | null;
+  backend_command?: string | null;
+  secrets?: DomappSecretAsk[];
+  consent: DomappImportConsent;
+}
+
+export interface DomappExportResponse {
+  slug: string;
+  filename: string;
+  path?: string | null;
+  content_hash: string;
+  file_hash: string;
+  exported_by: string;
+  size_bytes: number;
+  file_count: number;
+  secrets_stripped?: string[];
+  forked_from?: AppForkProvenance | null;
+  archive_base64?: string | null;
+}
+
+export interface DomappImportResponse {
+  saved_app: SavedWorkspaceApp;
+  dir: string;
+  slug: string;
+  requested_slug: string;
+  slug_disambiguated: boolean;
+  secrets?: DomappSecretAsk[];
+  instance?: ActiveAppInstance | null;
+}
+
 export type WorkspaceAppSource =
   | { kind: "dir"; path: string; entry?: string }
   | { kind: "url"; url: string; watch_path?: string }
@@ -62,6 +140,7 @@ export interface SavedWorkspaceApp {
   cli?: AppCliSpec | null;
   skill?: string | null;
   forked_from?: AppForkProvenance | null;
+  imported_from?: AppImportProvenance | null;
   installed_scopes?: AppScope[];
   created_at: number;
   updated_at: number;
@@ -92,6 +171,7 @@ export interface ActiveAppInstance {
   cli?: AppCliSpec | null;
   skill?: string | null;
   forked_from?: AppForkProvenance | null;
+  imported_from?: AppImportProvenance | null;
   installed_scopes?: AppScope[];
   revision: number;
   state?: unknown;
@@ -191,6 +271,15 @@ export interface WorkspaceAppsClient {
   reload(appId: string): Promise<ActiveAppInstance>;
   close(appId: string): Promise<void>;
   deleteSaved(slug: string): Promise<void>;
+  exportDomapp?(slug: string): Promise<{ blob: Blob; filename: string }>;
+  previewDomappImport?(
+    file: File | Blob,
+    options?: { slug?: string; scope?: AppScope; workspaceId?: string },
+  ): Promise<DomappImportPreview>;
+  importDomapp?(
+    file: File | Blob,
+    options?: { slug?: string; scope?: AppScope; workspaceId?: string; launch?: boolean; decisionId?: string },
+  ): Promise<DomappImportResponse>;
   localOrigin(): Promise<string>;
 }
 

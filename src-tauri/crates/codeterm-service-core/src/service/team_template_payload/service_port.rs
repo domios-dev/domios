@@ -29,14 +29,29 @@ const MEMORY_KINDS: [(MemoryKind, &str); 3] = [
 /// Chats and session history belong to the people who had them; bake leaves them behind.
 const HISTORY_KINDS: [&str; 3] = ["conversation", "daily", "summary"];
 
-pub(super) struct AppTreeScan {
+pub(crate) struct AppTreeScan {
     pub files: Vec<(String, Vec<u8>)>,
 }
 
 /// Reads an app directory for portable packaging, stripping dependency/build/VCS artifacts,
 /// runtime state/secret files, and host-local `domios-app.json`.
-pub(super) fn read_app_tree(root: &Path) -> Result<AppTreeScan, String> {
+pub(crate) fn read_app_tree(root: &Path) -> Result<AppTreeScan, String> {
+    read_app_tree_with_limits(
+        root,
+        MAX_TREE_FILES,
+        MAX_TREE_FILE_BYTES,
+        workspace_apps::store::MAX_SAVE_BYTES,
+    )
+}
+
+pub(crate) fn read_app_tree_with_limits(
+    root: &Path,
+    max_files: usize,
+    max_file_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<AppTreeScan, String> {
     let mut out = Vec::new();
+    let mut total_bytes: u64 = 0;
     if !root.is_dir() {
         return Ok(AppTreeScan { files: out });
     }
@@ -71,11 +86,15 @@ pub(super) fn read_app_tree(root: &Path) -> Result<AppTreeScan, String> {
                 } else {
                     format!("{prefix}/{name}")
                 };
-                if metadata.len() > MAX_TREE_FILE_BYTES {
-                    return Err(format!("`{relative}` exceeds {MAX_TREE_FILE_BYTES} bytes"));
+                if metadata.len() > max_file_bytes {
+                    return Err(format!("`{relative}` exceeds {max_file_bytes} bytes"));
                 }
-                if out.len() >= MAX_TREE_FILES {
-                    return Err(format!("more than {MAX_TREE_FILES} files under one folder"));
+                if out.len() >= max_files {
+                    return Err(format!("more than {max_files} files under one folder"));
+                }
+                total_bytes = total_bytes.saturating_add(metadata.len());
+                if total_bytes > max_total_bytes {
+                    return Err(format!("app files exceed {max_total_bytes} bytes"));
                 }
                 out.push((
                     relative,
@@ -151,7 +170,7 @@ fn is_python_backend(backend: &AppBackendSpec) -> bool {
         || lower.contains("\\venv\\")
 }
 
-fn inferred_app_setup(
+pub(crate) fn inferred_app_setup(
     backend: Option<&AppBackendSpec>,
     scan: &AppTreeScan,
 ) -> Option<AppSetupSpec> {
@@ -163,7 +182,7 @@ fn inferred_app_setup(
     }
 }
 
-fn sanitize_backend_env(
+pub(crate) fn sanitize_backend_env(
     env: &std::collections::BTreeMap<String, String>,
 ) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
     let mut kept = std::collections::BTreeMap::new();

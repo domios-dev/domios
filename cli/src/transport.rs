@@ -236,6 +236,8 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Open { .. }
         | AppAction::Launch { .. }
         | AppAction::Fork { .. }
+        | AppAction::Export { .. }
+        | AppAction::Import { .. }
         | AppAction::Install { .. }
         | AppAction::Save { .. }
         | AppAction::Handles { .. }

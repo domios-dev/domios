@@ -36,6 +36,9 @@ domios app install scene-viewer --scope team --team <TEAM_ID>
 domios app launch scene-viewer --scope team --team <TEAM_ID>
 domios app docs canvas
 domios app fork scene-viewer --slug my-scene-viewer --dir ./apps/my-scene-viewer --scope team --launch
+domios app export scene-viewer --out ./scene-viewer.domapp
+domios app import ./scene-viewer.domapp --scope team
+domios app import ./scene-viewer.domapp --slug custom-viewer --scope team --launch --yes
 domios app close <APP_ID>
 ```
 
@@ -69,6 +72,16 @@ Quick zero-boilerplate flow when building a fresh app:
   - At Team Start, preview collapses all `apps/<dir>/*` files into one `app:<slug>` row showing exact `setup` and/or `backend` commands and requires owner consent (`new_grants`) before running any host command. Each opted-in app stages its files, runs any `setup` inside staging (with `CODETERM_*` env vars stripped, bounded pipe draining, and full process-tree termination on timeout) before swapping into the catalog so a failed `setup` never harms a previous working install, and disambiguates its slug to `<slug>-<team_short>` if `<slug>` is already owned by another user or Team. Closing the Team cleans up unshared Team-bundled apps.
   - Apps bundled by an installed plugin (`plugin.json` `"apps": [...]`) register automatically in the catalog with default `general` scope (`GENERAL > APPS`), can be launched by slug into `general`, `team`, or `tab` scope, cannot be deleted separately (`403 app_bundled_with_plugin`), and close automatically when their plugin is uninstalled.
 - **Loopback URLs (`--url`):** Only `http://127.0.0.1:<port>` or `http://localhost:<port>` are accepted. Domios's own API ports are strictly refused.
+
+## Shareable `.domapp` packages
+
+Any saved, core, or bundled directory-backed Workspace App can be exported and shared independently of a Team as a single `.domapp` ZIP archive (`format: "domios.domapp/1"`):
+
+- **Archive layout:** `domapp.json` (slug, title, icon, description, protocol version, entry, optional backend/setup specs, secret asks, `when`/`cli`/`skill`/`audience`, `forked_from`, SHA-256 `content_hash`, and `exported_by` Domios version), stripped app files under `app/`, and an optional root `SKILL.md`.
+- **Same strip and secret rules as Team export:** `node_modules`, `.venv`, `.git`, `.env*`, databases, keys, and logs are stripped automatically; sensitive `backend.env` keys travel as `secrets` asks rather than raw values; source files containing leaked credentials are refused on both export and import.
+- **Core and bundled exports are editable copies:** Exporting a core, Team-bundled, or plugin-bundled app records `forked_from` provenance and imports as a normal editable saved app (`imported_from: { file_hash, exported_by }`).
+- **Strict reader and owner consent:** Import enforces bounded size and file count, refuses zip-slip (`..`), absolute paths, links, unsupported format versions, and tampered `content_hash` archives. Without `--yes`, `domios app import` prints a preview of files, the first lines of `SKILL.md` when bundled, exact `setup`/`backend` commands, and requested secrets. Packages with `setup` or `backend` commands require owner consent (`new_grants`) before running — agents cannot skip consent with `--yes`. Install stages files, runs `setup` inside staging with `CODETERM_*` stripped, disambiguates colliding slugs (`<slug>-2`, …), and swaps atomically into the catalog.
+- **Store UI & Mesh:** Open an app's menu in Store → Apps to **Export .domapp**, or click **Import app…** (or drop a `.domapp` file onto the Store) to inspect `SKILL.md` preview, commands, and secrets in the consent preview sheet and install locally or onto a paired Mesh peer over the owner relay (up to 25 MiB over Mesh).
 
 ## Managed App Backends
 

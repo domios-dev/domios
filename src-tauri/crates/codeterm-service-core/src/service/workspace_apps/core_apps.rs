@@ -379,6 +379,7 @@ fn descriptor_to_saved_app(
         cli: desc.cli.clone(),
         skill: desc.skill.clone(),
         forked_from: None,
+        imported_from: None,
         revision: desc.revision,
         source: WorkspaceAppSource::Core {
             slug: desc.slug.clone(),
@@ -526,6 +527,72 @@ pub fn extract_core_app_files(slug: &str, dst_dir: &Path) -> Result<(), Workspac
         .ok_or_else(|| WorkspaceAppError::NotFound(format!("Core app '{slug}' not found")))?;
     let mut stats = ExtractStats::default();
     extract_embedded_tree(app_dir, dst_dir, true, &mut stats)
+}
+
+fn collect_embedded_tree(
+    dir: &Dir<'static>,
+    prefix: &str,
+    is_root: bool,
+    stats: &mut ExtractStats,
+    out: &mut Vec<(String, Vec<u8>)>,
+) -> Result<(), WorkspaceAppError> {
+    for sub in dir.dirs() {
+        let Some(name) = sub.path().file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') || store::is_portable_stripped_dir(name) {
+            continue;
+        }
+        let next_prefix = if prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        collect_embedded_tree(sub, &next_prefix, false, stats, out)?;
+    }
+    for file in dir.files() {
+        let Some(name) = file.path().file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if (is_root && name == store::MANIFEST_FILE) || store::is_portable_stripped_file(name) {
+            continue;
+        }
+        stats.files = stats.files.saturating_add(1);
+        if stats.files > store::MAX_SAVE_FILES {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Core app exceeds the {}-file limit",
+                store::MAX_SAVE_FILES
+            )));
+        }
+        let len = file.contents().len() as u64;
+        stats.bytes = stats.bytes.saturating_add(len);
+        if stats.bytes > store::MAX_SAVE_BYTES {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Core app exceeds the {} MiB size limit",
+                store::MAX_SAVE_BYTES / (1024 * 1024)
+            )));
+        }
+        let rel = if prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        out.push((rel, file.contents().to_vec()));
+    }
+    Ok(())
+}
+
+pub fn collect_core_app_files(slug: &str) -> Result<Vec<(String, Vec<u8>)>, WorkspaceAppError> {
+    let bundle = current_bundle().ok_or_else(|| {
+        WorkspaceAppError::NotFound(format!("Core app '{slug}' bundle is not installed"))
+    })?;
+    let app_dir = find_child_dir(bundle.files, slug)
+        .ok_or_else(|| WorkspaceAppError::NotFound(format!("Core app '{slug}' not found")))?;
+    let mut stats = ExtractStats::default();
+    let mut out = Vec::new();
+    collect_embedded_tree(app_dir, "", true, &mut stats, &mut out)?;
+    out.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(out)
 }
 
 pub fn reconcile_service_disk_catalog(svc: &ServiceContext) -> usize {

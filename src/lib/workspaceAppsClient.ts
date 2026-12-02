@@ -1,5 +1,10 @@
 import { daemonTransportForPeer } from "./daemonBootstrap";
 import { daemonFetch, localJson, WebApiError, webFetch, webJson } from "./webApi";
+import {
+  exportDomappForTarget,
+  importDomappForTarget,
+  previewDomappImportForTarget,
+} from "./workspaceAppsDomapp";
 import type {
   ActiveAppInstance,
   ListAppsFilter,
@@ -114,6 +119,15 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
     },
     deleteSaved(slug) {
       return requestVoid("DELETE", `/api/apps/saved/${encodeURIComponent(slug)}`, undefined, targetPeer);
+    },
+    exportDomapp(slug) {
+      return exportDomappForTarget(slug, targetPeer);
+    },
+    previewDomappImport(file, options) {
+      return previewDomappImportForTarget(file, options, targetPeer);
+    },
+    importDomapp(file, options) {
+      return importDomappForTarget(file, options, targetPeer);
     },
     async localOrigin() {
       const res = await localJson<{ origin: string }>("GET", "/api/apps/local-origin");

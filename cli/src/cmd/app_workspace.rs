@@ -8,6 +8,8 @@ use crate::cmd::error_contract::ErrorCode;
 use crate::cmd::print::CliError;
 use crate::local_api::{LocalApiClient, LocalApiError, LocalApiResponse};
 
+mod domapp;
+
 #[derive(Debug, PartialEq)]
 struct AppRequest {
     method: &'static str,
@@ -24,6 +26,11 @@ enum Outcome {
 
 pub fn handle(client: SocketClient, json: bool, action: AppAction) {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    if matches!(action, AppAction::Import { yes: true, .. }) {
+        let http = LocalApiClient::from_rpc(client);
+        domapp::handle_import_yes(&http, &action, &cwd, json);
+        return;
+    }
     let request = match build_request(&action, &cwd) {
         Ok(request) => request,
         Err(error) => crate::cmd::print::fail_with(2, &error),
@@ -397,6 +404,45 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
                 body: Some(body),
             })
         }
+        AppAction::Export {
+            slug,
+            out,
+            workspace,
+        } => domapp::build_export_request(slug, out.as_deref(), workspace.as_deref(), cwd),
+        AppAction::Import {
+            file,
+            new_slug,
+            scope,
+            team,
+            tab,
+            workspace,
+            launch,
+            yes,
+        } => {
+            if *yes {
+                domapp::build_import_confirm_request(
+                    file,
+                    new_slug.as_deref(),
+                    *scope,
+                    team.as_deref(),
+                    tab.as_deref(),
+                    workspace.as_deref(),
+                    *launch,
+                    None,
+                    cwd,
+                )
+            } else {
+                domapp::build_import_preview_request(
+                    file,
+                    new_slug.as_deref(),
+                    *scope,
+                    team.as_deref(),
+                    tab.as_deref(),
+                    workspace.as_deref(),
+                    cwd,
+                )
+            }
+        }
         AppAction::Install {
             slug,
             scope,
@@ -662,6 +708,9 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
                 code: None,
                 data: Some(data),
             };
+        }
+        if let Some(domapp_err) = domapp::format_domapp_http_error(status, data) {
+            return domapp_err;
         }
     }
     CliError::http(status, body)
@@ -961,6 +1010,9 @@ fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             }
             lines
         }
+        AppAction::Export { .. } => domapp::export_summary_lines(value),
+        AppAction::Import { yes: false, .. } => domapp::import_preview_lines(value),
+        AppAction::Import { yes: true, .. } => domapp::import_result_lines(value),
         AppAction::Install { .. } => install_summary_lines(value),
         AppAction::Handles { .. } => {
             let mut lines = instance_summary_lines(value);
@@ -1026,5 +1078,7 @@ fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
     }
 }
 
+#[cfg(test)]
+mod domapp_tests;
 #[cfg(test)]
 mod tests;

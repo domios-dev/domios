@@ -30,17 +30,17 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SETUP_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_SLUG_LEN: usize = 64;
 
-struct StagingGuard {
+pub(super) struct StagingGuard {
     path: PathBuf,
     armed: bool,
 }
 
 impl StagingGuard {
-    fn new(path: PathBuf) -> Self {
+    pub(super) fn new(path: PathBuf) -> Self {
         Self { path, armed: true }
     }
 
-    fn disarm(&mut self) {
+    pub(super) fn disarm(&mut self) {
         self.armed = false;
     }
 }
@@ -352,11 +352,14 @@ pub(crate) fn run_bundled_app_setup_with_timeout(
     Ok(())
 }
 
-fn run_bundled_app_setup(app_dir: &Path, setup: &AppSetupSpec) -> Result<(), WorkspaceAppError> {
+pub(super) fn run_bundled_app_setup(
+    app_dir: &Path,
+    setup: &AppSetupSpec,
+) -> Result<(), WorkspaceAppError> {
     run_bundled_app_setup_with_timeout(app_dir, setup, SETUP_TIMEOUT)
 }
 
-fn safe_stage_path(root: &Path, relative: &str) -> Result<PathBuf, WorkspaceAppError> {
+pub(super) fn safe_stage_path(root: &Path, relative: &str) -> Result<PathBuf, WorkspaceAppError> {
     if relative.is_empty()
         || relative.starts_with('/')
         || relative.ends_with('/')
@@ -742,6 +745,7 @@ impl WorkspaceAppsRegistry {
             cli,
             skill,
             forked_from: None,
+            imported_from: None,
             revision,
             source: WorkspaceAppSource::Dir {
                 path: clean_display_path(&saved_dir),

@@ -27,6 +27,7 @@ fn sample_manifest(slug: &str) -> SavedWorkspaceApp {
         cli: None,
         skill: None,
         forked_from: None,
+        imported_from: None,
         revision: 1,
         source: WorkspaceAppSource::Dir {
             path: String::new(),

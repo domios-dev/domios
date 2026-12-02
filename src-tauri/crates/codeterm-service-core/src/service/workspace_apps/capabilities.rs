@@ -238,6 +238,58 @@ fn read_contained_skill_file(root: &Path) -> Result<Option<String>, WorkspaceApp
     Ok(Some(text))
 }
 
+const SKILL_PREVIEW_MAX_LINES: usize = 6;
+const SKILL_PREVIEW_MAX_CHARS: usize = 600;
+
+/// Extracts the opening lines of a bundled `SKILL.md` for package import previews,
+/// honoring the same size ceiling as `read_app_docs`.
+pub(super) fn skill_doc_preview_from_bytes(bytes: &[u8]) -> Option<String> {
+    if bytes.len() as u64 > MAX_SKILL_DOC_BYTES {
+        return None;
+    }
+    let raw = std::str::from_utf8(bytes).ok()?;
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let mut lines = Vec::new();
+    let mut total_chars = 0usize;
+    let mut truncated = false;
+    for line in trimmed.lines() {
+        let clean = line.trim_end();
+        if clean.trim().is_empty() {
+            continue;
+        }
+        if lines.len() >= SKILL_PREVIEW_MAX_LINES {
+            truncated = true;
+            break;
+        }
+        let extra = usize::from(!lines.is_empty());
+        let remaining = SKILL_PREVIEW_MAX_CHARS.saturating_sub(total_chars + extra);
+        if remaining == 0 {
+            truncated = true;
+            break;
+        }
+        let line_chars = clean.chars().count();
+        if line_chars > remaining {
+            let cut: String = clean.chars().take(remaining.saturating_sub(1)).collect();
+            lines.push(format!("{}…", cut.trim_end()));
+            truncated = false;
+            break;
+        }
+        total_chars += extra + line_chars;
+        lines.push(clean.to_string());
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    if truncated {
+        if let Some(last) = lines.last_mut() {
+            if !last.ends_with('…') {
+                last.push('…');
+            }
+        }
+    }
+    Some(lines.join("\n"))
+}
+
 fn read_skill_doc_for_app(
     svc: &ServiceContext,
     app: &SavedWorkspaceApp,
