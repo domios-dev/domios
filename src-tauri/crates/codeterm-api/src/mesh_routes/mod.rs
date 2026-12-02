@@ -12,6 +12,7 @@ mod version_tests;
 
 pub mod account_link;
 pub mod announce;
+pub(crate) mod chat_segments;
 pub mod connection;
 mod presence;
 pub use presence::account_presence;

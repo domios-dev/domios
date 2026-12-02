@@ -7,7 +7,6 @@ import type {
 import { isTabMarkerPlaceholderLabel, materializeToolEvent, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
-  Network,         // mesh
   ChevronsRight,   // slash-command chip
   Settings,        // plugin_config (Configure card)
   Puzzle,          // plugin webhook fallback
@@ -141,7 +140,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
   useLayoutEffect(() => { onContentLayout?.(); });
   recordBubbleRender(message.id);
-  const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
+  const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "mesh" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
   const isCoordinationReport = message.inboundKind === "report" && parseCoordinationReport(message.content) != null;
   const isCompactStatusReport = message.inboundKind === "report" && /^(?:partial|in[ _-]?review)$/i.test(parseInboundReport(message.content).status ?? "");
   const [startedPendingCommand] = useState(() => {
@@ -223,6 +222,21 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (message.type === "user") {
+    if (message.parsePending) {
+      return (
+        <div className="ct-chat-message-row ct-chat-message-row--user mb-3 w-full min-w-0">
+          <div
+            data-testid="chat-parse-skeleton"
+            role="status"
+            aria-label="Loading message"
+            className="ct-chat-parse-skeleton rounded-lg border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3 py-2.5 opacity-70"
+          >
+            <div className="h-2.5 w-24 rounded bg-[var(--ct-muted-fg)]/20" />
+            <div className="mt-2 h-2.5 w-3/4 rounded bg-[var(--ct-muted-fg)]/15" />
+          </div>
+        </div>
+      );
+    }
     const attachments = message.attachments;
     const userText = pickUiFontScaleValue(fontScale, ["text-xs", "text-sm", "text-base", "text-lg"]);
     const structuredInbound = structuredInboundFromMessage(message);
@@ -356,11 +370,29 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       );
     }
 
-    // codeterm channel (cross-tab, Telegram, plugin, Pebble, mesh) or wraps slash-commands.
+    if (effectiveOrigin?.kind === "mesh") {
+      const peerName = resolvePeerName?.(effectiveOrigin.peerId) ?? effectiveOrigin.peerId;
+      const sender = effectiveOrigin.label?.trim() || peerName;
+      return (
+        <InboundMessageCard
+          message={message}
+          sender={sender}
+          model={effectiveOrigin.model}
+          channel="mesh"
+          expanded={expanded}
+          onToggle={() => setExpandedPersistent(!expanded)}
+          onFocusTab={onOriginClick}
+          onOpenPlan={onOpenPlan}
+          resolvePlanRef={resolvePlanRef}
+          fontScale={fontScale}
+        />
+      );
+    }
+
+    // codeterm channel (Telegram, plugin, Pebble, neighbor) or wraps slash-commands.
     const originHeader = effectiveOrigin ? (() => {
       if (effectiveOrigin.kind === "neighbor") return <NeighborOriginHeader origin={effectiveOrigin} />;
       const OriginIcon =
-        effectiveOrigin.kind === "mesh"          ? Network :
         effectiveOrigin.kind === "command"       ? ChevronsRight :
         effectiveOrigin.kind === "plugin_config" ? Settings :
         effectiveOrigin.kind === "plugin"       ? Puzzle :
@@ -369,7 +401,6 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         effectiveOrigin.kind === "telegram"     ? `Telegram · ${effectiveOrigin.userId.slice(0, 12)}` :
         effectiveOrigin.kind === "pebble"       ? "Pebble" :
         effectiveOrigin.kind === "plugin"       ? effectiveOrigin.name || effectiveOrigin.pluginId :
-        effectiveOrigin.kind === "mesh"         ? `Mesh · ${effectiveOrigin.peerId.slice(0, 10)}` :
         effectiveOrigin.kind === "plugin_config"? `Configure · ${effectiveOrigin.name}` :
         effectiveOrigin.kind === "command" ? (
           effectiveOrigin.commands.length === 1
@@ -404,7 +435,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     const userAttachments = message.segments ? { text: userContent, images: attachments ?? [], files: [], inline: null, reply: null } : userMessageAttachments(userContent, attachments);
     const renderUserText = (content: string) => {
       if (effectiveOrigin?.kind === "neighbor") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} localArtifacts={false} fontScale={fontScale} />;
-      if (effectiveOrigin?.kind === "mesh" || effectiveOrigin?.kind === "telegram") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} fontScale={fontScale} />;
+      if (effectiveOrigin?.kind === "telegram") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} fontScale={fontScale} />;
       if (effectiveOrigin?.kind === "command") return <CommandBody commands={effectiveOrigin.commands} body={message.content} />;
       const renderText = (text: string) => hasPlanRefs(text) || hasCanonicalMentions(text)
         ? <LinkedText text={text} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} /> : text;
@@ -423,7 +454,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       </>;
     };
     const renderInlineUserText = (content: string) => {
-      if (effectiveOrigin?.kind === "neighbor" || effectiveOrigin?.kind === "mesh" || effectiveOrigin?.kind === "telegram") {
+      if (effectiveOrigin?.kind === "neighbor" || effectiveOrigin?.kind === "telegram") {
         return <RichMarkdown text={content} inlineParagraphs sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} localArtifacts={effectiveOrigin.kind !== "neighbor"} fontScale={fontScale} />;
       }
       if (effectiveOrigin?.kind === "command") return renderUserText(content);

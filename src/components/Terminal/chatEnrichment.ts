@@ -123,6 +123,10 @@ function emptySystemNotice(entry: EnrichedChatEntry): boolean {
   return !entry.msg.content.trim() && !files && !entry.msg.attachments?.length;
 }
 
+export function enrichSingleUserItem(message: ChatMessage, item: TimelineItem): EnrichedChatEntry[] {
+  return enrichUserMessage(message, item).filter((entry) => !emptySystemNotice(entry));
+}
+
 /** One rendered row per message identity. A duplicate occurrence of the same
  *  message object is dropped; a distinct object with grown content is a streamed
  *  update and replaces the stale row in place. */
@@ -152,7 +156,7 @@ export function enrichTimelineItems(visible: TimelineItem[], cache: EnrichmentCa
       for (const entry of cached) append(entry);
       continue;
     }
-    const entries = enrichUserMessage(m, item).filter((entry) => !emptySystemNotice(entry));
+    const entries = enrichSingleUserItem(m, item);
     cache.set(m, entries);
     for (const entry of entries) append(entry);
   }
