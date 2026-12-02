@@ -31,7 +31,10 @@ export function extractScreenExcerpt(rawText: string, maxLines = 8): string | nu
     .replace(/\r\n?/g, "\n")
     .split("\n")
     .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0);
+    .filter((line) => {
+      const trimmed = line.trim();
+      return trimmed.length > 0 && !/^[─╌═\-_·•.]+$/.test(trimmed);
+    });
   if (lines.length === 0) return null;
   return lines.slice(-maxLines).join("\n");
 }

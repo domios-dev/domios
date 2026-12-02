@@ -2947,10 +2947,34 @@ function scoreAuthPrompt(screen) {
   return score > 1 ? 1 : score;
 }
 function hasLiveComposerPrompt(lines) {
-  for (let i = lines.length - 1; i >= 0; i--) {
+  let seen = 0;
+  for (let i = lines.length - 1; i >= 0 && seen < 4; i--) {
     const trimmed = lines[i].trim();
     if (!trimmed || isDividerLine(trimmed)) continue;
-    if (/^[❯›](?:\s+|$)/.test(trimmed) && !CLAUDE_MENU_OPTION_RE.test(lines[i])) return true;
+    seen++;
+    if (/^[❯›](?:\s+|$)/.test(trimmed) && !CLAUDE_MENU_OPTION_RE.test(lines[i]) && !/^[❯›]\s*[✔✓]\s+/.test(trimmed)) {
+      return true;
+    }
+  }
+  return false;
+}
+function hasHighlightedMenu(screen, lines) {
+  const numbered = parseClaudeMenuOptions(screen);
+  if (numbered.length >= 2 && numbered.some((option) => option.highlighted)) return true;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*[❯›]\s+\S/.test(lines[i])) continue;
+    let siblings = 0;
+    for (let j = i + 1; j < lines.length && j <= i + 8; j++) {
+      const trimmed = lines[j].trim();
+      if (!trimmed || isDividerLine(trimmed)) break;
+      if (/^\s{2,}\S/.test(lines[j])) siblings++;
+    }
+    for (let j = i - 1; j >= 0 && j >= i - 8; j--) {
+      const trimmed = lines[j].trim();
+      if (!trimmed || isDividerLine(trimmed)) break;
+      if (/^\s{2,}\S/.test(lines[j])) siblings++;
+    }
+    if (siblings >= 2) return true;
   }
   return false;
 }
@@ -2999,8 +3023,7 @@ function detectFirstRunOnboardingPrompt(screen) {
     return "Press Enter to continue";
   }
   if (/choose\s+the\s+text\s+style/i.test(screen) || /to\s+change\s+this\s+later,\s*run\s+\/theme/i.test(screen)) {
-    const options = parseClaudeMenuOptions(screen);
-    if (options.length >= 2 && options.some((option) => option.highlighted)) {
+    if (hasHighlightedMenu(screen, lines)) {
       return "Choose the text style that looks best with your terminal";
     }
   }
