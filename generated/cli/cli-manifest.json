@@ -2363,6 +2363,24 @@
           "subcommands": []
         },
         {
+          "name": "docs",
+          "about": "Print the bundled SKILL.md documentation for an installed Workspace App (core, bundled, imported, or fork)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Installed Workspace App slug",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "fork",
           "about": "Fork an existing saved or bundled Workspace App into an editable local copy",
           "aliases": [],
@@ -4381,10 +4399,350 @@
     },
     {
       "name": "canvas",
-      "about": "Canvas control commands",
+      "about": "Canvas boards (domios.canvas/2) and plan-canvas focus/filter controls",
       "aliases": [],
       "args": [],
       "subcommands": [
+        {
+          "name": "add",
+          "about": "Add an item to a Canvas board through the revisioned ops API",
+          "aliases": [],
+          "args": [
+            {
+              "name": "after",
+              "positional": false,
+              "required": false,
+              "value_name": "ABS",
+              "possible_values": [],
+              "default": null,
+              "help": "Absolute after-image path for compare items (requires --before)",
+              "aliases": []
+            },
+            {
+              "name": "before",
+              "positional": false,
+              "required": false,
+              "value_name": "ABS",
+              "possible_values": [],
+              "default": null,
+              "help": "Absolute before-image path for compare items (requires --after)",
+              "aliases": []
+            },
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "clip",
+              "positional": false,
+              "required": false,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional initial animation clip name for model3d items",
+              "aliases": []
+            },
+            {
+              "name": "h",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Item height in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "html",
+              "positional": false,
+              "required": false,
+              "value_name": "HTML",
+              "possible_values": [],
+              "default": null,
+              "help": "Sandboxed HTML markup for html items",
+              "aliases": []
+            },
+            {
+              "name": "id",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional stable item ID (1..=64 ASCII letters, digits, '_' or '-')",
+              "aliases": []
+            },
+            {
+              "name": "kind",
+              "positional": false,
+              "required": true,
+              "value_name": "KIND",
+              "possible_values": [
+                "image",
+                "html",
+                "page",
+                "document",
+                "note",
+                "audio",
+                "video",
+                "model3d",
+                "compare"
+              ],
+              "default": null,
+              "help": "Item kind (image, html, page, document, note, audio, video, model3d, compare)",
+              "aliases": []
+            },
+            {
+              "name": "label",
+              "positional": false,
+              "required": false,
+              "value_name": "L",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional short label for media or compare items",
+              "aliases": []
+            },
+            {
+              "name": "markdown",
+              "positional": false,
+              "required": false,
+              "value_name": "MD",
+              "possible_values": [],
+              "default": null,
+              "help": "Markdown body for note items",
+              "aliases": []
+            },
+            {
+              "name": "meta",
+              "positional": false,
+              "required": false,
+              "value_name": "M",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional metadata line for media or compare items",
+              "aliases": []
+            },
+            {
+              "name": "poster",
+              "positional": false,
+              "required": false,
+              "value_name": "ABS",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional absolute poster image path for video or model3d items",
+              "aliases": []
+            },
+            {
+              "name": "region",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target region ID (agents default to their own region, auto-claiming if needed)",
+              "aliases": []
+            },
+            {
+              "name": "revision",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Expected board revision (omit to fetch current revision first)",
+              "aliases": []
+            },
+            {
+              "name": "src",
+              "positional": false,
+              "required": false,
+              "value_name": "ABS",
+              "possible_values": [],
+              "default": null,
+              "help": "Absolute file path for image, page, document, audio, video, or model3d items",
+              "aliases": []
+            },
+            {
+              "name": "title",
+              "positional": false,
+              "required": false,
+              "value_name": "T",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional display title shown on the item card",
+              "aliases": []
+            },
+            {
+              "name": "w",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Item width in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "x",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Item X coordinate in canvas pixels (provide together with --y)",
+              "aliases": []
+            },
+            {
+              "name": "y",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Item Y coordinate in canvas pixels (provide together with --x)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "boards",
+          "about": "List Canvas boards visible in your scope",
+          "aliases": [],
+          "args": [
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Filter by board scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Filter by tab ID",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Filter by team ID",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "create",
+          "about": "Create a new collaborative Canvas board (domios.canvas/2)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "open",
+              "positional": false,
+              "required": false,
+              "value_name": "OPEN",
+              "possible_values": [],
+              "default": null,
+              "help": "Launch or focus the Canvas app on the created board",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target board scope (tab, team, or general; defaults to caller's Team, General, or Tab)",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "title",
+              "positional": false,
+              "required": false,
+              "value_name": "TITLE",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional board display title",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "export",
+          "about": "Export a Canvas board as a standalone domios.canvas/2 JSON file",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "out",
+              "positional": false,
+              "required": true,
+              "value_name": "ABS_PATH",
+              "possible_values": [],
+              "default": null,
+              "help": "Destination absolute path ending in .canvas.json",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
         {
           "name": "filter",
           "about": "Dim the canvas to a facet value such as area:layout",
@@ -4436,6 +4794,358 @@
               "possible_values": [],
               "default": null,
               "help": null,
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "list",
+          "about": "List items and regions on a Canvas board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "region",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Filter items by region ID",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "move",
+          "about": "Move or resize an item on a Canvas board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "h",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional new height in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "item_id",
+              "positional": true,
+              "required": true,
+              "value_name": "ITEM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target item ID",
+              "aliases": []
+            },
+            {
+              "name": "revision",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Expected board revision (omit to fetch current revision first)",
+              "aliases": []
+            },
+            {
+              "name": "w",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional new width in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "x",
+              "positional": false,
+              "required": true,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "New X coordinate in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "y",
+              "positional": false,
+              "required": true,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "New Y coordinate in canvas pixels",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "open",
+          "about": "Launch or focus the Canvas app, optionally opening a specific board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": false,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional board ID to focus in the Canvas app",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target app scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "region",
+          "about": "Claim or resize your named collaborative region on a Canvas board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "h",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Region height in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "name",
+              "positional": false,
+              "required": false,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Display name for your region (defaults to your tab title)",
+              "aliases": []
+            },
+            {
+              "name": "revision",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional optimistic-concurrency board revision check",
+              "aliases": []
+            },
+            {
+              "name": "w",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Region width in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "x",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Region X coordinate in canvas pixels (omit to auto-place)",
+              "aliases": []
+            },
+            {
+              "name": "y",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Region Y coordinate in canvas pixels (omit to auto-place)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "remove",
+          "about": "Remove an item from a Canvas board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "item_id",
+              "positional": true,
+              "required": true,
+              "value_name": "ITEM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target item ID",
+              "aliases": []
+            },
+            {
+              "name": "revision",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Expected board revision (omit to fetch current revision first)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "update",
+          "about": "Update an item's title or content on a Canvas board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "html",
+              "positional": false,
+              "required": false,
+              "value_name": "HTML",
+              "possible_values": [],
+              "default": null,
+              "help": "Updated sandboxed HTML body for html items",
+              "aliases": []
+            },
+            {
+              "name": "item_id",
+              "positional": true,
+              "required": true,
+              "value_name": "ITEM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target item ID",
+              "aliases": []
+            },
+            {
+              "name": "markdown",
+              "positional": false,
+              "required": false,
+              "value_name": "MD",
+              "possible_values": [],
+              "default": null,
+              "help": "Updated Markdown body for note items",
+              "aliases": []
+            },
+            {
+              "name": "revision",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Expected board revision (omit to fetch current revision first)",
+              "aliases": []
+            },
+            {
+              "name": "src",
+              "positional": false,
+              "required": false,
+              "value_name": "ABS",
+              "possible_values": [],
+              "default": null,
+              "help": "Updated absolute file path for src-backed items",
+              "aliases": []
+            },
+            {
+              "name": "title",
+              "positional": false,
+              "required": false,
+              "value_name": "T",
+              "possible_values": [],
+              "default": null,
+              "help": "Updated item title",
               "aliases": []
             }
           ],

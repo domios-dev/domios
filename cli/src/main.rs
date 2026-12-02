@@ -654,7 +654,7 @@ fn main_impl() {
         }
 
         Commands::Canvas { action } => {
-            cmd::task::handle_canvas(&mut client, cli.json, action);
+            cmd::canvas::handle(client, cli.json, action);
             return;
         }
 

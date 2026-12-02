@@ -1,11 +1,20 @@
+use std::fs;
+use std::path::Path;
+
+use serde_json::{json, Value};
+
 use super::core_apps;
 use super::registry::WorkspaceAppsRegistry;
-use super::types::{AppScope, CapabilityAppEntry, SavedWorkspaceApp, WorkspaceAppSource};
+use super::types::{
+    AppScope, CapabilityAppEntry, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
+};
+use super::validation::{is_path_within, validate_slug};
 use crate::service::ServiceContext;
 
 pub const MAX_CAPABILITY_APPS: usize = 64;
 const MAX_CAPABILITY_SCOPES: usize = 16;
 const MAX_CAPABILITY_RUNNING: usize = 16;
+const MAX_SKILL_DOC_BYTES: u64 = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallerScopeVisibility {
@@ -154,6 +163,95 @@ impl WorkspaceAppsRegistry {
 
         project_capability_apps(&combined_saved, &active_refs, &visibility)
     }
+
+    pub fn read_app_docs(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        raw_slug: &str,
+    ) -> Result<Value, WorkspaceAppError> {
+        let slug = raw_slug.trim().to_ascii_lowercase();
+        validate_slug(&slug)?;
+        let visibility = match caller_tab_id.map(str::trim).filter(|id| !id.is_empty()) {
+            None => CallerScopeVisibility::Owner,
+            Some(tab_id) => {
+                let team_id = svc
+                    .mux
+                    .read()
+                    .get_tab(tab_id)
+                    .and_then(|tab| tab.team_id.clone());
+                CallerScopeVisibility::Agent {
+                    tab_id: tab_id.to_string(),
+                    team_id,
+                }
+            }
+        };
+
+        let saved = core_apps::collect_all_saved_apps(svc);
+        let app = saved
+            .iter()
+            .find(|candidate| candidate.slug == slug)
+            .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{slug}' not found.")))?;
+        if effective_visible_scopes(app, &visibility).is_empty() {
+            return Err(WorkspaceAppError::Forbidden(format!(
+                "App '{slug}' is not visible in your scope."
+            )));
+        }
+
+        let content = read_skill_doc_for_app(svc, app)?.ok_or_else(|| {
+            WorkspaceAppError::NotFound(format!(
+                "App '{slug}' does not bundle a SKILL.md document."
+            ))
+        })?;
+        Ok(json!({
+            "slug": app.slug,
+            "title": app.title,
+            "content": content,
+        }))
+    }
+}
+
+fn read_contained_skill_file(root: &Path) -> Result<Option<String>, WorkspaceAppError> {
+    let candidate = root.join("SKILL.md");
+    if !candidate.exists() {
+        return Ok(None);
+    }
+    let canon_root = fs::canonicalize(root)
+        .map_err(|_| WorkspaceAppError::NotFound("App directory is not accessible.".to_string()))?;
+    let canon_file = fs::canonicalize(&candidate)
+        .map_err(|_| WorkspaceAppError::NotFound("App SKILL.md is not accessible.".to_string()))?;
+    if !is_path_within(&canon_file, &canon_root) || !canon_file.is_file() {
+        return Err(WorkspaceAppError::Forbidden(
+            "App SKILL.md escapes its bundle directory.".to_string(),
+        ));
+    }
+    let meta = fs::metadata(&canon_file)
+        .map_err(|err| WorkspaceAppError::Internal(format!("stat SKILL.md: {err}")))?;
+    if meta.len() > MAX_SKILL_DOC_BYTES {
+        return Err(WorkspaceAppError::BadRequest(format!(
+            "App SKILL.md exceeds the {} KiB limit.",
+            MAX_SKILL_DOC_BYTES / 1024
+        )));
+    }
+    let text = fs::read_to_string(&canon_file)
+        .map_err(|err| WorkspaceAppError::Internal(format!("read SKILL.md: {err}")))?;
+    Ok(Some(text))
+}
+
+fn read_skill_doc_for_app(
+    svc: &ServiceContext,
+    app: &SavedWorkspaceApp,
+) -> Result<Option<String>, WorkspaceAppError> {
+    if app.core || matches!(app.source, WorkspaceAppSource::Core { .. }) {
+        return Ok(core_apps::skill_markdown(&app.slug).map(str::to_owned));
+    }
+    if let WorkspaceAppSource::Dir { path, .. } = &app.source {
+        if let Some(text) = read_contained_skill_file(Path::new(path))? {
+            return Ok(Some(text));
+        }
+    }
+    let catalog_dir = svc.agent_pad_data_dir.join("apps").join(&app.slug);
+    read_contained_skill_file(&catalog_dir)
 }
 
 #[cfg(test)]

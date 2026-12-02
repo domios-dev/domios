@@ -256,6 +256,12 @@ pub enum AppAction {
         #[arg(long, default_value_t = 100, value_name = "N")]
         tail: usize,
     },
+    /// Print the bundled SKILL.md documentation for an installed Workspace App (core, bundled, imported, or fork)
+    #[command(after_help = "Examples:\n  domios app docs canvas\n  domios app docs canvas --json")]
+    Docs {
+        /// Installed Workspace App slug
+        slug: String,
+    },
     /// Close a running Workspace App (stops managed backend and wipes managed ephemeral directories when unsaved)
     Close {
         /// Running app ID (e.g. app_1a2b3c4d)

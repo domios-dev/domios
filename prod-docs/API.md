@@ -247,12 +247,19 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | GET | `/api/apps/{app_id}/backend-logs` | `?tail=100` | Read bounded captured stdout/stderr lines (1..=200) from a managed backend. |
 | POST | `/api/apps/{app_id}/reload` | — | Bump app revision, trigger live reload, and restart any managed backend. |
 | DELETE | `/api/apps/{app_id}` | — | Close a running app instance and stop its managed backend. |
+| GET | `/api/apps/saved/{slug}/docs` | — | Read the bundled `SKILL.md` documentation for a visible installed Workspace App (core, bundled, imported, or fork). |
 | DELETE | `/api/apps/saved/{slug}` | — | Owner UI only. Delete a standalone saved app from the global catalog. |
 | DELETE | `/api/apps/saved/{workspace_id}/{slug}` | — | Owner UI only. Delete a standalone saved app scoped to a workspace. |
 | DELETE | `/api/workspaces/{workspace_id}/apps/{slug}` | — | Owner UI only. Workspace-scoped alias to delete a standalone saved app. |
 | ANY | `/api/apps/{app_id}/content` | — | Owner UI only. Serve app entrypoint or proxy managed backend root. |
 | ANY | `/api/apps/{app_id}/content/` | — | Owner UI only. Trailing-slash entrypoint or managed backend root proxy. |
 | ANY | `/api/apps/{app_id}/content/{*rel_path}` | — | Owner UI only. Serve static app asset (GET/HEAD) or proxy managed backend route (any HTTP method). |
+| GET | `/api/canvas/boards` | `?scope=&team_id=&tab_id=` | List `domios.canvas/2` boards visible in caller's scope; see `CANVAS`. |
+| POST | `/api/canvas/boards` | `{id?, title?, scope?}` | Create an empty `domios.canvas/2` board in `tab`, `team`, or `general` scope. |
+| GET | `/api/canvas/boards/{id}` | — | Read a board envelope (`{id, scope, revision, board}`). |
+| POST | `/api/canvas/boards/{id}/regions/claim` | `{id?, name?, x?, y?, w?, h?, color?, expected_revision?}` | Claim or resize the caller's named collaborative region on a board. |
+| POST | `/api/canvas/boards/{id}/ops` | `{expected_revision, ops}` | Atomically apply revisioned board ops (`If-Match` or `expected_revision`; `409` on conflict, `403` on foreign region). |
+| GET | `/api/canvas/boards/{id}/export` | — | Export standalone `"domios.canvas/2"` JSON with `"format"` first (also live SSE via app-origin `/events`). |
 
 #### Batch
 | Method | Path | Body | Description |
@@ -282,4 +289,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 266 -->
+<!-- revision: 267 -->

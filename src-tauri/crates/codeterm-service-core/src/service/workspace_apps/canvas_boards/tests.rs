@@ -324,6 +324,7 @@ fn enforces_authenticated_attribution_cross_agent_403_owner_override_and_auto_pl
                     id: "n1".into(),
                     markdown: Some("hijack".into()),
                     html: None,
+                    src: None,
                     title: None,
                     label: None,
                     meta: None,
@@ -381,6 +382,7 @@ fn enforces_authenticated_attribution_cross_agent_403_owner_override_and_auto_pl
                     id: "n1".into(),
                     markdown: Some("Owner refined".into()),
                     html: None,
+                    src: None,
                     title: None,
                     label: None,
                     meta: None,
@@ -569,4 +571,96 @@ async fn board_media_streams_range_and_refuses_unreferenced_secret_and_html_svg(
         .get(header::CONTENT_SECURITY_POLICY)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("sandbox")));
+}
+
+#[test]
+fn update_item_accepts_src_for_src_backed_items_and_refuses_note() {
+    let env = setup_env();
+    let svc = &env.fixture.service;
+    svc.canvas_boards()
+        .create_board(
+            svc,
+            &CanvasCaller::Owner,
+            CreateBoardRequest {
+                id: Some("srcupd".into()),
+                title: Some("Src Update".into()),
+                scope: Some(AppScope::General),
+            },
+        )
+        .expect("create board");
+    svc.canvas_boards()
+        .apply_ops(
+            svc,
+            &CanvasCaller::Owner,
+            "srcupd",
+            None,
+            None,
+            ApplyOpsRequest {
+                expected_revision: Some(0),
+                ops: vec![
+                    CanvasBoardOp::AddItem {
+                        item: json!({ "id": "img-1", "kind": "image", "src": "/abs/a.png" }),
+                        index: None,
+                        region: None,
+                    },
+                    CanvasBoardOp::AddItem {
+                        item: json!({ "id": "note-1", "kind": "note", "markdown": "hi" }),
+                        index: None,
+                        region: None,
+                    },
+                ],
+            },
+        )
+        .expect("seed items");
+
+    let updated = svc
+        .canvas_boards()
+        .apply_ops(
+            svc,
+            &CanvasCaller::Owner,
+            "srcupd",
+            None,
+            None,
+            ApplyOpsRequest {
+                expected_revision: Some(1),
+                ops: vec![CanvasBoardOp::UpdateItem {
+                    id: "img-1".into(),
+                    markdown: None,
+                    html: None,
+                    src: Some("/abs/b.png".into()),
+                    title: Some(Some("Updated".into())),
+                    label: None,
+                    meta: None,
+                    region: None,
+                }],
+            },
+        )
+        .expect("update image src");
+    assert_eq!(updated.board.items[0]["src"], "/abs/b.png");
+    assert_eq!(updated.board.items[0]["title"], "Updated");
+
+    let err = svc
+        .canvas_boards()
+        .apply_ops(
+            svc,
+            &CanvasCaller::Owner,
+            "srcupd",
+            None,
+            None,
+            ApplyOpsRequest {
+                expected_revision: Some(2),
+                ops: vec![CanvasBoardOp::UpdateItem {
+                    id: "note-1".into(),
+                    markdown: None,
+                    html: None,
+                    src: Some("/abs/b.png".into()),
+                    title: None,
+                    label: None,
+                    meta: None,
+                    region: None,
+                }],
+            },
+        )
+        .expect_err("note refuses src update");
+    assert!(matches!(err, CanvasBoardError::BadRequest(_)));
 }

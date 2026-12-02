@@ -40,20 +40,4 @@ pub enum TaskAction {
     Drop { task_id: String },
 }
 
-#[derive(Subcommand)]
-pub enum CanvasAction {
-    /// Focus the open canvas on a task, tab, or plan
-    Focus {
-        #[arg(long, conflicts_with_all = ["tab", "plan"])]
-        task: Option<String>,
-        #[arg(long = "tab", value_name = "TAB", conflicts_with_all = ["task", "plan"])]
-        tab: Option<String>,
-        #[arg(long, conflicts_with_all = ["task", "tab"])]
-        plan: Option<String>,
-    },
-    /// Dim the canvas to a facet value such as area:layout
-    Filter {
-        #[arg(long)]
-        facet: String,
-    },
-}
+pub use super::canvas::CanvasAction;
