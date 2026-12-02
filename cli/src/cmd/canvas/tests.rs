@@ -672,7 +672,8 @@ fn canvas_help_contains_concrete_examples_for_every_board_verb() {
     assert!(top_help.contains("filter"), "{top_help}");
 
     for verb in [
-        "create", "open", "boards", "region", "add", "move", "update", "remove", "list", "export",
+        "create", "open", "boards", "region", "add", "move", "update", "remove", "list", "view",
+        "export",
     ] {
         let sub = canvas_cmd
             .get_subcommands()
@@ -796,8 +797,8 @@ fn canvas_skill_md_follows_eight_section_shape_and_every_named_verb_exists() {
         named_verbs.insert(verb.to_string());
     }
     for required in [
-        "create", "open", "boards", "region", "add", "move", "update", "remove", "list", "export",
-        "focus", "filter",
+        "create", "open", "boards", "region", "add", "move", "update", "remove", "list", "view",
+        "export", "focus", "filter",
     ] {
         assert!(
             named_verbs.contains(required),
