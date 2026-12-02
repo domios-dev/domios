@@ -650,7 +650,12 @@ pub(super) fn create_router_with_preview_admission(
             get(crate::account_mesh_routes::machine_identity)
                 .post(crate::account_mesh_routes::set_machine_identity),
         )
-        .route("/api/mesh/relay-to", post(mesh_routes::mesh_relay_to_peer))
+        .route(
+            "/api/mesh/relay-to",
+            post(mesh_routes::mesh_relay_to_peer).layer(axum::extract::DefaultBodyLimit::max(
+                super::mesh_attachment::MESH_ATTACHMENT_RELAY_BODY_LIMIT,
+            )),
+        )
         .route(
             "/api/mesh/attachments/transfer",
             post(super::mesh_attachment::transfer),

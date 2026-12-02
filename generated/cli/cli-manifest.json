@@ -2381,6 +2381,44 @@
           "subcommands": []
         },
         {
+          "name": "export",
+          "about": "Export a saved, core, or bundled Workspace App to a portable .domapp archive",
+          "aliases": [],
+          "args": [
+            {
+              "name": "out",
+              "positional": false,
+              "required": false,
+              "value_name": "FILE",
+              "possible_values": [],
+              "default": null,
+              "help": "Output .domapp file path (defaults to ./<slug>.domapp)",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Workspace App slug to export",
+              "aliases": []
+            },
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional workspace ID to help locate legacy saved apps",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "fork",
           "about": "Fork an existing saved or bundled Workspace App into an editable local copy",
           "aliases": [],
@@ -2515,6 +2553,98 @@
               "possible_values": [],
               "default": null,
               "help": "Open handle name (or '*') that other tabs in the same workspace may post to (repeatable)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "import",
+          "about": "Preview or import a portable .domapp Workspace App package",
+          "aliases": [],
+          "args": [
+            {
+              "name": "file",
+              "positional": true,
+              "required": true,
+              "value_name": "FILE",
+              "possible_values": [],
+              "default": null,
+              "help": "Path to the .domapp archive file",
+              "aliases": []
+            },
+            {
+              "name": "launch",
+              "positional": false,
+              "required": false,
+              "value_name": "LAUNCH",
+              "possible_values": [],
+              "default": null,
+              "help": "Launch the imported app immediately into the target scope",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target app scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": false,
+              "required": false,
+              "value_name": "NEW",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional slug override for the imported app",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional workspace ID",
+              "aliases": []
+            },
+            {
+              "name": "yes",
+              "positional": false,
+              "required": false,
+              "value_name": "YES",
+              "possible_values": [],
+              "default": null,
+              "help": "Confirm and install the package (agents cannot use --yes when host commands require owner consent)",
               "aliases": []
             }
           ],

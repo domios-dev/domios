@@ -48,6 +48,8 @@ Removed fields (`persona`, `extends`, `single`, `includes`, `intent`, `needs`, `
 
 ## Domios bundled apps (x-domios)
 
+To share a single Workspace App without a Team, export it as a standalone `.domapp` package (`domios docs WORKSPACE-APPS`).
+
 Domios bundles Team-scoped Workspace Apps inside standard ATP packages using the top-level `x-domios` vendor extension. Because `x-*` keys are opaque to ATP, packages with bundled apps stay 100% valid under unmodified ATP validators (`domios team check` and `atp-validate`).
 
 App assets live under `apps/<slug>/...` as ordinary entries in top-level `files:` (so every archive/folder entry stays referenced, and start preview still flags executable scripts or managed backends). `x-domios.apps` declares how Domios registers and runs each bundled app:
@@ -89,4 +91,4 @@ YAML 1.2, one document. No anchors, aliases, tags or duplicate keys; tabs never 
 
 Errors make a package invalid; warnings do not. A skill a role names but the package lacks is the warning `unresolved_skill`, and the role starts without it. Host gaps such as a missing harness, MCP tool or secret binding are shown at start, not reported by the format check. Every finding carries a stable code, for example `missing_role_kind`, `reserved_worker_name`, `missing_instructions`, `invalid_role_name`, `invalid_start`, `removed_field`, `unknown_field`, `missing_field`, `missing_file`, `unreferenced_entry`, `path_escape`, `linked_entry`, `unknown_same_as`, `same_as_cycle`, `icon_not_image`, `svg_script`, `yaml_alias` or `tab_indentation`.
 
-<!-- revision: 5 -->
+<!-- revision: 6 -->

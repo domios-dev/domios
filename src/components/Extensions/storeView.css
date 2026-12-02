@@ -135,7 +135,67 @@
 .store-row-2 {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   min-height: 32px;
+}
+
+.store-import-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.store-hidden-file-input {
+  display: none;
+}
+
+.store-apps-drop-zone {
+  position: relative;
+  min-height: 160px;
+}
+
+.store-apps-inline-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+.store-drop-overlay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px 16px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--ct-accent);
+  background: color-mix(in srgb, var(--ct-accent) 8%, transparent);
+  color: var(--ct-fg);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.store-card-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--ct-fg) 10%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ct-muted-fg);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.store-card-menu-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
+  color: var(--ct-fg);
+  border-color: color-mix(in srgb, var(--ct-fg) 16%, transparent);
 }
 
 .store-filter-row {

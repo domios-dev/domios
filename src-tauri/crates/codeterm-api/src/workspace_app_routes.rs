@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use axum::{
     body::Body,
-    extract::{Path, Query, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{IntoResponse, Response as AxumResponse},
@@ -16,8 +16,11 @@ use codeterm_service_core::{
         LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
         SaveWorkspaceAppRequest, SetWorkspaceAppOpenHandlesRequest, UninstallWorkspaceAppRequest,
         UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
+        DOMAPP_MAX_UPLOAD_BODY_BYTES,
     },
 };
+
+mod domapp;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -61,6 +64,19 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/open", post(open_app))
         .route("/api/apps/launch", post(launch_app))
         .route("/api/apps/fork", post(fork_app))
+        .route("/api/apps/export", post(domapp::export_app))
+        .route(
+            "/api/apps/saved/{slug}/export",
+            get(domapp::download_export),
+        )
+        .route(
+            "/api/apps/import/preview",
+            post(domapp::preview_import).layer(DefaultBodyLimit::max(DOMAPP_MAX_UPLOAD_BODY_BYTES)),
+        )
+        .route(
+            "/api/apps/import",
+            post(domapp::confirm_import).layer(DefaultBodyLimit::max(DOMAPP_MAX_UPLOAD_BODY_BYTES)),
+        )
         .route("/api/apps/install", post(install_app))
         .route("/api/apps/uninstall", post(uninstall_app))
         .route("/api/apps/{app_id}/save", post(save_app))
@@ -242,6 +258,22 @@ fn map_error(error: WorkspaceAppError) -> Refusal {
                 "slug": slug,
                 "message": message,
             })),
+        ),
+        WorkspaceAppError::ConsentRequired { reasons, message } => (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "consent_required",
+                "reasons": reasons,
+                "message": message,
+            })),
+        ),
+        WorkspaceAppError::InvalidPackage(message) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "error": "invalid_package", "message": message })),
+        ),
+        WorkspaceAppError::PayloadTooLarge(message) => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "error": "payload_too_large", "message": message })),
         ),
         WorkspaceAppError::OwnerOnly(message) => (
             StatusCode::FORBIDDEN,
@@ -731,6 +763,8 @@ async fn serve_app_content(
     }
 }
 
+#[cfg(test)]
+mod domapp_tests;
 #[cfg(test)]
 mod scope_tests;
 #[cfg(test)]

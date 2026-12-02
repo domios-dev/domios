@@ -1,9 +1,10 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { Square } from "lucide-react";
+import { MoreHorizontal, Square } from "lucide-react";
 import { AgentIcon } from "../AgentIcon";
 import type { AppCardDragBinding } from "../Apps/AppDragCard";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { BusyState } from "../shared/BusyState";
+import { DropdownMenu, type DropdownMenuEntry } from "../shared/DropdownMenu";
 import type { CardStatusKind, LiveTeamMember } from "./storeModel";
 import { monogramFor } from "./storeModel";
 
@@ -200,6 +201,10 @@ export function HubCard({
   meta,
   action,
   stopAction,
+  menuItems,
+  menuLabel,
+  menuButtonTestId,
+  menuTestId,
   selected = false,
   onSelect,
   drag,
@@ -218,6 +223,10 @@ export function HubCard({
   meta?: ReactNode;
   action?: CardAction | null;
   stopAction?: CardStopAction | null;
+  menuItems?: DropdownMenuEntry[];
+  menuLabel?: string;
+  menuButtonTestId?: string;
+  menuTestId?: string;
   selected?: boolean;
   onSelect: () => void;
   drag?: AppCardDragBinding | null;
@@ -302,9 +311,28 @@ export function HubCard({
 
       <div className="store-card-r3">
         <span className="store-meta-line">{meta}</span>
-        {(stopAction || action) && (
+        {(stopAction || action || (menuItems && menuItems.length > 0)) && (
           <div className="store-card-actions">
             {stopAction && <StopAppButton {...stopAction} />}
+            {menuItems && menuItems.length > 0 && (
+              <DropdownMenu
+                items={menuItems}
+                menuLabel={menuLabel ?? `Actions for ${title}`}
+                menuTestId={menuTestId}
+                placement="bottom-end"
+                trigger={
+                  <button
+                    type="button"
+                    className="store-card-menu-btn"
+                    data-testid={menuButtonTestId ?? "store-card-menu-btn"}
+                    aria-label={menuLabel ?? `More actions for ${title}`}
+                    title="More actions"
+                  >
+                    <MoreHorizontal size={14} aria-hidden="true" />
+                  </button>
+                }
+              />
+            )}
             {action && (
               <button
                 type="button"

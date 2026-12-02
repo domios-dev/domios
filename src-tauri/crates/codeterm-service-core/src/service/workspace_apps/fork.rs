@@ -544,6 +544,7 @@ impl WorkspaceAppsRegistry {
                 slug: source_saved.slug.clone(),
                 revision: source_saved.revision.max(1),
             }),
+            imported_from: None,
             revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: display_dest.clone(),

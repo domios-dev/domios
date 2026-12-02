@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentProps } from "react";
-import { Bot, Folder, Link2, Puzzle, Shield, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type MutableRefObject } from "react";
+import { Bot, Download, Folder, Link2, Puzzle, Shield, Upload, Users } from "lucide-react";
 import { listen } from "../../lib/bridge";
 import { peerEventRail } from "../../lib/peerEventRail";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
@@ -9,6 +9,8 @@ import {
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { normalizeAppPeerId, resolveWorkspaceAppsClient } from "../../lib/workspaceAppsClient";
+import { triggerBlobDownload } from "../../lib/workspaceAppsDomapp";
+import type { AppScope, DomappImportPreview } from "../../lib/workspaceAppsTypes";
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { AppIcon } from "../Apps/appIcons";
 import { useAppCardDrag } from "../Apps/AppDragCard";
@@ -19,6 +21,7 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { HubCard, StopAppButton } from "./HubCard";
 import { HubDetailSheet, type SheetAction } from "./HubDetailSheet";
+import { StoreAppImportSheet, type ImportScopeOption } from "./StoreAppImportSheet";
 import {
   appIconAccent,
   buildStoreAppItems,
@@ -217,6 +220,30 @@ function StoreAppCard({
   return <HubCard {...cardProps} drag={drag} />;
 }
 
+function canExportDomapp(item: StoreAppItem): boolean {
+  return Boolean(item.slug) && (item.source.kind === "dir" || item.source.kind === "core");
+}
+
+function hasFileTransfer(dataTransfer: DataTransfer | null): boolean {
+  if (!dataTransfer) return false;
+  if (dataTransfer.files && dataTransfer.files.length > 0) return true;
+  return Array.from(dataTransfer.types ?? []).includes("Files");
+}
+
+function extractErrorMessage(err: unknown): string {
+  if (err instanceof WebApiError) {
+    try {
+      const parsed = JSON.parse(err.body) as { message?: string };
+      if (parsed && typeof parsed.message === "string" && parsed.message.trim()) {
+        return parsed.message.trim();
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
 export function StoreAppsTab({
   data,
   peerId,
@@ -226,6 +253,9 @@ export function StoreAppsTab({
   onShowAll,
   selectedId,
   onSelectId,
+  importPickerRef,
+  importDropHandlerRef,
+  hideInlineImportButton = false,
 }: {
   data: StoreAppsData;
   peerId?: string | null;
@@ -235,6 +265,9 @@ export function StoreAppsTab({
   onShowAll: () => void;
   selectedId: string | null;
   onSelectId: (id: string | null) => void;
+  importPickerRef?: MutableRefObject<(() => void) | null>;
+  importDropHandlerRef?: MutableRefObject<((file: File) => void) | null>;
+  hideInlineImportButton?: boolean;
 }) {
   const explicitPeerId = normalizeAppPeerId(peerId);
   const mux = useStoreMuxSnapshot(explicitPeerId);
@@ -246,6 +279,16 @@ export function StoreAppsTab({
   const [confirmRemoveApp, setConfirmRemoveApp] = useState<StoreAppItem | null>(null);
   const [stoppedSnapshots, setStoppedSnapshots] = useState<ReadonlyMap<string, StoreAppItem>>(() => new Map());
   const [stoppedInstanceIds, setStoppedInstanceIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragDepthRef = useRef(0);
+  const [dropActive, setDropActive] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importPreview, setImportPreview] = useState<DomappImportPreview | null>(null);
+  const [importInstalling, setImportInstalling] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importScopeKey, setImportScopeKey] = useState("general");
 
   useEffect(() => {
     setStoppedSnapshots(new Map());
@@ -533,18 +576,194 @@ export function StoreAppsTab({
     [mux.workspaces],
   );
 
+  const importScopeOptions: ImportScopeOption[] = useMemo(() => {
+    const options: ImportScopeOption[] = [{ value: "general", label: "General" }];
+    for (const team of mux.teams) {
+      options.push({
+        value: `team:${team.id}`,
+        label: team.name?.trim() || team.id,
+      });
+    }
+    return options;
+  }, [mux.teams]);
+
+  const exportApp = useCallback(
+    async (item: StoreAppItem) => {
+      if (!item.slug || !canExportDomapp(item)) return;
+      setBusyKey(`export:${item.id}`);
+      setActionError(null);
+      try {
+        const client = resolveWorkspaceAppsClient(explicitPeerId);
+        if (!client.exportDomapp) {
+          throw new Error("Export is not available in this client");
+        }
+        const { blob, filename } = await client.exportDomapp(item.slug);
+        triggerBlobDownload(blob, filename);
+      } catch (err) {
+        setActionError(extractErrorMessage(err));
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [explicitPeerId],
+  );
+
+  const startImportFile = useCallback(
+    async (file: File) => {
+      onSelectId(null);
+      setImportFile(file);
+      setImportPreview(null);
+      setImportError(null);
+      setImportLoading(true);
+      setImportScopeKey("general");
+      try {
+        const client = resolveWorkspaceAppsClient(explicitPeerId);
+        if (!client.previewDomappImport) {
+          throw new Error("Import is not available in this client");
+        }
+        const preview = await client.previewDomappImport(file);
+        setImportPreview(preview);
+      } catch (err) {
+        setImportError(extractErrorMessage(err));
+      } finally {
+        setImportLoading(false);
+      }
+    },
+    [explicitPeerId, onSelectId],
+  );
+
+  const cancelImport = useCallback(() => {
+    if (importInstalling) return;
+    setImportFile(null);
+    setImportPreview(null);
+    setImportError(null);
+    setImportLoading(false);
+  }, [importInstalling]);
+
+  const confirmImport = useCallback(async () => {
+    if (!importFile || !importPreview || importInstalling) return;
+    setImportInstalling(true);
+    setImportError(null);
+    try {
+      const client = resolveWorkspaceAppsClient(explicitPeerId);
+      if (!client.importDomapp) {
+        throw new Error("Import is not available in this client");
+      }
+      let scope: AppScope = { kind: "general" };
+      let workspaceId: string | undefined = generalWorkspaceId || undefined;
+      if (importScopeKey.startsWith("team:")) {
+        const teamId = importScopeKey.slice("team:".length);
+        scope = { kind: "team", team_id: teamId };
+        const team = mux.teams.find((t) => t.id === teamId);
+        workspaceId = team?.workspace_id || undefined;
+      }
+      const res = await client.importDomapp(importFile, {
+        scope,
+        workspaceId,
+        decisionId: importPreview.consent.decision_id ?? undefined,
+      });
+      setImportFile(null);
+      setImportPreview(null);
+      setImportError(null);
+      await data.refresh();
+      if (res.saved_app?.id) {
+        onSelectId(res.saved_app.id);
+      }
+    } catch (err) {
+      setImportError(extractErrorMessage(err));
+    } finally {
+      setImportInstalling(false);
+    }
+  }, [
+    data,
+    explicitPeerId,
+    generalWorkspaceId,
+    importFile,
+    importInstalling,
+    importPreview,
+    importScopeKey,
+    mux.teams,
+    onSelectId,
+  ]);
+
+  const openImportPicker = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  useEffect(() => {
+    if (importPickerRef) importPickerRef.current = openImportPicker;
+    return () => {
+      if (importPickerRef) importPickerRef.current = null;
+    };
+  }, [importPickerRef, openImportPicker]);
+
+  useEffect(() => {
+    if (importDropHandlerRef) {
+      importDropHandlerRef.current = (file: File) => {
+        void startImportFile(file);
+      };
+    }
+    return () => {
+      if (importDropHandlerRef) importDropHandlerRef.current = null;
+    };
+  }, [importDropHandlerRef, startImportFile]);
+
+  const handleDragEnter = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (!hasFileTransfer(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDropActive(true);
+  }, []);
+
+  const handleDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (!hasFileTransfer(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }, []);
+
+  const handleDragLeave = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (!hasFileTransfer(event.dataTransfer)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDropActive(false);
+  }, []);
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      if (!hasFileTransfer(event.dataTransfer)) return;
+      event.preventDefault();
+      dragDepthRef.current = 0;
+      setDropActive(false);
+      const files = Array.from(event.dataTransfer.files ?? []);
+      const target = files.find((f) => f.name.toLowerCase().endsWith(".domapp")) ?? files[0];
+      if (target) {
+        void startImportFile(target);
+      }
+    },
+    [startImportFile],
+  );
+
   const sheetSecondaryActions: SheetAction[] = useMemo(() => {
-    if (!selected || selected.instances.length !== 1) return [];
-    const only = selected.instances[0];
-    return [
-      {
+    if (!selected) return [];
+    const actions: SheetAction[] = [];
+    if (selected.instances.length === 1) {
+      const only = selected.instances[0];
+      actions.push({
         label: "Stop",
         testId: "store-sheet-app-stop",
         disabled: busyKey !== null,
         onClick: () => void stopInstance(selected, only, true),
-      },
-    ];
-  }, [busyKey, selected, stopInstance]);
+      });
+    }
+    if (canExportDomapp(selected)) {
+      actions.push({
+        label: busyKey === `export:${selected.id}` ? "Exporting…" : "Export .domapp",
+        testId: "store-sheet-app-export",
+        disabled: busyKey !== null,
+        onClick: () => void exportApp(selected),
+      });
+    }
+    return actions;
+  }, [busyKey, exportApp, selected, stopInstance]);
 
   const selectedStatusLabel = selected
     ? selected.instances.length >= 2
@@ -557,7 +776,47 @@ export function StoreAppsTab({
     : undefined;
 
   return (
-    <>
+    <div
+      className="store-apps-drop-zone"
+      data-testid="store-apps-drop-zone"
+      data-drop-active={dropActive ? "true" : undefined}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".domapp,application/zip"
+        className="store-hidden-file-input"
+        data-testid="store-apps-import-input"
+        aria-label="Import .domapp file"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void startImportFile(file);
+        }}
+      />
+      {!hideInlineImportButton && (
+        <div className="store-apps-inline-bar">
+          <button
+            type="button"
+            className="store-btn-sec store-import-btn"
+            data-testid="store-apps-import-btn"
+            onClick={openImportPicker}
+          >
+            <Upload size={13} strokeWidth={2} aria-hidden="true" />
+            <span>Import app…</span>
+          </button>
+        </div>
+      )}
+      {dropActive && (
+        <div className="store-drop-overlay" data-testid="store-apps-drop-overlay" role="status">
+          <Upload size={18} strokeWidth={1.75} aria-hidden="true" />
+          <span>Drop .domapp to preview and install</span>
+        </div>
+      )}
       {data.loading && !data.loaded && (
         <div className="store-empty-copy" data-testid="store-apps-loading">
           Loading apps…
@@ -667,6 +926,22 @@ export function StoreAppsTab({
                       }
                     : null
                 }
+                menuItems={
+                  canExportDomapp(item)
+                    ? [
+                        {
+                          label: "Export .domapp",
+                          icon: <Download size={14} strokeWidth={1.75} aria-hidden="true" />,
+                          "data-testid": "store-app-export-item",
+                          disabled: busyKey !== null,
+                          onClick: () => void exportApp(item),
+                        },
+                      ]
+                    : undefined
+                }
+                menuLabel={`More actions for ${item.title}`}
+                menuButtonTestId="store-app-menu-btn"
+                menuTestId="store-app-menu"
                 action={
                   canOpen
                     ? {
@@ -844,6 +1119,20 @@ export function StoreAppsTab({
         dataAttributes={selected ? { "data-app-id": selected.id } : undefined}
       />
 
+      <StoreAppImportSheet
+        open={importFile !== null}
+        fileName={importFile?.name ?? null}
+        loading={importLoading}
+        preview={importPreview}
+        installing={importInstalling}
+        error={importError}
+        scopeOptions={importScopeOptions}
+        selectedScopeKey={importScopeKey}
+        onScopeKeyChange={setImportScopeKey}
+        onConfirm={() => void confirmImport()}
+        onCancel={cancelImport}
+      />
+
       {confirmRemoveApp && (
         <ConfirmDialog
           title={`Remove ${confirmRemoveApp.title}?`}
@@ -860,6 +1149,6 @@ export function StoreAppsTab({
           onCancel={() => setConfirmRemoveApp(null)}
         />
       )}
-    </>
+    </div>
   );
 }

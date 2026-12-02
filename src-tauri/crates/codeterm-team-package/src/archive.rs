@@ -126,6 +126,37 @@ pub(crate) fn read_zip(
     Some(entries)
 }
 
+/// Strictly reads a ZIP archive within `limits`, refusing links, traversal, absolute paths,
+/// oversize entries/archives, and duplicate entry names.
+pub fn read_zip_entries(
+    bytes: &[u8],
+    limits: &Limits,
+) -> Result<Vec<(String, Vec<u8>)>, Vec<PackageDiagnostic>> {
+    let mut diagnostics = Vec::new();
+    let entries = read_zip(bytes, limits, &mut diagnostics);
+    if let Some(entries) = entries {
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, _) in &entries {
+            if !seen.insert(name.as_str()) {
+                diagnostics.push(entry_error(
+                    name,
+                    DiagnosticCode::InvalidPath,
+                    format!("duplicate archive entry `{name}`"),
+                ));
+            }
+        }
+        if diagnostics.is_empty() {
+            return Ok(entries);
+        }
+    }
+    Err(diagnostics)
+}
+
+/// Deterministic ZIP: given order, stored entries, fixed time, Unix 0644 metadata.
+pub fn write_zip_entries(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    write_zip(entries)
+}
+
 /// Deterministic ZIP: given order, stored entries, fixed time, Unix 0644 metadata.
 pub(crate) fn write_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     let options = SimpleFileOptions::default()

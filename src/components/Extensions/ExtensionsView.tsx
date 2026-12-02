@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { RefreshCw, Search, Upload } from "lucide-react";
 import { useOptionalUpdatePanel } from "../../hooks/useUpdatePanel";
 import { invoke } from "../../lib/bridge";
 import { DEV_BUILD } from "../../lib/devBuild";
@@ -122,6 +122,34 @@ export function ExtensionsView({
   const [teamsRefreshNonce, setTeamsRefreshNonce] = useState(0);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollSentinelRef = useRef<HTMLDivElement | null>(null);
+  const appImportPickerRef = useRef<(() => void) | null>(null);
+  const appImportDropRef = useRef<((file: File) => void) | null>(null);
+  const [pendingDroppedApp, setPendingDroppedApp] = useState<File | null>(null);
+
+  useEffect(() => {
+    if (section === "apps" && pendingDroppedApp && appImportDropRef.current) {
+      const next = pendingDroppedApp;
+      setPendingDroppedApp(null);
+      appImportDropRef.current(next);
+    }
+  }, [section, pendingDroppedApp]);
+
+  const handleStoreDrop = useCallback((event: DragEvent<HTMLDivElement>) => {
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    const domapp = files.find((f) => f.name.toLowerCase().endsWith(".domapp"));
+    if (!domapp) return;
+    if (section === "apps") return;
+    event.preventDefault();
+    setSection("apps");
+    setPendingDroppedApp(domapp);
+  }, [section]);
+
+  const handleStoreDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (section === "apps") return;
+    const hasFiles = Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    if (!hasFiles) return;
+    event.preventDefault();
+  }, [section]);
 
   useEffect(() => {
     const root = scrollContainerRef.current;
@@ -367,6 +395,8 @@ export function ExtensionsView({
       className="store-pane"
       data-testid="extensions-view"
       data-store-section={section}
+      onDragOver={handleStoreDragOver}
+      onDrop={handleStoreDrop}
     >
       <StoreSheetHostContext.Provider value={sheetHost}>
         <div
@@ -447,25 +477,36 @@ export function ExtensionsView({
                   )}
 
                   {section === "apps" && (
-                    <div className="store-filter-row" role="tablist" aria-label="App filters">
-                      {APPS_FILTERS.map((item) => (
-                        <button
-                          key={item.key}
-                          type="button"
-                          role="tab"
-                          className="store-filter-tab"
-                          data-testid="store-apps-filter"
-                          data-app-filter={item.key}
-                          aria-selected={appsFilter === item.key}
-                          onClick={() => {
-                            setAppsFilter(item.key);
-                            setSelectedAppId(null);
-                          }}
-                        >
-                          {item.label}
-                        </button>
-                      ))}
-                    </div>
+                    <>
+                      <div className="store-filter-row" role="tablist" aria-label="App filters">
+                        {APPS_FILTERS.map((item) => (
+                          <button
+                            key={item.key}
+                            type="button"
+                            role="tab"
+                            className="store-filter-tab"
+                            data-testid="store-apps-filter"
+                            data-app-filter={item.key}
+                            aria-selected={appsFilter === item.key}
+                            onClick={() => {
+                              setAppsFilter(item.key);
+                              setSelectedAppId(null);
+                            }}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="store-btn-sec store-import-btn"
+                        data-testid="store-apps-import-btn"
+                        onClick={() => appImportPickerRef.current?.()}
+                      >
+                        <Upload size={13} strokeWidth={2} aria-hidden="true" />
+                        <span>Import app…</span>
+                      </button>
+                    </>
                   )}
 
                   {section === "teams" && (
@@ -593,6 +634,9 @@ export function ExtensionsView({
                 onShowAll={() => setAppsFilter("all")}
                 selectedId={selectedAppId}
                 onSelectId={setSelectedAppId}
+                importPickerRef={appImportPickerRef}
+                importDropHandlerRef={appImportDropRef}
+                hideInlineImportButton
               />
             )}
 

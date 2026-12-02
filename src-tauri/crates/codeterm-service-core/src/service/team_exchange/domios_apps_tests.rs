@@ -92,6 +92,7 @@ fn bundled_workspace_apps_pack_validate_strict_atp_and_materialize_on_fresh_team
             }),
             skill: Some("agent-office-3d".into()),
             forked_from: None,
+            imported_from: None,
             revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),
@@ -127,6 +128,7 @@ fn bundled_workspace_apps_pack_validate_strict_atp_and_materialize_on_fresh_team
             cli: None,
             skill: None,
             forked_from: None,
+            imported_from: None,
             revision: 1,
             source: WorkspaceAppSource::Url {
                 url: "http://127.0.0.1:5173".into(),
@@ -162,6 +164,7 @@ fn bundled_workspace_apps_pack_validate_strict_atp_and_materialize_on_fresh_team
             cli: None,
             skill: None,
             forked_from: None,
+            imported_from: None,
             revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),
@@ -441,6 +444,7 @@ fn packing_strips_dependency_build_vcs_artifacts_and_populates_setup_in_valid_at
             cli: None,
             skill: None,
             forked_from: None,
+            imported_from: None,
             revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),

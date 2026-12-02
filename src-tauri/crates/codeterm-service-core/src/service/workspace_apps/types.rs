@@ -75,6 +75,12 @@ pub struct AppForkProvenance {
     pub revision: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppImportProvenance {
+    pub file_hash: String,
+    pub exported_by: String,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CoreAppAudience {
@@ -218,6 +224,8 @@ pub struct SavedWorkspaceApp {
     pub skill: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<AppForkProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_from: Option<AppImportProvenance>,
     #[serde(default = "default_manifest_revision")]
     pub revision: u64,
     pub source: WorkspaceAppSource,
@@ -513,6 +521,12 @@ pub enum WorkspaceAppError {
         slug: String,
         message: String,
     },
+    ConsentRequired {
+        reasons: Vec<String>,
+        message: String,
+    },
+    InvalidPackage(String),
+    PayloadTooLarge(String),
     OwnerOnly(String),
     Forbidden(String),
     NotFound(String),
@@ -532,8 +546,11 @@ impl fmt::Display for WorkspaceAppError {
             }
             Self::AppBundledWithTeam { message, .. }
             | Self::AppBundledWithPlugin { message, .. }
-            | Self::AppIsCore { message, .. } => f.write_str(message),
-            Self::OwnerOnly(msg)
+            | Self::AppIsCore { message, .. }
+            | Self::ConsentRequired { message, .. } => f.write_str(message),
+            Self::InvalidPackage(msg)
+            | Self::PayloadTooLarge(msg)
+            | Self::OwnerOnly(msg)
             | Self::Forbidden(msg)
             | Self::NotFound(msg)
             | Self::BadRequest(msg)

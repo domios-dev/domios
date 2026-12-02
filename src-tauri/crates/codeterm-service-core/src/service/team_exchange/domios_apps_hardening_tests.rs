@@ -99,6 +99,7 @@ fn bake_preserves_app_bytes_strips_runtime_secrets_infers_python_venv_and_refuse
             cli: None,
             skill: None,
             forked_from: None,
+            imported_from: None,
             revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),
@@ -156,6 +157,7 @@ fn bake_preserves_app_bytes_strips_runtime_secrets_infers_python_venv_and_refuse
             cli: None,
             skill: None,
             forked_from: None,
+            imported_from: None,
             revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),
@@ -316,6 +318,7 @@ fn team_start_never_clobbers_other_teams_or_users_slug_and_team_close_cleans_up(
             cli: None,
             skill: None,
             forked_from: None,
+            imported_from: None,
             revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),

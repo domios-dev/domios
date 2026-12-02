@@ -14,6 +14,7 @@ mod serialize;
 mod validate;
 mod yaml;
 
+pub use archive::{read_zip_entries, write_zip_entries};
 pub use diagnostics::{DiagnosticCode, DiagnosticSeverity, PackageCheckReport, PackageDiagnostic};
 pub use document::*;
 pub use image::{check_icon, IconKind};

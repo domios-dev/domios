@@ -21,9 +21,10 @@ const MAX_SETUP_CMD_LEN: usize = 512;
 const MAX_SETUP_ARGS: usize = 64;
 const MAX_SETUP_ARG_LEN: usize = 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AppSetupSpec {
     pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
 }
 
