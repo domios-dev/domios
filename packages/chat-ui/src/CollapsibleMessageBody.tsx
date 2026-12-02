@@ -1,5 +1,12 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import {
+  readChatRowMeasurementHint,
+  resolveChatRowUiKey,
+  useChatRowUiScope,
+  usePersistedRowUiState,
+  writeChatRowMeasurementHint,
+} from "./chatRowUiState";
 import {
   ASSISTANT_MESSAGE_MAX_HEIGHT_PX,
   collapseScrollTopAdjustment,
@@ -50,20 +57,29 @@ function useCollapsibleHeight(
   clipRef: RefObject<HTMLDivElement | null>,
   maxHeightPx: number,
   resetKey: string | undefined,
+  hintKey: string | null,
   onShrinkBelowCap: () => void,
-): boolean {
-  const [overflowing, setOverflowing] = useState(false);
+): { overflowing: boolean; measured: boolean } {
+  const initialState = (key: string | null) => {
+    const remembered = key ? readChatRowMeasurementHint(key) : undefined;
+    return { key, overflowing: remembered ?? false, measured: remembered !== undefined };
+  };
+  const [state, setState] = useState(() => initialState(hintKey));
+  const current = state.key === hintKey ? state : initialState(hintKey);
+  if (state.key !== hintKey) setState(current);
   const onShrinkRef = useRef(onShrinkBelowCap);
   onShrinkRef.current = onShrinkBelowCap;
 
   useLayoutEffect(() => {
     const inner = innerRef.current;
     if (!inner) return;
-    setOverflowing(false);
-    const apply = (measured: number) => {
-      if (measured <= 0) return;
-      const next = shouldCollapseMessage(measured, maxHeightPx);
-      setOverflowing((prev) => (prev === next ? prev : next));
+    const apply = (measuredHeight: number) => {
+      if (measuredHeight <= 0) return;
+      const next = shouldCollapseMessage(measuredHeight, maxHeightPx);
+      if (hintKey) writeChatRowMeasurementHint(hintKey, next);
+      setState((prev) => (prev.key === hintKey && prev.overflowing === next && prev.measured
+        ? prev
+        : { key: hintKey, overflowing: next, measured: true }));
       if (!next) onShrinkRef.current();
     };
     apply(Math.max(inner.scrollHeight, clipRef.current?.scrollHeight ?? 0));
@@ -73,9 +89,9 @@ function useCollapsibleHeight(
     });
     observer.observe(inner);
     return () => observer.disconnect();
-  }, [innerRef, clipRef, maxHeightPx, resetKey]);
+  }, [innerRef, clipRef, maxHeightPx, resetKey, hintKey]);
 
-  return overflowing;
+  return { overflowing: current.overflowing, measured: current.measured };
 }
 
 function useCollapseScrollStability(
@@ -121,14 +137,20 @@ export function CollapsibleMessageBody({
   const clipRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const [expanded, setExpanded] = useState(false);
+  const rowScope = useChatRowUiScope();
+  const stateKey = resolveChatRowUiKey(rowScope, "collapsible", resetKey ? `collapsible:${resetKey}` : undefined);
+  const hintKey = stateKey ? `${stateKey}:overflow:${maxHeightPx}` : null;
+  const [expanded, setExpanded] = usePersistedRowUiState<boolean>("collapsible", false, stateKey ?? undefined);
   const contentId = useId();
 
-  useEffect(() => {
-    setExpanded(false);
-  }, [resetKey]);
-
-  const overflowing = useCollapsibleHeight(innerRef, clipRef, maxHeightPx, resetKey, () => setExpanded(false));
+  const { overflowing, measured } = useCollapsibleHeight(
+    innerRef,
+    clipRef,
+    maxHeightPx,
+    resetKey,
+    hintKey,
+    () => setExpanded((value) => (value ? false : value)),
+  );
   const captureCollapseAnchor = useCollapseScrollStability(expanded, buttonRef);
 
   const view = collapsibleBarView({
@@ -137,7 +159,9 @@ export function CollapsibleMessageBody({
     streaming,
     contentLength,
   });
-  const clipLayout = collapsibleBodyLayout(maxHeightPx, view.isCollapsed);
+  // Cap unexpanded height before measurement completes so tall rows never flash full height and clamp scrollTop.
+  const capHeight = !fullscreen && !expanded && (!measured || overflowing);
+  const clipLayout = collapsibleBodyLayout(maxHeightPx, view.isCollapsed, capHeight);
 
   const handleToggle = () => {
     if (expanded) {

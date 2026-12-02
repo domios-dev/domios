@@ -2,6 +2,7 @@ import { ExpandableReader, useReaderHost } from "../ExpandableReader";
 import React from "react";
 import { useFullscreenViewer } from "../FullscreenOverlay";
 import { useParentMessageBounds } from "../BoundedMessageContent";
+import { usePersistedRowUiState } from "../chatRowUiState";
 import { hasTaskStrides, splitTaskStrides, userMessageAttachments } from "@codeterm/chat-core";
 import type { MessageSegment } from "@codeterm/chat-core";
 import { LinkedText, type OpenPlan, type ResolvedChatPlanRef } from "./LinkedText";
@@ -47,7 +48,7 @@ export function CompactMessageContent({ text, markdown = false, segments, fontSc
   const outerFullscreen = useFullscreenViewer();
   const parentOwnsBounds = useParentMessageBounds();
   const collapsible = !parentOwnsBounds && proseLines > collapseAfter;
-  const [expanded, setExpanded] = React.useState(false);
+  const [expanded, setExpanded] = usePersistedRowUiState<boolean>(`compact:${collapseAfter}`, false);
   const textSize = pickUiFontScaleValue(fontScale, ["text-xs", "text-sm", "text-base", "text-lg"]);
   const renderProse = (shown: string, inlineParagraphs: boolean) =>
     !markdown && hasPlanRefs(shown)

@@ -111,3 +111,9 @@ export { DsRenderContext, type DsRenderScope } from "./blocks/DsRenderContext";
 export { CompactToolRowsProvider, useCompactCard } from "./useCompactToolRow";
 export { mergeMessageMenu, messageMenuGroup, MessageMenuBridgeProvider, type MessageMenuBridge } from "./messageMenu";
 export { ChatBlockActivityProvider } from "./blocks/liveBinding";
+export {
+  ChatRowUiScopeProvider,
+  ChatRowUiStateStore,
+  ChatRowMeasurementCache,
+  resetChatRowUiState,
+} from "./chatRowUiState";

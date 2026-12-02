@@ -3,6 +3,7 @@ import { MarkdownPlanLinksContext, MarkdownPlanRef, rehypePlanRefs, remarkRefere
 import { localArtifactOpeningAvailable, openLocalArtifact } from "./localArtifactLoader";
 import { boundedMessageLayout } from "./boundedMessageModel";
 import { BoundedMessageContent } from "./BoundedMessageContent";
+import { stableContentHash, usePersistedRowUiState } from "./chatRowUiState";
 import React, { useMemo, useContext, useRef, useState, useId } from "react";
 import type { SlashCommand, EditPair, DsFenceSpan } from "@codeterm/chat-core";
 import { attachmentPathName, hasTaskStrides, parseMarker, splitTaskStrides } from "@codeterm/chat-core";
@@ -146,6 +147,7 @@ function MarkdownCode({
       maxHeight={language.toLowerCase() === "mermaid" ? MERMAID_BLOCK_MAX_HEIGHT : CODE_BLOCK_DEFAULT_MAX_HEIGHT}
       collapsible
       collapseAfterLines={LONG_CODE_PREVIEW_LINES}
+      stateKey={start >= 0 ? `code:${start}:${language}` : `code:${language}:${stableContentHash(plainCode)}`}
     />
   );
 }
@@ -595,8 +597,15 @@ export function LongArtifact({
 }) {
   const lines = lineCount(text);
   const hasFullView = isLargeArtifact(text);
-  const [showAll, setShowAll] = React.useState(false);
-  React.useEffect(() => setShowAll(false), [expanded, text]);
+  const [showAll, setShowAll] = usePersistedRowUiState<boolean>(`longArtifact:${label}:showAll`, false);
+  const prevStateRef = useRef({ expanded, text });
+  React.useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = { expanded, text };
+    if ((prev.expanded && !expanded) || prev.text !== text) {
+      setShowAll(false);
+    }
+  }, [expanded, text, setShowAll]);
   const visibleText = hasFullView && !showAll ? longArtifactContentPreview(text) : text;
   return (
     <ExpandableReader label={label}>{(fullscreen) => (
