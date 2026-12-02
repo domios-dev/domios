@@ -4,10 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { retentionPaths } from './rust-build-dir-retention.mjs';
+import { hasCargoCacheMarker, retentionPaths } from './rust-build-dir-retention.mjs';
 import { orphanLanePaths } from './orphan-lane-units.mjs';
 import { laneBuildDirectory } from './lane-build-dir.mjs';
 import { ownedIntermediateMappings } from './cargo-intermediates.mjs';
+import { loadRetentionConfig } from './cache-retention-config.mjs';
 
 const log = (value) => console.log(`[cargo-build-gc] ${value}`);
 const key = (value) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
@@ -73,8 +74,22 @@ export function orphanCandidates(root, mappings) {
 const HASHED_BUILD = (build) => /^[a-f0-9]{14}$/.test(path.basename(build)) && /^[a-f0-9]{2}$/.test(path.basename(path.dirname(build)));
 const SHARED_BUILD = (build) => ['lanes', 'codeterm-lanes'].includes(path.basename(build));
 
+export function isBoundedIncrementalBuild(build) {
+  if (SHARED_BUILD(build) || path.basename(build) === 'target-check') return true;
+  const marker = path.join(build, '.domios-intermediates.json');
+  try {
+    if (!fs.existsSync(marker) || fs.lstatSync(marker).isSymbolicLink()) return false;
+    const record = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    const paths = [record?.checkout, record?.target].filter((value) => typeof value === 'string')
+      .map((value) => value.replaceAll('\\', '/').toLowerCase());
+    return paths.some((value) => value.includes('/check-worktrees/') || value.endsWith('/check-worktree'));
+  } catch {
+    return false;
+  }
+}
+
 // Superseded variants of each live build directory go under Cargo's own locks; a locked directory is left whole.
-export function trimBuildDirectories(mappings, { dryRun = false, runner = spawnSync, plan = retentionPaths, env = process.env } = {}) {
+export function trimBuildDirectories(mappings, { dryRun = false, runner = spawnSync, plan = retentionPaths, env = process.env, errors = null } = {}) {
   const python = ['python3', 'python'].find((program) => runner(program, ['--version'], { encoding: 'utf8' }).status === 0);
   if (!python) throw new Error('Python is required for Cargo-compatible build-directory locks');
   const helper = fileURLToPath(new URL('./cargo-build-gc.py', import.meta.url));
@@ -82,8 +97,15 @@ export function trimBuildDirectories(mappings, { dryRun = false, runner = spawnS
   const directories = new Map([...mappings.map((mapping) => mapping.build), laneBuildDirectory({ env })]
     .map((build) => [key(build), path.resolve(build)]));
   for (const build of directories.values()) {
-    if ((!HASHED_BUILD(build) && !SHARED_BUILD(build)) || !fs.existsSync(build)) continue;
-    const paths = [...new Set([...plan(build), ...(SHARED_BUILD(build) ? orphanLanePaths(build) : [])])];
+    if ((!HASHED_BUILD(build) && !SHARED_BUILD(build)) || !fs.existsSync(build) || !hasCargoCacheMarker(build)) continue;
+    let paths;
+    try {
+      paths = [...new Set([...plan(build), ...(SHARED_BUILD(build) ? orphanLanePaths(build) : [])])];
+    } catch (error) {
+      log(`superseded-unit scan failed for ${build}: ${error.message}; continuing`);
+      if (errors) errors.push(error);
+      continue;
+    }
     if (!paths.length) continue;
     const list = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'build-trim-')), 'paths.json');
     try {
@@ -92,6 +114,9 @@ export function trimBuildDirectories(mappings, { dryRun = false, runner = spawnS
       const result = JSON.parse(command(python, [helper, '--trim', root, build, list, ...(dryRun ? ['--dry-run'] : [])], path.dirname(build), runner));
       log(`${result.status} ${build}: ${(result.bytes / 1024 ** 3).toFixed(3)} GiB${result.reason ? ` (${result.reason})` : ''}`);
       trimmed += result.bytes;
+    } catch (error) {
+      log(`superseded-unit trim failed for ${build}: ${error.message}; continuing`);
+      if (errors) errors.push(error);
     } finally {
       fs.rmSync(path.dirname(list), { recursive: true, force: true });
     }
@@ -116,7 +141,9 @@ export function resolveStableBuilds(stableMapped, mappings, stable, record) {
   return builds;
 }
 
-export function collectCargoBuilds(checkout, { dryRun = false, runner = spawnSync, record } = {}) {
+export function collectCargoBuilds(checkout, { dryRun = false, runner = spawnSync, record, gateway = record ? path.dirname(record) : null, errors = null } = {}) {
+  const localErrors = errors ?? [];
+  const config = loadRetentionConfig({ gateway });
   const common = command('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], checkout, runner).trim();
   const canonical = path.dirname(common);
   const plugins = process.env.CODETERM_PLUGINS_CHECKOUT || path.join(path.dirname(canonical), 'codeterm-plugins');
@@ -154,9 +181,14 @@ export function collectCargoBuilds(checkout, { dryRun = false, runner = spawnSyn
         mappings = map(checkouts);
         if (protectedBuilds().some((mapping) => key(mapping.build) === key(dir))) continue;
       }
-      const result = JSON.parse(command(python, [helper, root, dir, ...(dryRun ? ['--dry-run'] : [])], checkout, runner));
-      log(`${result.status} ${dir}: ${(result.bytes / 1024 ** 3).toFixed(3)} GiB${result.reason ? ` (${result.reason})` : ''}`);
-      reclaimed += result.bytes;
+      try {
+        const result = JSON.parse(command(python, [helper, root, dir, ...(dryRun ? ['--dry-run'] : [])], checkout, runner));
+        log(`${result.status} ${dir}: ${(result.bytes / 1024 ** 3).toFixed(3)} GiB${result.reason ? ` (${result.reason})` : ''}`);
+        reclaimed += result.bytes;
+      } catch (error) {
+        log(`orphan removal failed ${dir}: ${error.message}; continuing`);
+        localErrors.push(error);
+      }
     }
   }
   if (process.env.CT_CACHE_INCREMENTAL_ALLOWED === '1') {
@@ -167,6 +199,9 @@ export function collectCargoBuilds(checkout, { dryRun = false, runner = spawnSyn
       if (!fs.existsSync(root)) continue;
       for (const build of orphanCandidates(root, [])) add(root, build);
     }
+    for (const { build } of protectedBuilds()) {
+      if (HASHED_BUILD(build)) add(path.dirname(path.dirname(build)), build);
+    }
     const lane = laneBuildDirectory();
     add(path.dirname(lane), lane);
     for (const repo of checkouts) {
@@ -175,12 +210,17 @@ export function collectCargoBuilds(checkout, { dryRun = false, runner = spawnSyn
         add(path.dirname(target), target);
       }
     }
+    const explicitCap = Boolean(process.env.CODETERM_INCREMENTAL_MAX_VARIANTS);
+    const childEnv = { ...process.env, CODETERM_INCREMENTAL_IDLE_HOURS: String(config.incrementalIdleHours) };
     for (const { root, build } of targets.values()) {
-      if (!fs.existsSync(path.join(build, 'CACHEDIR.TAG'))) continue;
-      const result = runner(python, [helper, '--incremental', root, build, ...(dryRun ? ['--dry-run'] : [])],
-        { cwd: checkout, encoding: 'utf8' });
+      if (!fs.existsSync(build) || !hasCargoCacheMarker(build)) continue;
+      const maxVariants = explicitCap || isBoundedIncrementalBuild(build) ? config.incrementalMaxVariants : 3;
+      const result = runner(python, [helper, '--incremental', root, build, '--max-variants', String(maxVariants), ...(dryRun ? ['--dry-run'] : [])],
+        { cwd: checkout, env: childEnv, encoding: 'utf8' });
       if (result.status !== 0) {
-        log(`incremental trim refused ${build}: ${result.stderr || result.error?.message}`);
+        const message = (result.stderr || result.error?.message || 'incremental trim failed').trim();
+        log(`incremental trim refused ${build}: ${message}`);
+        localErrors.push(new Error(`incremental trim ${build}: ${message}`));
         continue;
       }
       const outcome = JSON.parse(result.stdout);
@@ -188,9 +228,17 @@ export function collectCargoBuilds(checkout, { dryRun = false, runner = spawnSyn
       reclaimed += outcome.bytes;
     }
   } else log('incremental trim skipped: caller does not own the build gateway');
-  reclaimed += trimBuildDirectories([...roots].map(root => ({ build: path.join(path.dirname(root), 'lanes') })), {
-    dryRun, runner, plan: build => retentionPaths(build, { units: 2, incremental: Number.MAX_SAFE_INTEGER }),
+  const trimTargets = [
+    ...protectedBuilds(),
+    ...[...roots].map(root => ({ build: path.join(path.dirname(root), 'lanes') })),
+  ];
+  reclaimed += trimBuildDirectories(trimTargets, {
+    dryRun,
+    runner,
+    errors: localErrors,
+    plan: build => retentionPaths(build, { units: 2, incremental: Number.MAX_SAFE_INTEGER }),
   });
   log(`${dryRun ? 'would free' : 'freed'} ${(reclaimed / 1024 ** 3).toFixed(3)} GiB (${reclaimed} bytes)`);
+  if (!errors && localErrors.length) throw localErrors[0];
   return reclaimed;
 }

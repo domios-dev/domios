@@ -235,7 +235,8 @@ Named `dev` and `dev-server` compile incrementally (`CARGO_INCREMENTAL=1`) with
 no compiler wrapper (`RUSTC_WRAPPER=` overrides the machine sccache config).
 Release, CI, `install-local` and `worktree-check` keep their cold-by-design
 policy. Data directory, ports, installed CLI and provenance stay per instance
-under `~/.domios-dev-<instance-key>`.
+under `~/.domios-dev-<instance-key>`, while embedding models share one DEV cache
+at `~/.domios-dev/fastembed_cache` (prod's `~/.domios/fastembed_cache` stays separate).
 
 - **Start further instances from the one build.** `dev` also writes the shared
   build record `named-dev/dev-build-provenance.json`. `dev-prebuilt` for an
@@ -482,7 +483,9 @@ listener can serve the announcement. A configured host is not live evidence.
 Do not widen the default bind or repeatedly link to a stale endpoint;
 verify the named instance's live listener set first.
 
-- `~/.domios-dev/` — config, mem DB, sessions, logs, mesh identity
+- `~/.domios-dev/` — default DEV config, mem DB, sessions, logs, mesh identity
+- `~/.domios-dev/fastembed_cache/` — machine-wide shared embedding model cache used by default DEV and all named DEV/QA instances (`CODETERM_EMBED_CACHE_DIR` overrides; production keeps its own separate `~/.domios/fastembed_cache/`)
+- `~/.domios-dev-<instance-key>/` — per-instance state for named DEV/QA instances (config, mem DB, provenance, installed CLI); non-running, non-protected named instances older than `CODETERM_QA_RESIDUE_TTL_DAYS` (default **3 days**) have their caches, logs, crashes, and PDBs swept by `./build.sh gc`, while orphaned `com.domios.dev.*` WebView2 profiles whose instance dir is gone are removed whole. Protected QA peer names live in `scripts/cache-retention.config.json` (and optional `<gateway>/cache-retention.config.json` or `CODETERM_PROTECTED_DEV_INSTANCES`).
 - `~/.domios-dev/config.toml` — themes, keybindings, api section
 - `~/.domios-dev/mem/` — mem SQLite + FTS + vectors
 - `~/.domios-dev/sessions/` — persisted workspaces/tabs
