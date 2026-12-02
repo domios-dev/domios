@@ -12,8 +12,10 @@ import type {
   AppAlreadyRunningConflict,
   AppScope,
   AppsIndicator,
+  DropWorkspaceAppFilesResult,
   ListAppsFilter,
   OpenWorkspaceAppRequest,
+  RevealWorkspaceAppPathResult,
   SaveWorkspaceAppRequest,
   SavedWorkspaceApp,
   WorkspaceAppStateResponse,
@@ -1116,4 +1118,40 @@ export function useWorkspaceApps(
     close: (appId: string) => closeWorkspaceApp(appId, explicitPeerId),
     deleteSaved: (slug: string) => deleteSavedWorkspaceApp(slug, workspaceId ?? undefined, explicitPeerId),
   };
+}
+
+export function revealWorkspaceAppPath(
+  appId: string,
+  path: string,
+  peerId?: string | null,
+): Promise<RevealWorkspaceAppPathResult> {
+  const client = resolveWorkspaceAppsClient(peerId);
+  if (!client.revealPath) {
+    return Promise.resolve({
+      ok: false,
+      error: "reveal_unavailable",
+      message: "Show in folder is unavailable in this environment",
+    });
+  }
+  return client.revealPath(appId, path);
+}
+
+export function dropWorkspaceAppFiles(
+  appId: string,
+  paths: string[],
+  options?: { dropId?: string; maxBytes?: number; peerId?: string | null },
+): Promise<DropWorkspaceAppFilesResult> {
+  const client = resolveWorkspaceAppsClient(options?.peerId);
+  if (!client.dropFiles) {
+    return Promise.resolve({
+      ok: false,
+      drop_id: options?.dropId,
+      error: "copy_failed",
+      message: "File drop import is unavailable in this environment",
+    });
+  }
+  return client.dropFiles(appId, paths, {
+    dropId: options?.dropId,
+    maxBytes: options?.maxBytes,
+  });
 }

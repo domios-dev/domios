@@ -7,7 +7,9 @@ import {
 } from "./workspaceAppsDomapp";
 import type {
   ActiveAppInstance,
+  DropWorkspaceAppFilesResult,
   ListAppsFilter,
+  RevealWorkspaceAppPathResult,
   SavedWorkspaceApp,
   WorkspaceAppStateResponse,
   WorkspaceAppsClient,
@@ -128,6 +130,87 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
     },
     importDomapp(file, options) {
       return importDomappForTarget(file, options, targetPeer);
+    },
+    async revealPath(appId, path) {
+      if (targetPeer) {
+        return {
+          ok: false,
+          error: "reveal_local_only",
+          message: "Show in folder is only available on the local machine",
+        };
+      }
+      try {
+        const res = await localJson<RevealWorkspaceAppPathResult>(
+          "POST",
+          `/api/apps/${encodeURIComponent(appId)}/reveal-path`,
+          { path },
+        );
+        return res;
+      } catch (err) {
+        if (err instanceof WebApiError && typeof err.body === "string") {
+          try {
+            const parsed = JSON.parse(err.body) as Record<string, unknown>;
+            if (typeof parsed.error === "string") {
+              return {
+                ok: false,
+                error: parsed.error,
+                message: typeof parsed.message === "string" ? parsed.message : "Unable to reveal path",
+              };
+            }
+          } catch {
+            // Fall through to generic refusal.
+          }
+        }
+        return {
+          ok: false,
+          error: "reveal_failed",
+          message: err instanceof Error ? err.message : "Unable to reveal path",
+        };
+      }
+    },
+    async dropFiles(appId, paths, options) {
+      if (targetPeer) {
+        return {
+          ok: false,
+          error: "drop_local_only",
+          message: "OS file drops onto remote mesh apps are not supported",
+        };
+      }
+      try {
+        return await localJson<DropWorkspaceAppFilesResult>(
+          "POST",
+          `/api/apps/${encodeURIComponent(appId)}/drop-files`,
+          {
+            paths,
+            ...(options?.dropId ? { drop_id: options.dropId } : {}),
+            ...(typeof options?.maxBytes === "number" ? { max_bytes: options.maxBytes } : {}),
+          },
+        );
+      } catch (err) {
+        if (err instanceof WebApiError && typeof err.body === "string") {
+          try {
+            const parsed = JSON.parse(err.body) as Record<string, unknown>;
+            if (typeof parsed.error === "string") {
+              return {
+                ok: false,
+                drop_id: typeof parsed.drop_id === "string" ? parsed.drop_id : options?.dropId,
+                error: parsed.error,
+                message: typeof parsed.message === "string" ? parsed.message : "File drop failed",
+                ...(typeof parsed.total_bytes === "number" ? { total_bytes: parsed.total_bytes } : {}),
+                ...(typeof parsed.max_bytes === "number" ? { max_bytes: parsed.max_bytes } : {}),
+              };
+            }
+          } catch {
+            // Fall through to generic refusal.
+          }
+        }
+        return {
+          ok: false,
+          drop_id: options?.dropId,
+          error: "copy_failed",
+          message: err instanceof Error ? err.message : "File drop failed",
+        };
+      }
     },
     async localOrigin() {
       const res = await localJson<{ origin: string }>("GET", "/api/apps/local-origin");

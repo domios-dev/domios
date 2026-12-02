@@ -480,6 +480,7 @@ impl WorkspaceAppsRegistry {
                     ephemeral_dir: None,
                     backend: managed_backend,
                     backend_base_dir,
+                    granted_library_roots: Vec::new(),
                     watch_generation: 1,
                 },
             );

@@ -251,6 +251,41 @@ export interface WorkspaceAppMessageEvent {
   payload: unknown;
 }
 
+export interface WorkspaceAppDropProgressEvent {
+  app_id: string;
+  drop_id: string;
+  phase: string;
+  file_index: number;
+  file_count: number;
+  file_name: string;
+  bytes_copied: number;
+  total_bytes: number;
+  file_bytes_copied: number;
+  file_total_bytes: number;
+}
+
+export type RevealWorkspaceAppPathResult =
+  | { ok: true; path: string }
+  | { ok: false; error: string; message: string };
+
+export interface WorkspaceAppDroppedFile {
+  path: string;
+  name: string;
+  size: number;
+  mime: string;
+}
+
+export type DropWorkspaceAppFilesResult =
+  | { ok: true; drop_id: string; files: WorkspaceAppDroppedFile[] }
+  | {
+      ok: false;
+      drop_id?: string;
+      error: string;
+      message: string;
+      total_bytes?: number;
+      max_bytes?: number;
+    };
+
 export interface AppsIndicator {
   count: number;
   running: number;
@@ -280,6 +315,12 @@ export interface WorkspaceAppsClient {
     file: File | Blob,
     options?: { slug?: string; scope?: AppScope; workspaceId?: string; launch?: boolean; decisionId?: string },
   ): Promise<DomappImportResponse>;
+  revealPath?(appId: string, path: string): Promise<RevealWorkspaceAppPathResult>;
+  dropFiles?(
+    appId: string,
+    paths: string[],
+    options?: { dropId?: string; maxBytes?: number },
+  ): Promise<DropWorkspaceAppFilesResult>;
   localOrigin(): Promise<string>;
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isPointOverWorkspaceAppFrame } from "../../components/Apps/workspaceAppDropRegistry";
 import { nativeBridge } from "../../lib/nativeBridge";
 
 export interface UseTauriFileDropOptions {
@@ -83,6 +84,7 @@ function isDropInside(
   position: { x: number; y: number },
   el: HTMLElement,
 ): boolean {
+  if (isPointOverWorkspaceAppFrame(position)) return false;
   const dpr = window.devicePixelRatio || 1;
   const target = document.elementFromPoint(position.x / dpr, position.y / dpr);
   if (target && (target === el || el.contains(target))) return true;
