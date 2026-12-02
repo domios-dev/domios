@@ -181,7 +181,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     await act(async () => {
       document.querySelector<HTMLButtonElement>('[data-testid="app-menu-split"]')?.click();
     });
-    expect(workspaceAppWindowStore.get().dockedRightOrder).toEqual(["app-live-1"]);
+    expect(workspaceAppWindowStore.get().zones.right.order).toEqual(["app-live-1"]);
     expect(onOpenApp).not.toHaveBeenCalled();
 
     await openMenuTrigger(runningTrigger);

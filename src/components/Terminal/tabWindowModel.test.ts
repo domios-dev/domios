@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   appSurface,
+  createEmptyDockZones,
   createInitialWindowState,
-  dockSurfaceRight,
+  dockSurface,
   setSurfaceWindowMode,
   surfaceKey,
   tabSurface,
@@ -157,7 +158,7 @@ describe("resolveTabSidebarClick and resolveSidebarTabRowActive", () => {
   it("highlights the focused floating/docked tab row and yields the background active row", () => {
     let state = createInitialWindowState();
     state = setSurfaceWindowMode(state, tabSurface("tab-float"), "ws-1", "floating");
-    state = dockSurfaceRight(state, tabSurface("tab-dock"), "ws-1");
+    state = dockSurface(state, tabSurface("tab-dock"), "ws-1", "right");
 
     expect(
       resolveSidebarTabRowActive({
@@ -197,7 +198,13 @@ describe("resolveTabSidebarClick and resolveSidebarTabRowActive", () => {
 describe("resolveTabSidebarDragOut", () => {
   const shellRect = { left: 260, top: 38, width: 1020, height: 762 };
   const viewport = { width: 1280, height: 800 };
-  const dock = { splitWidth: 440, dockedCount: 0, dockedRatios: [] };
+  const dock = {
+    zones: createEmptyDockZones(),
+    liveKeys: new Set<string>(),
+    sidebarWidth: 0,
+    viewport,
+    movingKey: surfaceKey(tabSurface("tab-drag")),
+  };
 
   it("stays in sidebar reorder mode until pointer passes sidebar right edge by 8px", () => {
     expect(
@@ -246,7 +253,10 @@ describe("resolveTabSidebarDragOut", () => {
     });
     expect(rightDock.stage).toBe("content");
     if (rightDock.stage === "content") {
-      expect(rightDock.snap.kind).toBe("dock-right");
+      expect(rightDock.snap.kind).toBe("dock");
+      if (rightDock.snap.kind === "dock") {
+        expect(rightDock.snap.zone).toBe("right");
+      }
     }
 
     const leftStick = resolveTabSidebarDragOut({

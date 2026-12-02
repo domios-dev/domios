@@ -200,9 +200,23 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
     surfaceWindowStore.bringSurfaceToFront(tabSurface(tabId));
   }, [tabId]);
 
+  const handleDockToZone = useCallback(
+    (zone: "top" | "right" | "bottom" | "bottom-right" = "right", insertIndex?: number) => {
+      surfaceWindowStore.dockSurface(tabSurface(tabId), workspaceId, zone, {
+        ...(insertIndex !== undefined ? { index: insertIndex } : {}),
+        viewport: currentViewport(),
+      });
+      onFocusTab(tabId);
+    },
+    [onFocusTab, tabId, workspaceId],
+  );
+
   const handleDockRight = useCallback(
     (position?: DockRightPosition) => {
-      surfaceWindowStore.dockSurfaceRight(tabSurface(tabId), workspaceId, position, currentViewport());
+      surfaceWindowStore.dockSurface(tabSurface(tabId), workspaceId, "right", {
+        position,
+        viewport: currentViewport(),
+      });
       onFocusTab(tabId);
     },
     [onFocusTab, tabId, workspaceId],
@@ -239,7 +253,7 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
 
   const handleMoveDocked = useCallback(
     (direction: DockMoveDirection) => {
-      surfaceWindowStore.moveDockedSurfaceRight(tabSurface(tabId), direction);
+      surfaceWindowStore.moveDockedSurfaceInZone(tabSurface(tabId), direction, currentViewport());
     },
     [tabId],
   );
@@ -251,7 +265,8 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
     floating,
     surfaceNodeRef,
     getShellBounds: shell.getShellBounds,
-    onDockRight: handleDockRight,
+    getLiveDockContext: shell.getLiveDockContext,
+    onDockToZone: handleDockToZone,
     onStickFloating: handleStickFloating,
     onBringToFront: handleBringToFront,
     onSnapPreviewChange: shell.onSnapPreviewChange,

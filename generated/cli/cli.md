@@ -540,6 +540,13 @@ Close a running Workspace App (stops managed backend and wipes managed ephemeral
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 
+#### `domios app dock`
+
+Dock a running Workspace App into a layout zone (top, right, bottom, or bottom-right)
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--zone` — Target dock zone (top, right, bottom, or bottom-right; alias: corner)
+
 #### `domios app docs`
 
 Print the bundled SKILL.md documentation for an installed Workspace App (core, bundled, imported, or fork)
@@ -553,6 +560,12 @@ Export a saved, core, or bundled Workspace App to a portable .domapp archive
 - `--out` — Output .domapp file path (defaults to ./<slug>.domapp)
 - `<slug>` — Workspace App slug to export
 - `--workspace` — Optional workspace ID to help locate legacy saved apps
+
+#### `domios app focus`
+
+Focus a running Workspace App (reopening its dock zone if collapsed)
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 
 #### `domios app fork`
 
@@ -693,6 +706,13 @@ Save a running ephemeral Workspace App into the persistent global Apps catalog
 Read the latest JSON state snapshot published by a running Workspace App
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+
+#### `domios app undock`
+
+Undock a running Workspace App to a full tab or floating window
+
+- `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
+- `--to` — Destination mode after undocking (tab or floating)
 
 #### `domios appearance`
 

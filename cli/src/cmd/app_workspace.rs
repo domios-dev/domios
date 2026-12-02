@@ -544,6 +544,21 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
             path: format!("/api/apps/{}/reload", urlencoding::encode(app_id)),
             body: None,
         }),
+        AppAction::Dock { app_id, zone } => Ok(AppRequest {
+            method: "POST",
+            path: format!("/api/apps/{}/dock", urlencoding::encode(app_id)),
+            body: Some(json!({ "zone": zone.as_str() })),
+        }),
+        AppAction::Undock { app_id, target } => Ok(AppRequest {
+            method: "POST",
+            path: format!("/api/apps/{}/undock", urlencoding::encode(app_id)),
+            body: Some(json!({ "target": target.as_str() })),
+        }),
+        AppAction::Focus { app_id } => Ok(AppRequest {
+            method: "POST",
+            path: format!("/api/apps/{}/focus", urlencoding::encode(app_id)),
+            body: None,
+        }),
         AppAction::Logs { app_id, tail } => Ok(AppRequest {
             method: "GET",
             path: format!(
@@ -644,6 +659,9 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
                 | AppAction::Handles { app_id, .. }
                 | AppAction::Post { app_id, .. }
                 | AppAction::Reload { app_id }
+                | AppAction::Dock { app_id, .. }
+                | AppAction::Undock { app_id, .. }
+                | AppAction::Focus { app_id }
                 | AppAction::Close { app_id } => app_id.as_str(),
                 _ => data.get("app_id").and_then(Value::as_str).unwrap_or("app"),
             };
@@ -1049,6 +1067,20 @@ fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             let revision = value.get("revision").and_then(Value::as_u64).unwrap_or(0);
             vec![format!("Reloaded {id} ({title}) revision={revision}")]
         }
+        AppAction::Dock { app_id, zone } => {
+            let id = str_field(value, "app_id").unwrap_or(app_id);
+            let resolved_zone = str_field(value, "zone").unwrap_or(zone.as_str());
+            vec![format!("Docked {id} in {resolved_zone}")]
+        }
+        AppAction::Undock { app_id, target } => {
+            let id = str_field(value, "app_id").unwrap_or(app_id);
+            let resolved_target = str_field(value, "target").unwrap_or(target.as_str());
+            vec![format!("Undocked {id} to {resolved_target}")]
+        }
+        AppAction::Focus { app_id } => {
+            let id = str_field(value, "app_id").unwrap_or(app_id);
+            vec![format!("Focused {id}")]
+        }
         AppAction::Logs { .. } => {
             let lines: Vec<String> = value
                 .get("lines")
@@ -1080,5 +1112,7 @@ fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
 
 #[cfg(test)]
 mod domapp_tests;
+#[cfg(test)]
+mod placement_tests;
 #[cfg(test)]
 mod tests;

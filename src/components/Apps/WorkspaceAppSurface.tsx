@@ -15,6 +15,7 @@ import { saveRememberedLiveTranscriptRect } from "../Terminal/liveTranscriptWind
 import { useWorkspaceAppHeaderDrag } from "./useWorkspaceAppHeaderDrag";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import type {
+  DockSnapContext,
   EdgeSnapResult,
   ShellBounds,
   StickyEdgeAnchor,
@@ -22,11 +23,13 @@ import type {
 } from "./workspaceAppEdgeSnapModel";
 import {
   DEFAULT_VIEWPORT,
-  SPLIT_DIVIDER_WIDTH,
+  type DockedZoneSlot,
   type DockMoveDirection,
-  type DockRightPosition,
+  type DockZone,
+  type DockZonesMap,
   type FloatingAppRect,
   type FloatingWindowState,
+  type LayoutRect,
   type ViewportSize,
   type WorkspaceAppWindowMode,
 } from "./workspaceAppWindowModel";
@@ -42,30 +45,26 @@ function currentViewport(): ViewportSize {
   };
 }
 
-export interface DockedSlotLayout {
-  index: number;
-  count: number;
-  topCss: string;
-  heightCss: string;
-}
-
 export interface WorkspaceAppSurfaceProps {
   app: ActiveAppInstance;
   peerId?: string | null;
   workspaceName?: string;
   agentTabs: readonly WorkspaceAppAgentTab[];
   mode: WorkspaceAppWindowMode;
+  dockZone: DockZone | null;
+  zones: DockZonesMap;
   visible: boolean;
   floating: FloatingWindowState;
   edgeAnchor: StickyEdgeAnchor | null;
-  hasVisibleDockedApp: boolean;
+  mainRect: LayoutRect;
+  dockedSlot?: DockedZoneSlot | null;
   dockedCount: number;
-  dockedSlot?: DockedSlotLayout | null;
-  splitWidth: number;
   pointerShieldActive: boolean;
   getShellBounds: () => ShellBounds;
+  getLiveDockContext: (movingKey: string) => DockSnapContext;
   onModeChange: (app: ActiveAppInstance, nextMode: WorkspaceAppWindowMode) => void;
-  onDockRight: (app: ActiveAppInstance, position?: DockRightPosition) => void;
+  onDockToZone: (app: ActiveAppInstance, zone: DockZone, insertIndex?: number) => void;
+  onToggleHidden: (appId: string) => void;
   onStickFloating: (app: ActiveAppInstance, rect: FloatingAppRect, anchor: StickyEdgeAnchor) => void;
   onTearOffToDetached: (
     app: ActiveAppInstance,
@@ -75,6 +74,7 @@ export interface WorkspaceAppSurfaceProps {
   onMoveDocked: (appId: string, direction: DockMoveDirection) => void;
   onPopOut: (app: ActiveAppInstance) => void;
   onBringToFront: (appId: string) => void;
+  onFocusSurface?: (appId: string) => void;
   onSnapPreviewChange: (snap: EdgeSnapResult) => void;
   onInteractionChange: (active: boolean) => void;
   onSurfaceRef?: (appId: string, node: HTMLElement | null) => void;
@@ -88,22 +88,26 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
   workspaceName,
   agentTabs,
   mode,
+  dockZone,
+  zones,
   visible,
   floating,
   edgeAnchor,
-  hasVisibleDockedApp,
-  dockedCount,
+  mainRect,
   dockedSlot = null,
-  splitWidth,
+  dockedCount,
   pointerShieldActive,
   getShellBounds,
+  getLiveDockContext,
   onModeChange,
-  onDockRight,
+  onDockToZone,
+  onToggleHidden,
   onStickFloating,
   onTearOffToDetached,
   onMoveDocked,
   onPopOut,
   onBringToFront,
+  onFocusSurface,
   onSnapPreviewChange,
   onInteractionChange,
   onSurfaceRef,
@@ -114,6 +118,10 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
   const isLiveTranscript = isLiveTranscriptApp(app);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
   const surfaceNodeRef = useRef<HTMLDivElement | null>(null);
+  const lastDockedRectRef = useRef<LayoutRect | null>(null);
+  if (dockedSlot?.rect) {
+    lastDockedRectRef.current = dockedSlot.rect;
+  }
   const appRef = useRef(app);
   appRef.current = app;
   const getShellBoundsRef = useRef(getShellBounds);
@@ -133,8 +141,9 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
     edgeAnchor,
     surfaceNodeRef,
     getShellBounds,
+    getLiveDockContext,
     onBringToFront,
-    onDockRight,
+    onDockToZone,
     onStickFloating,
     onTearOffToDetached,
     onSnapPreviewChange,
@@ -280,47 +289,44 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
   );
 
   const surfaceStyle = useMemo<CSSProperties>(() => {
-    const base: CSSProperties = !visible ? { display: "none" } : {};
     if (mode === "floating") {
       return {
-        ...base,
+        ...(!visible ? { visibility: "hidden", opacity: 0, pointerEvents: "none" } : {}),
         position: "fixed",
         left: `${floating.x}px`,
         top: `${floating.y}px`,
         width: `${floating.width}px`,
         height: `${floating.height}px`,
-        zIndex: floating.zIndex,
+        zIndex: visible ? floating.zIndex : 0,
       };
     }
     if (mode === "docked") {
-      if (dockedSlot && dockedSlot.count > 1) {
-        return {
-          ...base,
-          position: "absolute",
-          top: dockedSlot.topCss,
-          right: 0,
-          height: dockedSlot.heightCss,
-          width: `${splitWidth}px`,
-          zIndex: 26,
-        };
-      }
-      return {
-        ...base,
-        position: "absolute",
+      // Keep hidden docked apps mounted with visibility:hidden so their iframe never reloads (Iris §4).
+      const rect = dockedSlot?.rect ?? lastDockedRectRef.current ?? {
+        left: 0,
         top: 0,
-        right: 0,
-        bottom: 0,
-        width: `${splitWidth}px`,
-        zIndex: 26,
+        width: 400,
+        height: 300,
+      };
+      return {
+        position: "absolute",
+        left: `${rect.left}px`,
+        top: `${rect.top}px`,
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+        zIndex: visible && dockedSlot ? 26 : 0,
+        ...(visible && dockedSlot
+          ? { visibility: "visible", opacity: 1, pointerEvents: "auto" }
+          : { visibility: "hidden", opacity: 0, pointerEvents: "none" }),
       };
     }
     return {
-      ...base,
+      ...(!visible ? { display: "none" } : {}),
       position: "absolute",
-      top: 0,
-      left: 0,
-      bottom: 0,
-      right: hasVisibleDockedApp ? `${splitWidth + SPLIT_DIVIDER_WIDTH}px` : 0,
+      left: `${mainRect.left}px`,
+      top: `${mainRect.top}px`,
+      width: `${mainRect.width}px`,
+      height: `${mainRect.height}px`,
       zIndex: 26,
     };
   }, [
@@ -330,9 +336,11 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
     floating.x,
     floating.y,
     floating.zIndex,
-    hasVisibleDockedApp,
+    mainRect.height,
+    mainRect.left,
+    mainRect.top,
+    mainRect.width,
     mode,
-    splitWidth,
     visible,
   ]);
 
@@ -367,6 +375,8 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
       data-app-surface="true"
       data-app-id={app.app_id}
       data-window-mode={mode}
+      data-dock-zone={mode === "docked" && dockZone ? dockZone : undefined}
+      data-dock-hidden={mode === "docked" && !visible ? "true" : undefined}
       data-live-transcript={isLiveTranscript ? "true" : undefined}
       data-exiting={exiting ? "true" : undefined}
       data-dragging={dragging ? "true" : undefined}
@@ -375,9 +385,14 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
       data-morph-restore={morphRestoring ? "true" : undefined}
       data-edge-anchor={mode === "floating" && edgeAnchor && !dragging ? edgeAnchor : undefined}
       data-dock-index={dockedSlot ? String(dockedSlot.index) : undefined}
-      className={`workspace-app-surface is-${mode}`}
+      aria-hidden={mode === "docked" && !visible ? true : undefined}
+      className={`workspace-app-surface is-${mode}${mode === "docked" && !visible ? " is-dock-hidden" : ""}`}
       style={surfaceStyle}
-      onPointerDown={mode === "floating" ? () => onBringToFront(app.app_id) : undefined}
+      onPointerDown={() => {
+        onFocusSurface?.(app.app_id);
+        if (mode === "floating") onBringToFront(app.app_id);
+      }}
+      onFocus={() => onFocusSurface?.(app.app_id)}
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && event.animationName === "app-surface-morph-restore") {
           clearMorphRestoring();
@@ -390,13 +405,17 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
         workspaceName={workspaceName}
         agentTabs={agentTabs}
         mode={mode}
+        dockZone={dockZone}
+        zones={zones}
+        dockHidden={mode === "docked" && !visible}
         canPopOut={peerId ? false : undefined}
         dockedIndex={dockedSlot?.index}
         dockedCount={mode === "docked" ? (dockedSlot?.count ?? dockedCount) : dockedCount}
         isDragging={dragging}
         pointerShieldActive={pointerShieldActive}
         onModeChange={(nextMode) => onModeChange(app, nextMode)}
-        onDockRight={(position) => onDockRight(app, position)}
+        onDockToZone={(zone) => onDockToZone(app, zone)}
+        onToggleDockHidden={() => onToggleHidden(app.app_id)}
         onMoveDocked={(direction) => onMoveDocked(app.app_id, direction)}
         onPopOut={() => onPopOut(app)}
         onHeaderPointerDown={handleHeaderPointerDown}

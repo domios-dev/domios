@@ -522,6 +522,8 @@
   "src/components/Apps/WorkspaceApps.test.tsx",
   "src/components/Apps/useSeamlessAppFrame.test.tsx",
   "src/components/Apps/WorkspaceAppWindowModes.test.tsx",
+  "src/components/Apps/dockZoneModel.test.ts",
+  "src/components/Apps/DockZones.test.tsx",
   "src/components/Apps/workspaceAppEdgeSnapModel.test.ts",
   "src/components/Apps/WorkspaceAppEdgeSnap.test.tsx",
   "src/components/Apps/WorkspaceAppTearOff.test.tsx",

@@ -151,7 +151,10 @@ export function useWorkspaceAppDetachedBridge({
         lastKnownAppsRef.current.get(app_id);
       const wsId = known?.workspace_id ?? workspace_id ?? "";
       if (target_mode === "docked") {
-        workspaceAppWindowStore.dockRight(app_id, wsId, "bottom", currentViewport());
+        workspaceAppWindowStore.dockApp(app_id, wsId, "right", {
+          position: "bottom",
+          viewport: currentViewport(),
+        });
         workspaceAppsSelectionStore.closeApp(app_id);
       } else {
         workspaceAppWindowStore.undockToTab(app_id, wsId, currentViewport());

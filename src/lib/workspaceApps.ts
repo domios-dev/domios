@@ -16,7 +16,10 @@ import type {
   OpenWorkspaceAppRequest,
   SaveWorkspaceAppRequest,
   SavedWorkspaceApp,
+  WorkspaceAppDockZone,
+  WorkspaceAppPlacementEvent,
   WorkspaceAppStateResponse,
+  WorkspaceAppUndockTarget,
   WorkspaceAppUpdatedEvent,
   WorkspaceAppsChangedEvent,
   WorkspaceAppsClientOverride,
@@ -856,6 +859,62 @@ export async function reloadWorkspaceApp(
   upsertActiveInCache(instance, peerId);
   refreshTouchedEntries(instance.workspace_id, peerId);
   return instance;
+}
+
+export function dockWorkspaceApp(
+  appId: string,
+  zone: WorkspaceAppDockZone,
+  peerId?: string | null,
+): Promise<WorkspaceAppPlacementEvent> {
+  const client = resolveWorkspaceAppsClient(peerId);
+  if (!client.dock) return Promise.reject(new Error("Dock API unavailable"));
+  return client.dock(appId, zone);
+}
+
+export function undockWorkspaceApp(
+  appId: string,
+  target: WorkspaceAppUndockTarget = "tab",
+  peerId?: string | null,
+): Promise<WorkspaceAppPlacementEvent> {
+  const client = resolveWorkspaceAppsClient(peerId);
+  if (!client.undock) return Promise.reject(new Error("Undock API unavailable"));
+  return client.undock(appId, target);
+}
+
+export function focusWorkspaceApp(
+  appId: string,
+  peerId?: string | null,
+): Promise<WorkspaceAppPlacementEvent> {
+  const client = resolveWorkspaceAppsClient(peerId);
+  if (!client.focus) return Promise.reject(new Error("Focus API unavailable"));
+  return client.focus(appId);
+}
+
+export function subscribeWorkspaceAppPlacement(
+  listener: (event: WorkspaceAppPlacementEvent) => void,
+  peerId?: string | null,
+): () => void {
+  const normalizedPeer = normalizeAppPeerId(peerId);
+  if (normalizedPeer) {
+    return peerEventRail.observe(normalizedPeer, (ev) => {
+      if (ev.type === "workspace-app-placement") listener(ev.data);
+    });
+  }
+  let cancelled = false;
+  let unlisten: UnlistenFn | null = null;
+  void listen<WorkspaceAppPlacementEvent>("workspace-app-placement", (ev) => {
+    if (!cancelled && ev.payload && typeof ev.payload.app_id === "string") {
+      listener(ev.payload);
+    }
+  }).then((fn) => {
+    if (cancelled) fn();
+    else unlisten = fn;
+  }).catch(() => {});
+  return () => {
+    cancelled = true;
+    unlisten?.();
+    unlisten = null;
+  };
 }
 
 export async function closeWorkspaceApp(

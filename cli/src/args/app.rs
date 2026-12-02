@@ -17,6 +17,41 @@ impl AppScopeArg {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum AppDockZoneArg {
+    Top,
+    Right,
+    Bottom,
+    #[value(name = "bottom-right", alias = "corner")]
+    BottomRight,
+}
+
+impl AppDockZoneArg {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+            Self::BottomRight => "bottom-right",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum AppUndockTargetArg {
+    Tab,
+    Floating,
+}
+
+impl AppUndockTargetArg {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tab => "tab",
+            Self::Floating => "floating",
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum AppAction {
     /// Quit the exact local application after successful server cleanup and observed exits
@@ -282,6 +317,27 @@ pub enum AppAction {
     },
     /// Trigger a cache-busted reload of a running Workspace App iframe (restarts managed backend if configured)
     Reload {
+        /// Running app ID (e.g. app_1a2b3c4d)
+        app_id: String,
+    },
+    /// Dock a running Workspace App into a layout zone (top, right, bottom, or bottom-right)
+    Dock {
+        /// Running app ID (e.g. app_1a2b3c4d)
+        app_id: String,
+        /// Target dock zone (top, right, bottom, or bottom-right; alias: corner)
+        #[arg(long, value_enum, default_value_t = AppDockZoneArg::Right, value_name = "ZONE")]
+        zone: AppDockZoneArg,
+    },
+    /// Undock a running Workspace App to a full tab or floating window
+    Undock {
+        /// Running app ID (e.g. app_1a2b3c4d)
+        app_id: String,
+        /// Destination mode after undocking (tab or floating)
+        #[arg(long = "to", value_enum, default_value_t = AppUndockTargetArg::Tab, value_name = "TARGET")]
+        target: AppUndockTargetArg,
+    },
+    /// Focus a running Workspace App (reopening its dock zone if collapsed)
+    Focus {
         /// Running app ID (e.g. app_1a2b3c4d)
         app_id: String,
     },

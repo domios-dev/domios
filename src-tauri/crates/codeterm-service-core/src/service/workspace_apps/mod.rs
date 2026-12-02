@@ -7,6 +7,7 @@ pub mod core_apps;
 pub mod core_prompt;
 pub mod domapp;
 pub mod fork;
+mod placement;
 mod plugin_apps;
 pub mod registry;
 mod registry_ops;
@@ -24,13 +25,15 @@ pub use domapp::{
 pub use registry::WorkspaceAppsRegistry;
 pub use types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
-    AppForkProvenance, AppImportProvenance, AppScope, BindWorkspaceAppRequest, CapabilityAppEntry,
-    CoreAppAudience, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse, InstallWorkspaceAppRequest,
+    AppDockZone, AppForkProvenance, AppImportProvenance, AppScope, AppUndockTarget,
+    BindWorkspaceAppRequest, CapabilityAppEntry, CoreAppAudience, DockWorkspaceAppRequest,
+    ForkWorkspaceAppRequest, ForkWorkspaceAppResponse, InstallWorkspaceAppRequest,
     LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
     SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,
-    SetWorkspaceAppOpenHandlesRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
-    WorkspaceAppBackendLogsResponse, WorkspaceAppError, WorkspaceAppSource,
-    WorkspaceAppStateResponse, WorkspaceAppsSnapshot, WORKSPACE_APP_PROTOCOL_VERSION,
+    SetWorkspaceAppOpenHandlesRequest, UndockWorkspaceAppRequest, UninstallWorkspaceAppRequest,
+    UpdateWorkspaceAppStateBody, WorkspaceAppBackendLogsResponse, WorkspaceAppError,
+    WorkspaceAppPlacementResponse, WorkspaceAppSource, WorkspaceAppStateResponse,
+    WorkspaceAppsSnapshot, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 
 impl super::ServiceContext {
