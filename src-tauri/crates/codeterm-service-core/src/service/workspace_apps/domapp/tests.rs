@@ -412,7 +412,7 @@ fn hostile_packages_are_refused_for_zip_slip_symlink_absolute_oversize_version_a
     // 1. Zip-slip (../)
     let zip_slip = build_raw_zip(&[
         ("../evil.txt", b"pwn", 0o100644),
-        ("domapp.json", b"{}", 0o100644),
+        ("manifest.json", b"{}", 0o100644),
     ]);
     assert!(matches!(
         read_domapp(&zip_slip),
@@ -422,7 +422,7 @@ fn hostile_packages_are_refused_for_zip_slip_symlink_absolute_oversize_version_a
     // 2. Absolute path
     let abs_zip = build_raw_zip(&[
         ("/etc/passwd", b"root:x", 0o100644),
-        ("domapp.json", b"{}", 0o100644),
+        ("manifest.json", b"{}", 0o100644),
     ]);
     assert!(matches!(
         read_domapp(&abs_zip),
@@ -431,8 +431,8 @@ fn hostile_packages_are_refused_for_zip_slip_symlink_absolute_oversize_version_a
 
     // 3. Symlink entry (Unix S_IFLNK = 0o120777)
     let symlink_zip = build_raw_zip(&[
-        ("app/index.html", b"/etc/passwd", 0o120777),
-        ("domapp.json", b"{}", 0o100644),
+        ("files/index.html", b"/etc/passwd", 0o120777),
+        ("manifest.json", b"{}", 0o100644),
     ]);
     let err = read_domapp(&symlink_zip).unwrap_err();
     assert!(
@@ -448,15 +448,15 @@ fn hostile_packages_are_refused_for_zip_slip_symlink_absolute_oversize_version_a
     ));
 
     // 5. Wrong format version -> one-sentence refusal
-    let wrong_ver_manifest = br#"{"format":"domios.domapp/99","slug":"x","title":"X","icon":"box","description":"d","protocol_version":1,"entry":"index.html","content_hash":"sha256:00","exported_by":"2.0.0"}"#;
+    let wrong_ver_manifest = br#"{"format":"domios.package/99","kind":"app","content_hash":"sha256:00","exported_by":"2.0.0","meta":{"slug":"x","title":"X","icon":"box","description":"d","protocol_version":1,"entry":"index.html"}}"#;
     let wrong_ver = build_raw_zip(&[
-        ("domapp.json", wrong_ver_manifest, 0o100644),
-        ("app/index.html", b"<h1>hi</h1>", 0o100644),
+        ("manifest.json", wrong_ver_manifest, 0o100644),
+        ("files/index.html", b"<h1>hi</h1>", 0o100644),
     ]);
     let err = read_domapp(&wrong_ver).unwrap_err();
     match err {
         WorkspaceAppError::InvalidPackage(msg) => {
-            assert!(msg.contains("domios.domapp/99"), "unexpected msg: {msg}");
+            assert!(msg.contains("domios.package/99"), "unexpected msg: {msg}");
             assert!(msg.contains(DOMAPP_FORMAT_VERSION), "unexpected msg: {msg}");
             assert!(
                 !msg.contains('\n'),
@@ -467,16 +467,25 @@ fn hostile_packages_are_refused_for_zip_slip_symlink_absolute_oversize_version_a
     }
 
     // 6. Tampered content (hash mismatch)
-    let (pkg, _valid_bytes) = pack_domapp(
+    let (_pkg, valid_bytes) = pack_domapp(
         sample_manifest("tamper-test"),
         vec![("index.html".into(), b"<h1>Original</h1>".to_vec())],
         None,
     )
     .expect("pack valid");
-    let manifest_json = serde_json::to_vec(&pkg.manifest).unwrap();
+    let valid_entries = codeterm_team_package::read_zip_entries(
+        &valid_bytes,
+        &crate::service::package_container::format::package_limits(),
+    )
+    .expect("read valid zip");
+    let manifest_json = valid_entries
+        .iter()
+        .find(|(name, _)| name == "manifest.json")
+        .map(|(_, bytes)| bytes.clone())
+        .expect("manifest.json");
     let tampered = build_raw_zip(&[
-        ("domapp.json", &manifest_json, 0o100644),
-        ("app/index.html", b"<h1>TAMPERED</h1>", 0o100644),
+        ("manifest.json", &manifest_json, 0o100644),
+        ("files/index.html", b"<h1>TAMPERED</h1>", 0o100644),
     ]);
     let err = read_domapp(&tampered).unwrap_err();
     assert!(

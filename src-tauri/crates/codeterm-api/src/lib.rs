@@ -73,6 +73,7 @@ mod plan_quota_status;
 pub mod plan_routes;
 pub mod plugin_host_action_routes;
 mod plugin_media_routes;
+pub mod plugin_package_routes;
 pub mod plugin_tab_menu_routes;
 pub mod prompt_suggestion_routes;
 pub(crate) mod provider_cli_routes;

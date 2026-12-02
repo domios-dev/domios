@@ -1,5 +1,9 @@
 use super::*;
 
+pub fn has_watcher() -> bool {
+    WATCHER.get().is_some()
+}
+
 pub fn with_quiesced_install(
     id: &str,
     destination: &std::path::Path,

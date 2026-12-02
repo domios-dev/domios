@@ -93,6 +93,82 @@ export interface DomappImportResponse {
   instance?: ActiveAppInstance | null;
 }
 
+export interface PluginPermissionSummary {
+  category: "network" | "secrets" | "receivers" | "agent_runtime" | "host_io" | string;
+  key: string;
+  label: string;
+  details?: string[];
+}
+
+export interface PluginBundledAppPreview {
+  slug: string;
+  title: string;
+  description: string;
+  icon: string;
+  entry: string;
+  has_backend: boolean;
+  backend_command?: string | null;
+}
+
+export interface DomplImportPreview {
+  format: string;
+  id: string;
+  version: string;
+  display_name: string;
+  description?: string | null;
+  license?: string | null;
+  homepage?: string | null;
+  entry: string;
+  host_api?: number | null;
+  min_codeterm?: string | null;
+  host_version: string;
+  compatible: boolean;
+  compatibility_error?: string | null;
+  already_installed: boolean;
+  installed_version?: string | null;
+  requires_reload: boolean;
+  unsigned: boolean;
+  capabilities?: string[];
+  agent_verbs?: string[];
+  sensitive_permissions?: PluginPermissionSummary[];
+  bundled_apps?: PluginBundledAppPreview[];
+  content_hash: string;
+  file_hash: string;
+  exported_by: string;
+  file_count: number;
+  total_bytes: number;
+  doc_source?: string | null;
+  doc_preview?: string | null;
+  warnings?: string[];
+  consent: DomappImportConsent;
+}
+
+export interface DomplExportResponse {
+  id: string;
+  version: string;
+  filename: string;
+  path?: string | null;
+  content_hash: string;
+  file_hash: string;
+  exported_by: string;
+  size_bytes: number;
+  file_count: number;
+  archive_base64?: string | null;
+}
+
+export interface DomplImportResponse {
+  id: string;
+  version: string;
+  display_name: string;
+  path: string;
+  content_hash: string;
+  file_hash: string;
+  exported_by: string;
+  reload_required: boolean;
+  bundled_apps?: string[];
+  agent_verbs?: string[];
+}
+
 export type WorkspaceAppSource =
   | { kind: "dir"; path: string; entry?: string }
   | { kind: "url"; url: string; watch_path?: string }

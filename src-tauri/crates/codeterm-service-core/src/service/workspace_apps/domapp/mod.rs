@@ -7,16 +7,16 @@ use super::types::{
     ActiveAppInstance, AppBackendSpec, AppCliSpec, AppForkProvenance, AppScope, CoreAppAudience,
     SavedWorkspaceApp,
 };
+use crate::service::package_container::{
+    PACKAGE_FORMAT_VERSION, PACKAGE_MAX_ARCHIVE_BYTES, PACKAGE_MAX_UPLOAD_BODY_BYTES,
+    PACKAGE_SKILL_FILE,
+};
 use crate::service::team_template_payload::AppSetupSpec;
 
-pub const DOMAPP_FORMAT_VERSION: &str = "domios.domapp/1";
-pub const DOMAPP_MANIFEST_FILE: &str = "domapp.json";
-pub const DOMAPP_SKILL_FILE: &str = "SKILL.md";
-pub const DOMAPP_APP_PREFIX: &str = "app/";
-/// 50 MiB unpacked app files + 1 MiB envelope headroom.
-pub const DOMAPP_MAX_ARCHIVE_BYTES: usize = 51 * 1024 * 1024;
-/// Base64 JSON upload envelope cap (~51 MiB * 4/3 + 1 MiB).
-pub const DOMAPP_MAX_UPLOAD_BODY_BYTES: usize = 70 * 1024 * 1024;
+pub const DOMAPP_FORMAT_VERSION: &str = PACKAGE_FORMAT_VERSION;
+pub const DOMAPP_SKILL_FILE: &str = PACKAGE_SKILL_FILE;
+pub const DOMAPP_MAX_ARCHIVE_BYTES: usize = PACKAGE_MAX_ARCHIVE_BYTES;
+pub const DOMAPP_MAX_UPLOAD_BODY_BYTES: usize = PACKAGE_MAX_UPLOAD_BODY_BYTES;
 
 fn default_true() -> bool {
     true
@@ -32,6 +32,37 @@ pub struct DomappSecretAsk {
     pub required: bool,
 }
 
+/// App-specific metadata stored inside `manifest.json#meta` of a `domios.package/1` (`kind: "app"`) archive.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppPackageMeta {
+    pub slug: String,
+    pub title: String,
+    pub icon: String,
+    pub description: String,
+    pub protocol_version: u32,
+    pub entry: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<AppBackendSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<AppSetupSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<DomappSecretAsk>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<CoreAppAudience>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<AppForkProvenance>,
+}
+
+/// Flattened in-memory view of a `domios.package/1` app manifest (envelope fields + `meta`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DomappManifest {
@@ -67,9 +98,9 @@ pub struct DomappManifest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DomappPackage {
     pub manifest: DomappManifest,
-    /// Relative paths inside `app/` (without the `app/` prefix), sorted by path.
+    /// Relative paths inside `files/` (without the `files/` prefix), sorted by path.
     pub files: Vec<(String, Vec<u8>)>,
-    /// Optional root `SKILL.md` bytes carried alongside `app/`.
+    /// Optional root `SKILL.md` bytes carried alongside `files/`.
     pub skill_md: Option<Vec<u8>>,
     /// SHA-256 of the raw `.domapp` archive bytes (`sha256:<hex>`).
     pub file_hash: String,

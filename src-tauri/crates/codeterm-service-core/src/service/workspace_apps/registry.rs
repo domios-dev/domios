@@ -82,7 +82,7 @@ pub(super) fn new_app_id() -> String {
     format!("app_{}", &hex[..8])
 }
 
-pub(super) fn clean_display_path(path: &Path) -> String {
+pub(crate) fn clean_display_path(path: &Path) -> String {
     codeterm_paths::strip_verbatim_prefix(&path.to_string_lossy())
 }
 
