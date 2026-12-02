@@ -47,8 +47,7 @@ emulated, migrations, tables. These are your verification targets.
 For every claim, prove it in code before writing it as a finding:
 
 - File paths the plan creates — do the parent dirs exist? Is it already there?
-- Fields/types referenced — do they exist with that exact name/type? (SCIP index
-  or grep + read — see AGENTS.md "Code navigation").
+- Fields/types referenced — do they exist with that exact name/type? (grep + read).
 - "Single entry point" / "chokepoint" claims — are there bypass paths?
 - Patterns the plan emulates — read 1-2 real examples.
 

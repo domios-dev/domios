@@ -140,10 +140,6 @@ Provider contracts live in `essences/core.md`; load `provider-authoring` before 
 - Official plugins version independently: manifest, package and channel metadata must agree; `minCodeterm` states the required host capability. Use `scripts/release-plugin.mjs` and the plugin release skill/procedure rather than changing generated bundles by hand. Startup must not downgrade a newer installed channel release.
 - System plugins live in this repository's `plugins/` channel (`codeterm-core`). Other official capability plugins live in `~/Developer/codeterm-plugins` (`domios-dev/domios-plugins`). Local installation does not authorize replacing reserved system IDs; use their official channel.
 
-## Code navigation
-
-Prefer cached SCIP indexes for definitions, references, and implementation graphs; use `rg` for exact text.
-
 ## GitHub and release
 
 - Issue and commit titles use `<scope>: description`, never bracket tags.
