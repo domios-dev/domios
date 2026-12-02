@@ -173,11 +173,7 @@ pub fn sanitize_inbox_basename(raw_name: &str) -> (String, Option<String>) {
         .chars()
         .take(MAX_STEM_CHARS)
         .collect();
-    if stem.is_empty()
-        || stem == "."
-        || stem == ".."
-        || is_windows_reserved_name(stem.trim_end_matches([' ', '.']))
-    {
+    if stem.is_empty() || stem == "." || stem == ".." || is_windows_reserved_name(&stem) {
         stem = "file".to_string();
     }
 
