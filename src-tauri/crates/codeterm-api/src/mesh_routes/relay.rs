@@ -402,7 +402,9 @@ pub async fn mesh_relay_to_peer(
         )
         .await?;
         analytics::record_remote_spawn(&state, &req.method, &req.path, &analytics_body, &resp);
-        return Ok(answered_by(resp));
+        return Ok(answered_by(
+            super::chat_segments::hydrate_if_needed(&req.path, resp).await,
+        ));
     }
     let transport =
         cloud_producer::ReadyOutboundTransport::prepare(&state, &peer_id, &peer_name, transport)?;
@@ -562,7 +564,9 @@ pub async fn mesh_relay_to_peer(
 
     analytics::record_remote_spawn(&state, &cmd.method, &cmd.path, &cmd.body, &resp);
 
-    Ok(answered_by(resp))
+    Ok(answered_by(
+        super::chat_segments::hydrate_if_needed(&cmd.path, resp).await,
+    ))
 }
 
 pub async fn mesh_relay(

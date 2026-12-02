@@ -9,6 +9,7 @@ import {
   captureSendEchoBoundary,
   projectContextEpochs,
   projectTranscript,
+  reduceToolEvents,
   stabilizeTimelineItems,
   timestampMs,
   transcriptBackfillCursor,
@@ -23,6 +24,14 @@ import {
   type TranscriptOrder,
 } from "@codeterm/chat-core";
 import { type EnrichmentCache } from "./chatEnrichment";
+import {
+  CHAT_HISTORY_ENRICH_BATCH,
+  enrichNextHistoryBatch,
+  enrichTimelineViewportFirst,
+  priorityViewportRange,
+  scheduleIdleWork,
+} from "./chatViewportEnrichment";
+import { chatWindowRows } from "./chatWindowRowsModel";
 import { CHAT_PAGE_SIZE, CHAT_READING_SIZE, conversationEntries, earlierMessageLabel, revealEarlierMessages, revealNewerMessages } from "./chatPagingModel";
 import {
   addChatSend,
@@ -159,14 +168,49 @@ export function useChatWindowView({
   }, [hydration, projection, tabId]);
 
   // Both layers reuse prior objects for unchanged messages so MessageBubble
-  // memo keeps skipping the ~220 untouched bubbles on every streamed chunk.
+  // memo keeps skipping untouched bubbles on every streamed chunk.
   const enrichmentCacheRef = useRef<EnrichmentCache>(new WeakMap());
+  const [historyEnrichRevision, setHistoryEnrichRevision] = useState(0);
   const gaps = useChatHistoryGaps(windowKey, loadHistoryPage, cwd);
   const visibleMessages = useVisibleChatTools(allMessages, liveToolsScope);
+  const reducedTimeline = useMemo(
+    () => reduceToolEvents(visibleMessages, cwd, liveToolsScope !== null),
+    [visibleMessages, cwd, liveToolsScope],
+  );
+  const committedStartRef = useRef<ChatWindowAnchorIdentity | null>(null);
+  const anchorIdentityRef = useRef<ChatWindowAnchorIdentity | null>(null);
+  const startWindowKeyRef = useRef(windowKey);
+  if (startWindowKeyRef.current !== windowKey) {
+    startWindowKeyRef.current = windowKey;
+    committedStartRef.current = null;
+    anchorIdentityRef.current = null;
+  }
+  const priorityMessageIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const send of liveSends) {
+      ids.add(send.id);
+      if (send.correlationId) ids.add(send.correlationId);
+    }
+    return ids;
+  }, [liveSends]);
+  const priorityRange = priorityViewportRange(reducedTimeline, {
+    anchorKey: followTailRef.current ? null : (anchorKey ?? anchorIdentityRef.current?.sourceId ?? null),
+    startAnchorKey: followTailRef.current ? null : (committedStartRef.current?.sourceId ?? null),
+    windowSize,
+  });
+  const viewportEnrichment = useMemo(
+    () => enrichTimelineViewportFirst(
+      reducedTimeline,
+      enrichmentCacheRef.current,
+      { start: priorityRange.start, end: priorityRange.end },
+      priorityMessageIds,
+    ),
+    [reducedTimeline, priorityRange.start, priorityRange.end, priorityMessageIds, historyEnrichRevision],
+  );
   const baseEntries = useMemo(() => stableDeliveryEntries(
-    conversationEntries(visibleMessages, enrichmentCacheRef.current, cwd, liveToolsScope !== null), liveSends, projection.echoes, deliveryMemory.current,
+    chatWindowRows(viewportEnrichment.entries), liveSends, projection.echoes, deliveryMemory.current,
     projection.outside,
-  ), [visibleMessages, cwd, liveSends, liveToolsScope, projection.echoes, projection.outside, windowKey]);
+  ), [viewportEnrichment.entries, liveSends, projection.echoes, projection.outside, windowKey]);
   const documentAttachmentNames = useMemo(() => new Map(
     baseEntries.flatMap(({ msg }) => msg.attachmentNames ? [[msg.sourceMessageId ?? msg.id, msg.attachmentNames] as const] : []),
   ), [baseEntries]);
@@ -182,14 +226,6 @@ export function useChatWindowView({
 
   // Keeps the top of a detached tail-reaching reading window fixed so arrivals render immediately
   // without evicting rows above the reader; deep-history pages still use an explicit end anchor.
-  const committedStartRef = useRef<ChatWindowAnchorIdentity | null>(null);
-  const anchorIdentityRef = useRef<ChatWindowAnchorIdentity | null>(null);
-  const startWindowKeyRef = useRef(windowKey);
-  if (startWindowKeyRef.current !== windowKey) {
-    startWindowKeyRef.current = windowKey;
-    committedStartRef.current = null;
-    anchorIdentityRef.current = null;
-  }
   const { endAnchorKey: loadedAnchorKey, startAnchorKey } = resolveChatWindowAnchors({
     items: allTimelineItems,
     anchorKey,
@@ -207,6 +243,35 @@ export function useChatWindowView({
     () => chatWindowRange(allTimelineItems, loadedAnchorKey, windowSize, startAnchorKey),
     [allTimelineItems, loadedAnchorKey, startAnchorKey, windowSize],
   );
+
+  useEffect(() => {
+    const deferred = viewportEnrichment.deferredIndices;
+    if (deferred.length === 0) return;
+    let remaining = deferred.slice();
+    let cancel: (() => void) | null = null;
+    const step = () => {
+      cancel = null;
+      const result = enrichNextHistoryBatch(
+        reducedTimeline,
+        enrichmentCacheRef.current,
+        remaining,
+        CHAT_HISTORY_ENRICH_BATCH,
+        windowRange.start,
+      );
+      remaining = remaining.slice(0, result.remainingCount);
+      if (result.affectsVisibleWindow || result.splitOccurred) {
+        setHistoryEnrichRevision((prev) => prev + 1);
+        return;
+      }
+      if (remaining.length > 0) {
+        cancel = scheduleIdleWork(step);
+      }
+    };
+    cancel = scheduleIdleWork(step);
+    return () => {
+      cancel?.();
+    };
+  }, [reducedTimeline, viewportEnrichment.deferredIndices, windowRange.start]);
 
   useLayoutEffect(() => {
     const first = allTimelineItems[windowRange.start];

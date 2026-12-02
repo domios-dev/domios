@@ -36,6 +36,7 @@ import { composerRunningTool, projectChatTranscriptActivity, supportsChatTranscr
 import { latestFailedToolCallId as findLatestFailedToolCallId, latestTurnStopNoticeId, submitTurnContinuation } from "./chatTurnTail";
 import { CompactToolRowsProvider, LocalArtifactScope } from "@codeterm/chat-ui";
 import { createDocumentInventory } from "./chatDocuments";
+import { scheduleIdleWork } from "./chatViewportEnrichment";
 import { chatDocumentsStore } from "./chatDocumentsStore";
 import { chatChangesStore } from "./chatChangesStore";
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -343,9 +344,10 @@ function TabSessionChatBody({
   }, [tabId, agentSessionId, tab?.session_binding_nonce]);
   useEffect(() => {
     if (!isActive) return;
-    const documents = documentInventory(allMessages, documentAttachmentNames);
-    chatDocumentsStore.set(tabId, documents);
-    chatChangesStore.set(tabId, allMessages);
+    return scheduleIdleWork(() => {
+      chatDocumentsStore.set(tabId, documentInventory(allMessages, documentAttachmentNames));
+      chatChangesStore.set(tabId, allMessages);
+    });
   }, [tabId, allMessages, documentAttachmentNames, isActive, documentInventory]);
   const bootSetupView = chatSetupView(tab, attachmentState === "attached");
   const hasTranscript = enrichedMessages.length > 0;
