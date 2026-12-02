@@ -365,5 +365,52 @@ console.log("\n--- first-run & mid-session prompts (theme, security notes, login
   assertSingleInputSurface(rOauth, "auth_prompt", "OAuth paste screen");
 }
 
+{
+  // Real Claude v2.1.334 unnumbered first-run theme picker + mid-session /theme after scrollback composer.
+  const firstRunUnnumberedTheme = [
+    "Welcome to Claude Code v2.1.334",
+    " Let's get started.",
+    "",
+    " Choose the text style that looks best with your terminal",
+    " To change this later, run /theme",
+    "",
+    " ❯ ✔ Auto (match terminal)",
+    "     Dark mode",
+    "     Light mode",
+    "     Dark mode (colorblind-friendly)",
+    "",
+    " ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "  1  function greet() {}",
+    " ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "  Syntax theme: Monokai Extended (ctrl+t to disable)",
+  ].join("\n");
+  const r = classify(plugin, firstRunUnnumberedTheme);
+  eq(r?.state, "clarifying_question", "v2.1.334 unnumbered theme picker classifies as clarifying_question");
+  assertSingleInputSurface(r, "clarifying_question", "v2.1.334 unnumbered theme picker");
+
+  const midSessionTheme = [
+    "✻ Baked for 3s · done 19:43",
+    "",
+    "❯ /theme",
+    "",
+    "────────────────────────────────────────────",
+    "  Theme",
+    "  Choose the text style that looks best with your terminal",
+    "",
+    "      Auto (match terminal)",
+    "  ❯ ✔ Dark mode",
+    "      Light mode",
+    "      Dark mode (colorblind-friendly)",
+    "",
+    "  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "   Syntax theme: Monokai Extended (ctrl+t to disable)",
+    "",
+    "  Enter to select · Esc to cancel",
+  ].join("\n");
+  const rMid = classify(plugin, midSessionTheme);
+  eq(rMid?.state, "clarifying_question", "mid-session /theme after scrollback prompt classifies as clarifying_question");
+  assertSingleInputSurface(rMid, "clarifying_question", "mid-session /theme");
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
