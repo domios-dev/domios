@@ -1,6 +1,7 @@
 import { ExpandableReader } from "../ExpandableReader";
 import { ChevronRight } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { usePersistedRowUiState } from "../chatRowUiState";
 import { thoughtPresentation } from "./thoughtModel";
 import { RichMarkdown } from "../MarkdownBody";
 
@@ -12,7 +13,7 @@ export function ThoughtLine({ text, expanded, onToggle, label = "Thinking", test
   testId?: string;
   defaultExpanded?: boolean;
 }) {
-  const [localExpanded, setLocalExpanded] = useState(defaultExpanded);
+  const [localExpanded, setLocalExpanded] = usePersistedRowUiState<boolean>(`thought:${label}`, defaultExpanded);
   const [clipped, setClipped] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   const regionId = useId();

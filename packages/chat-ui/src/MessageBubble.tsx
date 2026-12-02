@@ -31,6 +31,7 @@ import { TaskStridesBlock } from "./TaskStridesBlock";
 import { ChatNoticeCard } from "./ChatNoticeCard";
 import { BoundedMessageContent } from "./BoundedMessageContent";
 import { BoundedNoticeText } from "./BoundedNoticeText";
+import { ChatRowUiScopeProvider, readChatRowUiValue, writeChatRowUiValue } from "./chatRowUiState";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
 import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
@@ -112,7 +113,6 @@ interface MessageBubbleProps {
   onContinueTurn?: () => void;
 }
 
-const TOOL_EXPANDED_BY_ID = new Map<string, boolean>();
 const ARCHIVED_SESSION_UNAVAILABLE_TEXT = "Earlier messages in this tab aren't available.";
 
 function tabOriginTitle(origin: Extract<ChatOrigin, { kind: "tab" }>, resolveTabName?: TabNameResolver): string {
@@ -149,9 +149,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   });
   const isToolOperation = item?.kind === "tool" || message.type === "tool_call" || message.type === "tool_result";
   const shouldAutoExpand = !isToolOperation && !startedPendingCommand && isInboundCommunication && !isCoordinationReport && !isCompactStatusReport;
-  const persistKey = toolPresentationKey(message, item);
+  const persistKey = `tool:${toolPresentationKey(message, item)}`;
   const [expanded, setExpanded] = useState(() => {
-    const persisted = TOOL_EXPANDED_BY_ID.get(persistKey);
+    const persisted = readChatRowUiValue<boolean>(persistKey);
     return persisted ?? shouldAutoExpand;
   });
 
@@ -171,21 +171,16 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }, [message.id, message.type, renderedText, fontScale, onOpenPlan, resolvePlanRef, streaming, origin?.kind, sourceIdentity, referenceSegments, dsScope.trusted, dsScope.cancelled, dsScope.streaming]);
 
   useEffect(() => {
-    const persisted = TOOL_EXPANDED_BY_ID.get(persistKey);
+    const persisted = readChatRowUiValue<boolean>(persistKey);
     if (persisted != null) {
       setExpanded(persisted);
       return;
     }
-    if (shouldAutoExpand) {
-      setExpanded(true);
-      TOOL_EXPANDED_BY_ID.set(persistKey, true);
-    } else {
-      setExpanded(false);
-    }
+    setExpanded(shouldAutoExpand);
   }, [persistKey, shouldAutoExpand]);
 
   const setExpandedPersistent = useCallback((next: boolean) => {
-    TOOL_EXPANDED_BY_ID.set(persistKey, next);
+    writeChatRowUiValue(persistKey, next);
     setExpanded(next);
   }, [persistKey]);
 
@@ -488,6 +483,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
               <div data-testid="user-bubble-row" className="ct-user-bubble-row relative ml-auto w-fit max-w-full min-w-0">
                 <BoundedMessageContent
                   collapsedHeight={`${LONG_ARTIFACT_PREVIEW_MAX_HEIGHT}px`}
+                  stateKey={`user:${sourceIdentity}`}
                   role="group"
                   aria-label="User message"
                   className={`ct-user-bubble${effectiveOrigin ? " ct-user-bubble--relayed" : ""} min-w-0 ${userText} select-text cursor-text ${TEXT_WRAP_CLASS}`}
@@ -811,8 +807,14 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 });
 
 export const MessageBubble = React.memo(function MessageBubble(props: MessageBubbleProps) {
+  const dsScope = useContext(DsRenderContext);
+  const rowKey = `${dsScope.authority}:${props.message.sourceSessionId ?? ""}:${props.message.sourceMessageId ?? props.message.id}:${props.message.contextEpoch ?? 0}`;
   const time = messageRowTime(props.message, props.item, props.origin);
-  const content = <MessageBubbleContent {...props} />;
+  const content = (
+    <ChatRowUiScopeProvider rowKey={rowKey}>
+      <MessageBubbleContent {...props} />
+    </ChatRowUiScopeProvider>
+  );
   if (!isRenderableMessage(props.message)) return null;
   if (props.origin?.kind === "system" && props.origin.context === "checklist") return null;
   return (
