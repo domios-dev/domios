@@ -281,3 +281,100 @@ it("shifting the mounted row range renders only entering rows and skips retained
     delete (window as { __bubbleRenderCounts?: Record<string, number> }).__bubbleRenderCounts;
   }
 });
+
+it("append-only streamed updates re-render only the new or changed row and never pre-existing inbound rows", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const counts: Record<string, number> = {};
+  (window as { __bubbleRenderCounts?: Record<string, number> }).__bubbleRenderCounts = counts;
+  const { projectContextEpochs, reduceToolEvents, stabilizeTimelineItems } = await import("@codeterm/chat-core");
+  const { createEnrichmentCache } = await import("./chatEnrichment");
+  const { enrichTimelineViewportFirst, priorityViewportRange } = await import("./chatViewportEnrichment");
+  const cache = createEnrichmentCache();
+  let priorTimeline: import("@codeterm/chat-core").TimelineItem[] | undefined;
+
+  const baseMessages: NormalizedChatMessage[] = [
+    {
+      id: "report-1",
+      type: "user",
+      content: '<domios from="report" label="Ravel" tab="aaaa1111">Opaque report body</domios>',
+      inboundKind: "report",
+      segments: [{ type: "frame", kind: "tab", from: "report", attrs: { from: "report", label: "Ravel", tab: "aaaa1111" }, body: "Opaque report body", tip: null }],
+    },
+    { id: "a-1", type: "assistant", content: "Opaque assistant reply" },
+    {
+      id: "msg-2",
+      type: "user",
+      content: '<domios from="tab" label="Elgar" tab="bbbb2222">Opaque routed message</domios>',
+      segments: [{ type: "frame", kind: "tab", from: "tab", attrs: { from: "tab", label: "Elgar", tab: "bbbb2222" }, body: "Opaque routed message", tip: null }],
+    },
+    { id: "a-2", type: "assistant", content: "Second reply" },
+  ];
+
+  const projectRows = (messages: NormalizedChatMessage[]) => {
+    const reduced = stabilizeTimelineItems(priorTimeline, reduceToolEvents(projectContextEpochs(messages)));
+    priorTimeline = reduced;
+    const range = priorityViewportRange(reduced, { windowSize: 100 });
+    return enrichTimelineViewportFirst(reduced, cache, range).entries;
+  };
+
+  const emptyMap = new Map();
+  const emptySet = new Set<string>();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const renderRows = (rows: EnrichedChatEntry[], streamingId: string | null) => (
+    <MountedChatRows
+      visible
+      rows={rows}
+      start={0}
+      end={rows.length}
+      identities={rows.map(({ msg }) => ({ id: msg.id, key: msg.id, ordinal: 0 }))}
+      liveToolId={null}
+      daySeparators={emptyMap}
+      originPropsById={emptyMap}
+      reportRowsByRow={emptyMap}
+      reportAfterIndex={emptyMap}
+      outboundReports={[]}
+      askAfterIndex={emptyMap}
+      asks={[]}
+      deliverySends={[]}
+      claimedSendIds={[]}
+      agentActivityKind={streamingId ? "working" : "idle"}
+      agentActive={streamingId !== null}
+      selected={emptySet}
+      selecting={false}
+      cursor="report-1-segment-0"
+      streamingId={streamingId}
+      latestFailedToolCallId={null}
+      latestStopNoticeId={null}
+      readOnly={false}
+      forkableMessages={emptySet}
+      canRevertTurns={false}
+      rowContext={context}
+    />
+  );
+
+  try {
+    const initialRows = projectRows(baseMessages);
+    await act(async () => root.render(renderRows(initialRows, null)));
+    for (const row of initialRows) expect(counts[row.msg.id]).toBe(1);
+
+    // Append a new streaming assistant message.
+    const chunk1Rows = projectRows([...baseMessages, { id: "a-stream", type: "assistant", content: "Chunk 1" }]);
+    for (let i = 0; i < initialRows.length; i++) expect(chunk1Rows[i]).toBe(initialRows[i]);
+    await act(async () => root.render(renderRows(chunk1Rows, "a-stream")));
+    for (const row of initialRows) expect(counts[row.msg.id], `pre-existing row ${row.msg.id} re-rendered on append`).toBe(1);
+    expect(counts["a-stream"]).toBe(1);
+
+    // Grow the streamed assistant message with another chunk.
+    const chunk2Rows = projectRows([...baseMessages, { id: "a-stream", type: "assistant", content: "Chunk 1 + Chunk 2" }]);
+    for (let i = 0; i < initialRows.length; i++) expect(chunk2Rows[i]).toBe(initialRows[i]);
+    await act(async () => root.render(renderRows(chunk2Rows, "a-stream")));
+    for (const row of initialRows) expect(counts[row.msg.id], `pre-existing row ${row.msg.id} re-rendered on delta`).toBe(1);
+    expect(counts["a-stream"]).toBe(2);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    delete (window as { __bubbleRenderCounts?: Record<string, number> }).__bubbleRenderCounts;
+  }
+});

@@ -36,7 +36,7 @@ import { composerRunningTool, projectChatTranscriptActivity, supportsChatTranscr
 import { latestFailedToolCallId as findLatestFailedToolCallId, latestTurnStopNoticeId, submitTurnContinuation } from "./chatTurnTail";
 import { CompactToolRowsProvider, LocalArtifactScope } from "@codeterm/chat-ui";
 import { createDocumentInventory } from "./chatDocuments";
-import { scheduleIdleWork } from "./chatViewportEnrichment";
+import { scheduleIdleWork, type MountedEnrichRange } from "./chatViewportEnrichment";
 import { chatDocumentsStore } from "./chatDocumentsStore";
 import { chatChangesStore } from "./chatChangesStore";
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -202,6 +202,7 @@ function TabSessionChatBody({
   const chatRootRef = useRef<HTMLDivElement>(null);
   const floatingBottomInset = useChatLayoutInsets(chatRootRef, isVisible);
   const chatFollowTailRef = useRef(true);
+  const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
 
   const { selectTabByTab, upsertToast, dismissToast, answerNotification } = useMultiplexer();
   const openPlanTarget = usePlanTargetNavigation();
@@ -302,6 +303,7 @@ function TabSessionChatBody({
     localAttempt: lazyFirstTurnComposerIsLive(tab) && tab?.pty_id && tab.session_binding_nonce
       ? { ptyId: tab.pty_id, bindingNonce: tab.session_binding_nonce } : undefined,
     followTailRef: chatFollowTailRef,
+    mountedRangeKeysRef,
     history: runtime.state?.history,
     live: isActive || awaitsTranscriptEcho(deliverySends),
     queueSendsBehindTurn: agentActivity.kind === "working" && (tab?.backing?.kind === "pty"
@@ -405,7 +407,7 @@ function TabSessionChatBody({
   const sharedScrollRef = useRef<HTMLDivElement | null>(null);
   const chatUserScrollingRef = useRef(false);
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
-    active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: `${tabId}:${agentSessionId ?? ""}`, userScrollingRef: chatUserScrollingRef });
+    active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: `${tabId}:${agentSessionId ?? ""}`, userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,
     end: mountedWindow.range.end, revision: mountedWindow.revision }),
     [enrichedMessages, mountedWindow.range.start, mountedWindow.range.end, mountedWindow.revision]);
@@ -841,7 +843,7 @@ function TabSessionChatBody({
   const revertTo = useLatestCallback((turnId: string) => setPendingThreadRevertTurn(turnId), []);
   const continueTurn = useLatestCallback(() => {
     if (!readOnly && !agentActivity.active) submitTurnContinuation(tabId, followSentMessage, addOptimistic, observeChatSendStatus, showComposerError);
-  }, [readOnly, agentActivity.active, followSentMessage, addOptimistic, tabId, observeChatSendStatus, showComposerError]);
+  }, [tabId]);
   const canRevertTurns = descriptor?.agent_runtime?.threadHistory?.actions.includes("revert") === true;
   const rowContext = useMemo<ChatTranscriptRowContext>(() => ({
     tabId,

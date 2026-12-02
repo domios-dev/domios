@@ -12,6 +12,13 @@ export interface ViewportEnrichRange {
   end: number;
 }
 
+export interface MountedEnrichRange {
+  key: string;
+  startKey: string | null;
+  endKey: string | null;
+  atTail: boolean;
+}
+
 export interface ViewportEnrichmentResult {
   entries: EnrichedChatEntry[];
   deferredIndices: number[];
@@ -37,12 +44,46 @@ function matchesAnchor(item: TimelineItem, anchorKey: string): boolean {
     || (message.segments != null && `${message.id}-segment-0` === anchorKey);
 }
 
-/** Computes the timeline slice covering the visible viewport so initial render parses visible rows first. */
+/** User rows whose enriched render can collapse to nothing (empty system/CLI notices, hidden
+ *  checklist notices, empty segment payloads, or compaction-summary user rows) are enriched
+ *  synchronously instead of emitting a `parsePending` skeleton that later vanishes. */
+function mayRenderEmptyUserRow(message: ChatMessage): boolean {
+  if (message.isCompactSummary === true) return true;
+  if (message.inboundKind === "system" || (message.inboundKind as string | undefined) === "cli") return true;
+  if (message.fromContext === "checklist") return true;
+  const hasAttachments = Boolean(message.attachments?.length);
+  if (message.segments) {
+    if (message.segments.length === 0 && !hasAttachments) return true;
+    let hasVisibleContent = hasAttachments;
+    for (const segment of message.segments) {
+      if (segment.type === "frame" || segment.type === "unknown_frame") {
+        const from = segment.type === "frame" ? segment.from : segment.attrs.from;
+        if (from === "system" || from === "cli") return true;
+        hasVisibleContent = true;
+      } else if (segment.type === "attachment") {
+        hasVisibleContent = true;
+      } else if (segment.type === "text" && segment.text.trim()) {
+        hasVisibleContent = true;
+      } else if (segment.type === "paste" && segment.body.trim()) {
+        hasVisibleContent = true;
+      }
+    }
+    return !hasVisibleContent;
+  }
+  return !message.content.trim() && !hasAttachments;
+}
+
+/** Computes the timeline slice covering the mounted/visible viewport so mounted rows are always
+ *  enriched synchronously instead of only the tail slice. */
 export function priorityViewportRange(
   items: readonly TimelineItem[],
   options: {
     anchorKey?: string | null;
     startAnchorKey?: string | null;
+    mountedRange?: ViewportEnrichRange | null;
+    mountedStartKey?: string | null;
+    mountedEndKey?: string | null;
+    includeTail?: boolean;
     windowSize: number;
     viewportSize?: number;
   },
@@ -50,6 +91,41 @@ export function priorityViewportRange(
   const len = items.length;
   if (len === 0) return { start: 0, end: 0 };
   const span = Math.max(1, options.viewportSize ?? CHAT_VIEWPORT_ENRICH_WINDOW);
+  const tailStart = Math.max(0, len - span);
+  const withTail = (range: ViewportEnrichRange): ViewportEnrichRange => (
+    options.includeTail ? { start: Math.min(range.start, tailStart), end: len } : range
+  );
+
+  if (options.mountedRange != null) {
+    const start = Math.max(0, Math.min(len, options.mountedRange.start));
+    const end = Math.max(start, Math.min(len, options.mountedRange.end));
+    if (end > start) return withTail({ start, end });
+  }
+
+  if (options.mountedStartKey != null || options.mountedEndKey != null) {
+    const mountedStart = options.mountedStartKey != null
+      ? items.findIndex((item) => matchesAnchor(item, options.mountedStartKey!))
+      : -1;
+    let mountedEnd = -1;
+    if (options.mountedEndKey != null) {
+      for (let index = len - 1; index >= 0; index -= 1) {
+        if (matchesAnchor(items[index], options.mountedEndKey)) {
+          mountedEnd = index + 1;
+          break;
+        }
+      }
+    }
+    if (mountedStart >= 0 && mountedEnd > mountedStart) {
+      return withTail({ start: mountedStart, end: mountedEnd });
+    }
+    if (mountedEnd > 0) {
+      return withTail({ start: Math.max(0, mountedEnd - span), end: mountedEnd });
+    }
+    if (mountedStart >= 0) {
+      return withTail({ start: mountedStart, end: Math.min(len, mountedStart + span) });
+    }
+  }
+
   if (options.anchorKey != null) {
     for (let index = len - 1; index >= 0; index -= 1) {
       if (matchesAnchor(items[index], options.anchorKey)) {
@@ -61,10 +137,10 @@ export function priorityViewportRange(
   if (options.startAnchorKey != null) {
     const startIndex = items.findIndex((item) => matchesAnchor(item, options.startAnchorKey!));
     if (startIndex >= 0) {
-      return { start: startIndex, end: Math.min(len, startIndex + span) };
+      return withTail({ start: startIndex, end: Math.min(len, startIndex + span) });
     }
   }
-  return { start: Math.max(0, len - span), end: len };
+  return { start: tailStart, end: len };
 }
 
 /** Enriches visible viewport user messages synchronously while deferring off-screen history to
@@ -97,7 +173,7 @@ export function enrichTimelineViewportFirst(
     const m = itemMessage(item);
     if (m.type === "system" && m.systemSubtype === "provider_handoff") continue;
     if (m.type !== "user") {
-      append({ msg: m, item, origin: undefined });
+      append(cache.getItem ? cache.getItem(item, m) : { msg: m, item, origin: undefined });
       continue;
     }
     const cached = cache.get(m);
@@ -107,7 +183,7 @@ export function enrichTimelineViewportFirst(
     }
     const isPriority = (index >= priorityRange.start && index < priorityRange.end)
       || Boolean(priorityMessageIds?.has(m.id) || (m.correlationId && priorityMessageIds?.has(m.correlationId)));
-    if (isPriority) {
+    if (isPriority || mayRenderEmptyUserRow(m)) {
       const entries = enrichSingleUserItem(m, item);
       cache.set(m, entries);
       enrichedCount += 1;

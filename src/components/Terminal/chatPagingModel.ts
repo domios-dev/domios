@@ -1,12 +1,12 @@
 import { reduceToolEvents, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
-import { enrichTimelineItems, type EnrichmentCache } from "./chatEnrichment";
+import { createEnrichmentCache, enrichTimelineItems, type EnrichmentCache } from "./chatEnrichment";
 import { chatWindowRows } from "./chatWindowRowsModel";
 import { chatWindowRange, timelineItemKey } from "./chatWindow";
 
 export const CHAT_PAGE_SIZE = 100;
 export const CHAT_READING_SIZE = 300;
 
-export function conversationEntries(messages: NormalizedChatMessage[], cache: EnrichmentCache = new WeakMap(), cwd?: string | null, liveTools = false) {
+export function conversationEntries(messages: NormalizedChatMessage[], cache: EnrichmentCache = createEnrichmentCache(), cwd?: string | null, liveTools = false) {
   return chatWindowRows(enrichTimelineItems(reduceToolEvents(messages, cwd, liveTools), cache));
 }
 

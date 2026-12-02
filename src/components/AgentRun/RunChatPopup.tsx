@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { LocalArtifactScope, MessageBubble } from "@codeterm/chat-ui";
 import type { NormalizedChatMessage as ChatMessage } from "@codeterm/chat-core";
-import type { EnrichmentCache } from "../Terminal/chatEnrichment";
+import { createEnrichmentCache, type EnrichmentCache } from "../Terminal/chatEnrichment";
 import { conversationEntries } from "../Terminal/chatPagingModel";
 import { LiveRunTranscript } from "./useRunTranscript";
 import { invoke } from "../../lib/bridge";
@@ -47,7 +47,7 @@ export function RunChatPopup({
     ? (!tabId.startsWith("mesh:") && ownerInstanceId ? `mesh:${ownerInstanceId}/${tabId}` : tabId)
     : undefined;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const enrichmentCache = useRef<EnrichmentCache>(new WeakMap());
+  const enrichmentCache = useRef<EnrichmentCache>(createEnrichmentCache());
   const entries = useMemo(() => conversationEntries(messages, enrichmentCache.current, cwd), [messages, cwd]);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);

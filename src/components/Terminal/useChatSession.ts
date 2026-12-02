@@ -66,6 +66,7 @@ import { observeDeliveryStatus } from "./chatSendStore";
 import { clearPersistedChatScrollState } from "./chatViewport";
 import { adoptChatStartTiming, beginChatStartTiming, chatStartTimingEdge } from "./chatStartTiming";
 import { useChatWindowView } from "./useChatWindowView";
+import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { useChatActivationReconcile } from "./useChatActivationReconcile";
 import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
 import { remoteChatFailure } from "../../lib/remoteChatState";
@@ -126,6 +127,7 @@ export function useChatSession({
   hostRows,
   transcriptOrder,
   showLiveTools = false,
+  mountedRangeKeysRef,
 }: {
   tabId: string;
   cwd?: string | null;
@@ -149,6 +151,7 @@ export function useChatSession({
   hostRows?:readonly ChatMessage[];
   transcriptOrder?: TranscriptOrder;
   showLiveTools?: boolean;
+  mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
 }) {
   const activatedRef = useRef(false);
   if (active) activatedRef.current = true;
@@ -499,6 +502,7 @@ export function useChatSession({
     hostRows,
     transcriptOrder,
     liveToolsScope: showLiveTools ? `${windowKey}|${sessionBindingNonce ?? ""}` : null,
+    mountedRangeKeysRef,
     cwd,
     queueSendsBehindTurn,
     localAttempt,
