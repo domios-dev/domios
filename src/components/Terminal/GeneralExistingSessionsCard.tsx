@@ -7,11 +7,14 @@ import type { Tab } from "../../lib/types";
 import { UI_BUTTON } from "../shared/design";
 import { sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
 import {
+  dismissGeneralExistingSessionsCard,
+  subscribeGeneralExistingSessionsDismissal,
+} from "./localExistingSessionsStore";
+import {
   fetchLocalSessionCounts,
   formatExistingSessionsSummary,
   GENERAL_EXISTING_SESSIONS_ASK_MESSAGE,
   GENERAL_EXISTING_SESSIONS_TITLE,
-  persistGeneralExistingSessionsDismissed,
   readGeneralExistingSessionsDismissed,
   shouldShowGeneralExistingSessionsCard,
   type LocalSessionCountTransport,
@@ -119,6 +122,8 @@ export function ChatEmptyState({
   const isLocalGeneral = isGeneralAgent(tab) && !isRemoteTab;
   const shouldFetch = active && isLocalGeneral && empty && canAskGeneral && !readOnly && !dismissed;
 
+  useEffect(() => subscribeGeneralExistingSessionsDismissal(() => setDismissed(true)), []);
+
   useEffect(() => {
     if (!shouldFetch) return;
     let cancelled = false;
@@ -150,7 +155,7 @@ export function ChatEmptyState({
   });
 
   const handleDismiss = () => {
-    persistGeneralExistingSessionsDismissed(storage);
+    dismissGeneralExistingSessionsCard(storage);
     setDismissed(true);
   };
 
@@ -158,7 +163,7 @@ export function ChatEmptyState({
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     setSending(true);
-    persistGeneralExistingSessionsDismissed(storage);
+    dismissGeneralExistingSessionsCard(storage);
     setDismissed(true);
     const { tabId: targetTabId, addOptimistic, followSentMessage, observeChatSendStatus, onError } = sendPathRef.current;
     followSentMessage();

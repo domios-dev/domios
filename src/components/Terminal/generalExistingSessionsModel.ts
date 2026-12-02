@@ -1,8 +1,11 @@
 import { selectedDaemonTransport } from "../../lib/daemonRuntime";
+import { isGeneralAgent } from "../../lib/roleKind";
+import type { MultiplexerState } from "../../lib/types";
 
 export const GENERAL_EXISTING_SESSIONS_DISMISSED_KEY = "codeterm:general-existing-sessions-card-dismissed";
 export const GENERAL_EXISTING_SESSIONS_LIMIT = 500;
 export const GENERAL_EXISTING_SESSIONS_TITLE = "Bring your existing sessions in";
+export const GENERAL_BRING_IN_SESSIONS_LABEL = "Bring in sessions…";
 export const GENERAL_EXISTING_SESSIONS_ASK_MESSAGE =
   "Look through my existing agent sessions on this machine and suggest workspaces and teams to set up.";
 
@@ -53,6 +56,36 @@ export function shouldShowGeneralExistingSessionsCard(input: GeneralExistingSess
     && !input.dismissed
     && totalLocalSessionCount(input.counts) > 0
   );
+}
+
+/** Lasting entry in General's menu and the command palette: stays visible after "Not now", hidden only when no local sessions exist. */
+export function shouldShowBringInSessionsEntry(input: {
+  isGeneralTab: boolean;
+  isRemoteTab: boolean;
+  readOnly: boolean;
+  counts: readonly ProviderSessionCount[];
+}): boolean {
+  return input.isGeneralTab && !input.isRemoteTab && !input.readOnly && totalLocalSessionCount(input.counts) > 0;
+}
+
+export interface LocalGeneralTarget {
+  workspaceId: string;
+  tabId: string;
+  agentSessionId: string | null;
+}
+
+export function findLocalGeneralTarget(
+  state: Pick<MultiplexerState, "tabs" | "workspaces">,
+): LocalGeneralTarget | null {
+  for (const workspace of state.workspaces) {
+    for (const id of workspace.tabs) {
+      const tab = state.tabs[id];
+      if (tab && isGeneralAgent(tab) && !tab.remote_peer_id && !tab.hidden && tab.show_in_tabbar !== false) {
+        return { workspaceId: workspace.id, tabId: id, agentSessionId: tab.agent_session_id ?? null };
+      }
+    }
+  }
+  return null;
 }
 
 export function shortProviderLabel(raw: string): string {

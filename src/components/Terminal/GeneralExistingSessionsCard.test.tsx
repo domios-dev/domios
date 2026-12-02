@@ -4,17 +4,23 @@ import { test } from "node:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { Tab } from "../../lib/types";
+import { buildDefaultCommands, CommandPalette } from "../CommandPalette/CommandPalette";
 import {
   ChatEmptyState,
   GeneralExistingSessionsCard,
 } from "./GeneralExistingSessionsCard";
+import { TabActionsMenu } from "./TabActionsMenu";
+import { buildTabMenu, type TabMenuAction, type TabMenuInput } from "./tabMenuModel";
+import { bringInSessionsToGeneral } from "./localExistingSessionsStore";
 import {
   formatExistingSessionsSummary,
+  GENERAL_BRING_IN_SESSIONS_LABEL,
   GENERAL_EXISTING_SESSIONS_ASK_MESSAGE,
   GENERAL_EXISTING_SESSIONS_DISMISSED_KEY,
   GENERAL_EXISTING_SESSIONS_TITLE,
   persistGeneralExistingSessionsDismissed,
   readGeneralExistingSessionsDismissed,
+  shouldShowBringInSessionsEntry,
   shouldShowGeneralExistingSessionsCard,
   summarizeLocalSessionHits,
   type LocalSessionCountTransport,
@@ -247,6 +253,164 @@ test("GeneralExistingSessionsCard Ask General button sends one ordinary message"
     await act(async () => askButton.click());
     assert.deepEqual(sent, [GENERAL_EXISTING_SESSIONS_ASK_MESSAGE]);
     assert.equal(dismissed, 0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("Bring in sessions entry stays in General's menu and command palette after Not now, hides only with zero sessions, and sends the same message", async () => {
+  const storage = memoryStorage();
+  persistGeneralExistingSessionsDismissed(storage);
+  assert.equal(readGeneralExistingSessionsDismissed(storage), true);
+
+  // Pure visibility: card stays hidden after dismissal, while the lasting entry stays visible as long as sessions exist.
+  const counts = [{ providerId: "alpha", label: "Alpha", count: 2 }];
+  assert.equal(
+    shouldShowGeneralExistingSessionsCard({
+      isGeneralTab: true,
+      isRemoteTab: false,
+      isEmptyState: true,
+      readOnly: false,
+      dismissed: true,
+      counts,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowBringInSessionsEntry({ isGeneralTab: true, isRemoteTab: false, readOnly: false, counts }),
+    true,
+  );
+  assert.equal(
+    shouldShowBringInSessionsEntry({ isGeneralTab: true, isRemoteTab: false, readOnly: false, counts: [] }),
+    false,
+  );
+
+  // General's ⋯ menu: present when local sessions exist, hidden when none exist or on non-General/remote tabs.
+  const baseMenuInput = (overrides: Partial<TabMenuInput> = {}): TabMenuInput => ({
+    tab: generalTab(),
+    surface: "header",
+    status: null,
+    descriptor: null,
+    descriptors: [],
+    activity: null,
+    orchestrators: [],
+    canRename: false,
+    canClose: false,
+    canBringInSessions: true,
+    pluginTabMenu: { items: [], bindings: [] } as never,
+    telegramThread: null,
+    ...overrides,
+  });
+  const withSessions = buildTabMenu(baseMenuInput());
+  assert.ok(
+    withSessions.some((entry) => entry.id === "bring-in-sessions" && entry.kind === "item" && entry.label === GENERAL_BRING_IN_SESSIONS_LABEL),
+    "General's menu should show Bring in sessions… when local sessions exist",
+  );
+  assert.equal(
+    buildTabMenu(baseMenuInput({ canBringInSessions: false })).some((entry) => entry.id === "bring-in-sessions"),
+    false,
+    "General's menu should hide Bring in sessions… when no local sessions exist",
+  );
+  assert.equal(
+    buildTabMenu(baseMenuInput({ tab: generalTab({ role: null, role_profile: null }) })).some((entry) => entry.id === "bring-in-sessions"),
+    false,
+    "Non-General tabs must not show Bring in sessions…",
+  );
+  assert.equal(
+    buildTabMenu(baseMenuInput({ tab: generalTab({ remote_peer_id: "peer-1" }) })).some((entry) => entry.id === "bring-in-sessions"),
+    false,
+    "Remote General tabs must not show Bring in sessions…",
+  );
+
+  const sentMessages: Array<{ tabId: string; message: string }> = [];
+  let resolveNextSend: (() => void) | null = null;
+  const fakeSend = async (tabId: string, _id: string, message: string) => {
+    sentMessages.push({ tabId, message });
+    resolveNextSend?.();
+    resolveNextSend = null;
+    return { status: "delivered" };
+  };
+
+  // Interactive UI proof: clicking Bring in sessions… in General's ⋯ menu sends the exact Ask-General message.
+  const menuActions: TabMenuAction[] = [];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(
+        <TabActionsMenu
+          entries={withSessions}
+          busy={false}
+          onAction={(action) => {
+            menuActions.push(action);
+            if (action.type === "bringInSessions") {
+              void bringInSessionsToGeneral("main", { storage, send: fakeSend });
+            }
+          }}
+        />,
+      );
+    });
+    const trigger = host.querySelector<HTMLButtonElement>('[data-testid="tab-actions-trigger"]');
+    assert.ok(trigger);
+    trigger.focus();
+    await act(async () => {
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    const menuItem = document.body.querySelector<HTMLButtonElement>('[data-testid="tab-menu-bring-in-sessions"]');
+    assert.ok(menuItem, "Bring in sessions… button should render in General's open ⋯ menu");
+    assert.ok(menuItem.textContent?.includes(GENERAL_BRING_IN_SESSIONS_LABEL));
+    await act(async () => menuItem.click());
+    assert.deepEqual(menuActions, [{ type: "bringInSessions" }]);
+    assert.deepEqual(sentMessages, [{ tabId: "main", message: GENERAL_EXISTING_SESSIONS_ASK_MESSAGE }]);
+
+    // Command palette: hidden when no local sessions exist; shown and sends same message when sessions exist.
+    const noop = () => {};
+    const emptyCommands = buildDefaultCommands({
+      newTab: noop,
+      closeTab: noop,
+      newWorkspace: noop,
+      openSettings: noop,
+      openThemeSettings: noop,
+      toggleSidebar: noop,
+      spawnClaude: noop,
+    });
+    assert.equal(emptyCommands.some((cmd) => cmd.id === "bring-in-sessions"), false);
+
+    const commandsWithSessions = buildDefaultCommands({
+      newTab: noop,
+      closeTab: noop,
+      newWorkspace: noop,
+      openSettings: noop,
+      openThemeSettings: noop,
+      toggleSidebar: noop,
+      spawnClaude: noop,
+      bringInSessions: () => {
+        void bringInSessionsToGeneral("main", { storage, send: fakeSend });
+      },
+    });
+    const paletteItem = commandsWithSessions.find((cmd) => cmd.id === "bring-in-sessions");
+    assert.ok(paletteItem);
+    assert.equal(paletteItem.label, GENERAL_BRING_IN_SESSIONS_LABEL);
+
+    await act(async () => {
+      root.render(<CommandPalette commands={commandsWithSessions} />);
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, bubbles: true }));
+    });
+    const option = Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]')).find((el) =>
+      el.textContent?.includes(GENERAL_BRING_IN_SESSIONS_LABEL),
+    );
+    assert.ok(option, "Bring in sessions… option should render in the open command palette");
+    const delivered = new Promise<void>((resolve) => {
+      resolveNextSend = resolve;
+    });
+    await act(async () => option.click());
+    await delivered;
+    assert.equal(sentMessages.length, 2);
+    assert.deepEqual(sentMessages[1], { tabId: "main", message: GENERAL_EXISTING_SESSIONS_ASK_MESSAGE });
   } finally {
     await act(async () => root.unmount());
     host.remove();
