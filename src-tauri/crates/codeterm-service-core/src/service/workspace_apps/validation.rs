@@ -42,7 +42,12 @@ const FORBIDDEN_BACKEND_ENV_VARS: &[&str] = &[
 ];
 
 pub fn is_windows_reserved_name(name: &str) -> bool {
-    let base = name.split('.').next().unwrap_or(name);
+    let base = name
+        .trim_end_matches([' ', '.'])
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches([' ', '.']);
     let upper = base.to_ascii_uppercase();
     matches!(
         upper.as_str(),

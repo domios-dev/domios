@@ -18,6 +18,22 @@ fn inbox_naming_sanitizes_reserved_names_and_handles_collisions() {
         ("file".to_string(), Some("mp4".to_string()))
     );
     assert_eq!(
+        sanitize_inbox_basename("LPT1 .txt"),
+        ("file".to_string(), Some("txt".to_string()))
+    );
+    assert_eq!(
+        sanitize_inbox_basename("lpt1 .foo.mp4"),
+        ("file".to_string(), Some("mp4".to_string()))
+    );
+    assert_eq!(
+        sanitize_inbox_basename("con..txt"),
+        ("file".to_string(), Some("txt".to_string()))
+    );
+    assert_eq!(
+        sanitize_inbox_basename("NUL . .mp4"),
+        ("file".to_string(), Some("mp4".to_string()))
+    );
+    assert_eq!(
         sanitize_inbox_basename("../../evil:clip?.MP4"),
         ("evil_clip_".to_string(), Some("mp4".to_string()))
     );
