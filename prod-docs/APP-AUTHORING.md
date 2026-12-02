@@ -175,8 +175,8 @@ Treat external engines, generators, importers, and delivery targets as **adapter
 ## 8. Lifecycle and packaging
 
 - **Live reload and hot-upgrade:** Edits in a `--dir` app reload static assets automatically without restarting the managed backend (`domios app reload <ID>` restarts the backend and bumps `revision`). Re-saving or running `domios app open --dir <DIR> --save --slug <SLUG>` hot-upgrades the same slug in place and live-reloads every running instance across tabs, docks, floating windows, and detached windows.
-- **Team bundling and fork:** Bundled apps (Team, plugin, or core) are read-only — overwriting them returns `403`. Customize by running `domios app fork <SLUG> --launch`, which copies clean source files into an editable directory with `forked_from` provenance while leaving the bundled original untouched.
-- **Keep packages small and self-contained:** Ship built frontend output, backend entry, manifest, CLI, and `SKILL.md` within the catalog copy limit (50 MiB, 500 files). Exclude `node_modules`, `.venv`, `.git`, local databases, `.env`/key files, and user media. See `domios docs WORKSPACE-APPS` for automatic Team export stripping and setup consent.
+- **Team bundling and fork:** Bundled apps (Team, plugin, or core) are read-only — overwriting them returns `403`. Customize by running `domios app fork <SLUG> --launch`, which copies clean source files into an editable directory with `forked_from` provenance while leaving the bundled original untouched. Plugin-bundled apps declared in a plugin's `plugin.json` travel inside portable `.dompl` plugin packages and remain read-only until the plugin is removed.
+- **Keep packages small and self-contained:** Both `.domapp` app packages and `.dompl` plugin packages share the `domios.package/1` ZIP container (`manifest.json`, `files/`, optional root `SKILL.md`). Ship built frontend output, backend entry, manifest, CLI, and `SKILL.md` within the catalog copy limit (50 MiB, 500 files). Exclude `node_modules`, `.venv`, `.git`, local databases, `.env`/key files, and user media. See `domios docs WORKSPACE-APPS` for automatic stripping, secret scanning, and owner consent.
 
 ## 9. Tests
 
@@ -188,4 +188,4 @@ Maintain a fast, curated test suite with **zero network calls**, **zero arbitrar
 - **Preview-equals-export:** Where the app renders or exports media, graphics, or structured documents, verify generated reference fixtures match between live preview and exported output within a deterministic tolerance.
 - **Generalization guard:** Include a static grep test over app sources that fails if any hard-coded hostname, local port, absolute workspace path, model ID, or personal/agent name leaks into shipped code.
 
-<!-- revision: 1 -->
+<!-- revision: 2 -->

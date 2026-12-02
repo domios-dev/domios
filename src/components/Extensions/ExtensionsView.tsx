@@ -10,7 +10,14 @@ import {
 } from "../../lib/pluginSnapshotStore";
 import type { AppConfig, PluginActivity } from "../../lib/types";
 import type { PluginActivityDisplayMap } from "../../lib/usePluginActivity";
-import { relayTarget } from "../../lib/webApi";
+import { relayTarget, WebApiError } from "../../lib/webApi";
+import {
+  exportDomplForTarget,
+  importDomplForTarget,
+  previewDomplImportForTarget,
+  triggerBlobDownload,
+} from "../../lib/workspaceAppsDomapp";
+import type { DomplImportPreview } from "../../lib/workspaceAppsTypes";
 import { useWorkspaceBrowseTarget } from "../../lib/workspaceBrowseTarget";
 import { channelFormError } from "../Channels/channelForm";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
@@ -27,6 +34,7 @@ import {
 import type { ActionKind, ActionOptions } from "./PluginDetailPanel";
 import { loadPluginSettings, savePluginSettings, type PluginSettings } from "./pluginSettingsApi";
 import type { AppConfigShape } from "./shared";
+import { StoreAppImportSheet } from "./StoreAppImportSheet";
 import { StoreAppsTab, useGlobalStoreApps } from "./StoreAppsTab";
 import { StoreSheetHostContext } from "./HubDetailSheet";
 import {
@@ -124,7 +132,60 @@ export function ExtensionsView({
   const scrollSentinelRef = useRef<HTMLDivElement | null>(null);
   const appImportPickerRef = useRef<(() => void) | null>(null);
   const appImportDropRef = useRef<((file: File) => void) | null>(null);
+  const pluginImportInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingDroppedApp, setPendingDroppedApp] = useState<File | null>(null);
+  const [pluginImportFile, setPluginImportFile] = useState<File | null>(null);
+  const [pluginImportLoading, setPluginImportLoading] = useState(false);
+  const [pluginImportPreview, setPluginImportPreview] = useState<DomplImportPreview | null>(null);
+  const [pluginImportInstalling, setPluginImportInstalling] = useState(false);
+  const [pluginImportError, setPluginImportError] = useState<string | null>(null);
+  const [exportingPluginId, setExportingPluginId] = useState<string | null>(null);
+
+  const browseTarget = useWorkspaceBrowseTarget();
+  const relayPeerId = relayTarget()?.id ?? null;
+  const storePeerId = browseTarget && browseTarget.id !== relayPeerId ? browseTarget.id : null;
+
+  const extractPackageError = useCallback((err: unknown): string => {
+    if (err instanceof WebApiError) {
+      try {
+        const parsed = JSON.parse(err.body) as { message?: string };
+        if (parsed && typeof parsed.message === "string" && parsed.message.trim()) {
+          return parsed.message.trim();
+        }
+      } catch {
+        // fall through
+      }
+    }
+    return err instanceof Error ? err.message : String(err);
+  }, []);
+
+  const startPluginImportFile = useCallback(
+    async (file: File) => {
+      setSelectedPluginId(null);
+      setSelectedChannel(null);
+      setPluginImportFile(file);
+      setPluginImportPreview(null);
+      setPluginImportError(null);
+      setPluginImportLoading(true);
+      try {
+        const preview = await previewDomplImportForTarget(file, storePeerId);
+        setPluginImportPreview(preview);
+      } catch (err) {
+        setPluginImportError(extractPackageError(err));
+      } finally {
+        setPluginImportLoading(false);
+      }
+    },
+    [extractPackageError, storePeerId],
+  );
+
+  const cancelPluginImport = useCallback(() => {
+    if (pluginImportInstalling) return;
+    setPluginImportFile(null);
+    setPluginImportPreview(null);
+    setPluginImportError(null);
+    setPluginImportLoading(false);
+  }, [pluginImportInstalling]);
 
   useEffect(() => {
     if (section === "apps" && pendingDroppedApp && appImportDropRef.current) {
@@ -136,13 +197,20 @@ export function ExtensionsView({
 
   const handleStoreDrop = useCallback((event: DragEvent<HTMLDivElement>) => {
     const files = Array.from(event.dataTransfer?.files ?? []);
+    const dompl = files.find((f) => f.name.toLowerCase().endsWith(".dompl"));
+    if (dompl) {
+      event.preventDefault();
+      setSection("plugins");
+      void startPluginImportFile(dompl);
+      return;
+    }
     const domapp = files.find((f) => f.name.toLowerCase().endsWith(".domapp"));
     if (!domapp) return;
     if (section === "apps") return;
     event.preventDefault();
     setSection("apps");
     setPendingDroppedApp(domapp);
-  }, [section]);
+  }, [section, startPluginImportFile]);
 
   const handleStoreDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
     if (section === "apps") return;
@@ -167,10 +235,6 @@ export function ExtensionsView({
     return () => observer.disconnect();
   }, [visible]);
 
-  const browseTarget = useWorkspaceBrowseTarget();
-  const relayPeerId = relayTarget()?.id ?? null;
-  const storePeerId = browseTarget && browseTarget.id !== relayPeerId ? browseTarget.id : null;
-
   useEffect(() => {
     setSelectedAppId(null);
   }, [storePeerId]);
@@ -178,6 +242,54 @@ export function ExtensionsView({
   const appsData = useGlobalStoreApps(
     visible && (section === "apps" || section === "teams" || selectedPluginId !== null),
     storePeerId,
+  );
+
+  const confirmPluginImport = useCallback(async () => {
+    if (!pluginImportFile || !pluginImportPreview || pluginImportInstalling) return;
+    setPluginImportInstalling(true);
+    setPluginImportError(null);
+    try {
+      const res = await importDomplForTarget(
+        pluginImportFile,
+        { decisionId: pluginImportPreview.consent.decision_id ?? undefined },
+        storePeerId,
+      );
+      setPluginImportFile(null);
+      setPluginImportPreview(null);
+      setPluginImportError(null);
+      await ensurePluginSnapshot({ force: true });
+      await appsData.refresh();
+      if (res.id) {
+        setSelectedPluginId(res.id);
+      }
+    } catch (err) {
+      setPluginImportError(extractPackageError(err));
+    } finally {
+      setPluginImportInstalling(false);
+    }
+  }, [
+    appsData,
+    extractPackageError,
+    pluginImportFile,
+    pluginImportInstalling,
+    pluginImportPreview,
+    storePeerId,
+  ]);
+
+  const handleExportPlugin = useCallback(
+    async (entry: CatalogEntry) => {
+      setExportingPluginId(entry.id);
+      setLocalError(null);
+      try {
+        const { blob, filename } = await exportDomplForTarget(entry.id, storePeerId);
+        triggerBlobDownload(blob, filename);
+      } catch (err) {
+        setLocalError(extractPackageError(err));
+      } finally {
+        setExportingPluginId(null);
+      }
+    },
+    [extractPackageError, storePeerId],
   );
 
   const refreshConfig = useCallback(async () => {
@@ -454,26 +566,37 @@ export function ExtensionsView({
 
                 <div className="store-row-2">
                   {section === "plugins" && (
-                    <div className="store-filter-row" role="tablist" aria-label="Plugin filters">
-                      {pluginFilters.map((item) => (
-                        <button
-                          key={item.key}
-                          type="button"
-                          role="tab"
-                          className="store-filter-tab"
-                          data-testid="extensions-filter"
-                          data-extension-filter={item.key}
-                          aria-selected={pluginFilter === item.key}
-                          onClick={() => {
-                            setPluginFilter(item.key);
-                            setSelectedPluginId(null);
-                            setSelectedChannel(null);
-                          }}
-                        >
-                          {item.label}
-                        </button>
-                      ))}
-                    </div>
+                    <>
+                      <div className="store-filter-row" role="tablist" aria-label="Plugin filters">
+                        {pluginFilters.map((item) => (
+                          <button
+                            key={item.key}
+                            type="button"
+                            role="tab"
+                            className="store-filter-tab"
+                            data-testid="extensions-filter"
+                            data-extension-filter={item.key}
+                            aria-selected={pluginFilter === item.key}
+                            onClick={() => {
+                              setPluginFilter(item.key);
+                              setSelectedPluginId(null);
+                              setSelectedChannel(null);
+                            }}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="store-btn-sec store-import-btn"
+                        data-testid="store-plugins-import-btn"
+                        onClick={() => pluginImportInputRef.current?.click()}
+                      >
+                        <Upload size={13} strokeWidth={2} aria-hidden="true" />
+                        <span>Import plugin…</span>
+                      </button>
+                    </>
                   )}
 
                   {section === "apps" && (
@@ -620,6 +743,8 @@ export function ExtensionsView({
                   onAddChannelOpenChange={setAddChannelOpen}
                   onAddChannel={addChannel}
                   appsData={appsData}
+                  onExportPlugin={(entry) => void handleExportPlugin(entry)}
+                  exportingPluginId={exportingPluginId}
                 />
               </>
             )}
@@ -654,6 +779,29 @@ export function ExtensionsView({
             )}
           </div>
         </div>
+        <input
+          ref={pluginImportInputRef}
+          type="file"
+          accept=".dompl,application/zip"
+          className="store-hidden-file-input"
+          data-testid="store-plugins-import-input"
+          aria-label="Import .dompl file"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void startPluginImportFile(file);
+          }}
+        />
+        <StoreAppImportSheet
+          open={pluginImportFile !== null}
+          fileName={pluginImportFile?.name ?? null}
+          loading={pluginImportLoading}
+          pluginPreview={pluginImportPreview}
+          installing={pluginImportInstalling}
+          error={pluginImportError}
+          onConfirm={() => void confirmPluginImport()}
+          onCancel={cancelPluginImport}
+        />
       </StoreSheetHostContext.Provider>
       <div ref={setSheetHost} />
     </div>

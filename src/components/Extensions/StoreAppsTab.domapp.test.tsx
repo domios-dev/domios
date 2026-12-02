@@ -7,7 +7,12 @@ import {
   type SavedWorkspaceApp,
   type WorkspaceAppsClient,
 } from "../../lib/workspaceApps";
-import type { DomappImportPreview, DomappImportResponse } from "../../lib/workspaceAppsTypes";
+import type {
+  DomappImportPreview,
+  DomappImportResponse,
+  DomplImportPreview,
+} from "../../lib/workspaceAppsTypes";
+import { StoreAppImportSheet } from "./StoreAppImportSheet";
 import { StoreAppsTab, type StoreAppsData } from "./StoreAppsTab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -59,7 +64,7 @@ const urlSaved: SavedWorkspaceApp = {
 };
 
 const samplePreview: DomappImportPreview = {
-  format: "domios.domapp/1",
+  format: "domios.package/1",
   slug: "sprint-board",
   resolved_slug: "sprint-board-2",
   slug_collision: true,
@@ -267,5 +272,126 @@ describe("StoreAppsTab .domapp export and import consent sheet", () => {
     });
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(onSelectId).toHaveBeenCalledWith("imported-1");
+  });
+
+  it("renders the same StoreAppImportSheet for .dompl plugins with permissions, bundled apps, compatibility, doc head, Cancel and Install", async () => {
+    const pluginPreview: DomplImportPreview = {
+      format: "domios.package/1",
+      id: "acme-tools",
+      version: "0.3.0",
+      display_name: "Acme Tools",
+      description: "Third-party portable plugin",
+      license: "MIT",
+      entry: "plugin.js",
+      host_api: 2,
+      min_codeterm: "1.20.0",
+      host_version: "1.24.0",
+      compatible: true,
+      already_installed: false,
+      requires_reload: false,
+      unsigned: true,
+      sensitive_permissions: [
+        { category: "network", key: "network", label: "Outbound network hosts", details: ["api.acme.example"] },
+        { category: "secrets", key: "secrets", label: "Access per-plugin secret bucket" },
+        { category: "receivers", key: "webhook_receiver", label: "Receive inbound webhooks", details: ["generic"] },
+        { category: "agent_runtime", key: "spawn_agents", label: "Spawn and drive agents" },
+        { category: "host_io", key: "subprocess", label: "Run host subprocess binaries", details: ["git"] },
+      ],
+      bundled_apps: [
+        {
+          slug: "acme-board",
+          title: "Acme Board",
+          description: "Companion UI",
+          icon: "sparkles",
+          entry: "index.html",
+          has_backend: false,
+        },
+      ],
+      content_hash: "sha256:112233",
+      file_hash: "sha256:445566",
+      exported_by: "1.24.0",
+      file_count: 5,
+      total_bytes: 4096,
+      doc_source: "SKILL.md",
+      doc_preview: "# Acme Tools\nRun `domios plugin acme-tools ping`.",
+      consent: {
+        required: true,
+        accepted: false,
+        reasons: ["unverified_package", "new_grants"],
+        decision_id: "consent_plugin_1",
+      },
+    };
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <StoreAppImportSheet
+          open
+          fileName="acme-tools.dompl"
+          loading={false}
+          pluginPreview={pluginPreview}
+          installing={false}
+          error={null}
+          onConfirm={onConfirm}
+          onCancel={onCancel}
+        />,
+      );
+    });
+
+    const sheet = document.querySelector<HTMLElement>('[data-testid="store-app-import-sheet"]')!;
+    expect(sheet.textContent).toContain("Acme Tools");
+    expect(sheet.textContent).toContain("unsigned third-party plugin");
+    expect(sheet.querySelector('[data-testid="store-import-compatibility"]')?.textContent).toContain("1.20.0");
+    const permRows = Array.from(sheet.querySelectorAll('[data-testid="store-import-permission-row"]'));
+    expect(permRows.map((el) => el.getAttribute("data-permission-category"))).toEqual([
+      "network",
+      "secrets",
+      "receivers",
+      "agent_runtime",
+      "host_io",
+    ]);
+    expect(sheet.querySelector('[data-testid="store-import-permissions"]')?.textContent).toContain("api.acme.example");
+    expect(sheet.querySelector('[data-testid="store-import-bundled-apps"]')?.textContent).toContain("acme-board");
+    expect(sheet.querySelector('[data-testid="store-import-skill-preview"]')?.textContent).toContain("domios plugin acme-tools ping");
+
+    // Cancel refuses once without installing
+    await act(async () => {
+      sheet.querySelector<HTMLButtonElement>('[data-testid="store-import-cancel"]')!.click();
+    });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    // Confirm installs
+    const confirmBtn = sheet.querySelector<HTMLButtonElement>('[data-testid="store-import-confirm"]')!;
+    expect(confirmBtn.disabled).toBe(false);
+    await act(async () => {
+      confirmBtn.click();
+    });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    // Incompatible minCodeterm disables Install and renders warning
+    await act(async () => {
+      root.render(
+        <StoreAppImportSheet
+          open
+          fileName="acme-tools.dompl"
+          loading={false}
+          pluginPreview={{
+            ...pluginPreview,
+            compatible: false,
+            min_codeterm: "9.0.0",
+            compatibility_error: "requires Domios ≥ 9.0.0, but this is 1.24.0",
+            consent: { ...pluginPreview.consent, decision_id: null },
+          }}
+          installing={false}
+          error={null}
+          onConfirm={onConfirm}
+          onCancel={onCancel}
+        />,
+      );
+    });
+    expect(document.querySelector('[data-testid="store-import-incompatible"]')?.textContent).toContain("9.0.0");
+    expect(document.querySelector<HTMLButtonElement>('[data-testid="store-import-confirm"]')!.disabled).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use codeterm_team_package::contracts::ConsentReason;
@@ -8,8 +8,9 @@ use super::format::{pack_domapp, read_domapp};
 use super::{
     DomappExportRequest, DomappExportResponse, DomappExportedBytes, DomappImportConsent,
     DomappImportPreview, DomappImportRequest, DomappImportResponse, DomappManifest, DomappPackage,
-    DomappSecretAsk, DOMAPP_FORMAT_VERSION, DOMAPP_MAX_ARCHIVE_BYTES, DOMAPP_SKILL_FILE,
+    DomappSecretAsk, DOMAPP_FORMAT_VERSION, DOMAPP_SKILL_FILE,
 };
+use crate::service::package_container::{fs_io, PackageKind};
 use crate::service::team_exchange::scrub::detect_app_secret;
 use crate::service::team_template_payload::domios_apps::{
     format_command, is_sensitive_env_key, is_valid_atp_secret_name,
@@ -37,7 +38,7 @@ use crate::service::workspace_apps::types::{
     WorkspaceAppError, WorkspaceAppSource, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 use crate::service::workspace_apps::validation::{
-    is_path_within, resolve_safe_file, validate_entry, validate_slug,
+    resolve_safe_file, validate_entry, validate_slug,
 };
 use crate::service::ServiceContext;
 
@@ -138,109 +139,13 @@ fn consent_reason_label(reason: ConsentReason) -> String {
     }
 }
 
-fn existing_ancestor(path: &Path) -> Option<PathBuf> {
-    let mut cur = path;
-    loop {
-        if cur.exists() {
-            return cur.canonicalize().ok();
-        }
-        cur = cur.parent()?;
-    }
-}
-
-fn authorize_agent_fs_path(
-    svc: &ServiceContext,
-    tab_id: &str,
-    path: &Path,
-    label: &str,
-) -> Result<(), WorkspaceAppError> {
-    let Some(anchor) = existing_ancestor(path) else {
-        return Err(WorkspaceAppError::Forbidden(format!(
-            "{label} must be inside the caller's workspace or AgentPad"
-        )));
-    };
-    let (workspace_cwd, tab_cwd) = {
-        let mux = svc.mux.read();
-        let tab = mux.get_tab(tab_id);
-        let tab_cwd = tab.and_then(|t| t.cwd.clone());
-        let ws_cwd = mux
-            .find_workspace_for_tab(tab_id)
-            .and_then(|ws_id| mux.get_workspace(&ws_id))
-            .and_then(|ws| ws.cwd.clone());
-        (ws_cwd, tab_cwd)
-    };
-    let in_workspace = workspace_cwd
-        .as_deref()
-        .is_some_and(|root| is_path_within(&anchor, Path::new(root)));
-    let in_tab_cwd = tab_cwd
-        .as_deref()
-        .is_some_and(|root| is_path_within(&anchor, Path::new(root)));
-    let in_agent_pad = crate::service::agent_pad::AgentPad::open(&svc.agent_pad_data_dir, tab_id)
-        .ok()
-        .is_some_and(|pad| is_path_within(&anchor, pad.path()));
-    if !in_workspace && !in_tab_cwd && !in_agent_pad {
-        return Err(WorkspaceAppError::Forbidden(format!(
-            "{label} must be inside the caller's workspace or AgentPad"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_raw_fs_path(raw: &str, label: &str) -> Result<PathBuf, WorkspaceAppError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > 1024
-        || trimmed.contains('\0')
-        || trimmed.chars().any(char::is_control)
-    {
-        return Err(WorkspaceAppError::BadRequest(format!(
-            "{label} path is invalid"
-        )));
-    }
-    let path = PathBuf::from(trimmed);
-    if !path.is_absolute() {
-        return Err(WorkspaceAppError::BadRequest(format!(
-            "{label} must be an absolute path"
-        )));
-    }
-    if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(WorkspaceAppError::BadRequest(format!(
-            "{label} must not contain '..' path traversal"
-        )));
-    }
-    Ok(path)
-}
-
 pub fn read_archive_from_path(
     svc: &ServiceContext,
     caller_tab_id: Option<&str>,
     raw_path: &str,
 ) -> Result<Vec<u8>, WorkspaceAppError> {
-    let path = validate_raw_fs_path(raw_path, "Import path")?;
-    if let Some(tab_id) = caller_tab_id {
-        authorize_agent_fs_path(svc, tab_id, &path, "Import path")?;
-    }
-    let meta = fs::metadata(&path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            WorkspaceAppError::NotFound(format!("Package file '{}' not found", path.display()))
-        } else {
-            WorkspaceAppError::BadRequest(format!("Package file is unreadable: {error}"))
-        }
-    })?;
-    if !meta.is_file() {
-        return Err(WorkspaceAppError::BadRequest(format!(
-            "Import path '{}' is not a file",
-            path.display()
-        )));
-    }
-    if meta.len() > DOMAPP_MAX_ARCHIVE_BYTES as u64 {
-        return Err(WorkspaceAppError::PayloadTooLarge(format!(
-            "The .domapp package exceeds the {} MiB limit",
-            DOMAPP_MAX_ARCHIVE_BYTES / (1024 * 1024)
-        )));
-    }
-    fs::read(&path)
-        .map_err(|error| WorkspaceAppError::BadRequest(format!("Read package file: {error}")))
+    fs_io::read_archive_from_path(svc, caller_tab_id, raw_path, PackageKind::App)
+        .map_err(Into::into)
 }
 
 fn collect_secret_asks_and_sanitize_backend(
@@ -452,48 +357,16 @@ impl WorkspaceAppsRegistry {
         let exported =
             self.export_domapp_bytes(svc, caller_tab_id, &req.slug, req.workspace_id.as_deref())?;
 
-        let written_path = if let Some(raw_out) =
-            req.out.as_deref().map(str::trim).filter(|s| !s.is_empty())
-        {
-            let target = validate_raw_fs_path(raw_out, "Export output")?;
-            if let Some(tab_id) = caller_tab_id {
-                authorize_agent_fs_path(svc, tab_id, &target, "Export destination")?;
-            }
-            if target.exists() && target.is_dir() {
-                return Err(WorkspaceAppError::BadRequest(format!(
-                    "Export destination '{}' is a directory",
-                    target.display()
-                )));
-            }
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|error| {
-                    WorkspaceAppError::Internal(format!("create export output directory: {error}"))
-                })?;
-                codeterm_util::safe_tree::refuse_linked_ancestors(parent)
-                    .map_err(WorkspaceAppError::Forbidden)?;
-            }
-            codeterm_util::atomic_write::write_atomic(&target, &exported.bytes).map_err(
-                |error| WorkspaceAppError::Internal(format!("write .domapp package: {error}")),
-            )?;
-            Some(clean_display_path(&target))
-        } else if !req.inline_base64 {
-            if caller_tab_id.is_some() {
-                return Err(WorkspaceAppError::BadRequest(
-                    "Specify --out <FILE.domapp> inside your workspace or AgentPad".into(),
-                ));
-            }
-            let exports_dir = svc.agent_pad_data_dir.join("app-exports");
-            fs::create_dir_all(&exports_dir).map_err(|error| {
-                WorkspaceAppError::Internal(format!("create app-exports directory: {error}"))
-            })?;
-            let target = exports_dir.join(&exported.filename);
-            codeterm_util::atomic_write::write_atomic(&target, &exported.bytes).map_err(
-                |error| WorkspaceAppError::Internal(format!("write .domapp package: {error}")),
-            )?;
-            Some(clean_display_path(&target))
-        } else {
-            None
-        };
+        let written_path = fs_io::write_exported_archive(
+            svc,
+            caller_tab_id,
+            req.out.as_deref(),
+            req.inline_base64,
+            "app-exports",
+            &exported.filename,
+            PackageKind::App,
+            &exported.bytes,
+        )?;
 
         let archive_base64 = req
             .inline_base64

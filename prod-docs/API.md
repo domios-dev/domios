@@ -236,10 +236,10 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | POST | `/api/apps/open` | `OpenWorkspaceAppRequest` | Open an ephemeral or saved Workspace App (static dir, loopback URL, or managed backend). |
 | POST | `/api/apps/launch` | `LaunchWorkspaceAppRequest` | Launch a new independent instance of a saved Workspace App slug in a scope. |
 | POST | `/api/apps/fork` | `ForkWorkspaceAppRequest` | Fork a directory-backed saved or bundled Workspace App into an editable local copy. |
-| POST | `/api/apps/export` | `DomappExportRequest` | Export a saved, core, or bundled Workspace App as a `.domapp` package to disk or inline base64. |
-| GET | `/api/apps/saved/{slug}/export` | `?workspace_id=` | Download a saved, core, or bundled Workspace App as a binary `.domapp` archive. |
-| POST | `/api/apps/import/preview` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?}` | Strictly validate a `.domapp` archive, return install preview (`SKILL.md` preview, commands, secrets, slug collision), and issue owner `new_grants` consent `decision_id` when host commands are present. |
-| POST | `/api/apps/import` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?, launch?, decision_id?}` | Import a validated `.domapp` package with staging-then-swap and owner `new_grants` consent for host commands. |
+| POST | `/api/apps/export` | `DomappExportRequest` | Export a saved, core, or bundled Workspace App as a `.domapp` (`domios.package/1`) package to disk or inline base64. |
+| GET | `/api/apps/saved/{slug}/export` | `?workspace_id=` | Download a saved, core, or bundled Workspace App as a binary `.domapp` (`domios.package/1`) archive. |
+| POST | `/api/apps/import/preview` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?}` | Strictly validate a `.domapp` (`domios.package/1`) archive, return install preview (`SKILL.md` preview, commands, secrets, slug collision), and issue owner `new_grants` consent `decision_id` when host commands are present. |
+| POST | `/api/apps/import` | multipart / binary / `{path\|archive_base64, slug?, scope?, workspace_id?, launch?, decision_id?}` | Import a validated `.domapp` (`domios.package/1`) package with staging-then-swap and owner `new_grants` consent for host commands. |
 | POST | `/api/apps/install` | `InstallWorkspaceAppRequest` | Install an existing saved Workspace App slug into a target scope. |
 | POST | `/api/apps/uninstall` | `UninstallWorkspaceAppRequest` | Uninstall a saved Workspace App slug from a scope (refuses bundled team/plugin apps). |
 | POST | `/api/apps/{app_id}/save` | `SaveWorkspaceAppRequest` | Save or hot-upgrade a running app into the global Apps catalog under a slug. |
@@ -293,4 +293,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 268 -->
+<!-- revision: 269 -->

@@ -51,6 +51,19 @@ Grant outbound hosts with `domios plugin settings <id> --allow-host <host[:port]
 
 Plugin verbs accept `--from-pad PATH`, `--from-file PATH` or `--stdin` before `--` (`-` reads stdin). Text reaches `ctx.body` exactly, separate from args. Pad containment applies. The body limit is 1 MiB of UTF-8 bytes; the socket refuses larger bodies with `plugin_body_too_large`. Before `--`, these flags select the host body source. Pass plugin-owned `--from-file`/`--stdin` after `--`; args preserve the separator, e.g. `domios plugin <id> <verb> -- --from-file input.json`.
 
+### Portable plugin packages (`.dompl`)
+
+Plugins share the `domios.package/1` ZIP container (`manifest.json`, `files/`, optional root `SKILL.md`) with `.domapp` Workspace App packages:
+
+```bash
+domios plugin export <id> [--out FILE]
+domios plugin import <file> [--accept]
+```
+
+- **Export:** Packs an installed plugin's clean source files into `<id>.dompl` (or `--out FILE`), stripping host-local state/credentials (`.codeterm-install.json`, `config.yaml`, `grants.yaml`, `state.json`, `.env*`, databases, keys, and `node_modules`/`.venv`/`.git`) and refusing leaked credentials.
+- **Preview & validation:** `domios plugin import <file>` previews by default without writing to `<data_dir>/plugins/`. Both preview and install enforce container integrity (`content_hash`), path safety (no zip-slip, symlinks, absolute paths, or Windows reserved names), `minCodeterm` compatibility, reserved/system and official-channel (`codeterm-core`, `codeterm-plugins`) ID refusal, strict `plugin.json` manifest validation, command-template validation, and a real QuickJS `load_one` smoke check inside a staging directory.
+- **Owner-only consent:** Every `.dompl` install requires explicit owner consent (`--accept` from a direct owner shell, or confirming the Store consent sheet). Agents can preview a `.dompl` package (inspecting permissions, bundled apps, compatibility, and `SKILL.md`/README head) but receive `403` if they attempt to accept installation. Imported plugins install as unsigned third-party local installs (`verified: false`, `system: false`) that preserve existing `config.yaml`/`grants.yaml` on reinstall; bundled apps declared in `plugin.json` register as read-only plugin-bundled apps removed when the plugin is uninstalled. Paired Full-access Owner Mesh sessions can export, preview, and import `.dompl` packages across peers via the Store UI.
+
 ### Provider plugins and their CLIs
 
 `domios plugin install` and `domios plugin update` report each provider's CLI status from the installed manifest. Missing CLIs produce a warning with the exact installer for this OS and the management verb. Plugin installation and CLI installation are separate operations; chat backends require no CLI. Install (including `--from-dir`), update and update-system require the running daemon to report its host version for `minCodeterm` compatibility checks. An unavailable host version refuses installation. When the host version is unknown, entries with a declared minimum report `compatible:false`, with an unknown-host `blocked_reason` in diff. Plugins without a declared minimum remain compatible. Plugin install/update waits for live provider registration acknowledgement before returning. JSON `provider_registration` is `acknowledged`, or `offline` if the daemon disconnects before registration; the installed plugin then takes effect when the daemon loads plugins.
@@ -233,4 +246,4 @@ saved sessions and notifications omit login values.
 
 Account installations connect automatically after same-account sign-in. `domios mesh peers` lists each installation once; `domios mesh status` is read-only for local agents.
 
-<!-- revision: 87 -->
+<!-- revision: 88 -->

@@ -5,6 +5,9 @@ import type {
   DomappExportResponse,
   DomappImportPreview,
   DomappImportResponse,
+  DomplExportResponse,
+  DomplImportPreview,
+  DomplImportResponse,
 } from "./workspaceAppsTypes";
 
 export const MESH_DOMAPP_MAX_BYTES = 25 * 1024 * 1024;
@@ -153,4 +156,83 @@ export async function importDomappForTarget(
   if (options?.launch) form.append("launch", "true");
   if (options?.decisionId) form.append("decision_id", options.decisionId);
   return baseDaemonTransport().upload<DomappImportResponse>("/api/apps/import", form);
+}
+
+export async function exportDomplForTarget(
+  id: string,
+  peerId?: string | null,
+): Promise<{ blob: Blob; filename: string }> {
+  const targetPeer = normalizePeer(peerId) ?? relayTarget()?.id ?? null;
+  const fallback = `${id}.dompl`;
+  if (targetPeer) {
+    const res = await daemonTransportForPeer(targetPeer).json<DomplExportResponse>(
+      "POST",
+      "/api/plugins/export",
+      { id, inline_base64: true },
+    );
+    if (!res.archive_base64) {
+      throw new Error("Peer did not return exported .dompl archive data");
+    }
+    return {
+      blob: base64ToBlob(res.archive_base64),
+      filename: res.filename || fallback,
+    };
+  }
+  const path = `/api/plugins/${encodeURIComponent(id)}/export`;
+  const res = await webFetch(path, { method: "GET" });
+  if (!res.ok) {
+    throw new WebApiError(res.status, path, await res.text());
+  }
+  const blob = await res.blob();
+  const filename = filenameFromDisposition(res.headers.get("content-disposition"), fallback);
+  return { blob, filename };
+}
+
+export async function previewDomplImportForTarget(
+  file: File | Blob,
+  peerId?: string | null,
+): Promise<DomplImportPreview> {
+  const targetPeer = normalizePeer(peerId) ?? relayTarget()?.id ?? null;
+  if (targetPeer) {
+    if (file.size > MESH_DOMAPP_MAX_BYTES) {
+      throw new Error("Importing onto a remote peer supports .dompl files up to 25 MiB");
+    }
+    const archive_base64 = await blobToBase64(file);
+    return daemonTransportForPeer(targetPeer).json<DomplImportPreview>(
+      "POST",
+      "/api/plugins/import/preview",
+      { archive_base64 },
+    );
+  }
+  const form = new FormData();
+  const filename = file instanceof File && file.name ? file.name : "plugin.dompl";
+  form.append("file", file, filename);
+  return baseDaemonTransport().upload<DomplImportPreview>("/api/plugins/import/preview", form);
+}
+
+export async function importDomplForTarget(
+  file: File | Blob,
+  options?: { decisionId?: string },
+  peerId?: string | null,
+): Promise<DomplImportResponse> {
+  const targetPeer = normalizePeer(peerId) ?? relayTarget()?.id ?? null;
+  if (targetPeer) {
+    if (file.size > MESH_DOMAPP_MAX_BYTES) {
+      throw new Error("Importing onto a remote peer supports .dompl files up to 25 MiB");
+    }
+    const archive_base64 = await blobToBase64(file);
+    return daemonTransportForPeer(targetPeer).json<DomplImportResponse>(
+      "POST",
+      "/api/plugins/import",
+      {
+        archive_base64,
+        ...(options?.decisionId ? { decision_id: options.decisionId } : {}),
+      },
+    );
+  }
+  const form = new FormData();
+  const filename = file instanceof File && file.name ? file.name : "plugin.dompl";
+  form.append("file", file, filename);
+  if (options?.decisionId) form.append("decision_id", options.decisionId);
+  return baseDaemonTransport().upload<DomplImportResponse>("/api/plugins/import", form);
 }

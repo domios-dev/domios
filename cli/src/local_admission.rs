@@ -94,7 +94,11 @@ pub(crate) fn operation_for(command: &Commands, _scoped: bool) -> Option<Operati
         } => Some(Operation::HostOwner),
         Commands::System { .. } => Some(Operation::HostOwner),
         Commands::Plugin {
-            action: PluginAction::Pass(_) | PluginAction::ReceiverTarget { .. },
+            action:
+                PluginAction::Pass(_)
+                | PluginAction::ReceiverTarget { .. }
+                | PluginAction::Export { .. }
+                | PluginAction::Import { .. },
         } => None,
         Commands::Plugin { .. }
         | Commands::Trace { .. }

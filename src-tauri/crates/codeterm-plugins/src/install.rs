@@ -1,5 +1,83 @@
 use super::*;
 
+const OFFICIAL_CHANNEL_NAMES: [&str; 2] = [SYSTEM_CHANNEL_NAME, DEFAULT_PLUGIN_CHANNEL_NAME];
+
+pub(super) fn check_third_party_import_id_allowed(id: &str) -> Result<(), String> {
+    let parsed_id = PluginId::parse(id.to_string())?;
+    let id_str = parsed_id.as_str();
+    if is_reserved_system_id(id_str) {
+        return Err(format!(
+            "Plugin id '{id_str}' is reserved for the official system channel and cannot be installed from a .dompl package."
+        ));
+    }
+    for channel_name in OFFICIAL_CHANNEL_NAMES {
+        let cache_dir = channels_root().join(channel_name);
+        if let Ok(manifest) = read_channel_manifest(&cache_dir) {
+            if manifest.plugins.iter().any(|plugin| plugin.id == id_str) {
+                return Err(format!(
+                    "Plugin id '{id_str}' belongs to the official '{channel_name}' channel and cannot be installed from a .dompl package."
+                ));
+            }
+        }
+    }
+    if let Ok(Some(record)) = read_install_record_if_present(id_str) {
+        let is_official_install = match &record.source {
+            InstallSource::SystemChannel { .. } => true,
+            InstallSource::Channel { channel, .. } => {
+                OFFICIAL_CHANNEL_NAMES.contains(&channel.as_str())
+            }
+            InstallSource::Dir { .. } => false,
+        };
+        if is_official_install {
+            return Err(format!(
+                "Plugin '{id_str}' is installed from an official channel and cannot be replaced by a .dompl package."
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn install_unpacked_package(
+    staged_dir: &Path,
+    id: &str,
+    file_hash: &str,
+) -> Result<serde_json::Value, String> {
+    let parsed_id = PluginId::parse(id.to_string())?;
+    check_third_party_import_id_allowed(parsed_id.as_str())?;
+    let source = absolutize(staged_dir)?;
+    if let Err(reason) = compat_check(manifest_min_codeterm(&source).as_deref()) {
+        return Err(format!("plugin '{parsed_id}' {reason}"));
+    }
+    let version = manifest_version(&source).ok().flatten();
+    let record = InstallRecord {
+        id: parsed_id.to_string(),
+        version: version.clone(),
+        source: InstallSource::Dir {
+            path: format!("dompl:{file_hash}"),
+        },
+        installed_at: now_rfc3339(),
+        last_change: Some(last_change_for_install(version, None)),
+    };
+    let before = manifest_version(&plugin_dir(&parsed_id)).ok().flatten();
+    let result = install_from_dir(&source, parsed_id.as_str(), Some(&record));
+    audit_plugin_result(
+        "install",
+        Some(parsed_id.as_str()),
+        None,
+        before,
+        record.version.clone(),
+        &result,
+    );
+    result?;
+    let reload_required = manifest_requires_reload(&plugin_dir(&parsed_id));
+    Ok(serde_json::json!({
+        "ok": true,
+        "id": parsed_id.as_str(),
+        "path": plugin_dir(&parsed_id).display().to_string(),
+        "reload_required": reload_required,
+    }))
+}
+
 pub(super) fn install_command(
     id: Option<String>,
     from_dir: Option<String>,

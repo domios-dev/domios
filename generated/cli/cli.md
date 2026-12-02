@@ -3830,11 +3830,25 @@ Configure plugin settings. Non-secret fields use the comment-preserving config.y
 - `--set` — Set a field: --set key=value (repeatable)
 - `--values-json` — Set multiple fields from a JSON object (named --values-json so it does not collide with the global --json output flag)
 
+#### `domios plugin export`
+
+Export an installed plugin as a portable `.dompl` package archive
+
+- `<id>` — Installed plugin id to export
+- `--out` — Output `.dompl` file path (defaults to `./<id>.dompl` in the current directory)
+
 #### `domios plugin get`
 
 Show a plugin's agent-facing config and guidance: its config.yaml, settings schema, secret field presence, configHelp, agent verbs, agent guide, and installed/configured/reload state
 
 - `<id>`
+
+#### `domios plugin import`
+
+Preview or install a portable `.dompl` plugin package (requires explicit owner consent with `--accept`)
+
+- `--accept` — Confirm and install the validated plugin (owner-only; agents can preview but never accept)
+- `<file>` — Path to the `.dompl` package file
 
 #### `domios plugin install`
 

@@ -243,7 +243,7 @@ const SKILL_PREVIEW_MAX_CHARS: usize = 600;
 
 /// Extracts the opening lines of a bundled `SKILL.md` for package import previews,
 /// honoring the same size ceiling as `read_app_docs`.
-pub(super) fn skill_doc_preview_from_bytes(bytes: &[u8]) -> Option<String> {
+pub(crate) fn skill_doc_preview_from_bytes(bytes: &[u8]) -> Option<String> {
     if bytes.len() as u64 > MAX_SKILL_DOC_BYTES {
         return None;
     }

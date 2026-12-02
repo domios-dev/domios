@@ -262,6 +262,8 @@ export function StorePluginsTab({
   onAddChannelOpenChange,
   onAddChannel,
   appsData,
+  onExportPlugin,
+  exportingPluginId,
 }: {
   entries: readonly CatalogEntry[];
   filter: CatalogFilter;
@@ -291,6 +293,8 @@ export function StorePluginsTab({
   onAddChannelOpenChange: (open: boolean) => void;
   onAddChannel: (input: { name: string; url: string }) => Promise<boolean>;
   appsData?: StoreAppsData;
+  onExportPlugin?: (entry: CatalogEntry) => void;
+  exportingPluginId?: string | null;
 }) {
   const updatePanel = useOptionalUpdatePanel();
   const descriptors = useAgentDescriptors();
@@ -945,6 +949,16 @@ export function StorePluginsTab({
         testId={selectedEntry ? "extensions-plugin-detail" : "extensions-detail-error"}
         dataAttributes={selectedEntry ? { "data-plugin-id": selectedEntry.id } : undefined}
         primaryAction={selectedEntry ? selectedPrimaryAction : null}
+        secondaryActions={
+          selectedEntry?.installed && !selectedEntry.dev && onExportPlugin
+            ? [{
+                label: exportingPluginId === selectedEntry.id ? "Exporting…" : "Export .dompl",
+                testId: "store-sheet-plugin-export",
+                disabled: selectedBusy || exportingPluginId !== null,
+                onClick: () => onExportPlugin(selectedEntry),
+              }]
+            : undefined
+        }
         activeTab={selectedEntry ? sheetTab : undefined}
         onActiveTabChange={selectedEntry ? setSheetTab : undefined}
         description={selectedEntry ? pluginOverviewDescription(selectedEntry) : null}

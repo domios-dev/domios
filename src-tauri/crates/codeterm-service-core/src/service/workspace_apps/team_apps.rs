@@ -359,7 +359,7 @@ pub(super) fn run_bundled_app_setup(
     run_bundled_app_setup_with_timeout(app_dir, setup, SETUP_TIMEOUT)
 }
 
-pub(super) fn safe_stage_path(root: &Path, relative: &str) -> Result<PathBuf, WorkspaceAppError> {
+pub(crate) fn safe_stage_path(root: &Path, relative: &str) -> Result<PathBuf, WorkspaceAppError> {
     if relative.is_empty()
         || relative.starts_with('/')
         || relative.ends_with('/')
