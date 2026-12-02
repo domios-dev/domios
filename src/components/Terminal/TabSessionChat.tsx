@@ -138,6 +138,7 @@ import { requestChatMessageReveal } from "../../lib/chatMessageReveal";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { useRemoteViewerConnection, type RemoteViewerConnection } from "./useRemoteViewerConnection";
 import { webRequestContext } from "../../lib/webApi";
+import { PtyChatMidSessionCard, PtyChatReceipt, usePtyChatComposerPlaceholder, type PtyChatActions } from "./PtyPromptCard";
 interface Props {
   inputStatus?: ReactNode;
   frozenRestore?: RestoreStageView;
@@ -145,6 +146,7 @@ interface Props {
   api?: ApiConfig;
   onError?: (msg: string) => void;
   onOpenTerminalFallback?: () => void;
+  ptyActions?: PtyChatActions;
   uiFontScale?: number;
   isVisible?: boolean;
   sessionActive?: boolean;
@@ -154,16 +156,7 @@ interface Props {
   chatBackend?: boolean;
 }
 
-const DISABLED_PLAN_API: ApiConfig = {
-  mesh_tailnet_host: null,
-  cors_allow_origins: [],
-  preview_secret_paths: [],
-  enabled: false,
-  host: "127.0.0.1",
-  port: 0,
-  token: null,
-  cors: false,
-};
+const DISABLED_PLAN_API: ApiConfig = { mesh_tailnet_host: null, cors_allow_origins: [], preview_secret_paths: [], enabled: false, host: "127.0.0.1", port: 0, token: null, cors: false };
 
 const CHAT_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -187,6 +180,7 @@ function TabSessionChatBody({
   api,
   onError,
   onOpenTerminalFallback,
+  ptyActions,
   uiFontScale,
   isVisible = true,
   sessionActive,
@@ -899,6 +893,7 @@ function TabSessionChatBody({
     [allMessages, runtime.state?.state],
   );
 
+  const ptyComposerPlaceholder = usePtyChatComposerPlaceholder(tabId);
   const setupState = (<ChatSetupState
           visible={isActive}
           frozenRestore={frozenRestore}
@@ -913,6 +908,8 @@ function TabSessionChatBody({
           onEscape={focusComposer}
           onRetry={retryAttachment}
           onOpenTerminal={effectiveChatBackend ? undefined : onOpenTerminalFallback}
+          ptyActions={effectiveChatBackend ? undefined : ptyActions}
+          binaryName={descriptor?.cli_binary ?? null}
           lock={tabLock}
           inLog={setupInLog}
         />);
@@ -1065,6 +1062,8 @@ function TabSessionChatBody({
           showRuntime={!restoreLoadRefused && setupView.kind !== "attach_failed" && setupView.kind !== "launch_failed"} />}
         {signInState && signIn === "inline" && <AccountRuntimeLoginActions tab={tab} key={`${tabId}:${signInState.epoch}`} variant="inline" tabId={tabId} state={signInState}
           iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
+        <PtyChatReceipt tabId={tabId} visible={setupView.kind === "none"} />
+        <PtyChatMidSessionCard tab={tab} providerName={provider?.displayName ?? "The agent"} onOpenTerminal={effectiveChatBackend ? undefined : (ptyActions?.onOpenTerminalView ?? onOpenTerminalFallback)} />
         {setupInLog && setupState}
         </div>
       </div>
@@ -1155,7 +1154,7 @@ function TabSessionChatBody({
         {tab && !signInState && <AccountTransitionActions tab={tab}/>}
         {conciergeHint && <ConciergeChatHint friendship={conciergeHint.friendship_id} />}
         {showChatComposer && <ChatComposer
-          idlePlaceholder={signInState ? "Sign in to start" : undefined}
+          idlePlaceholder={ptyComposerPlaceholder ?? (signInState ? "Sign in to start" : undefined)}
           tabId={tabId}
           tabProvider={tabProvider}
           isActive={isActive}
@@ -1177,7 +1176,7 @@ function TabSessionChatBody({
           updateOptimistic={updateOptimistic}
           observeChatSendStatus={observeChatSendStatus}
           showComposerError={showComposerError}
-          sendUnavailableReason={remoteChat.sendUnavailableReason}
+          sendUnavailableReason={remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder}
         />}
       </>
       )}

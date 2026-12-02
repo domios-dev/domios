@@ -541,5 +541,7 @@
   "src/lib/workspaceAppsSidebarModel.test.ts",
   "packages/chat-ui/src/blocks/CanvasBoardSurface.test.tsx",
   "apps/canvas/src/canvasAppPort.test.ts",
-  "apps/canvas/src/CanvasApp.test.tsx"
+  "apps/canvas/src/CanvasApp.test.tsx",
+  "src/lib/ptyStartupPromptState.test.ts",
+  "src/components/Terminal/PtyPromptFlow.test.tsx"
 ]

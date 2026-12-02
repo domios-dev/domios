@@ -46,8 +46,12 @@ import { TabSessionChat } from "./TabSessionChat";
 import { useManagedTerminal } from "./useManagedTerminal";
 import { ManagedTabBar } from "./ManagedTabBar";
 import { managedTabPresentation } from "../../lib/managedTab";
-import { isTabUiModeEvent, type TabUiMode } from "../../lib/chatUiMode";
+import { emitTabUiMode, isTabUiModeEvent, type TabUiMode } from "../../lib/chatUiMode";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
+import { PtyPromptStrip } from "./PtyPromptStrip";
+import { usePtyStartupPromptController } from "./usePtyStartupPrompt";
+import { recordPtyPromptManualViewSwitch } from "../../lib/ptyStartupPromptStore";
+import { useProviderSwitchDialog } from "../Sidebar/ProviderSwitchDialog";
 import type { ApiConfig, TabStatus, ThemeConfig, FontConfig, TerminalConfigSettings } from "../../lib/types";
 import { getResizeClientId } from "../../lib/resizeOwner";
 import { relayTarget } from "../../lib/webApi";
@@ -141,6 +145,20 @@ export const TerminalTab = memo(function TerminalTab({
   }, [tabId, chatCapable, userModeOverride]);
   const [preferredUiMode, setUiMode] = useState<TabUiMode>(computeMode);
   const uiMode = wakingTranscript && userModeOverride === null ? "chat" : preferredUiMode;
+  const ptyAutoSwitchedRef = useRef(false);
+  const handlePtyAutoSwitchView = useCallback((next: TabUiMode) => {
+    ptyAutoSwitchedRef.current = true;
+    setTerminalFallbackOpen(false);
+    setUiMode(next === "chat" && !chatCapable ? "terminal" : next);
+  }, [chatCapable]);
+  const ptyPrompt = usePtyStartupPromptController({
+    tabId,
+    tab,
+    descriptor: agentDescriptor,
+    currentView: uiMode,
+    onAutoSwitchView: handlePtyAutoSwitchView,
+  });
+  const { openProviderSwitch, providerSwitchDialog } = useProviderSwitchDialog(tab ?? null);
   const chatActivated = useRef(false);
   if (uiMode === "chat") chatActivated.current = true;
   const [keptFailureKey, setKeptFailureKey] = useState<string | null>(null);
@@ -282,11 +300,16 @@ export const TerminalTab = memo(function TerminalTab({
   const FB_SHADOW = "0 24px 64px rgba(0,0,0,0.5)";
 
   useEffect(() => {
+    if (ptyAutoSwitchedRef.current && userModeOverride === null) {
+      if (!chatCapable) setUiMode("terminal");
+      return;
+    }
     const desired = computeMode();
     setUiMode((mode) => (mode === desired ? mode : desired));
-  }, [computeMode]);
+  }, [computeMode, chatCapable, userModeOverride]);
 
   useEffect(() => listenClientTabUiMode(tabId, (mode) => {
+    recordPtyPromptManualViewSwitch(tabId, mode);
     setUserModeOverride(mode);
     setUiMode(mode === "chat" && !chatCapable ? "terminal" : mode);
   }), [tabId, chatCapable]);
@@ -298,7 +321,9 @@ export const TerminalTab = memo(function TerminalTab({
     let disposed = false;
     void listen<{ tab_id: string; enabled: boolean }>("tab-chat-view", (event) => {
       if (event.payload.tab_id !== tabId) return;
-      setClientTabUiMode(tabId, event.payload.enabled ? "chat" : "terminal");
+      const requested = event.payload.enabled ? "chat" : "terminal";
+      recordPtyPromptManualViewSwitch(tabId, requested);
+      setClientTabUiMode(tabId, requested);
     }).then((un) => {
       if (disposed) un();
       else unlisten = un;
@@ -319,6 +344,7 @@ export const TerminalTab = memo(function TerminalTab({
       if (event.detail.tabId !== tabId) return;
       setTerminalFallbackOpen(false);
       const requested = event.detail.mode;
+      recordPtyPromptManualViewSwitch(tabId, requested);
       setUserModeOverride(requested);
       setClientTabUiMode(tabId, requested);
       if (requested === "chat" && !chatCapable) {
@@ -361,6 +387,17 @@ export const TerminalTab = memo(function TerminalTab({
     onInputData: completion.feedInput,
   });
 
+  const showPtyStrip = !isChatBackend && uiMode === "terminal" && !fallbackChat && ptyPrompt.stripKind !== null;
+  const ptyPromptTerminalVisible = ptyPrompt.phase === "startup_waiting" || ptyPrompt.phase === "startup_timeout";
+  const useGridFrame = showPtyStrip || showTerminalKeyBar;
+  const terminalFrameGridClass = showPtyStrip
+    ? showTerminalKeyBar
+      ? "absolute inset-0 grid grid-rows-[36px_minmax(0,1fr)_auto] overflow-hidden"
+      : "absolute inset-0 grid grid-rows-[36px_minmax(0,1fr)] overflow-hidden"
+    : showTerminalKeyBar
+      ? "absolute inset-0 grid grid-rows-[minmax(0,1fr)_auto] overflow-hidden"
+      : "absolute";
+
   useLayoutEffect(() => {
     if (!terminalLayoutRequired(isVisible, terminalVisible, termReady)) return;
     const term = termRef.current;
@@ -368,7 +405,7 @@ export const TerminalTab = memo(function TerminalTab({
     refitAndCommitResize();
     const viewSwitch = document.activeElement?.closest(".ct-tab-view-switch");
     if (frameReady && !questionInOverlay && viewSwitch?.getAttribute("data-tab-id") !== tabId) term.focus();
-  }, [terminalVisible, isVisible, showTerminalKeyBar, termReady, frameReady, termRef, refitAndCommitResize, questionInOverlay, tabId]);
+  }, [terminalVisible, isVisible, showTerminalKeyBar, showPtyStrip, termReady, frameReady, termRef, refitAndCommitResize, questionInOverlay, tabId]);
 
   useLayoutEffect(() => {
     if (questionInOverlay) fallbackCloseRef.current?.focus();
@@ -476,6 +513,11 @@ export const TerminalTab = memo(function TerminalTab({
       console.warn("restart_agent_tab failed:", e),
     );
   }, [tabId]);
+  const ptyActions = useMemo(() => ({
+    onOpenTerminalView: () => emitTabUiMode(tabId, "terminal"),
+    onRetryAgent: retryAgent,
+    onUseAnotherProvider: tab?.agent_type ? () => openProviderSwitch(tab.agent_type!) : undefined,
+  }), [tabId, retryAgent, tab?.agent_type, openProviderSwitch]);
   const startFreshAgent = useCallback(() => {
     const workspaceId = tab?.workspace_id ?? activeWorkspaceId;
     if (!workspaceId) return;
@@ -557,29 +599,26 @@ export const TerminalTab = memo(function TerminalTab({
 
       {/* Keep the xterm mount node stable. xterm is opened once into containerRef; remounting that node breaks viewport sizing. */}
       <div
-        className={showTerminalKeyBar
-          ? "absolute inset-0 grid grid-rows-[minmax(0,1fr)_auto] overflow-hidden"
-          : "absolute"
-        }
+        className={terminalFrameGridClass}
         data-testid="terminal-frame"
         data-terminal-visible={terminalVisible ? "true" : "false"}
         data-terminal-ready={frameReady && terminalIoReady && terminalVisible && isVisible && !lock.locked}
         aria-busy={!terminalIoReady}
         style={{
-          top: showTerminalKeyBar
+          top: useGridFrame
             ? undefined
             : mobileSheet
               ? `calc(${SHEET_TOP} + ${SHEET_HEADER})`
               : fallbackChat ? `calc(${FB_TOP} + ${FB_HEADER})` : 0,
-          right: showTerminalKeyBar ? undefined : fallbackChat ? (mobileSheet ? 10 : FB_SIDE) : 0,
-          bottom: showTerminalKeyBar
+          right: useGridFrame ? undefined : fallbackChat ? (mobileSheet ? 10 : FB_SIDE) : 0,
+          bottom: useGridFrame
             ? undefined
             : mobileSheet
               ? `calc(0.75rem + ${SHEET_FOOTER})`
               : fallbackChat
                 ? "var(--ct-composer-height, 0px)"
                 : 0,
-          left: showTerminalKeyBar ? undefined : fallbackChat ? (mobileSheet ? 10 : FB_SIDE) : 0,
+          left: useGridFrame ? undefined : fallbackChat ? (mobileSheet ? 10 : FB_SIDE) : 0,
           height: undefined,
           borderRadius: mobileSheet ? 0 : fallbackChat ? "0 0 14px 14px" : 0,
           border: fallbackChat
@@ -599,22 +638,32 @@ export const TerminalTab = memo(function TerminalTab({
               : undefined,
         }}
       >
+        {showPtyStrip && ptyPrompt.stripKind ? (
+          <PtyPromptStrip
+            kind={ptyPrompt.stripKind}
+            providerName={ptyPrompt.providerName}
+            onRetry={readOnly ? undefined : retryAgent}
+            onUseAnotherProvider={readOnly || !tab?.agent_type ? undefined : () => openProviderSwitch(tab.agent_type!)}
+          />
+        ) : null}
         {/* Padding lives on this frame, not on the xterm parent: FitAddon sizes
             rows from the mount node's box and is blind to the parent's own padding. */}
         <div
-          className={showTerminalKeyBar
+          className={useGridFrame
             ? "relative min-h-0 min-w-0 overflow-hidden"
             : "absolute inset-0 overflow-hidden"
           }
           style={{
             padding: fallbackChat || showTerminalKeyBar ? 8 : 0,
-            paddingTop: terminalContentTopInset({
-              terminalMode: uiMode === "terminal",
-              touchUi,
-              fallbackChat,
-              keyBar: showTerminalKeyBar,
-            }),
-            opacity: shell.overlayVisible ? 0 : 1,
+            paddingTop: showPtyStrip
+              ? 6
+              : terminalContentTopInset({
+                  terminalMode: uiMode === "terminal",
+                  touchUi,
+                  fallbackChat,
+                  keyBar: showTerminalKeyBar,
+                }),
+            opacity: shell.overlayVisible && !ptyPromptTerminalVisible ? 0 : 1,
             transition: "opacity 0.3s ease-in",
             background: terminalBackground,
           }}
@@ -667,7 +716,7 @@ export const TerminalTab = memo(function TerminalTab({
       )}
 
       {chatActivated.current && (
-        <div className="absolute inset-0" hidden={uiMode !== "chat"} inert={uiMode !== "chat"} style={{ zIndex: 2 }}>
+        <div className="absolute inset-0 ct-view-crossfade" hidden={uiMode !== "chat"} inert={uiMode !== "chat"} style={{ zIndex: 2 }}>
           <TabSessionChat
             tabId={tabId}
             api={api}
@@ -677,6 +726,7 @@ export const TerminalTab = memo(function TerminalTab({
             inputStatus={inputFailureLine}
             frozenRestore={frozenRestore}
             onOpenTerminalFallback={openTerminalFallback}
+            ptyActions={ptyActions}
           />
         </div>
       )}
@@ -819,7 +869,7 @@ export const TerminalTab = memo(function TerminalTab({
       </div>
 
       {/* Loading overlay */}
-      {!isChatBackend && terminalVisible && !(tab?.boot_stage === "awaiting_owner_prompt" && tab.pending_prompt) && <TabBootOverlay
+      {!isChatBackend && terminalVisible && !ptyPromptTerminalVisible && !(tab?.boot_stage === "awaiting_owner_prompt" && tab.pending_prompt) && <TabBootOverlay
         tabId={tabId}
         view={bootOverlay}
         workspace={tabWorkspace}
@@ -831,6 +881,7 @@ export const TerminalTab = memo(function TerminalTab({
         {...newSessionAction}
         onKeepShell={keepShell}
       />}
+      {providerSwitchDialog}
 
       {/* Context menu */}
       {contextMenu && (
