@@ -12,10 +12,12 @@ export interface DeliveryProjectionMemory {
   /** Sends whose wait behind a turn ended; they keep their send-time slot. */
   released: Set<string>;
   pending: Map<string, EnrichedChatEntry>;
+  /** Re-keyed entries reused across renders while their source entry and attachment names stay identical. */
+  stabilized: Map<string, { source: EnrichedChatEntry; namesKey: string; entry: EnrichedChatEntry }>;
 }
 
 export function createDeliveryProjectionMemory(key: string): DeliveryProjectionMemory {
-  return { key, seen: new Set(), queued: new Set(), turnEnds: new Map(), turnRunning: false, released: new Set(), pending: new Map() };
+  return { key, seen: new Set(), queued: new Set(), turnEnds: new Map(), turnRunning: false, released: new Set(), pending: new Map(), stabilized: new Map() };
 }
 
 // The turn it queued behind ends first; queued input is submitted then, so only a
@@ -77,13 +79,29 @@ export function stableDeliveryEntries(
     present.add(send.id);
     const names = Object.values(send.draft?.capsules ?? {}).filter(capsule => capsule.path && capsule.displayName)
       .map(capsule => [capsule.path, capsule.displayName!] as const);
-    const msg = entry.msg.id === send.id && !names.length ? entry.msg : { ...entry.msg, id: send.id,
-      sourceMessageId: entry.msg.sourceMessageId ?? entry.msg.id, ...(names.length ? { attachmentNames: Object.fromEntries(names) } : {}) };
-    const stable = msg === entry.msg ? entry : { ...entry, msg, item: { kind: "message" as const, message: msg } };
+    const namesKey = names.length ? JSON.stringify(names) : "";
+    let stable: EnrichedChatEntry;
+    if (entry.msg.id === send.id && !names.length) {
+      stable = entry;
+      memory.stabilized.delete(send.id);
+    } else {
+      const prior = memory.stabilized.get(send.id);
+      if (prior && prior.source === entry && prior.namesKey === namesKey) {
+        stable = prior.entry;
+      } else {
+        const msg = { ...entry.msg, id: send.id,
+          sourceMessageId: entry.msg.sourceMessageId ?? entry.msg.id, ...(names.length ? { attachmentNames: Object.fromEntries(names) } : {}) };
+        stable = { ...entry, msg, item: { kind: "message" as const, message: msg } };
+        memory.stabilized.set(send.id, { source: entry, namesKey, entry: stable });
+      }
+    }
     if (entry.msg.id === send.id && entry.msg.sourceMessageId == null) memory.pending.set(send.id, stable);
     else memory.pending.delete(send.id);
     return stable;
   });
+  for (const id of memory.stabilized.keys()) {
+    if (!present.has(id)) memory.stabilized.delete(id);
+  }
   const byId = new Map(reconciled.map(send => [send.id, send]));
   for (const [id, entry] of memory.pending) {
     const send = byId.get(id);

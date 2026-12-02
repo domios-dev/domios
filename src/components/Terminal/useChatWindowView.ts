@@ -23,14 +23,17 @@ import {
   type TranscriptAuthority,
   type TranscriptOrder,
 } from "@codeterm/chat-core";
-import { type EnrichmentCache } from "./chatEnrichment";
+import { createEnrichmentCache, type EnrichmentCache } from "./chatEnrichment";
 import {
   CHAT_HISTORY_ENRICH_BATCH,
   enrichNextHistoryBatch,
   enrichTimelineViewportFirst,
   priorityViewportRange,
   scheduleIdleWork,
+  type MountedEnrichRange,
 } from "./chatViewportEnrichment";
+import { getPersistedChatScrollState } from "./chatViewport";
+import { initialChatScrollAnchor } from "./chatScrollMemory";
 import { chatWindowRows } from "./chatWindowRowsModel";
 import { CHAT_PAGE_SIZE, CHAT_READING_SIZE, conversationEntries, earlierMessageLabel, revealEarlierMessages, revealNewerMessages } from "./chatPagingModel";
 import {
@@ -84,6 +87,7 @@ export function useChatWindowView({
   hostRows,
   transcriptOrder,
   liveToolsScope = null,
+  mountedRangeKeysRef,
 }: {
   tabId: string;
   cwd?: string | null;
@@ -91,6 +95,7 @@ export function useChatWindowView({
   hostRows?:readonly NormalizedChatMessage[];
   transcriptOrder?: TranscriptOrder;
   liveToolsScope?: string | null;
+  mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
   agentSessionId?: string | null;
   windowKey: string;
   transcript: TranscriptState;
@@ -169,14 +174,11 @@ export function useChatWindowView({
 
   // Both layers reuse prior objects for unchanged messages so MessageBubble
   // memo keeps skipping untouched bubbles on every streamed chunk.
-  const enrichmentCacheRef = useRef<EnrichmentCache>(new WeakMap());
+  const enrichmentCacheRef = useRef<EnrichmentCache>(createEnrichmentCache());
   const [historyEnrichRevision, setHistoryEnrichRevision] = useState(0);
   const gaps = useChatHistoryGaps(windowKey, loadHistoryPage, cwd);
   const visibleMessages = useVisibleChatTools(allMessages, liveToolsScope);
-  const reducedTimeline = useMemo(
-    () => reduceToolEvents(visibleMessages, cwd, liveToolsScope !== null),
-    [visibleMessages, cwd, liveToolsScope],
-  );
+  const reducedTimelineRef = useRef<TimelineItem[] | undefined>(undefined);
   const committedStartRef = useRef<ChatWindowAnchorIdentity | null>(null);
   const anchorIdentityRef = useRef<ChatWindowAnchorIdentity | null>(null);
   const startWindowKeyRef = useRef(windowKey);
@@ -184,7 +186,16 @@ export function useChatWindowView({
     startWindowKeyRef.current = windowKey;
     committedStartRef.current = null;
     anchorIdentityRef.current = null;
+    reducedTimelineRef.current = undefined;
   }
+  const reducedTimeline = useMemo(() => {
+    const stabilized = stabilizeTimelineItems(
+      reducedTimelineRef.current,
+      reduceToolEvents(visibleMessages, cwd, liveToolsScope !== null),
+    );
+    reducedTimelineRef.current = stabilized;
+    return stabilized;
+  }, [visibleMessages, cwd, liveToolsScope]);
   const priorityMessageIds = useMemo(() => {
     const ids = new Set<string>();
     for (const send of liveSends) {
@@ -193,9 +204,16 @@ export function useChatWindowView({
     }
     return ids;
   }, [liveSends]);
+  const mountedRange = mountedRangeKeysRef?.current?.key === windowKey ? mountedRangeKeysRef.current : null;
+  const persistedAnchor = mountedRange == null && !followTailRef.current
+    ? initialChatScrollAnchor(getPersistedChatScrollState(windowKey)).anchor
+    : null;
   const priorityRange = priorityViewportRange(reducedTimeline, {
     anchorKey: followTailRef.current ? null : (anchorKey ?? anchorIdentityRef.current?.sourceId ?? null),
     startAnchorKey: followTailRef.current ? null : (committedStartRef.current?.sourceId ?? null),
+    mountedStartKey: mountedRange?.startKey ?? persistedAnchor?.key ?? null,
+    mountedEndKey: mountedRange?.endKey ?? null,
+    includeTail: followTailRef.current || Boolean(mountedRange?.atTail),
     windowSize,
   });
   const viewportEnrichment = useMemo(
@@ -464,6 +482,14 @@ export function useChatWindowView({
     updateChatSendContent(tabId, id, content);
   }, [tabId]);
 
+  const loadHistoryGap = useLatestCallback(async (message: NormalizedChatMessage) => {
+    const signal = pagingLifetimeRef.current?.signal;
+    if (!signal) return;
+    followTailRef.current = false;
+    const count = await gaps.load(message, signal);
+    if (!signal.aborted && count > 0) setWindowSize(Math.min(CHAT_READING_SIZE, windowSize + count));
+  }, [followTailRef, gaps.load, windowSize]);
+
   return {
     addOptimistic,
     compactionFailure: compaction.failure ? `Compaction history could not be saved: ${compaction.failure}` : undefined,
@@ -477,13 +503,7 @@ export function useChatWindowView({
     hiddenMessageCount,
     olderMessageLabel,
     historyGapLabel: gaps.label,
-    loadHistoryGap: async (message: NormalizedChatMessage) => {
-      const signal = pagingLifetimeRef.current?.signal;
-      if (!signal) return;
-      followTailRef.current = false;
-      const count = await gaps.load(message, signal);
-      if (!signal.aborted && count > 0) setWindowSize(Math.min(CHAT_READING_SIZE, windowSize + count));
-    },
+    loadHistoryGap,
     newerMessageCount: windowProjection.newerCount,
     loadOlder,
     setHistoryReading,

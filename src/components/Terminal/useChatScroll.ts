@@ -117,6 +117,8 @@ export function useChatScroll({
   const prependSnapshotRef = useRef<PendingPrependSnapshot | null>(null);
   const prependVersionRef = useRef(prependVersion);
   prependVersionRef.current = prependVersion;
+  const messageCountRef = useRef(messageCount);
+  messageCountRef.current = messageCount;
   const lastViewportRef = useRef<ChatViewportGeometry>({
     scrollTop: initial.top, scrollHeight: 0, clientHeight: 0,
   });
@@ -213,13 +215,13 @@ export function useChatScroll({
 
   const pinToBottom = useCallback(() => {
     const el = scrollRef.current;
-    if (!el || !active || !isChatScrollReady("pinned", loading, messageCount) || userScrollingRef.current) return;
+    if (!el || !active || !isChatScrollReady("pinned", loading, messageCountRef.current) || userScrollingRef.current) return;
     const wasPinned = modeRef.current === "pinned";
     writeScrollTop(el, chatLayoutScrollTarget("pinned", el, null));
     setMode("pinned", el, "pin");
     if (wasPinned && newerRef.current.count > 0) onModeChangeRef.current?.("pinned");
     setShowScrollDown(false);
-  }, [active, loading, messageCount, setMode, userScrollingRef, writeScrollTop]);
+  }, [active, loading, setMode, userScrollingRef, writeScrollTop]);
 
   const scrollToBottom = useCallback(() => {
     if (userScrollingRef.current) {
