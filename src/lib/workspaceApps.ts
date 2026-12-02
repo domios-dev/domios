@@ -18,6 +18,8 @@ import type {
   RevealWorkspaceAppPathResult,
   SaveWorkspaceAppRequest,
   SavedWorkspaceApp,
+  WorkspaceAppInspectFramePayload,
+  WorkspaceAppInspectResultPayload,
   WorkspaceAppStateResponse,
   WorkspaceAppUpdatedEvent,
   WorkspaceAppsChangedEvent,
@@ -1154,4 +1156,20 @@ export function dropWorkspaceAppFiles(
     dropId: options?.dropId,
     maxBytes: options?.maxBytes,
   });
+}
+
+export function updateWorkspaceAppInspectFrame(
+  appId: string,
+  payload: WorkspaceAppInspectFramePayload,
+): Promise<void> {
+  const client = resolveWorkspaceAppsClient(null);
+  return client.updateInspectFrame ? client.updateInspectFrame(appId, payload) : Promise.resolve();
+}
+
+export function submitWorkspaceAppInspectResult(
+  appId: string,
+  payload: WorkspaceAppInspectResultPayload,
+): Promise<void> {
+  const client = resolveWorkspaceAppsClient(null);
+  return client.submitInspectResult ? client.submitInspectResult(appId, payload) : Promise.resolve();
 }

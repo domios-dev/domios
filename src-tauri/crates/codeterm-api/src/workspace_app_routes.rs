@@ -12,12 +12,13 @@ use axum::{
 use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
-        app_server, BindWorkspaceAppRequest, DropError, ForkWorkspaceAppRequest,
+        app_server, BindWorkspaceAppRequest, DropError, ForkWorkspaceAppRequest, InspectAppQuery,
         InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
         OpenWorkspaceAppRequest, PostWorkspaceAppBody, RevealPathError, SaveWorkspaceAppRequest,
-        SetWorkspaceAppOpenHandlesRequest, UninstallWorkspaceAppRequest,
-        UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
-        DOMAPP_MAX_UPLOAD_BODY_BYTES,
+        SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest,
+        UninstallWorkspaceAppRequest, UpdateInspectFrameRequest, UpdateWorkspaceAppStateBody,
+        WorkspaceAppError, WorkspaceAppSource, DOMAPP_MAX_UPLOAD_BODY_BYTES,
+        MAX_INSPECT_RESULT_BODY_BYTES,
     },
 };
 
@@ -38,6 +39,12 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/local-origin", get(local_origin))
         .route("/api/apps/{app_id}/reveal-path", post(reveal_app_path))
         .route("/api/apps/{app_id}/drop-files", post(drop_app_files))
+        .route("/api/apps/{app_id}/inspect-frame", post(update_inspect_frame))
+        .route(
+            "/api/apps/{app_id}/inspect-result",
+            post(submit_inspect_result)
+                .layer(DefaultBodyLimit::max(MAX_INSPECT_RESULT_BODY_BYTES)),
+        )
         .route_layer(middleware::from_fn(local_owner_only));
 
     let owner_routes = Router::new()
@@ -89,6 +96,7 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/apps/{app_id}/state",
             get(get_app_state).post(update_app_state),
         )
+        .route("/api/apps/{app_id}/inspect", get(inspect_app))
         .route("/api/apps/{app_id}/backend-logs", get(get_backend_logs))
         .route("/api/apps/{app_id}/reload", post(reload_app))
         .route("/api/apps/{app_id}", delete(close_app))
@@ -527,6 +535,49 @@ async fn get_app_state(
             .get_state(&svc, tab_id.as_deref(), &app_id)
     })
     .await
+}
+
+async fn inspect_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+    Query(query): Query<InspectAppQuery>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    state
+        .svc
+        .workspace_apps()
+        .inspect(&state.svc, tab_id.as_deref(), &app_id, query)
+        .await
+        .map(Json)
+        .map_err(map_error)
+}
+
+async fn update_inspect_frame(
+    State(state): State<AppState>,
+    Path(app_id): Path<String>,
+    Json(body): Json<UpdateInspectFrameRequest>,
+) -> RouteResult {
+    state
+        .svc
+        .workspace_apps()
+        .update_inspect_frame(&app_id, body)
+        .map_err(map_error)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn submit_inspect_result(
+    State(state): State<AppState>,
+    Path(app_id): Path<String>,
+    Json(body): Json<SubmitInspectResultRequest>,
+) -> RouteResult {
+    let delivered = state
+        .svc
+        .workspace_apps()
+        .submit_inspect_result(&app_id, body)
+        .map_err(map_error)?;
+    Ok(Json(json!({ "ok": true, "delivered": delivered })))
 }
 
 #[derive(Deserialize)]

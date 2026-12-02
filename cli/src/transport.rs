@@ -243,6 +243,7 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Handles { .. }
         | AppAction::Post { .. }
         | AppAction::State { .. }
+        | AppAction::Inspect { .. }
         | AppAction::Reload { .. }
         | AppAction::Logs { .. }
         | AppAction::Docs { .. }

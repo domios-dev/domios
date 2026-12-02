@@ -31,6 +31,8 @@ domios app logs <APP_ID> --tail 100
 domios app post <APP_ID> '{"cmd":"load","asset":"hero.glb"}'
 domios app post <APP_ID> --handle checkin '{"status":"ready"}'
 domios app state <APP_ID> --json
+domios app inspect <APP_ID>
+domios app inspect <APP_ID> --within slot-S03 --depth 4 --max-lines 80 --json
 domios app save <APP_ID> --slug scene-viewer --title "Scene Viewer" --description "Reusable inspector" --icon box --open-handle checkin --when "inspect 3D model" --cli scene-cli --cli-help "scene-cli --help" --skill scene-viewer
 domios app install scene-viewer --scope team --team <TEAM_ID>
 domios app launch scene-viewer --scope team --team <TEAM_ID>
@@ -156,8 +158,8 @@ In `index.html`, call `fetch("./api/ping").then(r => r.json())`.
 For static `--dir` apps, Domios injects `<script src="/__domios/bridge.js"></script>` into HTML entrypoints automatically, exposing `window.domios` and applying Domios `--ct-*` CSS theme tokens to `:root`.
 
 All `postMessage` frames carry `protocol: "domios.app/1"`:
-- **Host to App:** `theme` (`theme`: `"light" | "dark"`, `vars` containing all active `--ct-*` CSS tokens — synced onto `:root`, `data-ct-theme`, and `colorScheme` with a `domios-theme-change` CustomEvent and `window.domiosApp.getTheme()`), `domios:init` (`appId`, `title`, `controllerTabId`, `openHandles`, `isRemoteMesh`, `theme`), `domios:theme` (`theme`), `domios:message` (`handle`, `sender_tab_id`, `sender_tab_title`, `payload` from `domios app post`), `domios:reveal-result` (`id`, `ok`, `error?`, `message?`), `domios:drag` (`phase`: `"enter" | "over" | "leave"`, frame-relative `x`/`y`, `count`, `kinds` extensions only — no paths), `domios:files` (`ok`, `source`: `"host-inbox" | "html5"`, `dropId?`, `files`, `error?`, `message?`, `totalBytes?`, `maxBytes?`), `domios:files-progress` (`dropId`, `phase`, `fileIndex`, `fileCount`, `fileName`, `bytesCopied`, `totalBytes`, `fileBytesCopied`, `fileTotalBytes`).
-- **App to Host** (host verifies `event.source === iframe.contentWindow`): `domios:ready`, `domios:state` (`state`), `domios:action` (`action`, `payload`), `domios:send` (`text`), `domios:reveal` (`id`, `path`).
+- **Host to App:** `theme` (`theme`: `"light" | "dark"`, `vars` containing all active `--ct-*` CSS tokens — synced onto `:root`, `data-ct-theme`, and `colorScheme` with a `domios-theme-change` CustomEvent and `window.domiosApp.getTheme()`), `domios:init` (`appId`, `title`, `controllerTabId`, `openHandles`, `isRemoteMesh`, `theme`), `domios:theme` (`theme`), `domios:message` (`handle`, `sender_tab_id`, `sender_tab_title`, `payload` from `domios app post`), `domios:inspect` (`requestId`, `within?`, `depth?`, `maxLines?`), `domios:reveal-result` (`id`, `ok`, `error?`, `message?`), `domios:drag` (`phase`: `"enter" | "over" | "leave"`, frame-relative `x`/`y`, `count`, `kinds` extensions only — no paths), `domios:files` (`ok`, `source`: `"host-inbox" | "html5"`, `dropId?`, `files`, `error?`, `message?`, `totalBytes?`, `maxBytes?`), `domios:files-progress` (`dropId`, `phase`, `fileIndex`, `fileCount`, `fileName`, `bytesCopied`, `totalBytes`, `fileBytesCopied`, `fileTotalBytes`).
+- **App to Host** (host verifies `event.source === iframe.contentWindow`): `domios:ready`, `domios:state` (`state`), `domios:action` (`action`, `payload`), `domios:send` (`text`), `domios:reveal` (`id`, `path`), `domios:inspect-result` (`requestId`, `ok`, `snapshot?`, `error?`).
 
 | API | Purpose |
 | --- | --- |
@@ -210,4 +212,53 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 15 -->
+## Inspecting an app
+
+Agents can inspect any running Workspace App's live UI as a bounded accessibility tree — roles, accessible names, values, states, heading levels, `data-agent-id` markers, and rough frame-relative positions — without app-specific glue or crossing the app's origin isolation.
+
+### Mechanism & frame selection
+
+- **Live frame registration:** Mounted local desktop and web Workspace App bridges register their frame with the daemon on mount, report focus and last-active transitions (`POST /api/apps/{app}/inspect-frame`), and unregister on unmount.
+- **Single-target in-frame snapshot via bridge:** When an agent or owner calls `GET /api/apps/{app}/inspect`, the daemon selects the single target frame up front and emits a targeted `workspace-app-inspect-request` event for that frame. That host relays `{ protocol: "domios.app/1", type: "domios:inspect", requestId, within, depth, maxLines }` to its iframe over `postMessage`. The injected `/__domios/bridge.js` builds the bounded snapshot inside the app frame from DOM + ARIA and replies with `domios:inspect-result`; the host verifies `event.source === iframe.contentWindow` and submits the snapshot to `POST /api/apps/{app}/inspect-result`. The host never reads cross-origin DOM directly.
+- **Hidden and presentational filtering:** Elements hidden via `hidden`, `aria-hidden="true"`, `inert`, `<input type="hidden">`, CSS `display: none`, or `visibility: hidden|collapse`, as well as non-rendered tags (`<script>`, `<style>`, `<template>`, `<noscript>`), are skipped. Elements with `role="presentation"` or `role="none"` are omitted while their visible semantic descendants are still traversed. Unnamed, stateless generic wrappers without `data-agent-id` are flattened.
+- **Per-node fields:** Each node carries `role`, `name` (WAI-ARIA accessible name order: `aria-labelledby`, `aria-label`, `<label>`, `alt`, `placeholder`/`title`, visible text), optional `value`, optional active `states` (`checked`, `mixed`, `selected`, `expanded`, `collapsed`, `disabled`, `focused`, `pressed`, `readonly`, `required`, `invalid`, `current`), optional `level` (`h1`–`h6` or `aria-level`), optional `agent_id` (from `data-agent-id`), `bounds` in frame-relative percent (`{ x, y, w, h }`, `0..100`), optional `children`, and optional `folded` (`{ count, expand }`) when truncated by depth or line budget.
+- **Live frames only:** Snapshots are never cached from closed views. When no live frame is registered, the daemon immediately returns `200 OK` with `{ "live": false, "reason": "no_live_frame" }`. If the selected frame does not answer before the bounded failure timeout (2 s), the daemon drops the stale registration and returns `{ "live": false, "reason": "timeout" }`.
+- **Multi-client selection:** When several local clients display the same app simultaneously, the daemon selects the **focused desktop frame** first, otherwise the **most recently active live frame** (`last_active_at`, desktop preferred on tie). Remote Mesh clients are out of scope for live frame inspection.
+
+### CLI & REST
+
+```bash
+domios app inspect <app> [--within <data-agent-id|role:name>] [--depth N] [--max-lines N] [--json]
+```
+
+- **`<app>`:** Running `app_id` (e.g. `app_1a2b3c4d`) or an unambiguous running app `slug` (e.g. `canvas`).
+- **`--within <SELECTOR>`:** Scope output to a subtree by exact `data-agent-id` (optional leading `#`, e.g. `slot-S03` or `#slot-S03`) or `role:name` (case-insensitive name match, e.g. `region:Timeline`).
+- **`--depth <N>`:** Maximum expanded tree depth (default `6`, clamped `1..=20`). Deeper subtrees fold with an omitted count and the exact expand command.
+- **`--max-lines <N>`:** Maximum outline lines / node budget (default `120`, clamped `1..=500`).
+- **`--json`:** Emit the structured JSON snapshot (`live`, `app_id`, `slug`, `title`, `viewport`, `client`, `within`, `matched`, `truncated`, `total_nodes`, `included_nodes`, `warnings`, `tree`, `outline`). When no live frame is open, the CLI exits `0` and prints the honest message (or `{"live":false,...}` with `--json`).
+- **REST:** `GET /api/apps/{app}/inspect?within=...&depth=...&max_lines=...` returns the snapshot; `POST /api/apps/{app}/inspect-frame` and `POST /api/apps/{app}/inspect-result` are local-owner-only internal relay routes (256 KiB hard cap on results) used by Domios UI hosts.
+- **Read-only:** Inspect exposes observation only — no click, focus, or type verbs. Agents act on the app through the app's own CLI (`domios app docs <slug>`).
+
+Example text outline:
+
+```text
+# Video Studio (app_8f2c1a90) — desktop, focused, 1440x900
+toolbar "Playback" [0%,0% 100%x6%]
+  button "Play" [2%,1% 5%x4%]
+  button "Export" [disabled] [91%,1% 7%x4%]
+list "Timeline" #timeline [0%,65% 100%x35%]
+  listitem "S03 · planned · 3.0s" #slot-S03 [selected] [18%,70% 16%x14%]
+    ... (+5 nodes; run: domios app inspect app_8f2c1a90 --within slot-S03)
+
+Warnings (1):
+- unnamed button at [84%,1% 3%x4%]
+```
+
+### Authority, redaction & bounds
+
+- **Same read authority as `domios app state`:** Authorized controllers (owning tab, same-team tab for `team` apps, General tab for `general` apps), Owner UI (local or paired Full-access Owner Mesh), and same-workspace local agent tabs may inspect. Foreign-workspace agent tabs, remote agents, Neighbors, and unauthenticated callers are refused with `403`.
+- **Credential redaction:** Values of `<input type="password">` and any field whose `autocomplete` attribute contains a credential token (`current-password`, `new-password`, `one-time-code`, `cc-number`, `cc-csc`, `cc-exp`, `cc-exp-month`, `cc-exp-year`, `cc-name`, `cc-type`, `webauthn`) are always replaced with `"[redacted]"` inside the app frame before leaving the iframe.
+- **Hard size caps:** In-frame traversal enforces hard ceilings on node count (`500`), depth (`20`), string length (`200` chars), warnings (`50`), and serialized payload (`128 KiB` in-frame; `256 KiB` server-side).
+- **Unnamed-control warnings:** Every visible interactive control (`button`, `link`, `textbox`, `searchbox`, `checkbox`, `radio`, `combobox`, `switch`, `slider`, `spinbutton`, `tab`, `menuitem`, etc.) with an empty accessible name is reported in `warnings` with its role and frame-relative bounds so app authors can add proper labels.
+
+<!-- revision: 16 -->

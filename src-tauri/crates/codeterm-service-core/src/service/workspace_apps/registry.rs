@@ -50,6 +50,7 @@ pub struct WorkspaceAppsRegistry {
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
     watchers: Mutex<Option<watch::AppWatchManager>>,
+    pub(super) inspect: Arc<super::inspect::InspectRelayHub>,
     pub(super) restored: std::sync::atomic::AtomicBool,
 }
 
@@ -248,6 +249,7 @@ impl WorkspaceAppsRegistry {
         };
 
         for id in &closed_ids {
+            self.inspect.clear_app(id);
             self.unregister_app_watch(id);
         }
         for backend in removed_backends {
@@ -1073,6 +1075,7 @@ impl WorkspaceAppsRegistry {
             )));
         };
 
+        self.inspect.clear_app(app_id);
         self.unregister_app_watch(app_id);
         self.stop_capture_for_closed_builtin(svc, &entry.instance);
         if let Some(backend) = entry.backend {
@@ -1144,6 +1147,7 @@ impl WorkspaceAppsRegistry {
         };
         let closed_any = !closed_ids.is_empty();
         for id in &closed_ids {
+            self.inspect.clear_app(id);
             self.unregister_app_watch(id);
         }
 

@@ -539,6 +539,53 @@ fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError>
             path: format!("/api/apps/{}/state", urlencoding::encode(app_id)),
             body: None,
         }),
+        AppAction::Inspect {
+            app,
+            within,
+            depth,
+            max_lines,
+        } => {
+            let trimmed_app = app.trim();
+            if trimmed_app.is_empty() {
+                return Err(CliError::typed(
+                    ErrorCode::InvalidArgument,
+                    "app ID or slug must not be blank",
+                ));
+            }
+            let mut params: Vec<String> = Vec::new();
+            if let Some(sel) = within.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                params.push(format!("within={}", urlencoding::encode(sel)));
+            }
+            if let Some(d) = depth {
+                if *d == 0 || *d > 20 {
+                    return Err(CliError::typed(
+                        ErrorCode::InvalidArgument,
+                        "--depth must be between 1 and 20",
+                    ));
+                }
+                params.push(format!("depth={d}"));
+            }
+            if let Some(m) = max_lines {
+                if *m == 0 || *m > 500 {
+                    return Err(CliError::typed(
+                        ErrorCode::InvalidArgument,
+                        "--max-lines must be between 1 and 500",
+                    ));
+                }
+                params.push(format!("max_lines={m}"));
+            }
+            let base = format!("/api/apps/{}/inspect", urlencoding::encode(trimmed_app));
+            let path = if params.is_empty() {
+                base
+            } else {
+                format!("{base}?{}", params.join("&"))
+            };
+            Ok(AppRequest {
+                method: "GET",
+                path,
+                body: None,
+            })
+        }
         AppAction::Reload { app_id } => Ok(AppRequest {
             method: "POST",
             path: format!("/api/apps/{}/reload", urlencoding::encode(app_id)),
@@ -1042,6 +1089,30 @@ fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
                 format!("controller: {controller}"),
                 format!("state: {state}"),
             ]
+        }
+        AppAction::Inspect { app, .. } => {
+            if value.get("live").and_then(Value::as_bool) != Some(true) {
+                let message = str_field(value, "message")
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("No live frame is currently open for '{app}'."));
+                return vec![message];
+            }
+            let outline: Vec<String> = value
+                .get("outline")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if outline.is_empty() {
+                vec!["(empty accessibility tree)".to_string()]
+            } else {
+                outline
+            }
         }
         AppAction::Reload { app_id } => {
             let id = str_field(value, "app_id").unwrap_or(app_id);

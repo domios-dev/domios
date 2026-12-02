@@ -211,6 +211,7 @@ export function WorkspaceAppView({
       mode,
       surfaceVisible,
       surfaceZIndex,
+      windowFocused,
       pendingIframeRef,
       onPendingReady: () => pendingReadyRef.current(),
       onActiveReady: () => activeReadyRef.current(),

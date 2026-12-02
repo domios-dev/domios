@@ -8,6 +8,8 @@ import {
   normalizeAppPeerId,
   revealWorkspaceAppPath,
   setWorkspaceAppState,
+  submitWorkspaceAppInspectResult,
+  updateWorkspaceAppInspectFrame,
   type ActiveAppInstance,
   type WorkspaceAppDropProgressEvent,
   type WorkspaceAppMessageEvent,
@@ -35,10 +37,16 @@ import {
   buildDomiosFilesMessage,
   buildDomiosFilesProgressMessage,
 } from "./workspaceAppFileDropModel";
+import {
+  createHostInspectRelay,
+  type InspectClientKind,
+  type WorkspaceAppInspectRequestEvent,
+} from "./workspaceAppInspectModel";
 import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
 
 const STATE_DEBOUNCE_MS = 250;
 const STATUS_NOTICE_MS = 3200;
+let nextInspectFrameSeq = 0;
 
 export interface BridgeNotice {
   kind: "info" | "warn";
@@ -50,6 +58,7 @@ export interface WorkspaceAppBridgeOptions {
   mode?: WorkspaceAppWindowMode;
   surfaceVisible?: boolean;
   surfaceZIndex?: number;
+  windowFocused?: boolean;
   pendingIframeRef?: RefObject<HTMLIFrameElement | null>;
   onPendingReady?: () => void;
   onActiveReady?: () => void;
@@ -72,6 +81,8 @@ export function useWorkspaceAppBridge(
   surfaceVisibleRef.current = options?.surfaceVisible ?? true;
   const surfaceZIndexRef = useRef(options?.surfaceZIndex ?? (modeRef.current === "floating" ? 45 : 26));
   surfaceZIndexRef.current = options?.surfaceZIndex ?? (modeRef.current === "floating" ? 45 : 26);
+  const windowFocusedRef = useRef<boolean | undefined>(options?.windowFocused);
+  windowFocusedRef.current = options?.windowFocused;
   const controllerLabelRef = useRef(controllerLabel);
   controllerLabelRef.current = controllerLabel;
   const pendingIframeRef = options?.pendingIframeRef;
@@ -84,6 +95,13 @@ export function useWorkspaceAppBridge(
   const frameGenerationRef = useRef(0);
   const revealGateRef = useRef(createAppRevealGate());
   const dropSeqRef = useRef(0);
+  const inspectFrameIdRef = useRef<string>("");
+  if (!inspectFrameIdRef.current) {
+    nextInspectFrameSeq += 1;
+    inspectFrameIdRef.current = `frame_${nextInspectFrameSeq}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+  const inspectLastActiveRef = useRef<number>(Date.now());
+  const inspectRelayRef = useRef<ReturnType<typeof createHostInspectRelay> | null>(null);
 
   const isRemoteMeshNow = useCallback(
     () => Boolean(peerIdRef.current ?? relayTarget()?.id),
@@ -103,10 +121,11 @@ export function useWorkspaceAppBridge(
     }, STATUS_NOTICE_MS);
   }, []);
 
-  const postToIframe = useCallback((message: unknown) => {
+  const postToIframe = useCallback((message: unknown): boolean => {
     const win = iframeRef.current?.contentWindow;
-    if (!win) return;
+    if (!win) return false;
     win.postMessage(message, appTargetOrigin(appRef.current.serve_url));
+    return true;
   }, []);
 
   const sendInit = useCallback(() => {
@@ -238,6 +257,11 @@ export function useWorkspaceAppBridge(
       const frameEl = iframeRef.current;
       const frameWindow = frameEl?.contentWindow;
       if (!frameWindow || event.source !== frameWindow) return;
+
+      if (type === "domios:inspect-result") {
+        inspectRelayRef.current?.handleFrameResult(data);
+        return;
+      }
 
       if (type === "domios:reveal") {
         const requestId = typeof data.id === "number" && Number.isSafeInteger(data.id) ? data.id : null;
@@ -373,6 +397,143 @@ export function useWorkspaceAppBridge(
       },
     });
   }, [app.app_id, postToIframe]);
+
+  useEffect(() => {
+    const appId = app.app_id;
+    const isRemote = Boolean(explicitPeerId ?? relayTarget()?.id);
+    if (isRemote) {
+      inspectRelayRef.current?.clear();
+      inspectRelayRef.current = null;
+      return;
+    }
+
+    const frameId = inspectFrameIdRef.current;
+    const clientKind: InspectClientKind = nativeBridge.window ? "desktop" : "web";
+    const relay = createHostInspectRelay({
+      appId,
+      frameId,
+      getGeneration: () => frameGenerationRef.current,
+      postToFrame: (message) => postToIframe(message),
+      submitResult: (payload) => submitWorkspaceAppInspectResult(appId, payload),
+    });
+    inspectRelayRef.current = relay;
+
+    const computeFocused = (): boolean => {
+      if (!surfaceVisibleRef.current) return false;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+      if (typeof windowFocusedRef.current === "boolean") return windowFocusedRef.current;
+      return typeof document !== "undefined" && typeof document.hasFocus === "function"
+        ? document.hasFocus()
+        : false;
+    };
+
+    const publishPresence = (touchActivity: boolean) => {
+      const focused = computeFocused();
+      if (touchActivity || focused) {
+        inspectLastActiveRef.current = Date.now();
+      }
+      void updateWorkspaceAppInspectFrame(appId, {
+        frame_id: frameId,
+        action: "upsert",
+        client_kind: clientKind,
+        focused,
+        last_active_at: inspectLastActiveRef.current,
+      }).catch(() => undefined);
+    };
+
+    publishPresence(true);
+
+    let alive = true;
+    let unlistenInspect: UnlistenFn | undefined;
+    listen<WorkspaceAppInspectRequestEvent>("workspace-app-inspect-request", (event) => {
+      if (!alive || !event.payload) return;
+      relay.handleRequest(event.payload);
+    })
+      .then((release) => {
+        if (!alive) {
+          release();
+          return;
+        }
+        unlistenInspect = release;
+      })
+      .catch(() => undefined);
+
+    const onFocus = () => publishPresence(true);
+    const onBlur = () => publishPresence(false);
+    const onVisibility = () => publishPresence(document.visibilityState === "visible");
+    const onPageHide = () => {
+      void updateWorkspaceAppInspectFrame(appId, {
+        frame_id: frameId,
+        action: "remove",
+      }).catch(() => undefined);
+    };
+
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+      unlistenInspect?.();
+      relay.clear();
+      if (inspectRelayRef.current === relay) {
+        inspectRelayRef.current = null;
+      }
+      void updateWorkspaceAppInspectFrame(appId, {
+        frame_id: frameId,
+        action: "remove",
+      }).catch(() => undefined);
+    };
+  }, [app.app_id, explicitPeerId, postToIframe]);
+
+  const inspectPrevVisibilityRef = useRef<{
+    appId: string;
+    surfaceVisible: boolean | undefined;
+    windowFocused: boolean | undefined;
+  }>({
+    appId: app.app_id,
+    surfaceVisible: options?.surfaceVisible,
+    windowFocused: options?.windowFocused,
+  });
+
+  useEffect(() => {
+    const prev = inspectPrevVisibilityRef.current;
+    const changed =
+      prev.appId === app.app_id &&
+      (prev.surfaceVisible !== options?.surfaceVisible ||
+        prev.windowFocused !== options?.windowFocused);
+    inspectPrevVisibilityRef.current = {
+      appId: app.app_id,
+      surfaceVisible: options?.surfaceVisible,
+      windowFocused: options?.windowFocused,
+    };
+    if (!changed) return;
+    const isRemote = Boolean(explicitPeerId ?? relayTarget()?.id);
+    if (isRemote) return;
+    const focused =
+      (options?.surfaceVisible ?? true) &&
+      (typeof options?.windowFocused === "boolean"
+        ? options.windowFocused
+        : typeof document !== "undefined" && typeof document.hasFocus === "function"
+          ? document.hasFocus()
+          : false);
+    if (focused || options?.surfaceVisible) {
+      inspectLastActiveRef.current = Date.now();
+    }
+    const clientKind: InspectClientKind = nativeBridge.window ? "desktop" : "web";
+    void updateWorkspaceAppInspectFrame(app.app_id, {
+      frame_id: inspectFrameIdRef.current,
+      action: "upsert",
+      client_kind: clientKind,
+      focused,
+      last_active_at: inspectLastActiveRef.current,
+    }).catch(() => undefined);
+  }, [app.app_id, explicitPeerId, options?.surfaceVisible, options?.windowFocused]);
 
   useEffect(() => {
     frameGenerationRef.current += 1;
