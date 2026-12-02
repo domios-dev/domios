@@ -754,6 +754,13 @@ case "$CMD" in
     CT_CDP_PORT="${CODETERM_DEV_CDP_PORT:-}"
     export CODETERM_DEV_INSTANCE="$CT_INSTANCE"
     export CODETERM_DEV_API_PORT="$CT_PORT"
+    if [ -z "${CODETERM_EMBED_CACHE_DIR:-}" ]; then
+      CT_DEV_EMBED_CACHE_DIR="$HOME/.domios-dev/fastembed_cache"
+      if command -v cygpath >/dev/null 2>&1; then
+        CT_DEV_EMBED_CACHE_DIR="$(cygpath -m "$CT_DEV_EMBED_CACHE_DIR")"
+      fi
+      export CODETERM_EMBED_CACHE_DIR="$CT_DEV_EMBED_CACHE_DIR"
+    fi
     ;;
 esac
 if [ -n "$CT_INSTANCE" ]; then
@@ -2790,7 +2797,13 @@ EOF
       exit 2
     fi
     enter_build_gateway "gc"
-    ct_cache_retention gc "${2:-}"
+    gc_rc=0
+    ct_cache_retention gc "${2:-}" || gc_rc=$?
+    if [ "${2:-}" != "--dry-run" ] && command -v sccache >/dev/null 2>&1 && ! ct_sccache_server_live; then
+      export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-10G}"
+      ct_sccache_with_lock ct_sccache_start_shared_if_absent || true
+    fi
+    exit "$gc_rc"
     ;;
   fmt)
     ensure_deps

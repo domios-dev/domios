@@ -382,8 +382,12 @@ ct_sccache_release_job_local() {
 ct_sccache_start_shared_if_absent() {
   ct_sccache_server_live && return 0
   ct_sccache_storage
-  local started
-  started=$(SCCACHE_IDLE_TIMEOUT=0 sccache --start-server 2>&1) || {
+  local started evidence_log="${SCCACHE_ERROR_LOG:-}"
+  if declare -F ct_gateway_dir >/dev/null; then
+    evidence_log="${evidence_log:-$(ct_gateway_dir)/sccache-server.log}"
+    mkdir -p "$(dirname "$evidence_log")"
+  fi
+  started=$(ct_sccache_start_with_evidence "$evidence_log" 2>&1) || {
     echo "[cache-policy] shared sccache start raced or failed; verifying the live server"
     # The reason names the store address; keep it out of public logs.
     printf '%s
@@ -444,10 +448,21 @@ ct_sccache_restart_locked() {
 }
 
 ct_sccache_start_with_evidence() {
+  local log_level="${SCCACHE_LOG:-}"
+  if [ -z "$log_level" ]; then
+    if [ "${CODETERM_SCCACHE_DEBUG_LOG:-0}" = 1 ]; then
+      log_level="sccache::server=debug"
+    else
+      log_level="warn"
+    fi
+  fi
   if [ -n "$1" ]; then
-    SCCACHE_IDLE_TIMEOUT=0 SCCACHE_LOG=sccache::server=debug SCCACHE_ERROR_LOG="$1" sccache --start-server >/dev/null 2>&1
+    local gw_args=()
+    if declare -F ct_gateway_dir >/dev/null; then gw_args=(--gateway "$(ct_gateway_dir)"); fi
+    node "$CT_CACHE_POLICY_SCRIPT_ROOT/scripts/sccache-log.mjs" rotate "$1" "${gw_args[@]}" || true
+    SCCACHE_IDLE_TIMEOUT=0 SCCACHE_LOG="$log_level" SCCACHE_ERROR_LOG="$1" sccache --start-server >/dev/null 2>&1
   else
-    SCCACHE_IDLE_TIMEOUT=0 sccache --start-server >/dev/null 2>&1
+    SCCACHE_IDLE_TIMEOUT=0 SCCACHE_LOG="$log_level" sccache --start-server >/dev/null 2>&1
   fi
 }
 

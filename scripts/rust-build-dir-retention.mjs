@@ -4,8 +4,21 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // NTFS keeps last-access fresh for every file Cargo or a scanner reads, so recency is write time.
-export const KEEP = { units: 2, incremental: 4 };
+export const KEEP = { units: 2, incremental: 1 };
+export const CARGO_CACHE_MARKERS = ['CACHEDIR.TAG', '.rustc_info.json', '.domios-intermediates.json'];
 const UNIT = /^(.+)-([0-9a-f]{16})$/;
+
+export function hasCargoCacheMarker(dir) {
+  return CARGO_CACHE_MARKERS.some((marker) => {
+    const candidate = path.join(dir, marker);
+    try {
+      const stat = fs.lstatSync(candidate);
+      return !stat.isSymbolicLink() && stat.isFile();
+    } catch {
+      return false;
+    }
+  });
+}
 const SESSION = /^(.+)-([0-9a-z]+)$/;
 const IDENTITY_FIELDS = ['rustc', 'features', 'target', 'profile', 'path', 'rustflags', 'config', 'compile_kind'];
 
@@ -96,7 +109,9 @@ function main(argv) {
   const root = argv.find((arg) => !arg.startsWith('--'));
   if (!root) throw new Error('usage: node scripts/rust-build-dir-retention.mjs <build-dir hash> [--apply]');
   const resolved = fs.realpathSync(root);
-  if (!fs.existsSync(path.join(resolved, 'CACHEDIR.TAG'))) throw new Error(`not a Cargo build directory (no CACHEDIR.TAG): ${resolved}`);
+  if (!hasCargoCacheMarker(resolved)) {
+    throw new Error(`not a Cargo build directory (missing ${CARGO_CACHE_MARKERS.join(' / ')}): ${resolved}`);
+  }
   const apply = argv.includes('--apply');
   const targets = retentionPaths(resolved);
   let bytes = 0;
