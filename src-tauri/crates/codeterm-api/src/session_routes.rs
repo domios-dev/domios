@@ -218,13 +218,17 @@ pub async fn search_sessions_api(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")))?
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-    let live_sessions =
+    let skip_live_sessions = terms.is_empty() && q.max_snippets == Some(0);
+    let live_sessions = if skip_live_sessions {
+        Vec::new()
+    } else {
         codeterm_service_core::service::agent_runtime::session_list::list_live_sessions(
             &state.svc,
             project_filter.as_deref(),
             provider_filter.as_deref(),
         )
-        .await;
+        .await
+    };
     let lowered_terms: Vec<String> = terms.iter().map(|t| t.to_ascii_lowercase()).collect();
     for meta in live_sessions {
         if result

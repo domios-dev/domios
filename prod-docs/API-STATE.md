@@ -107,7 +107,7 @@ Each row is `{id, ts, level, source, message, context_json}`. `source` is the `t
 
 Provider-agnostic: every provider with stored sessions contributes them (Claude, Codex, OpenCode); providers without stored sessions contribute nothing.
 
-**GET /api/sessions/search** — whitespace-splits `q` into terms; every term must appear (case-insensitively) in at least one non-meta message of a session for it to match. Hits are sorted most-recently-modified first. `provider=all` (default) walks every registered provider; pass an id (`claude`, `codex`, `opencode`) to scope, and an id no provider owns is refused with 400. `limit` defaults to 10, `max_snippets` to 3. Snippets carry ~80 chars of context before and ~120 after the first matching position, sliced on UTF-8 char boundaries so non-ASCII queries don't panic.
+**GET /api/sessions/search** — whitespace-splits `q` into terms; every term must appear (case-insensitively) in at least one non-meta message of a session for it to match. An empty `q` lists recent sessions by metadata (bounded by `limit`, capped at 500) without parsing message content, and `max_snippets=0` skips opening session files so callers can count local sessions cheaply. Hits are sorted most-recently-modified first. `provider=all` (default) walks every registered provider; pass an id (`claude`, `codex`, `opencode`) to scope, and an id no provider owns is refused with 400. `limit` defaults to 10, `max_snippets` to 3. Snippets carry ~80 chars of context before and ~120 after the first matching position, sliced on UTF-8 char boundaries so non-ASCII queries don't panic.
 
 A session's searchable text is bounded to its newest 8 MiB.
 
@@ -221,4 +221,4 @@ Responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, an
 
 Related documents — service registration, health, and activity: `domios docs API-SERVICES`. Bridge and cron integrations: `domios docs API-INTEGRATIONS`.
 
-<!-- revision: 53 -->
+<!-- revision: 54 -->

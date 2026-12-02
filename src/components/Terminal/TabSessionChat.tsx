@@ -118,6 +118,7 @@ import { useChatMessageReveal } from "./useChatMessageReveal";
 import { useSessionBindingSurface } from "./useSessionBindingSurface";
 import { SessionBindingRecoveryForm } from "./SessionBindingRecoveryForm";
 import { BlueprintChatCards } from "./BlueprintChatCards";
+import { ChatEmptyState } from "./GeneralExistingSessionsCard";
 import { useTabChatBlockHost } from "./pinnedBlocks";
 import { interruptAgentArgs } from "../../lib/agentInterrupt";
 import { useStopSettlement, type StopReceipt } from "./useStopSettlement";
@@ -958,17 +959,6 @@ function TabSessionChatBody({
             iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />
         </div>
       )}
-      {showEmptyState && !signInState && (
-        <div
-          className="chat-empty-state pointer-events-none absolute inset-0 flex items-center justify-center select-none"
-          data-testid="chat-empty-state"
-          aria-hidden
-        >
-          <span className="chat-empty-mark" aria-hidden>
-            <AgentIcon tab={tab} providerId={tabProvider} className="chat-empty-glyph text-[56px]" />
-          </span>
-        </div>
-      )}
       <CompactToolRowsProvider surfaceRef={scrollRef}>
       <div
         ref={scrollRef}
@@ -1070,6 +1060,7 @@ function TabSessionChatBody({
       </div>
       </CompactToolRowsProvider>
         {!setupInLog && setupState}
+        <ChatEmptyState active={isActive} tab={tab} tabId={tabId} empty={showEmptyState && !signInState} canAskGeneral={showChatComposer} readOnly={readOnly} bottomInset={floatingBottomInset} emblem={<AgentIcon tab={tab} providerId={tabProvider} className="chat-empty-glyph text-[56px]" />} sendPath={{ tabId, addOptimistic, followSentMessage, observeChatSendStatus, onError: showComposerError }} />
       <MessageSelectionBar
         count={messageSelection.count}
         partial={messageSelection.partial}
