@@ -62,13 +62,18 @@ The isolated app server injects `/__domios/bridge.js` into HTML entrypoints, exp
 
 - **Host -> App:**
   - `{ protocol: "domios.app/1", type: "theme", theme: "light" | "dark", vars }` — posted on iframe load and live on every Domios theme/palette change with all active `--ct-*` CSS custom properties (including `--ct-red`) and `data-ct-theme` mode; `bridge.js` applies every `--ct-*` token, `data-theme`, `data-ct-theme`, and `colorScheme` to `:root` with zero reload, dispatches `domios-theme-change`, and exposes `window.domiosApp.getTheme()`.
-  - `{ protocol: "domios.app/1", type: "domios:init", appId, title, controllerTabId, openHandles, theme: { mode, vars } }`
+  - `{ protocol: "domios.app/1", type: "domios:init", appId, title, controllerTabId, openHandles, isRemoteMesh, theme: { mode, vars } }`
   - `{ protocol: "domios.app/1", type: "domios:theme", theme: { mode, vars } }`
   - `{ protocol: "domios.app/1", type: "domios:message", handle, sender_tab_id, sender_tab_title, payload }` (from `POST /api/apps/{id}/post`; delivered to `onMessage(payload, meta)` and `onHandle(name, fn)` / wildcard `onHandle("*", fn)` with `meta = { handle, senderTabId, senderTabTitle }`)
+  - `{ protocol: "domios.app/1", type: "domios:reveal-result", id, ok, error?, message? }` — reply to `domios:reveal` (`reveal_local_only` over remote Mesh, `gesture_required` without fresh host-observed activation, `invalid_path` / `path_outside_roots` / `not_found` on path admission failure).
+  - `{ protocol: "domios.app/1", type: "domios:drag", phase: "enter" | "over" | "leave", x?, y?, count, kinds }` — host-routed OS file drag feedback over the app iframe (frame-relative `x`/`y`, file count, and lowercase extensions only — never OS paths).
+  - `{ protocol: "domios.app/1", type: "domios:files-progress", dropId, phase, fileIndex, fileCount, fileName, bytesCopied, totalBytes, fileBytesCopied, fileTotalBytes }` — streaming progress emitted off the async runtime while copying dropped OS files into the app's import inbox.
+  - `{ protocol: "domios.app/1", type: "domios:files", ok, source: "host-inbox" | "html5", dropId?, files, error?, message?, totalBytes?, maxBytes? }` — delivered after copying dropped files (never moved/linked) into the app's own `.domios-inbox/` with unique names, size-cap enforcement, and explicit directory refusal (`directory_not_allowed`); web clients deliver HTML5 `File` objects (`source: "html5"`) with no host copy.
 - **App -> Host (host strictly verifies `event.source === iframe.contentWindow`):**
   - `{ protocol: "domios.app/1", type: "domios:ready" }` — requests fresh `domios:init` + theme vars.
   - `{ protocol: "domios.app/1", type: "domios:state", state }` — publishes bounded JSON snapshot to `POST /api/apps/{id}/state` for `GET /api/apps/{id}/state` (`domios app state`).
   - `{ protocol: "domios.app/1", type: "domios:action", action, payload }` / `{ protocol: "domios.app/1", type: "domios:send", text }` — forwards structured user action ONLY to the currently bound `controller_tab_id` (no-op with UI notice when `OwnerOnly`).
+  - `{ protocol: "domios.app/1", type: "domios:reveal", id, path }` — requests OS file-manager reveal for a regular file inside the app instance's own roots (app dir/workspace, app data dir, or granted library roots). Host-verified transient user activation is mandatory; agents and remote Mesh sessions are refused (`reveal_local_only` over Mesh, `403 local_owner_only` on REST); files are revealed only (Explorer `/select`, macOS `open -R`, Linux `org.freedesktop.FileManager1.ShowItems` with `xdg-open` parent fallback) and never executed.
 
 ## 6. Mesh Viewing & Proxy Invariant (Owner Cross-Machine Access)
 

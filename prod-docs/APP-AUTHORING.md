@@ -5,7 +5,9 @@ Build Workspace Apps so agents do the heavy editing and the owner watches, steer
 ## 1. Agent-first model
 
 - **Agents edit; the owner watches.** Keep manual editing forms out of the inspector. Render agent-owned properties read-only (metadata, parameters, source attribution, task link, usage).
-- **Small owner surface.** Give the owner navigation, playback or zoom, selection, commenting, and a few explicit direct actions (export, approve, drag-to-place, settings). Everything else flows through agents.
+- **Small owner surface.** Give the owner navigation, playback or zoom, selection, commenting, and a few explicit direct actions (export, approve, drag-to-place, "Show in folder", settings). Everything else flows through agents.
+- **Reveal files safely (`window.domios.revealPath`).** Wire item context / `⋯` menus to `await window.domios.revealPath(path)` directly inside the owner's click handler — the host verifies transient user activation, confines paths strictly inside the app's own roots (workspace/`--dir`, app data dir, or granted library roots), and reveals without executing. In remote Mesh views (`window.domios.isRemoteMesh` is `true`, and `revealPath` returns `{ ok: false, error: "reveal_local_only" }`), show **"Copy path"** instead.
+- **Accept OS file drops (`window.domios.onDrag` / `onFiles` / `onFilesProgress`).** Subscribe to `onDrag` for hover feedback (`phase`, frame-relative `x`/`y`, `count`, extension-only `kinds`), `onFilesProgress` for large-file copy progress, and `onFiles` for dropped files. Handle both desktop (`source === "host-inbox"`, where each entry carries relative `path` inside `.domios-inbox/` alongside `name`, `size`, `mime`) and browser web client over Tailnet (`source === "html5"`, where each entry carries the browser `file` object with no host copy). Folders and over-cap drops return `{ ok: false, error, message }` clearly.
 - **Comments route to the controller agent.** Pin comments to an item, timestamp, or normalized region `{ x, y, w, h }` with optional captured stills, and deliver them over an open handle (`--open-handle review_note`) or `window.domios.action(...)`. Agents reply and resolve through the CLI or ops API.
 
 ```js
@@ -188,4 +190,4 @@ Maintain a fast, curated test suite with **zero network calls**, **zero arbitrar
 - **Preview-equals-export:** Where the app renders or exports media, graphics, or structured documents, verify generated reference fixtures match between live preview and exported output within a deterministic tolerance.
 - **Generalization guard:** Include a static grep test over app sources that fails if any hard-coded hostname, local port, absolute workspace path, model ID, or personal/agent name leaks into shipped code.
 
-<!-- revision: 1 -->
+<!-- revision: 2 -->

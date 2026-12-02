@@ -1,4 +1,7 @@
-import type { ActiveAppInstance } from "../../lib/workspaceApps";
+import type {
+  ActiveAppInstance,
+  RevealWorkspaceAppPathResult,
+} from "../../lib/workspaceApps";
 
 export const DOMIOS_APP_PROTOCOL = "domios.app/1" as const;
 
@@ -55,8 +58,25 @@ export interface DomiosInitMessage {
   controllerTabId: string | null;
   openHandles: string[];
   state: unknown;
+  isRemoteMesh: boolean;
   theme: DomiosAppTheme;
 }
+
+export type DomiosRevealResultMessage =
+  | {
+      protocol: typeof DOMIOS_APP_PROTOCOL;
+      type: "domios:reveal-result";
+      id: number;
+      ok: true;
+    }
+  | {
+      protocol: typeof DOMIOS_APP_PROTOCOL;
+      type: "domios:reveal-result";
+      id: number;
+      ok: false;
+      error: string;
+      message: string;
+    };
 
 export interface DomiosThemeMessage {
   protocol: typeof DOMIOS_APP_PROTOCOL;
@@ -248,7 +268,10 @@ export function collectDomiosTheme(): DomiosAppTheme {
   return { mode, vars };
 }
 
-export function buildDomiosInitMessage(app: ActiveAppInstance): DomiosInitMessage {
+export function buildDomiosInitMessage(
+  app: ActiveAppInstance,
+  options?: { isRemoteMesh?: boolean },
+): DomiosInitMessage {
   return {
     protocol: DOMIOS_APP_PROTOCOL,
     type: "domios:init",
@@ -257,6 +280,7 @@ export function buildDomiosInitMessage(app: ActiveAppInstance): DomiosInitMessag
     controllerTabId: app.controller_tab_id,
     openHandles: Array.isArray(app.open_handles) ? [...app.open_handles] : [],
     state: app.state ?? null,
+    isRemoteMesh: options?.isRemoteMesh === true,
     theme: collectDomiosTheme(),
   };
 }
@@ -328,4 +352,151 @@ export function formatAppOutboundMessage(
     return clampText(`[App "${app.title}" (${app.app_id}) action: ${action}]${payloadPart}`);
   }
   return null;
+}
+
+/**
+ * Host-observed user intent captured synchronously when a `domios:reveal` frame arrives.
+ * Flags sent by the untrusted app iframe are never consulted.
+ */
+export interface AppRevealIntent {
+  shown: boolean;
+  frameFocused: boolean;
+  activated: boolean;
+}
+
+export function hasAppRevealGesture(intent: AppRevealIntent): boolean {
+  return intent.shown && intent.frameFocused && intent.activated;
+}
+
+export const APP_REVEAL_COOLDOWN_MS = 500;
+
+export function createAppRevealGate(now: () => number = () => Date.now()) {
+  let busy = false;
+  let quietUntil = 0;
+  return {
+    claim(): boolean {
+      if (busy || now() < quietUntil) return false;
+      busy = true;
+      return true;
+    },
+    release(acted: boolean) {
+      busy = false;
+      if (acted) quietUntil = now() + APP_REVEAL_COOLDOWN_MS;
+    },
+  };
+}
+
+export type AppRevealGate = ReturnType<typeof createAppRevealGate>;
+
+export type AppRevealOutcome =
+  | { ok: true }
+  | { ok: false; error: string; message: string };
+
+export interface HandleAppRevealParams {
+  appId: string;
+  rawPath: unknown;
+  isRemoteMesh: boolean;
+  intent: AppRevealIntent;
+  gate: AppRevealGate;
+  isCurrent: () => boolean;
+  admitPath: (appId: string, path: string) => Promise<RevealWorkspaceAppPathResult>;
+  revealNative: ((path: string) => Promise<void>) | null;
+}
+
+export function buildDomiosRevealResultMessage(
+  id: number,
+  outcome: AppRevealOutcome,
+): DomiosRevealResultMessage {
+  if (outcome.ok) {
+    return {
+      protocol: DOMIOS_APP_PROTOCOL,
+      type: "domios:reveal-result",
+      id,
+      ok: true,
+    };
+  }
+  return {
+    protocol: DOMIOS_APP_PROTOCOL,
+    type: "domios:reveal-result",
+    id,
+    ok: false,
+    error: outcome.error,
+    message: outcome.message,
+  };
+}
+
+export async function handleAppRevealRequest({
+  appId,
+  rawPath,
+  isRemoteMesh,
+  intent,
+  gate,
+  isCurrent,
+  admitPath,
+  revealNative,
+}: HandleAppRevealParams): Promise<AppRevealOutcome> {
+  if (isRemoteMesh) {
+    return {
+      ok: false,
+      error: "reveal_local_only",
+      message: "Show in folder is only available on the local machine",
+    };
+  }
+  if (!hasAppRevealGesture(intent)) {
+    return {
+      ok: false,
+      error: "gesture_required",
+      message: "Show in folder requires a direct user gesture in the app",
+    };
+  }
+  if (!revealNative) {
+    return {
+      ok: false,
+      error: "reveal_unavailable",
+      message: "Show in folder is only available in the desktop app",
+    };
+  }
+  if (typeof rawPath !== "string" || !rawPath.trim()) {
+    return {
+      ok: false,
+      error: "invalid_path",
+      message: "A non-empty file path is required",
+    };
+  }
+  if (!gate.claim()) {
+    return {
+      ok: false,
+      error: "busy",
+      message: "A reveal request is already in progress",
+    };
+  }
+  let acted = false;
+  try {
+    const admitted = await admitPath(appId, rawPath);
+    if (!admitted.ok) {
+      return {
+        ok: false,
+        error: admitted.error,
+        message: admitted.message,
+      };
+    }
+    if (!isCurrent()) {
+      return {
+        ok: false,
+        error: "stale",
+        message: "App frame changed before reveal completed",
+      };
+    }
+    acted = true;
+    await revealNative(admitted.path);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: "reveal_failed",
+      message: err instanceof Error ? err.message : "Unable to reveal file",
+    };
+  } finally {
+    gate.release(acted);
+  }
 }

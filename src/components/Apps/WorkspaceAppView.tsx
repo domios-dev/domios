@@ -87,6 +87,8 @@ export interface WorkspaceAppViewProps {
   windowChromeStart?: ReactNode;
   windowChromeEnd?: ReactNode;
   windowFocused?: boolean;
+  surfaceVisible?: boolean;
+  surfaceZIndex?: number;
 }
 
 export function WorkspaceAppView({
@@ -115,6 +117,8 @@ export function WorkspaceAppView({
   windowChromeStart,
   windowChromeEnd,
   windowFocused,
+  surfaceVisible,
+  surfaceZIndex,
 }: WorkspaceAppViewProps) {
   const [bindMenuOpen, setBindMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -204,6 +208,9 @@ export function WorkspaceAppView({
     controllerLabel,
     {
       peerId: explicitPeerId,
+      mode,
+      surfaceVisible,
+      surfaceZIndex,
       pendingIframeRef,
       onPendingReady: () => pendingReadyRef.current(),
       onActiveReady: () => activeReadyRef.current(),

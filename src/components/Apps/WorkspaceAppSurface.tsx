@@ -395,6 +395,8 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
         dockedCount={mode === "docked" ? (dockedSlot?.count ?? dockedCount) : dockedCount}
         isDragging={dragging}
         pointerShieldActive={pointerShieldActive}
+        surfaceVisible={visible}
+        surfaceZIndex={mode === "floating" ? floating.zIndex : 26}
         onModeChange={(nextMode) => onModeChange(app, nextMode)}
         onDockRight={(position) => onDockRight(app, position)}
         onMoveDocked={(direction) => onMoveDocked(app.app_id, direction)}

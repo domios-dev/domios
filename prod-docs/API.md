@@ -250,6 +250,8 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | POST | `/api/apps/{app_id}/state` | `{state}` | Update the running app's JSON state snapshot. |
 | GET | `/api/apps/{app_id}/backend-logs` | `?tail=100` | Read bounded captured stdout/stderr lines (1..=200) from a managed backend. |
 | POST | `/api/apps/{app_id}/reload` | — | Bump app revision, trigger live reload, and restart any managed backend. |
+| POST | `/api/apps/{app_id}/reveal-path` | `{path}` | Local owner only (refuses agents and Mesh). Validate and canonicalize a file path strictly inside the app instance's own roots for host-side OS reveal. |
+| POST | `/api/apps/{app_id}/drop-files` | `{paths, drop_id?, max_bytes?}` | Local owner only (refuses agents and Mesh). Copy dropped OS files off the async runtime into the app's import inbox with unique names, size-cap enforcement, and progress events. |
 | DELETE | `/api/apps/{app_id}` | — | Close a running app instance and stop its managed backend. |
 | GET | `/api/apps/saved/{slug}/docs` | — | Read the bundled `SKILL.md` documentation for a visible installed Workspace App (core, bundled, imported, or fork). |
 | DELETE | `/api/apps/saved/{slug}` | — | Owner UI only. Delete a standalone saved app from the global catalog. |
@@ -293,4 +295,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 268 -->
+<!-- revision: 269 -->

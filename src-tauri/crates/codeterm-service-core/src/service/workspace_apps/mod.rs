@@ -6,10 +6,12 @@ pub mod capabilities;
 pub mod core_apps;
 pub mod core_prompt;
 pub mod domapp;
+pub mod drop_inbox;
 pub mod fork;
 mod plugin_apps;
 pub mod registry;
 mod registry_ops;
+pub mod reveal;
 pub mod scope;
 pub mod store;
 mod team_apps;
@@ -21,7 +23,12 @@ pub use domapp::{
     DomappImportPreview, DomappImportRequest, DomappImportResponse, DomappManifest, DomappPackage,
     DomappSecretAsk, DOMAPP_FORMAT_VERSION, DOMAPP_MAX_ARCHIVE_BYTES, DOMAPP_MAX_UPLOAD_BODY_BYTES,
 };
+pub use drop_inbox::{
+    DropError, DropPolicy, DropProgressEvent, DroppedFileEntry, APP_INBOX_DIR_NAME,
+    DEFAULT_MAX_DROP_BYTES,
+};
 pub use registry::WorkspaceAppsRegistry;
+pub use reveal::{admit_reveal_path, AppRevealRoots, RevealPathError};
 pub use types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
     AppForkProvenance, AppImportProvenance, AppScope, BindWorkspaceAppRequest, CapabilityAppEntry,

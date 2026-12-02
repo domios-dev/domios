@@ -157,19 +157,24 @@ In `index.html`, call `fetch("./api/ping").then(r => r.json())`.
 For static `--dir` apps, Domios injects `<script src="/__domios/bridge.js"></script>` into HTML entrypoints automatically, exposing `window.domios` and applying Domios `--ct-*` CSS theme tokens to `:root`.
 
 All `postMessage` frames carry `protocol: "domios.app/1"`:
-- **Host to App:** `theme` (`theme`: `"light" | "dark"`, `vars` containing all active `--ct-*` CSS tokens — synced onto `:root`, `data-ct-theme`, and `colorScheme` with a `domios-theme-change` CustomEvent and `window.domiosApp.getTheme()`), `domios:init` (`appId`, `title`, `controllerTabId`, `openHandles`, `theme`), `domios:theme` (`theme`), `domios:message` (`handle`, `sender_tab_id`, `sender_tab_title`, `payload` from `domios app post`).
-- **App to Host** (host verifies `event.source === iframe.contentWindow`): `domios:ready`, `domios:state` (`state`), `domios:action` (`action`, `payload`), `domios:send` (`text`).
+- **Host to App:** `theme` (`theme`: `"light" | "dark"`, `vars` containing all active `--ct-*` CSS tokens — synced onto `:root`, `data-ct-theme`, and `colorScheme` with a `domios-theme-change` CustomEvent and `window.domiosApp.getTheme()`), `domios:init` (`appId`, `title`, `controllerTabId`, `openHandles`, `isRemoteMesh`, `theme`), `domios:theme` (`theme`), `domios:message` (`handle`, `sender_tab_id`, `sender_tab_title`, `payload` from `domios app post`), `domios:reveal-result` (`id`, `ok`, `error?`, `message?`), `domios:drag` (`phase`: `"enter" | "over" | "leave"`, frame-relative `x`/`y`, `count`, `kinds` extensions only — no paths), `domios:files` (`ok`, `source`: `"host-inbox" | "html5"`, `dropId?`, `files`, `error?`, `message?`, `totalBytes?`, `maxBytes?`), `domios:files-progress` (`dropId`, `phase`, `fileIndex`, `fileCount`, `fileName`, `bytesCopied`, `totalBytes`, `fileBytesCopied`, `fileTotalBytes`).
+- **App to Host** (host verifies `event.source === iframe.contentWindow`): `domios:ready`, `domios:state` (`state`), `domios:action` (`action`, `payload`), `domios:send` (`text`), `domios:reveal` (`id`, `path`).
 
 | API | Purpose |
 | --- | --- |
 | `window.domios.theme` | Current `{ mode, vars }` theme snapshot (`--ct-*` CSS tokens are synced on `:root`) |
 | `window.domios.openHandles` | Active array of declared open handles for this app |
+| `window.domios.isRemoteMesh` | `true` when viewing this app over a remote Owner Mesh relay (`revealPath` returns `reveal_local_only`; show "Copy path" instead) |
 | `window.domios.onTheme(fn)` | Subscribe to live theme changes (`fn(theme)`) |
 | `window.domios.onMessage(fn)` | Receive all pushed messages: `fn(payload, { handle, senderTabId, senderTabTitle })` |
 | `window.domios.onHandle(name, fn)` | Subscribe to a specific handle (or `"*"` for all handle events); returns unsubscribe function |
 | `window.domios.setState(obj)` | Publish bounded JSON snapshot readable via `domios app state <APP_ID>` |
 | `window.domios.sendToAgent(text)` | Send a message to the bound controller agent tab (no-op when `OwnerOnly`) |
 | `window.domios.action(name, payload)` | Forward a structured `{ action, payload }` event to the bound controller agent tab |
+| `window.domios.revealPath(path)` | Reveal one of the app's own files in the OS file manager (Explorer `/select`, Finder `open -R`, Linux `FileManager1.ShowItems` with `xdg-open` parent fallback). Requires a fresh owner gesture verified host-side, resolves strictly inside the app's own roots (app dir/workspace, app data dir, or granted library roots) after canonicalization and symlink resolution, never executes/opens the file, and returns `{ ok: false, error: "reveal_local_only" }` over remote Mesh (show "Copy path" instead). No CLI equivalent exists for agents. |
+| `window.domios.onDrag(fn)` | Subscribe to OS file drag hover events over the app frame: `fn({ phase, x, y, count, kinds })` (`kinds` carries lowercase extensions only, never OS paths). Returns unsubscribe function. |
+| `window.domios.onFiles(fn)` | Subscribe to OS files dropped onto the app frame. On desktop (`source: "host-inbox"`), the host copies files (never moves or links) into the app's `.domios-inbox/` root with unique names, refuses folders (`directory_not_allowed`) and over-cap drops (`drop_size_cap_exceeded`, configurable via `DOMIOS_APP_DROP_MAX_BYTES`, default 2 GiB), and delivers `{ ok, source, dropId, files: [{ path, name, size, mime }] }`. On the web client (browser over Tailnet), ordinary HTML5 drop delivers `{ ok: true, source: "html5", files: [{ file, name, size, mime }] }` with browser `File` objects and no host copy. Returns unsubscribe function. |
+| `window.domios.onFilesProgress(fn)` | Subscribe to streaming copy progress while desktop host copies dropped files into the app inbox: `fn({ dropId, phase, fileIndex, fileCount, fileName, bytesCopied, totalBytes, fileBytesCopied, fileTotalBytes })`. Returns unsubscribe function. |
 | `window.domios.ready()` | Signal readiness and request a fresh `domios:init` + theme payload |
 
 ### Starter template
@@ -206,4 +211,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 13 -->
+<!-- revision: 14 -->
