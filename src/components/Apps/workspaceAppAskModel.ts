@@ -160,6 +160,59 @@ const PRIORITY_STATE_KEYS = [
   "status",
   "title",
 ];
+const HOST_THEME_STATE_KEYS = new Set([
+  "theme",
+  "vars",
+  "themevars",
+  "theme_vars",
+  "uitheme",
+  "ui_theme",
+  "hosttheme",
+  "host_theme",
+  "cssvars",
+  "css_vars",
+  "themetokens",
+  "theme_tokens",
+]);
+const STATE_STRIP_MAX_DEPTH = 8;
+
+function isHostThemeStateKey(key: string): boolean {
+  if (key.startsWith("--ct-") || key.startsWith("__ct_")) return true;
+  const normalized = key.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return HOST_THEME_STATE_KEYS.has(normalized);
+}
+
+function stripHostThemeState(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined || typeof value !== "object" || depth >= STATE_STRIP_MAX_DEPTH) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripHostThemeState(item, depth + 1));
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  const out: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (isHostThemeStateKey(key)) continue;
+    const raw = record[key];
+    if (raw === undefined) continue;
+    const stripped = stripHostThemeState(raw, depth + 1);
+    if (
+      raw !== null &&
+      typeof raw === "object" &&
+      !Array.isArray(raw) &&
+      Object.keys(raw as Record<string, unknown>).length > 0 &&
+      stripped !== null &&
+      typeof stripped === "object" &&
+      !Array.isArray(stripped) &&
+      Object.keys(stripped as Record<string, unknown>).length === 0
+    ) {
+      continue;
+    }
+    out[key] = stripped;
+  }
+  return out;
+}
 
 function roundTenth(value: number): number {
   return Math.round(value * 10) / 10;
@@ -492,19 +545,19 @@ export function summarizeWorkspaceAppState(
   if (typeof state !== "object") return null;
 
   if (!Array.isArray(state)) {
-    const record = state as Record<string, unknown>;
-    const keys = Object.keys(record);
+    const cleaned = stripHostThemeState(state) as Record<string, unknown>;
+    const keys = Object.keys(cleaned);
     if (keys.length === 0) return null;
 
     const ordered: Record<string, unknown> = {};
     for (const key of PRIORITY_STATE_KEYS) {
-      if (Object.prototype.hasOwnProperty.call(record, key) && record[key] !== undefined) {
-        ordered[key] = record[key];
+      if (Object.prototype.hasOwnProperty.call(cleaned, key) && cleaned[key] !== undefined) {
+        ordered[key] = cleaned[key];
       }
     }
     for (const key of keys) {
-      if (!(key in ordered) && record[key] !== undefined) {
-        ordered[key] = record[key];
+      if (!(key in ordered) && cleaned[key] !== undefined) {
+        ordered[key] = cleaned[key];
       }
     }
     try {
@@ -518,7 +571,7 @@ export function summarizeWorkspaceAppState(
 
   if (state.length === 0) return null;
   try {
-    const json = JSON.stringify(state);
+    const json = JSON.stringify(stripHostThemeState(state));
     if (!json || json === "[]") return null;
     return sanitizeInline(json, maxChars) || null;
   } catch {

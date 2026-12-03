@@ -13,7 +13,11 @@ import {
   type WorkspaceAppsClient,
 } from "../../lib/workspaceApps";
 import { setWorkspaceBrowseTarget } from "../../lib/workspaceBrowseTarget";
-import { PairedWorkspaceInventoryContext } from "../../store/multiplexer/context";
+import {
+  MultiplexerActionsContext,
+  PairedWorkspaceInventoryContext,
+  type MultiplexerActionsContextType,
+} from "../../store/multiplexer/context";
 import type { BrowsedWorkspace, PairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { appCardTarget } from "../Apps/appCardDropModel";
 import { useAppScopeDrop } from "../Apps/useAppScopeDrop";
@@ -570,5 +574,97 @@ describe("Store Apps tab and card drag for an observed remote peer", () => {
     await renderTab();
     expect(host.querySelector('[data-testid="store-app-remove"]')).toBeNull();
     expect(host.textContent).toContain("domios app fork");
+  });
+
+  it("focuses the peer's most recent running browser tab (including agent-owned) on Browser Open click without launching", async () => {
+    const selectTabByTab = vi.fn().mockResolvedValue(undefined);
+    const savedBrowser: SavedWorkspaceApp = {
+      id: "surface:browser:browser",
+      slug: "browser",
+      workspace_id: REMOTE_GENERAL_WS_ID,
+      scope: { kind: "general" },
+      installed_scopes: [{ kind: "general" }],
+      bundled_by_plugin: "browser",
+      title: "Browser",
+      description: "Live Chromium browser",
+      icon: "globe",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser" },
+      protocol_version: 1,
+      created_at: 0,
+      updated_at: 0,
+    };
+    const olderUnowned: ActiveAppInstance = {
+      app_id: "surface:tab-remote-browser-1",
+      slug: "browser",
+      workspace_id: REMOTE_WS_ID,
+      title: "Browser",
+      saved: true,
+      bundled_by_plugin: "browser",
+      scope: { kind: "general" },
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-remote-browser-1" },
+      serve_url: "",
+      controller_tab_id: null,
+      revision: 1,
+      created_at: 1000,
+    };
+    const newerAgentOwned: ActiveAppInstance = {
+      app_id: "surface:tab-remote-browser-2",
+      slug: "browser",
+      workspace_id: REMOTE_WS_ID,
+      title: "Browser",
+      saved: true,
+      bundled_by_plugin: "browser",
+      scope: { kind: "tab", tab_id: REMOTE_TAB_ID },
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-remote-browser-2" },
+      serve_url: "",
+      controller_tab_id: REMOTE_TAB_ID,
+      revision: 1,
+      created_at: 5000,
+    };
+    const data: StoreAppsData = {
+      response: { active: [olderUnowned, newerAgentOwned], saved: [savedBrowser] },
+      loading: false,
+      loaded: true,
+      error: null,
+      refresh: vi.fn(async () => undefined),
+    };
+    const onSelectId = vi.fn();
+    await act(async () => {
+      root.render(
+        <MultiplexerActionsContext.Provider value={{ selectTabByTab } as unknown as MultiplexerActionsContextType}>
+          <PairedWorkspaceInventoryContext.Provider
+            value={{
+              generals: remoteGenerals,
+              browse: {
+                target: { id: PEER_ID, name: "ROG #2" },
+                availability: "online",
+                workspaces: remoteBrowsedWorkspaces,
+              },
+              peerWorkspaces: remoteBrowsedWorkspaces,
+            }}
+          >
+            <StoreAppsTab
+              data={data}
+              peerId={PEER_ID}
+              filter="all"
+              query=""
+              onClearSearch={() => {}}
+              onShowAll={() => {}}
+              selectedId={null}
+              onSelectId={onSelectId}
+            />
+          </PairedWorkspaceInventoryContext.Provider>
+        </MultiplexerActionsContext.Provider>,
+      );
+    });
+
+    const openBtn = host.querySelector<HTMLButtonElement>('[data-testid="store-app-open-btn"]');
+    expect(openBtn).not.toBeNull();
+    await act(async () => {
+      openBtn!.click();
+    });
+    expect(selectTabByTab).toHaveBeenCalledExactlyOnceWith(REMOTE_WS_ID, `mesh:${PEER_ID}/tab-remote-browser-2`);
+    expect(onSelectId).not.toHaveBeenCalled();
+    expect(peerLaunch).not.toHaveBeenCalled();
   });
 });

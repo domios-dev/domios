@@ -19,6 +19,8 @@ import {
   sidebarAppRowAriaLabel,
   sidebarAppsGroupSummary,
   startingAppKey,
+  SURFACE_APP_ID_PREFIX,
+  surfaceTabIdFromAppId,
   surfaceTabIdOfApp,
   useAllApps,
   useWorkspaceAppsOrder,
@@ -32,7 +34,12 @@ import {
   type ScopedAppRowItem,
   type SidebarAppRowState,
 } from "../../lib/workspaceApps";
-import { useOptionalMuxActions } from "../Extensions/useOptionalMux";
+import {
+  decideSurfaceAppClickFromSnapshot,
+  surfaceAppTargetOf,
+  surfaceFocusTabId,
+} from "../../lib/surfaceAppOpenDecision";
+import { useOptionalMuxActions, useStoreMuxSnapshot } from "../Extensions/useOptionalMux";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { SidebarSectionHeader } from "../Sidebar/SidebarSectionHeader";
@@ -295,6 +302,7 @@ export function ScopedAppsSidebarSection({
   const appOrder = useWorkspaceAppsOrder(storageScopeKey);
   const pending = useWorkspaceAppsPending();
   const selection = useWorkspaceAppsSelection();
+  const mux = useStoreMuxSnapshot(explicitPeerId);
   const muxActions = useOptionalMuxActions();
   const listId = useId();
   const [userExpanded, setUserExpanded] = useState<boolean | null>(() => loadScopedAppsDisclosure(storageScopeKey));
@@ -427,9 +435,10 @@ export function ScopedAppsSidebarSection({
   if (!group.visible) return null;
 
   const expanded = group.expanded;
+  const allActiveApps = allActiveProp ?? (controlled ? (activeProp ?? []) : allApps.active);
   const openTargetApp = (targetWorkspaceId: string, appId: string, surfaceTabId?: string | null) => {
-    if (surfaceTabId && !explicitPeerId) {
-      void muxActions?.selectTabByTab(targetWorkspaceId, surfaceTabId);
+    if (surfaceTabId) {
+      void muxActions?.selectTabByTab(targetWorkspaceId, surfaceFocusTabId(surfaceTabId, explicitPeerId));
     }
     if (onOpenApp) onOpenApp(targetWorkspaceId, appId);
     else workspaceAppsSelectionStore.openApp(targetWorkspaceId, appId, explicitPeerId);
@@ -437,7 +446,25 @@ export function ScopedAppsSidebarSection({
 
   const handleRowClick = async (item: ScopedAppRowItem, rowState: SidebarAppRowState) => {
     if (rowState === "starting" || rowState === "stopping") return;
-    if (item.activeInstance) {
+    const surfaceTarget = surfaceAppTargetOf(item.activeInstance ?? item.savedApp);
+    if (surfaceTarget) {
+      const decision = decideSurfaceAppClickFromSnapshot({
+        target: surfaceTarget,
+        workspaceId,
+        tabs: mux.tabs,
+        workspaces: mux.workspaces,
+        activeApps: allActiveApps,
+        remote: Boolean(explicitPeerId),
+      });
+      if (decision.action === "focus") {
+        openTargetApp(
+          decision.workspaceId || workspaceId,
+          `${SURFACE_APP_ID_PREFIX}${decision.tabId}`,
+          decision.tabId,
+        );
+        return;
+      }
+    } else if (item.activeInstance) {
       openTargetApp(
         item.activeInstance.workspace_id || workspaceId,
         item.activeInstance.app_id,
@@ -460,7 +487,7 @@ export function ScopedAppsSidebarSection({
       const conflict = parseAppAlreadyRunningError(error);
       if (conflict) {
         await refreshAllApps(null);
-        openTargetApp(workspaceId, conflict.app_id);
+        openTargetApp(workspaceId, conflict.app_id, surfaceTabIdFromAppId(conflict.app_id));
       } else {
         publishNotice({
           kind: "toast",

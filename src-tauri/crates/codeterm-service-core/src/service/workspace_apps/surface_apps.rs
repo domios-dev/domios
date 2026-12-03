@@ -75,6 +75,8 @@ pub struct OpenSurfaceTab {
     pub plugin_id: String,
     pub surface_id: String,
     pub owner_tab_id: Option<String>,
+    pub last_active_at_ms: u64,
+    pub closed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,9 +85,15 @@ pub enum SurfaceOpenDecision {
     OpenNew,
 }
 
-/// Pure reuse-vs-open choice for a surface app, matching the existing surface ownership rule:
-/// an agent caller reuses its own owned surface tab; an owner caller reuses an unowned surface
-/// tab in the target workspace.
+fn tab_activity_ms(tab: &Tab) -> u64 {
+    tab.last_active_at_ms
+        .unwrap_or(0)
+        .max(tab.last_opened_at_ms.unwrap_or(0))
+        .max(tab.created_at_ms)
+}
+
+/// Agent callers reuse only their own surface tab; owner callers focus the most recently active
+/// running surface tab in the target workspace (including agent-owned tabs).
 pub fn decide_surface_open(
     open_tabs: &[OpenSurfaceTab],
     plugin_id: &str,
@@ -95,19 +103,21 @@ pub fn decide_surface_open(
 ) -> SurfaceOpenDecision {
     let matching = open_tabs
         .iter()
-        .filter(|tab| tab.plugin_id == plugin_id && tab.surface_id == surface_id);
+        .filter(|tab| !tab.closed && tab.plugin_id == plugin_id && tab.surface_id == surface_id);
+    let pick_most_recent = |a: &&OpenSurfaceTab, b: &&OpenSurfaceTab| {
+        a.last_active_at_ms
+            .cmp(&b.last_active_at_ms)
+            .then_with(|| a.tab_id.cmp(&b.tab_id))
+    };
     let existing = match caller_tab_id {
         Some(caller) => matching
             .filter(|tab| tab.owner_tab_id.as_deref() == Some(caller))
-            .map(|tab| tab.tab_id.clone())
-            .next(),
+            .max_by(pick_most_recent)
+            .map(|tab| tab.tab_id.clone()),
         None => matching
-            .filter(|tab| {
-                tab.owner_tab_id.is_none()
-                    && (target_workspace_id.is_empty() || tab.workspace_id == target_workspace_id)
-            })
-            .map(|tab| tab.tab_id.clone())
-            .next(),
+            .filter(|tab| target_workspace_id.is_empty() || tab.workspace_id == target_workspace_id)
+            .max_by(pick_most_recent)
+            .map(|tab| tab.tab_id.clone()),
     };
     match existing {
         Some(tab_id) => SurfaceOpenDecision::Reuse { tab_id },
@@ -417,7 +427,7 @@ fn build_active_instance_for_tab(
         controller_tab_title: owner_title,
         revision: 1,
         state: Some(state),
-        created_at: tab.last_opened_at_ms.or(tab.last_active_at_ms).unwrap_or(0),
+        created_at: tab_activity_ms(tab),
     }
 }
 
@@ -604,6 +614,8 @@ pub fn launch_surface_app(
                     plugin_id: backing.plugin_id.clone(),
                     surface_id: backing.surface_id.clone(),
                     owner_tab_id: tab.parent_tab_id.clone(),
+                    last_active_at_ms: tab_activity_ms(tab),
+                    closed: false,
                 })
             })
             .collect();

@@ -21,8 +21,7 @@ import { invoke } from "../../lib/bridge";
 import type { AppConfig, PluginActivity, ProviderDescriptor } from "../../lib/types";
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { resolvePluginActivityDisplay, type PluginActivityDisplayMap } from "../../lib/usePluginActivity";
-import { webJson } from "../../lib/webApi";
-import { workspaceAppsSelectionStore, type ActiveAppInstance } from "../../lib/workspaceApps";
+import { openBundledPluginApp } from "./storePluginAppOpen";
 import { useOptionalUpdatePanel } from "../../hooks/useUpdatePanel";
 import { useProviderAccounts } from "../../hooks/useProviderAccounts";
 import { ChannelAddForm } from "../Channels/ChannelParts";
@@ -608,25 +607,16 @@ export function StorePluginsTab({
         pluginId: selectedEntry.id,
         disabled: openingBundledApp,
         onClick: () => {
-          const generalWsId = mux.workspaces.find((ws) => ws.protected)?.id ?? "";
-          if (bundledActive) {
-            const wsId = bundledActive.workspace_id || generalWsId;
-            if (wsId) muxActions?.setActiveWorkspace(wsId);
-            workspaceAppsSelectionStore.openApp(wsId, bundledActive.app_id);
-            return;
-          }
-          if (!bundledSaved?.slug) return;
           setOpeningBundledApp(true);
-          void webJson<ActiveAppInstance>("POST", "/api/apps/launch", {
-            slug: bundledSaved.slug,
-            scope: { kind: "general" },
+          void openBundledPluginApp({
+            bundledSaved,
+            bundledActive,
+            allActiveApps: appsData?.response.active ?? [],
+            mux,
+            selectTabByTab: muxActions?.selectTabByTab,
+            setActiveWorkspace: muxActions?.setActiveWorkspace,
+            refreshApps: appsData?.refresh,
           })
-            .then((launched) => {
-              const wsId = launched.workspace_id || generalWsId;
-              if (wsId) muxActions?.setActiveWorkspace(wsId);
-              workspaceAppsSelectionStore.openApp(wsId, launched.app_id);
-              return appsData?.refresh();
-            })
             .catch(() => undefined)
             .finally(() => setOpeningBundledApp(false));
         },
