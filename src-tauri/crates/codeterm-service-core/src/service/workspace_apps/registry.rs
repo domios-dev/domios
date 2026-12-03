@@ -26,8 +26,8 @@ use super::validation::{
     is_path_within, normalize_bundled_by_team, normalize_title, resolve_backend_cwd,
     resolve_open_save_slug, validate_backend_spec, validate_cli_spec, validate_embeds,
     validate_entry, validate_local_url, validate_open_handles, validate_opens,
-    validate_optional_skill, validate_path_segment, validate_required_description,
-    validate_required_icon, validate_slug, validate_when,
+    validate_optional_skill, validate_required_description, validate_required_icon, validate_slug,
+    validate_when,
 };
 use crate::service::ServiceContext;
 use crate::MeshStateHandle;

@@ -717,6 +717,21 @@ Trigger a cache-busted reload of a running Workspace App iframe (restarts manage
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 
+#### `domios app root`
+
+Show or safely change the Workspace Apps folder (owner or local General on owner request)
+
+#### `domios app root set`
+
+Safely move saved apps, app data, and runtime apps to a new folder (owner or local General on owner request)
+
+- `--default` — Reset back to the default Domios data directory
+- `<path>` — Target folder path (resolved against current working directory; omit with --default)
+
+#### `domios app root show`
+
+Show the current Workspace Apps folder and its subdirectories
+
 #### `domios app save`
 
 Save a running ephemeral Workspace App into the persistent global Apps catalog

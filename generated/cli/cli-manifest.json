@@ -3410,6 +3410,49 @@
           "subcommands": []
         },
         {
+          "name": "root",
+          "about": "Show or safely change the Workspace Apps folder (owner or local General on owner request)",
+          "aliases": [],
+          "args": [],
+          "subcommands": [
+            {
+              "name": "set",
+              "about": "Safely move saved apps, app data, and runtime apps to a new folder (owner or local General on owner request)",
+              "aliases": [],
+              "args": [
+                {
+                  "name": "default",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "DEFAULT",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Reset back to the default Domios data directory",
+                  "aliases": []
+                },
+                {
+                  "name": "path",
+                  "positional": true,
+                  "required": false,
+                  "value_name": "PATH",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Target folder path (resolved against current working directory; omit with --default)",
+                  "aliases": []
+                }
+              ],
+              "subcommands": []
+            },
+            {
+              "name": "show",
+              "about": "Show the current Workspace Apps folder and its subdirectories",
+              "aliases": [],
+              "args": [],
+              "subcommands": []
+            }
+          ]
+        },
+        {
           "name": "save",
           "about": "Save a running ephemeral Workspace App into the persistent global Apps catalog",
           "aliases": [],
