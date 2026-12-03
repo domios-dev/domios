@@ -194,4 +194,23 @@ Maintain a fast, curated test suite with **zero network calls**, **zero arbitrar
 - **Preview-equals-export:** Where the app renders or exports media, graphics, or structured documents, verify generated reference fixtures match between live preview and exported output within a deterministic tolerance.
 - **Generalization guard:** Include a static grep test over app sources that fails if any hard-coded hostname, local port, absolute workspace path, model ID, or personal/agent name leaks into shipped code.
 
-<!-- revision: 4 -->
+## 10. Agent-readable UI
+
+Agents inspect running apps through `domios app inspect <app>` (`domios docs WORKSPACE-APPS`), which reads the live DOM + ARIA tree from inside the app frame through `/__domios/bridge.js` without breaking origin isolation. Write your UI so a screen reader and an agent both see clear structure:
+
+- **Semantic HTML first:** Use native `<button>`, `<a href>`, `<nav>`, `<main>`, `<section>`, `<h1>`–`<h6>`, `<ul>`/`<li>`, `<input>`, `<select>`, and `<label for="...">` instead of clickable `<div>` or `<span>` elements. Reflect live UI state with native attributes or ARIA (`disabled`, `aria-expanded`, `aria-selected`, `aria-checked`, `aria-pressed`, `aria-current`).
+- **Name every icon button and control:** Give icon-only buttons, sliders, search boxes, and panels an explicit `aria-label` (or `aria-labelledby`), and mark decorative icons `aria-hidden="true"`. `domios app inspect` flags every visible interactive control with no accessible name under `Warnings` so you can catch and fix gaps during development.
+- **Tag domain objects with `data-agent-id`:** Put `data-agent-id="<ID>"` on key domain objects — clips, timeline slots, board items, cards, and inspectors — using the **exact same IDs** your app's CLI accepts (for example `data-agent-id="slot-S03"` renders as `listitem "S03 · planned · 3.0s" #slot-S03` and lets an agent drill in with `domios app inspect <app> --within slot-S03` and then act through your CLI).
+- **Mark credential inputs honestly:** Always use `type="password"` or standard `autocomplete` credential tokens (`current-password`, `new-password`, `one-time-code`, `cc-*`) on sensitive fields so Domios automatically redacts their values inside the app frame.
+- **Keep inspect read-only:** Do not build hidden click/type hooks into `window.domios`; agents read the UI with `domios app inspect` and perform mutations through your app's typed CLI / ops API.
+
+```html
+<ul role="list" aria-label="Timeline" data-agent-id="timeline">
+  <li data-agent-id="slot-S03" aria-selected="true">
+    <span>S03 · planned · 3.0s</span>
+    <button type="button" aria-label="Preview S03"><svg aria-hidden="true"></svg></button>
+  </li>
+</ul>
+```
+
+<!-- revision: 5 -->

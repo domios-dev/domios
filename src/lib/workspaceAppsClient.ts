@@ -258,6 +258,14 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
         };
       }
     },
+    async updateInspectFrame(appId, payload) {
+      if (targetPeer) return;
+      await localJson("POST", `/api/apps/${encodeURIComponent(appId)}/inspect-frame`, payload);
+    },
+    async submitInspectResult(appId, payload) {
+      if (targetPeer) return;
+      await localJson("POST", `/api/apps/${encodeURIComponent(appId)}/inspect-result`, payload);
+    },
     async localOrigin() {
       const res = await localJson<{ origin: string }>("GET", "/api/apps/local-origin");
       if (!res || typeof res.origin !== "string" || !res.origin) {

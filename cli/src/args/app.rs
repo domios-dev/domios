@@ -379,6 +379,24 @@ pub enum AppAction {
         /// Running app ID (e.g. app_1a2b3c4d)
         app_id: String,
     },
+    /// Inspect a running Workspace App's live UI as a bounded accessibility outline (read-only)
+    #[command(
+        after_help = "Examples:\n  domios app inspect app_1a2b3c4d\n  domios app inspect canvas --within slot-S03 --depth 4 --max-lines 80\n  domios app inspect canvas --json"
+    )]
+    Inspect {
+        /// Running app ID (e.g. app_1a2b3c4d) or unambiguous running app slug (e.g. canvas)
+        #[arg(value_name = "APP")]
+        app: String,
+        /// Scope snapshot to a subtree matching data-agent-id (e.g. slot-S03) or role:name (e.g. region:Timeline)
+        #[arg(long, value_name = "SELECTOR")]
+        within: Option<String>,
+        /// Maximum expanded tree depth (1..=20, default: 6)
+        #[arg(long, value_name = "N")]
+        depth: Option<usize>,
+        /// Maximum outline lines / node budget (1..=500, default: 120)
+        #[arg(long = "max-lines", value_name = "N")]
+        max_lines: Option<usize>,
+    },
     /// Trigger a cache-busted reload of a running Workspace App iframe (restarts managed backend if configured)
     Reload {
         /// Running app ID (e.g. app_1a2b3c4d)

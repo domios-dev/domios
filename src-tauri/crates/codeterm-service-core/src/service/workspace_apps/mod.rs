@@ -9,6 +9,7 @@ pub mod deep_link;
 pub mod domapp;
 pub mod drop_inbox;
 pub mod fork;
+pub mod inspect;
 mod placement;
 mod plugin_apps;
 pub mod registry;
@@ -29,6 +30,12 @@ pub use domapp::{
 pub use drop_inbox::{
     DropError, DropPolicy, DropProgressEvent, DroppedFileEntry, APP_INBOX_DIR_NAME,
     DEFAULT_MAX_DROP_BYTES,
+};
+pub use inspect::{
+    InspectAppQuery, InspectClientKind, InspectFrameAction, InspectFrameRegistration,
+    SubmitInspectResultRequest, UpdateInspectFrameRequest, DEFAULT_INSPECT_DEPTH,
+    DEFAULT_INSPECT_MAX_LINES, MAX_INSPECT_DEPTH, MAX_INSPECT_MAX_LINES,
+    MAX_INSPECT_RESULT_BODY_BYTES,
 };
 pub use registry::WorkspaceAppsRegistry;
 pub use reveal::{admit_reveal_path, AppRevealRoots, RevealPathError};

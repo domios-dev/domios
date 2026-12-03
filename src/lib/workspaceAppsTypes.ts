@@ -458,6 +458,22 @@ export interface AppsIndicator {
   running: number;
 }
 
+export interface WorkspaceAppInspectFramePayload {
+  frame_id: string;
+  action: "upsert" | "remove";
+  client_kind?: "desktop" | "web";
+  focused?: boolean;
+  last_active_at?: number;
+}
+
+export interface WorkspaceAppInspectResultPayload {
+  request_id: string;
+  frame_id: string;
+  ok: boolean;
+  snapshot?: unknown;
+  error?: string;
+}
+
 export interface WorkspaceAppsClient {
   list(filter?: string | ListAppsFilter): Promise<WorkspaceAppsListResponse>;
   open(req: OpenWorkspaceAppRequest): Promise<ActiveAppInstance>;
@@ -492,6 +508,8 @@ export interface WorkspaceAppsClient {
     paths: string[],
     options?: { dropId?: string; maxBytes?: number },
   ): Promise<DropWorkspaceAppFilesResult>;
+  updateInspectFrame?(appId: string, payload: WorkspaceAppInspectFramePayload): Promise<void>;
+  submitInspectResult?(appId: string, payload: WorkspaceAppInspectResultPayload): Promise<void>;
   localOrigin(): Promise<string>;
 }
 

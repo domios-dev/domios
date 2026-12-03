@@ -291,6 +291,7 @@ impl WorkspaceAppsRegistry {
         };
 
         for id in &closed_ids {
+            self.inspect.clear_app(id);
             self.unregister_app_watch(id);
         }
         for backend in removed_backends {
@@ -594,6 +595,7 @@ impl WorkspaceAppsRegistry {
         };
 
         for id in &closed_ids {
+            self.inspect.clear_app(id);
             self.unregister_app_watch(id);
         }
         for backend in removed_backends {
