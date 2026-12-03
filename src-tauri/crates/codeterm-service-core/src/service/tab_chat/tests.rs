@@ -524,6 +524,46 @@ fn compact_boundary_is_status_and_noisy_system_rows_are_hidden() {
 }
 
 #[test]
+fn turn_interrupted_system_row_preserves_subtype_and_optional_reason() {
+    let with_reason = RichMessage {
+        role: "system".into(),
+        blocks: vec![MessageBlock {
+            kind: "text".into(),
+            data: json!({"text": "", "subtype": "turn_interrupted", "reason": "tool use"}),
+        }],
+        uuid: Some("int-tool".into()),
+        source_type: Some("user".into()),
+        source_subtype: Some("turn_interrupted".into()),
+        ..Default::default()
+    };
+    let msgs = rich_to_chat_msgs(&with_reason, 11);
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].kind, "system");
+    assert_eq!(msgs[0].content, "");
+    assert_eq!(msgs[0].system_subtype.as_deref(), Some("turn_interrupted"));
+    assert_eq!(msgs[0].tool_input, Some(json!({"reason": "tool use"})));
+
+    let bare = RichMessage {
+        role: "system".into(),
+        blocks: vec![MessageBlock {
+            kind: "text".into(),
+            data: json!({"text": "", "subtype": "turn_interrupted"}),
+        }],
+        uuid: Some("int-bare".into()),
+        source_subtype: Some("turn_interrupted".into()),
+        ..Default::default()
+    };
+    let bare_msgs = rich_to_chat_msgs(&bare, 12);
+    assert_eq!(bare_msgs.len(), 1);
+    assert_eq!(bare_msgs[0].kind, "system");
+    assert_eq!(
+        bare_msgs[0].system_subtype.as_deref(),
+        Some("turn_interrupted")
+    );
+    assert_eq!(bare_msgs[0].tool_input, None);
+}
+
+#[test]
 fn provider_status_row_normalizes_to_status() {
     let rich = RichMessage {
         role: "status".into(),

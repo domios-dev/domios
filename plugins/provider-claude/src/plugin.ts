@@ -32,6 +32,7 @@ import { ClaudeEntry, aiTitleFromEntry, ClaudeToolUseResult, claudeSessionFilePa
 import { discoverAnthropicModels, manifestModels } from "./models";
 
 import { claudeFileDiffs } from "./fileDiffs";
+import { inspectUserContentArrayForInterruption, parseTurnInterruptedText, turnInterruptedBlock, type TurnInterruptedEvent } from "./turnInterrupted";
 import { isAgentActivityBlock, isSubAgentCall, subAgentCallBlock, subAgentLaunchBlock, subAgentNotificationBlock, subAgentUsageSources, xmlTagBody } from "./subagents";
 import { canonicalToolFields, toolDescription } from "./toolFields";
 import { classifyClaudeTabState, TabStateSnapshot, TabStateClassification } from "./classify";
@@ -886,6 +887,7 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
     let role: string;
     let sourceSubtype: string | null = (typeof v.subtype === "string") ? v.subtype : null;
     let timelineMarker: Record<string, unknown> | undefined;
+    let trailingInterrupted: TurnInterruptedEvent | undefined;
     if (t === "system") {
       // System rows carry top-level `content` + `subtype`; the host turns them into system/local_command cards.
       role = "system";
@@ -907,12 +909,17 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
       if (typeof content === "string") {
         const agentNotice = t === "user" ? (yield* subAgentNotificationBlock(content, v)) : null;
         const taskStatus = t === "user" && !agentNotice ? taskNotificationStatus(content) : null;
+        const interrupted = t === "user" && !agentNotice && !taskStatus ? parseTurnInterruptedText(content) : null;
         if (agentNotice) {
           blocks.push(agentNotice);
         } else if (taskStatus) {
           role = "status";
           sourceSubtype = "task_notification";
           blocks.push({ kind: "text", data: { text: taskStatus, subtype: sourceSubtype } });
+        } else if (interrupted) {
+          role = "system";
+          sourceSubtype = "turn_interrupted";
+          blocks.push(turnInterruptedBlock(interrupted));
         } else if (t === "user" && isCompactSummaryRow(v, content)) {
           role = "system";
           sourceSubtype = "compact_summary";
@@ -922,7 +929,15 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
           blocks.push({ kind: "text", data: { text: content } });
         }
       } else if (Array.isArray(content)) {
+        const arrayInterruption = t === "user" ? inspectUserContentArrayForInterruption(content) : {};
+        if (arrayInterruption.standalone) {
+          role = "system";
+          sourceSubtype = "turn_interrupted";
+          blocks.push(turnInterruptedBlock(arrayInterruption.standalone));
+        } else {
+        trailingInterrupted = arrayInterruption.trailing;
         for (let j = 0; j < content.length; j++) {
+          if (j === arrayInterruption.skipIndex) continue;
           const b = content[j];
           if (!b || typeof b.type !== "string") continue;
           const data: Record<string, unknown> = {};
@@ -977,6 +992,7 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
           const diffs = claudeFileDiffs(v.toolUseResult);
           if (diffs.length > 0) results[0].data.file_diffs = diffs;
         }
+        }
       } else {
         continue;
       }
@@ -1008,31 +1024,51 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
     } else {
       emitObservations(); continue;
     }
-    if (!blocks.length) {emitObservations(); continue;}
+    if (!blocks.length && !trailingInterrupted) {emitObservations(); continue;}
     if (t === "system" && sourceSubtype === "compact_boundary") {
       timelineMarker = { kind: "context_compaction" };
     }
     const context = parseContextUsage(v);
     const backgroundToolCalls = parseBackgroundToolCalls(v);
-    out.push({
-      ...(context ? { context_usage: context } : {}),
-      provider_observations: parseSessionObservations(v),
-      provider_session_id: typeof v.sessionId === "string" ? v.sessionId : null,
-      background_work: parseBackgroundWork(v),
-      ...(backgroundToolCalls.length ? { background_tool_calls: backgroundToolCalls } : {}),
-      role: role,
-      blocks: blocks,
-      ts: ts,
-      uuid: (typeof v.uuid === "string") ? v.uuid : null,
-      isMeta: v.isMeta === true ? true : null,
-      sourceType: (typeof v.type === "string") ? v.type : null,
-      sourceSubtype,
-      level: (typeof v.level === "string") ? v.level : null,
-      isCompactSummary: v.isCompactSummary === true ? true : null,
-      isVisibleInTranscriptOnly: v.isVisibleInTranscriptOnly === true ? true : null,
-      timelineMarker,
-      timestamp,
-    });
+    if (blocks.length) {
+      out.push({
+        ...(context ? { context_usage: context } : {}),
+        provider_observations: parseSessionObservations(v),
+        provider_session_id: typeof v.sessionId === "string" ? v.sessionId : null,
+        background_work: parseBackgroundWork(v),
+        ...(backgroundToolCalls.length ? { background_tool_calls: backgroundToolCalls } : {}),
+        role: role,
+        blocks: blocks,
+        ts: ts,
+        uuid: (typeof v.uuid === "string") ? v.uuid : null,
+        isMeta: v.isMeta === true ? true : null,
+        sourceType: (typeof v.type === "string") ? v.type : null,
+        sourceSubtype,
+        level: (typeof v.level === "string") ? v.level : null,
+        isCompactSummary: v.isCompactSummary === true ? true : null,
+        isVisibleInTranscriptOnly: v.isVisibleInTranscriptOnly === true ? true : null,
+        timelineMarker,
+        timestamp,
+      });
+    }
+    if (trailingInterrupted) {
+      out.push({
+        provider_observations: blocks.length ? null : parseSessionObservations(v),
+        provider_session_id: typeof v.sessionId === "string" ? v.sessionId : null,
+        background_work: blocks.length ? [] : parseBackgroundWork(v),
+        role: "system",
+        blocks: [turnInterruptedBlock(trailingInterrupted)],
+        ts: ts,
+        uuid: (typeof v.uuid === "string" && v.uuid) ? `${v.uuid}:interrupted` : null,
+        isMeta: null,
+        sourceType: (typeof v.type === "string") ? v.type : null,
+        sourceSubtype: "turn_interrupted",
+        level: null,
+        isCompactSummary: null,
+        isVisibleInTranscriptOnly: null,
+        timestamp,
+      });
+    }
   }
   stampRows(previousRow);
   return { messages: out };
@@ -1071,6 +1107,7 @@ function parseSessionMessages(text: SessionRecordInput): unknown[] {
       continue;
     }
     if (!text2 || !text2.trim()) continue;
+    if (msgType === "user" && parseTurnInterruptedText(text2)) continue;
     let ts: number | null = null;
     if (typeof v.timestamp === "string") {
       const d = Date.parse(v.timestamp);

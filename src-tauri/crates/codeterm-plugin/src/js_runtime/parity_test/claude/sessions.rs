@@ -1075,3 +1075,71 @@ fn parse_session_records_and_delta_survive_v2_1_332_session_with_native_parity()
         serde_json::to_value(js.parse_session_messages(&fixture_path).unwrap()).unwrap(),
     );
 }
+
+#[test]
+fn parse_turn_interrupted_fixture_with_native_and_flatten_parity() {
+    require_plugins().expect("bundled plugins are required for the turn-interrupted fixture");
+    let (native, js) = pair();
+    let fixture_path = plugin_fixture_root().join("tests/fixtures/turn-interrupted.jsonl");
+    let contents = std::fs::read_to_string(&fixture_path).unwrap();
+    let total = contents.len() as u64;
+
+    let source = js
+        .record_source("sessionTranscript")
+        .expect("provider declares sessionTranscript record source");
+    let window =
+        crate::jsonl_window::records::read_records(&fixture_path, 0, total, source, None).unwrap();
+    let from_records = js
+        .parse_session_records(&window)
+        .expect("turn-interrupted fixture must parse cleanly via parse_session_records");
+    let from_delta = js.parse_session_delta(&fixture_path, 0);
+    assert_eq!(from_records.new_offset, total);
+    assert_eq!(
+        serde_json::to_value(&from_records).unwrap(),
+        serde_json::to_value(&from_delta).unwrap(),
+        "parse_session_records and parse_session_delta must agree on turn-interrupted fixture"
+    );
+
+    let msgs: Vec<_> = from_records
+        .messages
+        .iter()
+        .enumerate()
+        .flat_map(|(i, r)| crate::rich_to_chat::rich_to_chat_msgs(r, i))
+        .collect();
+    let interrupted: Vec<_> = msgs
+        .iter()
+        .filter(|m| m.system_subtype.as_deref() == Some("turn_interrupted"))
+        .collect();
+    assert_eq!(interrupted.len(), 4);
+    assert!(interrupted
+        .iter()
+        .all(|m| m.kind == "system" && m.content.is_empty()));
+    assert_eq!(
+        interrupted[0].tool_input,
+        Some(serde_json::json!({ "reason": "tool use" }))
+    );
+    assert_eq!(
+        interrupted[1].tool_input,
+        Some(serde_json::json!({ "reason": "tool use" }))
+    );
+    assert_eq!(interrupted[2].tool_input, None);
+    assert_eq!(interrupted[3].tool_input, None);
+
+    let users: Vec<_> = msgs.iter().filter(|m| m.kind == "user").collect();
+    assert_eq!(users.len(), 2);
+    assert_eq!(users[0].content, "Run the build check");
+    assert_eq!(
+        users[1].content,
+        "Why did it say [Request interrupted by user]?"
+    );
+    assert!(msgs.iter().any(|m| m.kind == "tool_result"));
+
+    let native_search = native.parse_session_messages(&fixture_path).unwrap();
+    let js_search = js.parse_session_messages(&fixture_path).unwrap();
+    assert_eq!(
+        serde_json::to_value(&native_search).unwrap(),
+        serde_json::to_value(&js_search).unwrap(),
+        "native and JS parse_session_messages must agree on turn-interrupted fixture"
+    );
+    assert_eq!(native_search.len(), 3);
+}

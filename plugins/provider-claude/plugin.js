@@ -1895,6 +1895,46 @@ function claudeFileDiffs(result) {
   return record3.type === "create" && typeof record3.content === "string" ? [{ ...fileDiff(path, createdHunks(record3.content)), kind: "add" }] : [];
 }
 
+// plugins/provider-claude/src/turnInterrupted.ts
+var TURN_INTERRUPTED_RE = /^\[Request interrupted by user(?:[ \t]+for[ \t]+([A-Za-z0-9](?:[A-Za-z0-9 _-]{0,46}[A-Za-z0-9_-])?))?\]$/;
+function parseTurnInterruptedText(text2) {
+  const match = TURN_INTERRUPTED_RE.exec(text2.trim());
+  if (!match) return null;
+  const reason = match[1];
+  return reason ? { reason } : {};
+}
+function turnInterruptedBlock(event) {
+  return {
+    kind: "text",
+    data: {
+      text: "",
+      subtype: "turn_interrupted",
+      ...event.reason ? { reason: event.reason } : {}
+    }
+  };
+}
+function inspectUserContentArrayForInterruption(content) {
+  const nonEmptyTextIndices = [];
+  let hasNonText = false;
+  for (let i = 0; i < content.length; i++) {
+    const block = content[i];
+    if (!block || typeof block.type !== "string") continue;
+    if (block.type === "text") {
+      if (typeof block.text === "string" && block.text.trim()) {
+        nonEmptyTextIndices.push(i);
+      }
+    } else {
+      hasNonText = true;
+    }
+  }
+  if (nonEmptyTextIndices.length !== 1) return {};
+  const index = nonEmptyTextIndices[0];
+  const parsed = parseTurnInterruptedText(content[index]?.text ?? "");
+  if (!parsed) return {};
+  if (!hasNonText) return { standalone: parsed };
+  return { trailing: parsed, skipIndex: index };
+}
+
 // plugins/provider-claude/src/toolFields.ts
 function canonicalToolFields(name, input) {
   const tool = name.trim();
@@ -3806,6 +3846,7 @@ function* parseSessionDelta(chunk) {
     let role;
     let sourceSubtype = typeof v.subtype === "string" ? v.subtype : null;
     let timelineMarker;
+    let trailingInterrupted;
     if (t === "system") {
       role = "system";
       const sysText = typeof v.content === "string" ? v.content : Array.isArray(v.content) ? v.content.filter((c) => c && c.type === "text").map((c) => c.text || "").join("\n") : "";
@@ -3821,12 +3862,17 @@ function* parseSessionDelta(chunk) {
       if (typeof content === "string") {
         const agentNotice = t === "user" ? yield* subAgentNotificationBlock(content, v) : null;
         const taskStatus = t === "user" && !agentNotice ? taskNotificationStatus(content) : null;
+        const interrupted = t === "user" && !agentNotice && !taskStatus ? parseTurnInterruptedText(content) : null;
         if (agentNotice) {
           blocks.push(agentNotice);
         } else if (taskStatus) {
           role = "status";
           sourceSubtype = "task_notification";
           blocks.push({ kind: "text", data: { text: taskStatus, subtype: sourceSubtype } });
+        } else if (interrupted) {
+          role = "system";
+          sourceSubtype = "turn_interrupted";
+          blocks.push(turnInterruptedBlock(interrupted));
         } else if (t === "user" && isCompactSummaryRow(v, content)) {
           role = "system";
           sourceSubtype = "compact_summary";
@@ -3836,57 +3882,66 @@ function* parseSessionDelta(chunk) {
           blocks.push({ kind: "text", data: { text: content } });
         }
       } else if (Array.isArray(content)) {
-        for (let j = 0; j < content.length; j++) {
-          const b = content[j];
-          if (!b || typeof b.type !== "string") continue;
-          const data = {};
-          for (const k in b) {
-            if (Object.prototype.hasOwnProperty.call(b, k) && k !== "type") {
-              data[k] = b[k];
+        const arrayInterruption = t === "user" ? inspectUserContentArrayForInterruption(content) : {};
+        if (arrayInterruption.standalone) {
+          role = "system";
+          sourceSubtype = "turn_interrupted";
+          blocks.push(turnInterruptedBlock(arrayInterruption.standalone));
+        } else {
+          trailingInterrupted = arrayInterruption.trailing;
+          for (let j = 0; j < content.length; j++) {
+            if (j === arrayInterruption.skipIndex) continue;
+            const b = content[j];
+            if (!b || typeof b.type !== "string") continue;
+            const data = {};
+            for (const k in b) {
+              if (Object.prototype.hasOwnProperty.call(b, k) && k !== "type") {
+                data[k] = b[k];
+              }
             }
-          }
-          if (b.type === "tool_use" && isSubAgentCall(data.name, data.input)) {
-            const agent = subAgentCallBlock(data.id, data.input);
-            if (agent) {
-              blocks.push(agent);
-              continue;
+            if (b.type === "tool_use" && isSubAgentCall(data.name, data.input)) {
+              const agent = subAgentCallBlock(data.id, data.input);
+              if (agent) {
+                blocks.push(agent);
+                continue;
+              }
             }
-          }
-          if (b.type === "tool_use") {
-            const canonical = canonicalToolFields(
-              typeof data.name === "string" ? data.name : "",
-              data.input
-            );
-            data.tool_kind = canonical.kind;
-            data.tool_summary = canonical.summary;
-            data.tool_detail = canonical.detail;
-            data.tool_edits = canonical.edits;
-            const description = toolDescription(data.input);
-            if (description) data.tool_description = description;
-            if (typeof msg.id === "string" && msg.id) data.tool_flow_id = msg.id;
-            const sourceId = exactSourceIdentity(v.uuid);
-            if (sourceId) data.tool_call_source_id = sourceId;
-          } else if (b.type === "thinking") {
-            delete data.signature;
-          }
-          if (b.type === "tool_result") {
-            const agent = subAgentLaunchBlock(data.tool_use_id, v.toolUseResult);
-            if (agent) {
-              blocks.push(agent);
-              continue;
+            if (b.type === "tool_use") {
+              const canonical = canonicalToolFields(
+                typeof data.name === "string" ? data.name : "",
+                data.input
+              );
+              data.tool_kind = canonical.kind;
+              data.tool_summary = canonical.summary;
+              data.tool_detail = canonical.detail;
+              data.tool_edits = canonical.edits;
+              const description = toolDescription(data.input);
+              if (description) data.tool_description = description;
+              if (typeof msg.id === "string" && msg.id) data.tool_flow_id = msg.id;
+              const sourceId = exactSourceIdentity(v.uuid);
+              if (sourceId) data.tool_call_source_id = sourceId;
+            } else if (b.type === "thinking") {
+              delete data.signature;
             }
-            const outcome = commandOutcome(v.toolUseResult);
-            if (outcome) Object.assign(data, outcome);
-            const sourceId = exactSourceIdentity(v.sourceToolAssistantUUID);
-            data.tool_pairing = sourceId ? "exact" : "unavailable";
-            if (sourceId) data.tool_call_source_id = sourceId;
+            if (b.type === "tool_result") {
+              const agent = subAgentLaunchBlock(data.tool_use_id, v.toolUseResult);
+              if (agent) {
+                blocks.push(agent);
+                continue;
+              }
+              const outcome = commandOutcome(v.toolUseResult);
+              if (outcome) Object.assign(data, outcome);
+              const sourceId = exactSourceIdentity(v.sourceToolAssistantUUID);
+              data.tool_pairing = sourceId ? "exact" : "unavailable";
+              if (sourceId) data.tool_call_source_id = sourceId;
+            }
+            blocks.push({ kind: b.type, data });
           }
-          blocks.push({ kind: b.type, data });
-        }
-        const results = blocks.filter((block) => block.kind === "tool_result");
-        if (t === "user" && results.length === 1) {
-          const diffs = claudeFileDiffs(v.toolUseResult);
-          if (diffs.length > 0) results[0].data.file_diffs = diffs;
+          const results = blocks.filter((block) => block.kind === "tool_result");
+          if (t === "user" && results.length === 1) {
+            const diffs = claudeFileDiffs(v.toolUseResult);
+            if (diffs.length > 0) results[0].data.file_diffs = diffs;
+          }
         }
       } else {
         continue;
@@ -3916,7 +3971,7 @@ function* parseSessionDelta(chunk) {
       emitObservations();
       continue;
     }
-    if (!blocks.length) {
+    if (!blocks.length && !trailingInterrupted) {
       emitObservations();
       continue;
     }
@@ -3925,25 +3980,45 @@ function* parseSessionDelta(chunk) {
     }
     const context = parseContextUsage(v);
     const backgroundToolCalls = parseBackgroundToolCalls(v);
-    out.push({
-      ...context ? { context_usage: context } : {},
-      provider_observations: parseSessionObservations(v),
-      provider_session_id: typeof v.sessionId === "string" ? v.sessionId : null,
-      background_work: parseBackgroundWork(v),
-      ...backgroundToolCalls.length ? { background_tool_calls: backgroundToolCalls } : {},
-      role,
-      blocks,
-      ts,
-      uuid: typeof v.uuid === "string" ? v.uuid : null,
-      isMeta: v.isMeta === true ? true : null,
-      sourceType: typeof v.type === "string" ? v.type : null,
-      sourceSubtype,
-      level: typeof v.level === "string" ? v.level : null,
-      isCompactSummary: v.isCompactSummary === true ? true : null,
-      isVisibleInTranscriptOnly: v.isVisibleInTranscriptOnly === true ? true : null,
-      timelineMarker,
-      timestamp: timestamp2
-    });
+    if (blocks.length) {
+      out.push({
+        ...context ? { context_usage: context } : {},
+        provider_observations: parseSessionObservations(v),
+        provider_session_id: typeof v.sessionId === "string" ? v.sessionId : null,
+        background_work: parseBackgroundWork(v),
+        ...backgroundToolCalls.length ? { background_tool_calls: backgroundToolCalls } : {},
+        role,
+        blocks,
+        ts,
+        uuid: typeof v.uuid === "string" ? v.uuid : null,
+        isMeta: v.isMeta === true ? true : null,
+        sourceType: typeof v.type === "string" ? v.type : null,
+        sourceSubtype,
+        level: typeof v.level === "string" ? v.level : null,
+        isCompactSummary: v.isCompactSummary === true ? true : null,
+        isVisibleInTranscriptOnly: v.isVisibleInTranscriptOnly === true ? true : null,
+        timelineMarker,
+        timestamp: timestamp2
+      });
+    }
+    if (trailingInterrupted) {
+      out.push({
+        provider_observations: blocks.length ? null : parseSessionObservations(v),
+        provider_session_id: typeof v.sessionId === "string" ? v.sessionId : null,
+        background_work: blocks.length ? [] : parseBackgroundWork(v),
+        role: "system",
+        blocks: [turnInterruptedBlock(trailingInterrupted)],
+        ts,
+        uuid: typeof v.uuid === "string" && v.uuid ? `${v.uuid}:interrupted` : null,
+        isMeta: null,
+        sourceType: typeof v.type === "string" ? v.type : null,
+        sourceSubtype: "turn_interrupted",
+        level: null,
+        isCompactSummary: null,
+        isVisibleInTranscriptOnly: null,
+        timestamp: timestamp2
+      });
+    }
   }
   stampRows(previousRow);
   return { messages: out };
@@ -3981,6 +4056,7 @@ function parseSessionMessages(text2) {
       continue;
     }
     if (!text22 || !text22.trim()) continue;
+    if (msgType === "user" && parseTurnInterruptedText(text22)) continue;
     let ts = null;
     if (typeof v.timestamp === "string") {
       const d = Date.parse(v.timestamp);

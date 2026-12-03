@@ -63,6 +63,7 @@ import { DsRenderContext } from "./blocks/DsRenderContext";
 import { EmbedActionChip } from "./blocks/EmbedActionChip";
 import { ChatBlockMessageProvider } from "./blocks/ChatBlockHost";
 import { normalizedTimelineMarker, TimelineMarkerRow } from "./timelineMarkers";
+import { resolveTurnInterruptedMarker } from "./turnInterruptedModel";
 import {
   hasMeaningfulToolResult,
   isRenderableMessage,
@@ -598,6 +599,23 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         >
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
           <span className="max-w-[70%] text-center text-[11px]">{message.content}</span>
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+        </div>
+      );
+    }
+    const interruptedMarker = resolveTurnInterruptedMarker(message);
+    if (interruptedMarker) {
+      return (
+        <div
+          role="separator"
+          aria-label={interruptedMarker.accessibleName}
+          data-testid="chat-turn-interrupted-marker"
+          data-interrupt-reason={interruptedMarker.reason}
+          className="mb-3 flex w-full min-w-0 items-center gap-3"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+          <span className="max-w-[70%] truncate text-center text-[11px]">{interruptedMarker.label}</span>
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
         </div>
       );

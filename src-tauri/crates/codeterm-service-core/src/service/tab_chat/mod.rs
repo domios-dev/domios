@@ -367,6 +367,25 @@ fn rich_to_chat_msgs_blocks(rich: &RichMessage, fallback_base: &str) -> Vec<Chat
             });
             return out;
         }
+        if subtype.as_deref() == Some("turn_interrupted") {
+            let reason = rich
+                .blocks
+                .first()
+                .and_then(|b| b.data.get("reason"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            out.push(ChatMsg {
+                id: id_at(0),
+                kind: "system".into(),
+                content: content.trim().to_string(),
+                system_subtype: subtype,
+                tool_input: reason.map(|r| serde_json::json!({ "reason": r })),
+                timestamp: ts,
+                ..Default::default()
+            });
+            return out;
+        }
         if let Some((tag, body)) = extract_local_command(&content) {
             let kind = if tag == "local-command-caveat" {
                 "system"
