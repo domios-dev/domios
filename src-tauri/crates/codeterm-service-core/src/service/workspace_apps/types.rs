@@ -147,6 +147,12 @@ pub enum WorkspaceAppSource {
         #[serde(default = "default_entry")]
         entry: String,
     },
+    Surface {
+        plugin_id: String,
+        surface_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,13 +359,15 @@ pub struct OpenWorkspaceAppRequest {
     pub backend: Option<AppBackendSpec>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct LaunchWorkspaceAppRequest {
     #[serde(default)]
     pub workspace_id: Option<String>,
     #[serde(default)]
     pub scope: Option<AppScope>,
     pub slug: String,
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

@@ -84,6 +84,7 @@ export function WorkspaceBrowseSection({
       rawToViewerId.set(session.tab.id, viewerId);
     }
     for (const app of applyWorkspaceAppOrder(activeApps, appOrder)) {
+      if (app.source?.kind === "surface") continue;
       const scope = resolveAppScope(app);
       const targetViewerId = scope.kind === "tab" ? rawToViewerId.get(scope.tab_id) : undefined;
       if (!targetViewerId) continue;

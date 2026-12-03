@@ -79,6 +79,7 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
                 workspace_id: None,
                 scope: None,
                 slug: "bitwarden".into(),
+                url: None,
             },
             7686,
         )
@@ -102,6 +103,7 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
                     team_id: team_id.clone(),
                 }),
                 slug: "bitwarden".into(),
+                url: None,
             },
             7686,
         )
@@ -118,6 +120,7 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
                     tab_id: tab_id.clone(),
                 }),
                 slug: "bitwarden".into(),
+                url: None,
             },
             7686,
         )

@@ -1,4 +1,9 @@
-import type { ActiveAppInstance, AppScope, SavedWorkspaceApp } from "./workspaceAppsTypes";
+import {
+  isSurfaceWorkspaceApp,
+  type ActiveAppInstance,
+  type AppScope,
+  type SavedWorkspaceApp,
+} from "./workspaceAppsTypes";
 
 export type SidebarAppRowState = "running" | "starting" | "stopping" | "stopped";
 
@@ -92,6 +97,7 @@ export function borrowedSlugsForScope(
   const tabSet = scopeTabIds instanceof Set ? scopeTabIds : new Set(scopeTabIds);
   if (tabSet.size === 0) return borrowed;
   for (const app of allActive) {
+    if (isSurfaceWorkspaceApp(app)) continue;
     const slug = app.slug?.trim();
     if (!slug) continue;
     const appScope = resolveInstanceScope(app);
@@ -235,18 +241,23 @@ export function canRemoveAppFromScope({
   peerId,
   slug,
   bundledByTeam,
+  bundledByPlugin,
+  isSurface,
   installedInScope,
 }: {
   scope: AppScope;
   peerId?: string | null;
   slug: string | null | undefined;
   bundledByTeam?: string | null;
+  bundledByPlugin?: string | null;
+  isSurface?: boolean;
   installedInScope: boolean;
 }): boolean {
   if (peerId?.trim()) return false;
   if (!isHomeAppScope(scope)) return false;
   if (!slug?.trim()) return false;
   if (!installedInScope) return false;
+  if (isSurface || bundledByPlugin?.trim()) return false;
   if (isBundledInScope(bundledByTeam, scope)) return false;
   return true;
 }

@@ -305,7 +305,8 @@ impl WorkspaceAppsRegistry {
             }
             | WorkspaceAppSource::Backend
             | WorkspaceAppSource::Builtin { .. }
-            | WorkspaceAppSource::Core { .. } => {}
+            | WorkspaceAppSource::Core { .. }
+            | WorkspaceAppSource::Surface { .. } => {}
         }
         if let Some(dir) = &entry.ephemeral_dir {
             push_unique(dir.clone());

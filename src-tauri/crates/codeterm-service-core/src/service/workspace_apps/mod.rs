@@ -16,6 +16,7 @@ mod registry_ops;
 pub mod reveal;
 pub mod scope;
 pub mod store;
+pub mod surface_apps;
 pub(crate) mod team_apps;
 pub mod types;
 pub mod validation;

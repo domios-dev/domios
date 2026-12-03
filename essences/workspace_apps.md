@@ -26,6 +26,7 @@ Every saved App stores a manifest in the shared global catalog at `<data_dir>/ap
   - `{"kind": "dir", "path": "<abs>", "entry": "index.html"}` — static directory served by Domios's isolated loopback app server.
   - `{"kind": "url", "url": "http://127.0.0.1:<port>..."}` — local loopback dev server (`127.0.0.1` or `localhost` only; Domios's own API ports `7685`/`7686`/active port are strictly refused).
   - `{"kind": "backend"}` — pure managed-backend app with no static directory; Domios proxies all routes to the managed backend on loopback and injects `/__domios/bridge.js` into `text/html` responses.
+  - `{"kind": "surface", "plugin_id": "<plugin>", "surface_id": "<surface>", "tab_id"?: "<tab>"}` — native plugin surface projected from `SurfaceRegistryHandle` into the catalog (`scope: general`, read-only `bundled_by_plugin`) and live-projected from `mux` as `app_id = "surface:<tab_id>"` (no duplicate SQLite rows). Opening via `POST /api/apps/launch` (with optional `url`) reuses the existing surface tab under the surface's single ownership rule or opens a new one via `open_surface`; UI launchers focus the native surface tab instead of mounting an iframe.
 - `backend`: optional `AppBackendSpec` (`{ command, args, cwd?, env?, mount, health_path?, startup_timeout_ms? }`) persisted in `domios-app.json` for `dir` or `backend` apps (never combined with external `url`). Active instances also report `backend_runtime` (`{ status: "starting" | "running" | "exited" | "failed", port?, exit_code?, error? }`).
 
 ## 2. Lifecycle, Global Catalog & Storage Invariants

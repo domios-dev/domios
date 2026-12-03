@@ -7,24 +7,25 @@ import {
   resolveWorkspaceAppsClient,
   setWorkspaceAppsClientOverride,
 } from "./workspaceAppsClient";
-import type {
-  ActiveAppInstance,
-  AppAlreadyRunningConflict,
-  AppScope,
-  AppsIndicator,
-  DropWorkspaceAppFilesResult,
-  ListAppsFilter,
-  OpenWorkspaceAppRequest,
-  RevealWorkspaceAppPathResult,
-  SaveWorkspaceAppRequest,
-  SavedWorkspaceApp,
-  WorkspaceAppStateResponse,
-  WorkspaceAppUpdatedEvent,
-  WorkspaceAppsChangedEvent,
-  WorkspaceAppsClientOverride,
-  WorkspaceAppsListResponse,
-  WorkspaceAppsSelection,
-  WorkspaceAppsSnapshot,
+import {
+  isSurfaceWorkspaceApp,
+  type ActiveAppInstance,
+  type AppAlreadyRunningConflict,
+  type AppScope,
+  type AppsIndicator,
+  type DropWorkspaceAppFilesResult,
+  type ListAppsFilter,
+  type OpenWorkspaceAppRequest,
+  type RevealWorkspaceAppPathResult,
+  type SaveWorkspaceAppRequest,
+  type SavedWorkspaceApp,
+  type WorkspaceAppStateResponse,
+  type WorkspaceAppUpdatedEvent,
+  type WorkspaceAppsChangedEvent,
+  type WorkspaceAppsClientOverride,
+  type WorkspaceAppsListResponse,
+  type WorkspaceAppsSelection,
+  type WorkspaceAppsSnapshot,
 } from "./workspaceAppsTypes";
 
 export * from "./workspaceAppsTypes";
@@ -224,6 +225,7 @@ export function partitionWorkspaceAppsByController(
   const ownerApps: ActiveAppInstance[] = [];
   const boundByTab = new Map<string, ActiveAppInstance[]>();
   for (const app of apps) {
+    if (isSurfaceWorkspaceApp(app)) continue;
     const scope = resolveAppScope(app);
     const controllerId = scope.kind === "tab" ? scope.tab_id : null;
     if (controllerId && (!tabSet || tabSet.has(controllerId))) {

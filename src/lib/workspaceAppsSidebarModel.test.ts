@@ -13,7 +13,15 @@ import {
   sidebarScopeRemoveLabel,
   sidebarScopeStopAndRemoveLabel,
 } from "./workspaceAppsSidebarModel";
-import type { ActiveAppInstance, AppScope, SavedWorkspaceApp } from "./workspaceAppsTypes";
+import {
+  isSurfaceWorkspaceApp,
+  surfaceTabIdFromAppId,
+  surfaceTabIdOfApp,
+  type ActiveAppInstance,
+  type AppScope,
+  type SavedWorkspaceApp,
+} from "./workspaceAppsTypes";
+import { partitionWorkspaceAppsByController } from "./workspaceApps";
 
 function makeActive(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance {
   return {
@@ -247,5 +255,58 @@ describe("workspaceAppsSidebarModel", () => {
     expect(findRunningInstanceInScope([running], "office", agentTab)?.app_id).toBe("app-existing");
     expect(findRunningInstanceInScope([running], "office", team1)).toBeNull();
     expect(findRunningInstanceInScope([running], null, agentTab)).toBeNull();
+  });
+
+  it("keeps native surface apps in General launcher, non-removable, and out of agent app attachments", () => {
+    const savedBrowser = makeSaved({
+      id: "surface:browser:browser",
+      slug: "browser",
+      title: "Browser",
+      icon: "globe",
+      scope: general,
+      installed_scopes: [general],
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser" },
+    });
+    const agentBrowser = makeActive({
+      app_id: "surface:tab-b1",
+      slug: "browser",
+      title: "Browser",
+      icon: "globe",
+      scope: { kind: "tab", tab_id: "tab-gen" },
+      controller_tab_id: "tab-gen",
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-b1" },
+      serve_url: "",
+    });
+
+    expect(isSurfaceWorkspaceApp(savedBrowser)).toBe(true);
+    expect(surfaceTabIdOfApp(agentBrowser)).toBe("tab-b1");
+    expect(surfaceTabIdFromAppId("surface:tab-b1")).toBe("tab-b1");
+    expect(surfaceTabIdFromAppId("app_12345678")).toBeNull();
+
+    expect(borrowedSlugsForScope([agentBrowser], general, new Set(["tab-gen"])).has("browser")).toBe(false);
+    const generalScoped = filterAppsForSidebarScope({
+      active: [agentBrowser],
+      saved: [savedBrowser],
+      scope: general,
+      allActive: [agentBrowser],
+      scopeTabIds: new Set(["tab-gen"]),
+    });
+    expect(generalScoped.saved.map((s) => s.slug)).toEqual(["browser"]);
+
+    expect(
+      canRemoveAppFromScope({
+        scope: general,
+        slug: "browser",
+        bundledByPlugin: "browser",
+        isSurface: true,
+        installedInScope: true,
+      }),
+    ).toBe(false);
+
+    const partitioned = partitionWorkspaceAppsByController([agentBrowser], new Set(["tab-gen"]));
+    expect(partitioned.boundByTab.size).toBe(0);
+    expect(partitioned.ownerApps).toHaveLength(0);
   });
 });

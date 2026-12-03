@@ -509,7 +509,8 @@ impl WorkspaceAppsRegistry {
                 watch_path: None, ..
             }
             | WorkspaceAppSource::Builtin { .. }
-            | WorkspaceAppSource::Core { .. } => None,
+            | WorkspaceAppSource::Core { .. }
+            | WorkspaceAppSource::Surface { .. } => None,
         }
         .or_else(|| entry.ephemeral_dir.clone());
 

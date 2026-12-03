@@ -15,6 +15,7 @@ import {
   ScopedAppsSidebarSection,
   resetScopedAppsDisclosureForTest,
 } from "./WorkspaceAppsSidebarList";
+import { MultiplexerActionsContext, type MultiplexerActionsContextType } from "../../store/multiplexer/context";
 import {
   __setNativeAppWindowsAdapterForTest,
   DETACHED_APPS_STORAGE_KEY,
@@ -326,5 +327,101 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     });
     expect(onClose).toHaveBeenCalledWith("app-bound-1");
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("hides iframe-only actions for native surface apps and selects the native tab on launcher click", async () => {
+    const selectTabByTab = vi.fn().mockResolvedValue(undefined);
+    const launchedBrowser = makeActiveApp({
+      app_id: "surface:tab-browser-1",
+      slug: "browser",
+      workspace_id: "ws-general",
+      title: "Browser",
+      icon: "globe",
+      scope: { kind: "general" },
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-browser-1" },
+      serve_url: "",
+      controller_tab_id: null,
+    });
+    const savedBrowser: SavedWorkspaceApp = {
+      id: "surface:browser:browser",
+      slug: "browser",
+      workspace_id: "ws-general",
+      title: "Browser",
+      description: "Live Chromium browser",
+      icon: "globe",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser" },
+      protocol_version: 1,
+      scope: { kind: "general" },
+      installed_scopes: [{ kind: "general" }],
+      bundled_by_plugin: "browser",
+      created_at: 0,
+      updated_at: 0,
+    };
+    const launch = vi.fn().mockResolvedValue(launchedBrowser);
+    __setWorkspaceAppsClientForTest({ launch });
+
+    const muxActions = { selectTabByTab } as unknown as MultiplexerActionsContextType;
+    const host = await renderNode(
+      <MultiplexerActionsContext.Provider value={muxActions}>
+        <ScopedAppsSidebarSection
+          scope={{ kind: "general" }}
+          workspaceId="ws-general"
+          sectionLabel="Apps"
+          active={[]}
+          saved={[savedBrowser]}
+          testId="general-apps-section"
+        />
+      </MultiplexerActionsContext.Provider>,
+    );
+
+    const savedTrigger = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="App actions for Browser"]',
+    );
+    await openMenuTrigger(savedTrigger);
+    expect(document.querySelector('[data-testid="app-menu-launch"]')?.textContent).toContain("Open");
+    expect(document.querySelector('[data-testid="app-menu-remove"]')).toBeNull();
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="app-menu-launch"]')?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(launch).toHaveBeenCalledWith("browser", { kind: "general" }, "ws-general");
+    expect(selectTabByTab).toHaveBeenCalledWith("ws-general", "tab-browser-1");
+
+    // Re-render as running surface app: menu exposes Open + Stop only, no iframe actions.
+    await renderNode(
+      <MultiplexerActionsContext.Provider value={muxActions}>
+        <ScopedAppsSidebarSection
+          scope={{ kind: "general" }}
+          workspaceId="ws-general"
+          sectionLabel="Apps"
+          active={[launchedBrowser]}
+          saved={[savedBrowser]}
+          testId="general-apps-section"
+        />
+      </MultiplexerActionsContext.Provider>,
+    );
+    const runningRowMain = host.querySelector<HTMLButtonElement>(
+      '[data-app-slug="browser"] .scoped-app-row-main',
+    );
+    await act(async () => {
+      runningRowMain?.click();
+      await Promise.resolve();
+    });
+    expect(selectTabByTab).toHaveBeenCalledTimes(2);
+    expect(launch).toHaveBeenCalledTimes(1);
+
+    const runningTrigger = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="App actions for Browser"]',
+    );
+    await openMenuTrigger(runningTrigger);
+    expect(document.querySelector('[data-testid="app-menu-open"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="app-menu-stop"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="app-menu-split"]')).toBeNull();
+    expect(document.querySelector('[data-testid="app-menu-popout"]')).toBeNull();
+    expect(document.querySelector('[data-testid="app-menu-reload"]')).toBeNull();
+    expect(document.querySelector('[data-testid="app-menu-copy-url"]')).toBeNull();
+    expect(document.querySelector('[data-testid="app-menu-stop-remove"]')).toBeNull();
   });
 });

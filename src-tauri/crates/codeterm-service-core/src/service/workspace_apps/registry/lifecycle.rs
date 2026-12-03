@@ -11,6 +11,7 @@ use crate::service::workspace_apps::backend::{start_backend_for_app, ManagedBack
 use crate::service::workspace_apps::builtin_apps;
 use crate::service::workspace_apps::scope;
 use crate::service::workspace_apps::store;
+use crate::service::workspace_apps::surface_apps;
 use crate::service::workspace_apps::types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendStatus, AppScope,
     WorkspaceAppBackendLogsResponse, WorkspaceAppError, WorkspaceAppSource,
@@ -173,7 +174,8 @@ impl WorkspaceAppsRegistry {
                         .or_else(|| Some(saved_dir.to_path_buf())),
                     WorkspaceAppSource::Url { .. }
                     | WorkspaceAppSource::Builtin { .. }
-                    | WorkspaceAppSource::Core { .. } => None,
+                    | WorkspaceAppSource::Core { .. }
+                    | WorkspaceAppSource::Surface { .. } => None,
                 };
                 candidates.push((
                     id.clone(),
@@ -546,6 +548,63 @@ impl WorkspaceAppsRegistry {
         }
     }
 
+    pub fn reconcile_plugin_bundled_apps(
+        &self,
+        svc: &ServiceContext,
+        plugin_id: &str,
+        removed: bool,
+    ) {
+        let live_slugs: std::collections::HashSet<String> = if removed {
+            std::collections::HashSet::new()
+        } else {
+            svc.try_ext::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>()
+                .and_then(|registry| registry.get(plugin_id))
+                .map(|apps| apps.iter().map(|app| app.slug.clone()).collect())
+                .unwrap_or_default()
+        };
+
+        let (closed_ids, removed_backends): (Vec<String>, Vec<Arc<ManagedBackend>>) = {
+            let mut guard = self.inner.lock();
+            let to_close: Vec<String> = guard
+                .active
+                .iter()
+                .filter_map(|(id, entry)| {
+                    if entry.instance.bundled_by_plugin.as_deref() != Some(plugin_id) {
+                        return None;
+                    }
+                    let still_bundled = !removed
+                        && entry
+                            .instance
+                            .slug
+                            .as_deref()
+                            .is_some_and(|slug| live_slugs.contains(slug));
+                    (!still_bundled).then(|| id.clone())
+                })
+                .collect();
+            let mut backends = Vec::new();
+            for id in &to_close {
+                if let Some(entry) = guard.active.remove(id) {
+                    if let Some(backend) = entry.backend {
+                        backends.push(backend);
+                    }
+                }
+                guard.order.retain(|item| item != id);
+            }
+            (to_close, backends)
+        };
+
+        for id in &closed_ids {
+            self.unregister_app_watch(id);
+        }
+        for backend in removed_backends {
+            backend.stop();
+        }
+        for id in &closed_ids {
+            self.persist_delete(svc, id);
+        }
+        emit_apps_changed(svc, "");
+    }
+
     pub fn backend_logs(
         &self,
         app_id: &str,
@@ -569,6 +628,7 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         tail: usize,
     ) -> Result<WorkspaceAppBackendLogsResponse, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let (instance, backend) = {
             let guard = self.inner.lock();
             let entry = guard

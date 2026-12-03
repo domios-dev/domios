@@ -16,6 +16,7 @@ use super::core_apps;
 use super::plugin_apps;
 use super::scope;
 use super::store;
+use super::surface_apps;
 use super::types::{
     ActiveAppInstance, LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest,
     WorkspaceAppError, WorkspaceAppSource, WorkspaceAppsSnapshot,
@@ -203,63 +204,6 @@ impl WorkspaceAppsRegistry {
         self.server.lock().as_ref().map(AppServerHandle::port)
     }
 
-    pub fn reconcile_plugin_bundled_apps(
-        &self,
-        svc: &ServiceContext,
-        plugin_id: &str,
-        removed: bool,
-    ) {
-        let live_slugs: std::collections::HashSet<String> = if removed {
-            std::collections::HashSet::new()
-        } else {
-            svc.try_ext::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>()
-                .and_then(|registry| registry.get(plugin_id))
-                .map(|apps| apps.iter().map(|app| app.slug.clone()).collect())
-                .unwrap_or_default()
-        };
-
-        let (closed_ids, removed_backends): (Vec<String>, Vec<Arc<ManagedBackend>>) = {
-            let mut guard = self.inner.lock();
-            let to_close: Vec<String> = guard
-                .active
-                .iter()
-                .filter_map(|(id, entry)| {
-                    if entry.instance.bundled_by_plugin.as_deref() != Some(plugin_id) {
-                        return None;
-                    }
-                    let still_bundled = !removed
-                        && entry
-                            .instance
-                            .slug
-                            .as_deref()
-                            .is_some_and(|slug| live_slugs.contains(slug));
-                    (!still_bundled).then(|| id.clone())
-                })
-                .collect();
-            let mut backends = Vec::new();
-            for id in &to_close {
-                if let Some(entry) = guard.active.remove(id) {
-                    if let Some(backend) = entry.backend {
-                        backends.push(backend);
-                    }
-                }
-                guard.order.retain(|item| item != id);
-            }
-            (to_close, backends)
-        };
-
-        for id in &closed_ids {
-            self.unregister_app_watch(id);
-        }
-        for backend in removed_backends {
-            backend.stop();
-        }
-        for id in &closed_ids {
-            self.persist_delete(svc, id);
-        }
-        emit_apps_changed(svc, "");
-    }
-
     pub fn ensure_server_origin(
         &self,
         svc: &ServiceContext,
@@ -374,7 +318,7 @@ impl WorkspaceAppsRegistry {
                 WorkspaceAppSource::Core { slug, entry } => {
                     Some(AppServerTarget::Core { slug, entry, scope })
                 }
-                WorkspaceAppSource::Url { .. } => None,
+                WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Surface { .. } => None,
             }
         });
         let handle = start_app_server(&svc.rt, lookup, Arc::clone(&self.mesh), svc.weak_self())?;
@@ -407,6 +351,11 @@ impl WorkspaceAppsRegistry {
             }
             refresh_controller_title(svc, &mut instance);
             active.push(instance);
+        }
+        for instance in surface_apps::list_active_surface_apps(svc) {
+            if scope::matches_active_filter(&instance, filter) {
+                active.push(instance);
+            }
         }
 
         let saved = core_apps::collect_all_saved_apps(svc)
@@ -657,6 +606,16 @@ impl WorkspaceAppsRegistry {
                         "Core apps must be launched via /api/apps/launch".into(),
                     ));
                 }
+                Some(WorkspaceAppSource::Surface {
+                    plugin_id,
+                    surface_id,
+                    ..
+                }) => {
+                    return Err(surface_apps::unsupported_surface_verb_error(
+                        &plugin_id,
+                        &surface_id,
+                    ));
+                }
                 None => {
                     let entry = validate_entry(entry_override.as_deref().unwrap_or("index.html"))?;
                     let ephemeral = store::allocate_ephemeral_dir(data_dir, &app_id)?;
@@ -876,6 +835,14 @@ impl WorkspaceAppsRegistry {
         api_port: u16,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
         validate_slug(&req.slug)?;
+        if let Some(entry) = surface_apps::find_surface_app_by_slug(svc, &req.slug) {
+            return surface_apps::launch_surface_app(svc, caller_tab_id, req, entry);
+        }
+        if req.url.is_some() {
+            return Err(WorkspaceAppError::BadRequest(
+                "url is only supported when launching a native surface app".into(),
+            ));
+        }
         let mut builtin_desc: Option<&'static builtin_apps::BuiltinAppDescriptor> = None;
         let (saved_dir, saved) = match builtin_apps::find_builtin_app_by_slug(svc, &req.slug) {
             Some((saved, desc)) => {
@@ -978,6 +945,16 @@ impl WorkspaceAppsRegistry {
                 let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
                 (WorkspaceAppSource::Core { slug, entry }, serve_url, None)
             }
+            WorkspaceAppSource::Surface {
+                plugin_id,
+                surface_id,
+                ..
+            } => {
+                return Err(surface_apps::unsupported_surface_verb_error(
+                    &plugin_id,
+                    &surface_id,
+                ));
+            }
         };
 
         let (managed_backend, backend_base_dir) = if let Some(spec) = backend_spec.as_ref() {
@@ -1057,6 +1034,9 @@ impl WorkspaceAppsRegistry {
         caller_tab_id: Option<&str>,
         app_id: &str,
     ) -> Result<String, WorkspaceAppError> {
+        if surface_apps::parse_surface_app_id(app_id).is_some() {
+            return surface_apps::close_surface_app(svc, caller_tab_id, app_id);
+        }
         let current = {
             let guard = self.inner.lock();
             guard

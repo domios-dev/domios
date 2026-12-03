@@ -820,6 +820,7 @@ impl WorkspaceAppsRegistry {
                         workspace_id: (!workspace_id.is_empty()).then_some(workspace_id),
                         scope: Some(team_scope),
                         slug: saved_app.slug.clone(),
+                        url: None,
                     },
                     0,
                 )?;

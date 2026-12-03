@@ -6,6 +6,7 @@ import {
   canRemoveAppFromScope,
   closeWorkspaceApp,
   getLocalWorkspaceAppOrigin,
+  isSurfaceWorkspaceApp,
   normalizeAppPeerId,
   peekLocalWorkspaceAppOrigin,
   reloadWorkspaceApp,
@@ -250,6 +251,7 @@ export function buildRunningAppMenuItems({
   bundledByTeam,
   installedInScope = false,
   stopping = false,
+  onOpen,
   onStop,
   onStopAndRemove,
 }: {
@@ -260,12 +262,36 @@ export function buildRunningAppMenuItems({
   bundledByTeam?: string | null;
   installedInScope?: boolean;
   stopping?: boolean;
+  onOpen?: () => void;
   onStop?: (appId: string) => void;
   onStopAndRemove?: () => void;
 }): DropdownMenuEntry[] {
   const normalizedPeerId = normalizeAppPeerId(peerId);
   const targetWorkspaceId = app.workspace_id || workspaceId;
   const effectiveScope = scope ?? resolveAppScope(app);
+  if (isSurfaceWorkspaceApp(app)) {
+    const surfaceItems: DropdownMenuEntry[] = [];
+    if (onOpen) {
+      surfaceItems.push({
+        label: "Open",
+        icon: <Play size={12} strokeWidth={1.8} aria-hidden="true" />,
+        "data-testid": "app-menu-open",
+        onClick: onOpen,
+      });
+    }
+    surfaceItems.push({
+      label: "Stop app",
+      icon: <Square size={12} strokeWidth={1.8} aria-hidden="true" />,
+      danger: true,
+      disabled: stopping,
+      "data-testid": "app-menu-stop",
+      onClick: () => {
+        if (onStop) onStop(app.app_id);
+        else void stopSidebarWorkspaceApp(app.app_id, app.title, normalizedPeerId);
+      },
+    });
+    return surfaceItems;
+  }
   const isDetached = !normalizedPeerId && workspaceAppWindowStore.isDetached(app.app_id);
   const items: DropdownMenuEntry[] = [
     {
@@ -339,6 +365,8 @@ export function buildRunningAppMenuItems({
       peerId: normalizedPeerId,
       slug: app.slug ?? null,
       bundledByTeam: bundledByTeam ?? app.bundled_by_team,
+      bundledByPlugin: app.bundled_by_plugin,
+      isSurface: isSurfaceWorkspaceApp(app),
       installedInScope,
     })
   ) {
@@ -364,6 +392,8 @@ export function buildSavedAppMenuItems({
   scope,
   peerId,
   bundledByTeam,
+  bundledByPlugin,
+  isSurface = false,
   launching,
   onLaunch,
   onRemove,
@@ -373,6 +403,8 @@ export function buildSavedAppMenuItems({
   scope?: AppScope;
   peerId?: string | null;
   bundledByTeam?: string | null;
+  bundledByPlugin?: string | null;
+  isSurface?: boolean;
   launching: boolean;
   onLaunch: () => void;
   onRemove?: () => void;
@@ -380,7 +412,7 @@ export function buildSavedAppMenuItems({
   const normalizedPeerId = normalizeAppPeerId(peerId);
   const items: DropdownMenuEntry[] = [
     {
-      label: "Launch app",
+      label: isSurface ? "Open" : "Launch app",
       icon: <Play size={12} strokeWidth={1.8} aria-hidden="true" />,
       disabled: launching,
       "data-testid": "app-menu-launch",
@@ -398,6 +430,8 @@ export function buildSavedAppMenuItems({
       peerId: normalizedPeerId,
       slug,
       bundledByTeam,
+      bundledByPlugin,
+      isSurface,
       installedInScope: true,
     })
   ) {

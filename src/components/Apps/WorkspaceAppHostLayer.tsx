@@ -10,6 +10,8 @@ import type { Tab, Workspace } from "../../lib/types";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
 import { usePairedWorkspaceInventory } from "../../store/multiplexer/context";
 import {
+  isSurfaceWorkspaceApp,
+  surfaceTabIdFromAppId,
   useAllApps,
   useWorkspaceApps,
   useWorkspaceAppsSelection,
@@ -17,6 +19,7 @@ import {
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
+import { useOptionalMuxActions } from "../Extensions/useOptionalMux";
 import { Loader } from "../shared/Loader";
 import type { WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
@@ -124,6 +127,7 @@ export function WorkspaceAppHostLayer({
 }: WorkspaceAppHostLayerProps) {
   const selection = useWorkspaceAppsSelection();
   const windowState = useWorkspaceAppWindowState();
+  const muxActions = useOptionalMuxActions();
   const { peerWorkspaces } = usePairedWorkspaceInventory();
 
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -389,6 +393,14 @@ export function WorkspaceAppHostLayer({
       if (selection.activeAppId && !selectedPeerId) {
         const selectedAppId = selection.activeAppId;
         const selectedWorkspaceId = selection.activeAppWorkspaceId ?? "";
+        const surfaceTabId = surfaceTabIdFromAppId(selectedAppId);
+        if (surfaceTabId) {
+          lastSelectionKeyRef.current = null;
+          onClearOverlays();
+          workspaceAppsSelectionStore.closeApp(selectedAppId);
+          void muxActions?.selectTabByTab(selectedWorkspaceId, surfaceTabId);
+          return;
+        }
         const currentMode = workspaceAppWindowStore.get().entries[selectedAppId]?.mode;
         if (currentMode === "detached") {
           lastSelectionKeyRef.current = null;
@@ -421,6 +433,7 @@ export function WorkspaceAppHostLayer({
     selectedPeerId,
     targetWorkspaceId,
     workspaces,
+    muxActions,
     onActivateWorkspace,
     onClearOverlays,
   ]);
@@ -521,6 +534,7 @@ export function WorkspaceAppHostLayer({
     const peers = new Map<string, string>();
     const authoritativeWorkspaces = new Set<string>();
     const mergeApp = (app: ActiveAppInstance, ownerPeer: string | null = null) => {
+      if (isSurfaceWorkspaceApp(app)) return;
       const existing = map.get(app.app_id);
       if (!existing || app.revision >= existing.revision || ownerPeer !== null) {
         map.set(app.app_id, app);

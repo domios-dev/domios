@@ -13,6 +13,7 @@ use super::registry::{
 };
 use super::scope;
 use super::store;
+use super::surface_apps;
 use super::types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
     BindWorkspaceAppRequest, InstallWorkspaceAppRequest, SaveWorkspaceAppRequest,
@@ -72,6 +73,7 @@ impl WorkspaceAppsRegistry {
                 Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}"))
             }
             WorkspaceAppSource::Url { url, .. } => Ok(url.clone()),
+            WorkspaceAppSource::Surface { .. } => Ok(String::new()),
         }
     }
 
@@ -94,7 +96,8 @@ impl WorkspaceAppsRegistry {
                 WorkspaceAppSource::Backend => Some(saved_dir.to_path_buf()),
                 WorkspaceAppSource::Url { .. }
                 | WorkspaceAppSource::Builtin { .. }
-                | WorkspaceAppSource::Core { .. } => None,
+                | WorkspaceAppSource::Core { .. }
+                | WorkspaceAppSource::Surface { .. } => None,
             };
 
             let (old_backend, old_ephemeral, fallback_base) = {
@@ -375,7 +378,8 @@ impl WorkspaceAppsRegistry {
             WorkspaceAppSource::Url { .. }
             | WorkspaceAppSource::Backend
             | WorkspaceAppSource::Builtin { .. }
-            | WorkspaceAppSource::Core { .. } => {
+            | WorkspaceAppSource::Core { .. }
+            | WorkspaceAppSource::Surface { .. } => {
                 self.stop_backends_for_saved_dir(&slug, &saved_dir, None);
                 store::save_url_app(data_dir, base_manifest)
             }
@@ -431,7 +435,8 @@ impl WorkspaceAppsRegistry {
             WorkspaceAppSource::Backend => Some(saved_dir),
             WorkspaceAppSource::Url { .. }
             | WorkspaceAppSource::Builtin { .. }
-            | WorkspaceAppSource::Core { .. } => None,
+            | WorkspaceAppSource::Core { .. }
+            | WorkspaceAppSource::Surface { .. } => None,
         };
         let (managed_backend, backend_base_dir) = if let Some(spec) = saved_app.backend.as_ref() {
             let (b, base) = start_backend_for_app(
@@ -511,6 +516,7 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         req: SaveWorkspaceAppRequest,
     ) -> Result<SaveWorkspaceAppResponse, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let current = {
             let guard = self.inner.lock();
             guard
@@ -726,7 +732,8 @@ impl WorkspaceAppsRegistry {
             WorkspaceAppSource::Url { .. }
             | WorkspaceAppSource::Backend
             | WorkspaceAppSource::Builtin { .. }
-            | WorkspaceAppSource::Core { .. } => {
+            | WorkspaceAppSource::Core { .. }
+            | WorkspaceAppSource::Surface { .. } => {
                 self.stop_backends_for_saved_dir(&slug, &saved_dir, Some(app_id));
                 store::save_url_app(&svc.agent_pad_data_dir, base_manifest)?
             }
@@ -786,6 +793,15 @@ impl WorkspaceAppsRegistry {
                 "Plugin-bundled apps are managed by their plugin and can be launched into any scope directly".into(),
             ));
         }
+        if let Some(entry) = surface_apps::find_surface_app_by_slug(svc, &req.slug) {
+            if matches!(resolved_scope, super::types::AppScope::General) {
+                return Ok(entry.saved);
+            }
+            return Err(surface_apps::unsupported_surface_verb_error(
+                &entry.plugin_id,
+                &entry.saved.slug,
+            ));
+        }
         let (dir, mut saved) =
             store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;
         if !saved.installed_scopes.contains(&saved.scope) {
@@ -835,6 +851,7 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         req: BindWorkspaceAppRequest,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         if caller_tab_id.is_some() {
             return Err(WorkspaceAppError::OwnerOnly(
                 "Only the owner UI may bind or unbind workspace app control".into(),
@@ -893,6 +910,7 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         req: SetWorkspaceAppOpenHandlesRequest,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let current = {
             let guard = self.inner.lock();
             guard
@@ -928,6 +946,7 @@ impl WorkspaceAppsRegistry {
         handle: Option<&str>,
         payload: Value,
     ) -> Result<String, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let instance = {
             let guard = self.inner.lock();
             guard
@@ -998,6 +1017,7 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         state: Option<Value>,
     ) -> Result<WorkspaceAppStateResponse, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let current = {
             let guard = self.inner.lock();
             guard
@@ -1037,6 +1057,9 @@ impl WorkspaceAppsRegistry {
         caller_tab_id: Option<&str>,
         app_id: &str,
     ) -> Result<WorkspaceAppStateResponse, WorkspaceAppError> {
+        if surface_apps::parse_surface_app_id(app_id).is_some() {
+            return surface_apps::get_surface_app_state(svc, caller_tab_id, app_id);
+        }
         let instance = {
             let guard = self.inner.lock();
             guard
@@ -1070,6 +1093,7 @@ impl WorkspaceAppsRegistry {
         caller_tab_id: Option<&str>,
         app_id: &str,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let current = {
             let guard = self.inner.lock();
             guard
