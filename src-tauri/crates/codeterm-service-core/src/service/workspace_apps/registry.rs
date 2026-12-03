@@ -1173,26 +1173,10 @@ impl WorkspaceAppsRegistry {
     }
 }
 
-fn scope_should_close(
-    scope: &AppScope,
-    ended: &[String],
-    tab_exists: impl FnOnce(&str) -> bool,
-) -> bool {
-    match scope {
-        AppScope::Tab { tab_id } => ended.contains(tab_id) || !tab_exists(tab_id),
-        _ => false,
-    }
-}
-
-pub(super) fn scope_can_register(scope: &AppScope, tab_exists: impl FnOnce(&str) -> bool) -> bool {
-    match scope {
-        AppScope::Tab { tab_id } => tab_exists(tab_id),
-        _ => true,
-    }
-}
-
 mod delete_saved;
 mod lifecycle;
+pub(super) use lifecycle::scope_can_register;
+use lifecycle::scope_should_close;
 mod persist;
 mod watch;
 
