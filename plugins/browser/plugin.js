@@ -253,7 +253,7 @@ function* runBatch(ctx, execute) {
 }
 
 // plugins/browser/plugin.json
-var version = "1.16.0";
+var version = "1.17.0";
 
 // plugins/browser/src/plugin.ts
 function hostSurfaceCall() {

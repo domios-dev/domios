@@ -60,6 +60,15 @@ import {
   resizeSplitDivider,
   revealDockedSurface,
 } from "./splitWindowModel";
+import {
+  hasLastPlacement,
+  rememberIdentity,
+  rememberRemoved,
+  resetWorkspaceLayout,
+  restoreLastPlacement,
+  type RestoreGeometry,
+} from "./placementMemoryModel";
+import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 
 export const DOCK_LAYOUT_STORAGE_KEY = "codeterm.dockLayout.v3";
 
@@ -92,7 +101,7 @@ function persistDockLayout(next: SurfaceWindowState): void {
   if (typeof localStorage === "undefined") return;
   try {
     const payload = serializePersistedDockLayout(next);
-    if (payload.entries.length === 0 && Object.keys(payload.byWorkspace).length === 0) {
+    if (payload.entries.length === 0 && Object.keys(payload.byWorkspace).length === 0 && !payload.memory) {
       localStorage.removeItem(DOCK_LAYOUT_STORAGE_KEY);
       return;
     }
@@ -498,7 +507,32 @@ export const workspaceAppWindowStore = {
   removeSurface(surface: SurfaceRef): void {
     if (surface.kind === "tab") restoredTabIds.delete(surface.id);
     else restoredAppIds.delete(surface.id);
-    commit(removeSurfaceWindow(state, surface), { persist: true });
+    commit(rememberRemoved(state, removeSurfaceWindow(state, surface)), { persist: true });
+  },
+  rememberIdentity(surface: SurfaceRef, identity: string): void {
+    // Saved with the next layout write: syncing must never persist an in-progress drag.
+    commit(rememberIdentity(state, surfaceKey(surface), identity), { persist: false });
+  },
+  hasLastPlacement(workspaceId: string, identity: string): boolean {
+    return hasLastPlacement(state, workspaceId, identity);
+  },
+  restoreLastPlacement(
+    surface: SurfaceRef,
+    workspaceId: string,
+    identity: string,
+    geometry: RestoreGeometry,
+  ): ReturnType<typeof restoreLastPlacement> {
+    const result = restoreLastPlacement(state, surface, workspaceId, identity, geometry);
+    if (result) commit(result.state, { persist: true });
+    return result;
+  },
+  resetLayout(workspaceId: string): void {
+    const result = resetWorkspaceLayout(state, workspaceId);
+    // The per-app placement default must agree, or the next open would dock the app again.
+    for (const identity of result.identities) {
+      if (identity.startsWith("slug:")) rememberAppPlacement(identity.slice("slug:".length), "full");
+    }
+    commit(result.state, { persist: true });
   },
   removeApp(appId: string): void {
     workspaceAppWindowStore.removeSurface(appSurface(appId));
@@ -508,7 +542,7 @@ export const workspaceAppWindowStore = {
     workspaceId: string,
     activeSurfaceIds: readonly string[],
   ): void {
-    commit(pruneClosedSurfaceWindows(state, kind, workspaceId, activeSurfaceIds), {
+    commit(rememberRemoved(state, pruneClosedSurfaceWindows(state, kind, workspaceId, activeSurfaceIds)), {
       persist: true,
     });
   },

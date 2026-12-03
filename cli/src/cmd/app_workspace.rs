@@ -6,6 +6,7 @@ use crate::cmd::print::CliError;
 use crate::local_api::{LocalApiClient, LocalApiError, LocalApiResponse};
 
 mod domapp;
+mod guide;
 mod human;
 mod requests;
 
@@ -41,6 +42,10 @@ pub fn handle(client: SocketClient, json: bool, action: AppAction) {
     };
     let http = LocalApiClient::from_rpc(client);
     let outcome = dispatch(&http, &request);
+    let outcome = match outcome {
+        Outcome::Ok(value) => Outcome::Ok(guide::annotate(&action, value)),
+        other => other,
+    };
     match outcome {
         Outcome::Ok(value) if json => crate::cmd::print::print_json(&value),
         Outcome::Ok(value) => {

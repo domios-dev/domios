@@ -11,6 +11,7 @@ pub mod domapp;
 pub mod drop_inbox;
 pub mod fork;
 pub mod inspect;
+pub mod mem_index;
 pub mod paths;
 mod placement;
 mod plugin_apps;

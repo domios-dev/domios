@@ -675,6 +675,7 @@ impl WorkspaceAppsRegistry {
         staging_guard.disarm();
 
         emit_apps_changed(svc, &target.workspace_id);
+        crate::service::workspace_apps::mem_index::refresh(svc);
 
         let instance = if req.launch {
             Some(self.launch(

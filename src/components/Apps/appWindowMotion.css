@@ -19,6 +19,21 @@
   animation: app-snap-ghost-in 120ms ease backwards;
 }
 
+.workspace-app-snap-ghost[data-snap-kind="refused"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.workspace-app-snap-reason {
+  padding: 6px 12px;
+  border: 1px solid var(--ct-border);
+  border-radius: var(--ct-radius-md, 8px);
+  background: var(--ct-bg);
+  color: var(--ct-fg);
+  font-size: 12px;
+}
+
 .workspace-app-snap-ghost.is-full {
   border: 1px dashed var(--ct-border);
   background: transparent;

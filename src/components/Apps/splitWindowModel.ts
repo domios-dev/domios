@@ -1,11 +1,13 @@
 import { DOCK_ZONES, findSurfaceZone, type DockZonesMap } from "./dockZoneModel";
 import {
   hasSplitKey,
+  insertSplitBeside,
   insertSplitLeaf,
   MAIN_LEAF,
   prioritizeSplitLeaf,
   replaceSplitLeaf,
   resizeSplit,
+  setSplitLeafHidden,
   type SplitEdge,
   type SplitNode,
 } from "./splitTreeModel";
@@ -75,6 +77,20 @@ export function placeSurfaceInSplit(
   );
 }
 
+export function placeSurfaceBeside(
+  state: SurfaceWindowState,
+  surface: SurfaceRef,
+  workspaceId: string,
+  anchorKeys: readonly string[],
+  edge: SplitEdge,
+  share: number,
+  viewport: ViewportSize,
+): SurfaceWindowState {
+  return moveIntoSplit(state, surface, workspaceId, viewport, (tree, key) =>
+    insertSplitBeside(tree, anchorKeys, key, edge, share),
+  );
+}
+
 /** Centre drop on a pinned pane: the displaced surface keeps running outside the layout. */
 export function replaceSplitSurface(
   state: SurfaceWindowState,
@@ -109,7 +125,7 @@ export function resizeSplitDivider(
 function reveal(state: SurfaceWindowState, surface: SurfaceRef, now?: number): SurfaceWindowState {
   const key = surfaceKey(surface);
   if (hasSplitKey(state.zones.split, key)) {
-    return withSplit(state, prioritizeSplitLeaf(state.zones.split, key));
+    return withSplit(state, prioritizeSplitLeaf(setSplitLeafHidden(state.zones.split, key, false), key));
   }
   const shown = setSurfaceHiddenInDock(state, surface, false, now);
   const zone = findSurfaceZone(shown.zones, key);

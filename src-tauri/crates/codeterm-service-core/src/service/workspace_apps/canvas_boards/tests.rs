@@ -664,3 +664,63 @@ fn update_item_accepts_src_for_src_backed_items_and_refuses_note() {
         .expect_err("note refuses src update");
     assert!(matches!(err, CanvasBoardError::BadRequest(_)));
 }
+
+#[test]
+fn a_new_region_name_adds_a_group_and_items_target_it_by_name() {
+    let caller = CanvasCaller::Tab {
+        tab_id: "tab".into(),
+        label: "Alice".into(),
+    };
+    let claim = |doc: &CanvasBoardDocument, name: &str, w: f64| {
+        let req = ClaimRegionRequest {
+            id: None,
+            name: Some(name.into()),
+            x: None,
+            y: None,
+            w: Some(w),
+            h: None,
+            color: None,
+            expected_revision: None,
+        };
+        claim_region_on_document(doc, &caller, req).unwrap()
+    };
+    let (doc, first) = claim(&CanvasBoardDocument::empty(None), "Plan", 600.0);
+    let (doc, second) = claim(&doc, "Подготовка", 600.0);
+    let (doc, resized) = claim(&doc, "plan", 900.0);
+    assert_ne!(first.id, second.id);
+    assert_eq!((resized.id, doc.regions.len()), (first.id, 2));
+
+    let add = CanvasBoardOp::AddItem {
+        item: json!({"kind": "note", "markdown": "x"}),
+        index: None,
+        region: Some("подготовка".into()),
+    };
+    let doc = apply_ops_to_document(&doc, &caller, &[add]).unwrap();
+    assert_eq!(doc.items[0]["region"], json!(second.id));
+}
+
+#[test]
+fn delete_board_requires_owner_scope_or_owner() {
+    let env = setup_env();
+    let svc = &env.fixture.service;
+    let alice = CanvasBoardsService::resolve_caller(svc, Some(&env.tab_a1)).unwrap();
+    let bob = CanvasBoardsService::resolve_caller(svc, Some(&env.tab_a2)).unwrap();
+    let mallory = CanvasBoardsService::resolve_caller(svc, Some(&env.tab_b1)).unwrap();
+    let boards = svc.canvas_boards();
+    boards.create_board(svc, &alice, CreateBoardRequest {
+        id: Some("team-delete".into()),
+        scope: Some(AppScope::Team { team_id: env.team_a_id.clone() }),
+        ..Default::default()
+    }).unwrap();
+    assert!(matches!(boards.delete_board(svc, &mallory, "team-delete", None), Err(CanvasBoardError::Forbidden(_))));
+    assert!(boards.get_board(svc, &alice, "team-delete", None).is_ok());
+    boards.delete_board(svc, &bob, "team-delete", None).unwrap();
+    assert!(matches!(boards.get_board(svc, &alice, "team-delete", None), Err(CanvasBoardError::NotFound(_))));
+    boards.create_board(svc, &alice, CreateBoardRequest {
+        id: Some("tab-delete".into()),
+        scope: Some(AppScope::Tab { tab_id: env.tab_a1.clone() }),
+        ..Default::default()
+    }).unwrap();
+    assert!(matches!(boards.delete_board(svc, &bob, "tab-delete", None), Err(CanvasBoardError::Forbidden(_))));
+    boards.delete_board(svc, &CanvasCaller::Owner, "tab-delete", None).unwrap();
+}

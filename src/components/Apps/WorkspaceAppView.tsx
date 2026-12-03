@@ -14,7 +14,6 @@ import {
   ExternalLink,
   Maximize2,
   Minus,
-  MoreHorizontal,
   PanelRight,
   PictureInPicture2,
   X,
@@ -34,6 +33,7 @@ import {
 import { relayTarget } from "../../lib/webApi";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { DropdownMenu } from "../shared/DropdownMenu";
+import { KebabGlyph } from "../shared/RowMenuButton";
 import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { AppIcon, controllerTabLabel } from "./appIcons";
 import { formatStopAppError } from "./sidebarAppMenu";
@@ -780,7 +780,7 @@ export function WorkspaceAppView({
                   aria-label="More actions"
                   title="More actions"
                 >
-                  <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
+                  <KebabGlyph />
                 </button>
               }
             />

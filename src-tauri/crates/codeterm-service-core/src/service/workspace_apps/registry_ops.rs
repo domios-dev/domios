@@ -7,7 +7,7 @@ use super::core_apps;
 use super::paths::AppsPaths;
 use super::registry::{
     check_control, emit_app_updated, emit_apps_changed, now_epoch_ms, refresh_controller_title,
-    ActiveEntry, WorkspaceAppsRegistry,
+    scope_can_register, ActiveEntry, WorkspaceAppsRegistry,
 };
 use super::scope;
 use super::store;
@@ -497,6 +497,11 @@ impl WorkspaceAppsRegistry {
         let backend_for_watch = managed_backend.clone();
         {
             let mut guard = self.inner.lock();
+            if !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
+                drop(guard);
+                if let Some(backend) = &managed_backend { backend.stop(); }
+                return Err(WorkspaceAppError::NotFound("App scope tab is no longer active".into()));
+            }
             guard.order.push(new_app_id.clone());
             guard.active.insert(
                 new_app_id.clone(),
@@ -780,6 +785,7 @@ impl WorkspaceAppsRegistry {
             .find(|inst| inst.app_id == app_id)
             .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
 
+        super::mem_index::refresh(svc);
         Ok(SaveWorkspaceAppResponse {
             instance: updated_instance,
             saved_app,

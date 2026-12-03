@@ -185,7 +185,7 @@ it("lists paired General rows alphabetically and selects their composite viewer 
   } finally { await view.close(); }
 });
 
-it("adds the shared machine label to local and peer General subtitles only", async () => {
+it("names only another machine under a listed General row",async () => {
   const peerId = "peer-general";
   rememberAccountMachineNames(snapshot({
     local_installation_id: "local-installation",
@@ -202,8 +202,8 @@ it("adds the shared machine label to local and peer General subtitles only", asy
   }]);
   try {
     const subtitle = (id: string) => view.host.querySelector(`[data-tab-id="${id}"] [data-testid="tab-subline"]`)?.textContent;
-    expect(subtitle(main.id)).toBe("General Agent · Desk #1");
-    expect(subtitle(viewerId)).toBe("General Agent · Desk #2");
+    expect(subtitle(main.id)).toBeUndefined();
+    expect(subtitle(viewerId)).toBe("Desk #2");
     expect(subtitle(manager.id)).not.toContain("Desk");
     expect(view.host.querySelector(`[data-tab-id="${agent.id}"]`)?.textContent).not.toContain("Desk");
   } finally {

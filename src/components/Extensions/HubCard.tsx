@@ -1,5 +1,6 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { MoreHorizontal, Square } from "lucide-react";
+import { Square } from "lucide-react";
+import { KebabGlyph } from "../shared/RowMenuButton";
 import { AgentIcon } from "../AgentIcon";
 import type { AppCardDragBinding } from "../Apps/AppDragCard";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
@@ -328,7 +329,7 @@ export function HubCard({
                     aria-label={menuLabel ?? `More actions for ${title}`}
                     title="More actions"
                   >
-                    <MoreHorizontal size={14} aria-hidden="true" />
+                    <KebabGlyph />
                   </button>
                 }
               />

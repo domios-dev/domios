@@ -89,7 +89,10 @@ export function secureInputComposerPlaceholder(
   pending: SecureInputRequestView | null,
 ): string | null {
   if (!pending || pending.status !== "pending") return null;
-  const noun = secureInputKindNoun(pending.kind);
+  // A plugin's "token" slot holds any opaque value, so it is not called a token.
+  const noun = pending.kind === "token" && pending.consumer.type === "plugin_input"
+    ? "value"
+    : secureInputKindNoun(pending.kind);
   return `Enter the ${noun} in the secure field above. Don't paste it here.`;
 }
 

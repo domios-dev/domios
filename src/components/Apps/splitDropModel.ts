@@ -71,6 +71,20 @@ export interface SplitDropPreview extends SplitDrop {
   previewRect: SplitRect;
 }
 
+/** Why the edge drop under the pointer is refused, with the rect of the pane it aimed at. */
+export function refusedSplitDrop(input: Parameters<typeof computeSplitDrop>[0]): {
+  reason: SplitDropBlock;
+  targetRect: SplitRect;
+} | null {
+  const { pointer, tree, area, movingKey, liveKeys, previous } = input;
+  const { leafRects } = solveSplitLayout(tree, area, liveKeys);
+  const drop = resolveSplitDrop(pointer, leafRects, previous);
+  if (!drop || drop.region === "center" || drop.targetKey === movingKey) return null;
+  const reason = splitBlockReason(tree, area, drop.targetKey, movingKey, drop.region, liveKeys);
+  const targetRect = leafRects.get(drop.targetKey);
+  return reason && targetRect ? { reason, targetRect } : null;
+}
+
 /** Full drop decision for a drag: the region under the pointer and the rect the surface would get. */
 export function computeSplitDrop(input: {
   pointer: { x: number; y: number };

@@ -51,7 +51,7 @@ function InventoryGroup({ name, count, working = 0, attention, children, touchMo
           localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...states, [name]: next }));
         } catch { /* Storage can be unavailable in a private viewer. */ }
       }} />
-    <ul id={id} aria-label={name} hidden={!open} className="sidebar-team-member-list min-w-0">{children}{showAll && onShowAll && <li><SidebarResourceRow name="Show all" state="" icon={<Clock3 size={11} aria-hidden="true" />} accessibleName="Show all jobs" onOpen={onShowAll} /></li>}</ul>
+    <ul id={id} aria-label={name} hidden={!open} className="sidebar-team-member-list min-w-0">{children}{showAll && onShowAll && <li className="sidebar-team-cron-row"><button type="button" className="sidebar-show-all-link" aria-label="Show all jobs" onClick={onShowAll}>Show all</button></li>}</ul>
   </section>;
 }
 

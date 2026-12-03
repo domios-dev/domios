@@ -11,6 +11,7 @@ import {
   type DockZonesMap,
 } from "./dockZoneModel";
 import { parseSplitTree, type SplitNode } from "./splitTreeModel";
+import { hasPlacementMemory, parsePlacementMemory, type PlacementMemory } from "./placementMemoryData";
 import type {
   SurfaceKind,
   SurfaceRef,
@@ -63,6 +64,7 @@ export interface PersistedDockLayout {
   version: 3;
   byWorkspace: Record<string, PersistedWorkspaceDockLayout>;
   entries: PersistedSurfaceWindowEntry[];
+  memory?: PlacementMemory;
 }
 
 const DEFAULT_WORKSPACE_KEY = "__default__";
@@ -213,7 +215,8 @@ export function parsePersistedDockLayout(raw: unknown): PersistedDockLayout | nu
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, MAX_PERSISTED_SURFACE_LAYOUTS);
 
-  return { version: 3, byWorkspace, entries };
+  const memory = parsePlacementMemory(obj.memory);
+  return { version: 3, byWorkspace, entries, ...(hasPlacementMemory(memory) ? { memory } : {}) };
 }
 
 function serializeZonesMap(
@@ -286,5 +289,6 @@ export function serializePersistedDockLayout(state: SurfaceWindowState): Persist
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, MAX_PERSISTED_SURFACE_LAYOUTS);
 
-  return { version: 3, byWorkspace, entries };
+  const memory = state.memory;
+  return { version: 3, byWorkspace, entries, ...(hasPlacementMemory(memory) ? { memory } : {}) };
 }

@@ -28,15 +28,16 @@ import { GENERAL_BRING_IN_SESSIONS_LABEL } from "./generalExistingSessionsModel"
 export type TabMenuSurface = "sidebar" | "header";
 
 interface SurfaceCapabilities {
-  autoConfirm: boolean;
+  /** The row above a sidebar menu already names the tab; the header menu has nothing else that does. */
+  identity: boolean;
   reconnectShortcut: string | null;
 }
 
+// Both surfaces list the same items; only context the surface itself supplies differs.
 const SURFACES: Record<TabMenuSurface, SurfaceCapabilities> = {
-  // Owner decision: the long auto-confirm toggle stays out of the compact sidebar menu.
-  sidebar: { autoConfirm: false, reconnectShortcut: null },
+  sidebar: { identity: false, reconnectShortcut: null },
   // Ctrl+R reconnects only the tab whose header is visible.
-  header: { autoConfirm: true, reconnectShortcut: "Ctrl+R" },
+  header: { identity: true, reconnectShortcut: "Ctrl+R" },
 };
 
 export const TAB_MENU_LABELS = {
@@ -135,7 +136,7 @@ interface TabMenuEntryBase {
 
 export interface TabMenuHeaderEntry extends TabMenuEntryBase {
   kind: "header";
-  title: string;
+  title: string | null;
   sessionId: string | null;
   copyAction: TabMenuAction | null;
 }
@@ -365,7 +366,6 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
 }
 
 function autoConfirmEntries(input: TabMenuInput): TabMenuLeafEntry[] {
-  if (!SURFACES[input.surface].autoConfirm) return [];
   const enabled = permissionAutoConfirmMenuState(input.tab, input.descriptor);
   if (enabled === null) return [];
   return [
@@ -610,7 +610,7 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
     entries.push({
       kind: "header",
       id: "session",
-      title: tab.title,
+      title: SURFACES[input.surface].identity ? tab.title : null,
       testId: "tab-menu-copy-session-id",
       sessionId: session.sessionId,
       copyAction: session.sessionId ? { type: "copySessionId", sessionId: session.sessionId } : null,

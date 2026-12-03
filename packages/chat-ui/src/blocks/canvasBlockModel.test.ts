@@ -125,3 +125,16 @@ test("regionLabelNamesOwner detects standalone owner mentions case-insensitively
     ["Iris review", "Backend · Sora"],
   );
 });
+
+test("a region frame grows so an owner chip never lands on its header", () => {
+  const layout = layoutCanvas(canvas({
+    regions: [{ id: "r", name: "UI", x: 0, y: 0, w: 600, h: 400 }],
+    items: [
+      { kind: "note", markdown: "a", x: 20, y: 36, author: { label: "Owner" } },
+      { kind: "note", markdown: "b", x: 20, y: 220, author: { label: "Owner" } },
+    ],
+  }));
+  const [region] = layout.regions;
+  assert.deepEqual([region.y, region.h], [-16, 416]);
+  assert.equal(layout.bounds.y, -16);
+});

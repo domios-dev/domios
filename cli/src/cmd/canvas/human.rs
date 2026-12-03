@@ -132,6 +132,7 @@ pub(crate) fn render_human(action: &CanvasAction, value: &Value) -> Vec<String> 
             }
             lines
         }
+        CanvasAction::Delete { board_id } => vec![format!("deleted  board_id: {board_id}")],
         CanvasAction::Region { .. } => {
             let board_id = str_field(value, "id").unwrap_or("-");
             let revision = value.get("revision").and_then(Value::as_u64).unwrap_or(0);

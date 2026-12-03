@@ -607,6 +607,7 @@ impl WorkspaceAppsRegistry {
         }
         if cleaned > 0 {
             emit_apps_changed(svc, "");
+            super::mem_index::refresh(svc);
         }
         Ok(cleaned)
     }
@@ -806,6 +807,7 @@ impl WorkspaceAppsRegistry {
             let _ = self.fan_out_upgrade_instances(svc, &saved_app, &saved_dir, &active_ids, None);
         }
         emit_apps_changed(svc, &workspace_id);
+        super::mem_index::refresh(svc);
 
         if spec.auto_open {
             let already_running = {

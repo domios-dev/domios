@@ -15,6 +15,8 @@ export interface SplitLeaf {
   key: string;
   /** Insertion order: the newest pane is hidden first when space runs out. */
   seq: number;
+  /** Hidden by the user: the pane keeps its slot in the tree until revealed. */
+  hidden?: boolean;
 }
 
 export interface SplitBranch {
@@ -132,6 +134,15 @@ function nextSeq(tree: SplitNode): number {
   return Math.max(...splitLeaves(tree).map((leaf) => leaf.seq)) + 1;
 }
 
+export function isSplitLeafHidden(tree: SplitNode, key: string): boolean {
+  return splitLeaves(tree).some((leaf) => leaf.key === key && leaf.hidden === true);
+}
+
+export function setSplitLeafHidden(tree: SplitNode, key: string, hidden: boolean): SplitNode {
+  if (key === MAIN_LEAF || !hasSplitKey(tree, key) || isSplitLeafHidden(tree, key) === hidden) return tree;
+  return mapLeaf(tree, key, ({ hidden: _previous, ...leaf }) => (hidden ? { ...leaf, hidden } : leaf));
+}
+
 export function edgeDirection(edge: SplitEdge): SplitDirection {
   return edge === "left" || edge === "right" ? "row" : "column";
 }
@@ -151,6 +162,44 @@ export function insertSplitLeaf(tree: SplitNode, targetKey: string, key: string,
     children: before ? [added, target] : [target, added],
   }));
   return normalizeSplitTree(next);
+}
+
+/** Smallest subtree holding all of `keys`, or the first of them when they no longer sit together. */
+function anchorNode(tree: SplitNode, keys: readonly string[]): SplitNode {
+  if (tree.type === "leaf") return tree;
+  const holder = tree.children.find((child) => keys.every((key) => hasSplitKey(child, key)));
+  if (holder) return anchorNode(holder, keys);
+  if (splitKeys(tree).every((key) => keys.includes(key))) return tree;
+  return splitLeaves(tree).find((leaf) => keys.includes(leaf.key))!;
+}
+
+/** Adds `key` on the `edge` side of the subtree formed by `anchorKeys`, taking `share` of its space. */
+export function insertSplitBeside(
+  tree: SplitNode,
+  anchorKeys: readonly string[],
+  key: string,
+  edge: SplitEdge,
+  share: number,
+): SplitNode {
+  const present = anchorKeys.filter((anchor) => anchor !== key && hasSplitKey(tree, anchor));
+  if (key === MAIN_LEAF || hasSplitKey(tree, key) || present.length === 0) return tree;
+  if (splitKeys(tree).length >= SPLIT_MAX_PANES) return tree;
+  const target = anchorNode(tree, present);
+  const added: SplitLeaf = { type: "leaf", key, seq: nextSeq(tree) };
+  const part = Math.max(0.1, Math.min(0.9, finiteOr(share, 0.5)));
+  const before = edge === "left" || edge === "top";
+  const wrap = (node: SplitNode): SplitNode => {
+    if (node === target) {
+      return {
+        type: "split",
+        dir: edgeDirection(edge),
+        ratios: before ? [part, 1 - part] : [1 - part, part],
+        children: before ? [added, node] : [node, added],
+      };
+    }
+    return node.type === "leaf" ? node : { ...node, children: node.children.map(wrap) };
+  };
+  return normalizeSplitTree(wrap(tree));
 }
 
 /** Centre drop on a pinned pane: `key` takes the slot and the previous surface leaves the layout. */
@@ -244,8 +293,8 @@ function place(node: SplitNode, rect: SplitRect, out: SplitLayout): void {
 }
 
 /**
- * Solves pane rects inside `rect`. Dead keys are skipped for this view only, and the newest
- * panes are hidden until the rest fit. Divider paths refer to the solved (pruned) tree.
+ * Solves pane rects inside `rect`. Dead and hidden keys are skipped for this view only, and the
+ * newest panes are hidden until the rest fit. Divider paths refer to the solved (pruned) tree.
  */
 export function solveSplitLayout(
   tree: SplitNode,
@@ -253,6 +302,9 @@ export function solveSplitLayout(
   liveKeys?: ReadonlySet<string>,
 ): SplitLayout & { tree: SplitNode } {
   let visible = normalizeSplitTree(tree, liveKeys);
+  for (const leaf of splitLeaves(visible)) {
+    if (leaf.hidden) visible = removeSplitLeaf(visible, leaf.key);
+  }
   const autoHiddenKeys: string[] = [];
   while (!fitsInside(visible, rect)) {
     const candidates = splitLeaves(visible).filter((leaf) => leaf.key !== MAIN_LEAF);
@@ -316,7 +368,9 @@ export function parseSplitTree(raw: unknown): SplitNode | null {
     if (node.type === "leaf") {
       if (typeof node.key !== "string" || !node.key || leaves >= SPLIT_MAX_PANES * 2) return null;
       leaves += 1;
-      return { type: "leaf", key: node.key, seq: typeof node.seq === "number" && Number.isFinite(node.seq) ? node.seq : 0 };
+      const seq = typeof node.seq === "number" && Number.isFinite(node.seq) ? node.seq : 0;
+      const hidden = node.hidden === true && node.key !== MAIN_LEAF;
+      return { type: "leaf", key: node.key, seq, ...(hidden ? { hidden } : {}) };
     }
     if (node.type !== "split" || (node.dir !== "row" && node.dir !== "column") || !Array.isArray(node.children)) {
       return null;

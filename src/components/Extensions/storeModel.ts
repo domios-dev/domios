@@ -487,8 +487,8 @@ export function partitionPluginsForAll(
   const featured = selectFeaturedPlugins(entries, 3, featuredExclude);
   const featuredIds = new Set(featured.map((entry) => entry.id));
 
-  // Installed agents render in the horizontal Agents strip; uninstalled agents can appear in Featured or Agents.
-  const visibleAgents = agents.filter((entry) => !featuredIds.has(entry.id));
+  // Each plugin shows once: Needs attention wins over Featured, which wins over the Agents strip.
+  const visibleAgents = agents.filter((entry) => !featuredIds.has(entry.id) && !attentionIds.has(entry.id));
 
   const groupExclude = new Set<string>([
     ...attentionIds,
@@ -1037,7 +1037,9 @@ export function buildLiveTeamModels(
   planGoalByTeam?: ReadonlyMap<string, string>,
 ): LiveTeamCardModel[] {
   const workspacesById = new Map(mux.workspaces.map((ws) => [ws.id, ws]));
-  return mux.teams.map((team) => {
+  // A record left behind after its last member closed, owning no app, is not a Team anyone can open.
+  return mux.teams.filter((team) => (appsByTeam.get(team.id)?.length ?? 0) > 0
+    || Object.values(mux.tabs).some((tab) => tab.team_id === team.id)).map((team) => {
     const teamTabs = Object.values(mux.tabs).filter((tab) => tab.team_id === team.id);
     const running =
       teamTabs.some((tab) => tab.agent_state?.state === "working" || tab.agent_state?.state === "question") ||

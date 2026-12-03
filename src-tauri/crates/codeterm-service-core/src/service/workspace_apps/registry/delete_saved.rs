@@ -87,6 +87,7 @@ impl WorkspaceAppsRegistry {
             .or(workspace_id)
             .unwrap_or("");
         emit_apps_changed(svc, notify_ws);
+        crate::service::workspace_apps::mem_index::refresh(svc);
         Ok(())
     }
 }

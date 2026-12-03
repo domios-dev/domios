@@ -149,12 +149,6 @@ function submenuEntry(entry: TabMenuSubmenuEntry, onAction: ActionHandler): Drop
   };
 }
 
-export interface TabMenuIdentity {
-  icon: ReactNode;
-  title: string;
-  subtitle?: string | null;
-}
-
 function TabMenuSession({ entry, onAction }: { entry: TabMenuHeaderEntry; onAction: ActionHandler }) {
   const { sessionId, copyAction } = entry;
   return (
@@ -181,20 +175,18 @@ function TabMenuSession({ entry, onAction }: { entry: TabMenuHeaderEntry; onActi
   );
 }
 
-function TabMenuHead({ identity, session, onAction }: { identity?: TabMenuIdentity; session?: TabMenuHeaderEntry; onAction: ActionHandler }) {
-  if (!identity && !session) return null;
+function TabMenuHead({ session, onAction }: { session?: TabMenuHeaderEntry; onAction: ActionHandler }) {
+  if (!session) return null;
   return (
     <div className="ct-menu-head" data-testid="tab-menu-head">
-      {(identity || session) && (
+      {session.title && (
         <div className="ct-menu-identity">
-          {identity && <span className="ct-menu-identity__icon" aria-hidden>{identity.icon}</span>}
           <span className="ct-menu-identity__text">
-            <span className="ct-menu-identity__title">{identity?.title ?? session?.title}</span>
-            {identity?.subtitle && <span className="ct-menu-identity__subtitle" data-testid="tab-menu-identity-subtitle">{identity.subtitle}</span>}
+            <span className="ct-menu-identity__title">{session.title}</span>
           </span>
         </div>
       )}
-      {session && <TabMenuSession entry={session} onAction={onAction} />}
+      <TabMenuSession entry={session} onAction={onAction} />
     </div>
   );
 }
@@ -207,7 +199,6 @@ interface TabMenuProps {
   trigger: ReactNode;
   className?: string;
   menuTestId?: string;
-  identity?: TabMenuIdentity;
   provenance?: ReactNode;
   contextMenuTargetRef?: RefObject<HTMLElement | null>;
   onOpenChange?: (open: boolean) => void;
@@ -253,7 +244,7 @@ function AccountTabMenu({ tab, entries, onAction, providerName, accounts, ...men
   }} />;
 }
 
-function PlainTabMenu({ entries, onAction, identity, provenance, tab: _tab, accounts: _accounts, accountError, ...menu }: TabMenuProps & { accountError?: string | null }) {
+function PlainTabMenu({ entries, onAction, provenance, tab: _tab, accounts: _accounts, accountError, ...menu }: TabMenuProps & { accountError?: string | null }) {
   const header = entries.find((entry): entry is TabMenuHeaderEntry => entry.kind === "header");
   const items = entries.flatMap((entry): DropdownMenuEntry[] => {
     if (entry.kind === "header") return [];
@@ -265,7 +256,7 @@ function PlainTabMenu({ entries, onAction, identity, provenance, tab: _tab, acco
       items={items}
       menuLabel={TAB_MENU_LABELS.menu}
       opaque={Boolean(provenance)}
-      header={<>{provenance && <div className="ct-menu-head px-2 py-1.5 text-[length:var(--ct-font-size-meta)] text-[var(--ct-muted-fg)]">{provenance}</div>}<TabMenuHead identity={identity} session={header} onAction={onAction} />
+      header={<>{provenance && <div className="ct-menu-head px-2 py-1.5 text-[length:var(--ct-font-size-meta)] text-[var(--ct-muted-fg)]">{provenance}</div>}<TabMenuHead session={header} onAction={onAction} />
         {accountError && <InlineErrorNotice error={accountError} operation="switching accounts" />}</>}
     />
   );

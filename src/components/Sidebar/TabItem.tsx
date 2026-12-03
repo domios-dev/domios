@@ -7,7 +7,7 @@ import { Globe, SquareTerminal, TriangleAlert } from "lucide-react";
 import { surfaceBacking, tabRowLabel } from "../../lib/surfaceTab";
 import { SurfaceIcon } from "../Surface/surfaceIcon";
 import { usePluginTabMenu } from "../../lib/pluginTabMenu";
-import { useTabProvider, useShellSessionModel } from "../../lib/useTabProvider";
+import { useTabProvider } from "../../lib/useTabProvider";
 import { getAgentDescriptor, listAgentDescriptors } from "../../lib/agentDescriptorCache";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { useTabAccounts } from "../../hooks/useAccountSelectors";
@@ -29,8 +29,8 @@ import { ProviderGlyph } from "../ProviderGlyph";
 import type { Tab, TabStatus } from "../../lib/types";
 import { anchorsTeam, isGeneralAgent as isGeneralAgentTab } from "../../lib/roleKind";
 import { pickUiFontScaleValue } from "../../lib/uiFontScale";
-import { agentModelForBadge } from "../../lib/agentLabel";
-import { plainModelId } from "../../lib/agentModelName";
+import { useLiveTranscriptHost } from "../Terminal/useLiveTranscriptPanel";
+import { directTranscriptAvailable } from "../../lib/transport/liveTranscript";
 import { restoreFailurePresentation } from "../../lib/restoreFailurePresentation";
 import { SidebarDisclosure } from "./SidebarDisclosure";
 import { RoleBadge } from "./RoleBadge";
@@ -219,17 +219,14 @@ function TabBackgroundActivity({ label }: { label: string }) {
   );
 }
 
-export const GeneralListMachineContext = createContext<string | null>(null);
+/** Set under the General section header, which already says what its General rows are. */
+export const GeneralListContext = createContext(false);
 
-function TabSubline({ role, generalAgent, machine }: { role: string | null; generalAgent: boolean; machine?: string | null }) {
+function TabSubline({ role, generalAgent }: { role: string | null; generalAgent: boolean }) {
   if (!role) return null;
   return (
     <span data-testid="tab-subline" className="flex min-w-0 items-center gap-1 truncate text-[10px] leading-3 text-[var(--ct-muted-fg)]">
-      {generalAgent ? <span className="shrink-0" data-testid="general-agent-subtitle">{role}</span> : <span><RoleBadge label={role} /></span>}
-      {machine && <>
-        <span className="shrink-0" aria-hidden="true"> · </span>
-        <span className="min-w-0 truncate" title={machine}>{machine}</span>
-      </>}
+      {generalAgent ? <span className="min-w-0 truncate" data-testid="general-agent-subtitle">{role}</span> : <span><RoleBadge label={role} /></span>}
     </span>
   );
 }
@@ -308,7 +305,7 @@ function TabItemInner({
   const machineFilter = useSidebarMachineFilter();
   const wholeTeam = useContext(SidebarWholeTeam);
   const wholeWorkspace = useContext(SidebarWholeWorkspace);
-  const localGeneralMachine = useContext(GeneralListMachineContext);
+  const inGeneralList = useContext(GeneralListContext);
   const lock = useTabLock(tab);
   const activate = () => {
     if (!observedMachine?.cached && !openLockedPlans(lock)) onClick();
@@ -320,15 +317,7 @@ function TabItemInner({
   // useTabProvider already subscribes to the descriptor cache, so this read
   // re-resolves with it — the menu needs the models the glyph does not.
   const descriptor = getAgentDescriptor(tab.agent_type);
-  const shellSessionModel = useShellSessionModel(tab);
   const providerName = provider?.displayName || "Agent";
-  // Runtime session evidence wins; own-tab launch provenance covers startup gaps.
-  const modelEvidence = {
-    sessionModel: tab.agent_session_model,
-    providerResolvedModel: tab.agent_provider_resolved_model,
-    requestedModel: tab.agent_requested_model,
-  };
-  const tabModel = agentModelForBadge(modelEvidence) ?? shellSessionModel;
   const restoreFailure = restoreFailurePresentation(
     {
       bootStage: tab.boot_stage,
@@ -350,23 +339,6 @@ function TabItemInner({
   const tabState = tabActivity(tab, status);
   const shellRunning = utilityShell && tabState.active;
   const accessibleTitle = isGeneralAgent ? "General Agent" : utilityShell ? `${shellPurposeLabel(tab.purpose)}, ${displayTitle}` : displayTitle;
-  const menuModel = restoreFailure.showIdentityBadges && tabModel ? plainModelId(tabModel) : null;
-  const menuSubtitle = utilityShell
-    ? shellPurposeLabel(tab.purpose)
-    : provider
-      ? [providerName, menuModel].filter(Boolean).join(" · ")
-      : menuModel ?? "Terminal";
-  const menuIcon = provider ? (
-    <ProviderGlyph iconSvg={provider.iconSvg} fallbackIconSvg={provider.fallbackIconSvg} iconColor={provider.iconColor} iconHint={provider.iconHint} className="leading-none text-[16px]" />
-  ) : surfaceBacking(tab) ? (
-    <SurfaceIcon backing={surfaceBacking(tab)} size={16} />
-  ) : tab.tab_type === "Choice" ? (
-    <ChoiceIcon />
-  ) : utilityShell ? (
-    <ShellPurposeIcon purpose={tab.purpose} icon={tab.icon} running={false} />
-  ) : (
-    <TerminalIcon />
-  );
   const roleShield = restoreFailure.showIdentityBadges
     ? roleShieldLabel(tab)
     : null;
@@ -374,7 +346,7 @@ function TabItemInner({
   const remote = useRemoteTabPresentation(tab, tabState, observedMachine);
   const remoteStateLabel = remote?.unavailable;
   const machine = remote?.name;
-  const generalMachine = localGeneralMachine && isGeneralAgent && !wholeTeam ? machine ?? localGeneralMachine : null;
+  const listedGeneral = inGeneralList && isGeneralAgent && !wholeTeam;
   const remoteLabel = remote ? `${displayTitle}, ${remote.label}` : null;
   const accessibleRowLabel = remoteLabel ?? accessibleTitle;
   const showActivityMarkers = !remoteStateLabel;
@@ -388,7 +360,7 @@ function TabItemInner({
     : backgroundLabel
       ? `Idle · ${backgroundLabel}`
       : labelledWorker ? null : description;
-  const rowText = tabRowText({ title: displayTitle, description: activityDescription, typeLabel: generalMachine ? accessibleTitle : roleShield });
+  const rowText = tabRowText({ title: displayTitle, description: activityDescription, typeLabel: listedGeneral ? machine ?? null : roleShield });
   const isSubTab =
     !anchorsTeam(tab) && (Boolean(tab.parent_tab_id) || (tab.depth ?? 0) > 0);
   const [editing, setEditing] = useState(false);
@@ -417,6 +389,8 @@ function TabItemInner({
   const isLocalGeneralForMenu = isGeneralAgentTab(tab) && !tab.remote_peer_id && !observedPeerId && !readOnly;
   const localSessionCounts = useLocalExistingSessions(isLocalGeneralForMenu, tab.agent_session_id ?? null);
   const canBringInSessions = isLocalGeneralForMenu && totalLocalSessionCount(localSessionCounts) > 0;
+  const liveTranscript = useLiveTranscriptHost();
+  const canOpenLiveTranscript = Boolean(liveTranscript && !readOnly && directTranscriptAvailable());
   const standardMenu = useMemo(() => buildTabMenu({
     tab: readOnly && observedPeerId && !tab.remote_peer_id
       ? { ...tab, remote_peer_id: observedPeerId, remote_peer_name: observedName }
@@ -431,6 +405,7 @@ function TabItemInner({
     canRename: true,
     canClose,
     canBringInSessions,
+    canOpenLiveTranscript,
     pluginTabMenu,
     telegramThread: telegramThread.state,
     window: readOnly
@@ -441,7 +416,7 @@ function TabItemInner({
           dockedCount: tabDockedCount,
           splitBlock: splitCapBlock(tabSurface(tab.id)),
         },
-  }), [activity, canBringInSessions, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabDockedCount, tabDockedIndex, tabState.status, tab, tabWindowMode, telegramThread.state]);
+  }), [activity, canBringInSessions, canOpenLiveTranscript, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabDockedCount, tabDockedIndex, tabState.status, tab, tabWindowMode, telegramThread.state]);
 
   // Only an observed peer row closes on the peer; an attached remote row keeps its shared close even offline.
   const remoteClose = remote && readOnly
@@ -463,6 +438,11 @@ function TabItemInner({
 
   const runMenuAction = (action: TabMenuAction) => {
     if (action.type === "close" && remoteClose?.disabled) return;
+    if (action.type === "openLiveTranscript") {
+      onClick();
+      liveTranscript?.open(tab.id);
+      return;
+    }
     performTabMenuAction(tab.id, action, {
       sessionBindingNonce: tab.session_binding_nonce,
       switchProvider: openProviderSwitch,
@@ -490,7 +470,6 @@ function TabItemInner({
       }}
       contextMenuTargetRef={remote && touchMode ? undefined : tabRef}
       className={touchMode ? remote ? "shrink-0" : "sr-only" : "sidebar-tab-kebab"}
-      identity={remote ? undefined : { icon: menuIcon, title: isGeneralAgent ? "General Agent" : displayTitle, subtitle: menuSubtitle }}
       provenance={remote && <RemoteMachineSummary machine={remote} />}
       trigger={<RowMenuButton label="Tab actions" touchMode={touchMode} />}
     />
@@ -671,7 +650,7 @@ function TabItemInner({
               </span>
             ) : !attachment && (rowText.typeLabel || rowText.description?.trim()) ? (
               <span className="min-w-0">
-                <TabSubline role={rowText.typeLabel} generalAgent={isGeneralAgent} machine={generalMachine} />
+                <TabSubline role={rowText.typeLabel} generalAgent={isGeneralAgent} />
                 <TabDescriptionSubtitle description={rowText.description} />
               </span>
             ) : remote?.name ? (

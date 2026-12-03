@@ -939,7 +939,7 @@ export function StorePluginsTab({
         testId={selectedEntry ? "extensions-plugin-detail" : "extensions-detail-error"}
         dataAttributes={selectedEntry ? { "data-plugin-id": selectedEntry.id } : undefined}
         primaryAction={selectedEntry ? selectedPrimaryAction : null}
-        secondaryActions={
+        overflowActions={
           selectedEntry?.installed && !selectedEntry.dev && onExportPlugin
             ? [{
                 label: exportingPluginId === selectedEntry.id ? "Exporting…" : "Export .dompl",

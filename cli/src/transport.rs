@@ -236,6 +236,7 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
             pre_socket_unsupported("app lifecycle is local-only; run on the owning machine")
         }
         AppAction::List { .. }
+        | AppAction::Search { .. }
         | AppAction::Open { .. }
         | AppAction::Launch { .. }
         | AppAction::OpenLink { .. }

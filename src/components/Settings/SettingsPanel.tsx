@@ -367,7 +367,7 @@ export function SettingsPanel({
                 <SettingsCard
                   icon={<Power size={16} />}
                   title="Startup"
-                  description="Resume the daemon, mesh and crons without opening the app."
+                  description={nativeBridge.autostart ? "Resume the daemon, mesh and crons without opening the app." : "Background work that runs with Domios."}
                 >
                   {nativeBridge.autostart && <Toggle
                     label="Launch Domios on system start"
