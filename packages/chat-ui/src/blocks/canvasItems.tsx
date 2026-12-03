@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { DsCanvasItem } from "@codeterm/chat-core";
-import { buildHtmlPreviewDocument, HTML_PREVIEW_MESSAGE_SOURCE, sanitizeLocalHtml, SandboxedHtmlFrame, type ThemeVars } from "../HtmlPreviewBlock";
+import { buildHtmlPreviewDocument, HTML_PREVIEW_MESSAGE_SOURCE, sanitizeLocalHtml, SandboxedHtmlFrame, type HtmlPreviewDocumentAttrs, type ThemeVars } from "../HtmlPreviewBlock";
 import { CameraRestContext, sharpFrameZoom } from "../canvasRest";
 import { loadLocalArtifact } from "../localArtifactLoader";
 import { loadHtmlFile } from "../htmlFileLoader";
@@ -16,7 +16,10 @@ import { CompareBlock } from "./CompareBlock";
 /** The `<ds-canvas src>` file whose items are being read; its items are authorized through it. */
 export const CanvasSourceContext = createContext<string | undefined>(undefined);
 
-type FileContent = { kind: "image"; src: string } | { kind: "text"; text: string; markdown: boolean } | { kind: "html"; html: string };
+type FileContent =
+  | { kind: "image"; src: string }
+  | { kind: "text"; text: string; markdown: boolean }
+  | { kind: "html"; html: string; attrs?: HtmlPreviewDocumentAttrs };
 type FileState = { status: "loading" } | { status: "ready"; content: FileContent } | { status: "error"; reason: string; retry(): void };
 
 const isMarkdownPath = (path: string) => /\.(md|markdown)$/i.test(path);
@@ -39,7 +42,14 @@ async function readItemFile(kind: DsCanvasItem["kind"], src: string, tabId: stri
     if (!file.data.startsWith("data:image/")) throw new Error("The file is not an image.");
     return { kind: "image", src: file.data };
   }
-  if (kind === "page" && !isMarkdownPath(src)) return { kind: "html", html: sanitizeLocalHtml(await loadHtmlFile(src, tabId, canvas)).html };
+  if (kind === "page" && !isMarkdownPath(src)) {
+    const sanitized = sanitizeLocalHtml(await loadHtmlFile(src, tabId, canvas));
+    return {
+      kind: "html",
+      html: sanitized.html,
+      attrs: { htmlClass: sanitized.htmlClass, bodyClass: sanitized.bodyClass, bodyStyle: sanitized.bodyStyle },
+    };
+  }
   const file = await loadLocalArtifact(src, "document", tabId, canvas);
   return { kind: "text", text: file.data, markdown: file.media_type === "text/markdown" };
 }
@@ -170,7 +180,10 @@ function ItemContent({ item, live, active, interactive, theme }: { item: DsCanva
   const label = canvasItemLabel(item);
   const html = item.kind === "html" ? item.html : null;
   const inlineDoc = useMemo(() => html === null ? null : buildHtmlPreviewDocument(html, theme), [html, theme]);
-  const pageDoc = useMemo(() => file?.status === "ready" && file.content.kind === "html" ? buildHtmlPreviewDocument(file.content.html, theme) : null, [file, theme]);
+  const pageDoc = useMemo(
+    () => (file?.status === "ready" && file.content.kind === "html" ? buildHtmlPreviewDocument(file.content.html, theme, undefined, file.content.attrs) : null),
+    [file, theme],
+  );
   if (item.kind === "note") return <TextBox scrolls={active} fill><Markdown text={item.markdown} /></TextBox>;
   if (item.kind === "audio") return <MediaCanvasSurface active={active} className="h-full w-full overflow-auto"><AudioBlock src={item.src} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
   if (item.kind === "video") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><VideoBlock src={item.src} poster={item.poster} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;

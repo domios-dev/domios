@@ -28,20 +28,50 @@ const HTML_PREVIEW_CSP = [
 ].join("; ");
 
 const HEIGHT_REPORTER = `<script>(function(){
-var post=function(){var d=document;var h=Math.max(d.documentElement.scrollHeight,d.body?d.body.scrollHeight:0);parent.postMessage({source:${JSON.stringify(HTML_PREVIEW_MESSAGE_SOURCE)},height:h},'*')};
+var post=function(){var d=document;var b=d.body;var r=d.documentElement;var h=Math.max(r?r.scrollHeight:0,b?b.scrollHeight:0,b?Math.ceil(b.getBoundingClientRect().height):0);if(h>0){parent.postMessage({source:${JSON.stringify(HTML_PREVIEW_MESSAGE_SOURCE)},height:h},'*')}};
 document.addEventListener('keydown',function(event){if(event.key==='Escape'){event.preventDefault();parent.postMessage({source:'ct-html-preview',action:'close'},'*')}});
 window.addEventListener('message',function(event){var d=event.data;if(event.source===parent&&d&&d.source==='ct-html-preview'&&typeof d.zoom==='number'&&d.zoom>0&&d.zoom<=1){document.documentElement.style.zoom=d.zoom===1?'':String(d.zoom)}});
 window.addEventListener('load',post);
 document.addEventListener('DOMContentLoaded',post);
-if(window.ResizeObserver){new ResizeObserver(post).observe(document.documentElement)}
+if(window.ResizeObserver){var ro=new ResizeObserver(post);if(document.documentElement)ro.observe(document.documentElement);if(document.body)ro.observe(document.body)}
+post();
+if(window.requestAnimationFrame){requestAnimationFrame(post)}
 })();<\/script>`;
 
-export type SanitizedLocalHtml = { html: string; removed: number };
+export type HtmlPreviewDocumentAttrs = {
+  htmlClass?: string;
+  bodyClass?: string;
+  bodyStyle?: string;
+};
+
+export type SanitizedLocalHtml = HtmlPreviewDocumentAttrs & { html: string; removed: number };
+
+export function clampHtmlPreviewHeight(measured: number): number {
+  if (!Number.isFinite(measured) || measured <= 0) return HTML_PREVIEW_MIN_HEIGHT;
+  return Math.min(HTML_PREVIEW_MAX_HEIGHT, Math.max(HTML_PREVIEW_MIN_HEIGHT, Math.ceil(measured)));
+}
 
 export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
-  const parsed = document.implementation.createHTMLDocument("");
-  parsed.documentElement.innerHTML = String(source || "");
+  const raw = String(source || "");
+  const Parser = typeof window !== "undefined" && typeof window.DOMParser === "function"
+    ? window.DOMParser
+    : typeof DOMParser === "function"
+      ? DOMParser
+      : null;
+  const parsed = Parser
+    ? new Parser().parseFromString(raw, "text/html")
+    : (() => {
+        const fallback = document.implementation.createHTMLDocument("");
+        fallback.documentElement.innerHTML = raw;
+        return fallback;
+      })();
   let removed = 0;
+  const safeEmbeddedMedia = /^(?:data:(?:image\/(?!svg\+xml)|audio\/|video\/)|blob:)/i;
+  const safeCssFragment = /^#[A-Za-z0-9_.:-]+$/;
+  const styleTargets: Array<
+    | { kind: "style"; node: Element }
+    | { kind: "attr"; element: Element; name: string; value: string }
+  > = [];
   parsed.querySelectorAll("script,noscript,iframe,object,embed,link,meta,base").forEach((node) => {
     node.remove();
     removed += 1;
@@ -51,12 +81,8 @@ export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
     removed += 1;
   });
   parsed.querySelectorAll("style").forEach((style) => {
-    if (/(?:@import|url\s*\(|expression\s*\()/i.test(style.textContent || "")) {
-      style.remove();
-      removed += 1;
-    }
+    styleTargets.push({ kind: "style", node: style });
   });
-  const safeEmbeddedMedia = /^(?:data:(?:image\/(?!svg\+xml)|audio\/|video\/)|blob:)/i;
   parsed.querySelectorAll("*").forEach((element) => {
     Array.from(element.attributes).forEach((attribute) => {
       const name = attribute.name.toLowerCase();
@@ -70,14 +96,65 @@ export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
         removed += 1;
         return;
       }
-      if (name === "style" && /(?:@import|url\s*\(|expression\s*\(|behavior\s*:)/i.test(attribute.value)) {
-        element.removeAttribute(attribute.name);
-        removed += 1;
+      if (name === "style") {
+        styleTargets.push({ kind: "attr", element, name: attribute.name, value: attribute.value });
       }
     });
   });
-  const styles = Array.from(parsed.head.querySelectorAll("style"), (style) => style.outerHTML).join("");
-  return { html: `${styles}${parsed.body.innerHTML}`, removed };
+  // Anonymous callbacks keep `sanitizeLocalHtml.toString()` free of bundler `__name` helpers inside `CODETERM_HTML_RUNTIME`.
+  styleTargets.forEach((entry) => {
+    const initial = entry.kind === "style" ? (entry.node.textContent || "") : entry.value;
+    let css = initial.replace(/\/\*[\s\S]*?\*\//g, "");
+    css = css.replace(/@import\b(?:[^;{}()"']|\([^)]*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*(?:;|$)/gi, () => {
+      removed += 1;
+      return "";
+    });
+    css = css.replace(/url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi, (match, dq?: string, sq?: string, bare?: string) => {
+      const target = (dq ?? sq ?? bare ?? "").trim();
+      if (safeCssFragment.test(target) || safeEmbeddedMedia.test(target)) {
+        return match;
+      }
+      removed += 1;
+      return "none";
+    });
+    css = css.replace(/expression\s*\([^)]*\)/gi, () => {
+      removed += 1;
+      return "none";
+    });
+    css = css.replace(/(?:behavior|-moz-binding)\s*:[^;{}]*/gi, () => {
+      removed += 1;
+      return "";
+    });
+    const decoded = css.replace(/\\([0-9a-fA-F]{1,6})\s?|\\([^\r\n\f])/g, (_, hex: string | undefined, ch: string | undefined) => {
+      if (ch !== undefined) return ch;
+      const code = Number.parseInt(hex || "", 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    });
+    let cleaned = css.trim();
+    if (/(?:@import|expression\s*\(|behavior\s*:|-moz-binding\s*:)/i.test(decoded) || (/url\s*\(/i.test(decoded) && !/url\s*\(/i.test(css))) {
+      removed += 1;
+      cleaned = "";
+    }
+    if (!cleaned) {
+      if (entry.kind === "style") entry.node.remove();
+      else entry.element.removeAttribute(entry.name);
+    } else if (cleaned !== initial) {
+      if (entry.kind === "style") entry.node.textContent = cleaned;
+      else entry.element.setAttribute(entry.name, cleaned);
+    }
+  });
+  const styles = parsed.head ? Array.from(parsed.head.querySelectorAll("style"), (style) => style.outerHTML).join("") : "";
+  const htmlClass = parsed.documentElement?.getAttribute("class")?.trim() || undefined;
+  const bodyClass = parsed.body?.getAttribute("class")?.trim() || undefined;
+  const bodyStyle = parsed.body?.getAttribute("style")?.trim() || undefined;
+  const result: SanitizedLocalHtml = {
+    html: `${styles}${parsed.body ? parsed.body.innerHTML : ""}`,
+    removed,
+  };
+  if (htmlClass) result.htmlClass = htmlClass;
+  if (bodyClass) result.bodyClass = bodyClass;
+  if (bodyStyle) result.bodyStyle = bodyStyle;
+  return result;
 }
 
 const CODETERM_HTML_RUNTIME = `<script>(function(){
@@ -116,19 +193,27 @@ export function readThemeVars(): ThemeVars {
   };
 }
 
+function escapeHtmlAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 export function buildHtmlPreviewDocument(
   source: string,
   theme: ThemeVars,
   tailwindRuntime = HTML_TAILWIND_RUNTIME,
+  attrs?: HtmlPreviewDocumentAttrs,
 ): string {
-  return `<!doctype html><html><head><meta charset="utf-8">
+  const htmlClass = attrs?.htmlClass ? ` class="${escapeHtmlAttr(attrs.htmlClass)}"` : "";
+  const bodyClass = attrs?.bodyClass ? ` class="${escapeHtmlAttr(attrs.bodyClass)}"` : "";
+  const bodyStyle = attrs?.bodyStyle ? ` style="${escapeHtmlAttr(attrs.bodyStyle)}"` : "";
+  return `<!doctype html><html${htmlClass}><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}">
 <style>
 :root{--ct-bg:${theme.bg};--ct-fg:${theme.fg};--ct-accent:${theme.accent};--ct-muted-fg:${theme.muted};--ct-border:${theme.border};color-scheme:light dark}
 html,body{margin:0;background:${theme.bg};color:${theme.fg};font:13px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
 body{padding:12px}
 a{color:${theme.accent}}
-</style></head><body>${source}${tailwindRuntime ? inlineScript(tailwindRuntime) : ""}${CODETERM_HTML_RUNTIME}${HEIGHT_REPORTER}</body></html>`;
+</style></head><body${bodyClass}${bodyStyle}>${source}${tailwindRuntime ? inlineScript(tailwindRuntime) : ""}${CODETERM_HTML_RUNTIME}${HEIGHT_REPORTER}</body></html>`;
 }
 
 function PreviewFrame({
@@ -150,16 +235,25 @@ function PreviewFrame({
         return;
       }
       const data = event.data as { source?: string; height?: number } | null;
-      if (!data || data.source !== HTML_PREVIEW_MESSAGE_SOURCE || typeof data.height !== "number") {
+      if (!data || data.source !== HTML_PREVIEW_MESSAGE_SOURCE || typeof data.height !== "number" || !Number.isFinite(data.height) || data.height <= 0) {
         return;
       }
-      onHeight(Math.min(HTML_PREVIEW_MAX_HEIGHT, Math.max(HTML_PREVIEW_MIN_HEIGHT, Math.ceil(data.height))));
+      onHeight(clampHtmlPreviewHeight(data.height));
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [onHeight]);
 
-  return <SandboxedHtmlFrame ref={frameRef} doc={doc} title="HTML preview" testId="chat-html-preview-frame" className="block w-full border-0" style={{ height: fill ? "100%" : `${height}px`, background: "var(--ct-bg)" }} />;
+  return (
+    <SandboxedHtmlFrame
+      ref={frameRef}
+      doc={doc}
+      title="HTML preview"
+      testId="chat-html-preview-frame"
+      className={fill ? "block min-h-0 w-full flex-1 border-0" : "block w-full border-0"}
+      style={{ height: fill ? "100%" : `${height}px`, background: "var(--ct-bg)" }}
+    />
+  );
 }
 
 /** The one ds-html sandbox: scripts only, an opaque origin, and the CSP carried by `doc`. */
@@ -196,15 +290,20 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
   const fullscreenRef = useRef<HTMLDivElement>(null);
   const dismissFullscreen = useCallback(() => setIsFullscreen(false), []);
   const theme = useMemo(() => readThemeVars(), []);
-  const previewSource = useMemo(() => {
-    if (!filePath) return normalizedText;
-    return fileSource.status === "ready" ? sanitizeLocalHtml(fileSource.source).html : "";
-  }, [filePath, fileSource, normalizedText]);
-  const doc = useMemo(() => buildHtmlPreviewDocument(previewSource, theme), [previewSource, theme]);
-  const lineCountValue = useMemo(() => {
-    const source = fileSource.status === "ready" ? fileSource.source : normalizedText;
-    return source.replace(/\n$/, "").split("\n").length;
-  }, [fileSource, normalizedText]);
+  const sanitizedFile = useMemo(
+    () => (filePath && fileSource.status === "ready" ? sanitizeLocalHtml(fileSource.source) : null),
+    [filePath, fileSource],
+  );
+  const previewSource = filePath ? (sanitizedFile?.html ?? "") : normalizedText;
+  const doc = useMemo(
+    () => buildHtmlPreviewDocument(previewSource, theme, HTML_TAILWIND_RUNTIME, sanitizedFile ?? undefined),
+    [previewSource, theme, sanitizedFile],
+  );
+  const sourceText = fileSource.status === "ready" ? fileSource.source : normalizedText;
+  const lineCountValue = useMemo(
+    () => sourceText.replace(/\n$/, "").split("\n").length,
+    [sourceText],
+  );
 
   const reloadFile = useCallback(async () => {
     if (!filePath) return;
@@ -329,7 +428,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
     }
     return showCode ? (
       <div className="min-h-0">
-        <CodeBlock text={normalizedText} language="html" />
+        <CodeBlock text={sourceText} language="html" />
       </div>
     ) : (
       <PreviewFrame doc={doc} height={height} onHeight={setHeight} fill={fill} />
@@ -340,7 +439,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
     <div ref={blockRef} className="min-w-0 w-full max-w-full" data-testid="chat-html-block">
       <FullscreenOverlay panelRef={fullscreenRef} open={isFullscreen} header={toolbar(isFullscreen)} label="Fullscreen HTML page" onClose={dismissFullscreen} returnFocusRef={blockRef}>
         <div
-          className={isFullscreen ? "min-h-0 flex-1 overflow-auto" : "min-w-0 w-full max-w-full overflow-hidden rounded-md border border-[var(--ct-border)]"}
+          className={isFullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto" : "min-w-0 w-full max-w-full overflow-hidden rounded-md border border-[var(--ct-border)]"}
           style={{ background: "var(--ct-bg)" }}
         >
           {body(isFullscreen)}
