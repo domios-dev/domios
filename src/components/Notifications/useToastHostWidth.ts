@@ -9,6 +9,16 @@ function visibleObstacles(): HTMLElement[] {
   });
 }
 
+function containsObstacle(node: Node): boolean {
+  return node instanceof Element
+    && (node.hasAttribute("data-toast-obstacle") || node.querySelector("[data-toast-obstacle]") !== null);
+}
+
+function affectsObstacles(record: MutationRecord): boolean {
+  if (record.type === "attributes") return containsObstacle(record.target);
+  return [...record.addedNodes, ...record.removedNodes].some(containsObstacle);
+}
+
 export function useToastHostWidth(count: number) {
   const hostRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -35,16 +45,17 @@ export function useToastHostWidth(count: number) {
     resize();
     const mutationObserver = typeof MutationObserver === "function" && document.body
       ? new MutationObserver((records) => {
-          if (records.every((record) => record.target === host || host.contains(record.target))) return;
+          if (!records.some(affectsObstacles)) return;
           syncObserved();
           resize();
         })
       : null;
+    // Streaming chat churns style/class and child nodes constantly; react only to obstacle visibility changes.
     mutationObserver?.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-toast-obstacle", "inert", "aria-hidden", "style", "class", "hidden"],
+      attributeFilter: ["data-toast-obstacle", "inert", "aria-hidden", "hidden"],
     });
     window.addEventListener("resize", resize);
     return () => {
