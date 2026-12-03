@@ -92,6 +92,42 @@ pub(super) fn notify_trigger_unavailable(svc: &ServiceContext, job: &Sentinel, r
     }
 }
 
+pub(super) fn notify_materialization_failure(
+    svc: &ServiceContext,
+    job: &Sentinel,
+    step: &str,
+    reason: Option<&codeterm_blueprint_types::blueprint_journal::JournalReason>,
+) {
+    let message = materialization_failure_packet(
+        &job.id,
+        step,
+        reason.map(|r| r.as_str()).unwrap_or("unknown"),
+    );
+    let creator_is_agent = svc
+        .mux
+        .read()
+        .get_tab(&job.creator_tab_id)
+        .is_some_and(|tab| tab.agent_type.is_some());
+    if creator_is_agent {
+        if let Err(error) = svc.gateway_deliver(
+            &job.creator_tab_id,
+            MessageEnvelope::codeterm_reminder(format!("blueprint:{}:materialization", job.id)),
+            &message,
+            DeliveryClass::SystemNotice,
+        ) {
+            log::error!(
+                "[blueprint] materialization notice delivery failed: {error}; blueprint={}",
+                job.id
+            );
+        }
+    }
+    svc.create_local_warning_notice(format!("Blueprint {} input failed", job.id), Some(message));
+}
+
+fn materialization_failure_packet(id: &str, step: &str, reason: &str) -> String {
+    format!("Blueprint {id} step {step} input materialization failed: {reason}. Next step: domios blueprint history {id}")
+}
+
 fn lifecycle_packet(notice: &StopNotice) -> String {
     format!(
         "Blueprint graph '{}' ended. Reason: {}.\nNext step: domios blueprint history {}",

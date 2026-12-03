@@ -68,3 +68,31 @@ fn sentinel_stop_notice_stays_out_of_the_bell() {
     let notifications = notification_store.list(false);
     assert!(notifications.is_empty());
 }
+
+#[test]
+fn materialization_failure_notice_identifies_creator_action() {
+    assert_eq!(materialization_failure_packet("blueprint_1", "jobs", "budget_exhausted"),
+        "Blueprint blueprint_1 step jobs input materialization failed: budget_exhausted. Next step: domios blueprint history blueprint_1");
+}
+
+#[test]
+fn materialization_failure_creates_visible_warning() {
+    let (mux, creator) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
+    let workspace = mux.find_workspace_for_tab(&creator).unwrap();
+    let fixture = codeterm_service_core::service::test_fixture::ServiceFixture::new(mux);
+    let root = tempfile::tempdir().unwrap();
+    let store = super::super::store::Store::new(
+        root.path().join("jobs.json"),
+        codeterm_service_core::cron::clock::MockClock::starting_at(1000),
+    );
+    let job = store.prepare_document(serde_json::json!({"schema_version":2,"kind":"pipeline","name":"watch","owner":"tab","trigger":{"type":"schedule","every":{"lit":"20s"}},"steps":[{"id":"jobs","run":{"lit":"echo"}}]}), super::super::store::Owner {creator_tab_id: creator, team_id: None, workspace_id: workspace, cwd: root.path().to_string_lossy().into_owned()}, true).unwrap();
+    notify_materialization_failure(
+        &fixture.service,
+        &job,
+        "jobs",
+        Some(&codeterm_blueprint_types::blueprint_journal::JournalReason::BudgetExhausted),
+    );
+    let notifications = fixture.service.notif.lock();
+    let entries = notifications.list(false);
+    assert_eq!(entries.len(), 1);
+}

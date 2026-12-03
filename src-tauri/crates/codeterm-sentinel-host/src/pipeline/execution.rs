@@ -376,6 +376,16 @@ pub fn execute_step(
                     },
                 ))?;
             }
+            if result.state == JournalState::Failed
+                && result.summary.starts_with("input materialization failed:")
+            {
+                super::super::routes::notify_materialization_failure(
+                    ctx.service,
+                    &ctx.lease.job,
+                    &step.name,
+                    result.reason.as_ref(),
+                );
+            }
             if result.reason.as_ref().is_some_and(fatal) {
                 return Err(result.reason.unwrap_or(JournalReason::ContractViolation));
             }

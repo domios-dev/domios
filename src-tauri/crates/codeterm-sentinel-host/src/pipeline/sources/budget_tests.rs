@@ -177,3 +177,30 @@ fn blueprint_v2_budget_slow_override_ends_at_its_timeout() {
     assert_eq!(result.reason, Some(JournalReason::Deadline));
     assert_eq!(result.outcome, StepOutcome::Failed);
 }
+
+#[test]
+fn github_probe_enforces_output_budget_on_materialized_response() {
+    let (_directory, handle, lease) = fixture();
+    let mut step = lease.job.pipeline().unwrap().steps[0].clone();
+    step.kind = StepKind::Github {
+        probe: serde_json::from_value(
+            serde_json::json!({"repo":"owner/repo","resource":"jobs","id":42}),
+        )
+        .unwrap(),
+    };
+    for (size, expected) in [(100, StepOutcome::Done), (33_000, StepOutcome::Failed)] {
+        let response = serde_json::json!({"status":"in_progress","conclusion":null,"jobs":[],"url":"x".repeat(size)}).to_string();
+        let result = run_with_probe(
+            &handle,
+            &lease,
+            &step,
+            &ExecutionEnvelope::from_text(""),
+            Duration::from_secs(60),
+            |_, _, _, _| Ok(probe::fixture_output(0, response.as_bytes(), b"")),
+        );
+        assert_eq!(result.outcome, expected);
+        if size > 32_768 {
+            assert_eq!(result.reason, Some(JournalReason::BudgetExhausted));
+        }
+    }
+}
