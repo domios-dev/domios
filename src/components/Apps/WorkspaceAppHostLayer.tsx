@@ -7,8 +7,6 @@ import {
   type ReactNode,
 } from "react";
 import type { Tab, Workspace } from "../../lib/types";
-import { displayTitleForTab } from "../../store/multiplexer/tree";
-import { usePairedWorkspaceInventory } from "../../store/multiplexer/context";
 import {
   isSurfaceWorkspaceApp,
   surfaceTabIdFromAppId,
@@ -21,8 +19,7 @@ import {
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import { useOptionalMuxActions } from "../Extensions/useOptionalMux";
 import { Loader } from "../shared/Loader";
-import type { WorkspaceAppAgentTab } from "./WorkspaceAppView";
-import { findLocalGeneralAgentTab, toWorkspaceAppAgentTab } from "./workspaceAppAskModel";
+import { WorkspaceAppDockSlots } from "./WorkspaceAppDockSlots";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
 import { WorkspaceAppDragCardOverlay } from "./WorkspaceAppDragCardOverlay";
@@ -31,6 +28,7 @@ import { DockDividers } from "./DockDividers";
 import { ensureMainWindowMetricsSubscribed } from "./mainWindowMetrics";
 import { useWorkspaceAppDetachedBridge } from "./useWorkspaceAppDetachedBridge";
 import { useWorkspaceAppFocus } from "./useWorkspaceAppFocus";
+import { useWorkspaceAppHostMetadata } from "./useWorkspaceAppHostMetadata";
 import { useWorkspaceAppOpenLinkEvents } from "./useWorkspaceAppOpenLinkEvents";
 import {
   useDockDividerControllers,
@@ -87,8 +85,6 @@ import "./workspaceApps.css";
 
 export { WorkspaceAppSurface, useWorkspaceAppWindowState, type WorkspaceAppSurfaceProps };
 
-const EMPTY_AGENT_TABS: readonly WorkspaceAppAgentTab[] = [];
-
 function HostSnapPreviewOverlay() {
   const overlay = useSurfaceDragOverlay();
   return <WorkspaceAppSnapPreview snap={overlay.snap} dragActive={overlay.dragActive} />;
@@ -129,7 +125,7 @@ export function WorkspaceAppHostLayer({
   const selection = useWorkspaceAppsSelection();
   const windowState = useWorkspaceAppWindowState();
   const muxActions = useOptionalMuxActions();
-  const { peerWorkspaces } = usePairedWorkspaceInventory();
+  const resolveAppMetadata = useWorkspaceAppHostMetadata(workspaces, tabs);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const sidebarSlotRef = useRef<HTMLDivElement | null>(null);
@@ -642,47 +638,6 @@ export function WorkspaceAppHostLayer({
     fullSelectedApp,
   ]);
 
-  const workspaceMap = useMemo(() => {
-    const map = new Map<string, Workspace>();
-    for (const ws of workspaces) map.set(ws.id, ws);
-    return map;
-  }, [workspaces]);
-
-  const remoteWorkspaceMeta = useMemo(() => {
-    const names = new Map<string, string>();
-    const agentTabs = new Map<string, WorkspaceAppAgentTab[]>();
-    for (const entry of peerWorkspaces ?? []) {
-      const key = `${entry.peerId}:${entry.workspace.id}`;
-      names.set(key, entry.workspace.name);
-      const list: WorkspaceAppAgentTab[] = [];
-      for (const session of entry.tabs) {
-        if (session.peerId) continue;
-        if (session.tab.agent_type || session.tab.backing?.kind === "chat_backend") {
-          list.push(toWorkspaceAppAgentTab(session.tab, displayTitleForTab(session.tab)));
-        }
-      }
-      agentTabs.set(key, list);
-    }
-    return { names, agentTabs };
-  }, [peerWorkspaces]);
-
-  const agentTabsByWorkspace = useMemo(() => {
-    const map = new Map<string, WorkspaceAppAgentTab[]>();
-    for (const ws of workspaces) {
-      const list: WorkspaceAppAgentTab[] = [];
-      for (const tabId of ws.tabs) {
-        const tab = tabs[tabId];
-        if (!tab) continue;
-        if (tab.agent_type || tab.backing?.kind === "chat_backend") {
-          list.push(toWorkspaceAppAgentTab(tab, displayTitleForTab(tab)));
-        }
-      }
-      map.set(ws.id, list);
-    }
-    return map;
-  }, [workspaces, tabs]);
-  const localGeneralTab = useMemo(() => findLocalGeneralAgentTab(tabs, displayTitleForTab), [tabs]);
-
   const liveDockedKeys = useMemo(() => {
     const set = new Set<string>();
     if (!navigationReady || mainView !== "workspace") return set;
@@ -1074,50 +1029,7 @@ export function WorkspaceAppHostLayer({
                   )}
               </div>
 
-              {dockLayout.zoneRects.right && (
-                <div
-                  data-testid="workspace-app-docked-slot"
-                  data-dock-zone-slot="right"
-                  data-docked-count={String(dockLayout.visibleKeysByZone.right.length)}
-                  className="dock-zone-slot is-right"
-                  style={{
-                    left: `${dockLayout.zoneRects.right.left - sidebarWidth}px`,
-                    top: `${dockLayout.zoneRects.right.top - (dockLayout.zoneRects.top ? dockLayout.zoneRects.top.height + DOCK_DIVIDER_SIZE : 0)}px`,
-                    width: `${dockLayout.zoneRects.right.width}px`,
-                    height: `${dockLayout.zoneRects.right.height}px`,
-                  }}
-                />
-              )}
-
-              {dockLayout.zoneRects.bottom && (
-                <div
-                  data-testid="dock-zone-slot-bottom"
-                  data-dock-zone-slot="bottom"
-                  data-docked-count={String(dockLayout.visibleKeysByZone.bottom.length)}
-                  className="dock-zone-slot is-bottom"
-                  style={{
-                    left: `${dockLayout.zoneRects.bottom.left - sidebarWidth}px`,
-                    top: `${dockLayout.zoneRects.bottom.top - (dockLayout.zoneRects.top ? dockLayout.zoneRects.top.height + DOCK_DIVIDER_SIZE : 0)}px`,
-                    width: `${dockLayout.zoneRects.bottom.width}px`,
-                    height: `${dockLayout.zoneRects.bottom.height}px`,
-                  }}
-                />
-              )}
-
-              {dockLayout.zoneRects["bottom-right"] && (
-                <div
-                  data-testid="dock-zone-slot-bottom-right"
-                  data-dock-zone-slot="bottom-right"
-                  data-docked-count={String(dockLayout.visibleKeysByZone["bottom-right"].length)}
-                  className="dock-zone-slot is-corner"
-                  style={{
-                    left: `${dockLayout.zoneRects["bottom-right"].left - sidebarWidth}px`,
-                    top: `${dockLayout.zoneRects["bottom-right"].top - (dockLayout.zoneRects.top ? dockLayout.zoneRects.top.height + DOCK_DIVIDER_SIZE : 0)}px`,
-                    width: `${dockLayout.zoneRects["bottom-right"].width}px`,
-                    height: `${dockLayout.zoneRects["bottom-right"].height}px`,
-                  }}
-                />
-              )}
+              <WorkspaceAppDockSlots dockLayout={dockLayout} sidebarWidth={sidebarWidth} />
             </div>
           </div>
         </div>
@@ -1158,20 +1070,18 @@ export function WorkspaceAppHostLayer({
         <div className="workspace-app-surfaces-layer" data-testid="workspace-app-surfaces-layer">
           {mountedSurfaces.map(({ app, mode, dockZone, floating, edgeAnchor, visible }) => {
             const surfacePeerId = appPeerById.get(app.app_id) ?? null;
-            const remoteKey = surfacePeerId ? `${surfacePeerId}:${app.workspace_id}` : null;
+            const { workspaceName, agentTabs, generalTab } = resolveAppMetadata(
+              app.workspace_id,
+              surfacePeerId,
+            );
             return (
               <WorkspaceAppSurface
                 key={app.app_id}
                 app={app}
                 peerId={surfacePeerId}
-                workspaceName={
-                  remoteKey ? remoteWorkspaceMeta.names.get(remoteKey) : workspaceMap.get(app.workspace_id)?.name
-                }
-                agentTabs={
-                  (remoteKey ? remoteWorkspaceMeta.agentTabs.get(remoteKey) : agentTabsByWorkspace.get(app.workspace_id)) ??
-                  EMPTY_AGENT_TABS
-                }
-                generalTab={remoteKey ? null : localGeneralTab}
+                workspaceName={workspaceName}
+                agentTabs={agentTabs}
+                generalTab={generalTab}
                 mode={mode}
                 dockZone={dockZone}
                 zones={windowState.zones}
