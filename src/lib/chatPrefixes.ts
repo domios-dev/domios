@@ -127,6 +127,21 @@ export function framePrefix(attrs: Record<string, string>, body: string, tip?: s
   if (from === "plugin" && attrs.plugin) {
     return { origin: { kind: "plugin", pluginId: attrs.plugin }, body };
   }
+  if (from === "app" && (attrs.app_id || attrs.app || attrs.title)) {
+    const appId = attrs.app_id || attrs.app || "";
+    const title = attrs.title || attrs.label || attrs.app || appId;
+    return {
+      origin: {
+        kind: "app",
+        ...(attrs.context ? { context: attrs.context } : {}),
+        appId,
+        ...(attrs.app ? { slug: attrs.app } : {}),
+        title,
+        ...(attrs.icon ? { icon: attrs.icon } : {}),
+      },
+      body,
+    };
+  }
   if (from === "cli") {
     return { origin: { kind: "system", context: "CLI" }, body };
   }
@@ -274,6 +289,8 @@ export function labelFor(origin: ChatOrigin): string {
       return "Pebble";
     case "plugin":
       return origin.name || origin.pluginId;
+    case "app":
+      return origin.context === "area-question" ? `${origin.title} · Area question` : origin.title;
     case "mesh":
       return origin.label?.trim() || `Mesh · ${origin.peerId.slice(0, 10)}`;
     case "neighbor":

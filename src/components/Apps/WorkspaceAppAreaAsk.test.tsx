@@ -2,7 +2,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
-import type { ActiveAppInstance } from "../../lib/workspaceApps";
+import {
+  __setWorkspaceAppsClientForTest,
+  type ActiveAppInstance,
+  type AskWorkspaceAppRequest,
+} from "../../lib/workspaceApps";
 import { resetCaptureOwnershipForTest } from "../Terminal/voice/localRecordingCaptureModel";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import { APP_AREA_ASK_CHIP_HINT } from "./WorkspaceAppAreaAskLayer";
@@ -85,6 +89,7 @@ describe("WorkspaceAppView area Ask", () => {
   let host: HTMLDivElement;
   let root: Root;
   const invokeCalls: Array<{ cmd: string; args: Record<string, unknown> | undefined }> = [];
+  const askCalls: Array<{ appId: string; req: AskWorkspaceAppRequest }> = [];
   const originalRaf = globalThis.requestAnimationFrame;
 
   beforeEach(() => {
@@ -92,26 +97,28 @@ describe("WorkspaceAppView area Ask", () => {
     document.body.appendChild(host);
     root = createRoot(host);
     invokeCalls.length = 0;
+    askCalls.length = 0;
     globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
       cb(0);
       return 1;
     }) as typeof requestAnimationFrame;
 
+    __setWorkspaceAppsClientForTest({
+      ask: async (appId, req) => {
+        askCalls.push({ appId, req });
+        return {
+          ok: true,
+          app_id: appId,
+          target_tab_id: req.target_tab_id ?? "tab-studio",
+          delivery: "written",
+          delivery_id: "send-host-1",
+        };
+      },
+    });
     __setListenForTest(async () => () => {});
     __setInvokeForTest((async (cmd: string, args?: Record<string, unknown>) => {
       invokeCalls.push({ cmd, args });
       if (cmd === "save_clipboard_image") return "/tmp/domios/images/app-snip.png";
-      if (cmd === "chat_send_text") {
-        return {
-          send_id: "send-1",
-          tab_id: String(args?.tabId ?? ""),
-          state: "written",
-          error: null,
-          ledger_id: "ledger-1",
-          sequence: 1,
-          retained_from: 1,
-        };
-      }
       return null;
     }) as <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>);
   });
@@ -122,6 +129,7 @@ describe("WorkspaceAppView area Ask", () => {
     });
     host.remove();
     globalThis.requestAnimationFrame = originalRaf;
+    __setWorkspaceAppsClientForTest(null);
     __setInvokeForTest(null);
     __setListenForTest(null);
     resetCaptureOwnershipForTest();
@@ -268,13 +276,21 @@ describe("WorkspaceAppView area Ask", () => {
     await flushAsync();
 
     expect(captureSpy).toHaveBeenCalledTimes(1);
+    expect(captureSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        x: 180,
+        y: 90,
+        width: 320,
+        height: 150,
+      }),
+    );
     expect(invokeCalls.filter((c) => c.cmd === "save_clipboard_image")).toHaveLength(0);
     expect(host.querySelector('[data-testid="surface-snip-frame"]')).not.toBeNull();
     const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.querySelector('[data-testid="attachment-chip"]')).not.toBeNull();
 
-    // Type verbatim question and press Enter -> persists PNG only now and routes to team Orchestrator.
+    // Type verbatim question and press Enter -> persists PNG only now and posts structured payload to host route.
     const editor = dialog.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your question"]')!;
     await act(async () => {
       setTextareaValue(editor, "Please align this gain button.");
@@ -286,16 +302,32 @@ describe("WorkspaceAppView area Ask", () => {
 
     const savedImages = invokeCalls.filter((c) => c.cmd === "save_clipboard_image");
     expect(savedImages).toHaveLength(1);
-    const sends = invokeCalls.filter((c) => c.cmd === "chat_send_text");
-    expect(sends).toHaveLength(1);
-    expect(sends[0].args?.tabId).toBe("tab-orch");
-    const sentText = String(sends[0].args?.text ?? "");
-    expect(sentText).toContain('<domios type="attachment" kind="image" path="/tmp/domios/images/app-snip.png" />');
-    expect(sentText).toContain("**App:** Audio Studio (`audio-studio`, `app-audio`)");
-    expect(sentText).toContain('**View/State:** {"view":"timeline","playhead":"00:12"}');
-    expect(sentText).toContain("**Region:** 320×150 at (80, 50) in frame px");
-    expect(sentText).toContain('- button "Normalize gain" [data-agent-id=normalize-btn]');
-    expect(sentText).toContain("**Question:**\nPlease align this gain button.");
+    expect(invokeCalls.filter((c) => c.cmd === "chat_send_text")).toHaveLength(0);
+    expect(askCalls).toHaveLength(1);
+    expect(askCalls[0].appId).toBe("app-audio");
+    expect(askCalls[0].req).toEqual({
+      question: "Please align this gain button.",
+      region: {
+        x: 80,
+        y: 50,
+        width: 320,
+        height: 150,
+        frame_width: 800,
+        frame_height: 500,
+        x_pct: 10,
+        y_pct: 10,
+        w_pct: 40,
+        h_pct: 30,
+      },
+      elements: [
+        { role: "button", name: "Normalize gain", agent_id: "normalize-btn" },
+      ],
+      elements_truncated: 0,
+      state: { view: "timeline", playhead: "00:12" },
+      screenshot_path: "/tmp/domios/images/app-snip.png",
+      target_tab_id: "tab-orch",
+      use_general: false,
+    });
   });
 
   it("cancels on Escape with a non-empty draft without persisting the screenshot or sending", async () => {
@@ -334,6 +366,7 @@ describe("WorkspaceAppView area Ask", () => {
     expect(host.querySelector('[data-testid="surface-snip-frame"]')).toBeNull();
     expect(invokeCalls.filter((c) => c.cmd === "save_clipboard_image")).toHaveLength(0);
     expect(invokeCalls.filter((c) => c.cmd === "chat_send_text")).toHaveLength(0);
+    expect(askCalls).toHaveLength(0);
   });
 
   it("for unowned apps without a native capture port, shows quiet note, offers General, and sends bounds + question", async () => {
@@ -391,13 +424,14 @@ describe("WorkspaceAppView area Ask", () => {
     });
     await flushAsync();
 
-    const sends = invokeCalls.filter((c) => c.cmd === "chat_send_text");
-    expect(sends).toHaveLength(1);
-    expect(sends[0].args?.tabId).toBe("tab-gen");
-    const sentText = String(sends[0].args?.text ?? "");
-    expect(sentText).not.toContain('type="attachment"');
-    expect(sentText).toContain("**Region:** 200×150 at (40, 30) in frame px");
-    expect(sentText).toContain("**Question:**\nWhy is this panel empty?");
+    expect(invokeCalls.filter((c) => c.cmd === "chat_send_text")).toHaveLength(0);
+    expect(askCalls).toHaveLength(1);
+    expect(askCalls[0].appId).toBe("app-video");
+    expect(askCalls[0].req.target_tab_id).toBe("tab-gen");
+    expect(askCalls[0].req.use_general).toBe(true);
+    expect(askCalls[0].req.screenshot_path).toBeNull();
+    expect(askCalls[0].req.region).toMatchObject({ x: 40, y: 30, width: 200, height: 150 });
+    expect(askCalls[0].req.question).toBe("Why is this panel empty?");
   });
 
   it("toggles Ask via Ctrl+Shift+A only on the focused app chrome and via verified domios:ask-shortcut from its iframe", async () => {

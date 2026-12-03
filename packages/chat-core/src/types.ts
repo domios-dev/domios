@@ -214,7 +214,7 @@ export interface NormalizedChatMessage extends Omit<Partial<ChatMsg>, "pluginIco
   fromTab?: string;
   fromModel?: string;
   fromMesh?: string;
-  inboundKind?: "tab" | "report" | "reminder" | "system" | "mesh" | "telegram" | "pebble" | "plugin";
+  inboundKind?: "tab" | "report" | "reminder" | "system" | "mesh" | "telegram" | "pebble" | "plugin" | "app";
   /** Utility-shell purpose of the sender (build, dev, qa, …). */
   fromPurpose?: string;
   /** System-notice context, e.g. `blueprint:<id>:result` or `cron:<job>:<status>`. */
@@ -254,6 +254,7 @@ export type ChatOrigin =
   | { kind: "telegram"; userId: string; messageId?: string }
   | { kind: "pebble" }
   | { kind: "plugin"; pluginId: string; name?: string; iconSvg?: string | null }
+  | { kind: "app"; context?: string; appId: string; slug?: string; title: string; icon?: string }
   | { kind: "mesh"; peerId: string; label?: string; tabIdShort?: string; model?: string }
   /** A friend's request routed to their concierge; the host's own framing stays in `instruction`. */
   | { kind: "neighbor"; friendshipId: string; friend?: string; sender?: string; instruction?: string;

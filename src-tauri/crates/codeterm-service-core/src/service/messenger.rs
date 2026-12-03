@@ -1,5 +1,11 @@
+mod app;
+mod chatbackend_inbound;
 mod input;
 mod neighbor;
+pub use app::AppEnvelope;
+use chatbackend_inbound::build_chatbackend_inbound;
+#[cfg(test)]
+use chatbackend_inbound::inbound_model_context;
 pub use neighbor::{NeighborMessage, NEIGHBOR_NAMED_FILE_GUIDANCE};
 pub mod switch_handoff;
 mod turn_resume;
@@ -32,6 +38,7 @@ pub struct MessageEnvelope {
     pub purpose: Option<String>,
     pub from_mesh: Option<String>,
     pub from_plugin: Option<String>,
+    pub from_app: Option<AppEnvelope>,
     pub from_neighbor: Option<String>,
     pub neighbor_friend: Option<String>,
     pub neighbor_message: Option<NeighborMessage>,
@@ -827,7 +834,9 @@ impl Messenger {
 
     /// Render the opening `<domios>` tag for this envelope.
     pub fn build(&self) -> String {
-        if let Some(opening) = neighbor::opening(&self.envelope) {
+        if let Some(opening) =
+            neighbor::opening(&self.envelope).or_else(|| app::opening(&self.envelope))
+        {
             return opening;
         }
         let marker_kind = if self.envelope.from_neighbor.is_some() {
@@ -967,7 +976,10 @@ impl Messenger {
         if self.envelope.neighbor_message.is_some() {
             return neighbor::reply_hint(&self.envelope);
         }
-        if self.envelope.kind != MessageKind::Message || self.envelope.from_tab.is_empty() {
+        if self.envelope.from_app.is_some()
+            || self.envelope.kind != MessageKind::Message
+            || self.envelope.from_tab.is_empty()
+        {
             return None;
         }
         let tab = short_id(&self.envelope.from_tab);
@@ -1063,106 +1075,6 @@ fn planner_chatbackend_binding_matches(
                 session_id,
             }) if plugin_id == expected_plugin_id && session_id == expected_session_id
         )
-}
-
-/// Build the `(stored_row, model_facing_string)` pair for a chatBackend inbound:
-/// the stored `ChatMsg` carries the clean body + structured `from_*` fields, the
-/// returned string is the marker-wrapped body the model sees. Pure for testability.
-fn build_chatbackend_inbound(
-    envelope: &MessageEnvelope,
-    body: &str,
-    message_id: String,
-) -> (crate::agent::chat_types::ChatMsg, String) {
-    let marked = inbound_model_context(envelope, body);
-    let inbound_kind = envelope_inbound_kind(envelope);
-    let mut msg = crate::agent::chat_types::ChatMsg {
-        id: message_id,
-        kind: "user".into(),
-        content: body.to_string(),
-        timestamp: Some(chrono::Utc::now().to_rfc3339()),
-        from_label: Some(clean_name(&envelope.from_label)).filter(|s| !s.is_empty()),
-        from_tab: Some(short_id(&envelope.from_tab).to_string()).filter(|s| !s.is_empty()),
-        from_model: envelope.from_model.clone(),
-        from_purpose: envelope.purpose.clone(),
-        from_context: envelope.context.clone(),
-        from_mesh: envelope.from_mesh.clone().or(envelope.peer.clone()),
-        from_plugin: envelope.from_plugin.clone(),
-        plugin_icon_svg: envelope.plugin_icon_svg.clone(),
-        inbound_kind: Some(inbound_kind.to_string()),
-        ..Default::default()
-    };
-    msg.refresh_segments_from(&marked);
-    (msg, marked)
-}
-
-fn inbound_model_context(envelope: &MessageEnvelope, body: &str) -> String {
-    if envelope.neighbor_message.is_some() {
-        return Messenger::from(envelope.clone()).wrap(body);
-    }
-    let label = clean_name(&envelope.from_label);
-    let mut attrs = vec![("from", envelope_inbound_kind(envelope).to_string())];
-    for (key, value) in [
-        ("label", Some(label)),
-        ("tab", Some(short_id(&envelope.from_tab).to_string())),
-        ("purpose", envelope.purpose.clone()),
-        (
-            "model",
-            envelope
-                .from_model
-                .as_deref()
-                .map(str::trim)
-                .map(str::to_string),
-        ),
-        (
-            "context",
-            envelope
-                .context
-                .as_deref()
-                .map(str::trim)
-                .map(str::to_string),
-        ),
-        (
-            "mesh",
-            envelope
-                .from_mesh
-                .as_deref()
-                .or(envelope.peer.as_deref())
-                .map(str::trim)
-                .map(str::to_string),
-        ),
-        ("plugin", envelope.from_plugin.clone()),
-        ("friendship", envelope.from_neighbor.clone()),
-        ("friend", envelope.neighbor_friend.clone()),
-        (
-            "via",
-            envelope
-                .neighbor_friend
-                .as_ref()
-                .map(|_| "concierge".into()),
-        ),
-    ] {
-        if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
-            attrs.push((key, value));
-        }
-    }
-    codeterm_wire::domios::DomiosFrame {
-        opening_tag: domios_opening_tag(&attrs),
-        body: input::neighbor_body(envelope, body),
-        suffix: String::new(),
-    }
-    .to_message()
-}
-
-fn envelope_inbound_kind(envelope: &MessageEnvelope) -> &'static str {
-    if envelope.from_neighbor.is_some() {
-        "neighbor"
-    } else if envelope.from_plugin.is_some() {
-        "plugin"
-    } else if envelope.kind == MessageKind::Message && envelope.from_tab.is_empty() {
-        "cli"
-    } else {
-        envelope.kind.inbound_kind()
-    }
 }
 
 fn should_prefix_pty(

@@ -121,6 +121,7 @@
   "src/components/Settings/ProviderInstallCard.test.tsx",
   "src/components/Settings/SchemaActions.test.tsx",
   "src/components/Terminal/chatSessionAuthority.attachment.test.ts",
+  "packages/chat-ui/src/codeterm/AppAreaQuestionCard.test.tsx",
   "packages/chat-ui/src/codeterm/ReminderCard.test.tsx",
   "packages/chat-ui/src/MessageTime.test.tsx",
   "packages/chat-ui/src/MermaidBlock.detection.test.ts",

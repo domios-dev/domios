@@ -23,6 +23,7 @@ import { ThoughtLine } from "./toolcard/ThoughtLine";
 import { ShellCommandItem } from "./ShellCommandItem";
 import { ReminderCard } from "./codeterm/ReminderCard";
 import { AutomationCard } from "./codeterm/AutomationCard";
+import { AppAreaQuestionCard } from "./codeterm/AppAreaQuestionCard";
 import { InboundReportCard, parseInboundReport } from "./codeterm/InboundReportCard";
 import { InboundMessageCard } from "./codeterm/InboundMessageCard";
 import { NeighborOriginHeader } from "./codeterm/NeighborOriginHeader";
@@ -331,6 +332,16 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           skippedTicks={effectiveOrigin.skippedTicks}
           onStop={onStopReminder}
           body={message.content}
+        />
+      );
+    }
+
+    if (effectiveOrigin?.kind === "app") {
+      return (
+        <AppAreaQuestionCard
+          message={message}
+          origin={effectiveOrigin}
+          fontScale={fontScale}
         />
       );
     }

@@ -14,6 +14,7 @@ export const INBOUND_KIND_LABELS: Record<StructuredInboundKind, string> = {
   telegram: "telegram",
   pebble: "pebble",
   plugin: "plugin",
+  app: "app",
 };
 
 export interface StructuredInbound {
@@ -56,6 +57,18 @@ export function structuredInboundFromMessage(message: ChatMessage): StructuredIn
   }
   if (message.inboundKind === "pebble") {
     return { kind: "pebble", origin: { kind: "pebble" } };
+  }
+  if (message.inboundKind === "app") {
+    const title = fromLabel || "App";
+    return {
+      kind: "app",
+      origin: {
+        kind: "app",
+        ...(message.fromContext ? { context: message.fromContext } : {}),
+        appId: "",
+        title,
+      },
+    };
   }
   if (!fromLabel && !fromTab) return null;
   const kind = message.inboundKind ?? (message.fromMesh ? "mesh" : "tab");

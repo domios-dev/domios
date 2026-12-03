@@ -11,7 +11,7 @@ use markup::{attachment, frame_candidate, opens_frame, paste, quoted_end};
 
 /// Bumped whenever a segment shape or a parse decision changes, so a client
 /// built against another grammar can refuse rather than misrender.
-pub const ENVELOPE_GRAMMAR_VERSION: u32 = 5;
+pub const ENVELOPE_GRAMMAR_VERSION: u32 = 6;
 
 const MAX_DEPTH: usize = 64;
 
@@ -30,10 +30,11 @@ pub enum FrameKind {
     SystemPrompt,
     Voice,
     Neighbor,
+    App,
 }
 
 impl FrameKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Tab,
         Self::Report,
         Self::System,
@@ -46,6 +47,7 @@ impl FrameKind {
         Self::SystemPrompt,
         Self::Voice,
         Self::Neighbor,
+        Self::App,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -62,6 +64,7 @@ impl FrameKind {
             Self::SystemPrompt => "system_prompt",
             Self::Voice => "voice",
             Self::Neighbor => "neighbor",
+            Self::App => "app",
         }
     }
 

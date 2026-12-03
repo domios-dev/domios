@@ -12,8 +12,8 @@ use axum::{
 use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
-        app_server, BindWorkspaceAppRequest, DockWorkspaceAppRequest, DropError,
-        ForkWorkspaceAppRequest, InspectAppQuery, InstallWorkspaceAppRequest,
+        app_server, AskWorkspaceAppRequest, BindWorkspaceAppRequest, DockWorkspaceAppRequest,
+        DropError, ForkWorkspaceAppRequest, InspectAppQuery, InstallWorkspaceAppRequest,
         LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest,
         PostWorkspaceAppBody, RevealPathError, SaveWorkspaceAppRequest,
         SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest, UndockWorkspaceAppRequest,
@@ -51,6 +51,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route_layer(middleware::from_fn(local_owner_only));
 
     let owner_routes = Router::new()
+        .route("/api/apps/{app_id}/ask", post(ask_app))
         .route("/api/apps/{app_id}/bind", post(bind_app))
         .route("/api/apps/saved/{slug}", delete(delete_saved_app_by_slug))
         .route(
@@ -502,6 +503,15 @@ async fn save_app(
             .save(&svc, tab_id.as_deref(), &app_id, req)
     })
     .await
+}
+
+async fn ask_app(
+    State(state): State<AppState>,
+    Path(app_id): Path<String>,
+    Json(req): Json<AskWorkspaceAppRequest>,
+) -> RouteResult {
+    let svc = state.svc.clone();
+    run_blocking(move || svc.workspace_apps().ask(&svc, &app_id, req)).await
 }
 
 async fn bind_app(
@@ -1067,6 +1077,8 @@ async fn serve_app_content(
     }
 }
 
+#[cfg(test)]
+mod ask_tests;
 #[cfg(test)]
 mod domapp_tests;
 #[cfg(test)]
