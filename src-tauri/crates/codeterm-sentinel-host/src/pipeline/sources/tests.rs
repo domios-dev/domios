@@ -1,6 +1,6 @@
 use super::*;
 #[test]
-fn failing_observation_preserves_done_route_unless_explicitly_overridden() {
+fn failing_observation_uses_its_distinct_route() {
     let mut step: Step = serde_json::from_value(serde_json::json!({"name":"CI", "input":"text","kind":{"kind":"github","probe":{"repo":"owner/repo","resource":"run","id":42}}})).unwrap();
     let reading = || SourceReading {
         state: "failing".into(),
@@ -8,7 +8,7 @@ fn failing_observation_preserves_done_route_unless_explicitly_overridden() {
         output: serde_json::json!({"source_state":"failing", "failed_jobs":["Linux"]}),
     };
     let result = reading_result(&step, reading());
-    assert_eq!(result.outcome, StepOutcome::Done);
+    assert_eq!(result.outcome, StepOutcome::Bucket("failing".into()));
     assert_eq!(result.stored_outcome, "failing");
     assert!(result.next_text.contains("Linux"));
     step.on.insert("failing".into(), "stop".into());
