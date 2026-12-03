@@ -9,6 +9,7 @@ import type { ChecklistBlockState } from "./checklistBlockModel";
 import type { ChoiceBlockState } from "./choiceBlockModel";
 import type { JobBlockState } from "./jobBlockModel";
 import type { TasksBlockState } from "./tasksBlockModel";
+import type { AppEmbedBlockHost } from "./AppEmbedBlock";
 import type { CanonicalMentionKind } from "../codeterm/canonicalMentions";
 import type { MediaInspectorTarget } from "./mediaInspector";
 
@@ -140,6 +141,7 @@ export interface ChatBlockHost {
   jobs?: JobBlockHost;
   checklists?: ChecklistBlockHost;
   tasks?: TasksBlockHost;
+  appEmbed?: AppEmbedBlockHost;
   renderAppearance?(id: string, machine: string): React.ReactNode;
   pick?(value: string, context?: { label?: string; source?: string }): Promise<void> | void;
   inspectMedia?(target: MediaInspectorTarget): void;

@@ -124,6 +124,7 @@ import { useTabChatBlockHost } from "./pinnedBlocks";
 import { interruptAgentArgs } from "../../lib/agentInterrupt";
 import { useStopSettlement, type StopReceipt } from "./useStopSettlement";
 import { useTabChoiceHost } from "./useTabChoiceHost";
+import { useTabAppEmbedHost } from "./useTabAppEmbedHost";
 import { ChatMessageRow } from "./ChatMessageRow";
 import { awaitsTranscriptEcho, undeliveredSends } from "./chatDeliveryModel";
 import { beginChatSendRetry, failChatSendRequest, setChatSendDraft, updateChatSendContent, useChatSendSnapshot } from "./chatSendStore";
@@ -465,7 +466,8 @@ function TabSessionChatBody({
     rawFollowSentMessage();
   }, [showLatest, rawFollowSentMessage]);
   const choiceHost = useTabChoiceHost(tabId, { messages: allMessages, addOptimistic, followSentMessage, observeChatSendStatus });
-  const chatBlockHost = useMemo(() => ({ ...tabBlockHost, choice: choiceHost }), [tabBlockHost, choiceHost]);
+  const appEmbedHost = useTabAppEmbedHost({ tabId, teamId: tab?.team_id ?? null, workspaceId, isActive, userScrolling: gestureOwned, readOnly, scrollRef, addOptimistic, followSentMessage, observeChatSendStatus });
+  const chatBlockHost = useMemo(() => ({ ...tabBlockHost, choice: choiceHost, appEmbed: appEmbedHost }), [tabBlockHost, choiceHost, appEmbedHost]);
 
   const willSendMessage = useLatestCallback(() => {
     followSentMessage();

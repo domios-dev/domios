@@ -23,10 +23,10 @@ use super::types::{
 };
 use super::validation::{
     is_path_within, normalize_bundled_by_team, normalize_title, resolve_backend_cwd,
-    resolve_open_save_slug, validate_backend_spec, validate_cli_spec, validate_entry,
-    validate_local_url, validate_open_handles, validate_opens, validate_optional_skill,
-    validate_path_segment, validate_required_description, validate_required_icon, validate_slug,
-    validate_when,
+    resolve_open_save_slug, validate_backend_spec, validate_cli_spec, validate_embeds,
+    validate_entry, validate_local_url, validate_open_handles, validate_opens,
+    validate_optional_skill, validate_path_segment, validate_required_description,
+    validate_required_icon, validate_slug, validate_when,
 };
 use crate::service::ServiceContext;
 use crate::MeshStateHandle;
@@ -385,6 +385,7 @@ impl WorkspaceAppsRegistry {
             None => Vec::new(),
         };
         let opens = req.opens.as_deref().map(validate_opens).transpose()?;
+        let mut embeds = req.embeds.as_deref().map(validate_embeds).transpose()?;
         let when = req.when.as_deref().map(validate_when).transpose()?;
         let cli = req.cli.as_ref().map(validate_cli_spec).transpose()?;
         let skill = validate_optional_skill(req.skill)?;
@@ -683,6 +684,11 @@ impl WorkspaceAppsRegistry {
             }
         }
 
+        if embeds.is_none() {
+            if let Some(dir) = app_dir_opt.as_deref() {
+                embeds = store::read_embeds_from_dir(dir)?;
+            }
+        }
         if let Some(slug) = save_slug {
             return self.open_and_save_upgrade(
                 svc,
@@ -697,6 +703,7 @@ impl WorkspaceAppsRegistry {
                     bundled_by_team,
                     open_handles,
                     opens,
+                    embeds,
                     when,
                     cli,
                     skill,
@@ -739,6 +746,7 @@ impl WorkspaceAppsRegistry {
             icon,
             open_handles,
             opens: opens.unwrap_or_default(),
+            embeds: embeds.unwrap_or_default(),
             when: when.unwrap_or_default(),
             cli,
             skill,
@@ -989,6 +997,7 @@ impl WorkspaceAppsRegistry {
             icon: saved.icon,
             open_handles: saved.open_handles,
             opens: saved.opens,
+            embeds: saved.embeds,
             when: saved.when,
             cli: saved.cli,
             skill: saved.skill,

@@ -633,11 +633,12 @@ impl WorkspaceAppsRegistry {
             } else {
                 None
             };
-            let (core, audience, opens, when, cli, skill, forked_from) = match saved_meta {
+            let (core, audience, opens, embeds, when, cli, skill, forked_from) = match saved_meta {
                 Some(meta) => (
                     meta.core,
                     meta.audience,
                     meta.opens,
+                    meta.embeds,
                     meta.when,
                     meta.cli,
                     meta.skill,
@@ -646,6 +647,7 @@ impl WorkspaceAppsRegistry {
                 None => (
                     matches!(source, WorkspaceAppSource::Core { .. }),
                     None,
+                    Vec::new(),
                     Vec::new(),
                     Vec::new(),
                     None,
@@ -668,6 +670,7 @@ impl WorkspaceAppsRegistry {
                 icon: row.icon,
                 open_handles: decoded.open_handles,
                 opens,
+                embeds,
                 when,
                 cli,
                 skill,

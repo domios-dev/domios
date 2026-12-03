@@ -59,6 +59,7 @@ say a plugin is installed when its card shows otherwise.
 | `<ds-model3d src="ABSOLUTE_PATH.glb" poster="..." clip="..." label="..." meta="..." />` | Preview an animated 3D `.glb` model with click-to-mount WebGL, NLA clips and side inspector. |
 | `<ds-compare before="ABS_A" after="ABS_B" label="..." />` | Compare two raster images with an interactive before/after wipe slider and side inspector. |
 | `<ds-appearance id="PROPOSAL_ID" machine="INSTALLATION_ID" />` | Show a saved Appearance Lab proposal with its preview, measured contrast and owner actions. |
+| `<ds-app app="APP_SLUG" view="VIEW_ID" params='{...}' />` | Embed a live, interactive or live-status slice of a Workspace App declared in its manifest. |
 
 ## `ds-guide`
 
@@ -406,4 +407,32 @@ leases instead of base64-in-DOM or Bearer tokens in URLs.
 - **Mesh streaming:** Remote Mesh tabs stream passive media on demand with Range header forwarding
   and chunked piping (no full-file buffering or upfront cross-host copy required).
 
-<!-- revision: 23 -->
+## `ds-app`
+
+Embeds a named, manifest-declared view of a Workspace App inside a chat message:
+
+```text
+<ds-app app="canvas" view="board" params='{"boardId":"brd_1a2b3c4d"}' />
+<ds-app app="video-studio" view="shots" params='{"project":"teaser","ids":["S01","S03"]}' />
+```
+
+Discover an app's declared views and parameter schemas with `domios app embeds <slug>` (view IDs also
+appear in `domios capabilities`). Attributes:
+
+- `app` (required): lowercase app slug visible in the tab's scope (`tab`, `team`, or `general`).
+- `view` (required): declared embed `id` from the app's `domios-app.json` `"embeds"` list.
+- `params` (optional): JSON object (default `{}`, max 4096 UTF-8 bytes, max depth 6) validated against the view's declared JSON Schema.
+- `title` (optional): short label override (`<= 120` chars).
+- `height` (optional): integer CSS px hint (`80..=640`), clamped to the view's declared `[min, max]`.
+
+Each embed runs on the app's own isolated loopback origin (or Owner Mesh proxy) inside a sandboxed
+iframe (`allow-scripts allow-same-origin allow-forms`) using the `domios.app/1` bridge. A single
+global embed manager enforces a cap of 3 live embed iframes across all tabs, mounts only when visible
+and scroll-idle, immediately tears down offscreen and background-tab embeds to exact-height static
+placeholders (freezing live status views to their last throttled snapshot with zero height change),
+and maps interactive `window.domios.action(...)` clicks to tracked owner replies (rendering a compact
+collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...)` deep links. When
+an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
+**Open** action rather than auto-launching app backends while scrolling.
+
+<!-- revision: 24 -->

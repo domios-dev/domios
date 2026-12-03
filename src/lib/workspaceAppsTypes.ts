@@ -10,6 +10,24 @@ export interface AppCliSpec {
   help?: string | null;
 }
 
+export interface AppEmbedHeightSpec {
+  min?: number | null;
+  max?: number | null;
+  default?: number | null;
+}
+
+export interface AppEmbedSpec {
+  id: string;
+  title: string;
+  description?: string | null;
+  route: string;
+  params?: Record<string, unknown> | null;
+  height?: AppEmbedHeightSpec | null;
+  live?: boolean;
+  throttle_ms?: number | null;
+  open_object?: string | null;
+}
+
 export interface AppForkProvenance {
   slug: string;
   revision: number;
@@ -50,6 +68,7 @@ export interface DomappImportPreview {
   entry: string;
   open_handles?: string[];
   opens?: string[];
+  embeds?: AppEmbedSpec[];
   when?: string[];
   cli?: AppCliSpec | null;
   skill?: string | null;
@@ -231,6 +250,7 @@ export interface SavedWorkspaceApp {
   icon?: string | null;
   open_handles?: string[];
   opens?: string[];
+  embeds?: AppEmbedSpec[];
   source: WorkspaceAppSource;
   backend?: AppBackendSpec | null;
   protocol_version: number;
@@ -259,6 +279,7 @@ export interface ActiveAppInstance {
   icon?: string | null;
   open_handles?: string[];
   opens?: string[];
+  embeds?: AppEmbedSpec[];
   saved: boolean;
   source: WorkspaceAppSource;
   backend?: AppBackendSpec | null;
@@ -302,6 +323,7 @@ export interface OpenWorkspaceAppRequest {
   icon?: string;
   open_handles?: string[];
   opens?: string[];
+  embeds?: AppEmbedSpec[];
   dir?: string;
   url?: string;
   watch_path?: string;
@@ -318,6 +340,7 @@ export interface SaveWorkspaceAppRequest {
   description?: string;
   open_handles?: string[];
   opens?: string[];
+  embeds?: AppEmbedSpec[];
   backend?: AppBackendSpec | null;
   watch_path?: string;
 }

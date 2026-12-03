@@ -744,6 +744,7 @@ impl WorkspaceAppsRegistry {
             icon,
             open_handles,
             opens,
+            embeds: Vec::new(),
             when,
             cli,
             skill,

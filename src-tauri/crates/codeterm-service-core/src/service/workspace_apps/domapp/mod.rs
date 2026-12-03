@@ -4,8 +4,8 @@ pub mod ops;
 use serde::{Deserialize, Serialize};
 
 use super::types::{
-    ActiveAppInstance, AppBackendSpec, AppCliSpec, AppForkProvenance, AppScope, CoreAppAudience,
-    SavedWorkspaceApp,
+    ActiveAppInstance, AppBackendSpec, AppCliSpec, AppEmbedSpec, AppForkProvenance, AppScope,
+    CoreAppAudience, SavedWorkspaceApp,
 };
 use crate::service::package_container::{
     PACKAGE_FORMAT_VERSION, PACKAGE_MAX_ARCHIVE_BYTES, PACKAGE_MAX_UPLOAD_BODY_BYTES,
@@ -46,6 +46,8 @@ pub struct AppPackageMeta {
     pub open_handles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<AppEmbedSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<AppBackendSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,6 +81,8 @@ pub struct DomappManifest {
     pub open_handles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<AppEmbedSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<AppBackendSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,6 +179,8 @@ pub struct DomappImportPreview {
     pub open_handles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<AppEmbedSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

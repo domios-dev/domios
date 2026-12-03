@@ -134,6 +134,7 @@ fn sample_manifest(slug: &str) -> DomappManifest {
         entry: "index.html".to_string(),
         open_handles: vec!["ping".to_string()],
         opens: Vec::new(),
+        embeds: Vec::new(),
         backend: None,
         setup: None,
         secrets: Vec::new(),
@@ -240,6 +241,7 @@ fn round_trip_export_and_import_preserves_files_byte_equal_with_provenance_and_s
             icon: "sparkles".into(),
             open_handles: vec!["checkin".into()],
             opens: Vec::new(),
+            embeds: Vec::new(),
             when: vec!["run demo tool".into()],
             cli: Some(AppCliSpec {
                 command: "demo".into(),

@@ -19,11 +19,11 @@ use super::scope;
 use super::store;
 use super::surface_apps;
 use super::types::{
-    AppCliSpec, AppScope, CoreAppAudience, SavedWorkspaceApp, WorkspaceAppError,
+    AppCliSpec, AppEmbedSpec, AppScope, CoreAppAudience, SavedWorkspaceApp, WorkspaceAppError,
     WorkspaceAppSource, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 use super::validation::{
-    is_windows_reserved_name, normalize_title, validate_cli_spec, validate_entry,
+    is_windows_reserved_name, normalize_title, validate_cli_spec, validate_embeds, validate_entry,
     validate_open_handles, validate_opens, validate_optional_skill, validate_required_description,
     validate_required_icon, validate_slug, validate_when,
 };
@@ -158,6 +158,8 @@ struct CoreAppManifest {
     #[serde(default)]
     opens: Vec<String>,
     #[serde(default)]
+    embeds: Vec<AppEmbedSpec>,
+    #[serde(default)]
     when: Vec<String>,
     #[serde(default)]
     cli: Option<AppCliSpec>,
@@ -180,6 +182,7 @@ pub struct CoreAppDescriptor {
     pub entry: String,
     pub open_handles: Vec<String>,
     pub opens: Vec<String>,
+    pub embeds: Vec<AppEmbedSpec>,
     pub when: Vec<String>,
     pub cli: Option<AppCliSpec>,
     pub skill: Option<String>,
@@ -254,6 +257,7 @@ fn parse_descriptor(
     find_embedded_file(app_dir, &entry)?;
     let open_handles = validate_open_handles(&parsed.open_handles).ok()?;
     let opens = validate_opens(&parsed.opens).ok()?;
+    let embeds = validate_embeds(&parsed.embeds).ok()?;
     let when = validate_when(&parsed.when).ok()?;
     let cli = parsed
         .cli
@@ -270,6 +274,7 @@ fn parse_descriptor(
         entry,
         open_handles,
         opens,
+        embeds,
         when,
         cli,
         skill,
@@ -399,6 +404,7 @@ fn descriptor_to_saved_app(
         icon: desc.icon.clone(),
         open_handles: desc.open_handles.clone(),
         opens: desc.opens.clone(),
+        embeds: desc.embeds.clone(),
         when: desc.when.clone(),
         cli: desc.cli.clone(),
         skill: desc.skill.clone(),

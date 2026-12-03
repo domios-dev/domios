@@ -215,6 +215,8 @@ pub fn build_surface_catalog(
             description,
             icon,
             open_handles: Vec::new(),
+            opens: Vec::new(),
+            embeds: Vec::new(),
             when: bounded_when_phrases(&input.plugin_keywords),
             cli: Some(AppCliSpec {
                 command: format!("domios plugin {}", input.plugin_id),
@@ -396,6 +398,8 @@ fn build_active_instance_for_tab(
         description: catalog.saved.description.clone(),
         icon: catalog.saved.icon.clone(),
         open_handles: Vec::new(),
+        opens: Vec::new(),
+        embeds: Vec::new(),
         when: catalog.saved.when.clone(),
         cli: catalog.saved.cli.clone(),
         skill: None,

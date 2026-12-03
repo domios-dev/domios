@@ -18,6 +18,26 @@
   },
   "open_handles": ["board"],
   "opens": ["board"],
+  "embeds": [
+    {
+      "id": "board",
+      "title": "Board preview",
+      "description": "Live interactive slice of a Canvas board or named view/region.",
+      "route": "/embed/board",
+      "params": {
+        "type": "object",
+        "required": ["boardId"],
+        "properties": {
+          "boardId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "view": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "region": { "type": "string", "minLength": 1, "maxLength": 80 }
+        },
+        "additionalProperties": false
+      },
+      "height": { "min": 180, "max": 480, "default": 320 },
+      "open_object": "boardId"
+    }
+  ],
   "skill": "canvas",
   "revision": 2,
   "entry": "index.html"

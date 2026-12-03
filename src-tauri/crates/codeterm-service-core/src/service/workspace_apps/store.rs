@@ -3,8 +3,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::types::{SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
-use super::validation::{validate_path_segment, validate_slug};
+use super::types::{AppEmbedSpec, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
+use super::validation::{validate_embeds, validate_path_segment, validate_slug};
 
 pub const MANIFEST_FILE: &str = "domios-app.json";
 pub const MAX_SAVE_FILES: usize = 500;
@@ -151,6 +151,30 @@ fn read_manifest(path: &Path) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
     })?;
     serde_json::from_str(&raw)
         .map_err(|e| WorkspaceAppError::Internal(format!("parse app manifest: {e}")))
+}
+
+#[derive(serde::Deserialize)]
+struct DirManifestEmbeds {
+    #[serde(default)]
+    embeds: Option<Vec<AppEmbedSpec>>,
+}
+
+/// Reads and validates optional `"embeds"` from `<dir>/domios-app.json` when present.
+pub fn read_embeds_from_dir(dir: &Path) -> Result<Option<Vec<AppEmbedSpec>>, WorkspaceAppError> {
+    let manifest_path = dir.join(MANIFEST_FILE);
+    if !manifest_path.is_file() {
+        return Ok(None);
+    }
+    let raw = match fs::read_to_string(&manifest_path) {
+        Ok(text) => text,
+        Err(_) => return Ok(None),
+    };
+    let parsed: DirManifestEmbeds = serde_json::from_str(&raw)
+        .map_err(|e| WorkspaceAppError::BadRequest(format!("Invalid domios-app.json embeds: {e}")))?;
+    match parsed.embeds {
+        Some(embeds) => validate_embeds(&embeds).map(Some),
+        None => Ok(None),
+    }
 }
 
 pub fn write_manifest(dir: &Path, manifest: &SavedWorkspaceApp) -> Result<(), WorkspaceAppError> {

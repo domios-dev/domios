@@ -115,6 +115,7 @@ pub fn project_capability_apps(
             audience: app.audience,
             when: app.when.clone(),
             opens: app.opens.clone(),
+            embeds: app.embeds.iter().map(|embed| embed.id.clone()).collect(),
             installed_scopes,
             running,
             cli: app.cli.clone(),
@@ -225,6 +226,47 @@ impl WorkspaceAppsRegistry {
             "slug": app.slug,
             "title": app.title,
             "content": content,
+        }))
+    }
+
+    pub fn read_app_embeds(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        raw_slug: &str,
+    ) -> Result<Value, WorkspaceAppError> {
+        let slug = raw_slug.trim().to_ascii_lowercase();
+        validate_slug(&slug)?;
+        let visibility = match caller_tab_id.map(str::trim).filter(|id| !id.is_empty()) {
+            None => CallerScopeVisibility::Owner,
+            Some(tab_id) => {
+                let team_id = svc
+                    .mux
+                    .read()
+                    .get_tab(tab_id)
+                    .and_then(|tab| tab.team_id.clone());
+                CallerScopeVisibility::Agent {
+                    tab_id: tab_id.to_string(),
+                    team_id,
+                }
+            }
+        };
+
+        let saved = core_apps::collect_all_saved_apps(svc);
+        let app = saved
+            .iter()
+            .find(|candidate| candidate.slug == slug)
+            .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{slug}' not found.")))?;
+        if effective_visible_scopes(app, &visibility).is_empty() {
+            return Err(WorkspaceAppError::Forbidden(format!(
+                "App '{slug}' is not visible in your scope."
+            )));
+        }
+
+        Ok(json!({
+            "slug": app.slug,
+            "title": app.title,
+            "embeds": app.embeds,
         }))
     }
 }

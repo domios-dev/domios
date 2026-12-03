@@ -16,15 +16,16 @@ use super::store;
 use super::surface_apps;
 use super::types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
-    BindWorkspaceAppRequest, InstallWorkspaceAppRequest, SaveWorkspaceAppRequest,
+    AppEmbedSpec, BindWorkspaceAppRequest, InstallWorkspaceAppRequest, SaveWorkspaceAppRequest,
     SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
     UninstallWorkspaceAppRequest, WorkspaceAppError, WorkspaceAppSource, WorkspaceAppStateResponse,
     WORKSPACE_APP_PROTOCOL_VERSION,
 };
 use super::validation::{
     normalize_bundled_by_team, normalize_title, validate_backend_spec, validate_cli_spec,
-    validate_open_handles, validate_opens, validate_optional_skill, validate_post_handle,
-    validate_required_description, validate_required_icon, validate_slug, validate_when,
+    validate_embeds, validate_open_handles, validate_opens, validate_optional_skill,
+    validate_post_handle, validate_required_description, validate_required_icon, validate_slug,
+    validate_when,
 };
 use crate::service::ServiceContext;
 
@@ -39,6 +40,7 @@ pub(super) struct OpenSaveUpgradeParams {
     pub(super) bundled_by_team: Option<String>,
     pub(super) open_handles: Vec<String>,
     pub(super) opens: Option<Vec<String>>,
+    pub(super) embeds: Option<Vec<AppEmbedSpec>>,
     pub(super) when: Option<Vec<String>>,
     pub(super) cli: Option<AppCliSpec>,
     pub(super) skill: Option<String>,
@@ -112,6 +114,7 @@ impl WorkspaceAppsRegistry {
                 entry.instance.icon = saved_app.icon.clone();
                 entry.instance.open_handles = saved_app.open_handles.clone();
                 entry.instance.opens = saved_app.opens.clone();
+                entry.instance.embeds = saved_app.embeds.clone();
                 entry.instance.when = saved_app.when.clone();
                 entry.instance.cli = saved_app.cli.clone();
                 entry.instance.skill = saved_app.skill.clone();
@@ -229,6 +232,7 @@ impl WorkspaceAppsRegistry {
             bundled_by_team,
             open_handles,
             opens,
+            embeds,
             when,
             cli,
             skill,
@@ -281,6 +285,7 @@ impl WorkspaceAppsRegistry {
             }
         }
         let inherited_imported_from = existing.as_ref().and_then(|a| a.imported_from.clone());
+        let inherited_embeds = existing.as_ref().map(|a| a.embeds.clone()).unwrap_or_default();
         let (
             saved_id,
             created_at,
@@ -332,6 +337,7 @@ impl WorkspaceAppsRegistry {
         }
         let final_bundled = bundled_by_team.or(inherited_bundle);
         let final_opens = opens.unwrap_or(inherited_opens);
+        let final_embeds = embeds.unwrap_or(inherited_embeds);
         let final_when = when.unwrap_or(inherited_when);
         let final_cli = cli.or(inherited_cli);
         let final_skill = skill.or(inherited_skill);
@@ -352,6 +358,7 @@ impl WorkspaceAppsRegistry {
             icon: icon.clone(),
             open_handles: open_handles.clone(),
             opens: final_opens,
+            embeds: final_embeds,
             when: final_when,
             cli: final_cli,
             skill: final_skill,
@@ -469,6 +476,7 @@ impl WorkspaceAppsRegistry {
             icon: saved_app.icon,
             open_handles: saved_app.open_handles,
             opens: saved_app.opens,
+            embeds: saved_app.embeds,
             when: saved_app.when,
             cli: saved_app.cli,
             skill: saved_app.skill,
@@ -555,6 +563,7 @@ impl WorkspaceAppsRegistry {
             None => current.open_handles.clone(),
         };
         let requested_opens = req.opens.as_deref().map(validate_opens).transpose()?;
+        let requested_embeds = req.embeds.as_deref().map(validate_embeds).transpose()?;
         let requested_when = req.when.as_deref().map(validate_when).transpose()?;
         let requested_cli = req.cli.as_ref().map(validate_cli_spec).transpose()?;
         let requested_skill = validate_optional_skill(req.skill)?;
@@ -608,6 +617,7 @@ impl WorkspaceAppsRegistry {
             }
         }
         let inherited_imported_from = existing.as_ref().and_then(|a| a.imported_from.clone());
+        let inherited_embeds = existing.as_ref().map(|a| a.embeds.clone()).unwrap_or_default();
         let (
             saved_id,
             created_at,
@@ -663,6 +673,9 @@ impl WorkspaceAppsRegistry {
             None if !current.opens.is_empty() => current.opens.clone(),
             None => inherited_opens,
         };
+        let embeds = requested_embeds
+            .or_else(|| (!current.embeds.is_empty()).then(|| current.embeds.clone()))
+            .unwrap_or(inherited_embeds);
         let when = match requested_when {
             Some(w) => w,
             None if !current.when.is_empty() => current.when.clone(),
@@ -699,6 +712,7 @@ impl WorkspaceAppsRegistry {
             icon,
             open_handles,
             opens,
+            embeds,
             when,
             cli,
             skill,

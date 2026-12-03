@@ -4,7 +4,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { isTabMarkerPlaceholderLabel, materializeToolEvent, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
+import { isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   ChevronsRight,   // slash-command chip
@@ -60,6 +60,7 @@ import { hasPlanRefs } from "./codeterm/planRefs";
 import { parseCoordinationReport } from "./codeterm/coordinationReport";
 import { useDsSegments } from "./blocks/useDsSegments";
 import { DsRenderContext } from "./blocks/DsRenderContext";
+import { EmbedActionChip } from "./blocks/EmbedActionChip";
 import { ChatBlockMessageProvider } from "./blocks/ChatBlockHost";
 import { normalizedTimelineMarker, TimelineMarkerRow } from "./timelineMarkers";
 import {
@@ -426,7 +427,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     const appearanceContext = !effectiveOrigin && message.content.startsWith("Make me a new look for ")
       ? /\n\n<context>\nAppearance Lab · for ([^\n]+)\nInstallation: [^\n]+\nCurrent look: [^\n]*\nSee domios docs APPEARANCE[^\n]*\n<\/context>\s*$/.exec(message.content) : null;
-    const userContent = appearanceContext ? message.content.slice(0, appearanceContext.index) : message.content;
+    const rawUserContent = appearanceContext ? message.content.slice(0, appearanceContext.index) : message.content;
+    const embedAction = !effectiveOrigin && !message.segments ? parseEmbedActionMessage(rawUserContent) : null;
+    const userContent = embedAction ? embedAction.visibleText : rawUserContent;
     const userAttachments = message.segments ? { text: userContent, images: attachments ?? [], files: [], inline: null, reply: null } : userMessageAttachments(userContent, attachments);
     const renderUserText = (content: string) => {
       if (effectiveOrigin?.kind === "neighbor") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} localArtifacts={false} fontScale={fontScale} />;
@@ -470,6 +473,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         {userProgress ?? (message.segments
         ? <EnvelopeContent segments={message.segments} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} onJumpToMessage={onJumpToMessage} attachmentNames={message.attachmentNames} />
           : <OrderedAttachmentContent content={userContent} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} attachmentNames={message.attachmentNames} />)}
+        {embedAction && <EmbedActionChip meta={embedAction.meta} />}
       </>
     );
 

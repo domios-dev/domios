@@ -274,6 +274,14 @@ export {
   type DsCanvasParseErrorKind,
 } from "./dsCanvas";
 export { DsBlockScanner, parseDsBlocks, serializeDsBlock, DS_KINDS, DS_TASK_STATUSES, decodeDsEntities, isDsAbsolutePath, isDsTaskRef, type DsBlock, type DsKind, type DsTaskStatus, type DsTaskItem, type DsTaskSnapshot, type DsLifecycle, type DsAuthority, type DsSegment, type DsFenceSpan } from "./dsBlocks";
+export {
+  EMBED_ACTION_MAX_MESSAGE_CHARS,
+  formatEmbedActionMessage,
+  parseEmbedActionMessage,
+  type EmbedActionFormatInput,
+  type ParsedEmbedActionMessage,
+  type ParsedEmbedActionMeta,
+} from "./embedActionFormat";
 export { pendingSendPosition } from "./sendPlacement";
 export {
   hasRetryableProviderErrorRemediation,

@@ -447,6 +447,42 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             Some(content) => vec![content.trim_end().to_string()],
             None => vec!["(no SKILL.md bundled)".to_string()],
         },
+        AppAction::Embeds { slug } => {
+            let resolved_slug = str_field(value, "slug").unwrap_or(slug);
+            let title = str_field(value, "title").unwrap_or(resolved_slug);
+            let Some(embeds) = value.get("embeds").and_then(Value::as_array) else {
+                return vec![format!("App '{resolved_slug}' declares no chat embeds.")];
+            };
+            if embeds.is_empty() {
+                return vec![format!("App '{resolved_slug}' declares no chat embeds.")];
+            }
+            let mut lines = vec![format!("{title} ({resolved_slug}) — {} embed view(s):", embeds.len())];
+            for view in embeds {
+                let id = str_field(view, "id").unwrap_or("?");
+                let view_title = str_field(view, "title").unwrap_or(id);
+                let route = str_field(view, "route").unwrap_or("/");
+                let live = view.get("live").and_then(Value::as_bool).unwrap_or(false);
+                let live_tag = if live { " [live]" } else { "" };
+                let height_part = view.get("height").and_then(Value::as_object).map(|h| {
+                    let min = h.get("min").and_then(Value::as_u64).unwrap_or(80);
+                    let max = h.get("max").and_then(Value::as_u64).unwrap_or(640);
+                    let def = h.get("default").and_then(Value::as_u64);
+                    match def {
+                        Some(d) => format!(" height={d}px ({min}..={max})"),
+                        None => format!(" height={min}..={max}px"),
+                    }
+                }).unwrap_or_default();
+                lines.push(format!("  - {id} ({view_title}){live_tag}  route={route}{height_part}"));
+                if let Some(desc) = str_field(view, "description").filter(|s| !s.is_empty()) {
+                    lines.push(format!("    {desc}"));
+                }
+                if let Some(params) = view.get("params").filter(|p| p.is_object()) {
+                    lines.push(format!("    params schema: {params}"));
+                }
+                lines.push(format!("    tag: <ds-app app=\"{resolved_slug}\" view=\"{id}\" params='{{}}' />"));
+            }
+            lines
+        }
         AppAction::Close { app_id } => {
             let id = str_field(value, "app_id").unwrap_or(app_id);
             vec![format!("Closed {id}")]

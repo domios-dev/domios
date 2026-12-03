@@ -41,7 +41,8 @@ pub use registry::WorkspaceAppsRegistry;
 pub use reveal::{admit_reveal_path, AppRevealRoots, RevealPathError};
 pub use types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
-    AppDockZone, AppForkProvenance, AppImportProvenance, AppScope, AppUndockTarget,
+    AppDockZone, AppEmbedHeightSpec, AppEmbedSpec, AppForkProvenance, AppImportProvenance,
+    AppScope, AppUndockTarget,
     BindWorkspaceAppRequest, CapabilityAppEntry, CoreAppAudience, DockWorkspaceAppRequest,
     ForkWorkspaceAppRequest, ForkWorkspaceAppResponse, InstallWorkspaceAppRequest,
     LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenAppLinkResponse,

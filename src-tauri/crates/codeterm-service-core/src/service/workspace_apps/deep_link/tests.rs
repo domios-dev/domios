@@ -37,6 +37,7 @@ fn saved_app(
         icon: "box".to_string(),
         open_handles: Vec::new(),
         opens: Vec::new(),
+        embeds: Vec::new(),
         when: Vec::new(),
         cli: None,
         skill: None,

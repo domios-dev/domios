@@ -9,6 +9,40 @@ pub const DEFAULT_OPEN_LINK_HANDLE: &str = "open";
 pub const DEFAULT_BACKEND_MOUNT: &str = "/api";
 pub const DEFAULT_BACKEND_STARTUP_TIMEOUT_MS: u64 = 10_000;
 pub const MAX_BACKEND_STARTUP_TIMEOUT_MS: u64 = 30_000;
+pub const MIN_EMBED_HEIGHT_PX: u32 = 80;
+pub const MAX_EMBED_HEIGHT_PX: u32 = 640;
+pub const DEFAULT_EMBED_HEIGHT_PX: u32 = 260;
+pub const MIN_EMBED_THROTTLE_MS: u64 = 500;
+pub const MAX_EMBED_THROTTLE_MS: u64 = 5_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppEmbedHeightSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppEmbedSpec {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub route: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<AppEmbedHeightSpec>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub throttle_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_object: Option<String>,
+}
 
 fn default_entry() -> String {
     "index.html".to_string()
@@ -103,6 +137,8 @@ pub struct CapabilityAppEntry {
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<String>,
     pub installed_scopes: Vec<String>,
     pub running: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +264,8 @@ pub struct SavedWorkspaceApp {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<AppEmbedSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
@@ -279,6 +317,8 @@ pub struct ActiveAppInstance {
     pub open_handles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<AppEmbedSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -333,6 +373,8 @@ pub struct OpenWorkspaceAppRequest {
     pub open_handles: Option<Vec<String>>,
     #[serde(default)]
     pub opens: Option<Vec<String>>,
+    #[serde(default)]
+    pub embeds: Option<Vec<AppEmbedSpec>>,
     #[serde(default)]
     pub when: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -436,6 +478,8 @@ pub struct SaveWorkspaceAppRequest {
     pub open_handles: Option<Vec<String>>,
     #[serde(default)]
     pub opens: Option<Vec<String>>,
+    #[serde(default)]
+    pub embeds: Option<Vec<AppEmbedSpec>>,
     #[serde(default)]
     pub when: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

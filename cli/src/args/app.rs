@@ -437,6 +437,12 @@ pub enum AppAction {
         /// Installed Workspace App slug
         slug: String,
     },
+    /// List declared chat embed views and parameter schemas for an installed Workspace App
+    #[command(after_help = "Examples:\n  domios app embeds canvas\n  domios app embeds video-studio --json")]
+    Embeds {
+        /// Installed Workspace App slug
+        slug: String,
+    },
     /// Close a running Workspace App (stops managed backend and wipes managed ephemeral directories when unsaved)
     Close {
         /// Running app ID (e.g. app_1a2b3c4d)

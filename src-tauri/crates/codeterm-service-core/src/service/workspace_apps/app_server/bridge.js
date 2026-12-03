@@ -3,6 +3,41 @@
   var PROTOCOL = "domios.app/1";
   var pathMatch = /^\/(?:apps|mesh-apps\/[^/]+)\/([^/]+)/.exec(window.location.pathname || "");
   var appId = pathMatch ? decodeURIComponent(pathMatch[1]) : null;
+  var appBasePath = pathMatch ? pathMatch[0] + "/" : "/";
+  function parseInitialEmbedFromUrl() {
+    try {
+      var search = typeof window.location === "object" && window.location ? window.location.search : "";
+      if (!search) return null;
+      var qp = new URLSearchParams(search);
+      var view = qp.get("embed");
+      if (!view) return null;
+      var rawParams = qp.get("params");
+      var parsedParams = {};
+      if (rawParams) {
+        try {
+          var decoded = JSON.parse(rawParams);
+          if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+            parsedParams = decoded;
+          }
+        } catch (_) {}
+      }
+      return {
+        mode: "embed",
+        embedId: null,
+        view: view,
+        params: parsedParams,
+        readOnly: false,
+        sourceTabId: null,
+        live: false,
+        throttleMs: 500,
+        height: null
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+  var initialEmbed = parseInitialEmbedFromUrl();
+  var embedListeners = [];
   var messageListeners = [];
   var handleListeners = Object.create(null);
   var themeListeners = [];
@@ -1059,6 +1094,13 @@
       if (typeof data.isRemoteMesh === "boolean") {
         api.isRemoteMesh = data.isRemoteMesh;
       }
+      if (data.embed && typeof data.embed === "object") {
+        api.isEmbed = true;
+        api.embed = data.embed;
+        embedListeners.slice().forEach(function (cb) {
+          try { cb(api.embed); } catch (_) {}
+        });
+      }
       if (data.theme && typeof data.theme === "object") {
         applyTheme(data.theme);
       }
@@ -1211,6 +1253,13 @@
     __bridgeReady: true,
     protocol: PROTOCOL,
     appId: appId,
+    appBasePath: appBasePath,
+    apiUrl: function (rel) {
+      var clean = typeof rel === "string" ? rel.replace(/^\/+|^(?:api\/)+/g, "") : "";
+      return appBasePath + "api/" + clean;
+    },
+    isEmbed: Boolean(initialEmbed),
+    embed: initialEmbed,
     title: null,
     controllerTabId: null,
     openHandles: [],
@@ -1219,6 +1268,29 @@
     theme: currentTheme,
     getTheme: function () {
       return snapshotTheme();
+    },
+    embedState: function (snapshot) {
+      if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return;
+      post({ protocol: PROTOCOL, type: "domios:embed-state", snapshot: snapshot });
+    },
+    setEmbedSnapshot: function (snapshot) {
+      if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return;
+      post({ protocol: PROTOCOL, type: "domios:embed-state", snapshot: snapshot });
+    },
+    resize: function (heightPx) {
+      if (typeof heightPx !== "number" || !isFinite(heightPx)) return;
+      post({ protocol: PROTOCOL, type: "domios:resize", height: Math.round(heightPx) });
+    },
+    onEmbedInit: function (cb) {
+      if (typeof cb !== "function") return function () {};
+      embedListeners.push(cb);
+      if (api.embed) {
+        try { cb(api.embed); } catch (_) {}
+      }
+      return function () {
+        var idx = embedListeners.indexOf(cb);
+        if (idx >= 0) embedListeners.splice(idx, 1);
+      };
     },
     ready: function () {
       post({ protocol: PROTOCOL, type: "domios:ready" });

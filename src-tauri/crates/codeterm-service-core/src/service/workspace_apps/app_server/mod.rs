@@ -27,7 +27,7 @@ use crate::MeshStateHandle;
 mod bridge;
 mod mesh;
 
-pub use bridge::{inject_bridge_script, BRIDGE_JS, BRIDGE_SCRIPT_PATH};
+pub use bridge::{inject_bridge_and_base, inject_bridge_script, BRIDGE_JS, BRIDGE_SCRIPT_PATH};
 pub use mesh::proxy_local_url_content;
 
 const STREAM_CHUNK_BYTES: usize = 65536;
@@ -216,7 +216,7 @@ async fn serve_asset(
         return text_status(StatusCode::NOT_FOUND, "Workspace app not found");
     };
     match target {
-        AppServerTarget::Dir { root, backend, .. } => {
+        AppServerTarget::Dir { root, entry, backend } => {
             match backend {
                 Some(BackendProxyTarget::Running { port, mount })
                     if matches_backend_mount(&rel_path, &mount) =>
@@ -242,7 +242,7 @@ async fn serve_asset(
             if method != Method::GET && method != Method::HEAD {
                 return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
             }
-            serve_resolved_file(root, rel_path, method, headers).await
+            serve_resolved_file_or_spa_entry(root, rel_path, entry, method, headers).await
         }
         AppServerTarget::Backend { backend } => match backend {
             BackendProxyTarget::Running { port, .. } => {
@@ -288,15 +288,16 @@ async fn serve_asset(
     }
 }
 
-fn serve_embedded_asset(
+fn serve_embedded_asset_with_base(
     content_type: &'static str,
     raw_bytes: &'static [u8],
     is_html: bool,
+    base_href: Option<&str>,
     method: Method,
 ) -> Response {
     let payload: Vec<u8> = if is_html {
         match std::str::from_utf8(raw_bytes) {
-            Ok(html) => inject_bridge_script(html).into_bytes(),
+            Ok(html) => inject_bridge_and_base(html, base_href).into_bytes(),
             Err(_) => raw_bytes.to_vec(),
         }
     } else {
@@ -323,6 +324,43 @@ fn serve_embedded_asset(
     response
 }
 
+fn serve_embedded_asset(
+    content_type: &'static str,
+    raw_bytes: &'static [u8],
+    is_html: bool,
+    method: Method,
+) -> Response {
+    serve_embedded_asset_with_base(content_type, raw_bytes, is_html, None, method)
+}
+
+fn spa_fallback_base_href(rel_path: &str) -> Option<String> {
+    let trimmed = rel_path.trim_start_matches('/');
+    if trimmed.is_empty()
+        || trimmed.contains(['\\', ':', '\0'])
+        || trimmed.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
+    if segments.is_empty() || segments.iter().any(|seg| *seg == "." || *seg == "..") {
+        return None;
+    }
+    let last = segments.last().copied().unwrap_or("");
+    if last.contains('.') {
+        return None;
+    }
+    let parent_depth = if trimmed.ends_with('/') {
+        segments.len()
+    } else {
+        segments.len().saturating_sub(1)
+    };
+    if parent_depth == 0 {
+        Some("./".to_string())
+    } else {
+        Some("../".repeat(parent_depth))
+    }
+}
+
 pub fn serve_builtin_content(id: &str, rel_path: Option<&str>, method: Method) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
@@ -344,12 +382,25 @@ pub fn serve_core_content(
     if method != Method::GET && method != Method::HEAD {
         return text_status(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed");
     }
-    let Some((content_type, raw_bytes, is_html)) =
+    if let Some((content_type, raw_bytes, is_html)) =
         core_apps::resolve_core_asset(slug, entry, rel_path)
-    else {
-        return text_status(StatusCode::NOT_FOUND, "File not found");
-    };
-    serve_embedded_asset(content_type, raw_bytes, is_html, method)
+    {
+        return serve_embedded_asset(content_type, raw_bytes, is_html, method);
+    }
+    if let Some(base_href) = rel_path.and_then(spa_fallback_base_href) {
+        if let Some((content_type, raw_bytes, is_html)) =
+            core_apps::resolve_core_asset(slug, entry, None)
+        {
+            return serve_embedded_asset_with_base(
+                content_type,
+                raw_bytes,
+                is_html,
+                Some(&base_href),
+                method,
+            );
+        }
+    }
+    text_status(StatusCode::NOT_FOUND, "File not found")
 }
 
 pub fn backend_unavailable_response(error: Option<&str>) -> Response {
@@ -600,10 +651,54 @@ async fn serve_resolved_file(
     response
 }
 
+async fn serve_resolved_file_or_spa_entry(
+    root: PathBuf,
+    rel_path: String,
+    entry: String,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let fallback_base = spa_fallback_base_href(&rel_path);
+    let root_for_probe = root.clone();
+    let rel_for_probe = rel_path.clone();
+    let probe = tokio::task::spawn_blocking(move || resolve_safe_file(&root_for_probe, &rel_for_probe))
+        .await;
+    match probe {
+        Ok(Ok(_)) => serve_resolved_file(root, rel_path, method, headers).await,
+        Ok(Err(PathResolveError::Forbidden)) => {
+            text_status(StatusCode::FORBIDDEN, "Path outside workspace app root")
+        }
+        Ok(Err(PathResolveError::NotFound)) => {
+            if let Some(base_href) = fallback_base {
+                let entry_probe = tokio::task::spawn_blocking(move || {
+                    resolve_safe_file(&root, &entry)
+                })
+                .await;
+                if let Ok(Ok(entry_path)) = entry_probe {
+                    return serve_html_file_with_base(entry_path, Some(&base_href), method, headers)
+                        .await;
+                }
+            }
+            text_status(StatusCode::NOT_FOUND, "File not found")
+        }
+        Err(_) => text_status(StatusCode::INTERNAL_SERVER_ERROR, "File lookup failed"),
+    }
+}
+
 async fn serve_html_file(file_path: PathBuf, method: Method, headers: HeaderMap) -> Response {
+    serve_html_file_with_base(file_path, None, method, headers).await
+}
+
+async fn serve_html_file_with_base(
+    file_path: PathBuf,
+    base_href: Option<&str>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let owned_base = base_href.map(str::to_owned);
     let bytes = match tokio::task::spawn_blocking(move || std::fs::read(&file_path)).await {
         Ok(Ok(raw)) => match String::from_utf8(raw) {
-            Ok(text) => inject_bridge_script(&text).into_bytes(),
+            Ok(text) => inject_bridge_and_base(&text, owned_base.as_deref()).into_bytes(),
             Err(err) => err.into_bytes(),
         },
         Ok(Err(_)) => return text_status(StatusCode::NOT_FOUND, "File not found"),
@@ -643,6 +738,16 @@ pub async fn serve_dir_content(
     headers: HeaderMap,
 ) -> Response {
     serve_resolved_file(root, rel_path, method, headers).await
+}
+
+pub async fn serve_dir_content_or_entry(
+    root: PathBuf,
+    rel_path: String,
+    entry: String,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    serve_resolved_file_or_spa_entry(root, rel_path, entry, method, headers).await
 }
 
 pub(super) fn is_dot_segment(segment: &str) -> bool {

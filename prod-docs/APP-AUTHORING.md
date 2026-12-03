@@ -73,6 +73,7 @@ Declare discovery metadata in `domios-app.json` (or via `domios app open` / `dom
 - `skill`: a skill slug paired with a `SKILL.md` that teaches the end-to-end workflow (inspect, apply ops, lint/verify, handle comments, export).
 - `open_handles`: named handles other tabs in the same workspace may post to.
 - `opens`: up to 16 object kinds this app can open via deep links (`window.domios.openApp` / `domios app open-link`, e.g. `["board"]`, `["audio-project"]`), surfaced in `domios capabilities`.
+- `embeds`: up to 16 named interactive or live-status chat embed views (`{ id, title, route, params?, height?, live?, throttle_ms?, open_object? }`) discoverable via `domios app embeds <slug>` and rendered in chat with `<ds-app>` (see `domios docs WORKSPACE-APPS`).
 - `audience` (preinstalled core apps only): `"managers"` (default — General, Orchestrator, Planner, Curator) or `"all"` (also injected into Worker launch prompts).
 
 Agents discover visible saved, bundled, and core apps through `domios capabilities` (one compact line per app showing `editable` / `bundled` / `core`, `when`, `opens`, scopes, running instances, `cli`, `skill`, and launch command).
