@@ -772,7 +772,7 @@ impl ModelSwitchExt for ServiceContext {
             observed_model.to_string(),
             None,
             Some(&binding_nonce),
-            false,
+            true,
         );
         let snapshot = self.mux.read().get_tab(tab_id).cloned();
         let Some(snapshot) = snapshot else {

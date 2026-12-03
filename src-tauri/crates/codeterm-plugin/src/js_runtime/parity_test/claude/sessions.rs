@@ -482,16 +482,34 @@ fn local_model_stdout_overrides_old_turn_native_js_parity() {
         &session,
         path.to_str().unwrap()
     ));
-    for (kind, content, expected) in [
-        ("user", "<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>", "sonnet"),
-        ("assistant", "<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>", "opus"),
-        ("user", "Set model to `Sonnet 5.5` for this session only", "opus"),
+    for (record, expected) in [
+        (
+            serde_json::json!({"type":"user","message":{"content":"<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>"}}),
+            "sonnet",
+        ),
+        (
+            serde_json::json!({"type":"system","subtype":"local_command","content":"<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>"}),
+            "sonnet",
+        ),
+        (
+            serde_json::json!({"type":"assistant","message":{"content":"<local-command-stdout>Set model to `Sonnet 5.5` for this session only</local-command-stdout>"}}),
+            "opus",
+        ),
+        (
+            serde_json::json!({"type":"user","message":{"content":"Set model to `Sonnet 5.5` for this session only"}}),
+            "opus",
+        ),
     ] {
         let old = serde_json::json!({"type":"assistant","message":{"model":"claude-opus-5-5"}});
-        let stdout = serde_json::json!({"type":kind,"message":{"content":content}});
-        std::fs::write(&path, format!("{old}\n{stdout}\n")).unwrap();
-        assert_eq!(native.detect_session_model(&cwd, &session).as_deref(), Some(expected));
-        assert_eq!(js.detect_session_model(&cwd, &session).as_deref(), Some(expected));
+        std::fs::write(&path, format!("{old}\n{record}\n")).unwrap();
+        assert_eq!(
+            native.detect_session_model(&cwd, &session).as_deref(),
+            Some(expected)
+        );
+        assert_eq!(
+            js.detect_session_model(&cwd, &session).as_deref(),
+            Some(expected)
+        );
     }
 }
 

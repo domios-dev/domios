@@ -30,6 +30,7 @@ pub(super) fn command(
                 provider,
                 session,
                 params.skip_permissions,
+                params.args.as_deref().unwrap_or(&[]),
             )
         })
     } else {
@@ -62,6 +63,7 @@ pub(super) fn build_resume(
     provider: &str,
     session: &str,
     permission_bypass: bool,
+    args: &[String],
 ) -> Option<String> {
     registry
         .with_provider(provider, |provider| {
@@ -69,6 +71,7 @@ pub(super) fn build_resume(
                 session_id: session.to_string(),
                 skip_permissions: permission_bypass,
                 host_owned: crate::agent::DOMIOS_HOST_OWNED_CAPABILITIES,
+                args: args.to_vec(),
                 ..Default::default()
             })
         })

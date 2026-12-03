@@ -68,6 +68,27 @@ impl ModelSnapshot {
                     && Some(&identity.session_binding_nonce) == self.nonce.as_ref()
             })
     }
+
+    fn switch_confirmed(&self, session: &str) -> bool {
+        self.verified(session)
+            && self
+                .values
+                .identity
+                .as_ref()
+                .is_some_and(|identity| identity.model_switch_turn_confirmed)
+    }
+
+    /// An already-verified launch model allows an unannounced in-TUI `/model`
+    /// change without raising a launch mismatch, unless Domios itself confirmed
+    /// an explicit model switch on this binding (where a later drift is a real
+    /// provider fallback that must be surfaced).
+    fn suppresses_in_tui_mismatch(&self, session: &str) -> bool {
+        self.values.model.is_some()
+            && self.verified(session)
+            && !self.switch_confirmed(session)
+            && self.values.mismatch.is_none()
+            && self.values.fallback.is_none()
+    }
 }
 
 pub(super) struct ModelUpdate {
@@ -93,11 +114,7 @@ fn compute(
         snapshot.values.resolved.as_deref(),
         snapshot.values.fallback.clone(),
         model,
-        (snapshot.values.model.is_some()
-            && snapshot.verified(session)
-            && snapshot.values.mismatch.is_none()
-            && snapshot.values.fallback.is_none())
-            || requested_matches,
+        snapshot.suppresses_in_tui_mismatch(session) || requested_matches,
     );
     let state_changed = identity_update.model_changed
         || identity_update.mismatch != snapshot.values.mismatch
@@ -152,11 +169,7 @@ pub(super) fn update(
             }
             ModelSnapshot::capture(tab)
         };
-        let verified_model = snapshot.values.model.is_some()
-            && snapshot.verified(session)
-            && snapshot.values.mismatch.is_none()
-            && snapshot.values.fallback.is_none();
-        let requested_matches = verified_model
+        let requested_matches = snapshot.suppresses_in_tui_mismatch(session)
             || snapshot.requested.as_deref().is_none_or(|requested| {
                 session_model_matches(registry, provider, requested, model)
             });
