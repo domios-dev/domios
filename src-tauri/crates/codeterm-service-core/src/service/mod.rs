@@ -469,6 +469,10 @@ pub struct ServiceContext {
 pub type ServiceState = Arc<ServiceContext>;
 
 impl ServiceContext {
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.agent_pad_data_dir
+    }
+
     pub fn weak_self(&self) -> std::sync::Weak<Self> {
         self.try_ext::<std::sync::Weak<Self>>()
             .cloned()

@@ -120,6 +120,14 @@ impl ThreadService {
         self.appends.lock().clear();
     }
 
+    pub fn attached_bot_id(&self) -> Option<i64> {
+        self.attached
+            .read()
+            .as_ref()
+            .map(|attached| attached.bot_id)
+            .filter(|id| *id != 0)
+    }
+
     pub fn detach(&self) {
         *self.attached.write() = None;
     }

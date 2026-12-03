@@ -266,6 +266,20 @@ pub async fn get_item_metadata(
     _headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Result<Json<SecretRef>, (StatusCode, Json<serde_json::Value>)> {
+    if codeterm_service_core::startup::is_telegram_host_secret_slot(&name) {
+        let data_dir = state.svc.data_dir().to_path_buf();
+        let r = tokio::task::spawn_blocking(move || {
+            codeterm_service_core::startup::get_telegram_host_secret_ref_at(&data_dir)
+        })
+        .await
+        .map_err(|error| {
+            map_error(SecretError::Backend {
+                message: format!("host secret read task: {error}"),
+            })
+        })?
+        .map_err(map_error)?;
+        return Ok(Json(r));
+    }
     let store = state.svc.secrets.read().await;
     let v = store.get(&name).await.map_err(map_error)?;
     Ok(Json(SecretRef {
@@ -307,6 +321,25 @@ pub async fn reveal_value(
     let owner = is_local_owner(&state, &headers);
     if !owner && state.svc.secure_input().is_protected_vault_slot(&name) {
         return Err(protected_secret_forbidden());
+    }
+    if codeterm_service_core::startup::is_telegram_host_secret_slot(&name) {
+        let data_dir = state.svc.data_dir().to_path_buf();
+        let v = tokio::task::spawn_blocking(move || {
+            codeterm_service_core::startup::get_telegram_host_secret_value_at(&data_dir)
+        })
+        .await
+        .map_err(|error| {
+            map_error(SecretError::Backend {
+                message: format!("host secret read task: {error}"),
+            })
+        })?
+        .map_err(map_error)?;
+        return Ok(Json(ValueResponse {
+            item_id: v.item_id,
+            name: v.name,
+            value: v.value.expose_secret().to_string(),
+            notes: v.notes,
+        }));
     }
     let store = state.svc.secrets.read().await.clone();
     let v = store.get(&name).await.map_err(map_error)?;
@@ -358,6 +391,26 @@ pub async fn save_item(
     if !owner && state.svc.secure_input().is_protected_vault_slot(&body.name) {
         return Err(protected_secret_forbidden());
     }
+    if codeterm_service_core::startup::is_telegram_host_secret_slot(&body.name) {
+        let data_dir = state.svc.data_dir().to_path_buf();
+        let value = SecretString::from(body.value);
+        let overwrite = body.overwrite;
+        let r = tokio::task::spawn_blocking(move || {
+            codeterm_service_core::startup::save_telegram_host_token_at(
+                &data_dir,
+                value.expose_secret(),
+                overwrite,
+            )
+        })
+        .await
+        .map_err(|error| {
+            map_error(SecretError::Backend {
+                message: format!("host secret save task: {error}"),
+            })
+        })?
+        .map_err(map_error)?;
+        return Ok(Json(r));
+    }
     let notes = if owner {
         body.notes
     } else {
@@ -406,6 +459,20 @@ pub async fn delete_item(
     let owner = is_local_owner(&state, &headers);
     if !owner && state.svc.secure_input().is_protected_vault_slot(&name) {
         return Err(protected_secret_forbidden());
+    }
+    if codeterm_service_core::startup::is_telegram_host_secret_slot(&name) {
+        let data_dir = state.svc.data_dir().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            codeterm_service_core::startup::delete_telegram_host_token_at(&data_dir)
+        })
+        .await
+        .map_err(|error| {
+            map_error(SecretError::Backend {
+                message: format!("host secret delete task: {error}"),
+            })
+        })?
+        .map_err(map_error)?;
+        return Ok(Json(serde_json::json!({"ok": true, "name": name})));
     }
     let store = state.svc.secrets.read().await.clone();
     if !owner {

@@ -774,7 +774,6 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                 Some(
                     serde_json::json!({
                         "service": "telegram",
-                        "ensure_token": true,
                         "wait_for_lock_ms": 10000,
                     })
                     .to_string(),
