@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
@@ -12,10 +12,11 @@ use axum::{
 use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::{
-        app_server, BindWorkspaceAppRequest, DropError, ForkWorkspaceAppRequest, InspectAppQuery,
-        InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
-        OpenWorkspaceAppRequest, PostWorkspaceAppBody, RevealPathError, SaveWorkspaceAppRequest,
-        SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest,
+        app_server, BindWorkspaceAppRequest, DockWorkspaceAppRequest, DropError,
+        ForkWorkspaceAppRequest, InspectAppQuery, InstallWorkspaceAppRequest,
+        LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest,
+        PostWorkspaceAppBody, RevealPathError, SaveWorkspaceAppRequest,
+        SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest, UndockWorkspaceAppRequest,
         UninstallWorkspaceAppRequest, UpdateInspectFrameRequest, UpdateWorkspaceAppStateBody,
         WorkspaceAppError, WorkspaceAppSource, DOMAPP_MAX_UPLOAD_BODY_BYTES,
         MAX_INSPECT_RESULT_BODY_BYTES,
@@ -73,6 +74,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/saved/{slug}/docs", get(get_saved_app_docs))
         .route("/api/apps/open", post(open_app))
         .route("/api/apps/launch", post(launch_app))
+        .route("/api/apps/open-link", post(open_app_link))
         .route("/api/apps/fork", post(fork_app))
         .route("/api/apps/export", post(domapp::export_app))
         .route(
@@ -99,6 +101,9 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/{app_id}/inspect", get(inspect_app))
         .route("/api/apps/{app_id}/backend-logs", get(get_backend_logs))
         .route("/api/apps/{app_id}/reload", post(reload_app))
+        .route("/api/apps/{app_id}/dock", post(dock_app))
+        .route("/api/apps/{app_id}/undock", post(undock_app))
+        .route("/api/apps/{app_id}/focus", post(focus_app))
         .route("/api/apps/{app_id}", delete(close_app))
         .route_layer(middleware::from_fn(local_or_owner_mesh_only))
 }
@@ -270,6 +275,20 @@ fn map_error(error: WorkspaceAppError) -> Refusal {
                 "message": message,
             })),
         ),
+        WorkspaceAppError::AppNotAvailable {
+            slug,
+            install_hint,
+            message,
+        } => (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "ok": false,
+                "error": "app_not_available",
+                "slug": slug,
+                "install_hint": install_hint,
+                "message": message,
+            })),
+        ),
         WorkspaceAppError::ConsentRequired { reasons, message } => (
             StatusCode::FORBIDDEN,
             Json(json!({
@@ -378,6 +397,22 @@ async fn launch_app(
     run_blocking(move || {
         svc.workspace_apps()
             .launch(&svc, tab_id.as_deref(), req, api_port)
+    })
+    .await
+}
+
+async fn open_app_link(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Json(req): Json<OpenAppLinkRequest>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    let api_port = state.api_port;
+    run_blocking(move || {
+        svc.workspace_apps()
+            .open_link(&svc, tab_id.as_deref(), req, api_port)
     })
     .await
 }
@@ -615,6 +650,68 @@ async fn reload_app(
             .reload(&svc, tab_id.as_deref(), &app_id)
     })
     .await
+}
+
+fn parse_optional_json_body<T: serde::de::DeserializeOwned + Default>(
+    body: Bytes,
+) -> Result<T, Refusal> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(T::default());
+    }
+    serde_json::from_slice(&body).map_err(|err| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "invalid_request",
+                "message": format!("Invalid request body: {err}"),
+            })),
+        )
+    })
+}
+
+async fn dock_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+    body: Bytes,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let req: DockWorkspaceAppRequest = parse_optional_json_body(body)?;
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        svc.workspace_apps()
+            .dock(&svc, tab_id.as_deref(), &app_id, req)
+    })
+    .await
+}
+
+async fn undock_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+    body: Bytes,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let req: UndockWorkspaceAppRequest = parse_optional_json_body(body)?;
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        svc.workspace_apps()
+            .undock(&svc, tab_id.as_deref(), &app_id, req)
+    })
+    .await
+}
+
+async fn focus_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || svc.workspace_apps().focus(&svc, tab_id.as_deref(), &app_id)).await
 }
 
 async fn close_app(
@@ -928,6 +1025,14 @@ async fn serve_app_content(
             }
             app_server::serve_core_content(&slug, &entry, rel_path.as_deref(), method)
         }
+        WorkspaceAppSource::Surface { .. } => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "invalid_request",
+                "message": "Native surface apps do not serve iframe content"
+            })),
+        )
+            .into_response(),
     }
 }
 

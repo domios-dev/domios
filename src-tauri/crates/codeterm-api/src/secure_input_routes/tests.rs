@@ -8,6 +8,7 @@ use axum::{
 use codeterm_service_core::{
     mesh::types::{AccessLevel, PairedPeer, RelayCommand},
     multiplexer::state::MultiplexerState,
+    service::secure_input::SecureInputStatus,
     service::test_fixture::ServiceFixture,
 };
 use tower::ServiceExt;
@@ -533,4 +534,252 @@ fn remote_delivery_classification_reads_bytes_written_pointer_and_locks_uncertai
     cmd.zeroize_sensitive_body();
     assert!(!cmd.body.to_string().contains("TOP-SECRET-RELAY-771"));
     assert!(!cmd.body.to_string().contains("CODE-991"));
+}
+
+#[tokio::test]
+async fn plugin_input_routes_enforce_eligibility_deliver_once_and_never_leak_secret() {
+    use codeterm_plugin::js_runtime::{JsPluginInputHandler, PluginVm};
+    use codeterm_plugin::plugin_input::{
+        PluginInputKind, PluginInputMode, PluginInputRegistryHandle, PluginInputSlotDecl,
+        PluginInputTrust,
+    };
+    use std::sync::Arc;
+
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+
+    let vm = Arc::new(
+        PluginVm::from_source(
+            "telegram-client",
+            "module.exports.default = { onPluginInput() { return { ok: true }; } };".into(),
+        )
+        .expect("vm"),
+    );
+    let untrusted_vm = Arc::new(
+        PluginVm::from_source(
+            "community-plugin",
+            "module.exports.default = { onPluginInput() { return { ok: true }; } };".into(),
+        )
+        .expect("vm"),
+    );
+    let registry = state.svc.ext::<PluginInputRegistryHandle>();
+    registry.register(
+        "telegram-client".into(),
+        Arc::new(JsPluginInputHandler::new(
+            vm,
+            "telegram-client",
+            "Telegram Client",
+            PluginInputTrust::Official,
+            true,
+            vec![
+                PluginInputSlotDecl {
+                    id: "login_password".into(),
+                    kind: PluginInputKind::Password,
+                    mode: PluginInputMode::OneShot,
+                    reason: "Telegram 2FA cloud password".into(),
+                    vault_name: None,
+                },
+                PluginInputSlotDecl {
+                    id: "api_hash".into(),
+                    kind: PluginInputKind::Key,
+                    mode: PluginInputMode::Persistent,
+                    reason: "Telegram API hash".into(),
+                    vault_name: Some("domios:plugin:telegram-client:api_hash".into()),
+                },
+            ],
+        )),
+    );
+    registry.register(
+        "community-plugin".into(),
+        Arc::new(JsPluginInputHandler::new(
+            untrusted_vm,
+            "community-plugin",
+            "Community Plugin",
+            PluginInputTrust::Untrusted,
+            true,
+            vec![PluginInputSlotDecl {
+                id: "secret".into(),
+                kind: PluginInputKind::Password,
+                mode: PluginInputMode::OneShot,
+                reason: "Untrusted secret".into(),
+                vault_name: None,
+            }],
+        )),
+    );
+
+    let app = test_app(state.clone());
+
+    // Untrusted, unknown, undeclared slot, and kind mismatch are all refused with typed codes.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        &agent_token,
+        Some(serde_json::json!({
+            "target": "plugin-input:community-plugin:secret",
+            "kind": "password",
+            "reason": "Needs password",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(body.contains("plugin_untrusted"), "body: {body}");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        &agent_token,
+        Some(serde_json::json!({
+            "target": "plugin-input:missing-plugin:pw",
+            "kind": "password",
+            "reason": "Needs password",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("plugin_not_found"), "body: {body}");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        &agent_token,
+        Some(serde_json::json!({
+            "target": "plugin-input:telegram-client:undeclared",
+            "kind": "password",
+            "reason": "Needs password",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("plugin_slot_not_declared"), "body: {body}");
+
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        &agent_token,
+        Some(serde_json::json!({
+            "target": "plugin-input:telegram-client:login_password",
+            "kind": "token",
+            "reason": "Wrong kind",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("plugin_slot_kind_mismatch"), "body: {body}");
+
+    // Eligible one-shot request stamps host metadata, delivers once, and never leaks the value.
+    let (status, create_body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        &agent_token,
+        Some(serde_json::json!({
+            "target": "plugin-input:telegram-client:login_password",
+            "kind": "password",
+            "reason": "Sign in to Telegram",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "create failed: {create_body}");
+    let created: serde_json::Value = serde_json::from_str(&create_body).unwrap();
+    let req_id = created["requestId"].as_str().unwrap().to_owned();
+    assert_eq!(created["pluginInput"]["displayName"], "Telegram Client");
+    assert_eq!(created["pluginInput"]["mode"], "one_shot");
+
+    let opaque = "OPAQUE-ROUTE-2FA-4410";
+    let (status, submit_body) = json_request(
+        &app,
+        "POST",
+        &format!("/api/secure-input/requests/{req_id}/submit"),
+        "owner-token",
+        Some(serde_json::json!({ "value": opaque })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "submit failed: {submit_body}");
+    assert!(!submit_body.contains(opaque));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&submit_body).unwrap()["status"],
+        "delivered"
+    );
+
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &format!("/api/secure-input/requests/{req_id}/submit"),
+        "owner-token",
+        Some(serde_json::json!({ "value": opaque })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, status_body) = json_request(
+        &app,
+        "GET",
+        &format!("/api/secure-input/requests/{req_id}"),
+        &agent_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!status_body.contains(opaque));
+
+    // Eligible persistent slot saves to Secrets and blocks agent reveal.
+    let (status, persist_create) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        &agent_token,
+        Some(serde_json::json!({
+            "target": "plugin-input:telegram-client:api_hash",
+            "kind": "key",
+            "reason": "Configure Telegram API hash",
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "persist create failed: {persist_create}"
+    );
+    let persist_json: serde_json::Value = serde_json::from_str(&persist_create).unwrap();
+    let persist_id = persist_json["requestId"].as_str().unwrap().to_owned();
+    assert_eq!(persist_json["pluginInput"]["mode"], "persistent");
+    assert_eq!(
+        persist_json["pluginInput"]["vaultName"],
+        "domios:plugin:telegram-client:api_hash"
+    );
+
+    let opaque_key = "OPAQUE-ROUTE-API-HASH-9981";
+    let (status, persist_submit) = json_request(
+        &app,
+        "POST",
+        &format!("/api/secure-input/requests/{persist_id}/submit"),
+        "owner-token",
+        Some(serde_json::json!({ "value": opaque_key })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!persist_submit.contains(opaque_key));
+
+    let (status, reveal_body) = json_request(
+        &app,
+        "POST",
+        "/api/secrets/items/domios:plugin:telegram-client:api_hash/value",
+        &agent_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!reveal_body.contains(opaque_key));
 }

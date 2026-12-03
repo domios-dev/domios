@@ -364,6 +364,8 @@ fn cron_run_history_has_a_distinct_resource_scope() {
     assert!(scope.allowed(&AccessLevel::Custom(vec![Permission::ManageCrons])));
     assert!(!scope.allowed(&AccessLevel::Custom(vec![Permission::ReadOutput])));
     assert!(!scope.allowed(&AccessLevel::AgentIsolated));
+    let rail = PeerScope::new(PeerOperation::Rail, PeerResource::Host);
+    assert!(rail.allowed(&AccessLevel::Custom(vec![Permission::ManageCrons])));
 }
 
 #[test]

@@ -188,7 +188,6 @@ export function startAppSidebarDragOut(input: {
     if (sidebarRight <= 0) return;
 
     const shellRect = cachedShellRect;
-    const storeSnap = workspaceAppWindowStore.get();
     const resolved = resolveAppSidebarDragOut({
       pointer: point,
       prevPointer: prev,
@@ -197,11 +196,7 @@ export function startAppSidebarDragOut(input: {
       sidebarRight,
       shellRect,
       viewport: cachedVp,
-      dock: {
-        splitWidth: storeSnap.splitWidth,
-        dockedCount: storeSnap.dockedRightOrder.length,
-        dockedRatios: storeSnap.dockedRightRatios,
-      },
+      dock: surfaceDragOverlayStore.getDockContext(appId),
       nativeWindowsSupported: isNativeDesktopAppWindowsSupported(),
       windowMetrics: readMainWindowScreenMetrics(),
       wasDetachedFromSidebar: currentState.detachedFromSidebar,
@@ -322,8 +317,11 @@ export function startAppSidebarDragOut(input: {
 
       const vp = cachedVp;
       const shellRect = cachedShellRect;
-      if (snapshot.snap.kind === "dock-right") {
-        workspaceAppWindowStore.dockRight(appId, workspaceId, snapshot.snap.position, vp);
+      if (snapshot.snap.kind === "dock" && !snapshot.snap.full) {
+        workspaceAppWindowStore.dockApp(appId, workspaceId, snapshot.snap.zone, {
+          index: snapshot.snap.insertIndex,
+          viewport: vp,
+        });
       } else if (snapshot.snap.kind === "stick") {
         workspaceAppWindowStore.stickFloating(
           appId,

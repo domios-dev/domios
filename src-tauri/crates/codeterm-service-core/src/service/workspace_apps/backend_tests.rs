@@ -441,6 +441,7 @@ async fn managed_backend_lifecycle_proxy_reload_save_launch_and_teardown() {
                 workspace_id: Some(ws_launch),
                 scope: Some(AppScope::General),
                 slug: "pc-monitor".into(),
+                url: None,
             },
             7686,
         )
@@ -794,6 +795,7 @@ async fn open_save_slug_upgrades_in_place_and_hot_reloads_all_running_instances(
                 workspace_id: Some(ws_proj_c),
                 scope: Some(AppScope::Team { team_id: team_c }),
                 slug: "pc-monitor".into(),
+                url: None,
             },
             7686,
         )

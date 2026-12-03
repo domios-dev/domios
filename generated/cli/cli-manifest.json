@@ -2363,6 +2363,39 @@
           "subcommands": []
         },
         {
+          "name": "dock",
+          "about": "Dock a running Workspace App into a layout zone (top, right, bottom, or bottom-right)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            },
+            {
+              "name": "zone",
+              "positional": false,
+              "required": false,
+              "value_name": "ZONE",
+              "possible_values": [
+                "top",
+                "right",
+                "bottom",
+                "bottom-right"
+              ],
+              "default": "right",
+              "help": "Target dock zone (top, right, bottom, or bottom-right; alias: corner)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "docs",
           "about": "Print the bundled SKILL.md documentation for an installed Workspace App (core, bundled, imported, or fork)",
           "aliases": [],
@@ -2413,6 +2446,24 @@
               "possible_values": [],
               "default": null,
               "help": "Optional workspace ID to help locate legacy saved apps",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "focus",
+          "about": "Focus a running Workspace App (reopening its dock zone if collapsed)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
               "aliases": []
             }
           ],
@@ -3291,6 +3342,37 @@
               "possible_values": [],
               "default": null,
               "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "undock",
+          "about": "Undock a running Workspace App to a full tab or floating window",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            },
+            {
+              "name": "to",
+              "positional": false,
+              "required": false,
+              "value_name": "TARGET",
+              "possible_values": [
+                "tab",
+                "floating"
+              ],
+              "default": "tab",
+              "help": "Destination mode after undocking (tab or floating)",
               "aliases": []
             }
           ],

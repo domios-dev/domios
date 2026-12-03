@@ -38,6 +38,7 @@ fn sample_app(slug: &str, auto_open: bool, with_backend: bool) -> TeamBundledApp
         } else {
             Vec::new()
         },
+        opens: Vec::new(),
         when: Vec::new(),
         cli: None,
         skill: None,

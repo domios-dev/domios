@@ -6,6 +6,7 @@ import { relayTarget } from "../../lib/webApi";
 import {
   dropWorkspaceAppFiles,
   normalizeAppPeerId,
+  resolveAppPeerKey,
   revealWorkspaceAppPath,
   setWorkspaceAppState,
   submitWorkspaceAppInspectResult,
@@ -14,6 +15,15 @@ import {
   type WorkspaceAppDropProgressEvent,
   type WorkspaceAppMessageEvent,
 } from "../../lib/workspaceApps";
+import {
+  buildLinkPayloadFromRequest,
+  drainPendingAppLinkMessages,
+  enqueuePendingAppLinkMessage,
+  hasDeliveredAppMessage,
+  markAppMessageDelivered,
+  openWorkspaceAppLink,
+  subscribePendingAppLinkMessages,
+} from "../../lib/workspaceAppsDeepLink";
 import {
   dispatchLiveTranscriptAction,
   isLiveTranscriptApp,
@@ -32,6 +42,11 @@ import {
   isAcceptedInboundProtocol,
   type AppRevealIntent,
 } from "./workspaceAppBridgeModel";
+import {
+  applyOpenAppPlacementAndFocus,
+  buildDomiosOpenAppResultMessage,
+  handleAppOpenAppRequest,
+} from "./workspaceAppBridgeOpenApp";
 import { registerAppDropTarget } from "./workspaceAppDropRegistry";
 import {
   buildDomiosFilesMessage,
@@ -91,9 +106,11 @@ export function useWorkspaceAppBridge(
   const onActiveReadyRef = useRef(options?.onActiveReady);
   onActiveReadyRef.current = options?.onActiveReady;
   const readySeenRef = useRef(false);
+  const frameReadyForMessagesRef = useRef(false);
   const messageListenerReadyRef = useRef(false);
   const frameGenerationRef = useRef(0);
   const revealGateRef = useRef(createAppRevealGate());
+  const openAppGateRef = useRef(createAppRevealGate());
   const dropSeqRef = useRef(0);
   const inspectFrameIdRef = useRef<string>("");
   if (!inspectFrameIdRef.current) {
@@ -138,11 +155,27 @@ export function useWorkspaceAppBridge(
     postToIframe(buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() }));
   }, [isRemoteMeshNow, postToIframe]);
 
+  const flushPendingLinkMessages = useCallback(() => {
+    if (!frameReadyForMessagesRef.current || !iframeRef.current?.contentWindow) return;
+    const queued = drainPendingAppLinkMessages(peerIdRef.current, appRef.current.app_id);
+    for (const payload of queued) {
+      postToIframe(
+        buildDomiosPayloadMessage(payload.payload, {
+          handle: payload.handle ?? null,
+          sender_tab_id: payload.sender_tab_id ?? null,
+          sender_tab_title: payload.sender_tab_title ?? null,
+        }),
+      );
+    }
+  }, [postToIframe]);
+
   const handleIframeLoad = useCallback(() => {
     frameGenerationRef.current += 1;
+    frameReadyForMessagesRef.current = true;
     postToIframe(buildDomiosThemeSyncMessage());
     postToIframe(buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() }));
-  }, [isRemoteMeshNow, postToIframe]);
+    flushPendingLinkMessages();
+  }, [flushPendingLinkMessages, isRemoteMeshNow, postToIframe]);
 
   const openHandlesKey = Array.isArray(app.open_handles) ? app.open_handles.join(",") : "";
 
@@ -169,6 +202,25 @@ export function useWorkspaceAppBridge(
     messageListenerReadyRef.current = false;
     const deliverMessage = (payload: WorkspaceAppMessageEvent) => {
       if (!alive || payload?.app_id !== appId) return;
+      const deliveryId = payload.delivery_id ?? null;
+      if (deliveryId) {
+        if (hasDeliveredAppMessage(peerIdRef.current, appId, deliveryId)) {
+          return;
+        }
+        if (!frameReadyForMessagesRef.current || !iframeRef.current?.contentWindow) {
+          enqueuePendingAppLinkMessage(peerIdRef.current, {
+            delivery_id: deliveryId,
+            app_id: appId,
+            workspace_id: payload.workspace_id,
+            handle: payload.handle ?? "open",
+            sender_tab_id: payload.sender_tab_id ?? null,
+            sender_tab_title: payload.sender_tab_title ?? null,
+            payload: payload.payload,
+          });
+          return;
+        }
+        markAppMessageDelivered(peerIdRef.current, appId, deliveryId);
+      }
       postToIframe(
         buildDomiosPayloadMessage(payload.payload, {
           handle: payload.handle ?? null,
@@ -299,10 +351,59 @@ export function useWorkspaceAppBridge(
         return;
       }
 
+      if (type === "domios:open-app") {
+        const requestId = typeof data.id === "number" && Number.isSafeInteger(data.id) ? data.id : null;
+        if (requestId === null) return;
+        const generation = frameGenerationRef.current;
+        const currentAppId = appRef.current.app_id;
+        const targetOrigin = appTargetOrigin(appRef.current.serve_url);
+        const targetPeer = peerIdRef.current;
+        const intent: AppRevealIntent = {
+          shown: surfaceVisibleRef.current && Boolean(frameEl?.isConnected),
+          frameFocused: frameEl !== null && document.activeElement === frameEl,
+          activated: globalThis.navigator?.userActivation?.isActive === true,
+        };
+        const isFrameAlive = () =>
+          frameGenerationRef.current === generation &&
+          appRef.current.app_id === currentAppId &&
+          iframeRef.current?.contentWindow === frameWindow;
+        const isCurrent = () => isFrameAlive() && surfaceVisibleRef.current;
+        void handleAppOpenAppRequest({
+          callerAppId: currentAppId,
+          rawSlug: data.slug,
+          rawObject: data.object,
+          rawHandle: data.handle,
+          payload: data.payload,
+          intent,
+          gate: openAppGateRef.current,
+          isCurrent,
+          openLink: (req) => openWorkspaceAppLink(req, targetPeer),
+          onOpened: (opened) => {
+            enqueuePendingAppLinkMessage(targetPeer, {
+              delivery_id: opened.delivery_id,
+              app_id: opened.app_id,
+              workspace_id: opened.instance.workspace_id,
+              handle: opened.handle,
+              sender_tab_id: null,
+              sender_tab_title: null,
+              payload: buildLinkPayloadFromRequest(opened.object, data.payload),
+            });
+            applyOpenAppPlacementAndFocus(opened.instance, targetPeer);
+          },
+        }).then((outcome) => {
+          if (isFrameAlive()) {
+            frameWindow.postMessage(buildDomiosOpenAppResultMessage(requestId, outcome), targetOrigin);
+          }
+        });
+        return;
+      }
+
       if (type === "domios:ready") {
         readySeenRef.current = true;
+        frameReadyForMessagesRef.current = true;
         onActiveReadyRef.current?.();
         sendInit();
+        flushPendingLinkMessages();
         if (isLiveTranscriptApp(appRef.current) && messageListenerReadyRef.current) {
           notifyLiveTranscriptReady(appRef.current.app_id);
         }
@@ -353,7 +454,18 @@ export function useWorkspaceAppBridge(
     return () => {
       window.removeEventListener("message", onMessage);
     };
-  }, [isRemoteMeshNow, pendingIframeRef, sendInit, showNotice]);
+  }, [flushPendingLinkMessages, isRemoteMeshNow, pendingIframeRef, sendInit, showNotice]);
+
+  useEffect(() => {
+    const expectedPeerKey = resolveAppPeerKey(explicitPeerId);
+    const appId = app.app_id;
+    flushPendingLinkMessages();
+    return subscribePendingAppLinkMessages((peerKey, targetAppId) => {
+      if (peerKey === expectedPeerKey && targetAppId === appId) {
+        flushPendingLinkMessages();
+      }
+    });
+  }, [app.app_id, explicitPeerId, flushPendingLinkMessages]);
 
   useEffect(() => {
     const appId = app.app_id;
@@ -537,6 +649,7 @@ export function useWorkspaceAppBridge(
 
   useEffect(() => {
     frameGenerationRef.current += 1;
+    frameReadyForMessagesRef.current = false;
   }, [app.app_id]);
 
   useEffect(() => {

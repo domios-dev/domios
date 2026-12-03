@@ -5,8 +5,8 @@ import type { ApiConfig, FontConfig, Tab, TerminalConfigSettings, ThemeConfig, W
 import { forwardTerminalFallback } from "../../lib/terminalFallbackInput";
 import { WorkspaceAppHostLayer } from "../Apps/WorkspaceAppHostLayer";
 import {
+  DOCK_LAYOUT_STORAGE_KEY,
   surfaceWindowStore,
-  WINDOW_LAYOUT_STORAGE_KEY,
 } from "../Apps/workspaceAppWindowStore";
 import { getSurfaceEntry, tabSurface } from "../Apps/surfaceWindowModel";
 import { WorkspaceTabLayer } from "./WorkspaceTabLayer";
@@ -25,11 +25,14 @@ vi.mock("../../lib/workspaceApps", () => ({
   useAllApps: () => ({ active: [], loaded: true, loading: false }),
   useWorkspaceApps: () => ({ active: [], loaded: true, loading: false }),
   useWorkspaceAppsSelection: () => ({ activeAppId: null, activeAppWorkspaceId: null }),
+  subscribeWorkspaceAppPlacement: () => () => {},
   workspaceAppsSelectionStore: {
     subscribeActivation: () => () => {},
     openApp: vi.fn(),
     closeApp: vi.fn(),
     close: vi.fn(),
+    rememberAppPeer: vi.fn(),
+    getAppPeer: () => null,
   },
   resolveAppScope: () => ({ kind: "general" }),
 }));
@@ -265,7 +268,7 @@ describe("WorkspaceTabLayer floating and edge-snapping", () => {
     expect(nodeABefore?.dataset.edgeAnchor).toBe("left");
 
     await act(async () => {
-      surfaceWindowStore.dockSurfaceRight(tabSurface("tab-a"), "ws-1", "bottom");
+      surfaceWindowStore.dockSurface(tabSurface("tab-a"), "ws-1", "right");
     });
     expect(container.querySelector('[data-tab-surface="tab-a"]')).toBe(nodeABefore);
     expect(nodeABefore?.dataset.windowMode).toBe("docked");
@@ -396,7 +399,7 @@ describe("WorkspaceTabLayer floating and edge-snapping", () => {
     ];
 
     surfaceWindowStore.setSurfaceMode(tabSurface("tab-b"), "ws-1", "floating");
-    surfaceWindowStore.dockSurfaceRight(tabSurface("tab-c"), "ws-1");
+    surfaceWindowStore.dockSurface(tabSurface("tab-c"), "ws-1", "right");
 
     await act(async () => {
       root.render(
@@ -545,7 +548,7 @@ describe("WorkspaceTabLayer floating and edge-snapping", () => {
     await act(async () => {
       window.dispatchEvent(pointerEvent("pointerup", { clientX: 760, clientY: 540 }));
     });
-    expect(setItemSpy).toHaveBeenCalledWith(WINDOW_LAYOUT_STORAGE_KEY, expect.any(String));
+    expect(setItemSpy).toHaveBeenCalledWith(DOCK_LAYOUT_STORAGE_KEY, expect.any(String));
 
     // Rehydrate restores persisted rect & anchor across restart
     const savedWidth = getSurfaceEntry(surfaceWindowStore.get(), tabSurface("tab-b"))!.floating.width;
@@ -580,7 +583,7 @@ describe("WorkspaceTabLayer floating and edge-snapping", () => {
 
     // Dock right, verify <8px drag stays docked and >=8px unsnaps to floating
     await act(async () => {
-      surfaceWindowStore.dockSurfaceRight(tabSurface("tab-b"), "ws-1");
+      surfaceWindowStore.dockSurface(tabSurface("tab-b"), "ws-1", "right");
     });
     expect(getSurfaceEntry(surfaceWindowStore.get(), tabSurface("tab-b"))?.mode).toBe("docked");
     await act(async () => {
@@ -686,7 +689,8 @@ describe("WorkspaceTabLayer floating and edge-snapping", () => {
 
     expect(surfaceB.dataset.dragging).toBe("true");
     const ghost = container.querySelector<HTMLElement>('[data-testid="workspace-app-snap-preview"]');
-    expect(ghost?.dataset.snapKind).toBe("dock-right");
+    expect(ghost?.dataset.snapKind).toBe("dock");
+    expect(ghost?.dataset.dockZone).toBe("right");
     expect(ghost?.dataset.state).toBe("active");
 
     await act(async () => {

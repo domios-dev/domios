@@ -569,6 +569,15 @@ impl WorkspaceAppsRegistry {
                         None,
                     )
                 }
+                WorkspaceAppSource::Surface { .. } => {
+                    drop_unrestorable_row(
+                        svc,
+                        &storage,
+                        &row.app_id,
+                        "native surface apps are restored via their surface tab",
+                    );
+                    continue;
+                }
             };
 
             let (source, serve_url, ephemeral_dir, app_dir_opt, fallback_base) = resolved_source;
@@ -623,10 +632,11 @@ impl WorkspaceAppsRegistry {
             } else {
                 None
             };
-            let (core, audience, when, cli, skill, forked_from) = match saved_meta {
+            let (core, audience, opens, when, cli, skill, forked_from) = match saved_meta {
                 Some(meta) => (
                     meta.core,
                     meta.audience,
+                    meta.opens,
                     meta.when,
                     meta.cli,
                     meta.skill,
@@ -635,6 +645,7 @@ impl WorkspaceAppsRegistry {
                 None => (
                     matches!(source, WorkspaceAppSource::Core { .. }),
                     None,
+                    Vec::new(),
                     Vec::new(),
                     None,
                     None,
@@ -655,6 +666,7 @@ impl WorkspaceAppsRegistry {
                 description: row.description,
                 icon: row.icon,
                 open_handles: decoded.open_handles,
+                opens,
                 when,
                 cli,
                 skill,

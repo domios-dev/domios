@@ -138,6 +138,7 @@ pub(crate) fn compose_observed(
         tab_menu: tab_menu_registry.clone(),
         surfaces: surface_registry.clone(),
         bundled_apps: Arc::new(codeterm_plugin::bundled_apps::BundledAppRegistry::new()),
+        plugin_input: Arc::new(codeterm_plugin::plugin_input::PluginInputRegistry::new()),
     };
     let mut plugin_vms: Vec<Arc<plugin::js_runtime::PluginVm>> = Vec::new();
     let mut plugin_manager = plugin::PluginManager::new();
@@ -297,8 +298,9 @@ pub(crate) fn compose_observed(
             caps.transcriber
         );
             let core = plugin::js_runtime::loader::is_core_plugin(p.manifest(), trust);
+            let input_trust = plugin::js_runtime::loader::plugin_input_trust(p.manifest(), trust);
             let registration_started = std::time::Instant::now();
-            cap_registries.register_plugin_with_core(p.manifest(), p.vm(), core);
+            cap_registries.register_plugin_with_trust(p.manifest(), p.vm(), core, input_trust);
             log::debug!("[boot-operation] capability registration plugin={} including_binary_resolution_fingerprint elapsed_ms={}", id, registration_started.elapsed().as_millis());
             if !caps.agent_provider {
                 plugin::audit::append_daemon_reloaded(&id, &version);

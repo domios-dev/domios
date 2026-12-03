@@ -155,7 +155,7 @@ impl Job {
             .collect()
     }
 
-    pub(crate) fn active_processes(&self) -> Result<u32, String> {
+    pub fn active_processes(&self) -> Result<u32, String> {
         let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
         if unsafe {
             QueryInformationJobObject(

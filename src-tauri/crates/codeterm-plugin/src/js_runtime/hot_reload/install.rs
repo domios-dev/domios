@@ -51,6 +51,7 @@ impl HotReloadRegistry {
             let path = destination.join("plugin.json");
             let mut prepared = None;
             let result = access.install(|| {
+                super::super::host_exec::drop_plugin_jobs(id);
                 super::super::host_api::sqlite::drop_plugin_connections(id);
                 super::super::host_api::release_bundle_file_locks(destination);
                 operation(&mut || {

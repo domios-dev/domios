@@ -6,22 +6,13 @@ use std::collections::HashSet;
 use codeterm_cron::occurrence::{FireDecision, Occurrence};
 use codeterm_cron::schedule::{next_occurrence_at, restore_occurrence_at};
 
+use super::accounting::{
+    apply_failure_accounting, next_recurring_occurrence, oneshot_occurrence, rearm_if_stale,
+};
 use super::{
     cap_jitter_max_ms_at, default_max_history, parse_oneshot_schedule_at, validate_tz,
     CronCreateParams, CronJob, CronRunInfo, CronRunStatus, CronStore, CronUpdateParams,
-    MAX_CONSECUTIVE_FAILURES,
 };
-
-fn oneshot_occurrence(at: u64) -> Occurrence {
-    Occurrence {
-        scheduled_at: at,
-        due_at: at,
-    }
-}
-
-fn next_recurring_occurrence(job: &CronJob, now: u64) -> Result<Option<Occurrence>, String> {
-    next_occurrence_at(&job.schedule, job.jitter_max_ms, job.tz.as_deref(), now)
-}
 
 /// Complete post-state values of one authorized cron change.
 #[derive(Debug, Clone, PartialEq)]
@@ -719,6 +710,20 @@ impl CronStore {
         Ok(Prepared::new(CronChange::Patch(job), ()))
     }
 
+    pub fn prepare_refresh_past_due(&self, job_id: &str) -> Result<Prepared<bool>, String> {
+        let Some(job) = self
+            .get(job_id)
+            .filter(|job| job.enabled && !self.job_has_active_run(job))
+        else {
+            return Ok(Prepared::unchanged(false));
+        };
+        let mut job = job.clone();
+        if !rearm_if_stale(&mut job, self.now_ms(), false)? {
+            return Ok(Prepared::unchanged(false));
+        }
+        Ok(Prepared::new(CronChange::Patch(job), true))
+    }
+
     pub fn job_has_active_run(&self, job: &CronJob) -> bool {
         self.tab_owners
             .values()
@@ -795,7 +800,7 @@ impl CronStore {
         };
         let mut job = job.clone();
         let now = self.now_ms();
-        apply_failure_accounting(&mut job, job_id, &run.status, now);
+        apply_failure_accounting(&mut job, job_id, &run.status, run.cancel_reason, now)?;
         if !matches!(run.status, CronRunStatus::Failed) {
             job.advance_occurrence(now)?;
         }
@@ -857,7 +862,7 @@ impl CronStore {
         let mut fresh = false;
         if terminal {
             if let Some(job) = edit.job.as_mut() {
-                apply_failure_accounting(job, job_id, &status, now);
+                apply_failure_accounting(job, job_id, &status, cancel_reason, now)?;
                 fresh = true;
             }
         }
@@ -1127,34 +1132,4 @@ fn normalize_reasoning_effort(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-}
-
-fn apply_failure_accounting(job: &mut CronJob, job_id: &str, status: &CronRunStatus, now_ms: u64) {
-    match status {
-        CronRunStatus::Failed => {
-            job.consecutive_failures = job.consecutive_failures.saturating_add(1);
-            if job.is_plan_control_loop() {
-                if job.enabled {
-                    // Provisional: the plan reconcile re-arms this job from its Team's window.
-                    let next = now_ms.saturating_add(
-                        codeterm_types::plan::CuratorWindow::HOST.delay(None) * 1000,
-                    );
-                    job.set_occurrence(Some(oneshot_occurrence(next)));
-                    job.schedule = next.to_string();
-                }
-            } else if job.consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
-                job.enabled = false;
-                job.set_occurrence(None);
-                log::warn!(
-                    "[cron] auto-disabled job {} after {} consecutive failures",
-                    job_id,
-                    job.consecutive_failures
-                );
-            }
-        }
-        CronRunStatus::Success => {
-            job.consecutive_failures = 0;
-        }
-        _ => {}
-    }
 }

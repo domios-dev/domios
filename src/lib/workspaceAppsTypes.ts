@@ -49,6 +49,7 @@ export interface DomappImportPreview {
   protocol_version: number;
   entry: string;
   open_handles?: string[];
+  opens?: string[];
   when?: string[];
   cli?: AppCliSpec | null;
   skill?: string | null;
@@ -174,7 +175,33 @@ export type WorkspaceAppSource =
   | { kind: "url"; url: string; watch_path?: string }
   | { kind: "backend" }
   | { kind: "builtin"; id: string }
-  | { kind: "core"; slug: string; entry?: string };
+  | { kind: "core"; slug: string; entry?: string }
+  | { kind: "surface"; plugin_id: string; surface_id: string; tab_id?: string | null };
+
+export const SURFACE_APP_ID_PREFIX = "surface:";
+
+export function isSurfaceWorkspaceApp(
+  app: { source?: WorkspaceAppSource | null } | null | undefined,
+): boolean {
+  return app?.source?.kind === "surface";
+}
+
+export function surfaceTabIdFromAppId(appId: string | null | undefined): string | null {
+  if (!appId || !appId.startsWith(SURFACE_APP_ID_PREFIX)) return null;
+  const tabId = appId.slice(SURFACE_APP_ID_PREFIX.length).trim();
+  return tabId.length > 0 ? tabId : null;
+}
+
+export function surfaceTabIdOfApp(
+  app: { app_id?: string; source?: WorkspaceAppSource | null } | null | undefined,
+): string | null {
+  if (!app) return null;
+  if (app.source?.kind === "surface") {
+    const explicit = app.source.tab_id?.trim();
+    if (explicit) return explicit;
+  }
+  return surfaceTabIdFromAppId(app.app_id);
+}
 
 export interface AppBackendSpec {
   command: string;
@@ -203,6 +230,7 @@ export interface SavedWorkspaceApp {
   description?: string | null;
   icon?: string | null;
   open_handles?: string[];
+  opens?: string[];
   source: WorkspaceAppSource;
   backend?: AppBackendSpec | null;
   protocol_version: number;
@@ -230,6 +258,7 @@ export interface ActiveAppInstance {
   description?: string | null;
   icon?: string | null;
   open_handles?: string[];
+  opens?: string[];
   saved: boolean;
   source: WorkspaceAppSource;
   backend?: AppBackendSpec | null;
@@ -272,6 +301,7 @@ export interface OpenWorkspaceAppRequest {
   description?: string;
   icon?: string;
   open_handles?: string[];
+  opens?: string[];
   dir?: string;
   url?: string;
   watch_path?: string;
@@ -287,6 +317,7 @@ export interface SaveWorkspaceAppRequest {
   title?: string;
   description?: string;
   open_handles?: string[];
+  opens?: string[];
   backend?: AppBackendSpec | null;
   watch_path?: string;
 }
@@ -319,6 +350,7 @@ export interface WorkspaceAppUpdatedEvent {
 }
 
 export interface WorkspaceAppMessageEvent {
+  delivery_id?: string | null;
   app_id: string;
   workspace_id: string;
   handle?: string | null;
@@ -326,6 +358,66 @@ export interface WorkspaceAppMessageEvent {
   sender_tab_title?: string | null;
   payload: unknown;
 }
+
+export type WorkspaceAppDockZone = "top" | "right" | "bottom" | "bottom-right";
+export type WorkspaceAppUndockTarget = "tab" | "floating";
+
+export interface WorkspaceAppPlacementEvent {
+  action: "dock" | "undock" | "focus";
+  app_id: string;
+  workspace_id: string;
+  zone?: WorkspaceAppDockZone | null;
+  target?: WorkspaceAppUndockTarget | null;
+  actor: "agent" | "owner";
+  caller_tab_id?: string | null;
+  reopen_collapsed?: boolean;
+  ts?: number;
+  peerId?: string | null;
+}
+
+export interface WorkspaceAppOpenLinkEvent {
+  delivery_id: string;
+  app_id: string;
+  workspace_id: string;
+  slug: string;
+  reused: boolean;
+  handle: string;
+  object: string;
+  sender_tab_id?: string | null;
+  sender_tab_title?: string | null;
+  payload: unknown;
+  instance: ActiveAppInstance;
+}
+
+export interface OpenAppLinkRequest {
+  slug: string;
+  object: string;
+  handle?: string;
+  payload?: unknown;
+  caller_app_id?: string;
+  scope?: AppScope;
+  workspace_id?: string;
+}
+
+export interface OpenAppLinkSuccess {
+  ok: true;
+  instance: ActiveAppInstance;
+  app_id: string;
+  slug: string;
+  reused: boolean;
+  handle: string;
+  object: string;
+  delivery_id: string;
+}
+
+export interface OpenAppLinkRefusal {
+  ok: false;
+  error: string;
+  message: string;
+  install_hint?: string;
+}
+
+export type OpenAppLinkResult = OpenAppLinkSuccess | OpenAppLinkRefusal;
 
 export interface WorkspaceAppDropProgressEvent {
   app_id: string;
@@ -361,7 +453,6 @@ export type DropWorkspaceAppFilesResult =
       total_bytes?: number;
       max_bytes?: number;
     };
-
 export interface AppsIndicator {
   count: number;
   running: number;
@@ -396,6 +487,9 @@ export interface WorkspaceAppsClient {
   setState(appId: string, state: unknown): Promise<void>;
   getState(appId: string): Promise<WorkspaceAppStateResponse>;
   reload(appId: string): Promise<ActiveAppInstance>;
+  dock?(appId: string, zone: WorkspaceAppDockZone): Promise<WorkspaceAppPlacementEvent>;
+  undock?(appId: string, target?: WorkspaceAppUndockTarget): Promise<WorkspaceAppPlacementEvent>;
+  focus?(appId: string): Promise<WorkspaceAppPlacementEvent>;
   close(appId: string): Promise<void>;
   deleteSaved(slug: string): Promise<void>;
   exportDomapp?(slug: string): Promise<{ blob: Blob; filename: string }>;
@@ -408,6 +502,7 @@ export interface WorkspaceAppsClient {
     options?: { slug?: string; scope?: AppScope; workspaceId?: string; launch?: boolean; decisionId?: string },
   ): Promise<DomappImportResponse>;
   revealPath?(appId: string, path: string): Promise<RevealWorkspaceAppPathResult>;
+  openLink?(req: OpenAppLinkRequest): Promise<OpenAppLinkResult>;
   dropFiles?(
     appId: string,
     paths: string[],

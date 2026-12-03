@@ -290,7 +290,12 @@ function* exercise(): import("./io").HostIoSteps<void> {
   yield {op:"fetchStreamPoll",job:"owned-stream"};
   yield {op:"fetchStreamClose",job:"owned-stream"};
   yield* host.io.exec({bin:"echo",args:["hi"]});
+  yield* host.io.exec({bin:"tg",args:["login"],detach:true,stdin:"pipe"});
   yield {op:"execPoll",job:"owned-exec"};
+  yield {op:"execWrite",id:"owned-exec",data:"line\n"};
+  yield {op:"execWrite",id:"owned-exec",data:"done\n",close:true};
+  // @ts-expect-error execWrite requires string data
+  yield {op:"execWrite",id:"owned-exec",data:123};
   yield {op:"execClose",job:"owned-exec"};
   yield {op:"receiverTarget"};
   yield {op:"receiverTargetClear"};

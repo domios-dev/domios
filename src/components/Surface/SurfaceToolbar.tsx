@@ -5,6 +5,7 @@ import { surfaceIcon } from "./surfaceIcons";
 export interface SurfaceToolbarProps {
   label: string;
   items: ResolvedToolbarItem[];
+  visible?: boolean;
   onButton(id: string): void;
   onToggle(id: string): void;
   onSubmit(id: string, value: string): void;
@@ -55,9 +56,14 @@ function ToolbarInput({ item, onSubmit }: { item: Extract<ResolvedToolbarItem, {
   );
 }
 
-export function SurfaceToolbar({ label, items, onButton, onToggle, onSubmit, onSelect }: SurfaceToolbarProps) {
+export function SurfaceToolbar({ label, items, visible = true, onButton, onToggle, onSubmit, onSelect }: SurfaceToolbarProps) {
   return (
-    <div role="toolbar" aria-label={`${label} controls`} className="ct-surface-toolbar ct-jobs-header">
+    <div
+      role="toolbar"
+      aria-label={`${label} controls`}
+      data-toast-obstacle={visible ? "" : undefined}
+      className="ct-surface-toolbar ct-jobs-header"
+    >
       {items.map((item) => {
         switch (item.kind) {
           case "input":

@@ -17,6 +17,7 @@
     "help": "domios canvas --help"
   },
   "open_handles": ["board"],
+  "opens": ["board"],
   "skill": "canvas",
   "revision": 2,
   "entry": "index.html"

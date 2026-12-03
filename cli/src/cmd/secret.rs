@@ -146,7 +146,21 @@ pub(crate) fn validate_target_syntax(raw: &str) -> Result<(), String> {
         }
         return Ok(());
     }
-    Err("Target must be vault:<NAME>, provider-login:<tab>, or provider-key:<provider>".into())
+    if let Some(rest) = trimmed.strip_prefix("plugin-input:") {
+        let Some((plugin_id, slot)) = rest.split_once(':') else {
+            return Err(
+                "Target plugin-input:<plugin-id>:<slot> requires both plugin id and slot id".into(),
+            );
+        };
+        if plugin_id.is_empty() || slot.is_empty() || slot.contains(':') {
+            return Err(
+                "Target plugin-input:<plugin-id>:<slot> requires valid plugin id and slot id"
+                    .into(),
+            );
+        }
+        return Ok(());
+    }
+    Err("Target must be vault:<NAME>, provider-login:<tab>, provider-key:<provider>, or plugin-input:<plugin-id>:<slot>".into())
 }
 
 fn encode_segment(raw: &str) -> String {
@@ -183,10 +197,17 @@ pub(crate) fn render_human(value: &serde_json::Value) -> String {
         .get("reasonDetail")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty());
+    let refusal_code = value
+        .get("refusalCode")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
 
     let mut lines = vec![format!(
         "request_id: {id}\nstatus: {status}\nmachine: {machine}\ntarget: {target}\nkind: {kind}"
     )];
+    if let Some(code) = refusal_code {
+        lines.push(format!("code: {code}"));
+    }
     if let Some(detail) = detail {
         lines.push(format!("detail: {detail}"));
     }

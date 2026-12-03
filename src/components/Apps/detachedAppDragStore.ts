@@ -11,6 +11,7 @@ import {
 } from "../../lib/workspaceApps";
 import type { SortableGroupData } from "../Sidebar/sidebarReorderModel";
 import { appCardTarget, type AppCardSource } from "./appCardDropModel";
+import { surfaceDragOverlayStore } from "./surfaceHostContext";
 import { markAppCardArrival } from "./useAppCardDropAnimation";
 import {
   DETACHED_OUTER_MARGIN_PX,
@@ -440,11 +441,7 @@ export function processDetachedWindowDragEvent(
           pointer: { x: event.cursor_x, y: event.cursor_y },
           windowRect: { x: event.x, y: event.y, width: event.width, height: event.height },
           shellRect,
-          dock: {
-            splitWidth: current.splitWidth,
-            dockedCount: current.dockedRightOrder.length,
-            dockedRatios: current.dockedRightRatios,
-          },
+          dock: surfaceDragOverlayStore.getDockContext(event.app_id),
           source: "detached",
           activeSnap: priorSnap,
         })
@@ -509,24 +506,24 @@ export function processDetachedWindowDragEvent(
         pointer: { x: event.cursor_x, y: event.cursor_y },
         windowRect: { x: event.x, y: event.y, width: event.width, height: event.height },
         shellRect,
-        dock: {
-          splitWidth: current.splitWidth,
-          dockedCount: current.dockedRightOrder.length,
-          dockedRatios: current.dockedRightRatios,
-        },
+        dock: surfaceDragOverlayStore.getDockContext(event.app_id),
         source: "detached",
         activeSnap: priorSnap,
       })
     : NO_SNAP;
   if (snap.kind === "none") return;
+  if (snap.kind === "dock" && snap.full) return;
 
   const wsId =
     runningApp?.workspace_id ?? current.entries[event.app_id]?.workspaceId ?? "";
   deps.flushDetachedBounds(event.app_id);
   markRememberedDetachedState(event.app_id, false);
-  if (snap.kind === "dock-right") {
+  if (snap.kind === "dock") {
     deps.onEnsureWorkspaceView?.();
-    workspaceAppWindowStore.dockRight(event.app_id, wsId, snap.position, deps.getViewport());
+    workspaceAppWindowStore.dockApp(event.app_id, wsId, snap.zone, {
+      index: snap.insertIndex,
+      viewport: deps.getViewport(),
+    });
   } else {
     workspaceAppWindowStore.stickFloating(
       event.app_id,

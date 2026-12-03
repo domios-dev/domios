@@ -91,6 +91,7 @@ impl<'a> PeerScope<'a> {
                         Rail => {
                             perms.contains(&Permission::ReadTabs)
                                 || perms.contains(&Permission::ReadOutput)
+                                || perms.contains(&Permission::ManageCrons)
                         }
                         ReadTabs | ReadMux => perms.contains(&Permission::ReadTabs),
                         ReadOutput | ReadPreview => perms.contains(&Permission::ReadOutput),

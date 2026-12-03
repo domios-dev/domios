@@ -19,8 +19,9 @@ use super::types::{
 };
 use super::validation::{
     is_windows_reserved_name, normalize_title, resolve_safe_file, validate_backend_spec,
-    validate_cli_spec, validate_entry, validate_open_handles, validate_optional_skill,
-    validate_required_description, validate_required_icon, validate_slug, validate_when,
+    validate_cli_spec, validate_entry, validate_open_handles, validate_opens,
+    validate_optional_skill, validate_required_description, validate_required_icon, validate_slug,
+    validate_when,
 };
 use crate::service::team_template_payload::domios_apps::validate_setup_spec;
 use crate::service::team_template_payload::{AppSetupSpec, TeamBundledAppSpec};
@@ -622,6 +623,7 @@ impl WorkspaceAppsRegistry {
         let icon = validate_required_icon(Some(spec.icon.clone()))?;
         let entry = validate_entry(&spec.entry)?;
         let open_handles = validate_open_handles(&spec.open_handles)?;
+        let opens = validate_opens(&spec.opens)?;
         let when = validate_when(&spec.when)?;
         let cli = spec.cli.as_ref().map(validate_cli_spec).transpose()?;
         let skill = validate_optional_skill(spec.skill.clone())?;
@@ -741,6 +743,7 @@ impl WorkspaceAppsRegistry {
             description,
             icon,
             open_handles,
+            opens,
             when,
             cli,
             skill,
@@ -817,6 +820,7 @@ impl WorkspaceAppsRegistry {
                         workspace_id: (!workspace_id.is_empty()).then_some(workspace_id),
                         scope: Some(team_scope),
                         slug: saved_app.slug.clone(),
+                        url: None,
                     },
                     0,
                 )?;

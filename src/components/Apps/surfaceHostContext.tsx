@@ -1,36 +1,45 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import {
+  createEmptyDockZones,
   DEFAULT_SPLIT_WIDTH,
   DEFAULT_VIEWPORT,
   shellBoundsFromViewport,
+  type DockedZoneSlot,
   type FloatingAppRect,
+  type LayoutRect,
   type ShellBounds,
   type SurfaceWindowMode,
 } from "./surfaceWindowModel";
 import {
   edgeSnapResultsEqual,
+  type DockSnapContext,
   type EdgeSnapResult,
   type TearOffDragHandoff,
 } from "./workspaceAppEdgeSnapModel";
-import type { DockedSurfaceSlot } from "../Terminal/tabWindowModel";
 
 const NO_SNAP: EdgeSnapResult = { kind: "none" };
-const EMPTY_SLOTS: ReadonlyMap<string, DockedSurfaceSlot> = new Map();
+const EMPTY_SLOTS: ReadonlyMap<string, DockedZoneSlot> = new Map();
+const EMPTY_KEYS: ReadonlySet<string> = new Set();
 
 export interface SurfaceHostShellValue {
   shellBounds: ShellBounds;
   getShellBounds: () => ShellBounds;
+  sidebarWidth: number;
+  mainRect: LayoutRect;
   splitWidth: number;
   dockedCount: number;
-  dockedSlotsByKey: ReadonlyMap<string, DockedSurfaceSlot>;
+  dockedSlotsByKey: ReadonlyMap<string, DockedZoneSlot>;
   dockedVisible: boolean;
   pointerShieldActive: boolean;
+  getLiveDockContext: (movingKey: string) => DockSnapContext;
   onSnapPreviewChange: (snap: EdgeSnapResult) => void;
   onInteractionChange: (active: boolean) => void;
 }
 
+const DEFAULT_SHELL_BOUNDS = shellBoundsFromViewport(DEFAULT_VIEWPORT);
+
 const DEFAULT_SHELL_VALUE: SurfaceHostShellValue = {
-  shellBounds: shellBoundsFromViewport(DEFAULT_VIEWPORT),
+  shellBounds: DEFAULT_SHELL_BOUNDS,
   getShellBounds: () =>
     shellBoundsFromViewport(
       typeof window === "undefined"
@@ -40,11 +49,20 @@ const DEFAULT_SHELL_VALUE: SurfaceHostShellValue = {
             height: window.innerHeight || DEFAULT_VIEWPORT.height,
           },
     ),
+  sidebarWidth: 0,
+  mainRect: { left: 0, top: 0, width: DEFAULT_VIEWPORT.width, height: DEFAULT_VIEWPORT.height },
   splitWidth: DEFAULT_SPLIT_WIDTH,
   dockedCount: 0,
   dockedSlotsByKey: EMPTY_SLOTS,
   dockedVisible: false,
   pointerShieldActive: false,
+  getLiveDockContext: (movingKey: string) => ({
+    zones: createEmptyDockZones(),
+    liveKeys: EMPTY_KEYS,
+    sidebarWidth: 0,
+    viewport: DEFAULT_VIEWPORT,
+    movingKey,
+  }),
   onSnapPreviewChange: () => {},
   onInteractionChange: () => {},
 };
@@ -90,6 +108,7 @@ let hostPointerShieldActive = false;
 let dndPointerShieldActive = false;
 let dragOverlayState: SurfaceDragOverlayState = { snap: NO_SNAP, dragActive: false };
 let hostShellBoundsGetter: (() => ShellBounds) | null = null;
+let hostDockContextGetter: ((movingKey: string) => DockSnapContext) | null = null;
 let appTearOffHandler:
   | ((appId: string, bounds: FloatingAppRect, dragHandoff?: TearOffDragHandoff) => boolean)
   | null = null;
@@ -190,6 +209,18 @@ export const surfaceDragOverlayStore = {
   getShellBounds(): ShellBounds {
     if (hostShellBoundsGetter) return hostShellBoundsGetter();
     return DEFAULT_SHELL_VALUE.getShellBounds();
+  },
+  registerDockContextGetter(getter: ((movingKey: string) => DockSnapContext) | null): () => void {
+    hostDockContextGetter = getter;
+    return () => {
+      if (hostDockContextGetter === getter) {
+        hostDockContextGetter = null;
+      }
+    };
+  },
+  getDockContext(movingKey: string): DockSnapContext {
+    if (hostDockContextGetter) return hostDockContextGetter(movingKey);
+    return DEFAULT_SHELL_VALUE.getLiveDockContext(movingKey);
   },
   registerAppTearOffHandler(
     handler:

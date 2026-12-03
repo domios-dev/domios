@@ -651,6 +651,7 @@ fn bundled_protection_install_uninstall_and_global_catalog_with_legacy_manifests
                     team_id: s.team_b.clone(),
                 }),
                 slug: "agent-office-3d".into(),
+                url: None,
             },
             7686,
         )

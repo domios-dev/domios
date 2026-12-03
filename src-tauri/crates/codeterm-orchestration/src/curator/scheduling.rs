@@ -187,7 +187,12 @@ fn reconcile_idle_loop(
     let window = state.window();
     let bound = now.saturating_add(window.delay(Some(u64::MAX)) * 1000);
     let first = now.saturating_add(window.delay(None) * 1000);
-    state.next_at = Some(state.next_at.unwrap_or(first).min(bound));
+    let next = state
+        .next_at
+        .filter(|next| state.manual_run_requested || *next > now)
+        .unwrap_or(first)
+        .min(bound);
+    state.next_at = Some(next);
 }
 
 #[cfg(test)]
@@ -350,8 +355,18 @@ impl CuratorSchedulingExt for ServiceContext {
                         )
                 });
             if ended.is_some() || now.saturating_sub(run.started_at) >= CURATOR_TIMEOUT_MS {
-                let deadline = now.saturating_sub(run.started_at) >= CURATOR_TIMEOUT_MS;
-                let reason = if deadline {
+                let restart_reconcile = ended.as_ref().is_some_and(|r| {
+                    r.status == CronRunStatus::Cancelled
+                        && r.cancel_reason
+                            == Some(
+                                codeterm_service_core::cron::store::CronCancelReason::RestartReconcile,
+                            )
+                });
+                let deadline =
+                    !restart_reconcile && now.saturating_sub(run.started_at) >= CURATOR_TIMEOUT_MS;
+                let reason = if restart_reconcile {
+                    "restart_reconcile"
+                } else if deadline {
                     "deadline"
                 } else {
                     "run_ended_without_finish"
@@ -362,7 +377,7 @@ impl CuratorSchedulingExt for ServiceContext {
                     tab_id: run.tab_id.clone(),
                     started_at: run.started_at,
                     ended_at: now,
-                    outcome: if deadline {
+                    outcome: if restart_reconcile || deadline {
                         codeterm_types::plan::CuratorOutcome::Partial
                     } else {
                         codeterm_types::plan::CuratorOutcome::Failed
@@ -383,10 +398,13 @@ impl CuratorSchedulingExt for ServiceContext {
                     loop_state.last_synthesis_group_close_at = run.synthesis_group_close_at;
                 }
                 loop_state.running = None;
-                loop_state.consecutive_failures += 1;
-                loop_state.fallback_reason = Some(CuratorFailure::ConsecutiveFailures);
+                if !restart_reconcile {
+                    loop_state.consecutive_failures += 1;
+                    loop_state.fallback_reason = Some(CuratorFailure::ConsecutiveFailures);
+                }
                 loop_state.last_real_round_at = Some(now);
-                loop_state.next_at = Some(now + loop_state.delay(None) * 1000);
+                let next = now.saturating_add(loop_state.delay(None) * 1000);
+                loop_state.next_at = Some(next);
                 let applied = self
                     .plan_store
                     .edit_curator_round(&plan.id, now, |p| {
@@ -402,7 +420,32 @@ impl CuratorSchedulingExt for ServiceContext {
                         .publish_internal("curator-reconcile", json!({"plan_id":plan.id}));
                     return Ok(());
                 }
+                if eligible && !waits_for_orchestrator(loop_state.fallback_reason) {
+                    if let Some(id) = &loop_state.cron_id {
+                        let existing = { cron.lock().get(id).cloned() };
+                        if let Some(mut job) = existing {
+                            if !cron.lock().is_job_running(&job.id)
+                                && (job.next_run != Some(next)
+                                    || job.next_occurrence_at != Some(next)
+                                    || !job.enabled)
+                            {
+                                job.enabled = true;
+                                job.next_run = Some(next);
+                                job.next_occurrence_at = Some(next);
+                                job.schedule = next.to_string();
+                                commit(cron, |_| {
+                                    Ok(Prepared::new(CronChange::Patch(job.clone()), ()))
+                                })
+                                .map_err(|e| e.to_string())?;
+                                self.wake_curator_schedule();
+                            }
+                        }
+                    }
+                }
                 self.journal_curator(&plan.id, &round);
+                self.emit_committed_plan_changed(&plan.id);
+                self.events
+                    .publish_internal("curator-reconcile", json!({"plan_id":plan.id}));
                 return Ok(());
             }
         }
@@ -436,6 +479,7 @@ impl CuratorSchedulingExt for ServiceContext {
                     if job.enabled {
                         job.enabled = false;
                         job.next_run = None;
+                        job.next_occurrence_at = None;
                         commit(cron, |_| {
                             Ok(Prepared::new(CronChange::Patch(job.clone()), ()))
                         })
@@ -454,9 +498,11 @@ impl CuratorSchedulingExt for ServiceContext {
                 .as_ref()
                 .is_some_and(|job| cron.lock().is_job_running(&job.id));
             if !job_running
-                && existing
-                    .as_ref()
-                    .is_none_or(|job| job.next_run != Some(next) || !job.enabled)
+                && existing.as_ref().is_none_or(|job| {
+                    job.next_run != Some(next)
+                        || job.next_occurrence_at != Some(next)
+                        || !job.enabled
+                })
             {
                 let workspace = plan
                     .team_id
@@ -494,6 +540,7 @@ impl CuratorSchedulingExt for ServiceContext {
                     if let Some(mut job) = existing.clone() {
                         job.enabled = true;
                         job.next_run = Some(next);
+                        job.next_occurrence_at = Some(next);
                         job.schedule = next.to_string();
                         Ok(Prepared::new(CronChange::Patch(job.clone()), job))
                     } else {

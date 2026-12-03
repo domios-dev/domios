@@ -121,6 +121,7 @@ fn descriptor_to_saved_app(
         description: desc.description.to_string(),
         icon: desc.icon.to_string(),
         open_handles: vec!["live_transcript".to_string()],
+        opens: Vec::new(),
         when: Vec::new(),
         cli: None,
         skill: None,

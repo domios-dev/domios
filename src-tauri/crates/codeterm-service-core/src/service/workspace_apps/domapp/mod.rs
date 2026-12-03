@@ -44,6 +44,8 @@ pub struct AppPackageMeta {
     pub entry: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<AppBackendSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,6 +77,8 @@ pub struct DomappManifest {
     pub entry: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<AppBackendSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -169,6 +173,8 @@ pub struct DomappImportPreview {
     pub entry: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

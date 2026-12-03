@@ -138,18 +138,13 @@ export function startTabSidebarDragOut(input: {
     );
     const overComposer = Boolean(composerMentionDropTarget(point, editors));
     const shellRect = cachedShellRect;
-    const storeSnap = surfaceWindowStore.get();
     const resolved = resolveTabSidebarDragOut({
       pointer: point,
       sidebarRight,
       shellRect,
       viewport: cachedVp,
       overComposer,
-      dock: {
-        splitWidth: storeSnap.splitWidth,
-        dockedCount: storeSnap.dockedRightOrder.length,
-        dockedRatios: storeSnap.dockedRightRatios,
-      },
+      dock: surfaceDragOverlayStore.getDockContext(`tab:${tabId}`),
       activeSnap: currentState.snap,
       floatingSize,
     });
@@ -235,8 +230,11 @@ export function startTabSidebarDragOut(input: {
       const surface = tabSurface(tabId);
       const vp = cachedVp;
       const shellRect = cachedShellRect;
-      if (snapshot.snap.kind === "dock-right") {
-        surfaceWindowStore.dockSurfaceRight(surface, workspaceId, snapshot.snap.position, vp);
+      if (snapshot.snap.kind === "dock" && !snapshot.snap.full) {
+        surfaceWindowStore.dockSurface(surface, workspaceId, snapshot.snap.zone, {
+          index: snapshot.snap.insertIndex,
+          viewport: vp,
+        });
       } else if (snapshot.snap.kind === "stick") {
         surfaceWindowStore.stickFloatingSurface(
           surface,

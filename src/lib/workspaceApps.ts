@@ -7,30 +7,37 @@ import {
   resolveWorkspaceAppsClient,
   setWorkspaceAppsClientOverride,
 } from "./workspaceAppsClient";
-import type {
-  ActiveAppInstance,
-  AppAlreadyRunningConflict,
-  AppScope,
-  AppsIndicator,
-  DropWorkspaceAppFilesResult,
-  ListAppsFilter,
-  OpenWorkspaceAppRequest,
-  RevealWorkspaceAppPathResult,
-  SaveWorkspaceAppRequest,
-  SavedWorkspaceApp,
-  WorkspaceAppInspectFramePayload,
-  WorkspaceAppInspectResultPayload,
-  WorkspaceAppStateResponse,
-  WorkspaceAppUpdatedEvent,
-  WorkspaceAppsChangedEvent,
-  WorkspaceAppsClientOverride,
-  WorkspaceAppsListResponse,
-  WorkspaceAppsSelection,
-  WorkspaceAppsSnapshot,
+import {
+  isSurfaceWorkspaceApp,
+  type ActiveAppInstance,
+  type AppAlreadyRunningConflict,
+  type AppScope,
+  type AppsIndicator,
+  type DropWorkspaceAppFilesResult,
+  type ListAppsFilter,
+  type OpenWorkspaceAppRequest,
+  type RevealWorkspaceAppPathResult,
+  type SaveWorkspaceAppRequest,
+  type SavedWorkspaceApp,
+  type WorkspaceAppInspectFramePayload,
+  type WorkspaceAppInspectResultPayload,
+  type WorkspaceAppStateResponse,
+  type WorkspaceAppUpdatedEvent,
+  type WorkspaceAppsChangedEvent,
+  type WorkspaceAppsClientOverride,
+  type WorkspaceAppsListResponse,
+  type WorkspaceAppsSelection,
+  type WorkspaceAppsSnapshot,
 } from "./workspaceAppsTypes";
 
 export * from "./workspaceAppsTypes";
 export { createWorkspaceAppsClient, normalizeAppPeerId } from "./workspaceAppsClient";
+export {
+  dockWorkspaceApp,
+  focusWorkspaceApp,
+  subscribeWorkspaceAppPlacement,
+  undockWorkspaceApp,
+} from "./workspaceAppsPlacement";
 export {
   applyWorkspaceAppOrder,
   mergeAppOrder,
@@ -220,6 +227,7 @@ export function partitionWorkspaceAppsByController(
   const ownerApps: ActiveAppInstance[] = [];
   const boundByTab = new Map<string, ActiveAppInstance[]>();
   for (const app of apps) {
+    if (isSurfaceWorkspaceApp(app)) continue;
     const scope = resolveAppScope(app);
     const controllerId = scope.kind === "tab" ? scope.tab_id : null;
     if (controllerId && (!tabSet || tabSet.has(controllerId))) {
@@ -748,6 +756,10 @@ export function peekAllActiveApps(peerId?: string | null): readonly ActiveAppIns
   const explicitPeerId = normalizeAppPeerId(peerId);
   const peerKey = explicitPeerId ?? currentPeerKey();
   return entries.get(entryKey(GLOBAL_ENTRY_ID, peerKey))?.snapshot.active ?? [];
+}
+
+export function upsertActiveWorkspaceApp(instance: ActiveAppInstance, peerId?: string | null): void {
+  upsertActiveInCache(instance, peerId);
 }
 
 export async function installWorkspaceApp(

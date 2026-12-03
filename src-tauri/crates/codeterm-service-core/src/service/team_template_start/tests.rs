@@ -247,6 +247,7 @@ fn preview_collapses_bundled_app_files_and_requires_new_grants_consent_for_comma
         entry: "index.html".into(),
         auto_open: false,
         open_handles: Vec::new(),
+        opens: Vec::new(),
         when: Vec::new(),
         cli: None,
         skill: None,

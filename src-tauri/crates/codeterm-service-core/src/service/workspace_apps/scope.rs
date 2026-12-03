@@ -240,7 +240,7 @@ pub fn resolve_launch_target(
     )
 }
 
-fn validate_caller_workspace(
+pub(super) fn validate_caller_workspace(
     mux: &MultiplexerState,
     caller_tab_id: Option<&str>,
     requested_workspace_id: Option<&str>,

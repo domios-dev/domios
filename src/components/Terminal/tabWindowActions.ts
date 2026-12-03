@@ -17,7 +17,7 @@ export function dockWorkspaceTabRight(
   workspaceId: string,
   position?: DockRightPosition,
 ): void {
-  surfaceWindowStore.dockSurfaceRight(tabSurface(tabId), workspaceId, position);
+  surfaceWindowStore.dockSurface(tabSurface(tabId), workspaceId, "right", { position });
   tabSurfaceFocusStore.requestFocus(tabId);
 }
 
@@ -35,7 +35,7 @@ export function returnWorkspaceTabToFull(
 }
 
 export function moveDockedWorkspaceTab(tabId: string, direction: DockMoveDirection): void {
-  surfaceWindowStore.moveDockedSurfaceRight(tabSurface(tabId), direction);
+  surfaceWindowStore.moveDockedSurfaceInZone(tabSurface(tabId), direction);
 }
 
 export function activateSidebarTab(

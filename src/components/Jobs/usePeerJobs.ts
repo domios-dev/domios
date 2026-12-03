@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DEV_BUILD } from "../../lib/devBuild";
+import { peerEventRail } from "../../lib/peerEventRail";
 import type { TransportClient } from "../../lib/transportClient";
 import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { readPeerJobs, type PeerJobsData } from "./peerJobsData";
@@ -10,6 +11,12 @@ export function usePeerJobs(peerId: string, online: boolean, clientForPeer: (pee
   const userRefresh = useRef(false);
   const refresh = useCallback(() => { userRefresh.current = true; setRevision((value) => value + 1); }, []);
   const refreshAfterAction = useCallback(() => { userRefresh.current = false; setRevision((value) => value + 1); }, []);
+  useEffect(() => {
+    if (!online) return;
+    return peerEventRail.observe(peerId, (event) => {
+      if (event.type === "cron-run-finished" || event.type === "reconcile") refreshAfterAction();
+    });
+  }, [peerId, online, refreshAfterAction]);
   useEffect(() => {
     if (!online) {
       setState((current) => ({

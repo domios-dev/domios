@@ -11,7 +11,7 @@ import {
   clampFloatingRectForAnchor,
   DEFAULT_VIEWPORT,
   RIGHT_DOCK_SNAP_EDGE_PX,
-  type DockRightPosition,
+  type DockZone,
   type FloatingSurfaceRect,
   type FloatingWindowState,
   type ShellBounds,
@@ -55,7 +55,8 @@ export interface UseTabWindowDragOptions {
   floating: FloatingWindowState;
   surfaceNodeRef: RefObject<HTMLDivElement | null>;
   getShellBounds: () => ShellBounds;
-  onDockRight: (position?: DockRightPosition) => void;
+  getLiveDockContext: (movingKey: string) => DockSnapContext;
+  onDockToZone: (zone: DockZone, insertIndex?: number) => void;
   onStickFloating: (rect: FloatingSurfaceRect, anchor: StickyEdgeAnchor) => void;
   onBringToFront: () => void;
   onSnapPreviewChange: (snap: EdgeSnapResult) => void;
@@ -69,7 +70,8 @@ export function useTabWindowDrag({
   floating,
   surfaceNodeRef,
   getShellBounds,
-  onDockRight,
+  getLiveDockContext,
+  onDockToZone,
   onStickFloating,
   onBringToFront,
   onSnapPreviewChange,
@@ -79,6 +81,8 @@ export function useTabWindowDrag({
   const cleanupRef = useRef<(() => void) | null>(null);
   const getShellBoundsRef = useRef(getShellBounds);
   getShellBoundsRef.current = getShellBounds;
+  const getLiveDockContextRef = useRef(getLiveDockContext);
+  getLiveDockContextRef.current = getLiveDockContext;
 
   useEffect(() => {
     return () => {
@@ -88,13 +92,8 @@ export function useTabWindowDrag({
   }, []);
 
   const readLiveDockContext = useCallback((): DockSnapContext => {
-    const snap = surfaceWindowStore.get();
-    return {
-      splitWidth: snap.splitWidth,
-      dockedCount: snap.dockedRightOrder.length,
-      dockedRatios: snap.dockedRightRatios,
-    };
-  }, []);
+    return getLiveDockContextRef.current(`tab:${tabId}`);
+  }, [tabId]);
 
   const handleHeaderPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
@@ -312,8 +311,8 @@ export function useTabWindowDrag({
             })
           : NO_SNAP;
 
-        if (snap.kind === "dock-right") {
-          onDockRight(snap.position);
+        if (snap.kind === "dock" && !snap.full) {
+          onDockToZone(snap.zone, snap.insertIndex);
         } else if (snap.kind === "stick") {
           onStickFloating(snap.rect, snap.anchor);
         } else {
@@ -359,7 +358,7 @@ export function useTabWindowDrag({
       floating.y,
       mode,
       onBringToFront,
-      onDockRight,
+      onDockToZone,
       onInteractionChange,
       onSnapPreviewChange,
       onStickFloating,

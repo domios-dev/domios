@@ -90,7 +90,7 @@ Local account routes refuse Mesh. POST `/api/account/mesh/session-revoke {instal
 | Method | Path | Body | Description |
 |--------|------|------|-------------|
 | GET | `/api/secure-input/requests` | — | Local Owner only. List pending and recent owner-submitted secure input requests (typed metadata only, never values). |
-| POST | `/api/secure-input/requests` | `{machine?, target, kind, reason}` | Local Owner or authorized local Tab. Create a flow-bound secure input request for owner submission. |
+| POST | `/api/secure-input/requests` | `{machine?, target, kind, reason}` | Local Owner or authorized local Tab. Create a flow-bound secure input request for `vault:<NAME>`, `provider-login:<tab>`, `provider-key:<provider>`, or `plugin-input:<plugin-id>:<slot>`. Local `plugin-input` requests validate plugin trust (core/official), enabled state, declared slot, kind, and grant/handler readiness up front and return typed refusal codes on error. |
 | GET | `/api/secure-input/requests/{id}` | — | Local Owner or creating Tab. Read typed request status without exposing submitted values. |
 | POST | `/api/secure-input/requests/{id}/submit` | `{value}` | Strictly Local Owner only. Submit a secret value once for direct delivery to its declared consumer. |
 | POST | `/api/secure-input/requests/{id}/cancel` | `{}` | Local Owner or creating Tab. Cancel a pending secure input request. |
@@ -235,6 +235,7 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | GET | `/api/apps/local-origin` | — | Local owner only. Ensure and return the isolated loopback app-content origin. |
 | POST | `/api/apps/open` | `OpenWorkspaceAppRequest` | Open an ephemeral or saved Workspace App (static dir, loopback URL, or managed backend). |
 | POST | `/api/apps/launch` | `LaunchWorkspaceAppRequest` | Launch a new independent instance of a saved Workspace App slug in a scope. |
+| POST | `/api/apps/open-link` | `OpenAppLinkRequest` | Reuse or launch an installed Workspace App in the caller's scope and deliver `{object, payload?}` to its `open` (or explicit) handle (`404 app_not_available` with `install_hint` if unavailable). |
 | POST | `/api/apps/fork` | `ForkWorkspaceAppRequest` | Fork a directory-backed saved or bundled Workspace App into an editable local copy. |
 | POST | `/api/apps/export` | `DomappExportRequest` | Export a saved, core, or bundled Workspace App as a `.domapp` (`domios.package/1`) package to disk or inline base64. |
 | GET | `/api/apps/saved/{slug}/export` | `?workspace_id=` | Download a saved, core, or bundled Workspace App as a binary `.domapp` (`domios.package/1`) archive. |
@@ -250,6 +251,9 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | POST | `/api/apps/{app_id}/state` | `{state}` | Update the running app's JSON state snapshot. |
 | GET | `/api/apps/{app_id}/backend-logs` | `?tail=100` | Read bounded captured stdout/stderr lines (1..=200) from a managed backend. |
 | POST | `/api/apps/{app_id}/reload` | — | Bump app revision, trigger live reload, and restart any managed backend. |
+| POST | `/api/apps/{app_id}/dock` | `{zone}` | Dock controlled app into `top`, `right`, `bottom`, or `bottom-right` (reopens collapsed zone; owner UI unrestricted). |
+| POST | `/api/apps/{app_id}/undock` | `{target}` | Undock controlled app to `tab` or `floating` without reload. |
+| POST | `/api/apps/{app_id}/focus` | — | Focus controlled app (reopening collapsed dock zone if hidden). |
 | POST | `/api/apps/{app_id}/reveal-path` | `{path}` | Local owner only (refuses agents and Mesh). Validate and canonicalize a file path strictly inside the app instance's own roots for host-side OS reveal. |
 | POST | `/api/apps/{app_id}/drop-files` | `{paths, drop_id?, max_bytes?}` | Local owner only (refuses agents and Mesh). Copy dropped OS files off the async runtime into the app's import inbox with unique names, size-cap enforcement, and progress events. |
 | DELETE | `/api/apps/{app_id}` | — | Close a running app instance and stop its managed backend. |
@@ -295,4 +299,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 270 -->
+<!-- revision: 271 -->

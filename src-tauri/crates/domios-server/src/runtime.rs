@@ -639,6 +639,10 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
     }
     surfaces.wait();
     running.service.revoke_all_tab_credentials();
+    let stopped_plugin_execs = codeterm_service_core::plugin::shutdown_plugin_execs();
+    if stopped_plugin_execs > 0 {
+        log::info!("[shutdown] stopped {stopped_plugin_execs} plugin exec process tree(s)");
+    }
     let stopped_git = codeterm_plugins::stop_live_git_children();
     if stopped_git > 0 {
         log::info!(

@@ -5,16 +5,19 @@ pub mod canvas_boards;
 pub mod capabilities;
 pub mod core_apps;
 pub mod core_prompt;
+pub mod deep_link;
 pub mod domapp;
 pub mod drop_inbox;
 pub mod fork;
 pub mod inspect;
+mod placement;
 mod plugin_apps;
 pub mod registry;
 mod registry_ops;
 pub mod reveal;
 pub mod scope;
 pub mod store;
+pub mod surface_apps;
 pub(crate) mod team_apps;
 pub mod types;
 pub mod validation;
@@ -38,13 +41,16 @@ pub use registry::WorkspaceAppsRegistry;
 pub use reveal::{admit_reveal_path, AppRevealRoots, RevealPathError};
 pub use types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
-    AppForkProvenance, AppImportProvenance, AppScope, BindWorkspaceAppRequest, CapabilityAppEntry,
-    CoreAppAudience, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse, InstallWorkspaceAppRequest,
-    LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
-    SaveWorkspaceAppRequest, SaveWorkspaceAppResponse, SavedWorkspaceApp,
-    SetWorkspaceAppOpenHandlesRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
-    WorkspaceAppBackendLogsResponse, WorkspaceAppError, WorkspaceAppSource,
-    WorkspaceAppStateResponse, WorkspaceAppsSnapshot, WORKSPACE_APP_PROTOCOL_VERSION,
+    AppDockZone, AppForkProvenance, AppImportProvenance, AppScope, AppUndockTarget,
+    BindWorkspaceAppRequest, CapabilityAppEntry, CoreAppAudience, DockWorkspaceAppRequest,
+    ForkWorkspaceAppRequest, ForkWorkspaceAppResponse, InstallWorkspaceAppRequest,
+    LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenAppLinkResponse,
+    OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
+    SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
+    UndockWorkspaceAppRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
+    WorkspaceAppBackendLogsResponse, WorkspaceAppError, WorkspaceAppPlacementResponse,
+    WorkspaceAppSource, WorkspaceAppStateResponse, WorkspaceAppsSnapshot, DEFAULT_OPEN_LINK_HANDLE,
+    WORKSPACE_APP_PROTOCOL_VERSION,
 };
 
 impl super::ServiceContext {

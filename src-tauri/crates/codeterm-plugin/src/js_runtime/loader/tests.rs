@@ -921,3 +921,69 @@ fn loader_refuses_false_and_omitted_host_io_jobs_before_evaluation() {
         assert!(outcomes.iter().any(|outcome| matches!(outcome, LoadOutcome::Skipped { reason, .. } if reason.contains("hostIoJobs") && !reason.contains("legacy bundle evaluated"))));
     }
 }
+
+#[test]
+fn official_plugins_channel_record_accepts_only_official_channel_and_safe_paths() {
+    let record = |id: &str, kind: &str, channel: &str, path: &str| {
+        serde_json::json!({
+            "id": id,
+            "source": { "kind": kind, "channel": channel, "path": path }
+        })
+    };
+    let official_url = Some("https://github.com/domios-dev/domios-plugins.git");
+    assert!(official_plugins_channel_record(
+        "telegram-client",
+        &record(
+            "telegram-client",
+            "channel",
+            "codeterm-plugins",
+            "plugins/telegram-client"
+        ),
+        official_url,
+    ));
+    assert!(!official_plugins_channel_record(
+        "telegram-client",
+        &record("other-id", "channel", "codeterm-plugins", "telegram-client"),
+        official_url,
+    ));
+    assert!(!official_plugins_channel_record(
+        "telegram-client",
+        &record(
+            "telegram-client",
+            "dir",
+            "codeterm-plugins",
+            "telegram-client"
+        ),
+        official_url,
+    ));
+    assert!(!official_plugins_channel_record(
+        "telegram-client",
+        &record(
+            "telegram-client",
+            "channel",
+            "third-party",
+            "telegram-client"
+        ),
+        official_url,
+    ));
+    assert!(!official_plugins_channel_record(
+        "telegram-client",
+        &record(
+            "telegram-client",
+            "channel",
+            "codeterm-plugins",
+            "../escape"
+        ),
+        official_url,
+    ));
+    assert!(!official_plugins_channel_record(
+        "telegram-client",
+        &record(
+            "telegram-client",
+            "channel",
+            "codeterm-plugins",
+            "telegram-client"
+        ),
+        Some("https://evil.example/domios-plugins.git"),
+    ));
+}
