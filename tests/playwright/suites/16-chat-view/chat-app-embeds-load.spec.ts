@@ -1,7 +1,7 @@
 /**
  * WHAT: Chat `<ds-app>` embed load, scroll, streaming, multi-tab cap, and live-progress throttle oracle.
  * WHY: Dozens of embeds and ticking status cards must never stall chat scrolling, jump layout, or leak renderers.
- * ORACLE: <=3 live iframes globally, baseline 0 after scroll-away, 0px reload height delta, <=2 Hz live updates, no long tasks >100ms.
+ * ORACLE: <=6 live iframes globally, baseline 0 after scroll-away, 0px reload height delta, <=2 Hz live updates, no long tasks >100ms.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -14,7 +14,7 @@ const TAB_COUNT = 3;
 const TOTAL_MESSAGES = 200;
 const EMBED_COUNT = 60;
 const LIVE_PROGRESS_COUNT = 10;
-const MAX_LIVE_CAP = 3;
+const MAX_LIVE_CAP = 6;
 
 interface EmbedStatsSnapshot {
   manager: {
@@ -234,7 +234,7 @@ async function scrollChatSmoothly(
   );
 }
 
-test("@perf 200 messages / 60 embeds across 2 apps and 3 tabs hold cap=3, unload to baseline 0, and avoid jumps or leaks", async ({
+test("@perf 200 messages / 60 embeds across 2 apps and 3 tabs hold cap=6, unload to baseline 0, and avoid jumps or leaks", async ({
   api,
   webBrowser,
   tabCleanup,

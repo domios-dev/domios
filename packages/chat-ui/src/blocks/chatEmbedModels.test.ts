@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   computeReservedEmbedHeight,
-  formatEmbedParamSummary,
   resetEmbedParamValidationCache,
   resolveEmbedHeightBounds,
   sanitizeEmbedSnapshot,
@@ -10,7 +9,12 @@ import {
   validateEmbedParamsMemoized,
   type AppEmbedSpec,
 } from "./chatEmbedParams";
-import { createChatEmbedManager } from "./chatEmbedManager";
+import { createChatEmbedManager, DEFAULT_MAX_LIVE_EMBEDS } from "./chatEmbedManager";
+import {
+  formatHumanEmbedSummary,
+  resolveEmbedHeaderStatus,
+  resolveEmbedPlaceholderContent,
+} from "./chatEmbedPresentation";
 import { createEmbedActionController, type EmbedOpenAppRequest } from "./chatEmbedActionModel";
 import {
   buildChatEmbedUrl,
@@ -81,10 +85,6 @@ test("chatEmbedParams validates bounded schemas, clamps heights, memoizes per bl
   assert.equal(computeReservedEmbedHeight(bounds, 500, null), 360);
   assert.equal(computeReservedEmbedHeight(bounds, 50, null), 140);
   assert.equal(computeReservedEmbedHeight(bounds, 180, 290), 290);
-  assert.equal(
-    formatEmbedParamSummary({ ids: ["S01", "S02", "S03"], project: "teaser" }),
-    "ids: S01, S02, S03 · project: teaser",
-  );
 
   // Memoization: schema validation runs once per (segment id + raw attr string, schema).
   resetEmbedParamValidationCache();
@@ -138,21 +138,208 @@ test("chatEmbedParams validates bounded schemas, clamps heights, memoizes per bl
   assert.equal(svgData?.thumbnailUrl, undefined);
 });
 
-test("chatEmbedManager enforces global cap=3 across tabs, LRU unload, and 0px height delta on reload", () => {
-  const manager = createChatEmbedManager({ maxLive: 3 });
+test("resolveEmbedHeaderStatus omits Active/Idle slot states and shows status only when loading or owner action is needed", () => {
+  const base = {
+    hasHost: true,
+    resolvedStatus: "ready" as const,
+    readOnly: false,
+    canLaunch: true,
+    isLive: true,
+    bridgeReady: true,
+    evictionReason: null,
+  };
+
+  // Live & ready: no status badge at all (no Active/Live).
+  assert.equal(resolveEmbedHeaderStatus(base), null);
+
+  // Live & still booting iframe: brief Loading… status.
+  assert.deepEqual(resolveEmbedHeaderStatus({ ...base, bridgeReady: false }), {
+    tone: "muted",
+    label: "Loading…",
+  });
+
+  // Catalog loading: Loading…
+  assert.deepEqual(resolveEmbedHeaderStatus({ ...base, resolvedStatus: "loading", isLive: false }), {
+    tone: "muted",
+    label: "Loading…",
+  });
+
+  // Placeholder states (cap overflow, offscreen, scrolling, background tab): never Idle/Snapshot.
+  for (const evictionReason of ["cap_lru", "offscreen", "scrolling", "background_tab", null] as const) {
+    assert.equal(
+      resolveEmbedHeaderStatus({ ...base, isLive: false, bridgeReady: false, evictionReason }),
+      null,
+      `evictionReason=${String(evictionReason)} must not show a header badge`,
+    );
+  }
+
+  // Ready timeout: Couldn't load · Retry.
+  assert.deepEqual(
+    resolveEmbedHeaderStatus({ ...base, isLive: false, bridgeReady: false, evictionReason: "ready_timeout" }),
+    { tone: "warn", label: "Couldn't load", action: { kind: "retry", label: "Retry" } },
+  );
+
+  // Stopped app: App stopped · Launch when interactive, App stopped when read-only.
+  assert.deepEqual(
+    resolveEmbedHeaderStatus({ ...base, resolvedStatus: "stopped", isLive: false, bridgeReady: false }),
+    { tone: "muted", label: "App stopped", action: { kind: "launch", label: "Launch" } },
+  );
+  assert.deepEqual(
+    resolveEmbedHeaderStatus({ ...base, resolvedStatus: "stopped", readOnly: true, isLive: false, bridgeReady: false }),
+    { tone: "muted", label: "App stopped" },
+  );
+
+  // Error states needing owner attention.
+  assert.deepEqual(
+    resolveEmbedHeaderStatus({ ...base, resolvedStatus: "backend_unavailable", isLive: false }),
+    { tone: "warn", label: "Couldn't load" },
+  );
+  assert.deepEqual(
+    resolveEmbedHeaderStatus({ ...base, resolvedStatus: "unknown_view", isLive: false }),
+    { tone: "warn", label: "Couldn't load" },
+  );
+  assert.deepEqual(
+    resolveEmbedHeaderStatus({ ...base, resolvedStatus: "invalid_params", isLive: false }),
+    { tone: "warn", label: "Couldn't load" },
+  );
+  assert.deepEqual(
+    resolveEmbedHeaderStatus({ ...base, resolvedStatus: "not_installed", isLive: false }),
+    { tone: "muted", label: "Not installed" },
+  );
+
+  // Standalone preview without host: no badge.
+  assert.equal(resolveEmbedHeaderStatus({ ...base, hasHost: false }), null);
+});
+
+test("formatHumanEmbedSummary and resolveEmbedPlaceholderContent never leak raw params and prefer frozen snapshots", () => {
+  // Real Video Studio params: extracts clean human label "Shot S05", strips raw slugs & jobId.
+  assert.equal(
+    formatHumanEmbedSummary({ project: "domios-demo", jobId: "gen_s05", shotId: "S05" }),
+    "Shot S05",
+  );
+  assert.equal(
+    formatHumanEmbedSummary({ project: "domios-demo", shotId: "S01", takes: ["t1", "t2"] }),
+    "Shot S01",
+  );
+
+  // Human display strings like "Night Skyline" render cleanly.
+  assert.equal(
+    formatHumanEmbedSummary({ title: "Night Skyline" }),
+    "Night Skyline",
+  );
+  assert.equal(
+    formatHumanEmbedSummary({ project: "Night Skyline", shotId: "S05" }),
+    "Night Skyline · Shot S05",
+  );
+
+  // Opaque IDs / slugs / technical keys fall back to omitting (never "key: value").
+  assert.equal(formatHumanEmbedSummary({ boardId: "brd_42" }), "");
+  assert.equal(formatHumanEmbedSummary({ project: "domios-demo", jobId: "gen_s05" }), "");
+  assert.equal(formatHumanEmbedSummary({ project: "domios-demo", ids: ["S01", "S03"] }), "");
+  assert.equal(formatHumanEmbedSummary({ project: "domios-demo", startSec: 0, endSec: 18 }), "");
+  assert.equal(formatHumanEmbedSummary({ series: "p95", window: "1h" }), "");
+
+  // Manifest-supplied display summary (template or static) and schema property title take precedence.
+  assert.equal(
+    formatHumanEmbedSummary(
+      { project: "domios-demo", shotId: "S05" },
+      { summary: "Shot {shotId} · Night Skyline" },
+    ),
+    "Shot S05 · Night Skyline",
+  );
+  // Incomplete manifest template falls back safely without leaking raw "{missing}".
+  assert.equal(
+    formatHumanEmbedSummary(
+      { shotId: "S05" },
+      { summary: "Project {projectTitle} · {shotId}" },
+    ),
+    "Shot S05",
+  );
+  assert.equal(
+    formatHumanEmbedSummary(
+      { scene: "S02" },
+      { params: { type: "object", properties: { scene: { type: "string", title: "Scene" } } } },
+    ),
+    "Scene S02",
+  );
+
+  // Placeholder content decision: calm card without snapshot, quiet "Show" only when capped.
+  const calmOverflow = resolveEmbedPlaceholderContent({
+    viewTitle: "Render progress",
+    snapshot: null,
+    humanSummary: "Shot S05",
+    capped: true,
+  });
+  assert.deepEqual(calmOverflow, {
+    mode: "calm",
+    title: "Render progress",
+    status: null,
+    summary: "Shot S05",
+    progress: null,
+    thumbnailUrl: null,
+    showActionLabel: "Show",
+  });
+
+  // Opaque-only params omit summary cleanly (no raw params, no internal copy).
+  const calmOmitted = resolveEmbedPlaceholderContent({
+    viewTitle: "Shots",
+    snapshot: null,
+    humanSummary: "",
+    capped: false,
+  });
+  assert.deepEqual(calmOmitted, {
+    mode: "calm",
+    title: "Shots",
+    status: null,
+    summary: null,
+    progress: null,
+    thumbnailUrl: null,
+    showActionLabel: null,
+  });
+
+  // Frozen snapshot from embedState takes precedence over calm fallback.
+  const frozen = resolveEmbedPlaceholderContent({
+    viewTitle: "Render progress",
+    snapshot: {
+      status: "Rendering · 64%",
+      summary: "Night Skyline · ~1m left",
+      progress: 64,
+      thumbnailUrl: "http://127.0.0.1:49000/apps/app_1/thumb.jpg",
+      updatedAt: 1000,
+    },
+    humanSummary: "Shot S05",
+    capped: true,
+  });
+  assert.deepEqual(frozen, {
+    mode: "snapshot",
+    title: "Render progress",
+    status: "Rendering · 64%",
+    summary: "Night Skyline · ~1m left",
+    progress: 64,
+    thumbnailUrl: "http://127.0.0.1:49000/apps/app_1/thumb.jpg",
+    showActionLabel: "Show",
+  });
+});
+
+test("chatEmbedManager enforces default global cap=6 across tabs, LRU unload, and 0px height delta on reload", () => {
+  assert.equal(DEFAULT_MAX_LIVE_EMBEDS, 6);
+  const manager = createChatEmbedManager();
   const bounds = resolveEmbedHeightBounds({ min: 160, max: 400, default: 240 });
 
   manager.setTabActive("tab-a", true);
   manager.setTabActive("tab-b", true);
 
-  for (let i = 1; i <= 4; i += 1) {
+  // 3-4 (up to 6) stacked embeds are all live simultaneously; the 7th overflows with cap_lru.
+  for (let i = 1; i <= 7; i += 1) {
     manager.register({ slotKey: `tab-a:e${i}`, tabId: "tab-a", bounds });
     manager.setVisible(`tab-a:e${i}`, true);
   }
 
-  assert.equal(manager.getStats().liveCount, 3);
-  assert.equal(manager.getSlot("tab-a:e4")?.lifecycle, "placeholder");
-  assert.equal(manager.getSlot("tab-a:e4")?.evictionReason, "cap_lru");
+  assert.equal(manager.getStats().liveCount, 6);
+  assert.equal(manager.getSlot("tab-a:e4")?.lifecycle, "live");
+  assert.equal(manager.getSlot("tab-a:e6")?.lifecycle, "live");
+  assert.equal(manager.getSlot("tab-a:e7")?.lifecycle, "placeholder");
+  assert.equal(manager.getSlot("tab-a:e7")?.evictionReason, "cap_lru");
 
   // One-time initial resize locks and remembers height; subsequent resizes are ignored.
   assert.equal(manager.acceptResize("tab-a:e1", 310), true);
@@ -160,17 +347,18 @@ test("chatEmbedManager enforces global cap=3 across tabs, LRU unload, and 0px he
   assert.equal(manager.acceptResize("tab-a:e1", 380), false);
   assert.equal(manager.getSlot("tab-a:e1")?.reservedHeightPx, 310);
 
-  // Explicit click on capped e4 promotes it and LRU-evicts oldest (e1).
-  manager.requestLoad("tab-a:e4");
-  assert.equal(manager.getStats().liveCount, 3);
-  assert.equal(manager.getSlot("tab-a:e4")?.lifecycle, "live");
+  // Explicit Show click on capped e7 promotes it and LRU-evicts oldest (e1).
+  manager.requestLoad("tab-a:e7");
+  assert.equal(manager.getStats().liveCount, 6);
+  assert.equal(manager.getSlot("tab-a:e7")?.lifecycle, "live");
   assert.equal(manager.getSlot("tab-a:e1")?.lifecycle, "placeholder");
+  assert.equal(manager.getSlot("tab-a:e1")?.evictionReason, "cap_lru");
   assert.equal(manager.getSlot("tab-a:e1")?.reservedHeightPx, 310);
 
   // Switching away from tab-a immediately unloads all tab-a iframes.
   manager.setTabActive("tab-a", false);
   assert.equal(manager.getStats().liveCount, 0);
-  assert.equal(manager.getSlot("tab-a:e4")?.evictionReason, "background_tab");
+  assert.equal(manager.getSlot("tab-a:e7")?.evictionReason, "background_tab");
 
   // Tab-b uses freed global budget.
   manager.register({ slotKey: "tab-b:b1", tabId: "tab-b", bounds });
@@ -180,8 +368,9 @@ test("chatEmbedManager enforces global cap=3 across tabs, LRU unload, and 0px he
   // Returning to tab-a reloads e1 at exact remembered 310px height (0px jump).
   manager.setTabActive("tab-b", false);
   manager.setTabActive("tab-a", true);
-  manager.setVisible("tab-a:e2", false);
-  manager.setVisible("tab-a:e3", false);
+  for (let i = 2; i <= 7; i += 1) {
+    manager.setVisible(`tab-a:e${i}`, false);
+  }
   manager.setVisible("tab-a:e1", true);
   assert.equal(manager.getSlot("tab-a:e1")?.lifecycle, "live");
   assert.equal(manager.getSlot("tab-a:e1")?.reservedHeightPx, 310);

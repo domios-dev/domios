@@ -414,3 +414,111 @@ test("AppEmbedBlock delivers interactive actions as clean owner bubble + collaps
     await view.close();
   }
 });
+
+test("AppEmbedBlock hides Active/Idle header badges, renders human overflow cards without raw params, and promotes on Show", async () => {
+  const view = await mount();
+  const manager = createChatEmbedManager({ maxLive: 2 });
+  const renderProgressView: AppEmbedSpec = {
+    id: "render-progress",
+    title: "Render progress",
+    route: "/embed/render-progress",
+    live: true,
+    params: {
+      type: "object",
+      required: ["jobId"],
+      properties: {
+        project: { type: "string", minLength: 1 },
+        jobId: { type: "string", minLength: 1 },
+        shotId: { type: "string", minLength: 1 },
+      },
+      additionalProperties: false,
+    },
+    height: { min: 140, max: 280, default: 180 },
+    open_object: "shotId",
+  };
+  const catalog = makeCatalog({
+    active: [
+      ...makeCatalog().active,
+      {
+        app_id: "app_studio_1",
+        slug: "video-studio",
+        title: "Video Studio",
+        scope: { kind: "general" },
+        embeds: [renderProgressView],
+        serve_url: "http://127.0.0.1:49000/apps/app_studio_1/index.html",
+        revision: 1,
+      },
+    ],
+  });
+  const host = makeHost(catalog, { manager });
+
+  const content = [
+    '<ds-app app="canvas" view="board" params=\'{"boardId":"brd_1"}\' />',
+    "",
+    '<ds-app app="metrics-widget" view="sparkline" params=\'{"series":"p95"}\' />',
+    "",
+    '<ds-app app="video-studio" view="render-progress" params=\'{"project":"domios-demo","jobId":"gen_s05","shotId":"S05"}\' />',
+  ].join("\n");
+
+  try {
+    await view.render(
+      <ChatBlockHostProvider value={host}>
+        <MessagePartsContext.Provider value={{ id: "msg-overflow", source: content }}>
+          <MessageBubble message={{ id: "msg-overflow", type: "assistant", content }} streaming={false} />
+        </MessagePartsContext.Provider>
+      </ChatBlockHostProvider>,
+    );
+
+    const viewports = Array.from(view.host.querySelectorAll<HTMLElement>('[data-testid="ds-app-viewport"]'));
+    assert.equal(viewports.length, 3);
+
+    await act(async () => {
+      for (const vp of viewports) FakeIntersectionObserver.trigger(vp, true);
+    });
+
+    // First two are live; while booting they show Loading…, then once domios:ready arrives no badge at all.
+    const frames = Array.from(view.host.querySelectorAll<HTMLIFrameElement>("iframe[data-ds-app-embed]"));
+    assert.equal(frames.length, 2);
+    const canvasSection = view.host.querySelector<HTMLElement>('[data-ds-app="canvas"]')!;
+    assert.equal(canvasSection.querySelector('[data-testid="ds-app-status"]')?.textContent, "Loading…");
+
+    const fakeCanvasWin = { postMessage() {} } as unknown as Window;
+    Object.defineProperty(frames[0], "contentWindow", { value: fakeCanvasWin, configurable: true });
+    await act(async () => {
+      const evt = new (browser.MessageEvent as unknown as typeof MessageEvent)("message", {
+        origin: "http://127.0.0.1:49000",
+        source: fakeCanvasWin,
+        data: { protocol: EMBED_APP_PROTOCOL, type: "domios:ready" },
+      });
+      browser.dispatchEvent(evt);
+    });
+    assert.equal(canvasSection.querySelector('[data-testid="ds-app-status"]'), null);
+
+    // Third card is cap-overflowed: no header status (no Idle), no raw params, shows view title + "Shot S05" + quiet "Show".
+    const studioSection = view.host.querySelector<HTMLElement>('[data-ds-app="video-studio"]')!;
+    assert.equal(studioSection.querySelector('[data-testid="ds-app-status"]'), null);
+    const placeholder = studioSection.querySelector<HTMLElement>('[data-testid="ds-app-placeholder"]')!;
+    assert.ok(placeholder);
+    assert.ok(placeholder.textContent?.includes("Render progress"));
+    assert.ok(placeholder.textContent?.includes("Shot S05"));
+    assert.ok(placeholder.textContent?.includes("Show"));
+    assert.equal(placeholder.textContent?.includes("domios-demo"), false);
+    assert.equal(placeholder.textContent?.includes("gen_s05"), false);
+    assert.equal(placeholder.textContent?.includes("jobId:"), false);
+    assert.equal(placeholder.textContent?.includes("Load view"), false);
+
+    // Clicking Show promotes the overflow card and LRU-evicts the oldest live embed (canvas).
+    const showBtn = studioSection.querySelector<HTMLButtonElement>('[data-testid="ds-app-load-btn"]')!;
+    assert.ok(showBtn);
+    await act(async () => showBtn.click());
+    assert.ok(studioSection.querySelector("iframe[data-ds-app-embed]"));
+    assert.equal(canvasSection.querySelector("iframe[data-ds-app-embed]"), null);
+    assert.equal(canvasSection.querySelector('[data-testid="ds-app-status"]'), null);
+    // Evicted canvas card has only opaque boardId -> omits summary (no "boardId: brd_1").
+    const canvasPlaceholder = canvasSection.querySelector<HTMLElement>('[data-testid="ds-app-placeholder"]')!;
+    assert.equal(canvasPlaceholder.textContent?.includes("brd_1"), false);
+    assert.equal(canvasPlaceholder.textContent?.includes("boardId"), false);
+  } finally {
+    await view.close();
+  }
+});

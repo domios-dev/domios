@@ -16,6 +16,7 @@ export interface AppEmbedSpec {
   id: string;
   title: string;
   description?: string | null;
+  summary?: string | null;
   route: string;
   params?: Record<string, unknown> | null;
   height?: AppEmbedHeightSpec | null;
@@ -265,29 +266,6 @@ export function validateEmbedParamsMemoized(
 
 export function resetEmbedParamValidationCache(): void {
   paramValidationCache = new WeakMap<Record<string, unknown>, Map<string, EmbedParamValidationResult>>();
-}
-
-function formatSummaryValue(value: unknown): string {
-  if (typeof value === "string") return value.length > 36 ? `${value.slice(0, 35)}…` : value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) {
-    const shown = value.slice(0, 4).map((item) => (typeof item === "string" || typeof item === "number" ? String(item) : "…"));
-    return value.length > 4 ? `${shown.join(", ")} +${value.length - 4}` : shown.join(", ");
-  }
-  if (isPlainObject(value)) return `{${Object.keys(value).slice(0, 3).join(", ")}}`;
-  return "";
-}
-
-/** Builds a compact, generic param summary for fallback cards (e.g. `ids: S01, S03`). */
-export function formatEmbedParamSummary(params: Record<string, unknown>): string {
-  const parts: string[] = [];
-  for (const [key, value] of Object.entries(params)) {
-    if (parts.length >= 3) break;
-    const formatted = formatSummaryValue(value);
-    if (formatted) parts.push(`${key}: ${formatted}`);
-  }
-  const joined = parts.join(" · ");
-  return joined.length > 140 ? `${joined.slice(0, 139)}…` : joined;
 }
 
 function isAllowedThumbnailUrl(raw: string, allowedOrigin: string | null): boolean {

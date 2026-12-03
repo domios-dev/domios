@@ -126,6 +126,7 @@ Declare an optional `"embeds"` array (up to **16** views per app) in `domios-app
 | `id` | Yes | Unique within the app, matching `^[a-z0-9][a-z0-9_-]{0,63}$`. |
 | `title` | Yes | `1..=120` non-control characters. |
 | `description` | No | `1..=240` non-control characters; shown in `domios app embeds <slug>` and fallback cards. |
+| `summary` | No | Optional human-readable display summary (or `{param}` template) shown on overflow/fallback cards instead of raw params. |
 | `route` | Yes | Relative path starting with `/`, `<= 256` chars, no `..`, `\`, `\0`, control chars, or `//`. |
 | `params` | No | Bounded JSON Schema object (`<= 16 KiB` serialized): `type: "object"`, `properties`, `required`, `enum`, `const`, `minLength`, `maxLength`, `minimum`, `maximum`, `minItems`, `maxItems`, `items`, `pattern`, `additionalProperties`, `default`, `description`. Omitting accepts any bounded JSON object (`<= 4 KiB`). |
 | `height` | No | `{ min?, max?, default? }` in CSS px, clamped to host bounds **`80..=640`**. `default` defaults to `clamp(260, min, max)`. |
@@ -186,11 +187,11 @@ Call `window.domios.ready()` once mounted (within 10s), and subscribe to `--ct-*
 ## 4. Lifecycle, Budget & Live Status Rules
 
 ### Global Embed Manager (All Chat Tabs)
-- **Global live cap:** at most **3 live embed iframes** across all open chat tabs combined.
+- **Global live cap:** at most **6 live embed iframes** across all open chat tabs combined, so 3–4+ stacked embeds in one reply remain live simultaneously when visible.
 - **Scroll-idle mounting (no timer polling):** embeds mount only when intersecting the viewport **and** the chat reports scroll idle (`!userScrolling` / `scrollend`). Fast flick-scrolling past dozens of embeds mounts nothing.
 - **Immediate teardown & LRU eviction:**
   - Scrolling an embed offscreen or switching to another chat tab (`active === false`) tears down its iframe immediately, freeing memory, network connections, and listeners, and leaves a static placeholder at the **exact reserved height**.
-  - When more than 3 embeds are visible simultaneously, the 3 most-recently-used embeds remain live; overflow cards offer a click-to-load button that LRU-evicts the oldest live embed.
+  - When more than 6 embeds are visible simultaneously, the 6 most-recently-used embeds remain live; overflow cards show the last frozen snapshot or a calm view card (never raw params) with a quiet **Show** click action that LRU-evicts the oldest live embed.
 - **Zero height jump:** height is locked to `clamp(block.height ?? view.height.default ?? 260, view.height.min, view.height.max)` (or the one-time accepted initial `resize()` snapshot, remembered per embed slot). Unloading and reloading on return produce **0 px** height delta.
 - **Expect teardown & remount:** embeds must hydrate cleanly from URL/params + app API on every mount without relying on long-lived iframe memory.
 
