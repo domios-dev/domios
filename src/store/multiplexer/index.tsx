@@ -84,6 +84,7 @@ import type { PeerEvent } from "../../lib/peerEventRail";
 import { usePeerStatusRail } from "./usePeerStatusRail";
 import { spawnFreshGeneralSession, type SessionLaunchIntent } from "../../lib/generalSession";
 import { usePairedWorkspaces } from "./usePairedWorkspaces";
+import { useSurfaceAppSync } from "./useSurfaceAppSync";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 
 import { isSnapshotRefusal, isStorageUnavailableError, muxStateEventAction, tabBootStageEventAction } from "./stateEvents";
@@ -376,6 +377,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   const pairedInventoryRef = useRef(pairedInventory);
   pairedInventoryRef.current = pairedInventory;
 
+  useSurfaceAppSync(tabs, reconciledRef.current);
   // Live telemetry leaves the controller signature unchanged, so a streaming snapshot never re-reads remote tabs.
   const remoteControllers = useMemo(() => remoteControllerSignature(state.tabs), [state.tabs]);
   const remoteControllersRef = useRef(remoteControllers);

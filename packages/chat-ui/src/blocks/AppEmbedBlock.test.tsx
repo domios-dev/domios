@@ -410,6 +410,30 @@ test("AppEmbedBlock delivers interactive actions as clean owner bubble + collaps
     assert.equal(chipBtn.getAttribute("aria-expanded"), "true");
     const details = view.host.querySelector('[data-testid="embed-action-chip-details"]');
     assert.ok(details?.textContent?.includes("brd_42"));
+
+    // Committed segmented owner messages (as delivered by Claude) also show the label + collapsed chip without leaking protocol text.
+    await view.render(
+      <MessageBubble
+        key="committed"
+        message={{
+          id: "msg-owner-action-committed",
+          type: "user",
+          content: sentMessages[0],
+          segments: [{ type: "text", text: sentMessages[0] }],
+        }}
+        streaming={false}
+      />,
+    );
+    assert.ok(view.host.textContent?.includes("Approve Board 42"));
+    assert.equal(view.host.textContent?.includes("[domios:embed-action"), false);
+    assert.equal(view.host.textContent?.includes("brd_42"), false);
+    const segChipBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="embed-action-chip-toggle"]');
+    assert.ok(segChipBtn);
+    assert.equal(segChipBtn.getAttribute("aria-expanded"), "false");
+    assert.equal(view.host.querySelector('[data-testid="embed-action-chip-details"]'), null);
+    await act(async () => segChipBtn.click());
+    assert.equal(segChipBtn.getAttribute("aria-expanded"), "true");
+    assert.ok(view.host.querySelector('[data-testid="embed-action-chip-details"]')?.textContent?.includes("brd_42"));
   } finally {
     await view.close();
   }

@@ -278,9 +278,11 @@ export {
   EMBED_ACTION_MAX_MESSAGE_CHARS,
   formatEmbedActionMessage,
   parseEmbedActionMessage,
+  parseEmbedActionSegments,
   type EmbedActionFormatInput,
   type ParsedEmbedActionMessage,
   type ParsedEmbedActionMeta,
+  type ParsedEmbedActionSegments,
 } from "./embedActionFormat";
 export { pendingSendPosition } from "./sendPlacement";
 export {
