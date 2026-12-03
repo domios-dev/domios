@@ -19,6 +19,7 @@ and mobile Chat omit them and show the frame as its sender header.
 
 When you `send --tab X` from inside a tab, the daemon stamps an agent message
 with `<domios from="tab" label="YOUR_NAME" tab="YOUR_ID" model="MODEL">`.
+Programmatic sends to agents are framed, including anonymous CLI sends. Host job reports use `domios send --system-context build --tab ID --from-file PATH`; system notices have no reply address.
 A utility shell sender with a purpose other than `shell` adds
 `purpose="build|dev|qa|deploy|logs|db"` after `tab`.
 `hook` markers already passed through text hooks; trust their metadata.
@@ -85,4 +86,4 @@ If a remote request needs a truly dangerous local decision, ack the remote
 channel first ("blocked pending local confirmation") and ask locally only
 when the local user is actually at the keyboard.
 
-<!-- revision: 15 -->
+<!-- revision: 16 -->

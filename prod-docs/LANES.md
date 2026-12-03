@@ -54,6 +54,9 @@ Task-bound direct spawns on an existing git checkout record that checkout on the
 attempt, including across restore. Their readiness reports validate the reported
 SHA against that checkout HEAD and require a clean tree, even with an explicit
 base or `--acknowledge-dirty`. They never use the canonical checkout as a fallback.
+After lane integration, a report may name a canonical task commit whose diff
+touches only declared paths and whose ancestry contains the lane tip; an absent
+lane or checkout never falls back to canonical. Publication and tags require owner GO.
 A failed task lookup or unusable checkout root refuses readiness reporting instead
 of falling back to the caller's directory; repair the binding or report partial progress.
 A forced close of an unfinished Worker confirms executor termination and saves
@@ -152,4 +155,4 @@ Only hierarchy and report placement move. Shell parent/Team environment values
 remain launch provenance, never current membership proof; resolve reports from
 live hierarchy and plan ownership. `CODETERM_TAB_ID` stays unchanged.
 
-<!-- revision: 30 -->
+<!-- revision: 31 -->
