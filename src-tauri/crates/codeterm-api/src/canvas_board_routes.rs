@@ -24,7 +24,7 @@ use crate::{
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/canvas/boards", get(list_boards).post(create_board))
-        .route("/api/canvas/boards/{id}", get(get_board))
+        .route("/api/canvas/boards/{id}", get(get_board).delete(delete_board))
         .route("/api/canvas/boards/{id}/regions/claim", post(claim_region))
         .route("/api/canvas/boards/{id}/ops", post(apply_ops))
         .route("/api/canvas/boards/{id}/export", get(export_board))
@@ -158,6 +158,27 @@ async fn get_board(
     .await;
     match result {
         Ok(Ok(env)) => Json(env).into_response(),
+        Ok(Err(err)) => error_to_response(err),
+        Err(err) => error_to_response(CanvasBoardError::Internal(err.to_string())),
+    }
+}
+
+async fn delete_board(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    Path(id): Path<String>,
+) -> Response {
+    let tab_id = match authenticated_tab_id(&caller) {
+        Ok(id) => id,
+        Err(err) => return error_to_response(err),
+    };
+    let svc = state.svc.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let resolved = CanvasBoardsService::resolve_caller(&svc, tab_id.as_deref())?;
+        svc.canvas_boards().delete_board(&svc, &resolved, &id, None)
+    }).await;
+    match result {
+        Ok(Ok(())) => Json(json!({ "deleted": true })).into_response(),
         Ok(Err(err)) => error_to_response(err),
         Err(err) => error_to_response(CanvasBoardError::Internal(err.to_string())),
     }

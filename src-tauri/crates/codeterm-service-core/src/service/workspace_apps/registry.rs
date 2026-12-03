@@ -1074,6 +1074,20 @@ impl WorkspaceAppsRegistry {
         Ok(instance)
     }
 
+    pub(crate) fn close_tab_scoped_apps(&self, svc: &ServiceContext, tab_id: &str) {
+        let ids: Vec<String> = {
+            let guard = self.inner.lock();
+            guard.active.iter().filter_map(|(id, entry)| {
+                scope_belongs_to_tab(&entry.instance.scope, tab_id).then(|| id.clone())
+            }).collect()
+        };
+        for id in ids {
+            if let Err(error) = self.close(svc, None, &id) {
+                log::debug!("[workspace-apps] tab close {id}: {error}");
+            }
+        }
+    }
+
     pub fn close(
         &self,
         svc: &ServiceContext,
@@ -1119,6 +1133,10 @@ impl WorkspaceAppsRegistry {
         emit_apps_changed(svc, &entry.instance.workspace_id);
         Ok(entry.instance.app_id)
     }
+}
+
+fn scope_belongs_to_tab(scope: &super::types::AppScope, tab_id: &str) -> bool {
+    matches!(scope, super::types::AppScope::Tab { tab_id: owner } if owner == tab_id)
 }
 
 mod delete_saved;

@@ -355,3 +355,12 @@ fn crashed_backend_emits_updated_event_serves_502_and_recovers_after_stop() {
     fixture.ui.unlisten(listener_id);
     let _ = registry.close(&fixture.service, None, &inst.app_id);
 }
+
+#[test]
+fn tab_close_only_selects_its_own_tab_scope() {
+    use super::super::types::AppScope;
+    assert!(super::scope_belongs_to_tab(&AppScope::Tab { tab_id: "a".into() }, "a"));
+    assert!(!super::scope_belongs_to_tab(&AppScope::Tab { tab_id: "b".into() }, "a"));
+    assert!(!super::scope_belongs_to_tab(&AppScope::Team { team_id: "a".into() }, "a"));
+    assert!(!super::scope_belongs_to_tab(&AppScope::General, "a"));
+}
