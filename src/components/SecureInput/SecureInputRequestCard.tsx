@@ -69,6 +69,8 @@ export interface SecureInputRequestView {
 
 interface Props {
   request: SecureInputRequestView;
+  autoFocus?: boolean;
+  prominent?: boolean;
   onSubmit: (
     requestId: string,
     value: string,
@@ -154,6 +156,8 @@ function containsSecretVariant(text: string, raw: string): boolean {
 
 export function SecureInputRequestCard({
   request,
+  autoFocus = false,
+  prominent = false,
   onSubmit,
   onRefuse,
   onDismiss,
@@ -163,6 +167,7 @@ export function SecureInputRequestCard({
   const [localError, setLocalError] = useState<string | null>(null);
   const [settled, setSettled] = useState<SecureInputRequestView>(request);
   const inputRef = useRef<HTMLInputElement>(null);
+  const focusedRequestIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     // Never downgrade a locally observed terminal/uncertain status back to pending or submitting (P1-5).
@@ -181,6 +186,13 @@ export function SecureInputRequestCard({
   const status = settled.status;
   const locked = submitting || status !== "pending";
   const pluginCopy = pluginPrivacyCopy(settled);
+
+  useEffect(() => {
+    if (!autoFocus || status !== "pending") return;
+    if (focusedRequestIdRef.current === settled.requestId) return;
+    focusedRequestIdRef.current = settled.requestId;
+    inputRef.current?.focus();
+  }, [autoFocus, status, settled.requestId]);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -236,7 +248,12 @@ export function SecureInputRequestCard({
       aria-label={`Secure input request for ${settled.targetMachineName}`}
       data-request-id={settled.requestId}
       data-status={status}
-      className="rounded-xl border border-amber-500/35 bg-zinc-950/95 p-3.5 text-zinc-100 shadow-xl backdrop-blur-sm"
+      data-prominent={prominent ? "true" : undefined}
+      className={
+        prominent
+          ? "rounded-xl border-2 border-amber-400/75 bg-zinc-950 p-4 text-zinc-100 shadow-2xl ring-2 ring-amber-400/25"
+          : "rounded-xl border border-amber-500/35 bg-zinc-950/95 p-3.5 text-zinc-100 shadow-xl backdrop-blur-sm"
+      }
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-300">

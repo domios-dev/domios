@@ -52,6 +52,7 @@ import { bringInSessionsToGeneral, refreshLocalExistingSessions, useLocalExistin
 import { useAppNotices } from "./hooks/useAppNotices";
 import { useDocumentPerfState } from "./hooks/useDocumentPerfState";
 import { StorageUnavailableToast } from "./components/StorageUnavailableToast";
+import { SecureInputProvider } from "./components/SecureInput/SecureInputContext";
 import { SecureInputRequestHost } from "./components/SecureInput/SecureInputRequestHost";
 import { UpdateProgressLayer } from "./components/UpdateProgressLayer";
 import { PlansProvider } from "./components/Canvas/PlansProvider";
@@ -842,6 +843,7 @@ function AppInner() {
 
   return (
     <GuideNavigationProvider sections={GUIDE_SECTIONS} onOpen={openGuide}>
+    <SecureInputProvider>
     <ChatBlockHostProvider value={appChatBlockHost}>
     <MachineAppearanceContext.Provider value={{ ...machineAppearance, viewerTheme: stableTheme }}>
     <ChatWallpaperContext.Provider value={wallpaperStyle}>
@@ -1153,6 +1155,7 @@ function AppInner() {
     </ChatWallpaperContext.Provider>
     </MachineAppearanceContext.Provider>
     </ChatBlockHostProvider>
+    </SecureInputProvider>
     </GuideNavigationProvider>
   );
 }
