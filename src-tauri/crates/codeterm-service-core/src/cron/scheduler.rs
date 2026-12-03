@@ -401,7 +401,12 @@ fn fire_job_with_spawn(
                 handle.tab_id
             );
 
-            let launch_owner = if !runtime_owner_prebound {
+            let prebound = runtime_owner_prebound
+                || cron_state
+                    .lock()
+                    .get_tab_owner(&handle.tab_id)
+                    .is_some_and(|(own_job, own_run)| own_job == job_id && own_run == &run_id);
+            let launch_owner = if !prebound {
                 match service.admit_cron_handle(cron_state, &handle, job_id, &run_id) {
                     Ok(owner) => Some(owner),
                     Err(error) => {
@@ -419,7 +424,7 @@ fn fire_job_with_spawn(
             service.sync_cron_owner_prompt_state(&handle.tab_id);
 
             // Register with the auto-complete watcher (cron flavor).
-            if let Some(owner) = launch_owner {
+            if let Some(owner) = launch_owner.filter(|owner| owner.pty_id().is_some()) {
                 let global_timeout = service.configuration().memory.worker_timeout_seconds;
                 let timeout = job_timeout.unwrap_or(global_timeout);
                 if job_timeout.is_some() {

@@ -22,6 +22,24 @@ impl RunWatcherRegistry {
             .cloned()
     }
 
+    pub(crate) fn attach_cron_pty(
+        &self,
+        tab: &str,
+        nonce: Option<&str>,
+        pty: &str,
+    ) -> Option<CronRunAuthority> {
+        let mut bindings = self.cron_bindings.lock();
+        let owner = bindings.get_mut(tab)?;
+        if owner.pty_id.is_some() || owner.binding_nonce.as_deref() != nonce {
+            return None;
+        }
+        owner.pty_id = Some(pty.into());
+        let updated = owner.clone();
+        drop(bindings);
+        self.retain_cron_cleanup(&updated, None);
+        Some(updated)
+    }
+
     pub(crate) fn retire_cron(&self, owner: &CronRunAuthority) {
         {
             let mut runs = self.runtime_runs.lock();

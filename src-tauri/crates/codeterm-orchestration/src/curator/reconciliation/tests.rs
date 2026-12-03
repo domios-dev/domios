@@ -780,3 +780,80 @@ fn unbound_curator_waits_without_repeated_prepare_or_commit_and_resumes_once() {
     service.reconcile_curator_for_test(&id, now);
     assert_eq!(service.plan_store.get(&id).unwrap(), resumed);
 }
+
+#[test]
+fn restart_reconcile_cancel_keeps_curator_enabled_without_failure_fallback() {
+    use codeterm_service_core::cron::store::{finish_run_with_summary, CronCancelReason};
+
+    let (fixture, id, cron) = fixture(false);
+    let service = &fixture.service;
+    assert!(service.set_ext(CuratorTabs::default()).is_ok());
+    let initial = service.control_loop_show(&id).unwrap();
+    let job_id = initial.cron_id.unwrap();
+
+    commit(&cron, |store| {
+        store.prepare_record_run(
+            &job_id,
+            CronRunInfo {
+                scheduled_occurrence_at: None,
+                fired_at: Some(NOW),
+                late_by_ms: None,
+                provider: None,
+                owner_instance_id: None,
+                cancel_reason: None,
+                run_id: "restart-orphan".into(),
+                started_at: NOW,
+                finished_at: None,
+                status: CronRunStatus::Running,
+                tab_id: None,
+                session_id: None,
+                cwd: None,
+                summary: None,
+                report_delivery: None,
+            },
+        )
+    })
+    .unwrap();
+    service
+        .plan_store
+        .edit_plan_fixture(&id, NOW, |plan| {
+            plan.control_loop.running = Some(codeterm_service_core::plan::CuratorRun {
+                number: 1,
+                started_at: NOW,
+                ..Default::default()
+            });
+            plan.control_loop.next_at = None;
+            Ok(())
+        })
+        .unwrap();
+
+    finish_run_with_summary(
+        &cron,
+        &job_id,
+        "restart-orphan",
+        CronRunStatus::Cancelled,
+        "Run cancelled during startup reconciliation: owner tab was not recorded.",
+        Some(CronCancelReason::RestartReconcile),
+    )
+    .unwrap();
+
+    let after_restart = NOW + 60_000;
+    service.reconcile_curator_for_test(&id, after_restart);
+
+    let state = service.plan_store.get(&id).unwrap().control_loop;
+    assert!(state.running.is_none());
+    assert_eq!(state.consecutive_failures, 0);
+    assert_eq!(state.fallback_reason, None);
+    assert!(!state.owner_heartbeat());
+    let expected_next = after_restart + CuratorWindow::HOST.delay(None) * 1000;
+    assert_eq!(state.next_at, Some(expected_next));
+    let round = state.last_round.expect("restart round recorded");
+    assert_eq!(round.outcome, codeterm_types::plan::CuratorOutcome::Partial);
+    assert_eq!(round.reason, "restart_reconcile");
+
+    let job = cron.lock().get(&job_id).unwrap().clone();
+    assert!(job.enabled);
+    assert_eq!(job.next_run, Some(expected_next));
+    assert_eq!(job.next_occurrence_at, Some(expected_next));
+    assert_eq!(job.schedule, expected_next.to_string());
+}

@@ -1,4 +1,3 @@
-use super::launch_agent_in_background_with_env;
 use super::types::agent_role_label;
 use crate::multiplexer::types::TabCloseReason;
 use crate::service::{boot_stage::BootStage, ServiceContext};
@@ -157,68 +156,10 @@ fn await_replacement_pty(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn launch_agent_in_background(
-    svc: ServiceContext,
-    tab_id: String,
-    launch_cmd: String,
-    agent_cmd: String,
-    origin: crate::service::launch_diagnostics::AgentLaunchOrigin,
-    task: Option<String>,
-    fallback_spec: Option<crate::service::launch_delivery::FallbackDeliverySpec>,
-    task_identity: Option<crate::service::startup_lease::StartupTaskIdentity>,
-    ready_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
-) {
-    launch_agent_in_background_with_env(
-        svc,
-        tab_id,
-        launch_cmd,
-        agent_cmd,
-        origin,
-        false,
-        None,
-        task,
-        fallback_spec,
-        Default::default(),
-        task_identity,
-        ready_tx,
-        None,
-    );
-}
+pub(crate) use super::launch_agent_in_background_with_task_turn;
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn launch_agent_in_background_with_task_turn(
-    svc: ServiceContext,
-    tab_id: String,
-    launch_cmd: PreparedAgentCommand,
-    agent_cmd: String,
-    origin: crate::service::launch_diagnostics::AgentLaunchOrigin,
-    has_startup_task_turn: bool,
-    startup_turn_text: Option<String>,
-    task: Option<String>,
-    fallback_spec: Option<crate::service::launch_delivery::FallbackDeliverySpec>,
-    task_identity: Option<crate::service::startup_lease::StartupTaskIdentity>,
-    ready_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
-) {
-    launch_agent_in_background_with_env(
-        svc,
-        tab_id,
-        launch_cmd,
-        agent_cmd,
-        origin,
-        has_startup_task_turn,
-        startup_turn_text,
-        task,
-        fallback_spec,
-        Default::default(),
-        task_identity,
-        ready_tx,
-        None,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn launch_agent_in_background_with_invocation(
+pub(super) fn launch_agent_in_background_inner(
     svc: ServiceContext,
     tab_id: String,
     launch_cmd: impl Into<PreparedAgentCommand>,
@@ -235,21 +176,34 @@ pub fn launch_agent_in_background_with_invocation(
     invocation: Option<
         Option<std::sync::Arc<codeterm_plugin::provider_account::InvocationContext>>,
     >,
-) -> Option<String> {
+    cron_launch: Option<(
+        crate::service::spawn::cron_launch::CronAllocation,
+        crate::service::spawn::RuntimeOwnerLinkage,
+    )>,
+) -> Result<Option<String>, String> {
     if let Some(refusal) = svc.tab_write_lock(&tab_id) {
+        let message = refusal.to_string();
         if let Some(tx) = ready_tx {
-            let _ = tx.send(Err(refusal.to_string()));
+            let _ = tx.send(Err(message.clone()));
         }
-        return None;
+        return if cron_launch.is_some() {
+            Err(message)
+        } else {
+            Ok(None)
+        };
     }
     let prepared_command = launch_cmd.into();
     let launch_cmd = prepared_command.shell_command;
     let direct_spec = prepared_command.direct;
     if let Some(reason) = cwd_guard::refuse_launch_without_cwd(&svc, &tab_id) {
         if let Some(tx) = ready_tx {
-            let _ = tx.send(Err(reason));
+            let _ = tx.send(Err(reason.clone()));
         }
-        return None;
+        return if cron_launch.is_some() {
+            Err(reason)
+        } else {
+            Ok(None)
+        };
     }
     let registry = svc.agent_registry.clone();
     let launch_started = std::time::Instant::now();
@@ -302,12 +256,24 @@ pub fn launch_agent_in_background_with_invocation(
             Ok(account) => account,
             Err(error) => {
                 if let Some(tx) = ready_tx {
-                    let _ = tx.send(Err(error));
+                    let _ = tx.send(Err(error.clone()));
                 }
-                return None;
+                return if cron_launch.is_some() {
+                    Err(error)
+                } else {
+                    Ok(None)
+                };
             }
         };
     let launch_nonce = reserved_nonce.clone();
+    if let Some((allocation, linkage)) = cron_launch {
+        if let Err(error) = svc.admit_visible_cron_launch(&tab_id, allocation, &linkage) {
+            if let Some(tx) = ready_tx {
+                let _ = tx.send(Err(error.clone()));
+            }
+            return Err(error);
+        }
+    }
     let startup = crate::service::provider_accounts::provisioning::in_startup(&svc, &tab_id);
     account.set_booting(&svc, &tab_id, true);
     crate::service::boot_wait::notify_boot_changed();
@@ -1178,5 +1144,5 @@ pub fn launch_agent_in_background_with_invocation(
             }
         });
     });
-    launch_nonce
+    Ok(launch_nonce)
 }

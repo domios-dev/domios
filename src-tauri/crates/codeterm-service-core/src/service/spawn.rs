@@ -2,7 +2,7 @@ use crate::service::MuxEmitCause;
 
 use serde::{Deserialize, Serialize};
 
-use super::orchestrator::launch_agent_in_background_with_env;
+use super::orchestrator::launch_agent_in_background_with_cron;
 use super::ServiceContext;
 use crate::agent::registry::AgentRegistry;
 
@@ -364,6 +364,7 @@ impl ServiceContext {
         );
         let tab_created_by_spawn = agent.existing_tab_id.is_none();
 
+        let cron_launch = self.claim_cron_allocation_from_spec(&spec)?;
         let gate = self.limit_gate();
         let tab_id = {
             let mut mux = self.mux.write();
@@ -542,11 +543,13 @@ impl ServiceContext {
         if let Some(binding) = task_binding_from_spawn(&agent) {
             let _ = self.mux.write().set_task_binding_once(&tab_id, binding);
         }
-        if let Err(error) = self.ensure_agent_pad(&tab_id) {
-            if tab_created_by_spawn {
-                self.rollback_provisional_tab(&ws_id, &tab_id);
+        if cron_launch.is_none() {
+            if let Err(error) = self.ensure_agent_pad(&tab_id) {
+                if tab_created_by_spawn {
+                    self.rollback_provisional_tab(&ws_id, &tab_id);
+                }
+                return Err(error);
             }
-            return Err(error);
         }
         if let Some(tab) = self.mux.write().get_tab_mut(&tab_id) {
             persist_model_launch_identity(tab, agent.planned_model.as_deref(), &model_resolution);
@@ -690,7 +693,7 @@ impl ServiceContext {
             false,
             spawn_input.confirmed_first_turn.as_deref(),
         );
-        launch_agent_in_background_with_env(
+        launch_agent_in_background_with_cron(
             self.clone(),
             tab_id.clone(),
             launch_cmd,
@@ -703,8 +706,8 @@ impl ServiceContext {
             agent.extra_env.clone(),
             task_identity,
             ready_tx,
-            None,
-        );
+            cron_launch,
+        )?;
 
         self.record_kpi_tab_created(&tab_id, crate::agent::kpi_ledger::TabCreatedKind::Agent);
         let budget_notice = self.workspace_tab_budget_notice(&ws_id);

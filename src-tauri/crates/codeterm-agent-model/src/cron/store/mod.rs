@@ -10,11 +10,14 @@
 //! schedule helpers re-exported so callers keep using `cron::store::compute_next_run`
 //! (and friends) unchanged.
 
+mod accounting;
 #[cfg(test)]
 mod corruption_tests;
 mod crud;
 pub mod storage;
 mod tabs;
+#[cfg(test)]
+mod restart_tests;
 #[cfg(test)]
 mod tests;
 

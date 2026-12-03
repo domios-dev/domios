@@ -842,7 +842,12 @@ impl ServiceContext {
         match spawn {
             Ok(handle) => {
                 run_info.tab_id = Some(handle.tab_id.clone());
-                let launch_owner = if !runtime_owner_prebound {
+                let prebound = runtime_owner_prebound
+                    || cron
+                        .lock()
+                        .get_tab_owner(&handle.tab_id)
+                        .is_some_and(|(own_job, own_run)| own_job == id && own_run == &run_id);
+                let launch_owner = if !prebound {
                     match self.admit_cron_handle(cron, &handle, id, &run_id) {
                         Ok(owner) => Some(owner),
                         Err(error) => {
@@ -853,7 +858,7 @@ impl ServiceContext {
                     None
                 };
                 // Register with the auto-complete watcher (cron flavor).
-                if let Some(owner) = launch_owner {
+                if let Some(owner) = launch_owner.filter(|owner| owner.pty_id().is_some()) {
                     let global_timeout = self.configuration().memory.worker_timeout_seconds;
                     let timeout = job_timeout.unwrap_or(global_timeout);
                     if job_timeout.is_some() {

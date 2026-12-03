@@ -208,3 +208,227 @@ fn record_active_run(cron: &CronState, job_id: &str, run_id: &str, tab_id: &str)
     commit(cron, |store| Ok(store.prepare_owner_prompt(tab_id, true)))
         .expect("record owner prompt state");
 }
+
+#[test]
+fn restart_reconcile_keeps_curator_and_past_due_schedules_enabled_in_future() {
+    use codeterm_types::plan::{CURATOR_MAX_DELAY_SECS, CURATOR_MIN_DELAY_SECS};
+
+    const START: u64 = 1_700_000_000_000;
+    const RESTART: u64 = START + 21 * 60 * 60 * 1000;
+
+    let temp = tempfile::tempdir().expect("temporary storage root");
+    let instance = temp.path().join("instance");
+    let logs = temp.path().join("logs");
+    let (mut mux, _) = crate::multiplexer::state::MultiplexerState::new();
+    let workspace_id = mux.create_workspace("curator restart".into(), None).id;
+    let snapshot = mux.to_session_snapshot();
+
+    let storage = Storage::open(&instance, StorageConfig::default()).expect("open storage");
+    let cron: CronState = Arc::new(Mutex::new(
+        CronStore::open_storage(
+            &storage,
+            logs.clone(),
+            MockClock::starting_at(START),
+            CronStorageOptions::default(),
+            crate::config::schema::AppConfig::default()
+                .general_agent
+                .agent_provider,
+        )
+        .expect("open cron storage"),
+    ));
+
+    let curator_job = commit(&cron, |store| {
+        store.prepare_create(CronCreateParams {
+            name: "curator:pl_restart".into(),
+            workspace_id: workspace_id.clone(),
+            team_id: Some("team_audio".into()),
+            detach_from_team: false,
+            schedule: (START + 1_000).to_string(),
+            task: "pl_restart".into(),
+            description: None,
+            agent: Some("mirror:orchestrator".into()),
+            model: None,
+            reasoning_effort: None,
+            cwd: None,
+            role: Some("curator".into()),
+            skill: None,
+            creator_tab_id: None,
+            report_target_tab_id: None,
+            enabled: Some(true),
+            max_history: None,
+            oneshot: Some(true),
+            jitter_max_ms: Some(0),
+            tz: None,
+            timeout_seconds: Some(900),
+        })
+    })
+    .expect("create curator job")
+    .value;
+    commit(&cron, |store| {
+        store.prepare_set_protected(&curator_job.id, true)
+    })
+    .expect("protect curator job");
+
+    let active_recurring = commit(&cron, |store| {
+        store.prepare_create(CronCreateParams {
+            name: "interrupted-hourly".into(),
+            workspace_id: workspace_id.clone(),
+            team_id: None,
+            detach_from_team: false,
+            schedule: "0 * * * *".into(),
+            task: "check state".into(),
+            description: None,
+            agent: Some("test-agent".into()),
+            model: None,
+            reasoning_effort: None,
+            cwd: None,
+            role: None,
+            skill: None,
+            creator_tab_id: None,
+            report_target_tab_id: None,
+            enabled: Some(true),
+            max_history: None,
+            oneshot: Some(false),
+            jitter_max_ms: Some(0),
+            tz: None,
+            timeout_seconds: None,
+        })
+    })
+    .expect("create interrupted recurring job")
+    .value;
+
+    let idle_past_due = commit(&cron, |store| {
+        store.prepare_create(CronCreateParams {
+            name: "stale-past-due".into(),
+            workspace_id: workspace_id.clone(),
+            team_id: None,
+            detach_from_team: false,
+            schedule: "0 * * * *".into(),
+            task: "periodic sweep".into(),
+            description: None,
+            agent: Some("test-agent".into()),
+            model: None,
+            reasoning_effort: None,
+            cwd: None,
+            role: None,
+            skill: None,
+            creator_tab_id: None,
+            report_target_tab_id: None,
+            enabled: Some(true),
+            max_history: None,
+            oneshot: Some(false),
+            jitter_max_ms: Some(0),
+            tz: None,
+            timeout_seconds: None,
+        })
+    })
+    .expect("create idle past-due job")
+    .value;
+
+    let unrecorded_run = |run_id: &str| CronRunInfo {
+        scheduled_occurrence_at: None,
+        fired_at: Some(START),
+        late_by_ms: None,
+        provider: None,
+        owner_instance_id: None,
+        cancel_reason: None,
+        run_id: run_id.into(),
+        started_at: START,
+        finished_at: None,
+        status: CronRunStatus::Running,
+        tab_id: None,
+        session_id: None,
+        cwd: None,
+        summary: None,
+        report_delivery: None,
+    };
+    commit(&cron, |store| {
+        store.prepare_record_run(&curator_job.id, unrecorded_run("curator-orphan"))
+    })
+    .expect("record curator run");
+    commit(&cron, |store| {
+        store.prepare_record_run(&active_recurring.id, unrecorded_run("recurring-orphan"))
+    })
+    .expect("record recurring run");
+    assert_eq!(cron.lock().get(&curator_job.id).unwrap().next_run, None);
+    assert!(idle_past_due.next_run.unwrap() < RESTART);
+
+    storage
+        .shutdown()
+        .wait(Duration::from_secs(30))
+        .expect("close first storage instance");
+    drop(cron);
+    drop(storage);
+
+    let reopened = Storage::open(&instance, StorageConfig::default()).expect("reopen storage");
+    let cron: CronState = Arc::new(Mutex::new(
+        CronStore::open_storage(
+            &reopened,
+            logs,
+            MockClock::starting_at(RESTART),
+            CronStorageOptions::default(),
+            crate::config::schema::AppConfig::default()
+                .general_agent
+                .agent_provider,
+        )
+        .expect("hydrate cron storage"),
+    ));
+    let restored_mux =
+        crate::multiplexer::state::MultiplexerState::from_session_snapshot(&snapshot);
+    let restored = super::RestoredCronSession::from_mux(&restored_mux);
+    let (retained, terminalized) = reconcile_restored_runs(&cron, &restored)
+        .expect("startup reconciliation commits re-armed schedules");
+    assert_eq!((retained, terminalized), (0, 2));
+
+    let assert_state = |store: &CronStore| {
+        let curator = store.get(&curator_job.id).expect("curator present");
+        assert!(curator.enabled);
+        assert_eq!(curator.consecutive_failures, 0);
+        let curator_next = curator.next_run.expect("curator next_run in future");
+        assert!(curator_next >= RESTART + CURATOR_MIN_DELAY_SECS * 1000);
+        assert!(curator_next <= RESTART + CURATOR_MAX_DELAY_SECS * 1000);
+        assert_eq!(curator.next_occurrence_at, Some(curator_next));
+        assert_eq!(curator.schedule, curator_next.to_string());
+        let curator_run = store.get_history(&curator_job.id)[0];
+        assert_eq!(curator_run.status, CronRunStatus::Cancelled);
+        assert_eq!(
+            curator_run.cancel_reason,
+            Some(crate::cron::store::CronCancelReason::RestartReconcile)
+        );
+        assert_eq!(curator_run.finished_at, Some(RESTART));
+
+        for job_id in [&active_recurring.id, &idle_past_due.id] {
+            let job = store.get(job_id).expect("recurring job present");
+            assert!(job.enabled);
+            assert_eq!(job.consecutive_failures, 0);
+            let next = job.next_run.expect("recurring next_run in future");
+            assert!(next > RESTART);
+            assert_eq!(job.next_occurrence_at, Some(next));
+        }
+    };
+
+    assert_state(&cron.lock());
+    reopened
+        .shutdown()
+        .wait(Duration::from_secs(30))
+        .expect("close reconciled storage");
+    drop(cron);
+    drop(reopened);
+
+    let verified = Storage::open(&instance, StorageConfig::default()).expect("verify fresh open");
+    let verified_cron = CronStore::open_storage(
+        &verified,
+        temp.path().join("verify-logs"),
+        MockClock::starting_at(RESTART),
+        CronStorageOptions::default(),
+        crate::config::schema::AppConfig::default()
+            .general_agent
+            .agent_provider,
+    )
+    .expect("read committed schedules");
+    assert_state(&verified_cron);
+    verified
+        .shutdown()
+        .wait(Duration::from_secs(30))
+        .expect("close verified storage");
+}
