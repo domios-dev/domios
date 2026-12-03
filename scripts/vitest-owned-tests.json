@@ -1,6 +1,8 @@
 [
   "src/components/Apps/AppCardDrag.test.tsx",
   "src/components/SecureInput/SecureInputRequestCard.test.tsx",
+  "src/components/SecureInput/secureInputUiModel.test.ts",
+  "src/components/SecureInput/TabSecureInputDock.test.tsx",
   "src/components/Settings/SettingsPanel.remoteTarget.test.tsx",
   "src/components/Settings/SettingsPanel.secrets.test.tsx",
   "src/hooks/useAccountSelectors.test.tsx",

@@ -1,93 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
-import { listen } from "../../lib/bridge";
-import { selectedDaemonTransport } from "../../lib/daemonRuntime";
-import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
-import {
-  SecureInputRequestCard,
-  type SecureInputRequestView,
-} from "./SecureInputRequestCard";
-
-const CHANGED_EVENT = "secure-input-requests-changed";
+import { useMemo } from "react";
+import { useSecureInputContext } from "./SecureInputContext";
+import { SecureInputRequestCard } from "./SecureInputRequestCard";
+import { selectGlobalFloatingSecureInputRequests } from "./secureInputUiModel";
 
 export function SecureInputRequestHost() {
-  const [requests, setRequests] = useState<SecureInputRequestView[]>([]);
-  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
+  const { requests, dismissedIds, dockedTabIds, submit, refuse, dismiss } =
+    useSecureInputContext();
 
-  const refresh = useCallback(async () => {
-    try {
-      const data = await selectedDaemonTransport.localJson<{
-        requests?: SecureInputRequestView[];
-      }>("GET", "/api/secure-input/requests");
-      if (Array.isArray(data?.requests)) {
-        setRequests(data.requests);
-      }
-    } catch {
-      // Daemon not yet ready or caller is non-owner; stay silent until ready.
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    void refresh();
-    let unlisten: (() => void) | null = null;
-    // The event carries no metadata (P1-6); always fetch through the owner-only REST route.
-    void listen<Record<string, never>>(CHANGED_EVENT, () => {
-      if (active) void refresh();
-    }).then((fn) => {
-      if (active) unlisten = fn;
-      else fn();
-    });
-    const onReconnect = () => {
-      if (active) void refresh();
-    };
-    window.addEventListener(EVENT_STREAM_READY, onReconnect);
-    return () => {
-      active = false;
-      unlisten?.();
-      window.removeEventListener(EVENT_STREAM_READY, onReconnect);
-    };
-  }, [refresh]);
-
-  const handleSubmit = useCallback(
-    async (requestId: string, value: string, expectedInstallationId: string) => {
-      const updated = await selectedDaemonTransport.localJson<SecureInputRequestView>(
-        "POST",
-        `/api/secure-input/requests/${encodeURIComponent(requestId)}/submit`,
-        { value, expectedInstallationId },
-      );
-      setRequests((prev) =>
-        prev.map((item) => (item.requestId === requestId ? updated : item)),
-      );
-      return updated;
-    },
-    [],
-  );
-
-  const handleRefuse = useCallback(async (requestId: string) => {
-    const updated = await selectedDaemonTransport.localJson<SecureInputRequestView>(
-      "POST",
-      `/api/secure-input/requests/${encodeURIComponent(requestId)}/cancel`,
-      { reason: "Refused by owner" },
-    );
-    setRequests((prev) =>
-      prev.map((item) => (item.requestId === requestId ? updated : item)),
-    );
-  }, []);
-
-  const handleDismiss = useCallback((requestId: string) => {
-    setDismissedIds((prev) => {
-      const next = new Set(prev);
-      next.add(requestId);
-      return next;
-    });
-  }, []);
-
-  const visible = requests.filter(
-    (req) =>
-      req.status === "pending" ||
-      req.status === "submitting" ||
-      (!dismissedIds.has(req.requestId) &&
-        (req.status === "delivered" || req.status === "uncertain")),
+  const visible = useMemo(
+    () =>
+      selectGlobalFloatingSecureInputRequests(
+        requests,
+        dockedTabIds,
+        dismissedIds,
+      ),
+    [requests, dockedTabIds, dismissedIds],
   );
 
   if (visible.length === 0) return null;
@@ -101,9 +28,9 @@ export function SecureInputRequestHost() {
         <SecureInputRequestCard
           key={req.requestId}
           request={req}
-          onSubmit={handleSubmit}
-          onRefuse={handleRefuse}
-          onDismiss={handleDismiss}
+          onSubmit={submit}
+          onRefuse={refuse}
+          onDismiss={dismiss}
         />
       ))}
     </aside>

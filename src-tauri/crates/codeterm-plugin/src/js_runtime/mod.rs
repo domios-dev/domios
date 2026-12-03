@@ -26,6 +26,7 @@ pub mod loader;
 pub mod manifest;
 mod model_providers;
 pub mod plugin_config;
+mod plugin_input;
 mod plugin_lifecycle;
 mod provider;
 mod provider_observation;
@@ -55,6 +56,7 @@ pub use host_api::sqlite::{lease_plugin_sqlite, PluginSqliteLease};
 pub use host_exec::{
     close_plugin_execs, disabled_plugin_ids, shutdown_all as shutdown_plugin_execs,
 };
+pub use plugin_input::JsPluginInputHandler;
 pub use transcriber::JsTranscriber;
 pub use view::JsViewProvider;
 pub use webhook::JsWebhookReceiver;

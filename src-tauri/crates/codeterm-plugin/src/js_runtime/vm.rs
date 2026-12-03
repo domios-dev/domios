@@ -5,7 +5,8 @@ mod async_call;
 mod binary_digest;
 pub use async_call::spawn_blocking;
 pub(super) use async_call::{
-    call_json_async, call_json_async_until, with_blocking_operation_interruptible,
+    call_json_async, call_json_async_until, call_json_sensitive_async,
+    with_blocking_operation_interruptible,
 };
 mod call_mutex;
 mod connection;
@@ -441,6 +442,20 @@ impl PluginVm {
         self.sandbox.local_recording_allowed()
     }
 
+    pub fn declared_secrets_granted(&self) -> bool {
+        self.sandbox.declared_secrets_allowed()
+    }
+
+    pub fn settings_json(&self) -> String {
+        self.sandbox.settings_json()
+    }
+
+    pub(super) fn run_gc_best_effort(&self) {
+        if let Some(guard) = self.inner.try_lock() {
+            guard._rt.run_gc();
+        }
+    }
+
     /// How many sandbox capabilities this plugin has been denied. Snapshot it
     /// around a plugin call: a rise means the call failed because the plugin is
     /// confined, which is a state a user has to be told about rather than a
@@ -672,6 +687,24 @@ pub(super) fn call_in_operation<R: serde::de::DeserializeOwned>(
     call_prepared_blocking(vm, method, &args, false, context)
 }
 
+pub(super) fn call_sensitive_in_operation<R: serde::de::DeserializeOwned>(
+    vm: &PluginVm,
+    method: &str,
+    args: &mut [serde_json::Value],
+    context: std::sync::Arc<operation::Context>,
+) -> Result<R, VmError> {
+    context.check()?;
+    let prepared = Arguments::prepare_sensitive(args)
+        .map_err(|error| VmError::ArgSerialize(method.into(), error))?;
+    for arg in args.iter_mut() {
+        crate::plugin_input::zeroize_json_value(arg);
+    }
+    let result = call_prepared_blocking(vm, method, &prepared, true, context);
+    drop(prepared);
+    vm.run_gc_best_effort();
+    result
+}
+
 pub(super) fn call_records<R: serde::de::DeserializeOwned>(
     vm: &PluginVm,
     method: &str,
@@ -881,6 +914,7 @@ fn enter_call(
                 .catch(&ctx)
                 .map_err(|e| VmError::Script(format!("{method}: {e:?}")))
         })();
+        let _ = globals.remove("__ct_args__");
         let _ = globals.remove("__ct_raw_arg__");
         let _ = globals.remove("__ct_object_args__");
         result
@@ -916,11 +950,13 @@ fn resume_call(
             })
             .catch(&ctx)
             .map_err(|e| VmError::Script(format!("__ct_resume__ missing: {e:?}")))?;
-        let result: String = resume
-            .call(())
+        let result = resume
+            .call::<_, String>(())
             .catch(&ctx)
-            .map_err(|e| VmError::Script(format!("{method}: {e:?}")))?;
-        Ok(result)
+            .map_err(|e| VmError::Script(format!("{method}: {e:?}")));
+        let _ = globals.remove("__ct_await_k__");
+        let _ = globals.remove("__ct_await_result__");
+        result
     });
     inner.check()?;
     result

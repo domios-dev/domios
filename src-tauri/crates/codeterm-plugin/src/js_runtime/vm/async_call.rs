@@ -50,6 +50,31 @@ pub(in crate::js_runtime) async fn call_json_async<
     call_json_async_until(vm, method, args, interrupt).await
 }
 
+struct ZeroizingArgs(Vec<serde_json::Value>);
+
+impl Drop for ZeroizingArgs {
+    fn drop(&mut self) {
+        for value in &mut self.0 {
+            crate::plugin_input::zeroize_json_value(value);
+        }
+    }
+}
+
+pub(in crate::js_runtime) async fn call_json_sensitive_async<
+    R: serde::de::DeserializeOwned + Send + 'static,
+>(
+    vm: Arc<PluginVm>,
+    method: &'static str,
+    args: Vec<serde_json::Value>,
+) -> Result<R, VmError> {
+    let mut guarded = ZeroizingArgs(args);
+    let interrupt = default_call_interrupt(&vm);
+    with_blocking_operation_interruptible(vm, interrupt, move |vm, context| {
+        call_sensitive_in_operation(vm, method, &mut guarded.0, context)
+    })
+    .await
+}
+
 /// Like [`call_json_async`], bounded by `interrupt` instead of the standard call bound.
 pub(in crate::js_runtime) async fn call_json_async_until<
     R: serde::de::DeserializeOwned + Send + 'static,

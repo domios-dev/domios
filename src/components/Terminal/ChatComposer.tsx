@@ -88,6 +88,7 @@ import "./liveTranscriptComposer.css";
 import { tabActivity } from "../../lib/tabActivity";
 import { useCoarsePointer, usePromptSuggestion } from "./usePromptSuggestion";
 import { PromptSuggestionOverlay } from "./PromptSuggestionOverlay";
+import { useTabSecureInput } from "../SecureInput/SecureInputContext";
 
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
@@ -249,6 +250,9 @@ function ChatComposerImpl({
   const transcriptOwner = transcript?.ownerId === tabId;
   const liveLocked = transcriptOwner && transcript?.locked === true;
   const sendPolicy = useStartupSend(tabId);
+  const secureInput = useTabSecureInput(tabId, isActive);
+  const hasPendingSecureInputRef = useRef(false);
+  hasPendingSecureInputRef.current = Boolean(secureInput.composerPlaceholder);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
 
@@ -443,7 +447,7 @@ function ChatComposerImpl({
     hasCapsules: hasCapsuleTokens(input) || capsules.uploads.uploads.length > 0,
     hasReply: reply.reply !== null,
     agentBusy,
-    hasPendingPrompt: Boolean(pendingPrompt || promptDock),
+    hasPendingPrompt: Boolean(pendingPrompt || promptDock || secureInput.composerPlaceholder),
     hasPluginError: Boolean(pluginError || composerInvalid),
     pickerOpen,
     mentionPickerOpen,
@@ -505,7 +509,7 @@ function ChatComposerImpl({
 
   useEffect(() => {
     const id = setTimeout(() => {
-      if (isActiveRef.current) textareaRef.current?.focus();
+      if (isActiveRef.current && !hasPendingSecureInputRef.current) textareaRef.current?.focus();
     }, 0);
     return () => clearTimeout(id);
   }, []);
@@ -626,6 +630,7 @@ function ChatComposerImpl({
     if (duplicate) return;
     lastSendRef.current = { text: dupKey, at: Date.now() };
     pendingDraftsRef.current.add(dupKey);
+    secureInput.notePlainChatSubmitted();
     onWillSendMessage(text);
     const voicePendingContent = recordedVoiceAttachments.map(path => formatAttachmentMarker(path, "voice", "voice")).join("\n");
     const replyPreview = quoted
@@ -1029,11 +1034,12 @@ function ChatComposerImpl({
           onCopy={(e) => { capsules.snapSelection(e.currentTarget); if (!mentionTokens.handleCopy(e, false, capsules.toPortable)) capsules.handleCopy(e, false); }}
           onCut={(e) => { if (liveLocked) { e.preventDefault(); return; } capsules.snapSelection(e.currentTarget); if (!mentionTokens.handleCopy(e, true, capsules.toPortable)) capsules.handleCopy(e, true); }}
           onSelect={(e) => { capsules.snapSelection(e.currentTarget); mentionTokens.snapSelection(e.currentTarget); mentionPicker.current?.syncSelection(e.currentTarget); }}
-          placeholder={promptSuggestion.offered
-            ? ""
-            : pendingPrompt
-              ? "Answer the request above to continue."
-              : idlePlaceholder ?? composerHint(commands.length > 0, composerDevice === "phone")}
+          placeholder={secureInput.composerPlaceholder
+            ?? (promptSuggestion.offered
+              ? ""
+              : pendingPrompt
+                ? "Answer the request above to continue."
+                : idlePlaceholder ?? composerHint(commands.length > 0, composerDevice === "phone"))}
           enterKeyHint={composerDevice === "phone" ? "enter" : "send"}
           style={{
             color: capsulesActive ? "transparent" : "var(--ct-fg, #c9d1d9)",
@@ -1042,7 +1048,7 @@ function ChatComposerImpl({
             margin: composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? "8px 0" : 0,
           }}
         />
-        {promptSuggestion.offered && (
+        {promptSuggestion.offered && !secureInput.composerPlaceholder && (
           <PromptSuggestionOverlay
             turnKey={promptSuggestion.offered.turnKey}
             firstLine={promptSuggestion.firstLine}
@@ -1102,6 +1108,7 @@ function ChatComposerImpl({
       <div className="mb-2 flex flex-wrap items-center gap-1 pl-8 empty:hidden">
       <ProviderCapabilityBadge tabId={tabId} />
       </div>
+      {secureInput.dock}
       {promptDock}
       <div data-testid="composer-row" className="relative">
         {(composerLayout.scrolls || composerLayout.editorPx >= COMPOSER_MAX_HEIGHT) &&
