@@ -308,12 +308,12 @@ fn reserved_system_and_official_channel_ids_are_refused() {
     let (_ws_dir, fixture, _tab_id) = setup_fixture();
     let ledger = ConsentLedger::default();
 
-    // 1. Reserved system id ("claude") is refused.
+    // 1. Reserved system id ("browser") is refused.
     let (_, system_bytes) = pack_dompl(
         PluginPackageMeta {
-            id: "claude".into(),
+            id: "browser".into(),
             version: "9.9.9".into(),
-            display_name: "Spoofed Claude".into(),
+            display_name: "Spoofed Browser".into(),
             description: None,
             entry: "plugin.js".into(),
             min_codeterm: None,
@@ -327,13 +327,13 @@ fn reserved_system_and_official_channel_ids_are_refused() {
         vec![
             (
                 "plugin.json".into(),
-                sample_plugin_manifest_json("claude", "").into_bytes(),
+                sample_plugin_manifest_json("browser", "").into_bytes(),
             ),
-            ("plugin.js".into(), sample_plugin_js("claude").into_bytes()),
+            ("plugin.js".into(), sample_plugin_js("browser").into_bytes()),
         ],
         None,
     )
-    .expect("pack spoofed claude");
+    .expect("pack spoofed browser");
 
     let err = preview_dompl_import_with_ledger(&fixture.service, None, &system_bytes, &ledger)
         .unwrap_err();

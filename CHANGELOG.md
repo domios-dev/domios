@@ -19,6 +19,7 @@ lives in `git log` with no aggregated narrative.
 
 ### Changed
 
+- Drag apps and tabs into split views with resizable dividers. Open boards in one Canvas per scope, and use the simplified new-tab picker.
 - Open the built-in Browser in an app frame and sign in to Google from it. Remove apps from General and choose a custom apps folder.
 - Embed apps in chat, ask about an area of an app, and use the Canvas floating toolbar.
 - Telegram bot tokens use local secrets, with existing tokens migrated automatically. Interrupted turns and model switches appear as markers in chat.
@@ -29,6 +30,7 @@ lives in `git log` with no aggregated narrative.
 
 ### Fixed
 
+- Moving the apps folder includes workspace-scoped apps and supports moving them back safely.
 - Remote sends retain one message bubble, and chat rows avoid unnecessary re-renders during streaming.
 - Arriving chat messages render immediately without needing the jump-to-latest arrow, and opening a remote Team board or task status navigates to that peer's Plan canvas.
 - ACP stream reduction runs in linear time for faster stream accounting, and launch credential files clean up deterministically on daemon shutdown.
