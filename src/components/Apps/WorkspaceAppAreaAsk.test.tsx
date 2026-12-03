@@ -1,0 +1,360 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import type { ActiveAppInstance } from "../../lib/workspaceApps";
+import { resetCaptureOwnershipForTest } from "../Terminal/voice/localRecordingCaptureModel";
+import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
+import { APP_ASK_HINT, APP_ASK_NO_SCREENSHOT_NOTE } from "./workspaceAppAskModel";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function makeApp(overrides: Partial<ActiveAppInstance> = {}): ActiveAppInstance {
+  return {
+    app_id: "app-video",
+    slug: "video-studio",
+    workspace_id: "ws-1",
+    title: "Video Studio",
+    saved: true,
+    source: { kind: "dir", path: "/apps/video-studio" },
+    serve_url: "http://127.0.0.1:45123/apps/app-video/index.html",
+    controller_tab_id: "tab-studio",
+    controller_tab_title: "Studio",
+    revision: 1,
+    state: { view: "timeline", playhead: "00:12" },
+    created_at: 1000,
+    ...overrides,
+  };
+}
+
+function setBox(el: Element, rect: { left: number; top: number; width: number; height: number }) {
+  Object.defineProperty(el, "getBoundingClientRect", {
+    configurable: true,
+    value: () => ({
+      left: rect.left,
+      top: rect.top,
+      right: rect.left + rect.width,
+      bottom: rect.top + rect.height,
+      width: rect.width,
+      height: rect.height,
+      x: rect.left,
+      y: rect.top,
+      toJSON: () => rect,
+    }),
+  });
+}
+
+async function flushAsync() {
+  await act(async () => {
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+async function dragSelection(
+  overlay: HTMLElement,
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+) {
+  setBox(overlay, { left: 0, top: 0, width: 800, height: 500 });
+  await act(async () => {
+    overlay.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: start.x, clientY: start.y }),
+    );
+  });
+  await act(async () => {
+    overlay.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, button: 0, pointerId: 1, clientX: end.x, clientY: end.y }),
+    );
+  });
+  await act(async () => {
+    overlay.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 1, clientX: end.x, clientY: end.y }),
+    );
+  });
+}
+
+function setTextareaValue(textarea: HTMLTextAreaElement, value: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  descriptor?.set?.call(textarea, value);
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("WorkspaceAppView area Ask", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  const invokeCalls: Array<{ cmd: string; args: Record<string, unknown> | undefined }> = [];
+  const originalRaf = globalThis.requestAnimationFrame;
+
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    invokeCalls.length = 0;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    }) as typeof requestAnimationFrame;
+
+    __setListenForTest(async () => () => {});
+    __setInvokeForTest((async (cmd: string, args?: Record<string, unknown>) => {
+      invokeCalls.push({ cmd, args });
+      if (cmd === "save_clipboard_image") return "/tmp/domios/images/app-snip.png";
+      if (cmd === "chat_send_text") {
+        return {
+          send_id: "send-1",
+          tab_id: String(args?.tabId ?? ""),
+          state: "written",
+          error: null,
+          ledger_id: "ledger-1",
+          sequence: 1,
+          retained_from: 1,
+        };
+      }
+      return null;
+    }) as <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+    globalThis.requestAnimationFrame = originalRaf;
+    __setInvokeForTest(null);
+    __setListenForTest(null);
+    resetCaptureOwnershipForTest();
+  });
+
+  it("shows Ask across full, docked, floating, and detached chrome modes, and omits it on LiveTranscript", async () => {
+    const tabs: WorkspaceAppAgentTab[] = [{ id: "tab-studio", title: "Studio" }];
+    for (const mode of ["full", "docked", "floating", "detached"] as const) {
+      await act(async () => {
+        root.render(<WorkspaceAppView app={makeApp()} agentTabs={tabs} mode={mode} />);
+      });
+      const btn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-ask-btn"]');
+      expect(btn, `Ask button must render in mode=${mode}`).not.toBeNull();
+      expect(btn?.getAttribute("aria-label")).toBe("Ask about an area");
+    }
+
+    await act(async () => {
+      root.render(
+        <WorkspaceAppView
+          app={makeApp({ source: { kind: "builtin", id: "live-transcript" }, title: "Live Transcript" })}
+          agentTabs={tabs}
+          mode="floating"
+        />,
+      );
+    });
+    expect(host.querySelector('[data-testid="workspace-app-ask-btn"]')).toBeNull();
+  });
+
+  it("box-selects an area, outlines it, captures screenshot + inspect elements, and sends one tracked message to the owning agent", async () => {
+    const tabs: WorkspaceAppAgentTab[] = [
+      { id: "tab-orch", title: "AudioLead", role: "Manager", role_profile: "orchestrator", team_id: "team-audio" },
+    ];
+    const captureSpy = vi.fn(async () => [137, 80, 78, 71, 13, 10, 26, 10]);
+    const app = makeApp({
+      app_id: "app-audio",
+      slug: "audio-studio",
+      title: "Audio Studio",
+      controller_tab_id: null,
+      controller_tab_title: null,
+      bundled_by_team: "team-audio",
+      scope: { kind: "team", team_id: "team-audio" },
+    });
+
+    await act(async () => {
+      root.render(
+        <WorkspaceAppView
+          app={app}
+          agentTabs={tabs}
+          mode="docked"
+          askCaptureDeps={{
+            captureWindowRegion: captureSpy,
+            createThumbnail: async () => "data:image/jpeg;base64,AA==",
+          }}
+        />,
+      );
+    });
+
+    const iframe = host.querySelector<HTMLIFrameElement>("iframe")!;
+    setBox(iframe, { left: 100, top: 40, width: 800, height: 500 });
+
+    // Stub iframe contentWindow so domios:inspect replies with Braille's snapshot format.
+    const fakeFrameWindow = {
+      postMessage: (msg: Record<string, unknown>) => {
+        if (msg?.type === "domios:inspect" && typeof msg.requestId === "string") {
+          window.dispatchEvent(
+            new MessageEvent("message", {
+              source: fakeFrameWindow as unknown as MessageEventSource,
+              data: {
+                protocol: "domios.app/1",
+                type: "domios:inspect-result",
+                requestId: msg.requestId,
+                ok: true,
+                snapshot: {
+                  tree: [
+                    {
+                      role: "button",
+                      name: "Normalize gain",
+                      agent_id: "normalize-btn",
+                      bounds: { x: 15, y: 12, w: 12, h: 6 },
+                    },
+                  ],
+                },
+              },
+            }),
+          );
+        }
+      },
+    };
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: fakeFrameWindow });
+
+    // Press Ask -> hint appears and iframe is pointer-shielded.
+    const askBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-ask-btn"]')!;
+    await act(async () => {
+      askBtn.click();
+    });
+    const overlay = host.querySelector<HTMLElement>('[data-testid="surface-snip"]')!;
+    expect(overlay).not.toBeNull();
+    expect(overlay.textContent).toContain(APP_ASK_HINT);
+    expect(iframe.style.pointerEvents).toBe("none");
+
+    // Drag selection -> capture + inspect run, outlined SnipFrame & shared PointAndAsk open.
+    await dragSelection(overlay, { x: 80, y: 50 }, { x: 400, y: 200 });
+    await flushAsync();
+
+    expect(captureSpy).toHaveBeenCalledTimes(1);
+    expect(invokeCalls.filter((c) => c.cmd === "save_clipboard_image")).toHaveLength(0);
+    expect(host.querySelector('[data-testid="surface-snip-frame"]')).not.toBeNull();
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector('[data-testid="attachment-chip"]')).not.toBeNull();
+
+    // Type verbatim question and press Enter -> persists PNG only now and routes to team Orchestrator.
+    const editor = dialog.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your question"]')!;
+    await act(async () => {
+      setTextareaValue(editor, "Please align this gain button.");
+    });
+    await act(async () => {
+      editor.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", code: "Enter" }));
+    });
+    await flushAsync();
+
+    const savedImages = invokeCalls.filter((c) => c.cmd === "save_clipboard_image");
+    expect(savedImages).toHaveLength(1);
+    const sends = invokeCalls.filter((c) => c.cmd === "chat_send_text");
+    expect(sends).toHaveLength(1);
+    expect(sends[0].args?.tabId).toBe("tab-orch");
+    const sentText = String(sends[0].args?.text ?? "");
+    expect(sentText).toContain('<domios type="attachment" kind="image" path="/tmp/domios/images/app-snip.png" />');
+    expect(sentText).toContain("**App:** Audio Studio (`audio-studio`, `app-audio`)");
+    expect(sentText).toContain('**View/State:** {"view":"timeline","playhead":"00:12"}');
+    expect(sentText).toContain("**Region:** 320×150 at (80, 50) in frame px");
+    expect(sentText).toContain('- button "Normalize gain" [data-agent-id=normalize-btn]');
+    expect(sentText).toContain("**Question:**\nPlease align this gain button.");
+  });
+
+  it("cancels on Escape with a non-empty draft without persisting the screenshot or sending", async () => {
+    const tabs: WorkspaceAppAgentTab[] = [{ id: "tab-studio", title: "Studio" }];
+    await act(async () => {
+      root.render(
+        <WorkspaceAppView
+          app={makeApp()}
+          agentTabs={tabs}
+          askCaptureDeps={{
+            captureWindowRegion: async () => [137, 80, 78, 71],
+            createThumbnail: async () => "data:image/jpeg;base64,AA==",
+          }}
+        />,
+      );
+    });
+    const iframe = host.querySelector<HTMLIFrameElement>("iframe")!;
+    setBox(iframe, { left: 0, top: 0, width: 800, height: 500 });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-ask-btn"]')!.click();
+    });
+    await dragSelection(host.querySelector<HTMLElement>('[data-testid="surface-snip"]')!, { x: 20, y: 20 }, { x: 220, y: 140 });
+    await flushAsync();
+
+    const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your question"]')!;
+    await act(async () => {
+      setTextareaValue(editor, "Draft that gets cancelled");
+    });
+    await act(async () => {
+      editor.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape", code: "Escape" }));
+    });
+    await flushAsync();
+
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector('[data-testid="surface-snip-frame"]')).toBeNull();
+    expect(invokeCalls.filter((c) => c.cmd === "save_clipboard_image")).toHaveLength(0);
+    expect(invokeCalls.filter((c) => c.cmd === "chat_send_text")).toHaveLength(0);
+  });
+
+  it("for unowned apps without a native capture port, shows quiet note, offers General, and sends bounds + question", async () => {
+    const general: WorkspaceAppAgentTab = {
+      id: "tab-gen",
+      title: "General",
+      role: "Manager",
+      role_profile: "general_agent",
+      protected: true,
+    };
+    const app = makeApp({
+      controller_tab_id: null,
+      controller_tab_title: null,
+      scope: { kind: "general" },
+      state: null,
+    });
+
+    await act(async () => {
+      root.render(
+        <WorkspaceAppView
+          app={app}
+          agentTabs={[]}
+          generalTab={general}
+          askCaptureDeps={{ captureWindowRegion: null }}
+        />,
+      );
+    });
+    const iframe = host.querySelector<HTMLIFrameElement>("iframe")!;
+    setBox(iframe, { left: 0, top: 0, width: 800, height: 500 });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-ask-btn"]')!.click();
+    });
+    await dragSelection(host.querySelector<HTMLElement>('[data-testid="surface-snip"]')!, { x: 40, y: 30 }, { x: 240, y: 180 });
+    await flushAsync();
+
+    expect(host.querySelector('[data-testid="workspace-app-ask-unowned"]')?.textContent).toContain("No agent owns this app.");
+    expect(host.querySelector('[data-testid="workspace-app-ask-no-screenshot"]')?.textContent).toContain(APP_ASK_NO_SCREENSHOT_NOTE);
+    expect(host.querySelector('[data-testid="attachment-chip"]')).toBeNull();
+
+    const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your question"]')!;
+    await act(async () => {
+      setTextareaValue(editor, "Why is this panel empty?");
+    });
+    // Send is disabled until the user chooses General.
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="composer-send-button"]')?.disabled).toBe(true);
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-ask-use-general"]')!.click();
+    });
+    const sendBtn = host.querySelector<HTMLButtonElement>('[data-testid="composer-send-button"]')!;
+    expect(sendBtn.disabled).toBe(false);
+    await act(async () => {
+      editor.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", code: "Enter" }));
+    });
+    await flushAsync();
+
+    const sends = invokeCalls.filter((c) => c.cmd === "chat_send_text");
+    expect(sends).toHaveLength(1);
+    expect(sends[0].args?.tabId).toBe("tab-gen");
+    const sentText = String(sends[0].args?.text ?? "");
+    expect(sentText).not.toContain('type="attachment"');
+    expect(sentText).toContain("**Region:** 200×150 at (40, 30) in frame px");
+    expect(sentText).toContain("**Question:**\nWhy is this panel empty?");
+  });
+});

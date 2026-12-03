@@ -1,3 +1,5 @@
+@import "../shared/areaAsk/areaAsk.css";
+
 .workspace-apps-sidebar-list {
   display: flex;
   flex-direction: column;
@@ -1010,4 +1012,55 @@
 .workspace-app-iframe.is-pointer-shielded,
 :root[data-surface-pointer-shield="true"] .workspace-app-iframe {
   pointer-events: none;
+}
+
+.workspace-app-ask-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--ct-fg) 12%, transparent);
+  border-radius: calc(999px * var(--ct-roundness, 1));
+  background: transparent;
+  color: var(--ct-muted-fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.workspace-app-ask-btn.workspace-app-ico-btn {
+  padding: 0;
+  border: 0;
+}
+
+.workspace-app-ask-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ct-fg) 6.5%, transparent);
+  color: var(--ct-fg);
+}
+
+.workspace-app-ask-btn[aria-pressed="true"],
+.workspace-app-ask-btn.is-active {
+  border-color: var(--ct-accent);
+  background: var(--ct-accent);
+  color: var(--ct-on-accent, #ffffff);
+}
+
+.workspace-app-ask-btn:focus-visible {
+  outline: 2px solid var(--ct-accent);
+  outline-offset: 1px;
+}
+
+.workspace-app-ask-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.workspace-app-ask-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: transparent;
 }

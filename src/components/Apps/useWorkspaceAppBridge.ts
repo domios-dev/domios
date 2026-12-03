@@ -50,6 +50,10 @@ import {
   buildDomiosFilesMessage,
   buildDomiosFilesProgressMessage,
 } from "./workspaceAppFileDropModel";
+import {
+  APP_ASK_INSPECT_TIMEOUT_MS,
+  type AppInspectSnapshot,
+} from "./workspaceAppAskModel";
 import type { WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
 
 const STATE_DEBOUNCE_MS = 250;
@@ -101,6 +105,25 @@ export function useWorkspaceAppBridge(
   const revealGateRef = useRef(createAppRevealGate());
   const openAppGateRef = useRef(createAppRevealGate());
   const dropSeqRef = useRef(0);
+  const inspectSeqRef = useRef(0);
+  const pendingInspectsRef = useRef(
+    new Map<
+      string,
+      {
+        resolve: (snapshot: AppInspectSnapshot | null) => void;
+        timer: ReturnType<typeof setTimeout>;
+        generation: number;
+      }
+    >(),
+  );
+
+  const settleAllPendingInspects = useCallback(() => {
+    for (const entry of pendingInspectsRef.current.values()) {
+      clearTimeout(entry.timer);
+      entry.resolve(null);
+    }
+    pendingInspectsRef.current.clear();
+  }, []);
 
   const isRemoteMeshNow = useCallback(
     () => Boolean(peerIdRef.current ?? relayTarget()?.id),
@@ -153,10 +176,43 @@ export function useWorkspaceAppBridge(
   const handleIframeLoad = useCallback(() => {
     frameGenerationRef.current += 1;
     frameReadyForMessagesRef.current = true;
+    settleAllPendingInspects();
     postToIframe(buildDomiosThemeSyncMessage());
     postToIframe(buildDomiosInitMessage(appRef.current, { isRemoteMesh: isRemoteMeshNow() }));
     flushPendingLinkMessages();
-  }, [flushPendingLinkMessages, isRemoteMeshNow, postToIframe]);
+  }, [flushPendingLinkMessages, isRemoteMeshNow, postToIframe, settleAllPendingInspects]);
+
+  const requestInspectSnapshot = useCallback(
+    (timeoutMs = APP_ASK_INSPECT_TIMEOUT_MS): Promise<AppInspectSnapshot | null> => {
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow) return Promise.resolve(null);
+      inspectSeqRef.current += 1;
+      const requestId = `ask_${inspectSeqRef.current}`;
+      const generation = frameGenerationRef.current;
+      return new Promise<AppInspectSnapshot | null>((resolve) => {
+        const timer = setTimeout(() => {
+          const entry = pendingInspectsRef.current.get(requestId);
+          if (!entry) return;
+          pendingInspectsRef.current.delete(requestId);
+          entry.resolve(null);
+        }, timeoutMs);
+        pendingInspectsRef.current.set(requestId, { resolve, timer, generation });
+        frameWindow.postMessage(
+          {
+            protocol: "domios.app/1",
+            type: "domios:inspect",
+            requestId,
+            within: null,
+            depth: 6,
+            maxLines: 120,
+            appTarget: appRef.current.app_id,
+          },
+          appTargetOrigin(appRef.current.serve_url),
+        );
+      });
+    },
+    [],
+  );
 
   const openHandlesKey = Array.isArray(app.open_handles) ? app.open_handles.join(",") : "";
 
@@ -290,6 +346,22 @@ export function useWorkspaceAppBridge(
       const frameEl = iframeRef.current;
       const frameWindow = frameEl?.contentWindow;
       if (!frameWindow || event.source !== frameWindow) return;
+
+      if (type === "domios:inspect-result") {
+        const requestId = typeof data.requestId === "string" ? data.requestId : "";
+        const pending = requestId ? pendingInspectsRef.current.get(requestId) : undefined;
+        if (pending) {
+          pendingInspectsRef.current.delete(requestId);
+          clearTimeout(pending.timer);
+          const valid =
+            pending.generation === frameGenerationRef.current &&
+            data.ok === true &&
+            data.snapshot &&
+            typeof data.snapshot === "object";
+          pending.resolve(valid ? (data.snapshot as AppInspectSnapshot) : null);
+        }
+        return;
+      }
 
       if (type === "domios:reveal") {
         const requestId = typeof data.id === "number" && Number.isSafeInteger(data.id) ? data.id : null;
@@ -489,19 +561,22 @@ export function useWorkspaceAppBridge(
   useEffect(() => {
     frameGenerationRef.current += 1;
     frameReadyForMessagesRef.current = false;
-  }, [app.app_id]);
+    settleAllPendingInspects();
+  }, [app.app_id, settleAllPendingInspects]);
 
   useEffect(() => {
     return () => {
       frameGenerationRef.current += 1;
+      settleAllPendingInspects();
       if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     };
-  }, []);
+  }, [settleAllPendingInspects]);
 
   return {
     iframeRef,
     handleIframeLoad,
+    requestInspectSnapshot,
     notice,
   };
 }

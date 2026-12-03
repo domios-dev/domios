@@ -50,6 +50,7 @@ export interface WorkspaceAppSurfaceProps {
   peerId?: string | null;
   workspaceName?: string;
   agentTabs: readonly WorkspaceAppAgentTab[];
+  generalTab?: WorkspaceAppAgentTab | null;
   mode: WorkspaceAppWindowMode;
   dockZone: DockZone | null;
   zones: DockZonesMap;
@@ -87,6 +88,7 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
   peerId,
   workspaceName,
   agentTabs,
+  generalTab = null,
   mode,
   dockZone,
   zones,
@@ -404,6 +406,7 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
         peerId={peerId}
         workspaceName={workspaceName}
         agentTabs={agentTabs}
+        generalTab={generalTab}
         mode={mode}
         dockZone={dockZone}
         zones={zones}

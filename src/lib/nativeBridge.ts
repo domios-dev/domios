@@ -63,6 +63,14 @@ export interface NativeBridge {
   openedTeamFiles: { subscribe(handler: (path: string) => void): Promise<NativeUnsubscribe> } | undefined;
   clipboardFilePaths(): Promise<string[]>;
   materializeDroppedFiles(paths: string[]): Promise<string[]>;
+  captureWindowRegion?: (rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    viewportWidth: number;
+    viewportHeight: number;
+  }) => Promise<number[]>;
   screenCapture: { capture(): Promise<MediaStream> } | undefined;
   fileDrop: { subscribe(handler: (event: FileDropEvent) => void): Promise<NativeUnsubscribe> } | undefined;
   resizeEvents: {
@@ -233,6 +241,7 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
     } : undefined,
     async clipboardFilePaths() { if (!native) return unavailable("clipboard file paths"); return invoke("read_clipboard_files"); },
     async materializeDroppedFiles(paths) { if (!native) return unavailable("native file drop"); return invoke("materialize_dropped_files", { paths }); },
+    captureWindowRegion: native ? (rect) => invoke<number[]>("capture_window_region", rect) : undefined,
     screenCapture: typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === "function" ? {
       capture: () => navigator.mediaDevices.getDisplayMedia({ video: true }),
     } : undefined,

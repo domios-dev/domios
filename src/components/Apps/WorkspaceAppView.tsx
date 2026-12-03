@@ -49,6 +49,11 @@ import { AppIcon, controllerTabLabel } from "./appIcons";
 import { buildDockAppMenuItems } from "./dockZoneMenu";
 import { formatStopAppError } from "./sidebarAppMenu";
 import { useSeamlessAppFrame } from "./useSeamlessAppFrame";
+import { useWorkspaceAppAreaAsk } from "./useWorkspaceAppAreaAsk";
+import { WorkspaceAppAreaAskLayer, WorkspaceAppAskButton } from "./WorkspaceAppAreaAskLayer";
+import { WorkspaceAppHandlesPopover, WorkspaceAppSavePopover } from "./WorkspaceAppPopovers";
+import type { AppAskCaptureDeps } from "./workspaceAppAskCapture";
+import type { AppAskTabCandidate } from "./workspaceAppAskModel";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
@@ -63,15 +68,14 @@ import {
 import "./workspaceApps.css";
 import "./appFrameSwap.css";
 
-export interface WorkspaceAppAgentTab {
-  id: string;
-  title: string;
-}
+export type WorkspaceAppAgentTab = AppAskTabCandidate;
 
 export interface WorkspaceAppViewProps {
   app: ActiveAppInstance;
   peerId?: string | null;
   agentTabs: readonly WorkspaceAppAgentTab[];
+  generalTab?: WorkspaceAppAgentTab | null;
+  askCaptureDeps?: AppAskCaptureDeps;
   workspaceName?: string;
   mode?: WorkspaceAppWindowMode;
   dockZone?: DockZone | null;
@@ -107,6 +111,8 @@ export function WorkspaceAppView({
   app,
   peerId,
   agentTabs,
+  generalTab = null,
+  askCaptureDeps,
   workspaceName,
   mode = "full",
   dockZone = null,
@@ -220,7 +226,7 @@ export function WorkspaceAppView({
     () => (resolvedUrls ? { ...app, serve_url: resolvedUrls.serveUrl } : app),
     [app, resolvedUrls],
   );
-  const { iframeRef, handleIframeLoad, notice } = useWorkspaceAppBridge(
+  const { iframeRef, handleIframeLoad, requestInspectSnapshot, notice } = useWorkspaceAppBridge(
     bridgeApp,
     controllerLabel,
     {
@@ -233,6 +239,18 @@ export function WorkspaceAppView({
       onActiveReady: () => activeReadyRef.current(),
     },
   );
+  const canAreaAsk = !isLiveTranscriptApp(app);
+  const areaAsk = useWorkspaceAppAreaAsk({
+    app,
+    peerId: remotePeerId,
+    agentTabs,
+    generalTab,
+    iframeRef,
+    requestInspectSnapshot,
+    onNotice: showLocalNotice,
+    onError: setActionError,
+    captureDeps: askCaptureDeps,
+  });
   const iframeUrl = resolvedUrls?.iframeUrl ?? null;
   const frameTarget = useMemo(() => {
     if (!iframeUrl) return null;
@@ -650,6 +668,18 @@ export function WorkspaceAppView({
           className="workspace-app-header-right"
           onPointerDown={!isDetached ? (event) => event.stopPropagation() : undefined}
         >
+            {canAreaAsk && (
+              <>
+                <WorkspaceAppAskButton
+                  ask={areaAsk}
+                  compact={isFloating || mode === "docked"}
+                  onBeforeToggle={closeAllMenus}
+                />
+                {!isFloating && mode !== "docked" && (
+                  <span className="workspace-app-sep-v" aria-hidden="true" />
+                )}
+              </>
+            )}
             {mode === "full" && (
               <>
                 <button
@@ -829,53 +859,17 @@ export function WorkspaceAppView({
             )}
 
             {!app.saved && (
-              <AnchoredPopover
+              <WorkspaceAppSavePopover
                 open={saveOpen}
                 anchor={saveFromMore || isFloating ? moreAnchorRef : saveAnchorRef}
-                placement="bottom-end"
-                gap={6}
+                title={saveTitle}
+                slug={saveSlug}
+                busy={busyAction === "save"}
+                onTitleChange={setSaveTitle}
+                onSlugChange={setSaveSlug}
+                onSubmit={() => void handleSave()}
                 onClose={() => setSaveOpen(false)}
-              >
-                <form
-                  className="workspace-app-popover"
-                  aria-label="Save app to workspace"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void handleSave();
-                  }}
-                >
-                  <input
-                    type="text"
-                    className="workspace-app-input"
-                    aria-label="Save app title"
-                    value={saveTitle}
-                    onChange={(event) => setSaveTitle(event.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="workspace-app-input"
-                    aria-label="Save app slug"
-                    value={saveSlug}
-                    onChange={(event) => setSaveSlug(event.target.value)}
-                  />
-                  <div className="workspace-app-card-actions">
-                    <button
-                      type="submit"
-                      className="workspace-app-btn is-primary"
-                      disabled={busyAction === "save"}
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      className="workspace-app-btn"
-                      onClick={() => setSaveOpen(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              </AnchoredPopover>
+              />
             )}
 
             {mode !== "docked" && (
@@ -1051,51 +1045,16 @@ export function WorkspaceAppView({
                   </button>
                 </div>
               </AnchoredPopover>
-              <AnchoredPopover
+              <WorkspaceAppHandlesPopover
+                appId={app.app_id}
                 open={handlesOpen}
                 anchor={moreAnchorRef}
-                placement="bottom-end"
-                gap={6}
+                value={handlesDraft}
+                busy={busyAction === "handles"}
+                onChange={setHandlesDraft}
+                onSubmit={() => void handleSaveHandles()}
                 onClose={() => setHandlesOpen(false)}
-              >
-                <form
-                  className="workspace-app-popover"
-                  aria-label="Edit app open handles"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void handleSaveHandles();
-                  }}
-                >
-                  <label className="workspace-app-popover-label" htmlFor={`handles-${app.app_id}`}>
-                    Open handles (comma-separated)
-                  </label>
-                  <input
-                    id={`handles-${app.app_id}`}
-                    type="text"
-                    className="workspace-app-input"
-                    aria-label="Open handles"
-                    placeholder="e.g. alert, checkin"
-                    value={handlesDraft}
-                    onChange={(event) => setHandlesDraft(event.target.value)}
-                  />
-                  <div className="workspace-app-card-actions">
-                    <button
-                      type="submit"
-                      className="workspace-app-btn is-primary"
-                      disabled={busyAction === "handles"}
-                    >
-                      Apply
-                    </button>
-                    <button
-                      type="button"
-                      className="workspace-app-btn"
-                      onClick={() => setHandlesOpen(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              </AnchoredPopover>
+              />
             </div>
             )}
 
@@ -1140,6 +1099,7 @@ export function WorkspaceAppView({
           frames.map((frame) => {
             const isPending = frame.role === "pending";
             const isExiting = frame.role === "exiting";
+            const shieldFrame = pointerShieldActive || areaAsk.active;
             return (
               <iframe
                 key={frame.key}
@@ -1149,8 +1109,8 @@ export function WorkspaceAppView({
                 data-frame-role={frame.role}
                 aria-hidden={isPending || isExiting ? true : undefined}
                 tabIndex={isPending || isExiting ? -1 : undefined}
-                className={`workspace-app-iframe is-layered is-${frame.role}${pointerShieldActive ? " is-pointer-shielded" : ""}`}
-                style={pointerShieldActive ? { pointerEvents: "none" } : undefined}
+                className={`workspace-app-iframe is-layered is-${frame.role}${shieldFrame ? " is-pointer-shielded" : ""}`}
+                style={shieldFrame ? { pointerEvents: "none" } : undefined}
                 sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox"
                 allow="autoplay; fullscreen; pointer-lock"
                 onLoad={() => handleFrameLoad(frame.role, frame.key)}
@@ -1175,6 +1135,9 @@ export function WorkspaceAppView({
           <div role="status" className="workspace-app-notice">
             Connecting to isolated app proxy…
           </div>
+        )}
+        {canAreaAsk && (
+          <WorkspaceAppAreaAskLayer app={app} ask={areaAsk} onError={setActionError} />
         )}
       </div>
 
