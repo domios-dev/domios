@@ -131,14 +131,6 @@ impl BridgeTabPort for ServiceBridgeTabPort {
             .record_channel_placement(&receipt.tag, &receipt.service, locator);
     }
 
-    fn telegram_token(&self) -> Option<String> {
-        codeterm_bridge::bridge::telegram::read_token(&AppAttachmentStorePort)
-    }
-
-    fn telegram_token_path(&self) -> PathBuf {
-        codeterm_bridge::bridge::telegram::token_path(&AppAttachmentStorePort)
-    }
-
     fn threads(&self) -> Arc<ThreadService> {
         self.0
             .ext::<Arc<codeterm_bridge::bridge::threads::ThreadService>>()

@@ -117,11 +117,12 @@ fn expire_chat_states(states: &mut HashMap<i64, ChatState>, now: Instant) {
 
 pub struct BridgeManager {
     tab: Arc<dyn BridgeTabPort>,
+    token: String,
 }
 
 impl BridgeManager {
-    pub fn new(tab: Arc<dyn BridgeTabPort>) -> Self {
-        Self { tab }
+    pub fn new(tab: Arc<dyn BridgeTabPort>, token: String) -> Self {
+        Self { tab, token }
     }
 
     pub async fn start(
@@ -148,7 +149,7 @@ impl BridgeManager {
             });
         }
 
-        let token = self.tab.telegram_token().unwrap_or_default();
+        let token = self.token;
         let api_base = super::telegram::telegram_api_base();
         let client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(10))

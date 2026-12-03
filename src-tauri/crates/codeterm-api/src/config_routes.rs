@@ -386,6 +386,7 @@ async fn apply_config_patch(
     // Detect rename so can sync mesh state + push the new name to peers. Mirror of the same logic in the Tauri update_config command.
     let prev_name = state.config.lock().mesh.instance_name.clone();
     let prev_mesh_enabled = state.config.lock().mesh.enabled;
+    let prev_telegram_enabled = cfg.integrations.telegram_enabled;
     let neighbors_changed = cfg.neighbors.enabled != new_cfg.neighbors.enabled;
     let new_name = new_cfg.mesh.instance_name.clone();
     let new_mesh_enabled = new_cfg.mesh.enabled;
@@ -456,6 +457,12 @@ async fn apply_config_patch(
     );
     if neighbors_changed {
         state.svc.neighbors_config_changed();
+    }
+
+    if !prev_telegram_enabled && new_cfg.integrations.telegram_enabled {
+        codeterm_service_core::startup::spawn_telegram_bridge(state.svc.clone());
+    } else if prev_telegram_enabled && !new_cfg.integrations.telegram_enabled {
+        codeterm_service_core::startup::spawn_stop_telegram_bridge(state.svc.clone());
     }
 
     if mesh_toggled {

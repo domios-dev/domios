@@ -86,15 +86,12 @@ Domios routes messages between Telegram and the General Agent:
 
 Setup via CLI:
 ```bash
-# Save token to secrets dir
-mkdir -p ~/.domios/secrets
-echo -n "BOT_TOKEN" > ~/.domios/secrets/telegram.token
+# Request the bot token via a masked card (stores in secret store as telegram_bot_token)
+domios secret request --target vault:telegram_bot_token --kind token --reason "Telegram bot bridge token"
 
-# Enable
-domios config set integrations.telegram_enabled true
+# Allow the owner's numeric Telegram user ID and enable (receiving starts automatically)
 domios config set integrations.telegram_allowed_users '["USER_ID"]'
-
-# Restart Domios (hot-reload not yet supported)
+domios config set integrations.telegram_enabled true
 ```
 
 Sending messages from the agent:
@@ -142,4 +139,4 @@ For `send --every --mesh` and `delayed create/edit --every --mesh`, the peer mus
 
 See `domios docs CHAT-BLOCKS` for sharing files with another tab's chat.
 
-<!-- revision: 100 -->
+<!-- revision: 101 -->

@@ -17,7 +17,7 @@ export interface TelegramBridgeRaw {
 export interface TelegramBridgeApi {
   state(): Promise<TelegramBridgeRaw>;
   saveToken(secretName: string, token: string): Promise<void>;
-  start(replaceToken: boolean): Promise<void>;
+  start(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -55,14 +55,14 @@ export function telegramConnectInfo(raw: TelegramBridgeRaw): BridgeConnectInfo {
   };
 }
 
-/** A given token is checked and saved to the secret store first; the start then pulls it over any older token file. */
+/** A given token is checked and saved to the secret store first; the daemon then reads it directly from the secret store on start. */
 export async function connectTelegram(api: TelegramBridgeApi, token?: string): Promise<void> {
   if (token !== undefined) {
     const problem = telegramTokenProblem(token);
     if (problem) throw new Error(problem);
     await api.saveToken(TELEGRAM_SECRET_NAME, token.trim());
   }
-  await api.start(token !== undefined);
+  await api.start();
 }
 
 async function failure(response: Response): Promise<Error> {
@@ -90,8 +90,8 @@ export function telegramBridgeApi(getApi: () => Promise<DaemonApiConfig>): Teleg
     async saveToken(secretName, token) {
       await post("/api/secrets/items", { name: secretName, value: token, notes: "Telegram bot bridge token", overwrite: true });
     },
-    async start(replaceToken) {
-      const result = (await (await post("/api/bridge/start", { service: "telegram", ensure_token: true, replace_token: replaceToken })).json()) as { ok?: boolean; error?: string };
+    async start() {
+      const result = (await (await post("/api/bridge/start", { service: "telegram" })).json()) as { ok?: boolean; error?: string };
       if (result.ok === false) throw new Error(result.error ?? "Telegram did not answer");
     },
     async stop() {

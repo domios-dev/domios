@@ -180,7 +180,6 @@ pub fn run_migrate(json: bool, args: MigrateArgs) {
         "/api/bridge/start",
         &serde_json::json!({
             "service": args.service,
-            "ensure_token": true,
             "wait_for_lock_ms": args.claim_timeout_ms,
         }),
     );
@@ -299,7 +298,6 @@ fn rollback(
         "/api/bridge/start",
         &serde_json::json!({
             "service": service,
-            "ensure_token": true,
             "wait_for_lock_ms": claim_timeout_ms,
         }),
     )
@@ -358,8 +356,8 @@ pub fn target_can_serve(state: &BridgeState) -> Result<(), String> {
     } else {
         let secret = state.secret_name.as_deref().unwrap_or("telegram_bot_token");
         Err(format!(
-            "no token and no Bitwarden secret '{}' in vault. Aborting.",
-            secret
+            "no '{}' secret in vault. Add it with `domios secret request --target vault:{} --kind token`. Aborting.",
+            secret, secret
         ))
     }
 }

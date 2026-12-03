@@ -59,7 +59,7 @@ domios mem secret delete --name openai-prod
 
 | Name | Read by | Purpose |
 |---|---|---|
-| `telegram_bot_token` | `POST /api/bridge/start` with `ensure_token` | Telegram bridge bot token |
+| `telegram_bot_token` | Telegram bridge (app start, `bridge restart`, `POST /api/bridge/start`, config reload, reactions) | Telegram bridge bot token |
 | `pebble_webhook_secret` | `POST /api/plugins/pebble/webhook` | Bearer secret every inbound Pebble event must present |
 
 Create the Pebble secret from stdin so it never reaches argv or shell history, then read it back once to configure the sender:
@@ -182,4 +182,4 @@ Bitwarden owns vault encryption. Domios passes the master password and session t
 
 A process running as the same OS user can read that file. The mock backend has no security guarantees.
 
-<!-- revision: 22 -->
+<!-- revision: 23 -->

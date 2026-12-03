@@ -1,47 +1,41 @@
 # Setting up a Telegram bot from scratch
 
-This bot bridge speaks as the CodeTerm bot. To message a contact as the owner from their own Telegram account, use the telegram-client plugin (`domios plugin telegram-client chats <name>`, then `domios plugin telegram-client send <chat-id> <text>`).
+This bot bridge speaks as the Domios bot. To message a contact as the owner from their own Telegram account, use the telegram-client plugin (`domios plugin telegram-client chats <name>`, then `domios plugin telegram-client send <chat-id> <text>`).
 
-The user creates the bot with @BotFather, which issues its token. When the user hands you a fresh Telegram bot token to wire up:
+When helping the owner wire up the Telegram bridge, walk them through these steps — never ask them to paste the bot token into chat or write it to a plaintext file:
 
-1. **Stash the token** (mode 600, gitignored path):
+1. **Create the bot in Telegram**:
+   Tell the owner to open **@BotFather** in Telegram, send `/newbot`, pick a display name and username ending in `bot`, and copy the HTTP API token (`123456789:AA…`).
+
+2. **Collect the token with a masked card** (saves directly to the secret store under `telegram_bot_token` — no token file on disk):
+   - **In chat (recommended):** send a standalone `<ds-connect id="telegram" />` card, or request the secret via a masked secure input card:
+     ```bash
+     domios secret request --target vault:telegram_bot_token --kind token --reason "Telegram bot bridge token"
+     ```
+     Wait until `domios secret status <REQUEST_ID>` reports `delivered`. Pass `--overwrite` when rotating an existing token.
+   - **In Settings:** **Settings → General → Messengers** → paste the token into the masked Bot token field and click **Connect Telegram** (saves the token to the secret store and enables the bridge in one step).
+
+3. **Find the owner's Telegram user ID and set `allowed users`**:
+   Tell the owner to message **@userinfobot** (or **@raw_data_bot**) in Telegram to get their numeric user ID (for example `123456789`), then add it to `integrations.telegram_allowed_users` (an empty list blocks all inbound senders):
    ```bash
-   printf '%s\n' '<token>' > ~/.domios/secrets/telegram.token && chmod 600 ~/.domios/secrets/telegram.token
+   domios config set integrations.telegram_allowed_users '["123456789"]'
    ```
+   The allow-list accepts quoted strings (`["123456789"]`) or bare integers (`[123456789]`).
 
-2. **Allow the user**. In `~/.domios/config.toml` under `[integrations]`:
-   ```toml
-   telegram_enabled = true
-   telegram_allowed_users = ["<user_id_as_quoted_string>"]
-   ```
-
-   The allow-list now accepts either quoted strings (`["123456789"]`) or bare integers (`[123456789]`) — the deserializer coerces. Older builds (pre v1.2.1) only accepted quoted strings and silently rejected bare ints; if you're on an older build and inbound messages log `[telegram] rejected user <id>` despite the id matching, quote them.
-
-3. **Restart the bridge** so the new token / allow-list takes effect:
+4. **Enable the bridge — receiving starts automatically**:
    ```bash
-   domios bridge restart
+   domios config set integrations.telegram_enabled true
    ```
+   Connecting via `<ds-connect id="telegram" />` or Settings, enabling `integrations.telegram_enabled`, submitting `vault:telegram_bot_token` while already enabled, starting the app, and running `domios bridge restart` all resolve `telegram_bot_token` directly from the secret store — both sending and receiving start automatically without restarting Domios or creating a token file. If the token is missing, bridge start/restart reports:
+   `No Telegram bot token. Add it with \`domios secret request --target vault:telegram_bot_token --kind token\`.`
 
-4. **Smoke-check the token** without involving Domios:
-   ```bash
-   curl https://api.telegram.org/bot<TOKEN>/getMe
-   ```
-   Returns `is_bot:true` plus the bot's username on success. If `401 Unauthorized`, the token is wrong; if `404`, the bot was deleted by BotFather.
-
-5. **Have the user send a test message.** Tail the log to confirm receipt:
-   ```bash
-   tail -f ~/.domios/logs/domios.log
-   ```
-   Look for `[bridge] inbound from <name>`. If you see `[telegram] rejected user <id>`, the allow-list doesn't include them — go back to step 2.
+5. **Have the owner send a test message** to their bot in Telegram. Confirm receipt in `~/.domios/logs/domios.log`:
+   Look for `[bridge] inbound from <name>`. If you see `[telegram] rejected user <id>`, add that numeric ID to `integrations.telegram_allowed_users` (step 3).
 
 ## Common transient errors
 
 - **409 Conflict** during restart (~1 second window): the previous `getUpdates` poller hasn't released. Normal.
-- **Persistent 409**: a second Domios instance is polling the same bot, OR a webhook URL is set on the bot:
-  ```bash
-  curl https://api.telegram.org/bot<TOKEN>/getWebhookInfo
-  curl https://api.telegram.org/bot<TOKEN>/deleteWebhook
-  ```
+- **Persistent 409**: a second Domios instance is polling the same bot (disconnect it there or use `domios bridge migrate`), OR a webhook URL is set on the bot (clear it via BotFather or Telegram Bot API `deleteWebhook`).
 
 ## Telegram HTML formatting
 
@@ -130,4 +124,4 @@ domios bridge migrate --to PEER [--announce] [--no-rollback] [--force] [--claim-
 
 Run on the **source** machine. `--mesh PEER` is rejected (exit 6) because each daemon resolves its own vault and secrets never cross the mesh.
 
-<!-- revision: 18 -->
+<!-- revision: 19 -->

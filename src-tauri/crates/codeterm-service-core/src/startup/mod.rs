@@ -17,7 +17,12 @@ mod progress;
 pub mod rest_api;
 mod storage;
 
-pub use bridge::{spawn_telegram_bridge, start_telegram_bridge, unmark_tab_connected_service};
+pub use bridge::{
+    resolve_telegram_token, resolve_telegram_token_from_store, restart_telegram_bridge,
+    spawn_stop_telegram_bridge, spawn_telegram_bridge, start_telegram_bridge, stop_telegram_bridge,
+    unmark_tab_connected_service, BridgeStartError, TelegramTokenError,
+    TELEGRAM_MISSING_TOKEN_ERROR, TELEGRAM_SECRET_NAME,
+};
 pub use cli_install::install_bundled_cli;
 pub use cli_install::refresh_bundled_cli;
 pub use frontend_ready::arm_frontend_readiness;

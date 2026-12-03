@@ -1003,7 +1003,14 @@ async fn deliver_vault_slot(
         Err(_) => SecureInputDeliveryResult::uncertain(
             "Vault write timed out; outcome is uncertain — verify the slot before retrying",
         ),
-        Ok(Ok(_)) => SecureInputDeliveryResult::delivered(),
+        Ok(Ok(_)) => {
+            if name == crate::startup::TELEGRAM_SECRET_NAME
+                && svc.configuration().integrations.telegram_enabled
+            {
+                crate::startup::spawn_telegram_bridge(std::sync::Arc::new(svc.clone()));
+            }
+            SecureInputDeliveryResult::delivered()
+        }
         Ok(Err(SecretError::WriteUncertain { .. })) => SecureInputDeliveryResult::uncertain(
             "Vault write outcome was uncertain; verify the slot before retrying",
         ),

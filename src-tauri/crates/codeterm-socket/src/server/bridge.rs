@@ -13,8 +13,16 @@ pub(super) fn dispatch(
 ) -> Result<Value, JsonRpcError> {
     match method {
         "bridge.restart" => {
-            codeterm_service_core::spawn_telegram_bridge(svc.clone());
-            Ok(serde_json::json!({"ok": true, "message": "Telegram bridge starting"}))
+            let svc = svc.clone();
+            codeterm_service_core::async_runtime::block_on(async move {
+                codeterm_service_core::startup::restart_telegram_bridge(&svc).await
+            })
+            .map_err(|error| JsonRpcError {
+                code: -32603,
+                message: error.to_string(),
+                data: None,
+            })?;
+            Ok(serde_json::json!({"ok": true, "message": "Telegram bridge started"}))
         }
 
         "bridge.send" => {
@@ -135,11 +143,16 @@ pub(super) fn dispatch(
                 })?;
             let emoji = get_string_param(params, "emoji")?;
 
-            let token = codeterm_service_core::bridge::telegram::read_token(
-                &codeterm_service_core::bridge_host::AppAttachmentStorePort,
-            )
-            .unwrap_or_default();
-            tokio::spawn(async move {
+            let secrets = svc.secrets.clone();
+            let token = codeterm_service_core::async_runtime::block_on(async move {
+                codeterm_service_core::startup::resolve_telegram_token(&secrets).await
+            })
+            .map_err(|error| JsonRpcError {
+                code: -32603,
+                message: error.to_string(),
+                data: None,
+            })?;
+            codeterm_service_core::async_runtime::spawn(async move {
                 let client = reqwest::Client::new();
                 let resp = client
                     .post(format!(
@@ -231,3 +244,6 @@ fn open_thread(params: &Option<Value>, svc: &ServiceState) -> Result<Value, Json
         data: None,
     })
 }
+
+#[cfg(test)]
+mod tests;

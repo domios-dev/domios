@@ -15,15 +15,14 @@ Connect a Telegram bot to the General Agent. Messages are routed bidirectionally
 ```toml
 [integrations]
 telegram_enabled = false
-telegram_allowed_users = []     # Telegram user IDs as strings, empty = allow all
+telegram_allowed_users = []     # Numeric Telegram user IDs as strings, empty = block all
 ```
 
 **Setup:**
-1. Create a bot via @BotFather on Telegram, get the token
-2. Save token to `~/.domios/secrets/telegram.token`
-3. Enable: `domios config set integrations.telegram_enabled true`
-4. Optionally restrict users: `domios config set integrations.telegram_allowed_users '["123456789"]'`
-5. Restart Domios (hot-reload not yet supported)
+1. Create a bot via @BotFather (`/newbot`) on Telegram and copy its token
+2. Store the token in the secret store via the masked card (`domios secret request --target vault:telegram_bot_token --kind token`) or Settings → General → Messengers
+3. Allow your numeric Telegram user ID (from @userinfobot): `domios config set integrations.telegram_allowed_users '["123456789"]'`
+4. Enable: `domios config set integrations.telegram_enabled true` — sending and receiving start automatically from the secret store (no plaintext token file or daemon restart needed; `domios bridge restart` also reads the secret store)
 
 Connected services are shown as icons next to the tab title in the sidebar (`connected_services` field on the tab object).
 
@@ -211,4 +210,4 @@ This node fragment consumes a preceding `read` node's page text. Use the authori
   routes: {done: "@next", failed: "@stop"}
 ```
 
-<!-- revision: 18 -->
+<!-- revision: 19 -->
