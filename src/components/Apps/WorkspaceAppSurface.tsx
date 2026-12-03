@@ -54,6 +54,7 @@ export interface WorkspaceAppSurfaceProps {
   peerId?: string | null;
   workspaceName?: string;
   agentTabs: readonly WorkspaceAppAgentTab[];
+  generalTab?: WorkspaceAppAgentTab | null;
   mode: WorkspaceAppWindowMode;
   visible: boolean;
   floating: FloatingWindowState;
@@ -87,6 +88,7 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
   peerId,
   workspaceName,
   agentTabs,
+  generalTab = null,
   mode,
   visible,
   floating,
@@ -389,6 +391,7 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
         peerId={peerId}
         workspaceName={workspaceName}
         agentTabs={agentTabs}
+        generalTab={generalTab}
         mode={mode}
         canPopOut={peerId ? false : undefined}
         dockedIndex={dockedSlot?.index}

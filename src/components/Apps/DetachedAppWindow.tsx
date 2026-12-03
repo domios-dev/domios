@@ -16,6 +16,7 @@ import {
   type WindowFrameState,
 } from "../Titlebar/WindowControls";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
+import { findLocalGeneralAgentTab, toWorkspaceAppAgentTab } from "./workspaceAppAskModel";
 import {
   closeWorkspaceAppWindow,
   emitWorkspaceAppRedock,
@@ -214,11 +215,16 @@ export function DetachedAppWindow({
       const tab = muxSnapshot.tabs[tabId];
       if (!tab) continue;
       if (tab.agent_type || tab.backing?.kind === "chat_backend") {
-        result.push({ id: tab.id, title: displayTitleForTab(tab) });
+        result.push(toWorkspaceAppAgentTab(tab, displayTitleForTab(tab)));
       }
     }
     return result;
   }, [effectiveWorkspaceId, muxSnapshot]);
+
+  const generalTab = useMemo(
+    () => findLocalGeneralAgentTab(muxSnapshot?.tabs, displayTitleForTab),
+    [muxSnapshot],
+  );
 
   const handleRedockInDomios = useCallback(async () => {
     await emitWorkspaceAppRedock(appId, effectiveWorkspaceId, "full");
@@ -282,6 +288,7 @@ export function DetachedAppWindow({
           app={app}
           workspaceName={workspaceName}
           agentTabs={agentTabs}
+          generalTab={generalTab}
           mode="detached"
           canPopOut={false}
           windowChromeStart={windowChromeStart}

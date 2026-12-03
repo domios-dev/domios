@@ -1,42 +1,16 @@
 import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
+  useEffect, useMemo, useRef, useState,
+  type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
 } from "react";
 import {
-  ArrowDown,
-  ArrowDownLeft,
-  ArrowUp,
-  BookmarkPlus,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-  Link2,
-  Maximize2,
-  MoreVertical,
-  PanelRight,
-  PictureInPicture2,
-  RotateCw,
-  Square,
-  X,
+  ArrowDown, ArrowDownLeft, ArrowUp, BookmarkPlus, Check, ChevronDown, ChevronRight,
+  Copy, ExternalLink, Link2, Maximize2, MoreVertical, PanelRight, PictureInPicture2,
+  RotateCw, Square, X,
 } from "lucide-react";
 import {
-  bindWorkspaceApp,
-  closeWorkspaceApp,
-  getLocalWorkspaceAppOrigin,
-  normalizeAppPeerId,
-  peekLocalWorkspaceAppOrigin,
-  reloadWorkspaceApp,
-  saveWorkspaceApp,
-  setWorkspaceAppHandles,
-  slugifyAppTitle,
-  type ActiveAppInstance,
+  bindWorkspaceApp, closeWorkspaceApp, getLocalWorkspaceAppOrigin, normalizeAppPeerId,
+  peekLocalWorkspaceAppOrigin, reloadWorkspaceApp, saveWorkspaceApp, setWorkspaceAppHandles,
+  slugifyAppTitle, type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { relayTarget } from "../../lib/webApi";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
@@ -45,26 +19,25 @@ import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { AppIcon, controllerTabLabel } from "./appIcons";
 import { formatStopAppError } from "./sidebarAppMenu";
 import { useSeamlessAppFrame } from "./useSeamlessAppFrame";
+import { useWorkspaceAppAreaAsk } from "./useWorkspaceAppAreaAsk";
+import { WorkspaceAppAreaAskLayer, WorkspaceAppAskButton } from "./WorkspaceAppAreaAskLayer";
+import type { AppAskCaptureDeps } from "./workspaceAppAskCapture";
+import type { AppAskTabCandidate } from "./workspaceAppAskModel";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
-import type {
-  DockMoveDirection,
-  DockRightPosition,
-  WorkspaceAppWindowMode,
-} from "./workspaceAppWindowModel";
+import type { DockMoveDirection, DockRightPosition, WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
 import "./workspaceApps.css";
 import "./appFrameSwap.css";
 
-export interface WorkspaceAppAgentTab {
-  id: string;
-  title: string;
-}
+export type WorkspaceAppAgentTab = AppAskTabCandidate;
 
 export interface WorkspaceAppViewProps {
   app: ActiveAppInstance;
   peerId?: string | null;
   agentTabs: readonly WorkspaceAppAgentTab[];
+  generalTab?: WorkspaceAppAgentTab | null;
+  askCaptureDeps?: AppAskCaptureDeps;
   workspaceName?: string;
   mode?: WorkspaceAppWindowMode;
   dockedIndex?: number;
@@ -95,6 +68,8 @@ export function WorkspaceAppView({
   app,
   peerId,
   agentTabs,
+  generalTab = null,
+  askCaptureDeps,
   workspaceName,
   mode = "full",
   dockedIndex,
@@ -203,7 +178,7 @@ export function WorkspaceAppView({
     () => (resolvedUrls ? { ...app, serve_url: resolvedUrls.serveUrl } : app),
     [app, resolvedUrls],
   );
-  const { iframeRef, handleIframeLoad, notice } = useWorkspaceAppBridge(
+  const { iframeRef, handleIframeLoad, requestInspectSnapshot, notice } = useWorkspaceAppBridge(
     bridgeApp,
     controllerLabel,
     {
@@ -216,6 +191,18 @@ export function WorkspaceAppView({
       onActiveReady: () => activeReadyRef.current(),
     },
   );
+  const canAreaAsk = !isLiveTranscriptApp(app);
+  const areaAsk = useWorkspaceAppAreaAsk({
+    app,
+    peerId: remotePeerId,
+    agentTabs,
+    generalTab,
+    iframeRef,
+    requestInspectSnapshot,
+    onNotice: showLocalNotice,
+    onError: setActionError,
+    captureDeps: askCaptureDeps,
+  });
   const iframeUrl = resolvedUrls?.iframeUrl ?? null;
   const frameTarget = useMemo(() => {
     if (!iframeUrl) return null;
@@ -603,6 +590,18 @@ export function WorkspaceAppView({
           className="workspace-app-header-right"
           onPointerDown={!isDetached ? (event) => event.stopPropagation() : undefined}
         >
+            {canAreaAsk && (
+              <>
+                <WorkspaceAppAskButton
+                  ask={areaAsk}
+                  compact={isFloating || isStackedDock}
+                  onBeforeToggle={closeAllMenus}
+                />
+                {!isFloating && !isStackedDock && (
+                  <span className="workspace-app-sep-v" aria-hidden="true" />
+                )}
+              </>
+            )}
             {mode === "full" && (
               <>
                 <button
@@ -1139,6 +1138,7 @@ export function WorkspaceAppView({
           frames.map((frame) => {
             const isPending = frame.role === "pending";
             const isExiting = frame.role === "exiting";
+            const shieldFrame = pointerShieldActive || areaAsk.active;
             return (
               <iframe
                 key={frame.key}
@@ -1148,8 +1148,8 @@ export function WorkspaceAppView({
                 data-frame-role={frame.role}
                 aria-hidden={isPending || isExiting ? true : undefined}
                 tabIndex={isPending || isExiting ? -1 : undefined}
-                className={`workspace-app-iframe is-layered is-${frame.role}${pointerShieldActive ? " is-pointer-shielded" : ""}`}
-                style={pointerShieldActive ? { pointerEvents: "none" } : undefined}
+                className={`workspace-app-iframe is-layered is-${frame.role}${shieldFrame ? " is-pointer-shielded" : ""}`}
+                style={shieldFrame ? { pointerEvents: "none" } : undefined}
                 sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-pointer-lock allow-modals allow-popups allow-popups-to-escape-sandbox"
                 allow="autoplay; fullscreen; pointer-lock"
                 onLoad={() => handleFrameLoad(frame.role, frame.key)}
@@ -1174,6 +1174,9 @@ export function WorkspaceAppView({
           <div role="status" className="workspace-app-notice">
             Connecting to isolated app proxy…
           </div>
+        )}
+        {canAreaAsk && (
+          <WorkspaceAppAreaAskLayer app={app} ask={areaAsk} onError={setActionError} />
         )}
       </div>
 

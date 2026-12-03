@@ -521,6 +521,8 @@
   "packages/chat-ui/src/chatRowUiState.test.tsx",
   "src/components/Gallery/ChatShowcase.test.tsx",
   "src/components/Apps/WorkspaceApps.test.tsx",
+  "src/components/Apps/workspaceAppAskModel.test.ts",
+  "src/components/Apps/WorkspaceAppAreaAsk.test.tsx",
   "src/components/Apps/useSeamlessAppFrame.test.tsx",
   "src/components/Apps/WorkspaceAppWindowModes.test.tsx",
   "src/components/Apps/workspaceAppEdgeSnapModel.test.ts",

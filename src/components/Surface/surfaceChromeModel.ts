@@ -1,5 +1,35 @@
-import { anchoredPopoverPosition, pointAnchor } from "../shared/floatingPosition";
+import {
+  ASK_POPOVER_SIZE,
+  askDialogLabel,
+  askPlaceholder,
+  askPopoverPosition,
+  SNIP_DIALOG_LABEL,
+  SNIP_HINT,
+  SNIP_MIN_SIDE,
+  snipPlaceholder,
+  snipSizeLabel,
+  withTranscripts,
+  type ElementCard,
+  type ElementKind,
+  type PopoverAnchor,
+} from "../shared/areaAsk/areaAskModel";
 import type { PageRect } from "./streamModel";
+
+export {
+  ASK_POPOVER_SIZE,
+  askDialogLabel,
+  askPlaceholder,
+  askPopoverPosition,
+  SNIP_DIALOG_LABEL,
+  SNIP_HINT,
+  SNIP_MIN_SIDE,
+  snipPlaceholder,
+  snipSizeLabel,
+  withTranscripts,
+  type ElementCard,
+  type ElementKind,
+  type PopoverAnchor,
+};
 
 export const NEEDS_HUMAN_KINDS = ["captcha", "consent", "login", "dialog", "file_chooser"] as const;
 export type NeedsHumanKind = (typeof NEEDS_HUMAN_KINDS)[number];
@@ -224,8 +254,6 @@ export function addressSubmission(raw: string): string | null {
   return value ? value : null;
 }
 
-export const SNIP_HINT = "Drag to select an area · Esc to cancel";
-
 export function canvasHint(interactive: boolean, picking: boolean, snipping = false): string {
   if (snipping) return SNIP_HINT;
   if (picking) return "Click an element to ask about it. Escape cancels.";
@@ -256,14 +284,6 @@ export type GrabAccessibility = Partial<import("../../../gen/GrabAccessibility")
 export type GrabTarget = Partial<Omit<Pick<import("../../../gen/GrabTarget").GrabTarget, "react" | "selector" | "tagName" | "text" | "accessibility">, "accessibility">> & { accessibility?: GrabAccessibility | null };
 
 export type GrabSelection = Omit<import("../../../gen/GrabSelection").GrabSelection, "target"> & { target: GrabTarget };
-
-export type ElementKind = "link" | "button" | "image" | "heading" | "input" | "text";
-
-export interface ElementCard {
-  kind: ElementKind;
-  name: string;
-  path: string;
-}
 
 export const ELEMENT_NAME_MAX = 28;
 
@@ -338,21 +358,12 @@ export function elementCard(selection: GrabSelection): ElementCard {
   return { kind, name: truncate(tag || squash(selection.label) || "element"), path };
 }
 
-export function askDialogLabel(card: ElementCard): string {
-  return `Ask about ${card.name}`;
-}
-
-export function askPlaceholder(owner: string): string {
-  return `Ask ${owner}…`;
-}
-
 export function grabSendArgs(selection: GrabSelection, comment: string, intent: AskIntent = "question"): { id: string; comment: string; intent: AskIntent } {
   return { id: selection.id, comment: comment.trim(), intent };
 }
 
 export type SnipCapture = import("../../../gen/SnipCapture").SnipCapture;
 
-export const SNIP_MIN_SIDE = 4;
 const SNIP_TITLE_MAX = 60;
 
 export function snipCaptureArgs(rect: PageRect): { x: number; y: number; w: number; h: number } {
@@ -361,10 +372,6 @@ export function snipCaptureArgs(rect: PageRect): { x: number; y: number; w: numb
 
 export function snipSendArgs(capture: SnipCapture, comment: string, image: boolean): { id: string; comment: string; image: boolean } {
   return { id: capture.id, comment: comment.trim(), image };
-}
-
-export function snipSizeLabel(rect: PageRect): string {
-  return `${rect.width} × ${rect.height}`;
 }
 
 /** "Area 420×180 at (312, 96) · Title · URL": the one line the snip composer shows. */
@@ -376,38 +383,6 @@ export function snipContext(rect: PageRect, state: Pick<SurfaceState, "title" | 
     squash(state.url),
   ];
   return parts.filter(Boolean).join(" · ");
-}
-
-export const SNIP_DIALOG_LABEL = "Ask about this area";
-
-export function snipPlaceholder(owner: string): string {
-  return `Ask ${owner} about this area`;
-}
-
-export function withTranscripts(comment: string, transcripts: readonly string[]): string {
-  return [comment, ...transcripts].map((part) => part.trim()).filter(Boolean).join("\n\n");
-}
-
-export interface PopoverAnchor {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export const ASK_POPOVER_SIZE = { width: 340, height: 200 } as const;
-const ASK_POPOVER_GAP = 12;
-const ASK_POPOVER_MARGIN = 8;
-
-export function askPopoverPosition(anchor: PopoverAnchor): { left: number; top: number } {
-  const { left, top } = anchoredPopoverPosition(
-    pointAnchor(anchor.x + ASK_POPOVER_GAP, anchor.y),
-    ASK_POPOVER_SIZE,
-    { width: anchor.width, height: anchor.height },
-    "bottom-start",
-    { margin: ASK_POPOVER_MARGIN, gap: ASK_POPOVER_GAP },
-  );
-  return { left, top };
 }
 
 export function sentNotice(owner: string): string {

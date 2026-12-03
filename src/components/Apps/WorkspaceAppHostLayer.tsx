@@ -22,6 +22,7 @@ import {
 } from "../../lib/workspaceApps";
 import { Loader } from "../shared/Loader";
 import type { WorkspaceAppAgentTab } from "./WorkspaceAppView";
+import { findLocalGeneralAgentTab, toWorkspaceAppAgentTab } from "./workspaceAppAskModel";
 import {
   WorkspaceAppSurface,
   type WorkspaceAppSurfaceProps,
@@ -639,7 +640,7 @@ export function WorkspaceAppHostLayer({
       for (const session of entry.tabs) {
         if (session.peerId) continue;
         if (session.tab.agent_type || session.tab.backing?.kind === "chat_backend") {
-          list.push({ id: session.tab.id, title: displayTitleForTab(session.tab) });
+          list.push(toWorkspaceAppAgentTab(session.tab, displayTitleForTab(session.tab)));
         }
       }
       agentTabs.set(key, list);
@@ -655,13 +656,14 @@ export function WorkspaceAppHostLayer({
         const tab = tabs[tabId];
         if (!tab) continue;
         if (tab.agent_type || tab.backing?.kind === "chat_backend") {
-          list.push({ id: tab.id, title: displayTitleForTab(tab) });
+          list.push(toWorkspaceAppAgentTab(tab, displayTitleForTab(tab)));
         }
       }
       map.set(ws.id, list);
     }
     return map;
   }, [workspaces, tabs]);
+  const localGeneralTab = useMemo(() => findLocalGeneralAgentTab(tabs, displayTitleForTab), [tabs]);
 
   const visibleDockedSurfaceKeys = useMemo(() => {
     if (!navigationReady || mainView !== "workspace") return [];
@@ -1112,6 +1114,7 @@ export function WorkspaceAppHostLayer({
             peerId={surfacePeerId}
             workspaceName={remoteKey ? remoteWorkspaceMeta.names.get(remoteKey) : workspaceMap.get(app.workspace_id)?.name}
             agentTabs={(remoteKey ? remoteWorkspaceMeta.agentTabs.get(remoteKey) : agentTabsByWorkspace.get(app.workspace_id)) ?? EMPTY_AGENT_TABS}
+            generalTab={remoteKey ? null : localGeneralTab}
             mode={mode}
             visible={visible}
             floating={floating}
