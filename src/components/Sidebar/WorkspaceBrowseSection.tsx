@@ -355,6 +355,7 @@ export function WorkspaceBrowseSection({
         <button
           type="button"
           data-testid="sidebar-new-session"
+          aria-label={`New session in ${workspace.name}`}
           onClick={newSessionDisabledReason ? undefined : onNewSession}
           disabled={Boolean(newSessionDisabledReason)}
           aria-disabled={Boolean(newSessionDisabledReason)}

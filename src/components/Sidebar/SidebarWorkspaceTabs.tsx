@@ -191,6 +191,8 @@ export interface SidebarWorkspaceTabsProps {
   onRenameTab: (tabId: string, title: string) => void;
   onNewSession?: () => void;
   newSessionTitle?: string;
+  /** Accessible name of the New session button; defaults to naming the workspace. */
+  newSessionLabel?: string;
   newSessionDisabledReason?: string;
   newSessionDisabled?: boolean;
   onRenameTeam?: (teamId: string, name: string, managerTabId: string | null) => void | Promise<void>;
@@ -235,6 +237,7 @@ export function SidebarWorkspaceTabs({
   onRenameTab,
   onNewSession,
   newSessionTitle,
+  newSessionLabel,
   newSessionDisabledReason,
   newSessionDisabled = false,
   onRenameTeam,
@@ -631,6 +634,7 @@ export function SidebarWorkspaceTabs({
             <button
               type="button"
               data-testid="sidebar-new-session"
+              aria-label={newSessionLabel ?? `New session in ${ws.name}`}
               onClick={onNewSession}
               disabled={newSessionDisabled}
               aria-disabled={newSessionDisabled}

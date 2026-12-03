@@ -3254,6 +3254,19 @@ button {
   cursor: pointer;
 }
 
+.sidebar-show-all-link {
+  border: 0;
+  padding: 3px 5px;
+  background: transparent;
+  color: var(--ct-accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sidebar-show-all-link:hover {
+  text-decoration: underline;
+}
+
 .sidebar-team-cron-name {
   overflow: hidden;
   color: var(--ct-fg);

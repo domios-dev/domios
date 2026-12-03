@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { createPortal } from "react-dom";
 import { Check, ChevronRight, Shield } from "lucide-react";
 import { SidePanelFrame } from "../Canvas/planView/SidePanelFrame";
+import { DropdownMenu } from "../shared/DropdownMenu";
+import { KebabGlyph } from "../shared/RowMenuButton";
 import { usePresence, type PresenceMotion } from "../Canvas/usePresence";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { iconTileStyle, StatusInline } from "./HubCard";
@@ -52,6 +54,8 @@ export interface HubDetailSheetProps {
   onClose: () => void;
   primaryAction?: SheetAction | null;
   secondaryActions?: readonly SheetAction[];
+  /** Occasional actions, such as export, kept in the header ⋯ menu instead of beside the primary action. */
+  overflowActions?: readonly SheetAction[];
   note?: ReactNode;
   aboutTitle?: string;
   description?: string | null;
@@ -174,6 +178,7 @@ export function HubDetailSheet(props: HubDetailSheetProps) {
     onClose: viewOnClose,
     primaryAction,
     secondaryActions = [],
+    overflowActions = [],
     note,
     aboutTitle = "What it does",
     description,
@@ -277,6 +282,26 @@ export function HubDetailSheet(props: HubDetailSheetProps) {
         data-scrolled={scrolled ? "true" : undefined}
         data-has-toolbar={hasToolbar ? "true" : "false"}
         {...viewDataAttributes}
+        actions={overflowActions.length > 0 ? (
+          <DropdownMenu
+            menuLabel={`More actions for ${viewTitle}`}
+            placement="bottom-end"
+            items={overflowActions.map((action) => ({
+              label: action.label,
+              disabled: action.disabled,
+              danger: action.danger,
+              title: action.title,
+              "data-testid": action.testId,
+              onClick: action.onClick,
+            }))}
+            trigger={
+              <button type="button" className="plan-side-panel__action" data-testid="store-sheet-more"
+                aria-label={`More actions for ${viewTitle}`} title="More actions">
+                <KebabGlyph />
+              </button>
+            }
+          />
+        ) : undefined}
         title={
           <div className="store-sheet-head">
             <div
