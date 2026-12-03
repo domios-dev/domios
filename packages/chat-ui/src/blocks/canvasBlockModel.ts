@@ -1,4 +1,4 @@
-import type { DsCanvas, DsCanvasItem, DsCanvasItemKind } from "@codeterm/chat-core";
+import type { DsCanvas, DsCanvasItem, DsCanvasItemKind, DsCanvasRegion } from "@codeterm/chat-core";
 import type { ViewportBox } from "@codeterm/canvas-camera";
 
 /** Live sandboxed frames one canvas keeps at once; measured in docs/design/ds-canvas-study.md §2.7. */
@@ -20,7 +20,7 @@ const FLOW_GAP = 40;
 const FLOW_ROW_WIDTH = 1600;
 
 export interface PlacedCanvasItem { item: DsCanvasItem; index: number; x: number; y: number; w: number; h: number }
-export interface CanvasLayout { items: PlacedCanvasItem[]; bounds: ViewportBox }
+export interface CanvasLayout { items: PlacedCanvasItem[]; regions: DsCanvasRegion[]; bounds: ViewportBox }
 /** `key` names the view or item a target stands for, so the pager can follow it across reloads. */
 export interface CanvasPagerTarget { key: string; label: string; bounds: ViewportBox }
 export interface CanvasPagerPosition { key: string; index: number }
@@ -52,6 +52,21 @@ function union(boxes: ViewportBox[]): ViewportBox {
 }
 export const placedBox = (placed: PlacedCanvasItem): ViewportBox => ({ x: placed.x, y: placed.y, width: placed.w, height: placed.h });
 
+// A region header ends about 30px below the frame top; an item's author chip starts 20px above the item.
+const REGION_ITEM_CLEARANCE = 52;
+
+/** Grows a region frame upward when an item's author chip would land on the region header. */
+function clearRegionHeaders(regions: readonly DsCanvasRegion[], items: readonly PlacedCanvasItem[]): DsCanvasRegion[] {
+  return regions.map((region) => {
+    const crowding = items.filter((placed) => placed.item.author?.label
+      && placed.x < region.x + region.w && placed.x + placed.w > region.x
+      && placed.y >= region.y && placed.y < region.y + REGION_ITEM_CLEARANCE);
+    if (crowding.length === 0) return region;
+    const top = Math.min(...crowding.map((placed) => placed.y)) - REGION_ITEM_CLEARANCE;
+    return { ...region, y: top, h: region.h + region.y - top };
+  });
+}
+
 /** Items with both x and y keep them; the rest flow in wrapped rows below the placed ones. */
 export function layoutCanvas(canvas: DsCanvas): CanvasLayout {
   const sized = canvas.items.map((item, index) => ({ item, index, w: item.w ?? CANVAS_DEFAULT_SIZE[item.kind].w, h: item.h ?? CANVAS_DEFAULT_SIZE[item.kind].h }));
@@ -67,13 +82,14 @@ export function layoutCanvas(canvas: DsCanvas): CanvasLayout {
     return placed;
   });
   const items = [...fixed, ...flowed].sort((a, b) => a.index - b.index);
-  const regionBoxes: ViewportBox[] = (canvas.regions ?? []).map((region) => ({
+  const regions = clearRegionHeaders(canvas.regions ?? [], items);
+  const regionBoxes: ViewportBox[] = regions.map((region) => ({
     x: region.x,
     y: region.y,
     width: region.w,
     height: region.h,
   }));
-  return { items, bounds: union([...items.map(placedBox), ...regionBoxes]) };
+  return { items, regions, bounds: union([...items.map(placedBox), ...regionBoxes]) };
 }
 
 /** A view name such as `side_by-side` reads as "Side by side"; written titles keep their case. */
@@ -98,7 +114,7 @@ export function regionLabelNamesOwner(name: string, ownerLabel?: string): boolea
 
 /** The pager steps through named views (plus regions), or regions, or items when none are named. */
 export function canvasPagerTargets(canvas: DsCanvas, layout: CanvasLayout): CanvasPagerTarget[] {
-  const regionTargets: CanvasPagerTarget[] = (canvas.regions ?? []).map((region) => {
+  const regionTargets: CanvasPagerTarget[] = layout.regions.map((region) => {
     const owner = region.owner_label?.trim();
     return {
       key: `region:${region.id}`,

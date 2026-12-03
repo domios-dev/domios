@@ -60,8 +60,12 @@ describe("secureInputUiModel", () => {
     expect(secureInputComposerPlaceholder(makeRequest({ kind: "password" }))).toBe(
       "Enter the password in the secure field above. Don't paste it here.",
     );
+    expect(secureInputComposerPlaceholder(makeRequest({
+      kind: "token",
+      consumer: { type: "vault_slot", name: "bot" },
+    }))).toBe("Enter the token in the secure field above. Don't paste it here.");
     expect(secureInputComposerPlaceholder(makeRequest({ kind: "token" }))).toBe(
-      "Enter the token in the secure field above. Don't paste it here.",
+      "Enter the value in the secure field above. Don't paste it here.",
     );
     expect(secureInputComposerPlaceholder(makeRequest({ kind: "key" }))).toBe(
       "Enter the key in the secure field above. Don't paste it here.",

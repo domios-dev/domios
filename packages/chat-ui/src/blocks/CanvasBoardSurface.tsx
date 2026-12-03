@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from "react";
 import { Hand, MousePointer2, StickyNote, X } from "lucide-react";
-import type { DsCanvas, DsCanvasRegion } from "@codeterm/chat-core";
+import type { DsCanvas } from "@codeterm/chat-core";
 import type { ViewportBox, ViewportTransform } from "@codeterm/canvas-camera";
 import { CanvasGlyph } from "../CanvasGlyph";
 import { CanvasHeader } from "../CanvasHeader";
@@ -80,7 +80,6 @@ function useSelectionEscape(selectedCount: RefObject<number>, root: RefObject<HT
 
 function CanvasStageItems({
   layout,
-  regions,
   selectedSet,
   groupDragBounds,
   tool,
@@ -91,7 +90,6 @@ function CanvasStageItems({
   theme,
 }: {
   layout: CanvasLayout;
-  regions: readonly DsCanvasRegion[];
   selectedSet: ReadonlySet<string>;
   groupDragBounds: ViewportBox | null;
   tool: CanvasTool;
@@ -122,7 +120,7 @@ function CanvasStageItems({
           height: layout.bounds.height + 8000,
         }}
       />
-      <CanvasRegionsLayer regions={regions} />
+      <CanvasRegionsLayer regions={layout.regions} />
       {layout.items.map((placed) => (
         <CanvasItemView
           key={placed.item.id}
@@ -635,7 +633,6 @@ export function CanvasBoardSurface({
       >
         <CanvasStageItems
           layout={editing.displayLayout}
-          regions={canvas.regions}
           selectedSet={selectedSet}
           groupDragBounds={editing.groupDragBounds}
           tool={tool}

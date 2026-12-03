@@ -51,7 +51,7 @@ export function CanvasPreview({ canvas, view, fullscreenRequest = 0, notice, onO
   const live = chooseLiveFrames(layout.items.filter((placed) => isLiveFrameItem(placed.item)).map((placed) => ({ id: placed.item.id, visible: onScreen })), null);
   const items = (
     <>
-      <CanvasRegionsLayer regions={canvas.regions} />
+      <CanvasRegionsLayer regions={layout.regions} />
       {layout.items.map((placed) => <CanvasItemView key={placed.item.id} placed={placed} live={live.has(placed.item.id)} interactive={false} theme={theme} />)}
     </>
   );

@@ -148,6 +148,12 @@ function kindLabel(kind: SecureInputKind): string {
   }
 }
 
+// Plugins declare any opaque value as "token" (a phone number too), so their slot's own wording names it.
+function pluginSlotLabel(request: SecureInputRequestView): string | null {
+  if (request.consumer.type !== "plugin_input" || request.kind !== "token") return null;
+  return request.pluginInput?.reason.trim() || "Enter the requested value";
+}
+
 function containsSecretVariant(text: string, raw: string): boolean {
   if (raw.length > 0 && text.includes(raw)) return true;
   const trimmed = raw.trim();
@@ -186,6 +192,7 @@ export function SecureInputRequestCard({
   const status = settled.status;
   const locked = submitting || status !== "pending";
   const pluginCopy = pluginPrivacyCopy(settled);
+  const slotLabel = pluginSlotLabel(settled);
 
   useEffect(() => {
     if (!autoFocus || status !== "pending") return;
@@ -285,8 +292,12 @@ export function SecureInputRequestCard({
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs text-zinc-400">
         <dt className="font-medium text-zinc-300">Destination:</dt>
         <dd className="truncate">{consumerSummary(settled)}</dd>
-        <dt className="font-medium text-zinc-300">Kind:</dt>
-        <dd>{kindLabel(settled.kind)}</dd>
+        {!slotLabel && (
+          <>
+            <dt className="font-medium text-zinc-300">Kind:</dt>
+            <dd>{kindLabel(settled.kind)}</dd>
+          </>
+        )}
         {pluginCopy && (
           <>
             <dt className="font-medium text-zinc-300">Storage:</dt>
@@ -302,7 +313,7 @@ export function SecureInputRequestCard({
             type="password"
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            placeholder={`Enter ${kindLabel(settled.kind).toLowerCase()}…`}
+            placeholder={slotLabel ? `${slotLabel}…` : `Enter ${kindLabel(settled.kind).toLowerCase()}…`}
             aria-label="Secret value"
             autoComplete="off"
             spellCheck={false}
