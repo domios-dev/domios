@@ -709,6 +709,7 @@ pub(crate) fn execute_board_action(
         CanvasAction::Region {
             board_id,
             name,
+            id,
             x,
             y,
             w,
@@ -719,6 +720,9 @@ pub(crate) fn execute_board_action(
                 return Err(invalid_arg("--x and --y must be provided together."));
             }
             let mut body = Map::new();
+            if let Some(region_id) = id {
+                body.insert("id".into(), json!(region_id));
+            }
             if let Some(n) = name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 body.insert("name".into(), json!(n));
             }

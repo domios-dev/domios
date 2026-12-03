@@ -18,6 +18,11 @@ If `domios --version` differs from this marker, trust `domios docs`.
 
 {agent_pad_rule}
 
+## Apps (`domios capabilities` lists them)
+
+- Canvas boards: `domios canvas` (`--help`, `domios docs CANVAS`); `--open` / `canvas open` reuses one app per scope.
+- Web pages: `domios app open browser --url URL`, then `domios plugin browser` (`domios docs BROWSER`).
+- Other apps: `domios app docs <slug>`. An app `cli` not on PATH is a script in its folder: run `node <dir>/bin/<cli>.mjs` (`dir` from `domios app open <slug>`).
 ## On-demand documentation
 
 Run `domios <cmd> --help` for flags, or read embedded guides:
@@ -28,4 +33,4 @@ Run `domios <cmd> --help` for flags, or read embedded guides:
 - `domios docs TEAM-FORMAT` and `domios docs TEAMS` — ATP `.team` packages & bundled apps
 - `domios docs` — full index of embedded help pages (also [references/docs.md](references/docs.md))
 
-<!-- revision: 95 -->
+<!-- revision: 96 -->

@@ -54,7 +54,7 @@ domios canvas filter --facet area:layout
 
 All board mutations flow through the daemon-serialized revisioned ops API. Never edit board storage files directly on disk.
 
-- **Named regions (`domios canvas region`):** Claim or resize your own frame on a shared board. Omitting `--x`/`--y` auto-places a non-overlapping frame. Calling `domios canvas add` without `--region` automatically targets (or auto-claims) your own region.
+- **Named regions (`domios canvas region`):** Claim or resize your own frames on a shared board; regions are how a board is grouped. A new `--name` adds another region, the same name resizes it, `--id <ID> --name <NEW>` renames it. Omitting `--x`/`--y` auto-places a non-overlapping frame. `domios canvas add --region <ID_OR_NAME>` targets a group; without `--region` it uses (or auto-claims) your first region.
 - **Region isolation (`403 region_owned_by_another_tab`):** Agents may only mutate their own region and items. Editing, moving, or removing another tab's region or item returns `403` naming the owner. The Owner UI retains full authority over all regions.
 - **Authenticated attribution:** Item `author` (`{ tab_id?, label }`) and region `owner_tab_id`/`owner_label` are stamped by the daemon from the authenticated caller; caller-supplied author fields are ignored.
 - **Optimistic concurrency (`409 Conflict`):** Pass `--revision <N>` to enforce `expected_revision: N`, or omit it so the CLI fetches the current revision first. If another agent or the owner updated the board, the daemon refuses with `409` (`{ error: "revision_conflict", current_revision, board }`) and writes nothing; re-read with `domios canvas list <BOARD_ID>` and retry against `current_revision`.
@@ -176,4 +176,4 @@ All routes require direct local authentication or a paired full-access Owner Mes
 | POST | `/api/canvas/boards/{id}/ops` | Atomically apply revisioned ops (`expected_revision` or `If-Match`, `ops: [...]`: `add_item`, `update_item`, `move_item`, `remove_item`, `upsert_region`, `remove_region`, `set_title`, `set_views`). |
 | GET | `/api/canvas/boards/{id}/export` | Export standalone `"domios.canvas/2"` JSON with `"format"` first. |
 
-<!-- revision: 3 -->
+<!-- revision: 4 -->
