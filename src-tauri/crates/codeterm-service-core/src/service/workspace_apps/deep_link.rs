@@ -339,6 +339,7 @@ impl WorkspaceAppsRegistry {
                         workspace_id: target_workspace_id,
                         scope: Some(target_scope),
                         slug: slug.clone(),
+                        url: None,
                     },
                     api_port,
                 )?;

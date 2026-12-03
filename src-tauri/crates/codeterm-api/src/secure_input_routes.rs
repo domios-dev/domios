@@ -568,10 +568,11 @@ pub(crate) fn classify_remote_delivery_result(
             }
         }
         Err(resp) => {
+            let proven_unwritten = relay_response_bytes_written(&resp) == Some(false);
             let reason = resp
                 .error
                 .unwrap_or_else(|| "Secure input delivery outcome was uncertain".to_owned());
-            if relay_response_bytes_written(&resp) == Some(false) {
+            if proven_unwritten {
                 SecureInputDeliveryResult::refused(reason)
             } else {
                 SecureInputDeliveryResult::uncertain(reason)

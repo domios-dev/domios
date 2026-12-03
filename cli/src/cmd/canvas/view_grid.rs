@@ -280,7 +280,7 @@ pub fn render_overview_grid(
     }
 
     for cluster in unregioned_clusters {
-        let Some((c0, r0, c1, r1)) = project_rect(cluster.bounds, window, GRID_COLS, rows) else {
+        let Some((c0, r0, _c1, r1)) = project_rect(cluster.bounds, window, GRID_COLS, rows) else {
             continue;
         };
         let label = format!("[{}:{}]", cluster.id, cluster.count());
@@ -440,7 +440,7 @@ pub fn render_layout_grid(
 
     // 4. Paint clusters as `[c1:N]` markers.
     for cluster in clusters {
-        let Some((c0, r0, c1, r1)) = project_rect(cluster.bounds, window, GRID_COLS, rows) else {
+        let Some((c0, r0, _c1, r1)) = project_rect(cluster.bounds, window, GRID_COLS, rows) else {
             continue;
         };
         let label = format!("[{}:{}]", cluster.id, cluster.count());
