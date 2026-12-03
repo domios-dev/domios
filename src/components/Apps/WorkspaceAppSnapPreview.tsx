@@ -3,10 +3,11 @@ import type { EdgeSnapResult, SnapPreviewRect, StickyEdgeAnchor } from "./worksp
 import "./appWindowMotion.css";
 
 interface DisplayedGhost {
-  kind: "dock" | "stick" | "split";
+  kind: "dock" | "stick" | "split" | "refused";
   edge: string;
   full: boolean;
   rect: SnapPreviewRect;
+  label?: string;
 }
 
 function sameDisplayedGhost(a: DisplayedGhost | null, b: DisplayedGhost | null): boolean {
@@ -16,6 +17,7 @@ function sameDisplayedGhost(a: DisplayedGhost | null, b: DisplayedGhost | null):
     a.kind === b.kind &&
     a.edge === b.edge &&
     a.full === b.full &&
+    a.label === b.label &&
     a.rect.left === b.rect.left &&
     a.rect.top === b.rect.top &&
     a.rect.width === b.rect.width &&
@@ -42,6 +44,9 @@ function toDisplayedGhost(snap: EdgeSnapResult): DisplayedGhost | null {
       full: false,
       rect: snap.previewRect,
     };
+  }
+  if (snap.refusal) {
+    return { kind: "refused", edge: "refused", full: true, rect: snap.refusal.rect, label: snap.refusal.label };
   }
   return null;
 }
@@ -74,29 +79,14 @@ export function WorkspaceAppSnapPreview({ snap, dragActive }: WorkspaceAppSnapPr
   const [exiting, setExiting] = useState(false);
   const nodeRef = useRef<HTMLDivElement | null>(null);
 
-  const snapKind = snap.kind;
-  const snapEdge =
-    snap.kind === "dock"
-      ? `dock-${snap.zone}`
-      : snap.kind === "stick"
-        ? snap.anchor
-        : snap.kind === "split"
-          ? `split-${snap.region}`
-          : "";
-  const snapFull = snap.kind === "dock" ? snap.full : false;
-  const snapLeft = snap.kind === "none" ? 0 : snap.previewRect.left;
-  const snapTop = snap.kind === "none" ? 0 : snap.previewRect.top;
-  const snapWidth = snap.kind === "none" ? 0 : snap.previewRect.width;
-  const snapHeight = snap.kind === "none" ? 0 : snap.previewRect.height;
+  const target = toDisplayedGhost(snap);
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const targetId = target ? JSON.stringify(target) : "";
 
   useEffect(() => {
-    if (snapKind !== "none") {
-      const next: DisplayedGhost = {
-        kind: snapKind,
-        edge: snapEdge,
-        full: snapFull,
-        rect: { left: snapLeft, top: snapTop, width: snapWidth, height: snapHeight },
-      };
+    const next = targetRef.current;
+    if (next) {
       setDisplayed((prev) => (sameDisplayedGhost(prev, next) ? prev : next));
       setExiting(false);
       return;
@@ -107,7 +97,7 @@ export function WorkspaceAppSnapPreview({ snap, dragActive }: WorkspaceAppSnapPr
       return;
     }
     setExiting((prev) => (displayed ? true : prev));
-  }, [snapKind, snapEdge, snapFull, snapLeft, snapTop, snapWidth, snapHeight, dragActive, displayed]);
+  }, [targetId, dragActive, displayed]);
 
   useEffect(() => {
     if (!exiting) return;
@@ -156,9 +146,12 @@ export function WorkspaceAppSnapPreview({ snap, dragActive }: WorkspaceAppSnapPr
       data-state={exiting ? "exiting" : "active"}
       className={`workspace-app-snap-ghost${displayed.full ? " is-full" : ""}`}
       style={style}
-      aria-hidden="true"
+      role={displayed.label ? "status" : undefined}
+      aria-hidden={displayed.label ? undefined : true}
       onTransitionEnd={(event) => clearIfExiting(event.propertyName)}
       onTransitionCancel={(event) => clearIfExiting(event.propertyName)}
-    />
+    >
+      {displayed.label ? <span className="workspace-app-snap-reason">{displayed.label}</span> : null}
+    </div>
   );
 }

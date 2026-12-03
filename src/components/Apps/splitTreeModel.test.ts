@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { computeSplitDrop, resolveSplitDrop, splitBlockReason } from "./splitDropModel";
+import { computeSplitDrop, refusedSplitDrop, resolveSplitDrop, splitBlockReason } from "./splitDropModel";
+import { placeSurfaceInSplit, revealDockedSurface } from "./splitWindowModel";
+import {
+  appSurface,
+  createInitialWindowState,
+  parsePersistedDockLayout,
+  serializePersistedDockLayout,
+  toggleSurfaceHiddenInDock,
+} from "./surfaceWindowModel";
 import {
   createMainSplit,
   insertSplitLeaf,
@@ -36,6 +44,34 @@ describe("resolveSplitDrop", () => {
     const justInsideCentre = { x: 100 + 400 * 0.26, y: 150 };
     expect(resolveSplitDrop(justInsideCentre, rects)?.region).toBe("center");
     expect(resolveSplitDrop(justInsideCentre, rects, { targetKey: "main", region: "left" })?.region).toBe("left");
+  });
+});
+
+describe("hidden split panes", () => {
+  const VP = { width: 1600, height: 1000 };
+
+  it("hides a leaf in place, persists it, and reveal brings it back", () => {
+    let state = createInitialWindowState(null, VP, undefined, "ws-1");
+    state = placeSurfaceInSplit(state, appSurface("a"), "ws-1", MAIN_LEAF, "right", VP);
+
+    const hidden = toggleSurfaceHiddenInDock(state, appSurface("a"));
+    expect(splitKeys(hidden.zones.split)).toEqual([MAIN_LEAF, "a"]);
+    expect(solveSplitLayout(hidden.zones.split, AREA).leafRects).toEqual(new Map([[MAIN_LEAF, AREA]]));
+
+    const saved = parsePersistedDockLayout(JSON.parse(JSON.stringify(serializePersistedDockLayout(hidden))));
+    const restored = createInitialWindowState(saved, VP, undefined, "ws-1");
+    expect(solveSplitLayout(restored.zones.split, AREA).leafRects.has("a")).toBe(false);
+
+    const revealed = revealDockedSurface(restored, appSurface("a"));
+    expect(solveSplitLayout(revealed.zones.split, AREA).leafRects.has("a")).toBe(true);
+  });
+
+  it("explains an edge drop refused at the pane cap", () => {
+    let tree = insertSplitLeaf(rightOfMain(), "a", "b", "bottom");
+    tree = insertSplitLeaf(tree, MAIN_LEAF, "c", "bottom");
+    const drop = { pointer: { x: 10, y: 100 }, tree, area: AREA, movingKey: "d" };
+    expect(computeSplitDrop(drop)).toBeNull();
+    expect(refusedSplitDrop(drop)?.reason).toBe("max-panes");
   });
 });
 

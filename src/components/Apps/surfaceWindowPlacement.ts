@@ -7,6 +7,7 @@ import {
   type DockZone,
   type UndockTarget,
 } from "./dockZoneModel";
+import { isSplitLeafHidden } from "./splitTreeModel";
 import {
   appSurface,
   bringSurfaceFloatingToFront,
@@ -138,6 +139,9 @@ export function applyPlacementRequest(
       reopenedCollapsed = true;
       next = setSurfaceHiddenInDock(state, surface, false, now);
     }
+  } else if (isSplitLeafHidden(state.zones.split, key)) {
+    reopenedCollapsed = true;
+    next = setSurfaceHiddenInDock(state, surface, false, now);
   } else if (state.entries[key]?.mode === "floating") {
     next = bringSurfaceFloatingToFront(state, surface);
   }

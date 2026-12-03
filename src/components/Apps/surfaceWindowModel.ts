@@ -38,7 +38,7 @@ import {
   type OuterDividerTrack,
   type UndockTarget,
 } from "./dockZoneModel";
-import { MAIN_LEAF, removeSplitLeaf, splitKeys } from "./splitTreeModel";
+import { isSplitLeafHidden, MAIN_LEAF, removeSplitLeaf, setSplitLeafHidden, splitKeys } from "./splitTreeModel";
 import {
   hasAnyZoneContent,
   resolvePersistedSurfaceRef,
@@ -255,6 +255,10 @@ function syncActiveZonesIntoMap(
     ...state.zonesByWorkspace,
     [wsKey]: nextZones,
   };
+}
+
+function withActiveZones(state: SurfaceWindowState, zones: DockZonesMap): SurfaceWindowState {
+  return { ...state, zones, zonesByWorkspace: syncActiveZonesIntoMap(state, zones) };
 }
 
 export function createInitialWindowState(
@@ -560,11 +564,7 @@ export function reorderSurfaceInZone(
 
   const nextZones = cloneDockZones(state.zones);
   nextZones[zone] = { ...nextZones[zone], order: nextOrder, ratios: nextRatios };
-  return {
-    ...state,
-    zones: nextZones,
-    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
-  };
+  return withActiveZones(state, nextZones);
 }
 
 export function moveDockedSurfaceInZone(
@@ -590,7 +590,10 @@ export function setSurfaceHiddenInDock(
 ): SurfaceWindowState {
   const key = surfaceKey(surface);
   const zone = findSurfaceZone(state.zones, key);
-  if (!zone) return state;
+  if (!zone) {
+    const split = setSplitLeafHidden(state.zones.split, key, hidden);
+    return split === state.zones.split ? state : withActiveZones(state, { ...state.zones, split });
+  }
   const z = state.zones[zone];
   const currentlyHidden = z.hidden.includes(key);
   if (currentlyHidden === hidden) return state;
@@ -603,11 +606,7 @@ export function setSurfaceHiddenInDock(
     hidden: nextHidden,
     openedAt: !hidden && prevVisibleCount === 0 ? nextTimestamp(now) : z.openedAt,
   };
-  return {
-    ...state,
-    zones: nextZones,
-    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
-  };
+  return withActiveZones(state, nextZones);
 }
 
 export function toggleSurfaceHiddenInDock(
@@ -617,8 +616,7 @@ export function toggleSurfaceHiddenInDock(
 ): SurfaceWindowState {
   const key = surfaceKey(surface);
   const zone = findSurfaceZone(state.zones, key);
-  if (!zone) return state;
-  const isHidden = state.zones[zone].hidden.includes(key);
+  const isHidden = zone ? state.zones[zone].hidden.includes(key) : isSplitLeafHidden(state.zones.split, key);
   return setSurfaceHiddenInDock(state, surface, !isHidden, now);
 }
 

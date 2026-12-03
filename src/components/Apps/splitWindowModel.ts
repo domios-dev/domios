@@ -6,6 +6,7 @@ import {
   prioritizeSplitLeaf,
   replaceSplitLeaf,
   resizeSplit,
+  setSplitLeafHidden,
   type SplitEdge,
   type SplitNode,
 } from "./splitTreeModel";
@@ -109,7 +110,7 @@ export function resizeSplitDivider(
 function reveal(state: SurfaceWindowState, surface: SurfaceRef, now?: number): SurfaceWindowState {
   const key = surfaceKey(surface);
   if (hasSplitKey(state.zones.split, key)) {
-    return withSplit(state, prioritizeSplitLeaf(state.zones.split, key));
+    return withSplit(state, prioritizeSplitLeaf(setSplitLeafHidden(state.zones.split, key, false), key));
   }
   const shown = setSurfaceHiddenInDock(state, surface, false, now);
   const zone = findSurfaceZone(shown.zones, key);
