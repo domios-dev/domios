@@ -242,6 +242,18 @@ function typesText(event: KeyLike): boolean {
   return !event.ctrlKey || event.altKey;
 }
 
+const FORWARDED_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
+  KeyA: "a",
+  KeyZ: "z",
+  KeyY: "y",
+};
+
+function shortcutCode(event: KeyLike): string | null {
+  if (event.code) return event.code;
+  const lower = event.key.toLowerCase();
+  return /^[a-z]$/.test(lower) ? `Key${lower.toUpperCase()}` : null;
+}
+
 export function keyInput(event: KeyLike): StreamInput | null {
   const name = editingKeyName(event);
   if (name) {
@@ -256,8 +268,18 @@ export function keyInput(event: KeyLike): StreamInput | null {
     return key === "Enter" ? { ...input, text: "\r" } : input;
   }
   if (typesText(event)) return { kind: "text", text: event.key };
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && ["a", "z", "y"].includes(event.key.toLowerCase())) {
-    return { kind: "key", key: event.key, code: event.code, windowsVirtualKeyCode: event.key.toUpperCase().charCodeAt(0), modifiers: modifierMask(event) };
+  if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+    const code = shortcutCode(event);
+    const mapped = code ? FORWARDED_SHORTCUT_KEYS[code] : undefined;
+    if (mapped) {
+      return {
+        kind: "key",
+        key: mapped,
+        code: code!,
+        windowsVirtualKeyCode: mapped.toUpperCase().charCodeAt(0),
+        modifiers: modifierMask(event),
+      };
+    }
   }
   return null;
 }
@@ -267,8 +289,9 @@ export function decideKey(event: KeyLike, context: KeyContext): KeyDecision {
   if (isEscape(event) && context.picking && context.origin === "surface") return { action: "cancel-pick" };
   if (context.origin === "editable" || !context.interactive || event.isComposing) return { action: "keep" };
   if ((event.ctrlKey || event.metaKey) && !event.altKey) {
-    if (event.key.toLowerCase() === "c") return { action: "copy" };
-    if (event.key.toLowerCase() === "v") return { action: "paste" };
+    const code = shortcutCode(event);
+    if (code === "KeyC") return { action: "copy" };
+    if (code === "KeyV") return { action: "paste" };
   }
   const input = keyInput(event);
   return input ? { action: "forward", input } : { action: "keep" };
