@@ -8,6 +8,7 @@ pub const SAVED_APPS_DIR_NAME: &str = "apps";
 pub const APPS_DATA_DIR_NAME: &str = "apps-data";
 pub const RUNTIME_DIR_NAME: &str = "runtime";
 pub const CANVAS_APP_SLUG: &str = "canvas";
+pub const WORKSPACES_DIR_NAME: &str = "workspaces";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppsPaths {
@@ -127,12 +128,80 @@ impl AppsPaths {
         Ok(self.ephemeral_apps_root().join(app_id))
     }
 
-    pub fn managed_subdirs(&self) -> [(&'static str, PathBuf); 3] {
-        [
-            (SAVED_APPS_DIR_NAME, self.saved_apps_dir()),
-            (APPS_DATA_DIR_NAME, self.apps_data_root()),
-            ("runtime/apps", self.ephemeral_apps_root()),
-        ]
+    pub fn workspaces_root(&self) -> PathBuf {
+        self.root.join(WORKSPACES_DIR_NAME)
+    }
+
+    pub fn workspace_apps_dir(&self, workspace_id: &str) -> Result<PathBuf, WorkspaceAppError> {
+        validate_path_segment(workspace_id, "workspace_id")?;
+        Ok(self
+            .workspaces_root()
+            .join(workspace_id)
+            .join(SAVED_APPS_DIR_NAME))
+    }
+
+    /// Workspace-scoped saved-app folders present on disk, sorted by workspace id.
+    pub fn existing_workspace_apps_dirs(&self) -> Vec<(String, PathBuf)> {
+        let Ok(entries) = std::fs::read_dir(self.workspaces_root()) else {
+            return Vec::new();
+        };
+        let mut dirs: Vec<(String, PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let id = entry.file_name().into_string().ok()?;
+                let dir = entry.path().join(SAVED_APPS_DIR_NAME);
+                dir.is_dir().then_some((id, dir))
+            })
+            .collect();
+        dirs.sort();
+        dirs
+    }
+
+    /// Every folder an apps-folder move owns, labelled by its root-relative path.
+    pub fn managed_subdirs(&self) -> Vec<(String, PathBuf)> {
+        let mut dirs = vec![
+            (SAVED_APPS_DIR_NAME.to_string(), self.saved_apps_dir()),
+            (APPS_DATA_DIR_NAME.to_string(), self.apps_data_root()),
+            (
+                format!("{RUNTIME_DIR_NAME}/{SAVED_APPS_DIR_NAME}"),
+                self.ephemeral_apps_root(),
+            ),
+        ];
+        dirs.extend(
+            self.existing_workspace_apps_dirs()
+                .into_iter()
+                .map(|(id, dir)| {
+                    (
+                        format!("{WORKSPACES_DIR_NAME}/{id}/{SAVED_APPS_DIR_NAME}"),
+                        dir,
+                    )
+                }),
+        );
+        dirs
+    }
+
+    /// Root-relative form of `path` when it lies in app storage; other files under the root stay put.
+    pub fn managed_relative(&self, path: &Path) -> Option<PathBuf> {
+        let relative = rebase_path(path, &self.root, Path::new(""))?;
+        let parts: Vec<String> = relative
+            .components()
+            .map(|c| {
+                let text = c.as_os_str().to_string_lossy();
+                if cfg!(windows) {
+                    text.to_ascii_lowercase()
+                } else {
+                    text.into_owned()
+                }
+            })
+            .collect();
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        let managed = matches!(
+            parts.as_slice(),
+            [SAVED_APPS_DIR_NAME | APPS_DATA_DIR_NAME, ..]
+                | [RUNTIME_DIR_NAME, SAVED_APPS_DIR_NAME, ..]
+                | [WORKSPACES_DIR_NAME, _, SAVED_APPS_DIR_NAME, ..]
+        );
+        managed.then_some(relative)
     }
 }
 

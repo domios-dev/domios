@@ -88,7 +88,7 @@ pub(super) fn list_plugin_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspace
         return Vec::new();
     }
     let general_ws_id = scope::resolve_general_workspace_id(&svc.mux.read());
-    let overrides = super::scope_visibility::load_overrides(&svc.agent_pad_data_dir);
+    let overrides = super::scope_visibility::load_service_overrides(svc);
     descriptors
         .iter()
         .map(|desc| {
@@ -107,7 +107,7 @@ pub(super) fn find_plugin_app_by_slug(
         .into_iter()
         .find(|d| d.slug == slug)?;
     let general_ws_id = scope::resolve_general_workspace_id(&svc.mux.read());
-    let overrides = super::scope_visibility::load_overrides(&svc.agent_pad_data_dir);
+    let overrides = super::scope_visibility::load_service_overrides(svc);
     let installed_scopes = super::scope_visibility::resolve_scopes_for_slug(&overrides, &desc.slug);
     let saved = descriptor_to_saved_app(&desc, &general_ws_id, installed_scopes);
     let dir = desc.dir.clone();
