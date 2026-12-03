@@ -5,9 +5,8 @@
   z-index: 44;
   pointer-events: none;
   box-sizing: border-box;
-  outline: 1px solid color-mix(in srgb, var(--ct-accent) 45%, transparent);
-  outline-offset: -1px;
-  background: color-mix(in srgb, var(--ct-accent) 6%, transparent);
+  border: 1px solid var(--ct-accent);
+  background: color-mix(in srgb, var(--ct-accent) 12%, transparent);
   opacity: 1;
   transition:
     left 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
@@ -18,6 +17,11 @@
     opacity 120ms ease;
   /* Use backwards fill so finished entrance never overrides [data-state="exiting"] opacity: 0. */
   animation: app-snap-ghost-in 120ms ease backwards;
+}
+
+.workspace-app-snap-ghost.is-full {
+  border: 1px dashed var(--ct-border);
+  background: transparent;
 }
 
 .workspace-app-snap-ghost[data-state="exiting"] {

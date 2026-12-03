@@ -1004,6 +1004,9 @@ async fn core_app_routes_expose_core_origin_refuse_mutations_403_and_fork_extrac
     assert_eq!(forked["saved_app"]["forked_from"]["slug"], "canvas");
 }
 
+#[path = "placement_tests.rs"]
+mod placement_tests;
+
 #[tokio::test]
 async fn reveal_path_and_drop_files_routes_enforce_local_owner_roots_and_drop_caps() {
     use codeterm_service_core::mesh::crown::{sign_request_with_origin, AuthenticatedOrigin};

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  computeRightDockPreviewRect,
   computeTearOffDetachedBounds,
   computeTearOffDragHandoff,
   computeUnsnapFloatingRect,
@@ -14,25 +13,26 @@ import {
 } from "./workspaceAppEdgeSnapModel";
 import { detachedOwnerTarget, resolveDetachedOwnerHit } from "./detachedAppDragStore";
 import {
+  ACTIVITY_BAR_WIDTH,
   appSurface,
   bringSurfaceFloatingToFront,
   canPruneWorkspaceApps,
   clampAllWindowGeometry,
+  computeZoneDropPreview,
+  createEmptyDockZones,
   createInitialWindowState,
   detachSurfaceToOsWindow,
-  DOCKED_STACK_DIVIDER_HEIGHT,
-  dockSurfaceRight,
+  DOCK_DIVIDER_SIZE,
+  dockSurface,
   FLOATING_HEADER_HEIGHT,
   getSurfaceEntry,
   MAX_DOCKED_RIGHT_SURFACES,
   MAX_PERSISTED_APP_LAYOUTS,
-  moveDockedSurfaceRight,
-  parsePersistedDockedStack,
-  parsePersistedWindowLayout,
+  moveDockedSurfaceInZone,
+  parsePersistedDockLayout,
   pruneClosedAppWindows,
   pruneClosedSurfaceWindows,
-  serializePersistedDockedStack,
-  serializePersistedWindowLayout,
+  serializePersistedDockLayout,
   setDetachedSurfaceBounds,
   setSurfaceWindowMode,
   stickFloatingApp,
@@ -49,10 +49,35 @@ import {
 
 const OFFSET_SHELL: ShellBounds = { left: 260, top: 38, width: 1020, height: 762 };
 const CENTER_WINDOW: FloatingAppRect = { x: 520, y: 200, width: 460, height: 400 };
-const EMPTY_DOCK: DockSnapContext = { splitWidth: 440, dockedCount: 0, dockedRatios: [] };
+const DEFAULT_VP = { width: 1280, height: 800 };
+const EMPTY_DOCK: DockSnapContext = {
+  zones: createEmptyDockZones(),
+  liveKeys: new Set<string>(),
+  sidebarWidth: 0,
+  viewport: DEFAULT_VP,
+  movingKey: "app-drag",
+};
+
+function dockContextFromState(
+  state: ReturnType<typeof createInitialWindowState>,
+  movingKey = "app-drag",
+  viewport = DEFAULT_VP,
+): DockSnapContext {
+  const liveKeys = new Set<string>();
+  for (const key of Object.keys(state.entries)) {
+    if (state.entries[key]?.mode === "docked") liveKeys.add(key);
+  }
+  return {
+    zones: state.zones,
+    liveKeys,
+    sidebarWidth: 0,
+    viewport,
+    movingKey,
+  };
+}
 
 describe("workspaceAppEdgeSnapModel", () => {
-  it("resolves dock-right using the host shell rect (not window width) and computes exact slot preview rects", () => {
+  it("resolves dock zones using the host shell rect (not window width) and computes exact slot preview rects", () => {
     // Shell right edge is 260 + 1020 = 1280, right zone starts at 1280 - 72 = 1208.
     const justOutside = resolveEdgeSnap({
       pointer: { x: 1207, y: 300 },
@@ -62,7 +87,7 @@ describe("workspaceAppEdgeSnapModel", () => {
     });
     expect(justOutside.kind).toBe("none");
 
-    // Empty right dock -> full shell height at splitWidth.
+    // Empty right dock -> full shell height at default rightColWidth (400 at 1280w), leaving 40px for Activity Bar.
     const emptySnap = resolveEdgeSnap({
       pointer: { x: 1240, y: 200 },
       windowRect: CENTER_WINDOW,
@@ -70,43 +95,56 @@ describe("workspaceAppEdgeSnapModel", () => {
       dock: EMPTY_DOCK,
     });
     expect(emptySnap).toEqual({
-      kind: "dock-right",
-      position: "bottom",
-      previewRect: { left: 840, top: 38, width: 440, height: 762 },
+      kind: "dock",
+      zone: "right",
+      insertIndex: 0,
+      full: false,
+      previewRect: {
+        left: 260 + 1020 - ACTIVITY_BAR_WIDTH - 400,
+        top: 38,
+        width: 400,
+        height: 762,
+      },
     });
 
     // With 1 existing docked app, pointer in upper half previews exact top slot, lower half previews exact bottom slot.
-    const oneDocked: DockSnapContext = { splitWidth: 440, dockedCount: 1, dockedRatios: [1] };
-    const expectedSlotHeight = Math.round((762 - DOCKED_STACK_DIVIDER_HEIGHT) * 0.5);
+    let oneState = createInitialWindowState();
+    oneState = dockSurface(oneState, appSurface("existing-1"), "ws-1", "right", { viewport: DEFAULT_VP });
+    const oneDocked = dockContextFromState(oneState);
+    const expectedSlotHeight = Math.round((762 - DOCK_DIVIDER_SIZE) * 0.5);
 
     const topSnap = resolveEdgeSnap({
-      pointer: { x: 1240, y: 120 },
+      pointer: { x: 1200, y: 160 },
       windowRect: CENTER_WINDOW,
       shellRect: OFFSET_SHELL,
       dock: oneDocked,
     });
     expect(topSnap).toEqual({
-      kind: "dock-right",
-      position: "top",
-      previewRect: { left: 840, top: 38, width: 440, height: expectedSlotHeight },
+      kind: "dock",
+      zone: "right",
+      insertIndex: 0,
+      full: false,
+      previewRect: {
+        left: 260 + 1020 - ACTIVITY_BAR_WIDTH - 400,
+        top: 38,
+        width: 400,
+        height: expectedSlotHeight,
+      },
     });
 
     const bottomSnap = resolveEdgeSnap({
-      pointer: { x: 1240, y: 650 },
+      pointer: { x: 1200, y: 620 },
       windowRect: CENTER_WINDOW,
       shellRect: OFFSET_SHELL,
       dock: oneDocked,
     });
-    expect(bottomSnap).toEqual({
-      kind: "dock-right",
-      position: "bottom",
-      previewRect: {
-        left: 840,
-        top: 800 - expectedSlotHeight,
-        width: 440,
-        height: expectedSlotHeight,
-      },
-    });
+    expect(bottomSnap.kind).toBe("dock");
+    if (bottomSnap.kind === "dock") {
+      expect(bottomSnap.zone).toBe("right");
+      expect(bottomSnap.insertIndex).toBe(1);
+      expect(bottomSnap.previewRect.width).toBe(400);
+      expect(bottomSnap.previewRect.top + bottomSnap.previewRect.height).toBe(800);
+    }
   });
 
   it("respects a narrower shell offset from the right edge of the window", () => {
@@ -116,16 +154,18 @@ describe("workspaceAppEdgeSnapModel", () => {
       pointer: { x: 960, y: 300 },
       windowRect: { x: 400, y: 180, width: 420, height: 340 },
       shellRect: narrowShell,
-      dock: { splitWidth: 400, dockedCount: 0, dockedRatios: [] },
+      dock: EMPTY_DOCK,
     });
-    expect(snap).toEqual({
-      kind: "dock-right",
-      position: "bottom",
-      previewRect: { left: 600, top: 40, width: 400, height: 700 },
-    });
+    expect(snap.kind).toBe("dock");
+    if (snap.kind === "dock") {
+      expect(snap.zone).toBe("right");
+      expect(snap.previewRect.left + snap.previewRect.width).toBe(1000 - ACTIVITY_BAR_WIDTH);
+      expect(snap.previewRect.top).toBe(40);
+      expect(snap.previewRect.height).toBe(700);
+    }
   });
 
-  it("resolves stick left, top, bottom and corner anchors with exact flush rects", () => {
+  it("resolves sticky left plus top, bottom, and bottom-right corner dock zones (corner wins overlap)", () => {
     const leftSnap = resolveEdgeSnap({
       pointer: { x: 274, y: 240 },
       windowRect: { x: 266, y: 220, width: 460, height: 380 },
@@ -139,57 +179,40 @@ describe("workspaceAppEdgeSnapModel", () => {
       previewRect: { left: 260, top: 220, width: 460, height: 380 },
     });
 
-    const topSnap = resolveEdgeSnap({
+    const topDock = resolveEdgeSnap({
       pointer: { x: 640, y: 50 },
       windowRect: { x: 520, y: 44, width: 460, height: 380 },
       shellRect: OFFSET_SHELL,
       dock: EMPTY_DOCK,
     });
-    expect(topSnap).toEqual({
-      kind: "stick",
-      anchor: "top",
-      rect: { x: 520, y: 38, width: 460, height: 380 },
-      previewRect: { left: 520, top: 38, width: 460, height: 380 },
-    });
+    expect(topDock.kind).toBe("dock");
+    if (topDock.kind === "dock") {
+      expect(topDock.zone).toBe("top");
+      expect(topDock.previewRect.top).toBe(38);
+    }
 
-    const bottomSnap = resolveEdgeSnap({
-      pointer: { x: 640, y: 440 },
-      windowRect: { x: 520, y: 410, width: 460, height: 380 }, // bottom = 790, within 16px of 800
+    const bottomDock = resolveEdgeSnap({
+      pointer: { x: 640, y: 760 },
+      windowRect: { x: 520, y: 410, width: 460, height: 380 },
       shellRect: OFFSET_SHELL,
       dock: EMPTY_DOCK,
     });
-    expect(bottomSnap).toEqual({
-      kind: "stick",
-      anchor: "bottom",
-      rect: { x: 520, y: 420, width: 460, height: 380 },
-      previewRect: { left: 520, top: 420, width: 460, height: 380 },
-    });
+    expect(bottomDock.kind).toBe("dock");
+    if (bottomDock.kind === "dock") {
+      expect(bottomDock.zone).toBe("bottom");
+      expect(bottomDock.previewRect.top + bottomDock.previewRect.height).toBe(800);
+    }
 
-    const topLeftSnap = resolveEdgeSnap({
-      pointer: { x: 270, y: 46 },
-      windowRect: { x: 264, y: 42, width: 460, height: 380 },
+    const cornerDock = resolveEdgeSnap({
+      pointer: { x: 1220, y: 750 },
+      windowRect: { x: 800, y: 400, width: 460, height: 380 },
       shellRect: OFFSET_SHELL,
       dock: EMPTY_DOCK,
     });
-    expect(topLeftSnap).toEqual({
-      kind: "stick",
-      anchor: "top-left",
-      rect: { x: 260, y: 38, width: 460, height: 380 },
-      previewRect: { left: 260, top: 38, width: 460, height: 380 },
-    });
-
-    const bottomLeftSnap = resolveEdgeSnap({
-      pointer: { x: 270, y: 785 },
-      windowRect: { x: 264, y: 416, width: 460, height: 380 },
-      shellRect: OFFSET_SHELL,
-      dock: EMPTY_DOCK,
-    });
-    expect(bottomLeftSnap).toEqual({
-      kind: "stick",
-      anchor: "bottom-left",
-      rect: { x: 260, y: 420, width: 460, height: 380 },
-      previewRect: { left: 260, top: 420, width: 460, height: 380 },
-    });
+    expect(cornerDock.kind).toBe("dock");
+    if (cornerDock.kind === "dock") {
+      expect(cornerDock.zone).toBe("bottom-right");
+    }
   });
 
   it("handles native detached OS window drag snap and returns none when dragged away", () => {
@@ -218,7 +241,10 @@ describe("workspaceAppEdgeSnapModel", () => {
       dock: EMPTY_DOCK,
       source: "detached",
     });
-    expect(rightDock.kind).toBe("dock-right");
+    expect(rightDock.kind).toBe("dock");
+    if (rightDock.kind === "dock") {
+      expect(rightDock.zone).toBe("right");
+    }
 
     // Outer left edge of Domios main window snaps flush to shell left.
     const outerLeft = resolveEdgeSnap({
@@ -247,19 +273,24 @@ describe("workspaceAppEdgeSnapModel", () => {
     expect(rect).toEqual({ x: 880, y: 106, width: 480, height: 360 });
   });
 
-  it("computes preview rect for a full 3-app stack using existing ratios", () => {
-    const rect = computeRightDockPreviewRect(
-      OFFSET_SHELL,
-      { splitWidth: 440, dockedCount: 3, dockedRatios: [0.25, 0.35, 0.4] },
-      "top",
-    );
-    const usable = 762 - 2 * DOCKED_STACK_DIVIDER_HEIGHT;
-    expect(rect).toEqual({
-      left: 840,
-      top: 38,
-      width: 440,
-      height: Math.round(usable * 0.25),
+  it("marks preview as full when a 3-app right zone is already at capacity", () => {
+    let state = createInitialWindowState();
+    state = dockSurface(state, appSurface("a1"), "ws-1", "right", { viewport: DEFAULT_VP });
+    state = dockSurface(state, appSurface("a2"), "ws-1", "right", { viewport: DEFAULT_VP });
+    state = dockSurface(state, appSurface("a3"), "ws-1", "right", { viewport: DEFAULT_VP });
+    const ctx = dockContextFromState(state, "a4");
+    const preview = computeZoneDropPreview({
+      shell: OFFSET_SHELL,
+      sidebarWidth: 0,
+      zones: ctx.zones,
+      liveKeys: ctx.liveKeys,
+      viewport: DEFAULT_VP,
+      zone: "right",
+      movingKey: "a4",
     });
+    expect(preview.full).toBe(true);
+    expect(preview.previewRect.width).toBe(400);
+    expect(preview.previewRect.height).toBe(762);
   });
 
   it("detects Chrome-style tear-off only past Domios window bounds when native desktop windows are supported", () => {
@@ -458,7 +489,10 @@ describe("workspaceAppEdgeSnapModel", () => {
     });
     expect(inContent.stage).toBe("content");
     if (inContent.stage === "content") {
-      expect(inContent.snap.kind).toBe("dock-right");
+      expect(inContent.snap.kind).toBe("dock");
+      if (inContent.snap.kind === "dock") {
+        expect(inContent.snap.zone).toBe("right");
+      }
     }
 
     // Maximized at right screen edge arms tear-off.
@@ -625,15 +659,15 @@ describe("workspaceAppWindowModel sticky anchors & persistence", () => {
       );
     }
 
-    const serialized = serializePersistedWindowLayout(state);
+    const serialized = serializePersistedDockLayout(state);
     expect(serialized.entries).toHaveLength(MAX_PERSISTED_APP_LAYOUTS);
     expect(serialized.entries[0].appId).toBe(`app-${MAX_PERSISTED_APP_LAYOUTS + 7}`);
     expect(serialized.entries[MAX_PERSISTED_APP_LAYOUTS - 1].appId).toBe("app-8");
 
-    const parsed = parsePersistedWindowLayout(JSON.parse(JSON.stringify(serialized)));
+    const parsed = parsePersistedDockLayout(JSON.parse(JSON.stringify(serialized)));
     expect(parsed?.entries).toHaveLength(MAX_PERSISTED_APP_LAYOUTS);
 
-    const restored = createInitialWindowState(480, null, { width: 1280, height: 800 }, parsed, OFFSET_SHELL);
+    const restored = createInitialWindowState(parsed, { width: 1280, height: 800 }, OFFSET_SHELL);
     const newestId = `app-${MAX_PERSISTED_APP_LAYOUTS + 7}`;
     expect(restored.entries[newestId]).toMatchObject({
       appId: newestId,
@@ -764,20 +798,22 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
     const app2 = appSurface("app-2");
 
     let state = createInitialWindowState();
-    state = dockSurfaceRight(state, app1, "ws-1", "bottom", vp);
-    state = dockSurfaceRight(state, tab1, "ws-1", "bottom", vp);
-    state = dockSurfaceRight(state, tab2, "ws-1", "top", vp);
+    state = dockSurface(state, app1, "ws-1", "right", { viewport: vp });
+    state = dockSurface(state, tab1, "ws-1", "right", { viewport: vp });
+    state = dockSurface(state, tab2, "ws-1", "right", { index: 0, viewport: vp });
 
-    expect(state.dockedRightOrder).toEqual([surfaceKey(tab2), surfaceKey(app1), surfaceKey(tab1)]);
-    expect(state.dockedRightOrder).toHaveLength(MAX_DOCKED_RIGHT_SURFACES);
-    expect(state.dockedRightRatios.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
+    expect(state.zones.right.order).toEqual([surfaceKey(tab2), surfaceKey(app1), surfaceKey(tab1)]);
+    expect(state.zones.right.order).toHaveLength(MAX_DOCKED_RIGHT_SURFACES);
+    expect(state.zones.right.ratios.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
 
-    state = moveDockedSurfaceRight(state, tab2, "down");
-    expect(state.dockedRightOrder).toEqual([surfaceKey(app1), surfaceKey(tab2), surfaceKey(tab1)]);
+    state = moveDockedSurfaceInZone(state, tab2, "down");
+    expect(state.zones.right.order).toEqual([surfaceKey(app1), surfaceKey(tab2), surfaceKey(tab1)]);
 
-    state = dockSurfaceRight(state, app2, "ws-1", "bottom", vp);
-    expect(state.dockedRightOrder).toEqual([surfaceKey(app1), surfaceKey(tab2), surfaceKey(app2)]);
-    expect(getSurfaceEntry(state, tab1)?.mode).toBe("full");
+    // At capacity (3), docking a 4th surface into right zone is refused (no eviction).
+    const beforeCap = state;
+    state = dockSurface(state, app2, "ws-1", "right", { viewport: vp });
+    expect(state.zones.right.order).toEqual(beforeCap.zones.right.order);
+    expect(getSurfaceEntry(state, tab1)?.mode).toBe("docked");
 
     state = unsnapDockedSurfaceToFloating(
       state,
@@ -787,8 +823,8 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
       vp,
       200,
     );
-    expect(state.dockedRightOrder).toEqual([surfaceKey(app1), surfaceKey(app2)]);
-    expect(state.dockedRightRatios.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
+    expect(state.zones.right.order).toEqual([surfaceKey(app1), surfaceKey(tab1)]);
+    expect(state.zones.right.ratios.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
     expect(getSurfaceEntry(state, tab2)).toMatchObject({
       mode: "floating",
       edgeAnchor: null,
@@ -834,7 +870,9 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
       base,
     );
 
-    const parsed = parsePersistedWindowLayout({
+    const parsed = parsePersistedDockLayout({
+      version: 3,
+      byWorkspace: {},
       entries: [
         {
           surfaceKind: "tab",
@@ -892,15 +930,12 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
       OFFSET_SHELL,
       1001,
     );
-    state = dockSurfaceRight(state, dockedTab, "ws-1", "bottom", vp);
+    state = dockSurface(state, dockedTab, "ws-1", "right", { viewport: vp });
 
-    const layoutRoundTrip = parsePersistedWindowLayout(
-      JSON.parse(JSON.stringify(serializePersistedWindowLayout(state))),
+    const layoutRoundTrip = parsePersistedDockLayout(
+      JSON.parse(JSON.stringify(serializePersistedDockLayout(state))),
     );
-    const dockedRoundTrip = parsePersistedDockedStack(
-      JSON.parse(JSON.stringify(serializePersistedDockedStack(state))),
-    );
-    const restored = createInitialWindowState(460, dockedRoundTrip, vp, layoutRoundTrip, OFFSET_SHELL);
+    const restored = createInitialWindowState(layoutRoundTrip, vp, OFFSET_SHELL);
 
     expect(getSurfaceEntry(restored, sharedApp)).toMatchObject({
       surfaceKind: "app",
@@ -916,7 +951,7 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
       edgeAnchor: "top",
     });
     expect(getSurfaceEntry(restored, sharedTab)?.appId).toBeUndefined();
-    expect(restored.dockedRightOrder).toEqual([surfaceKey(dockedTab)]);
+    expect(restored.zones.right.order).toEqual([surfaceKey(dockedTab)]);
     expect(getSurfaceEntry(restored, dockedTab)?.mode).toBe("docked");
 
     const afterAppPrune = pruneClosedAppWindows(restored, "ws-1", []);
@@ -928,7 +963,7 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
     expect(getSurfaceEntry(afterTabPrune, sharedApp)).toBeDefined();
     expect(getSurfaceEntry(afterTabPrune, sharedTab)).toBeUndefined();
     expect(getSurfaceEntry(afterTabPrune, dockedTab)).toBeUndefined();
-    expect(afterTabPrune.dockedRightOrder).toEqual([]);
+    expect(afterTabPrune.zones.right.order).toEqual([]);
   });
 
   it("retains an active snap ghost while the pointer stays inside its preview rect and clears once outside", () => {
@@ -940,9 +975,11 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
       source: "detached",
     });
     expect(armedDetached).toEqual({
-      kind: "dock-right",
-      position: "bottom",
-      previewRect: { left: 840, top: 38, width: 440, height: 762 },
+      kind: "dock",
+      zone: "right",
+      insertIndex: 0,
+      full: false,
+      previewRect: { left: 840, top: 38, width: 400, height: 762 },
     });
 
     // Moving left out of the 72px arming strip into the middle of the 440px preview rect keeps dock-right armed.

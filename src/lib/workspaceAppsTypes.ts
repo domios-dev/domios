@@ -327,6 +327,22 @@ export interface WorkspaceAppMessageEvent {
   payload: unknown;
 }
 
+export type WorkspaceAppDockZone = "top" | "right" | "bottom" | "bottom-right";
+export type WorkspaceAppUndockTarget = "tab" | "floating";
+
+export interface WorkspaceAppPlacementEvent {
+  action: "dock" | "undock" | "focus";
+  app_id: string;
+  workspace_id: string;
+  zone?: WorkspaceAppDockZone | null;
+  target?: WorkspaceAppUndockTarget | null;
+  actor: "agent" | "owner";
+  caller_tab_id?: string | null;
+  reopen_collapsed?: boolean;
+  ts?: number;
+  peerId?: string | null;
+}
+
 export interface WorkspaceAppDropProgressEvent {
   app_id: string;
   drop_id: string;
@@ -361,7 +377,6 @@ export type DropWorkspaceAppFilesResult =
       total_bytes?: number;
       max_bytes?: number;
     };
-
 export interface AppsIndicator {
   count: number;
   running: number;
@@ -380,6 +395,9 @@ export interface WorkspaceAppsClient {
   setState(appId: string, state: unknown): Promise<void>;
   getState(appId: string): Promise<WorkspaceAppStateResponse>;
   reload(appId: string): Promise<ActiveAppInstance>;
+  dock?(appId: string, zone: WorkspaceAppDockZone): Promise<WorkspaceAppPlacementEvent>;
+  undock?(appId: string, target?: WorkspaceAppUndockTarget): Promise<WorkspaceAppPlacementEvent>;
+  focus?(appId: string): Promise<WorkspaceAppPlacementEvent>;
   close(appId: string): Promise<void>;
   deleteSaved(slug: string): Promise<void>;
   exportDomapp?(slug: string): Promise<{ blob: Blob; filename: string }>;

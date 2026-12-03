@@ -6,6 +6,7 @@ import type { TabStatus } from "./types";
 import type { CommittedPlanChange } from "../../gen/CommittedPlanChange";
 import type {
   WorkspaceAppMessageEvent,
+  WorkspaceAppPlacementEvent,
   WorkspaceAppUpdatedEvent,
   WorkspaceAppsChangedEvent,
 } from "./workspaceAppsTypes";
@@ -23,6 +24,7 @@ export type PeerEvent =
   | { type: "workspace-apps-changed"; data: WorkspaceAppsChangedEvent }
   | { type: "workspace-app-updated"; data: WorkspaceAppUpdatedEvent }
   | { type: "workspace-app-message"; data: WorkspaceAppMessageEvent }
+  | { type: "workspace-app-placement"; data: WorkspaceAppPlacementEvent }
   | {
       type: "provider-cli-started" | "provider-cli-completed" | "provider-cli-update-available";
       data: { provider: string; tab_id?: string; operation?: string; summary?: string; success?: boolean };
@@ -200,6 +202,29 @@ function openPeerLink(
               sender_tab_id: typeof data.sender_tab_id === "string" ? data.sender_tab_id : null,
               sender_tab_title: typeof data.sender_tab_title === "string" ? data.sender_tab_title : null,
               payload: data.payload,
+            },
+          });
+        }
+      }
+      if (frame.event_type === "workspace-app-placement") {
+        const data = frame.data as Partial<WorkspaceAppPlacementEvent> | null;
+        if (
+          typeof data?.app_id === "string" &&
+          (data.action === "dock" || data.action === "undock" || data.action === "focus")
+        ) {
+          publish({
+            type: "workspace-app-placement",
+            data: {
+              action: data.action,
+              app_id: data.app_id,
+              workspace_id: typeof data.workspace_id === "string" ? data.workspace_id : "",
+              zone: data.zone ?? null,
+              target: data.target ?? null,
+              actor: data.actor === "owner" ? "owner" : "agent",
+              caller_tab_id: typeof data.caller_tab_id === "string" ? data.caller_tab_id : null,
+              reopen_collapsed: data.reopen_collapsed === true,
+              ts: typeof data.ts === "number" ? data.ts : undefined,
+              peerId,
             },
           });
         }

@@ -30,7 +30,7 @@ import {
   type OpenWorkspaceAppWindowParams,
 } from "./workspaceAppNativeWindows";
 import {
-  WINDOW_LAYOUT_STORAGE_KEY,
+  DOCK_LAYOUT_STORAGE_KEY,
   workspaceAppWindowStore,
 } from "./workspaceAppWindowStore";
 
@@ -363,8 +363,10 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
   it("restores persisted floating layout and never prunes against an initial empty feed", async () => {
     const restoredApp = makeApp({ app_id: "app-restored", title: "Restored" });
     localStorage.setItem(
-      WINDOW_LAYOUT_STORAGE_KEY,
+      DOCK_LAYOUT_STORAGE_KEY,
       JSON.stringify({
+        version: 3,
+        byWorkspace: {},
         entries: [
           {
             appId: restoredApp.app_id,
@@ -465,7 +467,8 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
     const ghost = host.querySelector('[data-testid="workspace-app-snap-preview"]');
     expect(ghost).not.toBeNull();
     expect(ghost?.textContent).toBe("");
-    expect(ghost?.getAttribute("data-snap-kind")).toBe("dock-right");
+    expect(ghost?.getAttribute("data-snap-kind")).toBe("dock");
+    expect(ghost?.getAttribute("data-dock-zone")).toBe("right");
 
     // Dragging away clears ghost and releasing keeps window detached.
     await act(async () => {
@@ -972,7 +975,8 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
     expect(host.querySelector('[data-app-scope="general"]')).toBeNull();
     // Ghost remains active inside its preview rect (x = 840..1280).
     const ghost = host.querySelector('[data-testid="workspace-app-snap-preview"]');
-    expect(ghost?.getAttribute("data-snap-kind")).toBe("dock-right");
+    expect(ghost?.getAttribute("data-snap-kind")).toBe("dock");
+    expect(ghost?.getAttribute("data-dock-zone")).toBe("right");
     expect(ghost?.getAttribute("data-state")).toBe("active");
 
     // Releasing inside the shown ghost rect commits dock-right and closes the OS window.

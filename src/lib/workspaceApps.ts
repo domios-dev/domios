@@ -30,6 +30,12 @@ import type {
 export * from "./workspaceAppsTypes";
 export { createWorkspaceAppsClient, normalizeAppPeerId } from "./workspaceAppsClient";
 export {
+  dockWorkspaceApp,
+  focusWorkspaceApp,
+  subscribeWorkspaceAppPlacement,
+  undockWorkspaceApp,
+} from "./workspaceAppsPlacement";
+export {
   applyWorkspaceAppOrder,
   mergeAppOrder,
   reorderApps,

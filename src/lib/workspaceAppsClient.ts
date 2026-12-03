@@ -116,6 +116,15 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
     reload(appId) {
       return requestJson<ActiveAppInstance>("POST", `/api/apps/${encodeURIComponent(appId)}/reload`, {}, targetPeer);
     },
+    dock(appId, zone) {
+      return requestJson("POST", `/api/apps/${encodeURIComponent(appId)}/dock`, { zone }, targetPeer);
+    },
+    undock(appId, target = "tab") {
+      return requestJson("POST", `/api/apps/${encodeURIComponent(appId)}/undock`, { target }, targetPeer);
+    },
+    focus(appId) {
+      return requestJson("POST", `/api/apps/${encodeURIComponent(appId)}/focus`, {}, targetPeer);
+    },
     close(appId) {
       return requestVoid("DELETE", `/api/apps/${encodeURIComponent(appId)}`, undefined, targetPeer);
     },

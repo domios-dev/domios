@@ -899,42 +899,52 @@ function AppInner() {
       <div className="flex flex-1 min-h-0 relative">
         <LocalRecordingCaptureStatus state={larkCapture.state} />
         {larkCapture.setupPluginId && <LocalRecordingSetup pluginId={larkCapture.setupPluginId} onClose={larkCapture.closeSetup} />}
-        {sidebarMounted && (
-          <>
-            {/* Narrow shell: the sidebar overlays the content with a tap-to-close
-                backdrop; wide shell it participates in the flex row as before. */}
-            <div
-              className={`shell-wide:hidden fixed inset-0 z-30 bg-black/40 ct-sidebar-backdrop ${sidebarShown ? "is-open" : ""}`}
-              onClick={closeSidebar}
-              aria-hidden={!sidebarShown}
-              style={{ pointerEvents: sidebarOpen ? "auto" : "none" }}
-            />
-            <SidebarDrawer phone={phoneViewport} shown={sidebarShown}>
-              <Sidebar
-                firstRunActive={locked}
-                onCollapse={closeSidebar}
-                onCollapsedChange={setSidebarRailCollapsed}
-                expandRequest={sidebarExpandRequest}
-                onOpenMemory={openMemoryFromSidebar}
-                onOpenMesh={openMeshFromSidebar}
-                onOpenNeighbors={openNeighborsFromSidebar}
-                activeNeighborChat={mainView === "neighbor" ? neighborChat : null}
-                onNavigateToTab={handleNavigateToTab}
-                mainView={mainView}
-                config={config}
-                uiFontScale={uiFontScale}
-                workspaceCanvasActive={workspaceCanvasActive}
-                onOpenWorkspaceMap={openWorkspaceMap}
-                onOpenWorkspaceAutomation={openWorkspaceAutomation}
-                teamActions={teamActions}
-                restoring={!interfaceReady}
-              />
-            </SidebarDrawer>
-          </>
-        )}
         <NewSessionPickerHost firstRunActive={locked} agentsConfig={config.agents} />
 
-        <WorkspaceAppHostLayer mainView={mainView} navigationReady={navigationReady} workspaces={state.workspaces} activeWorkspaceId={state.active_workspace_id} tabs={state.tabs} onActivateWorkspace={setActiveWorkspace} onClearOverlays={clearOverlaysForApps}>
+        <WorkspaceAppHostLayer
+          mainView={mainView}
+          navigationReady={navigationReady}
+          workspaces={state.workspaces}
+          activeWorkspaceId={state.active_workspace_id}
+          tabs={state.tabs}
+          onActivateWorkspace={setActiveWorkspace}
+          onClearOverlays={clearOverlaysForApps}
+          sidebar={
+            sidebarMounted ? (
+              <>
+                {/* Narrow shell: the sidebar overlays the content with a tap-to-close
+                    backdrop; wide shell it participates in the flex row below Top dock. */}
+                <div
+                  className={`shell-wide:hidden fixed inset-0 z-30 bg-black/40 ct-sidebar-backdrop ${sidebarShown ? "is-open" : ""}`}
+                  onClick={closeSidebar}
+                  aria-hidden={!sidebarShown}
+                  style={{ pointerEvents: sidebarOpen ? "auto" : "none" }}
+                />
+                <SidebarDrawer phone={phoneViewport} shown={sidebarShown}>
+                  <Sidebar
+                    firstRunActive={locked}
+                    onCollapse={closeSidebar}
+                    onCollapsedChange={setSidebarRailCollapsed}
+                    expandRequest={sidebarExpandRequest}
+                    onOpenMemory={openMemoryFromSidebar}
+                    onOpenMesh={openMeshFromSidebar}
+                    onOpenNeighbors={openNeighborsFromSidebar}
+                    activeNeighborChat={mainView === "neighbor" ? neighborChat : null}
+                    onNavigateToTab={handleNavigateToTab}
+                    mainView={mainView}
+                    config={config}
+                    uiFontScale={uiFontScale}
+                    workspaceCanvasActive={workspaceCanvasActive}
+                    onOpenWorkspaceMap={openWorkspaceMap}
+                    onOpenWorkspaceAutomation={openWorkspaceAutomation}
+                    teamActions={teamActions}
+                    restoring={!interfaceReady}
+                  />
+                </SidebarDrawer>
+              </>
+            ) : null
+          }
+        >
         <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
           {locked ? (configLoading ? <Loader label="Loading settings" deferred={false} />
             : firstRunSettings ? <SettingsPanel config={config} onUpdateConfig={updateConfig} initialSection="general" onClose={() => setFirstRunSettings(false)} />

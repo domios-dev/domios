@@ -340,6 +340,7 @@ fn peer_workspace_app_topics_require_full_access() {
         "workspace-apps-changed",
         "workspace-app-updated",
         "workspace-app-message",
+        "workspace-app-placement",
     ] {
         let event = SystemEvent::Generic {
             event_type: event_type.into(),

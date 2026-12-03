@@ -244,6 +244,9 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Post { .. }
         | AppAction::State { .. }
         | AppAction::Reload { .. }
+        | AppAction::Dock { .. }
+        | AppAction::Undock { .. }
+        | AppAction::Focus { .. }
         | AppAction::Logs { .. }
         | AppAction::Docs { .. }
         | AppAction::Close { .. } => {

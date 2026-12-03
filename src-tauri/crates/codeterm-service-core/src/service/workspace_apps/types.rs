@@ -498,6 +498,76 @@ pub struct WorkspaceAppBackendLogsResponse {
     pub lines: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppDockZone {
+    Top,
+    #[default]
+    Right,
+    Bottom,
+    #[serde(alias = "corner")]
+    BottomRight,
+}
+
+impl AppDockZone {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+            Self::BottomRight => "bottom-right",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppUndockTarget {
+    #[default]
+    Tab,
+    Floating,
+}
+
+impl AppUndockTarget {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tab => "tab",
+            Self::Floating => "floating",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockWorkspaceAppRequest {
+    #[serde(default)]
+    pub zone: AppDockZone,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UndockWorkspaceAppRequest {
+    #[serde(default)]
+    pub target: AppUndockTarget,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkspaceAppPlacementResponse {
+    pub ok: bool,
+    pub action: String,
+    pub app_id: String,
+    pub workspace_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<AppDockZone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<AppUndockTarget>,
+    pub actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_tab_id: Option<String>,
+    pub reopen_collapsed: bool,
+    pub ts: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceAppError {
     AppAlreadyRunning {

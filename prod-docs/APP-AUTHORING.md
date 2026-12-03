@@ -167,6 +167,7 @@ Treat external engines, generators, importers, and delivery targets as **adapter
 - **One primary action:** Keep at most one primary button per view; use quiet or outline buttons for secondary and row actions.
 - **Sheets, not modals:** Open secondary editors, export controls, and settings in side sheets or full views rather than blocking centered modals.
 - **Sentence case everywhere:** No `ALL CAPS` headings, badges, or tracked uppercase labels. Lead rows with human names rather than raw IDs, and give empty or failed states one short title plus one next-step line.
+- **Zone-friendly responsive layout:** Design the app UI to stay calm across every dock zone — full tab, horizontal `top`/`bottom` strips (down to 120–140px tall), vertical `right` docks (320px+ wide), and the compact `bottom-right` corner cell (320×140px min). Agents can position apps they control live with `domios app dock <APP_ID> --zone top|right|bottom|bottom-right`, `domios app undock <APP_ID> --to tab|floating`, and `domios app focus <APP_ID>` without reloading the iframe or losing client state.
 
 ```css
 .status { display: inline-flex; align-items: center; gap: 6px; color: var(--ct-muted-fg, #94a3b8); }
@@ -190,4 +191,4 @@ Maintain a fast, curated test suite with **zero network calls**, **zero arbitrar
 - **Preview-equals-export:** Where the app renders or exports media, graphics, or structured documents, verify generated reference fixtures match between live preview and exported output within a deterministic tolerance.
 - **Generalization guard:** Include a static grep test over app sources that fails if any hard-coded hostname, local port, absolute workspace path, model ID, or personal/agent name leaks into shipped code.
 
-<!-- revision: 3 -->
+<!-- revision: 4 -->

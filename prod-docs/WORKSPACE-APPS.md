@@ -27,6 +27,13 @@ domios app open --title "Vite Watched" --icon monitor --description "Local dev s
 domios app handles <APP_ID> --open-handle checkin --open-handle todo_done
 domios app handles <APP_ID> --clear
 domios app reload <APP_ID>
+domios app dock <APP_ID> --zone top
+domios app dock <APP_ID> --zone right
+domios app dock <APP_ID> --zone bottom
+domios app dock <APP_ID> --zone bottom-right
+domios app undock <APP_ID> --to floating
+domios app undock <APP_ID> --to tab
+domios app focus <APP_ID>
 domios app logs <APP_ID> --tail 100
 domios app post <APP_ID> '{"cmd":"load","asset":"hero.glb"}'
 domios app post <APP_ID> --handle checkin '{"status":"ready"}'
@@ -149,6 +156,7 @@ In `index.html`, call `fetch("./api/ping").then(r => r.json())`.
 - **Local-only / Owner-Mesh control plane:** Every `/api/apps*` endpoint requires direct local authentication or a paired full-access Owner Mesh session. Remote agents, Neighbors, and unauthenticated callers are refused with `403`.
 - **Multi-instance & 1:N ownership:** One agent tab can own and control multiple apps simultaneously, and calling `domios app launch <SLUG>` spawns a new independent instance with its own `app_id`, `scope`, `state`, and `controller_tab_id`.
 - **Owner-only actions:** Binding/rebinding scope or controller and deleting standalone saved apps are restricted to the Owner UI (agents receive `403`).
+- **Dock zones & agent placement (`domios app dock|undock|focus`):** Running apps can dock into four real layout zones — `top` (above both sidebar and main, max 3 horizontal), `right` (max 3 vertical), `bottom` (under main, max 3 horizontal), and `bottom-right` (corner cell, alias `corner`, max 2 vertical) — with a far-right activity bar for quick show/hide and zone moves. An agent may dock, undock (`--to tab|floating`), or focus only apps it controls, resolved server-side from its authenticated tab identity; foreign apps are refused with `403 app_controlled_by_another_tab`, Workers receive no extra access, and the Owner UI is unrestricted. Moves keep the app iframe mounted and preserve the active tab/chat selection and scroll; docking onto a zone the owner collapsed opens it and records the reopen in the placement event without overwriting saved zone dimensions.
 - **Open handles (same-workspace collaboration):** Declare named open handles (`--open-handle checkin`, or wildcard `--open-handle '*'`; up to 32 handles matching `^[a-z0-9][a-z0-9_.-]{0,63}$`) on `open`, `save`, or live via `domios app handles`. Other local agent tabs in the **same workspace** can post to those handles via `domios app post <APP_ID> --handle <NAME> <JSON>` without owning the app, while lifecycle operations (`close`, `save`, `reload`, `handles`, and non-open-handle `post`) remain restricted to authorized scope controllers/Owner and foreign-workspace tabs always get `403`. Domios stamps verified `senderTabId` and `senderTabTitle` from the authenticated caller onto every delivered message.
 
 ## `window.domios` JS bridge (`domios.app/1`)
@@ -210,4 +218,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 15 -->
+<!-- revision: 16 -->

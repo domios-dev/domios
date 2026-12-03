@@ -4,20 +4,24 @@ import {
   canPruneWorkspaceSurfaces,
   DEFAULT_VIEWPORT,
   detachSurfaceToOsWindow,
-  dockSurfaceRight,
-  moveDockedSurfaceRight,
+  dockSurface,
+  moveDockedSurfaceInZone,
   openSurfaceFloatingWithDefaultRect,
   pruneClosedSurfaceWindows,
   removeSurfaceWindow,
+  reorderSurfaceInZone,
   setDetachedSurfaceBounds,
+  setSurfaceHiddenInDock,
   setSurfaceWindowMode,
   stickFloatingSurface,
+  toggleSurfaceHiddenInDock,
   undockSurfaceToFull,
   unsnapDockedSurfaceToFloating,
   updateSurfaceFloatingRect,
   type DetachedAppBounds,
   type DockMoveDirection,
-  type DockRightPosition,
+  type DockSurfaceOptions,
+  type DockZone,
   type FloatingAppRect,
   type ShellBounds,
   type StickyEdgeAnchor,
@@ -28,22 +32,50 @@ import {
 
 export * from "./surfaceWindowModel";
 
-export function dockAppRight(
+export function dockApp(
   state: WorkspaceAppWindowState,
   appId: string,
   workspaceId: string,
-  position?: DockRightPosition,
-  viewport: ViewportSize = DEFAULT_VIEWPORT,
+  zone: DockZone = "right",
+  options?: DockSurfaceOptions,
 ): WorkspaceAppWindowState {
-  return dockSurfaceRight(state, appSurface(appId), workspaceId, position, viewport);
+  return dockSurface(state, appSurface(appId), workspaceId, zone, options);
 }
 
-export function moveDockedAppRight(
+export function reorderAppInZone(
+  state: WorkspaceAppWindowState,
+  zone: DockZone,
+  appId: string,
+  targetIndex: number,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+): WorkspaceAppWindowState {
+  return reorderSurfaceInZone(state, zone, appSurface(appId), targetIndex, viewport);
+}
+
+export function moveDockedAppInZone(
   state: WorkspaceAppWindowState,
   appId: string,
   direction: DockMoveDirection,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
 ): WorkspaceAppWindowState {
-  return moveDockedSurfaceRight(state, appSurface(appId), direction);
+  return moveDockedSurfaceInZone(state, appSurface(appId), direction, viewport);
+}
+
+export function setAppHiddenInDock(
+  state: WorkspaceAppWindowState,
+  appId: string,
+  hidden: boolean,
+  now?: number,
+): WorkspaceAppWindowState {
+  return setSurfaceHiddenInDock(state, appSurface(appId), hidden, now);
+}
+
+export function toggleAppHiddenInDock(
+  state: WorkspaceAppWindowState,
+  appId: string,
+  now?: number,
+): WorkspaceAppWindowState {
+  return toggleSurfaceHiddenInDock(state, appSurface(appId), now);
 }
 
 export function setAppWindowMode(
@@ -52,8 +84,9 @@ export function setAppWindowMode(
   workspaceId: string,
   mode: WorkspaceAppWindowMode,
   viewport: ViewportSize = DEFAULT_VIEWPORT,
+  dockZone: DockZone = "right",
 ): WorkspaceAppWindowState {
-  return setSurfaceWindowMode(state, appSurface(appId), workspaceId, mode, viewport);
+  return setSurfaceWindowMode(state, appSurface(appId), workspaceId, mode, viewport, dockZone);
 }
 
 export function openAppFloatingWithDefaultRect(

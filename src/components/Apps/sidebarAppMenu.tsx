@@ -43,7 +43,7 @@ function dockWorkspaceAppRight(app: ActiveAppInstance, workspaceId: string, peer
     markRememberedDetachedState(app.app_id, false);
     void closeWorkspaceAppWindow(app.app_id).catch(() => undefined);
   }
-  workspaceAppWindowStore.dockRight(app.app_id, targetWorkspaceId);
+  workspaceAppWindowStore.dockApp(app.app_id, targetWorkspaceId, "right");
   workspaceAppsSelectionStore.closeApp(app.app_id, normalizedPeerId ?? undefined);
 }
 
