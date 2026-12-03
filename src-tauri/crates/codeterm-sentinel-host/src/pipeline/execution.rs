@@ -386,6 +386,13 @@ pub fn execute_step(
                     result.reason.as_ref(),
                 );
             }
+            if result.state == JournalState::Done {
+                super::super::routes::clear_materialization_failures(
+                    ctx.service,
+                    &ctx.lease.job,
+                    &step.name,
+                );
+            }
             if result.reason.as_ref().is_some_and(fatal) {
                 return Err(result.reason.unwrap_or(JournalReason::ContractViolation));
             }

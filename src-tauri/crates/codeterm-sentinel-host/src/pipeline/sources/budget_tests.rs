@@ -188,7 +188,10 @@ fn github_probe_enforces_output_budget_on_materialized_response() {
         )
         .unwrap(),
     };
-    for (size, expected) in [(100, StepOutcome::Done), (33_000, StepOutcome::Failed)] {
+    for (size, expected) in [
+        (100, StepOutcome::Bucket("pending".into())),
+        (33_000, StepOutcome::Failed),
+    ] {
         let response = serde_json::json!({"status":"in_progress","conclusion":null,"jobs":[],"url":"x".repeat(size)}).to_string();
         let result = run_with_probe(
             &handle,

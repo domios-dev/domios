@@ -92,7 +92,23 @@ fn materialization_failure_creates_visible_warning() {
         "jobs",
         Some(&codeterm_blueprint_types::blueprint_journal::JournalReason::BudgetExhausted),
     );
+    notify_materialization_failure(
+        &fixture.service,
+        &job,
+        "jobs",
+        Some(&codeterm_blueprint_types::blueprint_journal::JournalReason::BudgetExhausted),
+    );
     let notifications = fixture.service.notif.lock();
     let entries = notifications.list(false);
     assert_eq!(entries.len(), 1);
+    drop(notifications);
+    clear_materialization_failures(&fixture.service, &job, "jobs");
+    assert!(fixture.service.notif.lock().list(false).is_empty());
+    notify_materialization_failure(
+        &fixture.service,
+        &job,
+        "jobs",
+        Some(&codeterm_blueprint_types::blueprint_journal::JournalReason::BudgetExhausted),
+    );
+    assert_eq!(fixture.service.notif.lock().list(false).len(), 1);
 }
