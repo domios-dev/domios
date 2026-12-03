@@ -138,6 +138,32 @@ fn new_delivery_id() -> String {
 }
 
 impl WorkspaceAppsRegistry {
+    pub(super) fn running_instance(
+        &self,
+        slug: &str,
+        scope: &AppScope,
+    ) -> Option<ActiveAppInstance> {
+        let guard = self.inner.lock();
+        let candidates: Vec<ActiveAppCandidate> = guard
+            .order
+            .iter()
+            .filter_map(|id| guard.active.get(id))
+            .map(|entry| ActiveAppCandidate {
+                app_id: entry.instance.app_id.clone(),
+                slug: entry.instance.slug.clone(),
+                scope: entry.instance.scope.clone(),
+            })
+            .collect();
+        let id = select_reusable_instance(&candidates, slug, scope)?;
+        guard.active.get(&id).map(|entry| {
+            let mut instance = entry.instance.clone();
+            if let Some(backend) = &entry.backend {
+                instance.backend_runtime = Some(backend.runtime_info());
+            }
+            instance
+        })
+    }
+
     pub fn open_link(
         &self,
         svc: &ServiceContext,
@@ -304,34 +330,8 @@ impl WorkspaceAppsRegistry {
             target_tab_team_id.as_deref(),
         )?;
 
-        let reused_instance: Option<ActiveAppInstance> = {
-            let guard = self.inner.lock();
-            let current_candidates: Vec<ActiveAppCandidate> = guard
-                .order
-                .iter()
-                .filter_map(|id| guard.active.get(id))
-                .map(|entry| ActiveAppCandidate {
-                    app_id: entry.instance.app_id.clone(),
-                    slug: entry.instance.slug.clone(),
-                    scope: entry.instance.scope.clone(),
-                })
-                .collect();
-            select_reusable_instance(&current_candidates, &slug, &target_scope).and_then(|id| {
-                guard.active.get(&id).map(|entry| {
-                    let mut inst = entry.instance.clone();
-                    if let Some(b) = &entry.backend {
-                        inst.backend_runtime = Some(b.runtime_info());
-                    }
-                    inst
-                })
-            })
-        };
-
-        let (mut instance, reused) = match reused_instance {
-            Some(mut existing) => {
-                refresh_controller_title(svc, &mut existing);
-                (existing, true)
-            }
+        let (mut instance, reused) = match self.running_instance(&slug, &target_scope) {
+            Some(existing) => (existing, true),
             None => {
                 let launched = self.launch(
                     svc,

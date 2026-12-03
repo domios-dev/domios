@@ -41,6 +41,7 @@ domios canvas filter --facet area:layout
 
 ## Scopes & core app behavior
 
+- **One app per scope:** `domios canvas create --open` and `domios canvas open <BOARD_ID>` show the board in the Canvas app already running in that scope, and launch one only when none runs. Earlier boards stay reachable in its board selector.
 - **Scopes (`--scope tab|team|general`):**
   - **`tab`:** Private to one tab (`--tab <ID>`, defaulting to the calling tab) and the Owner UI.
   - **`team`:** Shared across every member tab of a Team (`--team <ID>`, defaulting to the calling tab's team) and the Owner UI.
@@ -175,4 +176,4 @@ All routes require direct local authentication or a paired full-access Owner Mes
 | POST | `/api/canvas/boards/{id}/ops` | Atomically apply revisioned ops (`expected_revision` or `If-Match`, `ops: [...]`: `add_item`, `update_item`, `move_item`, `remove_item`, `upsert_region`, `remove_region`, `set_title`, `set_views`). |
 | GET | `/api/canvas/boards/{id}/export` | Export standalone `"domios.canvas/2"` JSON with `"format"` first. |
 
-<!-- revision: 2 -->
+<!-- revision: 3 -->

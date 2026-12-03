@@ -217,6 +217,24 @@ fn core_apps_catalog_launch_all_scopes_and_live_transcript_preserved() {
     assert!(team_inst.core);
     assert_eq!(team_inst.scope, AppScope::Team { team_id });
 
+    let tab_again = registry
+        .launch(
+            &fixture.service,
+            Some(&team_tab),
+            LaunchWorkspaceAppRequest {
+                workspace_id: None,
+                scope: Some(AppScope::Tab {
+                    tab_id: team_tab.clone(),
+                }),
+                slug: "canvas".into(),
+                url: None,
+            },
+            0,
+        )
+        .expect("relaunch in tab scope");
+    assert_eq!(tab_again.app_id, tab_inst.app_id);
+    assert_ne!(team_inst.app_id, tab_inst.app_id);
+
     let general_inst = registry
         .launch(
             &fixture.service,

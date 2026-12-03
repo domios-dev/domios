@@ -427,77 +427,30 @@ fn launch_and_focus_canvas(
     scope: Option<Value>,
     board_revision: Option<u64>,
 ) -> Result<Value, CliError> {
-    let mut launch_body = json!({ "slug": "canvas" });
+    // The daemon reuses the Canvas instance running in this scope; open-link also navigates it.
+    let mut body = json!({ "slug": "canvas" });
     if let Some(sc) = scope.as_ref() {
-        launch_body["scope"] = sc.clone();
+        body["scope"] = sc.clone();
     }
-    let launch_resp = api
-        .send("POST", "/api/apps/launch", Some(&launch_body))
-        .map_err(transport_err)?;
-
-    let (app_id, final_scope, serve_url, reused) = if (200..300).contains(&launch_resp.status) {
-        let parsed = parse_json_response(launch_resp, board_id, None)?;
-        let app_id = str_field(&parsed, "app_id")
-            .ok_or_else(|| CliError::new("Canvas launch response did not include an app_id."))?
-            .to_string();
-        let resolved_scope = parsed.get("scope").cloned().or(scope);
-        let serve_url = str_field(&parsed, "serve_url").map(str::to_owned);
-        (app_id, resolved_scope, serve_url, false)
-    } else if launch_resp.status == 409 {
-        let parsed = serde_json::from_str::<Value>(launch_resp.body.trim()).ok();
-        let already_running = parsed
-            .as_ref()
-            .and_then(|v| v.get("error"))
-            .and_then(Value::as_str)
-            == Some("app_already_running");
-        let existing_app_id = parsed
-            .as_ref()
-            .and_then(|v| str_field(v, "app_id"))
-            .map(str::to_owned);
-        if already_running {
-            if let Some(app_id) = existing_app_id {
-                (app_id, scope, None, true)
-            } else {
-                return Err(format_canvas_http_error(
-                    launch_resp.status,
-                    &launch_resp.body,
-                    board_id,
-                    None,
-                ));
-            }
-        } else {
-            return Err(format_canvas_http_error(
-                launch_resp.status,
-                &launch_resp.body,
-                board_id,
-                None,
-            ));
+    let path = match board_id {
+        Some(id) => {
+            body["object"] = json!(id);
+            "/api/apps/open-link"
         }
-    } else {
-        return Err(format_canvas_http_error(
-            launch_resp.status,
-            &launch_resp.body,
-            board_id,
-            None,
-        ));
+        None => "/api/apps/launch",
     };
+    let resp = api.send("POST", path, Some(&body)).map_err(transport_err)?;
+    let parsed = parse_json_response(resp, board_id, None)?;
+    let instance = parsed.get("instance").unwrap_or(&parsed);
+    let app_id = str_field(&parsed, "app_id")
+        .ok_or_else(|| CliError::new("Canvas open response did not include an app_id."))?;
+    let final_scope = instance.get("scope").cloned().or(scope);
+    let serve_url = str_field(instance, "serve_url");
 
-    if let Some(id) = board_id {
-        let post_path = format!("/api/apps/{}/post", urlencoding::encode(&app_id));
-        let post_body = json!({
-            "handle": "board",
-            "payload": { "board_id": id }
-        });
-        let post_resp = api
-            .send("POST", &post_path, Some(&post_body))
-            .map_err(transport_err)?;
-        parse_json_response(post_resp, Some(id), None)?;
+    let mut out = json!({ "app_id": app_id });
+    if let Some(reused) = parsed.get("reused").and_then(Value::as_bool) {
+        out["reused"] = json!(reused);
     }
-
-    let mut out = json!({
-        "app_id": app_id,
-        "reused": reused,
-    });
     if let Some(id) = board_id {
         out["board_id"] = json!(id);
     }
