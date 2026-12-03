@@ -1,4 +1,4 @@
-import { SharedSidebarDnd } from "./components/Sidebar/sortable";
+import { AppProviders } from "./AppProviders";
 import { firstRunLocked, firstRunSelection } from "./lib/firstRunGate";
 import { FirstRunGeneralPicker } from "./components/AgentPicker/FirstRunGeneralPicker";
 import { Loader } from "./components/shared/Loader";
@@ -25,7 +25,6 @@ import { SidebarDrawer } from "./components/Sidebar/SidebarDrawer";
 import { NewSessionPickerHost } from "./components/Terminal/NewSessionPickerHost";
 import { WorkspaceTabLayer, useWorkspaceTabPrewarm } from "./components/Terminal/WorkspaceTabLayer";
 import { ChatWallpaperContext, useChatWallpaperAssetLease } from "./components/Terminal/ChatWallpaperBackdrop";
-import { LiveTranscriptHost } from "./components/Terminal/LiveTranscriptHost";
 import { LocalRecordingCaptureStatus } from "./components/Terminal/voice/LocalRecordingCaptureStatus";
 import { LocalRecordingSetup } from "./components/Terminal/voice/LocalRecordingSetup";
 import { useLocalRecordingCapture } from "./components/Terminal/voice/useLocalRecordingCapture";
@@ -68,7 +67,6 @@ import { cronSelectionStore, useCronSelection } from "./components/Cron/cronSele
 import { useWorkspaceAppsSelection, workspaceAppsSelectionStore } from "./lib/workspaceApps";
 import { WorkspaceAppHostLayer } from "./components/Apps/WorkspaceAppHostLayer";
 import { useWorkspaceAppWindowMode } from "./components/Apps/workspaceAppWindowStore";
-import { PageDataProvider } from "./hooks/PageDataProvider";
 import { useConfig } from "./hooks/useConfig";
 import { useAppearanceMotion } from "./hooks/useAppearanceMotion";
 import { useNotificationSound } from "./hooks/useNotificationSound";
@@ -77,14 +75,11 @@ import { useSidebarViewport } from "./hooks/useSidebarViewport";
 import { usageTrackingOverrides } from "./components/Terminal/usageTracking";
 import { useAgentProviderCachePublisher, useAgentProviders } from "./hooks/useAgentProviders";
 import { usePluginProviderMetaSync } from "./hooks/usePluginProviderMeta";
-import { UpdatePanelProvider } from "./hooks/useUpdatePanel";
-import { UpdateProvider } from "./hooks/useUpdate";
 import { usePluginActivity } from "./lib/usePluginActivity";
 import { createNoticePublisher } from "./lib/notices";
 import { useWorkspaceBrowseTarget } from "./lib/workspaceBrowseTarget";
 import { resolveRemoteWorkspaceForShortcut, useRemoteWorkspaceManagement } from "./components/Sidebar/remoteWorkspaceManagement";
 import {
-  MultiplexerProvider,
   useMultiplexer,
   useMuxSelector,
   usePairedWorkspaceInventory,
@@ -112,7 +107,6 @@ import { fontSizeToUiFontScale } from "./lib/uiFontScale";
 import { DEV_BUILD } from "./lib/devBuild";
 import { FreeLimitPlansModal } from "./components/billing/FreeLimitPlansModal";
 import { useSessionRevocationScreen } from "./components/Settings/useSessionRevocationScreen";
-import { useAccount } from "./components/Settings/useAccount";
 import { useAccountMeshLimitNotice } from "./components/MeshPanel/accountMeshLimitNotice";
 import type { MeshTab } from "./components/MeshPanel/types";
 import { precheckFreeLimit } from "./components/billing/freeLimitGate";
@@ -1188,16 +1182,9 @@ function AppInner() {
 }
 
 export function App() {
-  const { model } = useAccount();
-  const pairedCacheAccount = model.kind === "signed_in" ? model.identity.uid
-    : model.kind === "pending" ? false : null;
   return (
-    <MultiplexerProvider pairedCacheAccount={pairedCacheAccount}>
-      <PageDataProvider>
-      <UpdateProvider>
-        <UpdatePanelProvider><LiveTranscriptHost><SharedSidebarDnd><AppInner /></SharedSidebarDnd></LiveTranscriptHost></UpdatePanelProvider>
-      </UpdateProvider>
-      </PageDataProvider>
-    </MultiplexerProvider>
+    <AppProviders>
+      <AppInner />
+    </AppProviders>
   );
 }

@@ -6,10 +6,8 @@ use crate::args::app::{AppAction, AppScopeArg};
 use crate::cmd::print::CliError;
 use crate::local_api::LocalApiClient;
 
-use super::{
-    build_scope_json, dispatch, format_http_error, format_scope, resolve_dir_path, str_field,
-    AppRequest, Outcome,
-};
+use super::requests::{build_scope_json, resolve_dir_path};
+use super::{dispatch, format_http_error, format_scope, str_field, AppRequest, Outcome};
 
 pub(super) fn build_export_request(
     slug: &str,

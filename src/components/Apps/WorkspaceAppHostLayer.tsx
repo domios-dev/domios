@@ -27,6 +27,7 @@ import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
 import { WorkspaceAppDragCardOverlay } from "./WorkspaceAppDragCardOverlay";
 import { DockActivityBar } from "./DockActivityBar";
 import { DockDividers } from "./DockDividers";
+import { DockZoneBackdropSlots } from "./DockZoneBackdropSlots";
 import { ensureMainWindowMetricsSubscribed } from "./mainWindowMetrics";
 import { useWorkspaceAppDetachedBridge } from "./useWorkspaceAppDetachedBridge";
 import { useWorkspaceAppFocus } from "./useWorkspaceAppFocus";
@@ -1072,50 +1073,11 @@ export function WorkspaceAppHostLayer({
                   )}
               </div>
 
-              {dockLayout.zoneRects.right && (
-                <div
-                  data-testid="workspace-app-docked-slot"
-                  data-dock-zone-slot="right"
-                  data-docked-count={String(dockLayout.visibleKeysByZone.right.length)}
-                  className="dock-zone-slot is-right"
-                  style={{
-                    left: `${dockLayout.zoneRects.right.left - sidebarWidth}px`,
-                    top: `${dockLayout.zoneRects.right.top - (dockLayout.zoneRects.top ? dockLayout.zoneRects.top.height + DOCK_DIVIDER_SIZE : 0)}px`,
-                    width: `${dockLayout.zoneRects.right.width}px`,
-                    height: `${dockLayout.zoneRects.right.height}px`,
-                  }}
-                />
-              )}
-
-              {dockLayout.zoneRects.bottom && (
-                <div
-                  data-testid="dock-zone-slot-bottom"
-                  data-dock-zone-slot="bottom"
-                  data-docked-count={String(dockLayout.visibleKeysByZone.bottom.length)}
-                  className="dock-zone-slot is-bottom"
-                  style={{
-                    left: `${dockLayout.zoneRects.bottom.left - sidebarWidth}px`,
-                    top: `${dockLayout.zoneRects.bottom.top - (dockLayout.zoneRects.top ? dockLayout.zoneRects.top.height + DOCK_DIVIDER_SIZE : 0)}px`,
-                    width: `${dockLayout.zoneRects.bottom.width}px`,
-                    height: `${dockLayout.zoneRects.bottom.height}px`,
-                  }}
-                />
-              )}
-
-              {dockLayout.zoneRects["bottom-right"] && (
-                <div
-                  data-testid="dock-zone-slot-bottom-right"
-                  data-dock-zone-slot="bottom-right"
-                  data-docked-count={String(dockLayout.visibleKeysByZone["bottom-right"].length)}
-                  className="dock-zone-slot is-corner"
-                  style={{
-                    left: `${dockLayout.zoneRects["bottom-right"].left - sidebarWidth}px`,
-                    top: `${dockLayout.zoneRects["bottom-right"].top - (dockLayout.zoneRects.top ? dockLayout.zoneRects.top.height + DOCK_DIVIDER_SIZE : 0)}px`,
-                    width: `${dockLayout.zoneRects["bottom-right"].width}px`,
-                    height: `${dockLayout.zoneRects["bottom-right"].height}px`,
-                  }}
-                />
-              )}
+              <DockZoneBackdropSlots
+                zoneRects={dockLayout.zoneRects}
+                visibleKeysByZone={dockLayout.visibleKeysByZone}
+                sidebarWidth={sidebarWidth}
+              />
             </div>
           </div>
         </div>

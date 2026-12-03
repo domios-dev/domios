@@ -1,0 +1,455 @@
+use serde_json::Value;
+
+use crate::args::app::AppAction;
+
+use super::{domapp, format_controller, format_scope, str_field};
+
+fn dir_from_instance(value: &Value) -> Option<&str> {
+    if let Some(source) = value.get("source") {
+        if str_field(source, "kind") == Some("dir") {
+            if let Some(path) = str_field(source, "path") {
+                return Some(path);
+            }
+        }
+    }
+    str_field(value, "dir")
+}
+
+fn url_from_instance(value: &Value) -> Option<&str> {
+    value
+        .get("source")
+        .filter(|source| str_field(source, "kind") == Some("url"))
+        .and_then(|source| str_field(source, "url"))
+}
+
+fn watch_path_from_instance(value: &Value) -> Option<&str> {
+    value
+        .get("source")
+        .filter(|source| str_field(source, "kind") == Some("url"))
+        .and_then(|source| str_field(source, "watch_path"))
+}
+
+fn open_handles_from(value: &Value) -> Vec<&str> {
+    value
+        .get("open_handles")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|item| !item.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn instance_summary_lines(value: &Value) -> Vec<String> {
+    let mut lines = vec![
+        format!("app_id: {}", str_field(value, "app_id").unwrap_or("-")),
+        format!("title: {}", str_field(value, "title").unwrap_or("-")),
+        format!("scope: {}", format_scope(value.get("scope"))),
+        format!("icon: {}", str_field(value, "icon").unwrap_or("-")),
+        format!(
+            "description: {}",
+            str_field(value, "description").unwrap_or("-")
+        ),
+        format!(
+            "serve_url: {}",
+            str_field(value, "serve_url").unwrap_or("-")
+        ),
+        format!(
+            "controller_tab_id: {}",
+            match str_field(value, "controller_tab_id") {
+                Some(id) => match str_field(value, "controller_tab_title") {
+                    Some(title) => format!("{id} ({title})"),
+                    None => id.to_string(),
+                },
+                None => "Owner-only".to_string(),
+            }
+        ),
+        format!(
+            "saved: {}",
+            value.get("saved").and_then(Value::as_bool).unwrap_or(false)
+        ),
+    ];
+    if let Some(slug) = str_field(value, "slug") {
+        lines.push(format!("slug: {slug}"));
+    }
+    if let Some(team) = str_field(value, "bundled_by_team") {
+        lines.push(format!("bundled_by_team: {team}"));
+    }
+    let handles = open_handles_from(value);
+    if !handles.is_empty() {
+        lines.push(format!("open_handles: {}", handles.join(", ")));
+    }
+    if let Some(opens_items) = value.get("opens").and_then(Value::as_array) {
+        let kinds: Vec<&str> = opens_items
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !kinds.is_empty() {
+            lines.push(format!("opens: {}", kinds.join(", ")));
+        }
+    }
+    if let Some(when_items) = value.get("when").and_then(Value::as_array) {
+        let triggers: Vec<&str> = when_items
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !triggers.is_empty() {
+            lines.push(format!("when: {}", triggers.join(" | ")));
+        }
+    }
+    if let Some(cli) = value.get("cli").filter(|v| v.is_object()) {
+        if let Some(cmd) = str_field(cli, "command") {
+            match str_field(cli, "help") {
+                Some(help) => lines.push(format!("cli: {cmd} (help: {help})")),
+                None => lines.push(format!("cli: {cmd}")),
+            }
+        }
+    }
+    if let Some(skill) = str_field(value, "skill") {
+        lines.push(format!("skill: {skill}"));
+    }
+    if let Some(forked) = value.get("forked_from").filter(|v| v.is_object()) {
+        if let Some(orig_slug) = str_field(forked, "slug") {
+            let rev = forked.get("revision").and_then(Value::as_u64).unwrap_or(1);
+            lines.push(format!("forked_from: {orig_slug}@r{rev}"));
+        }
+    }
+    if let Some(dir) = dir_from_instance(value) {
+        lines.push(format!("dir: {dir}"));
+    } else if let Some(url) = url_from_instance(value) {
+        lines.push(format!("url: {url}"));
+        if let Some(watch_path) = watch_path_from_instance(value) {
+            lines.push(format!("watch_path: {watch_path}"));
+        }
+    } else if let Some(source) = value
+        .get("source")
+        .filter(|source| str_field(source, "kind") == Some("surface"))
+    {
+        if let (Some(plugin_id), Some(surface_id)) = (
+            str_field(source, "plugin_id"),
+            str_field(source, "surface_id"),
+        ) {
+            lines.push(format!("surface: {plugin_id}:{surface_id}"));
+        }
+        if let Some(tab_id) = str_field(source, "tab_id") {
+            lines.push(format!("tab_id: {tab_id}"));
+        }
+        if let Some(page_url) = value.get("state").and_then(|state| str_field(state, "url")) {
+            lines.push(format!("url: {page_url}"));
+        }
+    }
+    if let Some(runtime) = value.get("backend_runtime").filter(|v| v.is_object()) {
+        let status = str_field(runtime, "status").unwrap_or("unknown");
+        let detail = match runtime.get("port").and_then(Value::as_u64) {
+            Some(port) => format!("{status} (port {port})"),
+            None => match str_field(runtime, "error") {
+                Some(err) => format!("{status} ({err})"),
+                None => status.to_string(),
+            },
+        };
+        lines.push(format!("backend: {detail}"));
+    }
+    lines
+}
+
+fn install_summary_lines(value: &Value) -> Vec<String> {
+    let installed = value
+        .get("installed_scopes")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|s| format_scope(Some(s)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_else(|| "-".to_string());
+    let mut lines = vec![
+        format!("slug: {}", str_field(value, "slug").unwrap_or("-")),
+        format!("title: {}", str_field(value, "title").unwrap_or("-")),
+        format!("icon: {}", str_field(value, "icon").unwrap_or("-")),
+        format!(
+            "description: {}",
+            str_field(value, "description").unwrap_or("-")
+        ),
+        format!("scope: {}", format_scope(value.get("scope"))),
+        format!("installed_scopes: {installed}"),
+    ];
+    if let Some(team) = str_field(value, "bundled_by_team") {
+        lines.push(format!("bundled_by_team: {team}"));
+    }
+    lines
+}
+
+pub(super) fn list_lines(value: &Value) -> Vec<String> {
+    let active = value
+        .get("active")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let saved = value
+        .get("saved")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    let mut lines = vec![format!("Active apps ({})", active.len())];
+    for row in active {
+        let app_id = str_field(row, "app_id").unwrap_or("-");
+        let title = str_field(row, "title").unwrap_or("-");
+        let icon = str_field(row, "icon").unwrap_or("box");
+        let scope = format_scope(row.get("scope"));
+        let lifecycle = if row.get("saved").and_then(Value::as_bool) == Some(true) {
+            match str_field(row, "slug") {
+                Some(slug) => format!("saved:{slug}"),
+                None => "saved".to_string(),
+            }
+        } else {
+            "ephemeral".to_string()
+        };
+        let controller = format_controller(
+            str_field(row, "controller_tab_id"),
+            str_field(row, "controller_tab_title"),
+        );
+        let serve_url = str_field(row, "serve_url").unwrap_or("-");
+        let origin_suffix = if row.get("core").and_then(Value::as_bool) == Some(true) {
+            "  [core]".to_string()
+        } else if row
+            .get("source")
+            .and_then(|source| str_field(source, "kind"))
+            == Some("surface")
+        {
+            "  [surface]".to_string()
+        } else {
+            match str_field(row, "bundled_by_team") {
+                Some(team) => format!("  bundled_by_team:{team}"),
+                None => String::new(),
+            }
+        };
+        let handles = open_handles_from(row);
+        let handles_suffix = if handles.is_empty() {
+            String::new()
+        } else {
+            format!("  open_handles:[{}]", handles.join(", "))
+        };
+        let desc_suffix = match str_field(row, "description") {
+            Some(desc) => format!("  — {desc}"),
+            None => String::new(),
+        };
+        lines.push(format!(
+            "  {app_id}  [{icon}]  {title}  scope:{scope}  [{lifecycle}]  {controller}{origin_suffix}{handles_suffix}  {serve_url}{desc_suffix}"
+        ));
+    }
+
+    lines.push(format!("Saved workspace apps ({})", saved.len()));
+    for row in saved {
+        let slug = str_field(row, "slug").unwrap_or("-");
+        let title = str_field(row, "title").unwrap_or("-");
+        let icon = str_field(row, "icon").unwrap_or("box");
+        let scope = format_scope(row.get("scope"));
+        let running = active
+            .iter()
+            .find(|instance| str_field(instance, "slug") == Some(slug));
+        let status = match running.and_then(|instance| str_field(instance, "app_id")) {
+            Some(app_id) => format!("running ({app_id})"),
+            None => "stopped".to_string(),
+        };
+        let origin_suffix = if row.get("core").and_then(Value::as_bool) == Some(true) {
+            "  [core]".to_string()
+        } else if row
+            .get("source")
+            .and_then(|source| str_field(source, "kind"))
+            == Some("surface")
+        {
+            "  [surface]".to_string()
+        } else {
+            match str_field(row, "bundled_by_team") {
+                Some(team) => format!("  bundled_by_team:{team}"),
+                None => String::new(),
+            }
+        };
+        let handles = open_handles_from(row);
+        let handles_suffix = if handles.is_empty() {
+            String::new()
+        } else {
+            format!("  open_handles:[{}]", handles.join(", "))
+        };
+        match str_field(row, "description") {
+            Some(desc) => {
+                lines.push(format!(
+                    "  {slug}  [{icon}]  {title}  scope:{scope}  [{status}]{origin_suffix}{handles_suffix}  — {desc}"
+                ));
+            }
+            None => lines.push(format!(
+                "  {slug}  [{icon}]  {title}  scope:{scope}  [{status}]{origin_suffix}{handles_suffix}"
+            )),
+        }
+    }
+    lines
+}
+
+pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
+    match action {
+        AppAction::Quit { .. } => unreachable!("app quit is handled pre-socket"),
+        AppAction::List { .. } => list_lines(value),
+        AppAction::Open { .. } | AppAction::Launch { .. } | AppAction::Save { .. } => {
+            instance_summary_lines(value)
+        }
+        AppAction::OpenLink { .. } => {
+            let mut lines = vec![
+                format!("app_id: {}", str_field(value, "app_id").unwrap_or("-")),
+                format!("slug: {}", str_field(value, "slug").unwrap_or("-")),
+                format!(
+                    "reused: {}",
+                    value
+                        .get("reused")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                ),
+                format!("handle: {}", str_field(value, "handle").unwrap_or("open")),
+                format!("object: {}", str_field(value, "object").unwrap_or("-")),
+            ];
+            if let Some(inst) = value.get("instance").filter(|v| v.is_object()) {
+                lines.push(format!("scope: {}", format_scope(inst.get("scope"))));
+            }
+            lines
+        }
+        AppAction::Fork { .. } => {
+            let mut lines = Vec::new();
+            if let Some(saved) = value.get("saved_app").filter(|v| v.is_object()) {
+                lines.push(format!("slug: {}", str_field(saved, "slug").unwrap_or("-")));
+                lines.push(format!(
+                    "title: {}",
+                    str_field(saved, "title").unwrap_or("-")
+                ));
+                lines.push(format!("scope: {}", format_scope(saved.get("scope"))));
+                if let Some(forked) = saved.get("forked_from").filter(|v| v.is_object()) {
+                    if let Some(orig) = str_field(forked, "slug") {
+                        let rev = forked.get("revision").and_then(Value::as_u64).unwrap_or(1);
+                        lines.push(format!("forked_from: {orig}@r{rev}"));
+                    }
+                }
+            }
+            if let Some(dir) = str_field(value, "dir") {
+                lines.push(format!("dir: {dir}"));
+            }
+            if let Some(inst) = value.get("instance").filter(|v| v.is_object()) {
+                if let Some(app_id) = str_field(inst, "app_id") {
+                    lines.push(format!("app_id: {app_id}"));
+                }
+                if let Some(url) = str_field(inst, "serve_url") {
+                    lines.push(format!("serve_url: {url}"));
+                }
+            }
+            lines
+        }
+        AppAction::Export { .. } => domapp::export_summary_lines(value),
+        AppAction::Import { yes: false, .. } => domapp::import_preview_lines(value),
+        AppAction::Import { yes: true, .. } => domapp::import_result_lines(value),
+        AppAction::Install { .. } => install_summary_lines(value),
+        AppAction::Handles { .. } => {
+            let mut lines = instance_summary_lines(value);
+            if open_handles_from(value).is_empty() {
+                lines.push("open_handles: (none)".to_string());
+            }
+            lines
+        }
+        AppAction::Post { app_id, handle, .. } => match handle.as_deref() {
+            Some(name) => vec![format!("Posted message to {app_id} (handle: {name})")],
+            None => vec![format!("Posted message to {app_id}")],
+        },
+        AppAction::State { app_id } => {
+            let id = str_field(value, "app_id").unwrap_or(app_id);
+            let revision = value.get("revision").and_then(Value::as_u64).unwrap_or(0);
+            let controller = format_controller(
+                str_field(value, "controller_tab_id"),
+                str_field(value, "controller_tab_title"),
+            );
+            let state = match value.get("state") {
+                Some(Value::Null) | None => "(none)".to_string(),
+                Some(state) => serde_json::to_string_pretty(state).unwrap_or_default(),
+            };
+            vec![
+                format!("app_id: {id}"),
+                format!("revision: {revision}"),
+                format!("controller: {controller}"),
+                format!("state: {state}"),
+            ]
+        }
+        AppAction::Inspect { app, .. } => {
+            if value.get("live").and_then(Value::as_bool) != Some(true) {
+                let message = str_field(value, "message")
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("No live frame is currently open for '{app}'."));
+                return vec![message];
+            }
+            let outline: Vec<String> = value
+                .get("outline")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if outline.is_empty() {
+                vec!["(empty accessibility tree)".to_string()]
+            } else {
+                outline
+            }
+        }
+        AppAction::Reload { app_id } => {
+            let id = str_field(value, "app_id").unwrap_or(app_id);
+            let title = str_field(value, "title").unwrap_or("-");
+            let revision = value.get("revision").and_then(Value::as_u64).unwrap_or(0);
+            vec![format!("Reloaded {id} ({title}) revision={revision}")]
+        }
+        AppAction::Dock { app_id, zone } => {
+            let id = str_field(value, "app_id").unwrap_or(app_id);
+            let resolved_zone = str_field(value, "zone").unwrap_or(zone.as_str());
+            vec![format!("Docked {id} in {resolved_zone}")]
+        }
+        AppAction::Undock { app_id, target } => {
+            let id = str_field(value, "app_id").unwrap_or(app_id);
+            let resolved_target = str_field(value, "target").unwrap_or(target.as_str());
+            vec![format!("Undocked {id} to {resolved_target}")]
+        }
+        AppAction::Focus { app_id } => {
+            let id = str_field(value, "app_id").unwrap_or(app_id);
+            vec![format!("Focused {id}")]
+        }
+        AppAction::Logs { .. } => {
+            let lines: Vec<String> = value
+                .get("lines")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if lines.is_empty() {
+                vec!["(no backend logs)".to_string()]
+            } else {
+                lines
+            }
+        }
+        AppAction::Docs { .. } => match value.get("content").and_then(Value::as_str) {
+            Some(content) => vec![content.trim_end().to_string()],
+            None => vec!["(no SKILL.md bundled)".to_string()],
+        },
+        AppAction::Close { app_id } => {
+            let id = str_field(value, "app_id").unwrap_or(app_id);
+            vec![format!("Closed {id}")]
+        }
+    }
+}
