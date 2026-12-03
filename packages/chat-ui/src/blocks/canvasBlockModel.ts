@@ -149,7 +149,7 @@ export function canvasViewTarget(canvas: DsCanvas, name: string | undefined): { 
 
 export const CANVAS_MIN_ITEM = { w: 120, h: 80 };
 export const CANVAS_DRAG_THRESHOLD = 4;
-export const CANVAS_NUDGE = { step: 8, fine: 1 };
+export const CANVAS_NUDGE = { step: 1, shift: 10 };
 export const CANVAS_NOTE_SIZE = { w: 320, h: 180 };
 const NOTE_STACK_OFFSET = 24;
 

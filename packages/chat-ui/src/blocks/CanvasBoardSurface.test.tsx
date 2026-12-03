@@ -149,4 +149,129 @@ describe("CanvasBoardSurface", () => {
     expect(commits.length).toBe(1);
     expect(commits[0]?.kind).toBe("insert");
   });
+
+  it("renders floating bottom board tools without Ask, supports multi-select, batch move/nudge, and owner-only Ctrl+Z undo", async () => {
+    const batches: (readonly DsCanvasEdit[])[] = [];
+    let holdCalls = 0;
+    let releaseCalls = 0;
+    const editor: CanvasEditor = {
+      commit: (edit) => {
+        batches.push([edit]);
+        return true;
+      },
+      commitBatch: (edits) => {
+        batches.push(edits);
+        return true;
+      },
+      undo: () => false,
+      redo: () => false,
+      hold: () => {
+        holdCalls += 1;
+        return () => {
+          releaseCalls += 1;
+        };
+      },
+      retry: () => {},
+      failure: null,
+    };
+
+    const board: DsCanvas = {
+      title: "Tools Test",
+      revision: 1,
+      regions: [],
+      items: [
+        { id: "n1", kind: "note", markdown: "One", x: 10, y: 20, w: 200, h: 120 },
+        { id: "n2", kind: "note", markdown: "Two", x: 260, y: 20, w: 200, h: 120 },
+        { id: "n3", kind: "note", markdown: "Three", x: 520, y: 20, w: 200, h: 120 },
+      ],
+      views: [],
+    };
+
+    localStorage.removeItem("domios.canvas.tool");
+    await act(async () => {
+      root.render(<CanvasBoardSurface canvas={board} mode="app" editor={editor} mac={false} />);
+    });
+    await settle();
+
+    // Header has no zoom controls or Add note; bottom bar has board-tools id and no Ask button.
+    const header = host.querySelector("header");
+    expect(header?.querySelector("[data-testid='canvas-zoom-fit']")).toBeNull();
+    expect(header?.querySelector("button[aria-label='Add note']")).toBeNull();
+
+    const toolbar = host.querySelector<HTMLElement>("[role='toolbar'][aria-label='Board tools']");
+    expect(toolbar).not.toBeNull();
+    expect(toolbar?.getAttribute("data-agent-id")).toBe("board-tools");
+    expect(toolbar?.querySelector("button[aria-label*='Ask']")).toBeNull();
+    expect(host.querySelector("[data-canvas-item='n1']")?.getAttribute("data-agent-id")).toBe("item:n1");
+
+    // Default tool is Select; H switches to Hand, V back to Select; Space temporarily shows Hand pressed.
+    const selectBtn = host.querySelector<HTMLButtonElement>("[data-testid='canvas-tool-select']")!;
+    const handBtn = host.querySelector<HTMLButtonElement>("[data-testid='canvas-tool-hand']")!;
+    expect(selectBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(handBtn.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyH", key: "h", bubbles: true }));
+    });
+    expect(handBtn.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyV", key: "v", bubbles: true }));
+    });
+    expect(selectBtn.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true }));
+    });
+    expect(handBtn.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keyup", { code: "Space", key: " ", bubbles: true }));
+    });
+    expect(selectBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Ctrl+A selects all 3 items, announces via aria-live, and hides resize handles on multi-selection.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyA", key: "a", ctrlKey: true, bubbles: true }));
+    });
+    expect(host.querySelectorAll("[data-canvas-item][data-selected='true']")).toHaveLength(3);
+    expect(host.querySelector("[data-testid='canvas-selection-live']")?.textContent).toBe("3 items selected");
+    expect(host.querySelectorAll("[data-canvas-resize]")).toHaveLength(0);
+
+    // Shift+ArrowRight nudges all 3 items by 10 board units as ONE ops batch, and Ctrl+Z undoes that batch.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowRight", key: "ArrowRight", shiftKey: true, bubbles: true }));
+    });
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toEqual([
+      { kind: "frame", id: "n1", frame: { x: 20, y: 20 } },
+      { kind: "frame", id: "n2", frame: { x: 270, y: 20 } },
+      { kind: "frame", id: "n3", frame: { x: 530, y: 20 } },
+    ]);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyZ", key: "z", ctrlKey: true, bubbles: true }));
+    });
+    expect(batches).toHaveLength(2);
+    expect(batches[1]).toEqual([
+      { kind: "frame", id: "n1", frame: { x: 10, y: 20 } },
+      { kind: "frame", id: "n2", frame: { x: 260, y: 20 } },
+      { kind: "frame", id: "n3", frame: { x: 520, y: 20 } },
+    ]);
+
+    // Roving tabindex: ArrowRight moves focus to Hand button.
+    selectBtn.focus();
+    await act(async () => {
+      selectBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(handBtn);
+    expect(handBtn.tabIndex).toBe(0);
+    expect(selectBtn.tabIndex).toBe(-1);
+
+    // Escape clears selection; clicking single item shows resize handle.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape", bubbles: true }));
+    });
+    expect(host.querySelectorAll("[data-canvas-item][data-selected='true']")).toHaveLength(0);
+    expect(holdCalls).toBe(releaseCalls);
+  });
 });

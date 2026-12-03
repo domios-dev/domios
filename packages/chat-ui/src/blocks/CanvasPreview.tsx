@@ -9,8 +9,8 @@ import { CANVAS_INLINE_HEIGHT, canvasViewTarget, chooseLiveFrames, fitPreview, i
 
 const DOTTED_GROUND = {
   backgroundColor: "var(--ct-bg)",
-  backgroundImage: "radial-gradient(circle, color-mix(in srgb, var(--ct-accent) 25%, transparent) 1px, transparent 1px)",
-  backgroundSize: "24px 24px",
+  backgroundImage: "radial-gradient(circle, color-mix(in srgb, var(--ct-fg) 10%, transparent) 0.85px, transparent 1.3px)",
+  backgroundSize: "32px 32px",
 };
 
 function usePreviewWidth() {

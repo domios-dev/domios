@@ -254,35 +254,67 @@ function ResizeHandle({ edit }: { edit: CanvasItemEdit }) {
 }
 
 /** One placed item; the viewer adds hover and selection, the inline preview never takes input. */
-export function CanvasItemView({ placed, live, selected = false, interactive, theme, onSelect, itemRef, edit }: {
+export function CanvasItemView({
+  placed,
+  live,
+  selected = false,
+  showResizeHandle = true,
+  tool = "select",
+  interactive,
+  theme,
+  onSelect,
+  itemRef,
+  edit,
+}: {
   itemRef?: (element: HTMLDivElement | null) => void;
   placed: PlacedCanvasItem;
   live: boolean;
   selected?: boolean;
+  showResizeHandle?: boolean;
+  tool?: "select" | "hand";
   interactive: boolean;
   theme: ThemeVars;
-  onSelect?: (id: string) => void;
+  onSelect?: (id: string, modifiers: { shift: boolean; toggle: boolean }) => void;
   /** Owner editing; html and page frames then stay non-interactive so a drag always moves. */
   edit?: CanvasItemEdit;
 }) {
   const { item } = placed;
   const label = canvasItemLabel(item);
-  const directMediaInput = interactive && !edit && isMediaCanvasItem(item.kind);
-  const takesInput = directMediaInput || (interactive && selected && !(edit && isLiveFrameItem(item)));
+  const handMode = tool === "hand";
+  const directMediaInput = interactive && !handMode && !edit && isMediaCanvasItem(item.kind);
+  const takesInput = !handMode && (directMediaInput || (interactive && selected && !(edit && isLiveFrameItem(item))));
   const outline = selected ? { outline: "2px solid var(--ct-accent)" } : {};
   // The selected or moving item draws above its neighbours, so its ring and handle stay in sight; file order is unchanged.
   const raised = selected || Boolean(edit?.dragging);
   const editing = edit?.draft !== null && edit?.draft !== undefined;
-  const editStyle: CSSProperties = edit ? { cursor: editing ? "text" : "move", userSelect: "none", touchAction: "none" } : {};
+  const editStyle: CSSProperties = handMode
+    ? { cursor: "inherit", userSelect: "none" }
+    : edit
+      ? { cursor: editing ? "text" : "move", userSelect: "none", touchAction: "none" }
+      : {};
   return (
-    <div ref={itemRef} data-canvas-item={item.id} data-zoom-target={interactive ? placed.index : undefined} data-selected={selected || undefined}
-      role={interactive ? "group" : undefined} aria-label={interactive ? label : undefined}
-      className={`${ITEM_RING} ${interactive && !selected ? (hasOwnBorder(item) ? HOVER_ON_BORDER : HOVER_OUTSIDE) : ""}`}
+    <div
+      ref={itemRef}
+      data-canvas-item={item.id}
+      data-agent-id={`item:${item.id}`}
+      data-zoom-target={interactive && !handMode ? placed.index : undefined}
+      data-selected={selected || undefined}
+      role={interactive ? "group" : undefined}
+      aria-label={interactive ? label : undefined}
+      className={`${ITEM_RING} ${interactive && !handMode && !selected ? (hasOwnBorder(item) ? HOVER_ON_BORDER : HOVER_OUTSIDE) : ""}`}
       style={{ position: "absolute", left: placed.x, top: placed.y, width: placed.w, height: placed.h, zIndex: raised ? 1 : undefined, ...outline, ...editStyle }}
-      onPointerDown={edit && !editing ? edit.onBodyPointerDown : undefined}
-      onMouseDown={edit ? (event) => event.stopPropagation() : undefined}
-      onDoubleClick={edit && item.kind === "note" ? (event) => { event.stopPropagation(); edit.onOpenNote(); } : undefined}
-      onClick={interactive ? (event) => { event.stopPropagation(); onSelect?.(item.id); } : undefined}>
+      onPointerDown={edit && !editing && !handMode ? edit.onBodyPointerDown : undefined}
+      onMouseDown={edit && !handMode ? (event) => event.stopPropagation() : undefined}
+      onDoubleClick={edit && !handMode && item.kind === "note" ? (event) => { event.stopPropagation(); edit.onOpenNote(); } : undefined}
+      onClick={
+        interactive && !handMode
+          ? (event) => {
+              event.stopPropagation();
+              onSelect?.(item.id, { shift: event.shiftKey, toggle: event.ctrlKey || event.metaKey });
+            }
+          : undefined
+      }
+    >
       {editing ? <NoteEditor text={edit!.draft!} edit={edit!} /> : <ItemContent item={item} live={live && isLiveFrameItem(item)} active={takesInput} interactive={interactive} theme={theme} />}
       {item.author?.label && (
         <span
@@ -297,8 +329,16 @@ export function CanvasItemView({ placed, live, selected = false, interactive, th
           {item.author.label}
         </span>
       )}
-      {interactive && !selected && !directMediaInput && <button type="button" aria-label={`Select ${label}`} data-canvas-select="" className="absolute inset-0 border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]" style={{ cursor: "inherit" }} />}
-      {edit && selected && !editing && <ResizeHandle edit={edit} />}
+      {interactive && !handMode && !selected && !directMediaInput && (
+        <button
+          type="button"
+          aria-label={`Select ${label}`}
+          data-canvas-select=""
+          className="absolute inset-0 border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]"
+          style={{ cursor: "inherit" }}
+        />
+      )}
+      {edit && selected && showResizeHandle && !editing && !handMode && <ResizeHandle edit={edit} />}
     </div>
   );
 }

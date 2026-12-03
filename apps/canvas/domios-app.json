@@ -2,7 +2,7 @@
   "protocol_version": 1,
   "slug": "canvas",
   "title": "Canvas",
-  "icon": "layout",
+  "icon": "canvas",
   "description": "Visual board for images, HTML, docs, notes, media, 3D, and compare.",
   "audience": "managers",
   "when": [
