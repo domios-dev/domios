@@ -589,6 +589,24 @@ export function setSurfaceHiddenInDock(
   };
 }
 
+export function revealDockedSurface(
+  state: SurfaceWindowState,
+  surface: SurfaceRef,
+  now?: number,
+): SurfaceWindowState {
+  const entry = state.entries[surfaceKey(surface)];
+  if (entry?.mode !== "docked") return state;
+  const next = setSurfaceHiddenInDock(state, surface, false, now);
+  // The owning workspace's saved zones load only after the host switches to it.
+  const wsKey = workspaceSlotKey(entry.workspaceId);
+  const saved = next.zonesByWorkspace[wsKey];
+  if (!saved || wsKey === workspaceSlotKey(next.activeWorkspaceId)) return next;
+  const view = { ...next, activeWorkspaceId: entry.workspaceId, zones: saved };
+  const revealed = setSurfaceHiddenInDock(view, surface, false, now);
+  if (revealed === view) return next;
+  return { ...next, zonesByWorkspace: { ...next.zonesByWorkspace, [wsKey]: revealed.zones } };
+}
+
 export function toggleSurfaceHiddenInDock(
   state: SurfaceWindowState,
   surface: SurfaceRef,

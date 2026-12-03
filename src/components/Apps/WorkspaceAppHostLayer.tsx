@@ -21,7 +21,6 @@ import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
 import { WorkspaceAppDragCardOverlay } from "./WorkspaceAppDragCardOverlay";
-import { DockActivityBar } from "./DockActivityBar";
 import { DockDividers } from "./DockDividers";
 import { ensureMainWindowMetricsSubscribed } from "./mainWindowMetrics";
 import { useWorkspaceAppDetachedBridge } from "./useWorkspaceAppDetachedBridge";
@@ -51,7 +50,6 @@ import {
   appSurface,
   canPruneWorkspaceApps,
   canPruneWorkspaceSurfaces,
-  computeZoneDropPreview,
   DEFAULT_VIEWPORT,
   DOCK_DIVIDER_SIZE,
   DOCK_ZONES,
@@ -140,7 +138,6 @@ export function WorkspaceAppHostLayer({
     shellBoundsFromViewport(currentViewport()),
   );
   const [sidebarWidth, setSidebarWidth] = useState(0);
-  const [focusedAppId, setFocusedAppId] = useState<string | null>(null);
   const [extraFeeds, setExtraFeeds] = useState<Record<string, ExtraWorkspaceSnapshot>>({});
   const [extraPeerFeeds, setExtraPeerFeeds] = useState<Record<string, ExtraWorkspaceSnapshot>>({});
   const dndPointerShieldActive = useDndPointerShieldActive();
@@ -376,7 +373,6 @@ export function WorkspaceAppHostLayer({
     subscribedPeersKey,
     activeWorkspaceIdRef,
     getViewport: currentViewport,
-    onFocusApp: setFocusedAppId,
   });
 
   const targetWorkspaceId = selection.activeAppWorkspaceId;
@@ -794,38 +790,6 @@ export function WorkspaceAppHostLayer({
     workspaceAppWindowStore.toggleAppHidden(appId);
   }, []);
 
-  const handleReorderInZone = useCallback((zone: DockZone, appId: string, targetIndex: number) => {
-    workspaceAppWindowStore.reorderSurfaceInZone(zone, appSurface(appId), targetIndex, currentViewport());
-  }, []);
-
-  const handleTileDragPreview = useCallback(
-    (info: { appId: string; zone: DockZone } | null) => {
-      if (!info) {
-        surfaceDragOverlayStore.setHostDragActive(false);
-        surfaceDragOverlayStore.setHostSnap({ kind: "none" });
-        return;
-      }
-      const target = computeZoneDropPreview({
-        shell: getShellBounds(),
-        sidebarWidth: sidebarWidthRef.current,
-        zones: workspaceAppWindowStore.get().zones,
-        liveKeys: liveDockedKeysRef.current,
-        viewport: currentViewport(),
-        zone: info.zone,
-        movingKey: info.appId,
-      });
-      surfaceDragOverlayStore.setHostDragActive(true);
-      surfaceDragOverlayStore.setHostSnap({
-        kind: "dock",
-        zone: target.zone,
-        insertIndex: target.insertIndex,
-        full: target.full,
-        previewRect: target.previewRect,
-      });
-    },
-    [getShellBounds],
-  );
-
   const handleStickFloating = useCallback(
     (app: ActiveAppInstance, rect: FloatingAppRect, anchor: StickyEdgeAnchor) => {
       const ownerPeer = appPeerByIdRef.current.get(app.app_id) ?? workspaceAppsSelectionStore.getAppPeer(app.app_id);
@@ -1023,22 +987,6 @@ export function WorkspaceAppHostLayer({
           </div>
         </div>
 
-        {dockLayout.activityBarVisible && (
-          <DockActivityBar
-            zones={windowState.zones}
-            activeAppsById={activeAppsById}
-            autoHiddenZones={dockLayout.autoHiddenZones}
-            focusedAppId={focusedAppId}
-            onToggleHidden={handleToggleHidden}
-            onMoveToZone={handleDockToZone}
-            onReorderInZone={handleReorderInZone}
-            onFloat={(app) => handleModeChange(app, "floating")}
-            onOpenAsTab={(app) => handleModeChange(app, "full")}
-            onClose={handleDismissAppView}
-            onTileDragPreview={handleTileDragPreview}
-          />
-        )}
-
         <DockDividers
           outerDividers={dockLayout.outerDividers}
           innerDividers={dockLayout.innerDividers}
@@ -1091,7 +1039,6 @@ export function WorkspaceAppHostLayer({
                 onMoveDocked={handleMoveDocked}
                 onPopOut={handlePopOut}
                 onBringToFront={handleBringToFront}
-                onFocusSurface={setFocusedAppId}
                 onSnapPreviewChange={handleSnapPreviewChange}
                 onInteractionChange={handleFloatingInteractionChange}
                 onSurfaceRef={registerSurfaceElement}

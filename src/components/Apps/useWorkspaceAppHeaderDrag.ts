@@ -37,7 +37,6 @@ import {
   clampFloatingRectForAnchor,
   DEFAULT_VIEWPORT,
   FLOATING_VIEWPORT_MARGIN,
-  isDockZone,
   type DockZone,
   type FloatingAppRect,
   type FloatingWindowState,
@@ -140,19 +139,10 @@ export function useWorkspaceAppHeaderDrag({
     };
   }, []);
 
-  const readLiveDockContext = useCallback((point?: SnapPointer): DockSnapContext => {
-    const base = getLiveDockContextRef.current(appRef.current.app_id);
-    if (!point || typeof document === "undefined" || typeof document.elementFromPoint !== "function") {
-      return base;
-    }
-    const el = document.elementFromPoint(point.x, point.y);
-    const groupEl = el?.closest?.("[data-dock-activity-zone]");
-    const zoneAttr = groupEl?.getAttribute?.("data-dock-activity-zone");
-    if (isDockZone(zoneAttr)) {
-      return { ...base, activityBarZone: zoneAttr };
-    }
-    return base;
-  }, []);
+  const readLiveDockContext = useCallback(
+    (): DockSnapContext => getLiveDockContextRef.current(appRef.current.app_id),
+    [],
+  );
 
   const handleHeaderPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
@@ -471,7 +461,7 @@ export function useWorkspaceAppHeaderDrag({
           pointer: point,
           windowRect: liveRect,
           shellRect,
-          dock: readLiveDockContext(point),
+          dock: readLiveDockContext(),
           source: "floating",
           activeSnap,
         });
@@ -566,7 +556,7 @@ export function useWorkspaceAppHeaderDrag({
               pointer: point,
               windowRect: liveRect,
               shellRect,
-              dock: readLiveDockContext(point),
+              dock: readLiveDockContext(),
               source: "floating",
               activeSnap: priorSnap,
             })
