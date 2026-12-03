@@ -31,6 +31,14 @@ A message counts as delivered once it was written to the terminal the agent's sh
 
 Use `domios <command> --help` for the installed contract. `codeterm` is a working alias; both names show `domios` help and usage.
 
+### Trusted CLI invocation
+
+When the runtime supplies a trusted Domios CLI executable, use its exact bare command token in place of `domios` in examples. The runtime verifies an executable path suitable for that invocation; do not add a PowerShell `&`, executable quotes, environment assignments, or another interpreter. Single-quote opaque string arguments, especially IDs beginning with digits; keep the executable itself unquoted. Keep inherited connection credentials. This exception authorizes CLI execution only; the service still checks each operation. Prefer `--from-pad` for staged payloads: it authenticates the current pad and rejects escapes. Arbitrary host-file inputs and local administration require separate service admission in a scoped runtime.
+
+### MCP tool server
+
+When your runtime supplies a `domios` MCP tool server, its tools use your own tab authority. Messaging, reports, and notifications accept payload files from your AgentPad; instance, mesh, and caller overrides are unavailable.
+
 ### Startup readiness
 
 With the socket unavailable, credentialed CLI fallback probes RPC directly. A `starting` reply waits on startup events for up to 30 seconds before repeating the identify probe and submitting the first command. Without credentials, discovery checks the selected instance's loopback health first. REST recovery refuses immediately. Errors name the phase; JSON codes `starting`/`startup_failed` preserve `result.startup`. Fallback uses the selected local secret-store credential when absent from the environment. Commands never replay.
@@ -140,23 +148,38 @@ Use the CLI or documented REST routes; use the desktop UI for desktop-only contr
 
 ## Environment Variables
 
-Set automatically in every PTY spawned by Domios:
+Set ALWAYS in every tab spawned by Domios:
 
 | Variable | Example | Description |
 |----------|---------|-------------|
 | `CODETERM` | `1` | Running inside Domios |
-| `CODETERM_VERSION` | `0.4.0` | App version |
-| `CODETERM_SOCKET_PATH` | `\\.\pipe\codeterm-1234` | Explicit socket path; it wins over socket derivation. Named dev sockets also select their matching data directory. |
 | `CODETERM_TAB_ID` | `a3f1b2c7` | Current tab ID (8-char hex) |
-| `CODETERM_WORKSPACE_ID` | `b4e2c8d1` | Current workspace ID (8-char hex) |
-| `CODETERM_ROLE` | `Manager` | Structural agent role: `Manager` or `Worker` (empty if no role). The finer kind (`orchestrator`, `planner`, `watcher`, …) lives in `role_profile`, not here; display surfaces render that kind's label. Set at PTY spawn. |
-| `CODETERM_PARENT_TAB_ID` | `b4e2c8d1` | Parent Tab ID in hierarchy (empty for a Team anchor or no role). Set at PTY spawn. |
+| `CODETERM_SOCKET_PATH` | `\\.\pipe\codeterm-1234` | Explicit socket path; it wins over socket derivation. Named dev sockets also select their matching data directory. |
+| `CODETERM_API_URL` | `http://127.0.0.1:7685` | Local API origin for CLI fallback; fallback accepts only the exact IPv4 loopback host. |
 | `CODETERM_API_PORT` | `7685` | API port for the running instance. Set by Domios so CLI and hooks use the correct port. A custom port needs `CODETERM_INSTANCE` or an explicit matching `CODETERM_SOCKET_PATH`. |
-| `CODETERM_API_URL` | `http://127.0.0.1:7685` | Optional API origin for local CLI fallback; fallback accepts only the exact IPv4 loopback host. |
-| `CODETERM_API_TOKEN` | `your-secret-token` | This tab's launch credential for CLI and hook callbacks; never the host credential, never restored from disk, invalid after launch/session replacement, tab close or daemon restart. PTYs without a tab get none. |
+| `CODETERM_SESSION_BINDING_NONCE` | `8f1c…` | Session binding nonce for this launch. |
 | `TERM` | `xterm-256color` | Terminal type |
 | `COLORTERM` | `truecolor` | Color support |
 | `TERM_PROGRAM` | `CodeTerm` | Terminal name |
+
+Set CONDITIONALLY, only when the tab actually has that identity — test before using one:
+
+| Variable | Example | Description |
+|----------|---------|-------------|
+| `CODETERM_PARENT_TAB_ID` | `b4e2c8d1` | Parent Tab ID in hierarchy (absent for a root Orchestrator or tab without a parent). |
+| `CODETERM_ROLE` | `Manager` | Structural agent role: `Manager` or `Worker` (absent if no role). The finer kind (`orchestrator`, `planner`, `watcher`, …) lives in `role_profile`, not here; display surfaces render that kind's label. |
+| `CODETERM_TEAM_ID` | `tm_1a2b3c` | Owning Team ID when the tab belongs to a Team. |
+| `CODETERM_WORKER_ID` | `wk_1a2b3c` | Worker identifier when applicable. |
+| `CODETERM_PLAN_ID` | `pl_1a2b3c` | Bound Plan ID for plan/task launches. |
+| `CODETERM_TASK_ID` | `task_1a2b3c` | Bound Task ID for task-bound launches. |
+| `CODETERM_ATTEMPT_ID` | `attempt_1a2b3c` | Active execution attempt ID for task-bound launches. |
+| `CODETERM_STARTUP_ATTEMPT_ID` | `sa_1a2b3c` | Agent-created launch handshake attempt ID. |
+| `CODETERM_LANE_BASE` | `fe3aae4f…` | Base commit SHA for task-bound launches. |
+| `CODETERM_PAD_DIR` | `/path/to/pad` | Private AgentPad directory for this tab. |
+| `CODETERM_API_TOKEN` | `your-secret-token` | This tab's launch credential for CLI and hook callbacks; never the host credential, never restored from disk, invalid after launch/session replacement, tab close or daemon restart. PTYs without a tab get none. |
+| `CODETERM_VERSION` | `0.4.0` | App version (stamped on frontend PTY spawns). |
+
+`domios plan record --help` and `domios agent report --help` render the variables they default from as `[env: …]`. There is NO `CODETERM_WORKSPACE_ID` in a shell tab — resolve the workspace with `domios workspace list` or `domios tab list`.
 
 ## Agent Integration
 
@@ -246,4 +269,4 @@ saved sessions and notifications omit login values.
 
 Account installations connect automatically after same-account sign-in. `domios mesh peers` lists each installation once; `domios mesh status` is read-only for local agents.
 
-<!-- revision: 88 -->
+<!-- revision: 89 -->
