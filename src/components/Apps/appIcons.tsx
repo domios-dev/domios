@@ -44,6 +44,7 @@ export const APP_ICON_KEYS = [
   "film",
   "music",
   "sparkles",
+  "canvas",
   "layout",
   "monitor",
   "git",
@@ -86,6 +87,26 @@ export function AppIcon({ icon, size = 14, className }: AppIconProps) {
       return <Music {...props} />;
     case "sparkles":
       return <Sparkles {...props} />;
+    case "canvas":
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.65}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={className}
+          aria-hidden="true"
+        >
+          <rect x="3" y="3" width="9.5" height="7.5" rx="2" />
+          <circle cx="18" cy="6.75" r="2.75" />
+          <rect x="3" y="14" width="6" height="7" rx="1.75" />
+          <rect x="12.5" y="13" width="8.5" height="8" rx="2" />
+        </svg>
+      );
     case "layout":
       return <LayoutGrid {...props} />;
     case "monitor":

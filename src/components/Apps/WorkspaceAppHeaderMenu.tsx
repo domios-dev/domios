@@ -129,6 +129,7 @@ export function buildMoreMenuEntries({
       case "close":
         entries.push({
           label: item.label,
+          title: item.title,
           icon: <X size={14} aria-hidden="true" />,
           "data-testid": `dock-menu-close-${appId}`,
           onClick: onClose,

@@ -112,7 +112,6 @@ export function WorkspaceAppView({
   mode = "full",
   dockZone = null,
   zones,
-  dockedCount = 0,
   isDragging = false,
   pointerShieldActive = false,
   canPopOut,
@@ -487,7 +486,7 @@ export function WorkspaceAppView({
             {app.title}
           </span>
           {headerAgentPart.kind === "agent" && (
-            <>
+            <div className="workspace-app-header-agent" {...dragRegionProps}>
               <span className="workspace-app-header-sep" aria-hidden="true" {...dragRegionProps}>
                 ·
               </span>
@@ -517,6 +516,7 @@ export function WorkspaceAppView({
                   anchor={bindAnchorRef}
                   placement="bottom-start"
                   gap={6}
+                  shift
                   onClose={() => setBindMenuOpen(false)}
                 >
                   <div
@@ -552,7 +552,7 @@ export function WorkspaceAppView({
                   </div>
                 </AnchoredPopover>
               </div>
-            </>
+            </div>
           )}
 
           {healthIndicator && (
@@ -605,12 +605,8 @@ export function WorkspaceAppView({
                 type="button"
                 data-testid="workspace-app-dock-btn"
                 className="workspace-app-ico-btn"
-                aria-label="Dock right (Split)"
-                title={
-                  dockedCount > 0
-                    ? "Dock right (stack in right pane)"
-                    : "Dock right (side-by-side with chat)"
-                }
+                aria-label="Dock right"
+                title="Dock right"
                 onClick={() => triggerDockRight()}
               >
                 <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
@@ -677,8 +673,8 @@ export function WorkspaceAppView({
                 type="button"
                 data-testid="workspace-app-full-btn"
                 className="workspace-app-ico-btn is-sm"
-                aria-label="Return to full tab"
-                title="Return to full tab"
+                aria-label="Open as tab"
+                title="Open as tab"
                 onClick={() => {
                   closeAllMenus();
                   onModeChange?.("full");

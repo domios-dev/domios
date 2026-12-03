@@ -27,6 +27,8 @@ export interface FloatingSpacing {
   margin?: number;
   gap?: number;
   keepSide?: boolean;
+  /** Shift vertically within the viewport when neither side alone fits the full height. */
+  shift?: boolean;
 }
 
 /** Below this much room on either side a popover may overlap its anchor rather than shrink to nothing. */
@@ -41,7 +43,7 @@ export function anchoredPopoverPosition(
   size: { width: number; height: number },
   viewport: FloatingViewport,
   placement: FloatingPlacement = "bottom-start",
-  { margin = 8, gap = 4, keepSide = false }: FloatingSpacing = {},
+  { margin = 8, gap = 4, keepSide = false, shift = false }: FloatingSpacing = {},
 ): FloatingPosition {
   const leftEdge = (viewport.offsetLeft ?? 0) + margin;
   const topEdge = (viewport.offsetTop ?? 0) + margin;
@@ -86,13 +88,22 @@ export function anchoredPopoverPosition(
   const preferredRoom = preferred === "top" ? aboveRoom : belowRoom;
   const otherRoom = preferred === "top" ? belowRoom : aboveRoom;
   const constrainSide = keepSide && preferredRoom >= MIN_USEFUL_HEIGHT;
-  const side = constrainSide || preferredRoom >= size.height || preferredRoom >= otherRoom
+  const fitsPreferred = preferredRoom >= size.height;
+  const fitsOther = !constrainSide && otherRoom >= size.height;
+  const side = constrainSide || fitsPreferred || preferredRoom >= otherRoom
     ? preferred
     : preferred === "top" ? "bottom" : "top";
-  const room = constrainSide ? preferredRoom : Math.max(side === preferred ? preferredRoom : otherRoom, Math.min(size.height, MIN_USEFUL_HEIGHT));
-  const maxHeight = Math.max(0, Math.min(size.height, room, screenHeight));
-  const anchoredTop = side === "top" ? anchor.top - gap - maxHeight : anchor.bottom + gap;
-  const top = Math.max(topEdge, Math.min(anchoredTop, bottomEdge - maxHeight));
+  const chosenRoom = side === preferred ? preferredRoom : otherRoom;
+  const shouldShift = shift && !constrainSide && !fitsPreferred && !fitsOther && screenHeight > chosenRoom;
+  const room = constrainSide
+    ? preferredRoom
+    : shouldShift
+      ? screenHeight
+      : Math.max(chosenRoom, Math.min(size.height, MIN_USEFUL_HEIGHT));
+  const placedHeight = Math.max(0, Math.min(size.height, room, screenHeight));
+  const anchoredTop = side === "top" ? anchor.top - gap - placedHeight : anchor.bottom + gap;
+  const top = Math.max(topEdge, Math.min(anchoredTop, bottomEdge - placedHeight));
+  const maxHeight = shift ? Math.max(0, Math.min(room, bottomEdge - top)) : placedHeight;
 
   const width = Math.min(size.width, maxWidth);
   const anchoredLeft = align === "start" ? anchor.left

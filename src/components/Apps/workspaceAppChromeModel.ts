@@ -46,13 +46,13 @@ export type MoreMenuWindowAction =
   | { id: "move-to"; label: "Move to" }
   | { id: "open-as-tab"; label: "Open as tab" }
   | { id: "pop-out"; label: "Pop out" }
-  | { id: "close"; label: "Close" }
+  | { id: "close"; label: "Close"; title: "Close panel" }
   | { id: "dock-right-in-domios"; label: "Dock right in Domios" };
 
 export type MoreMenuAppAction =
   | {
       id: "agent";
-      label: "Connect to an agent…" | "Change agent";
+      label: "Connect to an agent" | "Change agent";
       submenuLabel: "Connected agent";
       canDisconnect: boolean;
     }
@@ -96,12 +96,12 @@ export function buildWorkspaceAppMoreMenuModel(
     if (input.showPopOut) {
       windowGroup.push({ id: "pop-out", label: "Pop out" });
     }
-    windowGroup.push({ id: "close", label: "Close" });
+    windowGroup.push({ id: "close", label: "Close", title: "Close panel" });
   } else if (input.mode === "floating") {
     if (input.showPopOut) {
       windowGroup.push({ id: "pop-out", label: "Pop out" });
     }
-    windowGroup.push({ id: "close", label: "Close" });
+    windowGroup.push({ id: "close", label: "Close", title: "Close panel" });
   } else if (input.mode === "detached") {
     windowGroup.push({ id: "dock-right-in-domios", label: "Dock right in Domios" });
   }
@@ -109,7 +109,7 @@ export function buildWorkspaceAppMoreMenuModel(
   const appGroup: MoreMenuAppAction[] = [
     {
       id: "agent",
-      label: input.isBound ? "Change agent" : "Connect to an agent…",
+      label: input.isBound ? "Change agent" : "Connect to an agent",
       submenuLabel: "Connected agent",
       canDisconnect: input.isBound && input.canDisconnect,
     },

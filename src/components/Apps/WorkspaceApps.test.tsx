@@ -341,7 +341,7 @@ describe("Scoped Apps sidebar surfaces", () => {
   });
 
   it("renders all expanded app icon keys without fallback collision", async () => {
-    expect(APP_ICON_KEYS.length).toBe(29);
+    expect(APP_ICON_KEYS.length).toBe(30);
     const host = await renderNode(
       <div>
         {APP_ICON_KEYS.map((key) => (
@@ -351,7 +351,7 @@ describe("Scoped Apps sidebar surfaces", () => {
         ))}
       </div>,
     );
-    expect(host.querySelectorAll("svg")).toHaveLength(29);
+    expect(host.querySelectorAll("svg")).toHaveLength(30);
   });
 
   it("renders agent-bound apps tethered inside SurfaceOwnerBlock under their controlling tab without Bound pills", async () => {
@@ -848,7 +848,7 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     await openMoreMenu();
     expect(
       document.querySelector('[data-testid="workspace-app-agent-menu-item"]')?.textContent,
-    ).toContain("Connect to an agent…");
+    ).toContain("Connect to an agent");
     const unboundIframe = host.querySelector("iframe") as HTMLIFrameElement;
     Object.defineProperty(unboundIframe, "contentWindow", { configurable: true, value: fakeFrameWindow });
     await act(async () => {

@@ -393,7 +393,7 @@ export function DropdownMenu({
         {triggerWithPopup}
       </div>
       {!open && <div id={menuId} role="menu" aria-label={menuLabel} hidden />}
-      <AnchoredPopover open={open} anchor={contextPoint ?? triggerRef} placement={placement} width={maxWidth} gap={contextPoint ? 0 : 2} portalContainer={triggerRef.current?.closest('[aria-modal="true"]')}>
+      <AnchoredPopover open={open} anchor={contextPoint ?? triggerRef} placement={placement} width={maxWidth} gap={contextPoint ? 0 : 2} shift portalContainer={triggerRef.current?.closest('[aria-modal="true"]')}>
           <div
             ref={menuRef}
             id={menuId}

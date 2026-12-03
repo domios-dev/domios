@@ -115,14 +115,14 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
     expect(ownerBtn?.textContent).toContain("Lumiere");
 
     const askBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-ask-btn"]');
-    const dockBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Dock right (Split)"]');
+    const dockBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Dock right"]');
     const floatBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Float window"]');
     const reloadBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-reload-btn"]');
     const moreBtn = host.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
     const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-close-btn"]');
 
     expect(askBtn?.textContent?.trim()).toBe("Ask");
-    expect(dockBtn).not.toBeNull();
+    expect(dockBtn?.getAttribute("title")).toBe("Dock right");
     expect(floatBtn).not.toBeNull();
     expect(reloadBtn).toBeNull();
     expect(moreBtn).not.toBeNull();
@@ -146,6 +146,9 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
     expect(document.querySelector('[data-testid="workspace-app-open-handles-item"]')?.textContent).toContain(
       "Open handles",
     );
+    await act(async () => {
+      dispatchPointer(moreBtn!, "pointerdown", { clientX: 1000, clientY: 20 });
+    });
 
     await act(async () => {
       root.render(
@@ -158,8 +161,27 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
       );
     });
     expect(host.querySelector('[data-testid="workspace-app-bind-trigger"]')).toBeNull();
+    expect(host.querySelector(".workspace-app-header-agent")).toBeNull();
     expect(host.querySelector('[data-testid="workspace-app-header"]')?.textContent).not.toContain("Atlas");
     expect(host.querySelector('[data-testid="workspace-app-header"]')?.textContent).not.toContain("General");
+
+    await act(async () => {
+      dispatchPointer(
+        host.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!,
+        "pointerdown",
+        { clientX: 1000, clientY: 20 },
+      );
+    });
+    const unboundAgentItem = document.querySelector<HTMLButtonElement>('[data-testid="workspace-app-agent-menu-item"]');
+    expect(unboundAgentItem?.textContent?.trim()).toBe("Connect to an agent");
+    expect(unboundAgentItem?.textContent).not.toContain("…");
+    await act(async () => {
+      dispatchPointer(
+        host.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!,
+        "pointerdown",
+        { clientX: 1000, clientY: 20 },
+      );
+    });
 
     for (const mode of ["docked", "floating", "detached"] as const) {
       await act(async () => {
@@ -184,6 +206,22 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
           "workspace-app-hide-btn",
           "workspace-app-more-trigger",
         ]);
+        await act(async () => {
+          dispatchPointer(
+            host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')!,
+            "pointerdown",
+            { clientX: 1000, clientY: 20 },
+          );
+        });
+        const closeMenuItem = document.querySelector<HTMLButtonElement>(`[data-testid="dock-menu-close-${app.app_id}"]`);
+        expect(closeMenuItem?.getAttribute("title")).toBe("Close panel");
+        await act(async () => {
+          dispatchPointer(
+            host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')!,
+            "pointerdown",
+            { clientX: 1000, clientY: 20 },
+          );
+        });
       } else if (mode === "floating") {
         expect(rightButtons).toEqual([
           "workspace-app-ask-btn",
@@ -191,6 +229,14 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
           "workspace-app-full-btn",
           "workspace-app-more-trigger",
         ]);
+        const floatingDockBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-dock-btn"]');
+        const floatingExpandBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-full-btn"]');
+        expect(floatingDockBtn?.getAttribute("aria-label")).toBe("Dock right");
+        expect(floatingDockBtn?.getAttribute("title")).toBe("Dock right");
+        expect(floatingExpandBtn?.getAttribute("aria-label")).toBe("Open as tab");
+        expect(floatingExpandBtn?.getAttribute("title")).toBe("Open as tab");
+        expect(host.querySelector(".workspace-app-header-agent .workspace-app-header-sep")).not.toBeNull();
+        expect(host.querySelector(".workspace-app-header-agent [data-testid='workspace-app-bind-trigger']")).not.toBeNull();
       } else {
         expect(rightButtons).toEqual([
           "workspace-app-ask-btn",
@@ -199,6 +245,18 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
         ]);
       }
     }
+
+    await act(async () => {
+      root.render(
+        <WorkspaceAppView
+          app={makeApp({ app_id: "app-canvas", slug: "canvas", title: "Canvas", icon: "canvas" })}
+          agentTabs={[{ id: "tab-lumiere", title: "Lumiere" }]}
+          mode="full"
+        />,
+      );
+    });
+    expect(host.querySelector(".workspace-app-header-title")?.textContent).toBe("Canvas");
+    expect(host.querySelector(".workspace-app-icon-tile svg circle")).not.toBeNull();
   });
 
   it("shows frame health via line/action/Details and never renders app domain state", async () => {

@@ -3,7 +3,7 @@
   inset: 0;
   z-index: 4;
   overflow: hidden;
-  background: color-mix(in srgb, #000 34%, transparent);
+  background: color-mix(in srgb, var(--ct-fg) 7%, transparent);
   cursor: crosshair;
   outline: none;
   touch-action: none;
@@ -70,10 +70,10 @@
 .ct-surface-snip__box {
   position: absolute;
   box-sizing: border-box;
-  border: 1px solid var(--ct-accent);
+  border: 1.5px solid var(--ct-accent);
   border-radius: calc(2px * var(--ct-roundness, 1));
   background: color-mix(in srgb, var(--ct-accent) 8%, transparent);
-  box-shadow: 0 0 0 100vmax color-mix(in srgb, #000 34%, transparent);
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--ct-fg) 7%, transparent);
   pointer-events: none;
 }
 

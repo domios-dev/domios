@@ -131,16 +131,26 @@ describe("workspaceAppChromeModel", () => {
         }).windowGroup,
       ).toEqual([]);
 
-      expect(
-        buildWorkspaceAppMoreMenuModel({
-          mode: "docked",
-          showPopOut: true,
-          isBound: false,
-          isSaved: true,
-          canDisconnect: true,
-          openHandlesCount: 0,
-        }).windowGroup.map((item) => item.label),
-      ).toEqual(["Move to", "Float", "Open as tab", "Pop out", "Close"]);
+      const dockedMenu = buildWorkspaceAppMoreMenuModel({
+        mode: "docked",
+        showPopOut: true,
+        isBound: false,
+        isSaved: true,
+        canDisconnect: true,
+        openHandlesCount: 0,
+      });
+      expect(dockedMenu.windowGroup.map((item) => item.label)).toEqual([
+        "Move to",
+        "Float",
+        "Open as tab",
+        "Pop out",
+        "Close",
+      ]);
+      expect(dockedMenu.windowGroup.find((item) => item.id === "close")).toEqual({
+        id: "close",
+        label: "Close",
+        title: "Close panel",
+      });
 
       expect(
         buildWorkspaceAppMoreMenuModel({
@@ -175,7 +185,7 @@ describe("workspaceAppChromeModel", () => {
         openHandlesCount: 2,
       });
       expect(unboundUnsaved.appGroup.map((item) => item.label)).toEqual([
-        "Connect to an agent…",
+        "Connect to an agent",
         "Reload app",
         "Copy link",
         "Save to workspace",

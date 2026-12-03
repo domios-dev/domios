@@ -14,6 +14,8 @@ export interface AnchoredPopoverProps {
   /** Space between anchor and popover; hover popovers pass 0 so the pointer never crosses a gap. */
   gap?: number;
   keepSide?: boolean;
+  /** Shift vertically within the viewport when neither side alone fits the full height. */
+  shift?: boolean;
   bottomSheet?: boolean;
   children: ReactNode;
   className?: string;
@@ -46,6 +48,7 @@ export function AnchoredPopover({
   placement = "bottom-start",
   gap,
   keepSide,
+  shift,
   bottomSheet = false,
   children,
   className = "",
@@ -60,7 +63,7 @@ export function AnchoredPopover({
   const viewer = useFullscreenViewer();
   const ownRef = useRef<HTMLDivElement>(null);
   const contentRef = floatingRef ?? ownRef;
-  const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { gap, keepSide });
+  const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { gap, keepSide, shift });
   const anchorElement = "current" in anchor ? anchor : null;
 
   // Capture phase: triggers often sit in containers that stop pointer and key propagation.
