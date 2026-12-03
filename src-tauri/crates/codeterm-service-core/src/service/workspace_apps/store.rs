@@ -3,6 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use super::paths::AppsPaths;
 use super::types::{AppEmbedSpec, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
 use super::validation::{validate_embeds, validate_path_segment, validate_slug};
 
@@ -69,17 +70,20 @@ pub(crate) fn is_portable_stripped_file(name: &str) -> bool {
             .any(|ext| lower.ends_with(ext))
 }
 
-pub fn ephemeral_apps_root(data_dir: &Path) -> PathBuf {
-    data_dir.join("runtime").join("apps")
+pub fn ephemeral_apps_root(apps_root: &Path) -> PathBuf {
+    AppsPaths::at(apps_root).ephemeral_apps_root()
 }
 
-pub fn allocate_ephemeral_dir(data_dir: &Path, app_id: &str) -> Result<PathBuf, WorkspaceAppError> {
-    validate_path_segment(app_id, "app_id")?;
-    let root = ephemeral_apps_root(data_dir);
+pub fn allocate_ephemeral_dir(
+    apps_root: &Path,
+    app_id: &str,
+) -> Result<PathBuf, WorkspaceAppError> {
+    let paths = AppsPaths::at(apps_root);
+    let root = paths.ephemeral_apps_root();
+    let dir = paths.ephemeral_app_dir(app_id)?;
     fs::create_dir_all(&root).map_err(|e| {
         WorkspaceAppError::Internal(format!("create runtime workspace apps root: {e}"))
     })?;
-    let dir = root.join(app_id);
     fs::create_dir_all(&dir)
         .map_err(|e| WorkspaceAppError::Internal(format!("create ephemeral app directory: {e}")))?;
     Ok(dir)
@@ -115,13 +119,12 @@ pub fn cleanup_ephemeral_dir(data_dir: &Path, dir: &Path) {
     }
 }
 
-pub fn global_saved_apps_root(data_dir: &Path) -> PathBuf {
-    data_dir.join("apps")
+pub fn global_saved_apps_root(apps_root: &Path) -> PathBuf {
+    AppsPaths::at(apps_root).saved_apps_dir()
 }
 
-pub fn global_saved_app_dir(data_dir: &Path, slug: &str) -> Result<PathBuf, WorkspaceAppError> {
-    validate_slug(slug)?;
-    Ok(global_saved_apps_root(data_dir).join(slug))
+pub fn global_saved_app_dir(apps_root: &Path, slug: &str) -> Result<PathBuf, WorkspaceAppError> {
+    AppsPaths::at(apps_root).saved_app_dir(slug)
 }
 
 pub fn legacy_saved_apps_root(

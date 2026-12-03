@@ -255,7 +255,8 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Logs { .. }
         | AppAction::Docs { .. }
         | AppAction::Embeds { .. }
-        | AppAction::Close { .. } => {
+        | AppAction::Close { .. }
+        | AppAction::Root { .. } => {
             socket_unsupported("workspace apps are local-only; run on the owning machine")
         }
     }

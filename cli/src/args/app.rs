@@ -53,6 +53,25 @@ impl AppUndockTargetArg {
 }
 
 #[derive(Subcommand)]
+pub enum AppRootAction {
+    /// Show the current Workspace Apps folder and its subdirectories
+    Show,
+    /// Safely move saved apps, app data, and runtime apps to a new folder (owner or local General on owner request)
+    Set {
+        /// Target folder path (resolved against current working directory; omit with --default)
+        #[arg(
+            value_name = "PATH",
+            required_unless_present = "default",
+            conflicts_with = "default"
+        )]
+        path: Option<String>,
+        /// Reset back to the default Domios data directory
+        #[arg(long)]
+        default: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum AppAction {
     /// Quit the exact local application after successful server cleanup and observed exits
     Quit {
@@ -449,5 +468,13 @@ pub enum AppAction {
     Close {
         /// Running app ID (e.g. app_1a2b3c4d)
         app_id: String,
+    },
+    /// Show or safely change the Workspace Apps folder (owner or local General on owner request)
+    #[command(
+        after_help = "Examples:\n  domios app root show\n  domios app root set /path/to/domios-apps\n  domios app root set --default"
+    )]
+    Root {
+        #[command(subcommand)]
+        action: AppRootAction,
     },
 }

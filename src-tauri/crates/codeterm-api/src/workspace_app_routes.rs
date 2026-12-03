@@ -24,6 +24,7 @@ use codeterm_service_core::{
 };
 
 mod domapp;
+pub(crate) mod root;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -51,6 +52,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route_layer(middleware::from_fn(local_owner_only));
 
     let owner_routes = Router::new()
+        .route(
+            "/api/apps/root/previous",
+            delete(root::delete_previous_apps_root),
+        )
         .route("/api/apps/{app_id}/ask", post(ask_app))
         .route("/api/apps/{app_id}/bind", post(bind_app))
         .route("/api/apps/saved/{slug}", delete(delete_saved_app_by_slug))
@@ -74,6 +79,10 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(local_owner_routes)
         .merge(owner_routes)
         .route("/api/apps", get(list_apps))
+        .route(
+            "/api/apps/root",
+            get(root::get_apps_root).post(root::set_apps_root),
+        )
         .route("/api/apps/saved/{slug}/docs", get(get_saved_app_docs))
         .route("/api/apps/saved/{slug}/embeds", get(get_saved_app_embeds))
         .route("/api/apps/open", post(open_app))

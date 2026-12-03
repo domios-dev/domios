@@ -51,6 +51,9 @@ domios app fork scene-viewer --slug my-scene-viewer --dir ./apps/my-scene-viewer
 domios app export scene-viewer --out ./scene-viewer.domapp
 domios app import ./scene-viewer.domapp --scope team
 domios app import ./scene-viewer.domapp --slug custom-viewer --scope team --launch --yes
+domios app root show
+domios app root set <PATH>
+domios app root set --default
 domios app close <APP_ID>
 ```
 
@@ -69,8 +72,8 @@ Quick zero-boilerplate flow when building a fresh app:
   - **`team`:** Shared with a Team (`--team <TEAM_ID>`, defaulting to the calling tab's team). **Any member tab of that team** and the Owner UI can `post`, `state`, `reload`, `save`, `launch`, and `close`.
   - **`general`:** Shared with General. **Any General tab** and the Owner UI can control it.
   - Bare workspace-scoped apps without a tab, team, or general scope are refused (`400`).
-- **Ephemeral (`saved: false`):** Created on demand for immediate work. Closing an unsaved app deletes **only** its managed directory under `<data_dir>/runtime/apps/<app_id>/`; user or workspace directories passed via `--dir` are never deleted.
-- **Global saved catalog (`saved: true`):** Persisted to `<data_dir>/apps/<slug>/` with a `domios-app.json` manifest (`protocol_version: 1`, bounded copy up to 50 MiB and 500 files; slug matches `[a-z0-9][a-z0-9-]{0,63}`, excluding Windows reserved names). Any Team, General, or Tab can install an existing saved app into its own scope with `domios app install <SLUG> --scope <tab|team|general>` and launch instances with `domios app launch <SLUG> --scope <tab|team|general>`.
+- **Ephemeral (`saved: false`):** Created on demand for immediate work. Closing an unsaved app deletes **only** its managed directory under `<apps_root>/runtime/apps/<app_id>/` (default `<data_dir>/runtime/apps/<app_id>/`); user or workspace directories passed via `--dir` are never deleted.
+- **Global saved catalog (`saved: true`):** Persisted to `<apps_root>/apps/<slug>/` (default `<data_dir>/apps/<slug>/`) with a `domios-app.json` manifest (`protocol_version: 1`, bounded copy up to 50 MiB and 500 files; slug matches `[a-z0-9][a-z0-9-]{0,63}`, excluding Windows reserved names). Any Team, General, or Tab can install an existing saved app into its own scope with `domios app install <SLUG> --scope <tab|team|general>` and launch instances with `domios app launch <SLUG> --scope <tab|team|general>`.
 - **Discovery metadata & capabilities registry:** Saved apps may declare optional agent-discovery fields on `domios app open` or `domios app save`: repeatable `--when <PHRASE>` triggers (up to 16 phrases, 1..=120 chars each), repeatable `--opens <KIND>` object kinds the app can open via deep link (up to 16 identifiers, e.g. `audio-project`, `board`), `--cli <CMD>` with optional `--cli-help <CMD>` (`{ "command", "help" }`), `--skill <SLUG>` (a mem skill slug), and manifest `"embeds": [...]` views (up to 16 interactive or live-status chat embed views, inspectable via `domios app embeds <slug>`). Omitting them on hot-upgrade or re-save preserves existing values, and Team distill/export/import carries them in ATP `x-domios.apps[]`. `domios capabilities` (and `--json`) projects one compact line per visible saved app — General catalog, caller's Team, and caller's Tab — showing `editable`, `core (fork to modify: domios app fork <slug>)`, or `bundled (fork to modify: domios app fork <slug>)`, `forked_from`, description, `when`, `opens`, `embeds`, installed scopes, running instance IDs, `cli`, `skill`, and `domios app launch <slug> --scope team|general|tab`.
 - **App deep links (`window.domios.openApp` and `domios app open-link`):** One Workspace App can open another installed app in the same scope on a specific object via `await window.domios.openApp(slug, { object, handle?, payload? })` right after an owner gesture (same host-verified activation gate as `revealPath`). Target apps must be installed and visible in the caller app's scope; missing or out-of-scope targets refuse with `{ ok: false, error: "app_not_available", installHint }` (never auto-installed or opened across scopes). Domios reuses an existing running instance of `slug` in the same scope or launches one, restores its last-shown dock/floating placement (or opens it as a tab), and delivers `{ object, payload? }` over the `onHandle` / `domios app post` channel on the reserved `open` handle (or explicit `handle`). In a remote Owner Mesh view, `openApp` opens the target inside the same remote peer view when installed on that peer. Agents invoke the same path without a gesture via `domios app open-link <SLUG> --object <ID> [--payload JSON] [--handle NAME]` under the same scope authority as `domios app launch`.
 - **Core preinstalled apps (`audience`, read-only & fork):** Domios ships embedded Core Apps (such as `canvas` — see `domios docs CANVAS`) directly in the General catalog on every installation. Each Core App manifest declares `audience` (`"managers"` by default, or `"all"`): manager launch prompts (General, Orchestrator, Planner, Cartographer, Curator, custom managers, and roleless agents) include bounded one-line `Core apps:` pointers with `launch`, `cli`, and `help`, while Worker prompts stay clutter-free unless a core app declares `audience: "all"`. Core apps are read-only and refuse deletion, uninstallation, or in-place overwrite (`403 app_is_core`); run `domios app fork <SLUG>` to create an editable local copy.
@@ -103,7 +106,7 @@ When an app needs local server logic (telemetry, SQLite, local scripts, SSE stre
 - **Static UI + API mode (`--dir` + `--backend-cmd`):** Domios serves static files from `--dir` (injecting `bridge.js` into HTML) and reverse-proxies requests under `--backend-mount` (default `/api`) to `127.0.0.1:<PORT>` — including `POST`/`PUT`/`DELETE` bodies and streaming SSE.
 - **Backend-only mode (`--backend-cmd` without `--dir` or `--url`):** The managed backend serves both HTML and API routes; Domios proxies all routes and injects `bridge.js` into `text/html` responses automatically.
 - **Mesh-safe relative URLs:** Always call **`fetch("./api/...")`** (or `new EventSource("./api/stream")`) from the app UI — never hardcode `http://127.0.0.1:<port>` or absolute `/api/...`. Relative `./api/...` paths work identically on the local machine (`/apps/<id>/api/...`) and over Mesh (`/mesh-apps/<peer>/<id>/api/...`).
-- **Environment provided to the backend:** `PORT`, `DOMIOS_APP_PORT`, `DOMIOS_APP_HOST=127.0.0.1`, `DOMIOS_APP_ID`, `DOMIOS_APP_DIR`, `DOMIOS_APP_DATA_DIR` (created if missing; `<host_data_dir>/apps-data/<slug>` when saved, otherwise `<host_data_dir>/apps-data/<app_id>` — an allowed `revealPath` root), and `DOMIOS_APP_SLUG` (when saved). Always bind strictly to `127.0.0.1`.
+- **Environment provided to the backend:** `PORT`, `DOMIOS_APP_PORT`, `DOMIOS_APP_HOST=127.0.0.1`, `DOMIOS_APP_ID`, `DOMIOS_APP_DIR`, `DOMIOS_APP_DATA_DIR` (created if missing; `<apps_root>/apps-data/<slug>` when saved, otherwise `<apps_root>/apps-data/<app_id>` — an allowed `revealPath` root that follows `apps.root` automatically), and `DOMIOS_APP_SLUG` (when saved). Always bind strictly to `127.0.0.1`.
 - **Inspecting logs:** Run `domios app logs <APP_ID> --tail 100` to view bounded captured stdout/stderr (200 lines / 64 KiB).
 
 ### Node.js backend example (`server.mjs`)
@@ -306,4 +309,19 @@ Any Workspace App may declare up to 16 named embed views in `domios-app.json` so
 - **Isolation & routing:** Embeds load on the app's isolated loopback origin (or Owner Mesh `/mesh-apps/<peer>/<id>/...` proxy) inside `sandbox="allow-scripts allow-same-origin allow-forms"` (no modals, popups, or `autoplay`). Static `dir` and `core` SPAs automatically fall back to `entry` on extensionless embed routes with a relative `<base>` tag.
 - **Live status & media rules:** Set `"live": true` for progress views and push bounded snapshots via `window.domios.embedState({ status, progress, summary, thumbnailUrl })` (host-throttled `500..=5000` ms, frozen offscreen with zero height shift). Video/clip embeds must render a static poster frame first and attach `<video>` only on an explicit play click.
 
-<!-- revision: 19 -->
+## Apps folder (configurable root)
+
+Saved apps (`apps/`), per-app persistent data (`apps-data/`, including `DOMIOS_APP_DATA_DIR`, `window.domios.revealPath`, and Canvas boards), and managed ephemeral runtime apps (`runtime/apps/`) resolve through one per-machine root (`apps.root` in `config.toml`; default `<data_dir>`).
+
+- **Safe move:** Changing the folder in **Settings → General → Apps folder**, via `POST /api/apps/root`, `domios app root set <PATH>` (or `--default`), or `domios config set apps.root <PATH>` stops running managed app backends, copies all managed app directories, verifies file count, sizes, and SHA-256 hashes, switches `config.toml` and active app paths atomically, and restarts the backends on the new root. Both `DOMIOS_APP_DATA_DIR` and `revealPath` follow the new root automatically.
+- **Old folder kept until owner deletes:** The previous apps folder stays intact on disk and appears in Settings as `Old folder kept at … · Delete` until the owner explicitly deletes it (`DELETE /api/apps/root/previous`, owner-only).
+- **Typed refusals:** Targets inside or overlapping the current apps folder (`target_inside_source`), non-empty unrelated folders (`target_not_empty`), unwritable paths (`target_not_writable`), and invalid/relative paths (`invalid_path`) are refused before modifying anything.
+- **Authority & Mesh:** `apps.root` is a per-machine host setting. Only the owner or the local General agent (and only when the owner explicitly asks) may change it; worker, team, and remote agents receive `403 apps_root_forbidden`.
+
+```bash
+domios app root show
+domios app root set /path/to/domios-apps
+domios app root set --default
+```
+
+<!-- revision: 20 -->

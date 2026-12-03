@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use codeterm_notify_types::{NotifyDestination, NotifyLevel};
 
+pub use super::apps::AppsConfig;
 pub use super::dream_hygiene::DreamHygieneConfig;
 pub use super::model_defaults::ModelDefaultsConfig;
 pub use super::neighbors::NeighborsConfig;
@@ -106,6 +107,9 @@ pub struct AppConfig {
     pub kpi: KpiConfig,
     #[serde(default)]
     pub model_defaults: ModelDefaultsConfig,
+    #[serde(default)]
+    #[ts(skip)]
+    pub apps: AppsConfig,
     #[serde(default = "default_true")]
     pub prompt_suggestions_enabled: bool,
 }
@@ -147,6 +151,7 @@ impl Default for AppConfig {
             runaway: RunawayConfig::default(),
             kpi: KpiConfig::default(),
             model_defaults: ModelDefaultsConfig::default(),
+            apps: AppsConfig::default(),
             prompt_suggestions_enabled: true,
         }
     }

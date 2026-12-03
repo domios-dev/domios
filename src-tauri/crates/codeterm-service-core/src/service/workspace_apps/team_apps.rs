@@ -594,13 +594,14 @@ impl WorkspaceAppsRegistry {
         for backend in backends {
             backend.stop();
         }
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
         for dir in ephemeral_dirs {
-            store::cleanup_ephemeral_dir(&svc.agent_pad_data_dir, &dir);
+            store::cleanup_ephemeral_dir(apps_paths.root(), &dir);
         }
         for id in &closed_ids {
             self.persist_delete(svc, id);
         }
-        let cleaned = cleanup_team_bundled_apps(&svc.agent_pad_data_dir, team_id)?;
+        let cleaned = cleanup_team_bundled_apps(apps_paths.root(), team_id)?;
         for ws_id in workspaces {
             emit_apps_changed(svc, &ws_id);
         }
@@ -639,7 +640,8 @@ impl WorkspaceAppsRegistry {
             .transpose()
             .map_err(WorkspaceAppError::BadRequest)?;
 
-        let data_dir = &svc.agent_pad_data_dir;
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
+        let data_dir = apps_paths.root();
         let (effective_slug, existing) = resolve_bundled_slug(svc, data_dir, team_id, &spec.slug)?;
 
         if files.len() > store::MAX_SAVE_FILES {

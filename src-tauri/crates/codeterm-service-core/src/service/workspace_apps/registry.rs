@@ -13,6 +13,7 @@ use super::app_server::{
 use super::backend::{start_backend_for_app, ManagedBackend};
 use super::builtin_apps;
 use super::core_apps;
+use super::paths::AppsPaths;
 use super::plugin_apps;
 use super::scope;
 use super::store;
@@ -54,6 +55,7 @@ pub struct WorkspaceAppsRegistry {
     watchers: Mutex<Option<watch::AppWatchManager>>,
     pub(super) inspect: Arc<super::inspect::InspectRelayHub>,
     pub(super) restored: std::sync::atomic::AtomicBool,
+    pub(super) move_in_progress: std::sync::atomic::AtomicBool,
 }
 
 impl Drop for WorkspaceAppsRegistry {
@@ -415,10 +417,12 @@ impl WorkspaceAppsRegistry {
         }
 
         let app_id = new_app_id();
-        let data_dir = &svc.agent_pad_data_dir;
+        let apps_paths = AppsPaths::from_service(svc);
+        let apps_root = apps_paths.root();
+        let pad_data_dir = &svc.agent_pad_data_dir;
         let allowed_saved_dir = save_slug
             .as_deref()
-            .map(|slug| store::global_saved_app_dir(data_dir, slug))
+            .map(|slug| apps_paths.saved_app_dir(slug))
             .transpose()?;
 
         let entry_override = req.entry;
@@ -465,11 +469,11 @@ impl WorkspaceAppsRegistry {
                                 &raw_watch,
                                 fallback_base.as_deref(),
                             )?;
-                            let is_ephemeral = store::is_ephemeral_app_dir(data_dir, &canonical);
+                            let is_ephemeral = store::is_ephemeral_app_dir(apps_root, &canonical);
                             if let Some(tab_id) = caller_tab_id {
                                 self.authorize_agent_dir(
                                     svc,
-                                    data_dir,
+                                    pad_data_dir,
                                     tab_id,
                                     &target,
                                     &canonical,
@@ -505,7 +509,7 @@ impl WorkspaceAppsRegistry {
                         .map(PathBuf::from);
                     let (ephemeral, effective_fallback) =
                         if spec.cwd.is_none() && fallback_base.is_none() {
-                            let dir = store::allocate_ephemeral_dir(data_dir, &app_id)?;
+                            let dir = store::allocate_ephemeral_dir(apps_root, &app_id)?;
                             let canonical = dir.canonicalize().unwrap_or(dir);
                             (Some(canonical.clone()), Some(canonical))
                         } else {
@@ -518,15 +522,15 @@ impl WorkspaceAppsRegistry {
                     )
                     .inspect_err(|_| {
                         if let Some(dir) = &ephemeral {
-                            store::cleanup_ephemeral_dir(data_dir, dir);
+                            store::cleanup_ephemeral_dir(apps_root, dir);
                         }
                     })?;
                     if let Some(tab_id) = caller_tab_id {
                         let is_ephemeral = ephemeral.is_some()
-                            || store::is_ephemeral_app_dir(data_dir, &resolved_cwd);
+                            || store::is_ephemeral_app_dir(apps_root, &resolved_cwd);
                         if let Err(err) = self.authorize_agent_dir(
                             svc,
-                            data_dir,
+                            pad_data_dir,
                             tab_id,
                             &target,
                             &resolved_cwd,
@@ -534,14 +538,14 @@ impl WorkspaceAppsRegistry {
                             allowed_saved_dir.as_deref(),
                         ) {
                             if let Some(dir) = &ephemeral {
-                                store::cleanup_ephemeral_dir(data_dir, dir);
+                                store::cleanup_ephemeral_dir(apps_root, dir);
                             }
                             return Err(err);
                         }
                     }
                     let port = self.ensure_server_port(svc).inspect_err(|_| {
                         if let Some(dir) = &ephemeral {
-                            store::cleanup_ephemeral_dir(data_dir, dir);
+                            store::cleanup_ephemeral_dir(apps_root, dir);
                         }
                     })?;
                     let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/");
@@ -573,11 +577,11 @@ impl WorkspaceAppsRegistry {
                     let canonical_dir = dir_path.canonicalize().map_err(|e| {
                         WorkspaceAppError::BadRequest(format!("App directory is unreadable: {e}"))
                     })?;
-                    let is_ephemeral = store::is_ephemeral_app_dir(data_dir, &canonical_dir);
+                    let is_ephemeral = store::is_ephemeral_app_dir(apps_root, &canonical_dir);
                     if let Some(tab_id) = caller_tab_id {
                         self.authorize_agent_dir(
                             svc,
-                            data_dir,
+                            pad_data_dir,
                             tab_id,
                             &target,
                             &canonical_dir,
@@ -620,22 +624,22 @@ impl WorkspaceAppsRegistry {
                 }
                 None => {
                     let entry = validate_entry(entry_override.as_deref().unwrap_or("index.html"))?;
-                    let ephemeral = store::allocate_ephemeral_dir(data_dir, &app_id)?;
+                    let ephemeral = store::allocate_ephemeral_dir(apps_root, &app_id)?;
                     if let Some(html) = req.html {
                         let target_file = ephemeral.join(&entry);
                         if let Some(parent) = target_file.parent() {
                             fs::create_dir_all(parent).map_err(|e| {
-                                store::cleanup_ephemeral_dir(data_dir, &ephemeral);
+                                store::cleanup_ephemeral_dir(apps_root, &ephemeral);
                                 WorkspaceAppError::Internal(format!("create app entry parent: {e}"))
                             })?;
                         }
                         fs::write(&target_file, html).map_err(|e| {
-                            store::cleanup_ephemeral_dir(data_dir, &ephemeral);
+                            store::cleanup_ephemeral_dir(apps_root, &ephemeral);
                             WorkspaceAppError::Internal(format!("write initial app HTML: {e}"))
                         })?;
                     }
                     let port = self.ensure_server_port(svc).inspect_err(|_| {
-                        store::cleanup_ephemeral_dir(data_dir, &ephemeral);
+                        store::cleanup_ephemeral_dir(apps_root, &ephemeral);
                     })?;
                     let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
                     let canonical = ephemeral
@@ -659,15 +663,15 @@ impl WorkspaceAppsRegistry {
                 let resolved = resolve_backend_cwd(Some(raw_cwd), app_dir_opt.as_deref(), None)
                     .inspect_err(|_| {
                         if let Some(dir) = &created_temp_ephemeral {
-                            store::cleanup_ephemeral_dir(data_dir, dir);
+                            store::cleanup_ephemeral_dir(apps_root, dir);
                         }
                     })?;
                 if Path::new(raw_cwd).is_absolute() {
                     if let Some(tab_id) = caller_tab_id {
-                        let is_eph = store::is_ephemeral_app_dir(data_dir, &resolved);
+                        let is_eph = store::is_ephemeral_app_dir(apps_root, &resolved);
                         if let Err(err) = self.authorize_agent_dir(
                             svc,
-                            data_dir,
+                            pad_data_dir,
                             tab_id,
                             &target,
                             &resolved,
@@ -675,7 +679,7 @@ impl WorkspaceAppsRegistry {
                             allowed_saved_dir.as_deref(),
                         ) {
                             if let Some(dir) = &created_temp_ephemeral {
-                                store::cleanup_ephemeral_dir(data_dir, dir);
+                                store::cleanup_ephemeral_dir(apps_root, dir);
                             }
                             return Err(err);
                         }
@@ -716,12 +720,18 @@ impl WorkspaceAppsRegistry {
         }
 
         let (managed_backend, backend_base_dir) = if let Some(spec) = backend_spec.as_ref() {
-            match start_backend_for_app(spec, &app_id, None, app_dir_opt.as_deref(), None, data_dir)
-            {
+            match start_backend_for_app(
+                spec,
+                &app_id,
+                None,
+                app_dir_opt.as_deref(),
+                None,
+                apps_root,
+            ) {
                 Ok((b, base)) => (Some(b), Some(base)),
                 Err(err) => {
                     if let Some(dir) = &created_temp_ephemeral {
-                        store::cleanup_ephemeral_dir(data_dir, dir);
+                        store::cleanup_ephemeral_dir(apps_root, dir);
                     }
                     return Err(err);
                 }
@@ -853,6 +863,7 @@ impl WorkspaceAppsRegistry {
                 "url is only supported when launching a native surface app".into(),
             ));
         }
+        let apps_paths = AppsPaths::from_service(svc);
         let mut builtin_desc: Option<&'static builtin_apps::BuiltinAppDescriptor> = None;
         let (saved_dir, saved) = match builtin_apps::find_builtin_app_by_slug(svc, &req.slug) {
             Some((saved, desc)) => {
@@ -864,7 +875,7 @@ impl WorkspaceAppsRegistry {
                 None => match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
                     Some((dir, saved, _)) => (dir, saved),
                     None => store::load_saved_app_with_dir(
-                        &svc.agent_pad_data_dir,
+                        apps_paths.root(),
                         &req.slug,
                         req.workspace_id.as_deref(),
                     )?,
@@ -974,7 +985,7 @@ impl WorkspaceAppsRegistry {
                 Some(&saved.slug),
                 app_dir_opt.as_deref(),
                 None,
-                &svc.agent_pad_data_dir,
+                apps_paths.root(),
             )?;
             (Some(b), Some(base))
         } else {
@@ -1078,7 +1089,7 @@ impl WorkspaceAppsRegistry {
         }
         if !entry.instance.saved {
             if let Some(ephemeral) = entry.ephemeral_dir {
-                store::cleanup_ephemeral_dir(&svc.agent_pad_data_dir, &ephemeral);
+                store::cleanup_ephemeral_dir(AppsPaths::from_service(svc).root(), &ephemeral);
             }
         }
         self.persist_delete(svc, app_id);
@@ -1105,8 +1116,8 @@ impl WorkspaceAppsRegistry {
 
         core_apps::forbid_protected_mutation(svc, slug, "delete")?;
 
-        let saved_opt =
-            store::load_saved_app_by_slug(&svc.agent_pad_data_dir, slug, workspace_id).ok();
+        let apps_paths = AppsPaths::from_service(svc);
+        let saved_opt = store::load_saved_app_by_slug(apps_paths.root(), slug, workspace_id).ok();
         if let Some(saved) = &saved_opt {
             if let Some(team_ref) = saved.bundled_by_team.as_deref() {
                 return Err(WorkspaceAppError::AppBundledWithTeam {
@@ -1153,8 +1164,7 @@ impl WorkspaceAppsRegistry {
             self.persist_delete(svc, id);
         }
 
-        let deleted_disk =
-            store::delete_saved_app_by_slug(&svc.agent_pad_data_dir, slug, workspace_id)?;
+        let deleted_disk = store::delete_saved_app_by_slug(apps_paths.root(), slug, workspace_id)?;
         if !closed_any && !deleted_disk {
             return Err(WorkspaceAppError::NotFound(format!(
                 "Saved workspace app '{slug}' not found"

@@ -29,9 +29,18 @@ pub fn forget_team(team_id: &str) -> Result<(), String> {
     deferred::forget_waiting(team_id);
     let data_dir = crate::paths::data_dir();
     remove_team_payload(&data_dir.join("teams"), team_id)?;
+    let configured_root = std::fs::read_to_string(data_dir.join("config.toml"))
+        .ok()
+        .and_then(|raw| raw.parse::<toml::Table>().ok())
+        .and_then(|table| table.get("apps")?.get("root")?.as_str().map(str::to_owned));
+    let apps_paths = crate::service::workspace_apps::paths::AppsPaths::resolve(
+        &data_dir,
+        configured_root.as_deref(),
+    );
     if let Err(error) =
         crate::service::workspace_apps::WorkspaceAppsRegistry::cleanup_team_bundled_apps(
-            &data_dir, team_id,
+            apps_paths.root(),
+            team_id,
         )
     {
         log::warn!("[team-close] team={team_id} bundled app cleanup failed: {error}");
