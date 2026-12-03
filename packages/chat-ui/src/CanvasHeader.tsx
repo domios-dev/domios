@@ -4,7 +4,7 @@ import { CANVAS_SEPARATOR } from "./CanvasToolbar";
 export function CanvasHeader({ title, navigator, view, actions, close }: {
   title: ReactNode;
   navigator?: ReactNode;
-  view: ReactNode;
+  view?: ReactNode;
   actions?: ReactNode;
   close?: ReactNode;
 }) {
@@ -13,7 +13,7 @@ export function CanvasHeader({ title, navigator, view, actions, close }: {
     {navigator}
     <div className="min-w-0 flex-1 shrink-0" />
     {view}
-    {(actions || close) && <span aria-hidden className={CANVAS_SEPARATOR} />}
+    {view && (actions || close) && <span aria-hidden className={CANVAS_SEPARATOR} />}
     {actions}
     {close}
   </header>;

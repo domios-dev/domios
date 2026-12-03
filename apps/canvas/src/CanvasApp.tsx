@@ -171,7 +171,7 @@ function CanvasHelpButton() {
         >
           <p className="m-0 mb-2 font-medium text-[var(--ct-fg)]">Canvas (`domios.canvas/2`)</p>
           <ul className="m-0 list-disc space-y-1 pl-4 text-[11px] text-[var(--ct-muted-fg)]">
-            <li>Drag empty space or Space+drag to pan; wheel or pinch to zoom.</li>
+            <li>Drag empty space to marquee-select, or switch to Hand (H) / hold Space to pan; wheel or pinch to zoom.</li>
             <li>Use the pager arrows to jump between views and agent regions.</li>
             <li>Drag items to move, drag the corner handle to resize, or double-click a note to edit.</li>
             <li>Agents claim regions and push live updates without shifting your camera.</li>
@@ -201,7 +201,7 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
   const revisionRef = useRef(revision);
   const holdCountRef = useRef(0);
   const heldSnapshotRef = useRef<CanvasBoardSnapshot | null>(null);
-  const lastEditRef = useRef<DsCanvasEdit | null>(null);
+  const lastEditsRef = useRef<readonly DsCanvasEdit[] | null>(null);
 
   activeBoardIdRef.current = activeBoardId;
   revisionRef.current = revision;
@@ -322,14 +322,14 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
     };
   }, [activeBoardId, applySnapshot, fetchImpl, EventSourceCtor]);
 
-  const sendEdit = useCallback(
-    (edit: DsCanvasEdit): boolean => {
+  const sendEdits = useCallback(
+    (edits: readonly DsCanvasEdit[]): boolean => {
       const boardId = activeBoardIdRef.current;
-      if (!boardId) return false;
-      lastEditRef.current = edit;
+      if (!boardId || edits.length === 0) return false;
+      lastEditsRef.current = edits;
       setSaveFailure(null);
-      const op = editToBoardOp(edit);
-      void applyCanvasBoardOps(boardId, revisionRef.current, [op], undefined, fetchImpl).then((result) => {
+      const ops = edits.map(editToBoardOp);
+      void applyCanvasBoardOps(boardId, revisionRef.current, ops, undefined, fetchImpl).then((result) => {
         if (activeBoardIdRef.current !== boardId) return;
         if (result.status === "ok") {
           revisionRef.current = result.revision;
@@ -350,11 +350,14 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
     [fetchImpl],
   );
 
+  const sendEdit = useCallback((edit: DsCanvasEdit): boolean => sendEdits([edit]), [sendEdits]);
+
   const editor = useMemo<CanvasEditor | undefined>(
     () =>
       activeBoardId
         ? {
             commit: sendEdit,
+            commitBatch: sendEdits,
             undo: () => false,
             redo: () => false,
             hold: () => {
@@ -372,12 +375,12 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
               };
             },
             retry: () => {
-              if (lastEditRef.current) sendEdit(lastEditRef.current);
+              if (lastEditsRef.current) sendEdits(lastEditsRef.current);
             },
             failure: saveFailure,
           }
         : undefined,
-    [activeBoardId, applySnapshot, saveFailure, sendEdit],
+    [activeBoardId, applySnapshot, saveFailure, sendEdit, sendEdits],
   );
 
   const activeSummary = boards.find((entry) => entry.id === activeBoardId);

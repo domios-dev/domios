@@ -18,6 +18,7 @@ export { GuideNavigationProvider, useGuideNavigation } from "./GuideDirective";
 export { HtmlPreviewBlock, buildHtmlPreviewDocument, readThemeVars, type ThemeVars } from "./HtmlPreviewBlock";
 export { configureHtmlFileLoader } from "./htmlFileLoader";
 export { CanvasBoardSurface, type CanvasBoardSurfaceProps } from "./blocks/CanvasBoardSurface";
+export { CanvasGlyph, type CanvasGlyphProps } from "./CanvasGlyph";
 export { CanvasRegionsLayer, type CanvasRegionsLayerProps } from "./blocks/CanvasRegionsLayer";
 export { CANVAS_GHOST_BUTTON } from "./CanvasToolbar";
 export { layoutCanvas, type CanvasLayout } from "./blocks/canvasBlockModel";

@@ -153,6 +153,7 @@ const APP_ICON_ACCENTS: Readonly<Record<string, string>> = {
   sparkles: "#a78bfa",
   users: "#60a5fa",
   shield: "#60a5fa",
+  canvas: "#818cf8",
   layout: "#818cf8",
   monitor: "#818cf8",
   box: "#818cf8",

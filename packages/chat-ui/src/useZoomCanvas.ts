@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type PointerEvent as ReactPointerEvent } from "react";
-import { type ViewportBox } from "@codeterm/canvas-camera";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type PointerEvent as ReactPointerEvent } from "react";
+import { computeFitTransform, type ViewportBox, type ViewportTransform } from "@codeterm/canvas-camera";
 import { swipeDirection } from "./galleryModel";
 import { type InitialCanvasFit } from "./imageCanvasCamera";
 import { useCanvasStage } from "./useCanvasStage";
@@ -10,44 +10,93 @@ import { canvasPanDecision, canvasPanMode } from "./canvasPanModel";
 export interface CanvasFocus { request: number; bounds: ViewportBox }
 type ViewMode = "fit" | "focus" | "custom" | "natural";
 
-export function useZoomCanvas({ bounds, focus, cameraKey, initialFit, wheelBehavior, onNavigate, onSelect, followContent = true, panGestures = false }: {
+const TOUCH_LONG_PRESS_MS = 320;
+const TOUCH_LONG_PRESS_SLOP = 8;
+
+export function useZoomCanvas({
+  bounds,
+  focus,
+  cameraKey,
+  initialFit,
+  wheelBehavior,
+  onNavigate,
+  onSelect,
+  followContent = true,
+  panGestures = false,
+  tool,
+  fitBottomPadding = 0,
+  onEmptyPointerDown,
+  onEmptyTouchLongPress,
+}: {
   bounds: ViewportBox;
   /** `false` keeps the camera when the content's bounds change, as when a canvas file reloads. */
   followContent?: boolean;
   panGestures?: boolean;
+  tool?: "select" | "hand";
+  fitBottomPadding?: number;
   focus?: CanvasFocus | null;
   cameraKey?: string;
   initialFit: InitialCanvasFit;
   wheelBehavior: "pan" | "zoom";
   onNavigate?: (direction: number) => void;
   onSelect?: (index: number) => void;
+  onEmptyPointerDown?: (event: ReactPointerEvent<HTMLDivElement>, ctx: { container: HTMLDivElement; transform: ViewportTransform }) => void;
+  onEmptyTouchLongPress?: (
+    point: { clientX: number; clientY: number; pointerId: number },
+    ctx: { container: HTMLDivElement; transform: ViewportTransform },
+  ) => void;
 }) {
   const [mode, setMode] = useState<ViewMode>("fit");
   const focusRequest = useRef<number | null>(null);
   const scaleOutput = useRef<HTMLOutputElement>(null);
+  const [scalePercent, setScalePercent] = useState(100);
   const imageCamera = cameraKey !== undefined;
   const [rest, setRest] = useState<CameraRest>(null);
   const restRef = useRef<CameraRest>(null);
+  const fitBottomPaddingRef = useRef(fitBottomPadding);
+  fitBottomPaddingRef.current = fitBottomPadding;
   const moveRest = (event: CameraRestEvent) => {
     const next = nextCameraRest(restRef.current, event);
     if (next === restRef.current) return;
     restRef.current = next;
     setRest(next);
   };
-  const stage = useCanvasStage({ minScale: 0.0001, maxScale: 8, wheelBehavior, constrainToFit: false,
+  const stage = useCanvasStage({
+    minScale: 0.0001,
+    maxScale: 8,
+    wheelBehavior,
+    constrainToFit: false,
     memoryKey: cameraKey === undefined ? undefined : `image:${cameraKey}`,
-    ready: initialFit === "ready", cancelled: initialFit === "cancelled",
+    ready: initialFit === "ready",
+    cancelled: initialFit === "cancelled",
     followFit: !imageCamera,
     fitRevision: followContent ? `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}` : "",
-    fit: (camera, _size, initial) => { camera.fitToView(initial ? focus?.bounds ?? bounds : bounds); if (!initial) setMode("fit"); else if (focus) setMode("custom"); },
-    onUserControl: () => setMode("custom"), onReset: () => natural(), onNavigate,
-    onPaint: transform => {
+    fit: (camera, viewportSize, initial) => {
+      const target = initial ? focus?.bounds ?? bounds : bounds;
+      const bottomPad = fitBottomPaddingRef.current;
+      if (bottomPad > 0 && viewportSize.width > 0 && viewportSize.height > bottomPad) {
+        const computed = computeFitTransform(target, viewportSize.width, viewportSize.height - bottomPad, { minScale: 0.0001, maxScale: 8 });
+        if (computed) camera.setTransform(computed);
+        else camera.fitToView(target);
+      } else {
+        camera.fitToView(target);
+      }
+      if (!initial) setMode("fit");
+      else if (focus) setMode("custom");
+    },
+    onUserControl: () => setMode("custom"),
+    onReset: () => natural(),
+    onNavigate,
+    onPaint: (transform) => {
       moveRest({ kind: "paint", scale: transform.scale });
-      if (scaleOutput.current) scaleOutput.current.textContent = `${Math.round(transform.scale * 100)}%`;
+      const pct = Math.round(transform.scale * 100);
+      if (scaleOutput.current) scaleOutput.current.textContent = `${pct}%`;
+      setScalePercent((prev) => (prev === pct ? prev : pct));
       const style = camera.containerRef.current?.style;
       const grid = canvasGrid(transform);
       style?.setProperty("--canvas-step", `${grid.spacing}px`);
       style?.setProperty("--canvas-dot", `${grid.radius}px`);
+      style?.setProperty("--canvas-dot-opacity", String(grid.opacity));
       style?.setProperty("--canvas-x", `${grid.x}px`);
       style?.setProperty("--canvas-y", `${grid.y}px`);
     },
@@ -68,13 +117,21 @@ export function useZoomCanvas({ bounds, focus, cameraKey, initialFit, wheelBehav
   const handledTap = useRef<{ x: number; y: number; time: number } | null>(null);
   const spaceHeld = useRef(false);
   const [spaceReady, setSpaceReady] = useState(false);
-  const activePan = useRef<{ pointerId: number; x: number; y: number; tx: number; ty: number; target: HTMLDivElement } | null>(null);
+  const activePan = useRef<{ pointerId: number; x: number; y: number; tx: number; ty: number; target: HTMLDivElement; isTouch: boolean } | null>(null);
+  const touchLongPress = useRef<{ timer: ReturnType<typeof setTimeout>; pointerId: number; x: number; y: number } | null>(null);
   const panClick = useRef(false);
   const [panning, setPanning] = useState(false);
-  const hasTypingFocus = () => {
+  const hasTypingFocus = useCallback(() => {
     const active = document.activeElement;
-    return active instanceof Element && (Boolean(active.closest("textarea, input, select, [contenteditable='true']")) || active.tagName === "IFRAME" && Boolean(active.closest("[data-canvas-item]")));
-  };
+    return active instanceof Element && (Boolean(active.closest("textarea, input, select, [contenteditable='true']")) || (active.tagName === "IFRAME" && Boolean(active.closest("[data-canvas-item]"))));
+  }, []);
+  const clearTouchLongPress = useCallback(() => {
+    if (touchLongPress.current) {
+      clearTimeout(touchLongPress.current.timer);
+      touchLongPress.current = null;
+    }
+  }, []);
+  useEffect(() => () => clearTouchLongPress(), [clearTouchLongPress]);
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       if (event.code !== "Space") return;
@@ -92,7 +149,7 @@ export function useZoomCanvas({ bounds, focus, cameraKey, initialFit, wheelBehav
     window.addEventListener("keyup", up);
     window.addEventListener("blur", release);
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", release); };
-  }, []);
+  }, [hasTypingFocus]);
   const changeMode = (next: ViewMode) => { stage.takeControl(); setMode(next); };
   const fit = () => {
     changeMode("fit");
@@ -101,32 +158,81 @@ export function useZoomCanvas({ bounds, focus, cameraKey, initialFit, wheelBehav
   const zoom = (delta: number) => { changeMode("custom"); camera.zoomBy(delta); };
   const natural = () => {
     changeMode("natural");
-    camera.setTransform({ x: size.width / 2 - bounds.x - bounds.width / 2, y: size.height / 2 - bounds.y - bounds.height / 2, scale: 1 });
+    const usableHeight = Math.max(1, size.height - fitBottomPaddingRef.current);
+    camera.setTransform({ x: size.width / 2 - bounds.x - bounds.width / 2, y: usableHeight / 2 - bounds.y - bounds.height / 2, scale: 1 });
   };
   const finishPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+    clearTouchLongPress();
     const active = activePan.current;
     if (!active || active.pointerId !== event.pointerId) return;
     activePan.current = null;
     setPanning(false);
     if (active.target.hasPointerCapture(event.pointerId)) active.target.releasePointerCapture(event.pointerId);
   };
-  const onPanPointerDown: NonNullable<HTMLAttributes<HTMLDivElement>["onPointerDownCapture"]> = event => {
+  const onPanPointerDown: NonNullable<HTMLAttributes<HTMLDivElement>["onPointerDownCapture"]> = (event) => {
     if (!panGestures || activePan.current) return;
     panClick.current = false;
     const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("[data-graph-toolbar]")) return;
     const typingFocus = hasTypingFocus();
-    const decision = canvasPanDecision({ button: event.button, spaceHeld: spaceHeld.current, overItem: Boolean(target?.closest("[data-canvas-item]")), typingFocus });
-    if (decision !== "pan") return;
+    const overItem = Boolean(target?.closest("[data-canvas-item]"));
+    const isTouch = event.pointerType === "touch";
+    const decision = canvasPanDecision({
+      button: event.button,
+      spaceHeld: spaceHeld.current,
+      overItem,
+      typingFocus,
+      tool,
+      isTouch,
+    });
+    if (decision !== "pan") {
+      if (tool === "select" && event.button === 0 && !overItem && !spaceHeld.current && !isTouch) {
+        onEmptyPointerDown?.(event, { container: event.currentTarget, transform: camera.transformRef.current });
+      }
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     const element = event.currentTarget;
-    element.setPointerCapture(event.pointerId);
+    try {
+      element.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore synthetic pointer events in tests.
+    }
     panClick.current = true;
-    activePan.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, tx: camera.transformRef.current.x, ty: camera.transformRef.current.y, target: element };
+    activePan.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, tx: camera.transformRef.current.x, ty: camera.transformRef.current.y, target: element, isTouch };
     changeMode("custom");
     setPanning(true);
+
+    if (isTouch && tool === "select" && !overItem && onEmptyTouchLongPress) {
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const pointerId = event.pointerId;
+      clearTouchLongPress();
+      touchLongPress.current = {
+        pointerId,
+        x: startX,
+        y: startY,
+        timer: setTimeout(() => {
+          touchLongPress.current = null;
+          if (activePan.current?.pointerId === pointerId) {
+            const targetEl = activePan.current.target;
+            activePan.current = null;
+            setPanning(false);
+            if (targetEl.hasPointerCapture(pointerId)) targetEl.releasePointerCapture(pointerId);
+            onEmptyTouchLongPress({ clientX: startX, clientY: startY, pointerId }, { container: targetEl, transform: camera.transformRef.current });
+          }
+        }, TOUCH_LONG_PRESS_MS),
+      };
+    }
   };
-  const onPanPointerMove: NonNullable<HTMLAttributes<HTMLDivElement>["onPointerMove"]> = event => {
+  const onPanPointerMove: NonNullable<HTMLAttributes<HTMLDivElement>["onPointerMove"]> = (event) => {
+    const pendingLong = touchLongPress.current;
+    if (pendingLong && pendingLong.pointerId === event.pointerId) {
+      if (Math.hypot(event.clientX - pendingLong.x, event.clientY - pendingLong.y) > TOUCH_LONG_PRESS_SLOP) {
+        clearTouchLongPress();
+      }
+    }
     const active = activePan.current;
     if (!active || active.pointerId !== event.pointerId) return;
     event.preventDefault();
@@ -144,18 +250,22 @@ export function useZoomCanvas({ bounds, focus, cameraKey, initialFit, wheelBehav
     onPointerUp: finishPan,
     onPointerCancel: finishPan,
     onLostPointerCapture: finishPan,
-    onMouseDownCapture: event => {
+    onMouseDownCapture: (event) => {
       if (activePan.current) { event.preventDefault(); event.stopPropagation(); return; }
+      if (panGestures && tool === "select" && event.button === 0 && !spaceHeld.current) {
+        event.stopPropagation();
+        return;
+      }
       changeMode("custom");
       mouseStart.current = { x: event.clientX, y: event.clientY };
     },
     onWheelCapture: () => changeMode("custom"),
-    onClickCapture: event => {
+    onClickCapture: (event) => {
       if (panClick.current && event.detail > 0) { panClick.current = false; event.preventDefault(); event.stopPropagation(); return; }
       const start = mouseStart.current;
       const tap = handledTap.current;
       const afterTap = tap && event.detail > 0 && event.timeStamp - tap.time < 800 && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) < 30;
-      if (afterTap || start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) {
+      if (afterTap || (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5)) {
         event.preventDefault(); event.stopPropagation();
       }
       handledTap.current = null;
@@ -163,13 +273,14 @@ export function useZoomCanvas({ bounds, focus, cameraKey, initialFit, wheelBehav
     },
     onDoubleClick: imageCamera ? undefined : fit,
     onTouchStartCapture: () => changeMode("custom"),
-    onTouchStart: event => {
-      if (event.touches.length > 1) { if (touch.current) touch.current.pinched = true; return; }
+    onTouchStart: (event) => {
+      if (event.touches.length > 1) { clearTouchLongPress(); if (touch.current) touch.current.pinched = true; return; }
       const point = event.touches[0];
       touch.current = { x: point.clientX, y: point.clientY, time: event.timeStamp, pinched: false };
     },
-    onTouchCancel: () => { touch.current = null; lastTap.current = null; },
-    onTouchEnd: event => {
+    onTouchCancel: () => { clearTouchLongPress(); touch.current = null; lastTap.current = null; },
+    onTouchEnd: (event) => {
+      clearTouchLongPress();
       const start = touch.current;
       if (!start || event.touches.length) return;
       touch.current = null;
@@ -192,6 +303,6 @@ export function useZoomCanvas({ bounds, focus, cameraKey, initialFit, wheelBehav
     },
     onKeyDown: stage.interactions.onKeyDown,
   };
-  const panMode = canvasPanMode({ panning: panning || camera.isDragging, spaceHeld: spaceReady, typingFocus: false });
-  return { camera, mode, rest, scaleOutput, interactions, fit, zoom, natural, panning, panMode };
+  const panMode = canvasPanMode({ panning: panning || camera.isDragging, spaceHeld: spaceReady, typingFocus: false, tool });
+  return { camera, mode, rest, scaleOutput, scalePercent, spaceHeld: spaceReady, interactions, fit, zoom, natural, panning, panMode };
 }
