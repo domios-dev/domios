@@ -15,17 +15,6 @@ pub const TELEGRAM_MAX_LEN: usize = 4096;
 /// Max total size of bridge-downloads dir before eviction (100 MB).
 const DOWNLOADS_MAX_BYTES: u64 = codeterm_util::attachments::CHAT_UPLOAD_CACHE_BYTES;
 
-pub fn token_path(attachments: &dyn AttachmentStorePort) -> std::path::PathBuf {
-    attachments.secrets_dir().join("telegram.token")
-}
-
-pub fn read_token(attachments: &dyn AttachmentStorePort) -> Option<String> {
-    std::fs::read_to_string(token_path(attachments))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
 /// Empty list = nobody allowed. Only explicitly listed IDs pass.
 fn user_allowed(allowed: &[String], user_id: i64) -> bool {
     !allowed.is_empty() && allowed.contains(&user_id.to_string())

@@ -5,8 +5,8 @@ use codeterm_plugin::bundled_apps::{BundledAppRegistryHandle, PluginBundledAppDe
 use codeterm_types::team::Team;
 
 use super::types::{
-    AppScope, LaunchWorkspaceAppRequest, ListAppsFilter, UninstallWorkspaceAppRequest,
-    WorkspaceAppError, WorkspaceAppSource,
+    AppScope, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
+    UninstallWorkspaceAppRequest, WorkspaceAppError, WorkspaceAppSource,
 };
 use crate::multiplexer::state::MultiplexerState;
 use crate::service::test_fixture::ServiceFixture;
@@ -41,6 +41,7 @@ fn setup_plugin_app_fixture() -> (ServiceFixture, tempfile::TempDir, String, Str
         dir: app_dir.canonicalize().unwrap(),
         entry: "index.html".into(),
         open_handles: vec![],
+        opens: vec![],
         backend: None,
     };
     fixture
@@ -78,6 +79,7 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
                 workspace_id: None,
                 scope: None,
                 slug: "bitwarden".into(),
+                url: None,
             },
             7686,
         )
@@ -101,6 +103,7 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
                     team_id: team_id.clone(),
                 }),
                 slug: "bitwarden".into(),
+                url: None,
             },
             7686,
         )
@@ -117,11 +120,17 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
                     tab_id: tab_id.clone(),
                 }),
                 slug: "bitwarden".into(),
+                url: None,
             },
             7686,
         )
         .expect("launch tab scope");
-    assert_eq!(tab_inst.scope, AppScope::Tab { tab_id });
+    assert_eq!(
+        tab_inst.scope,
+        AppScope::Tab {
+            tab_id: tab_id.clone()
+        }
+    );
 
     // Deleting via delete_saved MUST refuse with AppBundledWithPlugin.
     let del_err = registry
@@ -138,7 +147,25 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
         "expected AppBundledWithPlugin, got {del_err:?}"
     );
 
-    let uninstall_err = registry
+    let agent_uninstall_err = registry
+        .uninstall(
+            &fixture.service,
+            Some(&tab_id),
+            UninstallWorkspaceAppRequest {
+                slug: "bitwarden".into(),
+                scope: AppScope::Tab {
+                    tab_id: tab_id.clone(),
+                },
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        agent_uninstall_err,
+        WorkspaceAppError::AppBundledWithPlugin { .. }
+    ));
+
+    // Owner scope removal hides the plugin app from General and install brings it back.
+    let hidden = registry
         .uninstall(
             &fixture.service,
             None,
@@ -147,11 +174,19 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
                 scope: AppScope::General,
             },
         )
-        .unwrap_err();
-    assert!(matches!(
-        uninstall_err,
-        WorkspaceAppError::AppBundledWithPlugin { .. }
-    ));
+        .expect("owner removes bitwarden from general");
+    assert!(hidden.installed_scopes.is_empty());
+    let restored = registry
+        .install(
+            &fixture.service,
+            None,
+            InstallWorkspaceAppRequest {
+                slug: "bitwarden".into(),
+                scope: AppScope::General,
+            },
+        )
+        .expect("owner re-adds bitwarden to general");
+    assert_eq!(restored.installed_scopes, vec![AppScope::General]);
 
     // Plugin uninstall removes bundled app from catalog and closes running instances.
     fixture

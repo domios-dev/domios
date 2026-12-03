@@ -5,9 +5,44 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const WORKSPACE_APP_PROTOCOL_VERSION: u32 = 1;
+pub const DEFAULT_OPEN_LINK_HANDLE: &str = "open";
 pub const DEFAULT_BACKEND_MOUNT: &str = "/api";
 pub const DEFAULT_BACKEND_STARTUP_TIMEOUT_MS: u64 = 10_000;
 pub const MAX_BACKEND_STARTUP_TIMEOUT_MS: u64 = 30_000;
+pub const MIN_EMBED_HEIGHT_PX: u32 = 80;
+pub const MAX_EMBED_HEIGHT_PX: u32 = 640;
+pub const DEFAULT_EMBED_HEIGHT_PX: u32 = 260;
+pub const MIN_EMBED_THROTTLE_MS: u64 = 500;
+pub const MAX_EMBED_THROTTLE_MS: u64 = 5_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppEmbedHeightSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppEmbedSpec {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub route: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<AppEmbedHeightSpec>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub throttle_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_object: Option<String>,
+}
 
 fn default_entry() -> String {
     "index.html".to_string()
@@ -51,6 +86,73 @@ where
         .unwrap_or_else(default_legacy_description))
 }
 
+fn deserialize_optional_slug<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn default_manifest_revision() -> u64 {
+    1
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppCliSpec {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppForkProvenance {
+    pub slug: String,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppImportProvenance {
+    pub file_hash: String,
+    pub exported_by: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreAppAudience {
+    #[default]
+    Managers,
+    All,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilityAppEntry {
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub core: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<CoreAppAudience>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<String>,
+    pub installed_scopes: Vec<String>,
+    pub running: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    pub editable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<AppForkProvenance>,
+    pub launch: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppScope {
@@ -75,6 +177,17 @@ pub enum WorkspaceAppSource {
     Backend,
     Builtin {
         id: String,
+    },
+    Core {
+        slug: String,
+        #[serde(default = "default_entry")]
+        entry: String,
+    },
+    Surface {
+        plugin_id: String,
+        surface_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
     },
 }
 
@@ -131,6 +244,10 @@ pub struct SavedWorkspaceApp {
     pub bundled_by_plugin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundled_by_plugin_name: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub core: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<CoreAppAudience>,
     pub title: String,
     #[serde(
         default = "default_legacy_description",
@@ -144,6 +261,22 @@ pub struct SavedWorkspaceApp {
     pub icon: String,
     #[serde(default)]
     pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<AppEmbedSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<AppForkProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_from: Option<AppImportProvenance>,
+    #[serde(default = "default_manifest_revision")]
+    pub revision: u64,
     pub source: WorkspaceAppSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<AppBackendSpec>,
@@ -165,6 +298,10 @@ pub struct ActiveAppInstance {
     pub bundled_by_plugin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundled_by_plugin_name: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub core: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<CoreAppAudience>,
     pub title: String,
     #[serde(
         default = "default_legacy_description",
@@ -178,6 +315,18 @@ pub struct ActiveAppInstance {
     pub icon: String,
     #[serde(default)]
     pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<AppEmbedSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<AppForkProvenance>,
     pub saved: bool,
     pub source: WorkspaceAppSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -223,6 +372,16 @@ pub struct OpenWorkspaceAppRequest {
     #[serde(default)]
     pub open_handles: Option<Vec<String>>,
     #[serde(default)]
+    pub opens: Option<Vec<String>>,
+    #[serde(default)]
+    pub embeds: Option<Vec<AppEmbedSpec>>,
+    #[serde(default)]
+    pub when: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    #[serde(default)]
     pub source: Option<WorkspaceAppSource>,
     #[serde(default)]
     pub dir: Option<String>,
@@ -242,17 +401,72 @@ pub struct OpenWorkspaceAppRequest {
     pub backend: Option<AppBackendSpec>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct LaunchWorkspaceAppRequest {
     #[serde(default)]
     pub workspace_id: Option<String>,
     #[serde(default)]
     pub scope: Option<AppScope>,
     pub slug: String,
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct OpenAppLinkRequest {
+    pub slug: String,
+    pub object: String,
+    #[serde(default)]
+    pub handle: Option<String>,
+    #[serde(default)]
+    pub payload: Option<Value>,
+    #[serde(default)]
+    pub caller_app_id: Option<String>,
+    #[serde(default)]
+    pub scope: Option<AppScope>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OpenAppLinkResponse {
+    pub instance: ActiveAppInstance,
+    pub app_id: String,
+    pub slug: String,
+    pub reused: bool,
+    pub handle: String,
+    pub object: String,
+    pub delivery_id: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ForkWorkspaceAppRequest {
+    pub slug: String,
+    #[serde(default)]
+    pub new_slug: Option<String>,
+    #[serde(default)]
+    pub dir: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub scope: Option<AppScope>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub launch: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ForkWorkspaceAppResponse {
+    pub saved_app: SavedWorkspaceApp,
+    pub dir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<ActiveAppInstance>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct SaveWorkspaceAppRequest {
+    #[serde(default, deserialize_with = "deserialize_optional_slug")]
     pub slug: String,
     #[serde(default)]
     pub title: Option<String>,
@@ -262,6 +476,16 @@ pub struct SaveWorkspaceAppRequest {
     pub icon: Option<String>,
     #[serde(default)]
     pub open_handles: Option<Vec<String>>,
+    #[serde(default)]
+    pub opens: Option<Vec<String>>,
+    #[serde(default)]
+    pub embeds: Option<Vec<AppEmbedSpec>>,
+    #[serde(default)]
+    pub when: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
     #[serde(default)]
     pub bundled_by_team: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -364,6 +588,76 @@ pub struct WorkspaceAppBackendLogsResponse {
     pub lines: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppDockZone {
+    Top,
+    #[default]
+    Right,
+    Bottom,
+    #[serde(alias = "corner")]
+    BottomRight,
+}
+
+impl AppDockZone {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+            Self::BottomRight => "bottom-right",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppUndockTarget {
+    #[default]
+    Tab,
+    Floating,
+}
+
+impl AppUndockTarget {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tab => "tab",
+            Self::Floating => "floating",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockWorkspaceAppRequest {
+    #[serde(default)]
+    pub zone: AppDockZone,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UndockWorkspaceAppRequest {
+    #[serde(default)]
+    pub target: AppUndockTarget,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkspaceAppPlacementResponse {
+    pub ok: bool,
+    pub action: String,
+    pub app_id: String,
+    pub workspace_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<AppDockZone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<AppUndockTarget>,
+    pub actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_tab_id: Option<String>,
+    pub reopen_collapsed: bool,
+    pub ts: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceAppError {
     AppAlreadyRunning {
@@ -383,6 +677,21 @@ pub enum WorkspaceAppError {
         bundled_by_plugin: String,
         message: String,
     },
+    AppIsCore {
+        slug: String,
+        message: String,
+    },
+    AppNotAvailable {
+        slug: String,
+        install_hint: String,
+        message: String,
+    },
+    ConsentRequired {
+        reasons: Vec<String>,
+        message: String,
+    },
+    InvalidPackage(String),
+    PayloadTooLarge(String),
     OwnerOnly(String),
     Forbidden(String),
     NotFound(String),
@@ -401,8 +710,13 @@ impl fmt::Display for WorkspaceAppError {
                 write!(f, "workspace app is controlled by another tab or the owner")
             }
             Self::AppBundledWithTeam { message, .. }
-            | Self::AppBundledWithPlugin { message, .. } => f.write_str(message),
-            Self::OwnerOnly(msg)
+            | Self::AppBundledWithPlugin { message, .. }
+            | Self::AppIsCore { message, .. }
+            | Self::AppNotAvailable { message, .. }
+            | Self::ConsentRequired { message, .. } => f.write_str(message),
+            Self::InvalidPackage(msg)
+            | Self::PayloadTooLarge(msg)
+            | Self::OwnerOnly(msg)
             | Self::Forbidden(msg)
             | Self::NotFound(msg)
             | Self::BadRequest(msg)

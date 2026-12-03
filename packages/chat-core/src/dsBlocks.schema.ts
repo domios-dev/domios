@@ -1,4 +1,4 @@
-export const DS_KINDS = ["html", "page", "image", "audio", "video", "model3d", "compare", "document", "canvas", "guide", "plugin", "connect", "setting", "agent", "job", "checklist", "choice", "tasks", "appearance"] as const;
+export const DS_KINDS = ["html", "page", "image", "audio", "video", "model3d", "compare", "document", "canvas", "guide", "plugin", "connect", "setting", "agent", "job", "checklist", "choice", "tasks", "appearance", "app"] as const;
 export type DsKind = typeof DS_KINDS[number];
 export const DS_TASK_STATUSES = ["in_progress", "in_review", "blocked", "todo", "pending", "paused", "done", "cancelled"] as const;
 export type DsTaskStatus = typeof DS_TASK_STATUSES[number];
@@ -21,6 +21,7 @@ export type DsBlock =
   | { kind: "job"; ref: string }
   | { kind: "choice"; options: string[] }
   | { kind: "appearance"; id: string; machine: string }
+  | { kind: "app"; app: string; view: string; params: Record<string, unknown>; title?: string; height?: number }
   | { kind: "tasks"; plan: string; refs: string[]; statuses: DsTaskStatus[]; snapshot?: DsTaskSnapshot };
 
 const ASCII_SPACE = /[\t\n\f\r ]/;
@@ -85,6 +86,42 @@ function optionalPath(value: string | undefined): string | null | undefined {
   return isDsAbsolutePath(value) ? value : null;
 }
 
+const MAX_APP_PARAMS_BYTES = 4096;
+const MAX_APP_PARAMS_DEPTH = 6;
+const MIN_APP_EMBED_HEIGHT = 80;
+const MAX_APP_EMBED_HEIGHT = 640;
+const WINDOWS_RESERVED_SLUG = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+function withinJsonDepth(value: unknown, maxDepth: number, depth = 0): boolean {
+  if (depth > maxDepth) return false;
+  if (Array.isArray(value)) return value.every((item) => withinJsonDepth(item, maxDepth, depth + 1));
+  if (value && typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).every((item) => withinJsonDepth(item, maxDepth, depth + 1));
+  }
+  return true;
+}
+
+function parseAppParamsObject(raw: string | undefined): Record<string, unknown> | null {
+  if (raw === undefined) return {};
+  if (new TextEncoder().encode(raw).length > MAX_APP_PARAMS_BYTES) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    if (!withinJsonDepth(parsed, MAX_APP_PARAMS_DEPTH)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function parseAppHeight(raw: string | undefined): number | null | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^\d{2,4}$/.test(raw.trim())) return null;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isSafeInteger(parsed) || parsed < MIN_APP_EMBED_HEIGHT || parsed > MAX_APP_EMBED_HEIGHT) return null;
+  return parsed;
+}
+
 const ALLOWED: Record<DsKind, readonly string[]> = {
   html: [], canvas: ["src", "view"], page: ["src"], document: ["src"], image: ["src", "sources"],
   audio: ["src", "label", "meta", "pick"],
@@ -93,6 +130,7 @@ const ALLOWED: Record<DsKind, readonly string[]> = {
   compare: ["before", "after", "label", "meta", "pick"],
   guide: ["section"], plugin: ["id"],
   connect: ["bridge"], setting: ["key"], agent: ["tab"], job: ["ref"], checklist: ["id"], choice: ["options"], tasks: ["plan", "refs", "statuses"], appearance: ["id", "machine"],
+  app: ["app", "view", "params", "title", "height"],
 };
 export function validateDsBlock(opening: DsOpening, body?: string): DsBlock | null {
   const { kind, attributes: a, selfClosing } = opening;
@@ -146,6 +184,25 @@ export function validateDsBlock(opening: DsOpening, body?: string): DsBlock | nu
     case "job": return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(a.ref ?? "") ? { kind, ref: a.ref } : null;
     case "appearance": return /^[a-f0-9]{32}$/.test(id) && /^[A-Za-z0-9][A-Za-z0-9_. -]{0,127}$/.test(a.machine ?? "")
       ? { kind, id, machine: a.machine } : null;
+    case "app": {
+      const app = a.app ?? "";
+      const view = a.view ?? "";
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(app) || WINDOWS_RESERVED_SLUG.test(app)) return null;
+      if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(view)) return null;
+      const params = parseAppParamsObject(a.params);
+      if (!params) return null;
+      const title = optionalText(a.title, 120);
+      const height = parseAppHeight(a.height);
+      if (title === null || height === null) return null;
+      return {
+        kind,
+        app,
+        view,
+        params,
+        ...(title !== undefined ? { title } : {}),
+        ...(height !== undefined ? { height } : {}),
+      };
+    }
     case "choice": {
       const options = stringArray(a.options)?.map((label) => label.replace(/\s+/g, " ").trim());
       return options && options.length >= 2 && options.length <= 8 && options.every((label) => label.length > 0 && label.length <= 80)
@@ -222,6 +279,13 @@ export function serializeDsBlock(block: DsBlock): string {
     case "agent": attributes.tab = block.tab; break;
     case "job": attributes.ref = block.ref; break;
     case "appearance": attributes.id = block.id; attributes.machine = block.machine; break;
+    case "app":
+      attributes.app = block.app;
+      attributes.view = block.view;
+      if (Object.keys(block.params).length > 0) attributes.params = JSON.stringify(block.params);
+      if (block.title !== undefined) attributes.title = block.title;
+      if (block.height !== undefined) attributes.height = String(block.height);
+      break;
     case "choice": attributes.options = JSON.stringify(block.options); break;
     case "tasks": attributes.plan = block.plan; if (block.refs.length) attributes.refs = JSON.stringify(block.refs); if (block.statuses.length) attributes.statuses = JSON.stringify(block.statuses); break;
   }

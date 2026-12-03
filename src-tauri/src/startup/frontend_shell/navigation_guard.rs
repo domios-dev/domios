@@ -99,6 +99,12 @@ impl ShellNavigationGuard {
         unavailable: &Url,
         fallback: &Url,
     ) -> ShellNavigationDecision {
+        if is_srcdoc_subframe_url(url) {
+            return ShellNavigationDecision {
+                allowed: true,
+                open_externally: false,
+            };
+        }
         let mut state = self.state.lock();
         let guard = guarded_shell_document(url, unavailable);
         let permit = guard.and_then(|document| {
@@ -162,6 +168,17 @@ pub(super) fn guarded_shell_document(url: &Url, unavailable: &Url) -> Option<Gua
     }
 }
 
+/// WKWebView and WebKitGTK pass sandboxed `<iframe srcdoc>` subframe navigations (`about:srcdoc`)
+/// through `on_navigation`; allowing this opaque-origin URL keeps chat previews working without weakening main-frame confinement.
+fn is_srcdoc_subframe_url(url: &Url) -> bool {
+    url.scheme() == "about"
+        && url.path() == "srcdoc"
+        && url.host().is_none()
+        && url.query().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
 pub(super) fn shell_navigation_decision(
     url: &Url,
     origin: Option<&str>,
@@ -170,6 +187,12 @@ pub(super) fn shell_navigation_decision(
     fallback: &Url,
     state: ShellNavigationState,
 ) -> ShellNavigationDecision {
+    if is_srcdoc_subframe_url(url) {
+        return ShellNavigationDecision {
+            allowed: true,
+            open_externally: false,
+        };
+    }
     if let Some(document) = guarded_shell_document(url, unavailable) {
         let permitted = state.permit == Some(document);
         if state.frontend_active && !permitted {

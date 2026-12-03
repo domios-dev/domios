@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { TextPromptDialog } from "../shared/TextPromptDialog";
+import { writeAsyncViewerClipboardText } from "../../lib/clipboardWrite";
 import { useSurfaceTakeControl } from "../../lib/surfaceControlStore";
+import { registerTabClipboard } from "../../lib/tabClipboardRegistry";
 import type { FrameDecoder } from "./frameFeed";
 import { createLatestWins, type LatestWins } from "./latestWins";
 import { createInputQueue } from "./inputQueue";
@@ -56,6 +58,8 @@ export interface StreamSurfaceViewProps {
   /** Opens the page in the user's own browser; the desktop host routes it through `open_url`. */
   openExternal?(url: string): void;
   clipboard?: Pick<Clipboard, "readText" | "writeText">;
+  /** Optional observer notified whenever live surface state (url, title, profile, etc.) updates. */
+  onStateChange?(state: SurfaceState): void;
 }
 
 interface Picked {
@@ -78,11 +82,16 @@ const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable='true']";
 
 type ProfilesResult = import("../../../gen/ProfilesResult").ProfilesResult;
 
-export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTitle, initialState, ownerName, surfaceTabId, decode, openExternal = openInNewTab, clipboard }: StreamSurfaceViewProps) {
+export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTitle, initialState, ownerName, surfaceTabId, decode, openExternal = openInNewTab, clipboard, onStateChange }: StreamSurfaceViewProps) {
   const [interactive, setInteractive] = useSurfaceTakeControl(surfaceTabId);
   const stream = useSurfaceStream(transport, initialState, visible, interactive);
   const { notice, setNotice } = stream;
   const state = withOwner(stream.state, ownerName);
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
+  useEffect(() => {
+    onStateChangeRef.current?.(state);
+  }, [state]);
   const [inputFailure, setInputFailure] = useState<string | null>(null);
   const wasInteractive = useRef(interactive);
   useEffect(() => {
@@ -290,13 +299,11 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   };
 
   const copySelection = () => {
-    const destination = clipboard ?? navigator.clipboard;
-    if (!destination) { report("Copy", new Error("Clipboard is unavailable")); return; }
-    void (async () => {
+    void writeAsyncViewerClipboardText(async () => {
       await inputQueue.current?.flush();
       const result = await transport.invoke<{ text: string }>("selection.copy");
-      if (result.text) await destination.writeText(result.text);
-    })().catch((error: unknown) => report("Copy", error));
+      return result.text;
+    }, { clipboard }).catch((error: unknown) => report("Copy", error));
   };
 
   const pasteText = () => {
@@ -308,6 +315,16 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     }).catch((error: unknown) => report("Paste", error));
   };
 
+  const clipboardActions = useRef({ copy: copySelection, paste: pasteText });
+  clipboardActions.current = { copy: copySelection, paste: pasteText };
+  useEffect(() => {
+    if (!surfaceTabId || !visible || !interactive || !chrome.clipboard) return;
+    return registerTabClipboard(surfaceTabId, {
+      copy: () => clipboardActions.current.copy(),
+      paste: () => clipboardActions.current.paste(),
+    });
+  }, [surfaceTabId, visible, interactive, chrome.clipboard]);
+
   const onRootKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as Element;
     const origin = target.closest?.(EDITABLE_SELECTOR) ? "editable" : "surface";
@@ -318,6 +335,12 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     } else if (decision.action === "cancel-pick") {
       event.preventDefault();
       cancelPick();
+    } else if (decision.action === "copy" && chrome.clipboard) {
+      event.preventDefault();
+      copySelection();
+    } else if (decision.action === "paste" && chrome.clipboard) {
+      event.preventDefault();
+      pasteText();
     }
   };
 
@@ -326,6 +349,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
       <SurfaceToolbar
         label={label}
         items={items}
+        visible={visible}
         onButton={onButton}
         onToggle={onToggle}
         onSubmit={(id, raw) => {

@@ -164,7 +164,7 @@ steps:
 
 A watch starts with one source and an `ask` decision. Sources are `probe` with a fixed `command`, `observe` with `kind` (`tab` or `cron_run`) and `id`, or `input` with a media `kind` and `text`, absolute `file` or `url`. An input source can request `convert_to` and `convert_timeout_ms`. Terminal observations use `uses: terminal` with `with: {kind: {lit: tab}, id: {lit: <same-Team tab id>}, pattern: {lit: <regex>}}`; optional `idle_ms: {lit: 1000}` also belongs under `with`.
 
-Source `every` defaults to 20 seconds and is at least 10 seconds. Durations use `s`, `m`, `h`, `d` or combinations, bounded to 366 days. `timeout`, `paused` and `session` belong on the source. The decision owns `matches`, `until`, `rearm_on_change`, `model_classification` and `escalation_timeout_ms`. Keep waiting silent by routing it to `@stop`; this ends that watch's action chain without stopping future observations.
+Source `every` defaults to 20 seconds and is at least 10 seconds. Durations use `s`, `m`, `h`, `d` or combinations, bounded to 366 days. `timeout`, `paused` and `session` belong on the source. The decision owns `matches`, `until`, `rearm_on_change`, `model_classification` and `escalation_timeout_ms`. Watch `ask` nodes use deterministic `matches` by default; unmatched output remains `other` without a model call. Set the node's `model_classification: true` without patterns when model judgment is wanted. A `terminal` source watches same-Team PTY output without polling, and a `send` effect delivers the stage text body. Use `domios blueprint input <id> --from-pad <path>` to supply another text body to an input stage. Keep waiting silent by routing it to `@stop`; this ends that watch's action chain without stopping future observations.
 
 Effects are nodes: `notify`, `send`, `cron`, `blueprint`, `respond_prompt`, `escalate` and `stop`. Targeted effects use `with: {target: {lit: ...}}`; a `done` route can chain later effects. An `other` route may reach notify/escalate nodes and requires a positive escalation timeout on the decision. Only unknown cases escalate. Prompt-response effects request the provider-declared safe path; they do not select keys or options. Commands and targets stay author-fixed and scope-bound. Claims persist before effects, and uncertain delivery never authorizes replay.
 
@@ -233,4 +233,4 @@ R10 and environment scrubbing prevent accidents, not hostile code. R10 joins spl
 
 `blueprint list` and `blueprint show` allow an Orchestrator or the owner’s General Agent to inspect scheduled Blueprints across Teams and workspaces. `blueprint list --all` requires that authority explicitly. Other readers retain their scope. This read access grants no permission to apply, edit, input, stop or delete a foreign Blueprint.
 
-<!-- revision: 83 -->
+<!-- revision: 84 -->

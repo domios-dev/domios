@@ -61,11 +61,12 @@ import {
   transcriptWindowKey,
   useTranscriptWindow,
 } from "./transcriptStore";
-import { reconcileTrackedChatMessages, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
+import { normalizeChatSendStatusTab, reconcileTrackedChatMessages, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
 import { observeDeliveryStatus } from "./chatSendStore";
 import { clearPersistedChatScrollState } from "./chatViewport";
 import { adoptChatStartTiming, beginChatStartTiming, chatStartTimingEdge } from "./chatStartTiming";
 import { useChatWindowView } from "./useChatWindowView";
+import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { useChatActivationReconcile } from "./useChatActivationReconcile";
 import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
 import { remoteChatFailure } from "../../lib/remoteChatState";
@@ -126,6 +127,7 @@ export function useChatSession({
   hostRows,
   transcriptOrder,
   showLiveTools = false,
+  mountedRangeKeysRef,
 }: {
   tabId: string;
   cwd?: string | null;
@@ -149,6 +151,7 @@ export function useChatSession({
   hostRows?:readonly ChatMessage[];
   transcriptOrder?: TranscriptOrder;
   showLiveTools?: boolean;
+  mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
 }) {
   const activatedRef = useRef(false);
   if (active) activatedRef.current = true;
@@ -410,8 +413,10 @@ export function useChatSession({
   }, [commitLiveEvent, requestAttach, tabId]);
 
   const observeChatSendStatus = useCallback((status: ChatSendStatus) => {
-    observeDeliveryStatus(status);
-    stampConfirmedTranscriptRow(windowKeyRef.current, status);
+    const normalized = normalizeChatSendStatusTab(tabId, status);
+    if (!normalized) return;
+    observeDeliveryStatus(normalized);
+    stampConfirmedTranscriptRow(windowKeyRef.current, normalized);
     void reconcileSendStatuses();
   }, [reconcileSendStatuses, tabId]);
 
@@ -499,6 +504,7 @@ export function useChatSession({
     hostRows,
     transcriptOrder,
     liveToolsScope: showLiveTools ? `${windowKey}|${sessionBindingNonce ?? ""}` : null,
+    mountedRangeKeysRef,
     cwd,
     queueSendsBehindTurn,
     localAttempt,
@@ -831,6 +837,7 @@ export function useChatSession({
           if (needsRecovery(commitLiveEvent(event))) recover = true;
         }
         markAttached();
+        if (parseCompositeTabId(tabId)) void reconcileSendStatuses();
         if (recover) requestRecoveryAttach(true, "pending_recover_gap");
       } catch (e) {
         if (cancelled || !owner.isCurrent(generationAtRequest)) return;
@@ -868,6 +875,7 @@ export function useChatSession({
     generation,
     listenerReady,
     markAttached,
+    reconcileSendStatuses,
     rememberCursor,
     requestAttach,
     requestRecoveryAttach,

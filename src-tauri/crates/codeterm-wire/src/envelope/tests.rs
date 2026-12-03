@@ -412,3 +412,139 @@ fn terminal_sender_close_requires_a_line_boundary_and_unpaired_non_sender() {
     ] if body == literal && text == tail)
     );
 }
+
+#[test]
+fn routed_frames_with_mesh_peer_nested_tip_and_code_trailers_parse_as_frames() {
+    let fence_trailer = "<domios from=\"tab\" label=\"Opaque@PEER\" tab=\"a1b2c3d4\" model=\"opaque-m\" mesh=\"PEER\">Heading\n```txt\nopaque code\n``` <tip>opaque-tip-1</tip></domios>";
+    let spans = parse_envelope_spans(fence_trailer);
+    assert_tiles(fence_trailer, &spans);
+    assert!(
+        matches!(
+            spans.as_slice(),
+            [SpannedSegment {
+                segment: MessageSegment::Frame {
+                    kind: FrameKind::Tab,
+                    attrs,
+                    body,
+                    tip: Some(tip),
+                    ..
+                },
+                ..
+            }] if attrs.get("mesh").map(String::as_str) == Some("PEER")
+                && body == "Heading\n```txt\nopaque code\n```"
+                && tip == "opaque-tip-1"
+        ),
+        "fence-close trailer must stay a closed Frame: {spans:?}"
+    );
+
+    let peer_nested_tip = "<domios from=\"tab\" label=\"Opaque\" tab=\"b2c3d4e5\" peer=\"peer-opaque\">Opaque body <tip>outer <tip>inner</tip> end</tip></domios>";
+    let spans = parse_envelope_spans(peer_nested_tip);
+    assert_tiles(peer_nested_tip, &spans);
+    assert!(
+        matches!(
+            spans.as_slice(),
+            [SpannedSegment {
+                segment: MessageSegment::Frame {
+                    kind: FrameKind::Tab,
+                    attrs,
+                    body,
+                    tip: Some(tip),
+                    ..
+                },
+                ..
+            }] if attrs.get("peer").map(String::as_str) == Some("peer-opaque")
+                && body == "Opaque body"
+                && tip == "outer <tip>inner</tip> end"
+        ),
+        "peer attr + nested tip must strip cleanly: {spans:?}"
+    );
+
+    let mesh_from = "<domios from=\"mesh\" peer=\"peer-opaque\" label=\"Opaque@PEER\" tab=\"c3d4e5f6\">> quoted last line <tip>opaque-tip-2</tip></domios>";
+    let spans = parse_envelope_spans(mesh_from);
+    assert_tiles(mesh_from, &spans);
+    assert!(
+        matches!(
+            spans.as_slice(),
+            [SpannedSegment {
+                segment: MessageSegment::Frame {
+                    kind: FrameKind::Mesh,
+                    attrs,
+                    body,
+                    tip: Some(tip),
+                    ..
+                },
+                ..
+            }] if attrs.get("peer").map(String::as_str) == Some("peer-opaque")
+                && attrs.get("label").map(String::as_str) == Some("Opaque@PEER")
+                && body == "> quoted last line"
+                && tip == "opaque-tip-2"
+        ),
+        "blockquote trailer inside from=mesh must stay a closed Frame: {spans:?}"
+    );
+
+    let unclosed_fence = "<domios from=\"tab\" tab=\"d4e5f6a7\" mesh=\"PEER\">Notes:\n```txt\nopaque unclosed\n <tip>opaque-tip-3</tip></domios>";
+    let spans = parse_envelope_spans(unclosed_fence);
+    assert_tiles(unclosed_fence, &spans);
+    assert!(
+        matches!(
+            spans.as_slice(),
+            [SpannedSegment {
+                segment: MessageSegment::Frame {
+                    kind: FrameKind::Tab,
+                    body,
+                    tip: Some(tip),
+                    ..
+                },
+                ..
+            }] if body == "Notes:\n```txt\nopaque unclosed" && tip == "opaque-tip-3"
+        ),
+        "unclosed fence outside context must not swallow frame close: {spans:?}"
+    );
+
+    let unmatched_backtick =
+        "<domios from=\"tab\" tab=\"e5f6a7b8\">Look at `opaque <tip>opaque `tip`</tip></domios>";
+    let spans = parse_envelope_spans(unmatched_backtick);
+    assert_tiles(unmatched_backtick, &spans);
+    assert!(
+        matches!(
+            spans.as_slice(),
+            [SpannedSegment {
+                segment: MessageSegment::Frame {
+                    kind: FrameKind::Tab,
+                    body,
+                    tip: Some(tip),
+                    ..
+                },
+                ..
+            }] if body == "Look at `opaque" && tip == "opaque `tip`"
+        ),
+        "unmatched inline backtick must not swallow tip or closer: {spans:?}"
+    );
+}
+
+#[test]
+fn app_area_question_frame_parses_with_nested_image_attachment() {
+    let raw = "<domios from=\"app\" context=\"area-question\" app=\"video-studio\" app_id=\"app_123\" title=\"Video Studio\" icon=\"film\">Align this button.\n\n<domios type=\"attachment\" kind=\"image\" path=\"/tmp/crop.png\" />\n\n<app-area-context>\nregion: 320×150 at (80, 50) in 800×500 (10%, 10%, 40%×30%)\n</app-area-context></domios>";
+    let segments = parse_envelope(raw);
+    assert!(
+        matches!(
+            segments.as_slice(),
+            [MessageSegment::Frame {
+                kind: FrameKind::App,
+                from,
+                attrs,
+                segments: inner,
+                ..
+            }] if from == "app"
+                && attrs.get("context").map(String::as_str) == Some("area-question")
+                && attrs.get("app").map(String::as_str) == Some("video-studio")
+                && attrs.get("app_id").map(String::as_str) == Some("app_123")
+                && inner.iter().any(|seg| matches!(
+                    seg,
+                    MessageSegment::Attachment { kind, path, .. }
+                        if kind == "image" && path == "/tmp/crop.png"
+                ))
+        ),
+        "expected App frame with nested image attachment, got {segments:?}"
+    );
+}

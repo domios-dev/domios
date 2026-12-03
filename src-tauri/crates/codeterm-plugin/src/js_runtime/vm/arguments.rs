@@ -5,6 +5,15 @@ pub(super) struct Arguments<'a> {
     pub raw: Option<&'a str>,
     pub objects: Option<&'a [Value]>,
     pub window: Option<&'a crate::jsonl_window::records::RecordWindow>,
+    sensitive: bool,
+}
+
+impl Drop for Arguments<'_> {
+    fn drop(&mut self) {
+        if self.sensitive {
+            crate::plugin_input::zeroize_string(&mut self.json);
+        }
+    }
 }
 
 impl<'a> Arguments<'a> {
@@ -24,6 +33,7 @@ impl<'a> Arguments<'a> {
                 raw: None,
                 objects: Some(args),
                 window: None,
+                sensitive: false,
             });
         }
         let raw = match (method, args) {
@@ -45,11 +55,24 @@ impl<'a> Arguments<'a> {
             raw,
             objects: None,
             window: None,
+            sensitive: false,
         })
     }
 
     pub fn bytes(&self) -> usize {
         self.json.len() + self.raw.map_or(0, str::len)
+    }
+}
+
+impl Arguments<'static> {
+    pub fn prepare_sensitive(args: &[Value]) -> Result<Self, serde_json::Error> {
+        Ok(Self {
+            json: serde_json::to_string(args)?,
+            raw: None,
+            objects: None,
+            window: None,
+            sensitive: true,
+        })
     }
 }
 

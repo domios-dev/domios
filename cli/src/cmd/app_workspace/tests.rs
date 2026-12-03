@@ -1000,3 +1000,196 @@ fn open_with_managed_backend_flags_and_logs_subcommand() {
         ApiVerdict::Unsupported(_)
     ));
 }
+
+#[test]
+fn open_and_save_discovery_flags_serialize_when_cli_and_skill() {
+    let cwd = Path::new(".");
+    let open_action = parse_action(&[
+        "domios",
+        "app",
+        "open",
+        "--title",
+        "Media Bench",
+        "--icon",
+        "film",
+        "--description",
+        "Timeline video editor",
+        "--when",
+        "make a short video",
+        "--when",
+        "edit video timeline",
+        "--cli",
+        "vs",
+        "--cli-help",
+        "vs --help",
+        "--skill",
+        "video-studio",
+        "--save",
+        "--slug",
+        "media-bench",
+    ]);
+    let open_req = build_request(&open_action, cwd).unwrap();
+    let open_body = open_req.body.unwrap();
+    assert_eq!(
+        open_body["when"],
+        json!(["make a short video", "edit video timeline"])
+    );
+    assert_eq!(
+        open_body["cli"],
+        json!({ "command": "vs", "help": "vs --help" })
+    );
+    assert_eq!(open_body["skill"], "video-studio");
+
+    let save_action = parse_action(&[
+        "domios",
+        "app",
+        "save",
+        "app_ba80dfe3",
+        "--slug",
+        "video-studio",
+        "--when",
+        "make a short video",
+        "--cli",
+        "vs",
+        "--cli-help",
+        "vs --help",
+        "--skill",
+        "video-studio",
+    ]);
+    let save_req = build_request(&save_action, cwd).unwrap();
+    assert_eq!(save_req.path, "/api/apps/app_ba80dfe3/save");
+    let save_body = save_req.body.unwrap();
+    assert_eq!(save_body["slug"], "video-studio");
+    assert_eq!(save_body["when"], json!(["make a short video"]));
+    assert_eq!(
+        save_body["cli"],
+        json!({ "command": "vs", "help": "vs --help" })
+    );
+    assert_eq!(save_body["skill"], "video-studio");
+
+    // Omitting discovery flags omits keys so hot-upgrade/re-save preserves existing metadata.
+    let save_minimal = parse_action(&["domios", "app", "save", "app_ba80dfe3"]);
+    let minimal_body = build_request(&save_minimal, cwd).unwrap().body.unwrap();
+    assert!(minimal_body.get("when").is_none());
+    assert!(minimal_body.get("cli").is_none());
+    assert!(minimal_body.get("skill").is_none());
+
+    // --cli-help without --cli is rejected by clap.
+    assert!(Cli::try_parse_from([
+        "domios",
+        "app",
+        "save",
+        "app_ba80dfe3",
+        "--cli-help",
+        "vs --help",
+    ])
+    .is_err());
+
+    let lines = human_lines(
+        &save_action,
+        &json!({
+            "app_id": "app_ba80dfe3",
+            "title": "Video Studio",
+            "scope": { "kind": "team", "team_id": "team_1" },
+            "icon": "film",
+            "description": "Multi-track video editor",
+            "serve_url": "http://127.0.0.1:5000/apps/app_ba80dfe3/index.html",
+            "saved": true,
+            "slug": "video-studio",
+            "when": ["make a short video", "edit video"],
+            "cli": { "command": "vs", "help": "vs --help" },
+            "skill": "video-studio"
+        }),
+    );
+    assert!(lines
+        .iter()
+        .any(|line| line == "when: make a short video | edit video"));
+    assert!(lines.iter().any(|line| line == "cli: vs (help: vs --help)"));
+    assert!(lines.iter().any(|line| line == "skill: video-studio"));
+}
+
+#[test]
+fn fork_command_builds_request_and_formats_summary_and_bundled_refusals() {
+    let cwd = Path::new(if cfg!(windows) {
+        r"C:\work\proj"
+    } else {
+        "/work/proj"
+    });
+    let action = parse_action(&[
+        "domios",
+        "app",
+        "fork",
+        "video-studio",
+        "--slug",
+        "video-studio-custom",
+        "--dir",
+        "apps/video-studio-custom",
+        "--title",
+        "Custom Studio",
+        "--scope",
+        "team",
+        "--team",
+        "team_1",
+        "--launch",
+    ]);
+    let req = build_request(&action, cwd).unwrap();
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.path, "/api/apps/fork");
+    let body = req.body.unwrap();
+    assert_eq!(body["slug"], "video-studio");
+    assert_eq!(body["new_slug"], "video-studio-custom");
+    assert_eq!(
+        body["dir"],
+        cwd.join("apps/video-studio-custom")
+            .to_string_lossy()
+            .as_ref()
+    );
+    assert_eq!(body["title"], "Custom Studio");
+    assert_eq!(
+        body["scope"],
+        json!({ "kind": "team", "team_id": "team_1" })
+    );
+    assert_eq!(body["launch"], true);
+
+    let lines = human_lines(
+        &action,
+        &json!({
+            "saved_app": {
+                "slug": "video-studio-custom",
+                "title": "Custom Studio",
+                "scope": { "kind": "team", "team_id": "team_1" },
+                "forked_from": { "slug": "video-studio", "revision": 2 }
+            },
+            "dir": "/work/proj/apps/video-studio-custom",
+            "instance": {
+                "app_id": "app_99999999",
+                "serve_url": "http://127.0.0.1:5000/apps/app_99999999/index.html"
+            }
+        }),
+    );
+    assert!(lines.iter().any(|l| l == "slug: video-studio-custom"));
+    assert!(lines.iter().any(|l| l == "forked_from: video-studio@r2"));
+    assert!(lines.iter().any(|l| l == "app_id: app_99999999"));
+
+    let plugin_err = format_http_error(
+        &action,
+        403,
+        r#"{"error":"app_bundled_with_plugin","bundled_by_plugin":"demo","message":"App 'demo' is bundled with plugin 'Demo' and is read-only; fork it first with `domios app fork demo`."}"#,
+    );
+    assert!(plugin_err.message.contains("domios app fork demo"));
+
+    let core_err = format_http_error(
+        &action,
+        403,
+        r#"{"error":"app_is_core","slug":"canvas","message":"Cannot delete core app 'canvas'; fork it first with `domios app fork canvas`."}"#,
+    );
+    assert!(core_err.message.contains("domios app fork canvas"));
+
+    let listed = list_lines(&json!({
+        "active": [],
+        "saved": [{ "slug": "canvas", "title": "Canvas", "icon": "layout", "core": true, "scope": { "kind": "general" }, "description": "Visual board" }]
+    }));
+    assert!(listed
+        .iter()
+        .any(|l| l.contains("canvas") && l.contains("[core]")));
+}

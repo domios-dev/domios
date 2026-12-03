@@ -366,7 +366,15 @@ pub(super) fn dispatch(
             let plugins = codeterm_service_core::service::plugin_skills::granted_catalogs(
                 svc.ext::<codeterm_service_core::agent_commands::AgentCommandRegistryHandle>(),
             );
-            return Ok(serde_json::json!({ "methods": methods, "plugins": plugins }));
+            let caller_tab_id = opt_string_param(&params, "caller_tab_id");
+            let apps = svc
+                .workspace_apps()
+                .capabilities_projection(svc, caller_tab_id.as_deref());
+            return Ok(serde_json::json!({
+                "methods": methods,
+                "plugins": plugins,
+                "apps": apps,
+            }));
         }
         "mesh.status" => {
             let mesh = svc.ext::<codeterm_service_core::MeshStateHandle>();

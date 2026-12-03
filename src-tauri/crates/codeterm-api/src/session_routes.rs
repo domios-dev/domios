@@ -218,13 +218,17 @@ pub async fn search_sessions_api(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")))?
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-    let live_sessions =
+    let skip_live_sessions = terms.is_empty() && q.max_snippets == Some(0);
+    let live_sessions = if skip_live_sessions {
+        Vec::new()
+    } else {
         codeterm_service_core::service::agent_runtime::session_list::list_live_sessions(
             &state.svc,
             project_filter.as_deref(),
             provider_filter.as_deref(),
         )
-        .await;
+        .await
+    };
     let lowered_terms: Vec<String> = terms.iter().map(|t| t.to_ascii_lowercase()).collect();
     for meta in live_sessions {
         if result
@@ -423,6 +427,25 @@ fn roleless_actions(tab_id: &str) -> serde_json::Value {
     })
 }
 
+fn resumed_tab_identity(
+    requested_title: Option<String>,
+    session_title: Option<&str>,
+) -> (
+    Option<String>,
+    Option<codeterm_service_core::service::SpawnIdentityProvenance>,
+    Option<String>,
+) {
+    let title = requested_title
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let provenance = title
+        .as_ref()
+        .map(|_| codeterm_service_core::service::SpawnIdentityProvenance::UserSupplied);
+    let description =
+        session_title.and_then(codeterm_service_core::service::sanitize_auto_tab_description);
+    (title, provenance, description)
+}
+
 /// Atomic "resume a past session" action:
 ///   1. locate the session across providers → get cwd + provider
 ///   2. create (or pick) a workspace whose cwd matches that project path
@@ -581,6 +604,8 @@ pub async fn resume_session_api(
         }
     };
 
+    let (title, title_provenance, description) =
+        resumed_tab_identity(body.title, meta.title.as_deref());
     let spawn_params = codeterm_service_core::service::SpawnAgentParams {
         account_id: Some(saved_account.id),
         account_namespace: saved_account.namespace,
@@ -597,15 +622,9 @@ pub async fn resume_session_api(
         args: None,
         cwd: Some(cwd.clone()),
         provisioned_cwd: None,
-        title: body.title.or_else(|| {
-            meta.title
-                .clone()
-                .or_else(|| Some(format!("resumed {}", &meta.session_id[..8])))
-        }),
-        title_provenance: Some(
-            codeterm_service_core::service::SpawnIdentityProvenance::UserSupplied,
-        ),
-        description: None,
+        title,
+        title_provenance,
+        description,
         task_description_managed: false,
         role: identity.as_ref().map(|identity| identity.role.clone()),
         role_profile: identity

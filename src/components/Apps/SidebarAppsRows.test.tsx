@@ -7,6 +7,7 @@ import {
   __resetWorkspaceAppsStoreForTest,
   __seedAllAppsForTest,
   __setWorkspaceAppsClientForTest,
+  reconcileSurfaceAppsWithTabs,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type AppScope,
@@ -197,8 +198,10 @@ describe("Sidebar APPS rows spec behavior", () => {
     await openRowMenu(row(), "Agent Office 3D");
     const runningMenuLabels = Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
     expect(runningMenuLabels).toContain("Stop app");
-    expect(runningMenuLabels).toContain("Stop and remove from Team");
+    expect(runningMenuLabels).toContain("Remove from Team");
+    expect(runningMenuLabels).not.toContain("Stop and remove from Team");
     expect(runningMenuLabels).not.toContain("Delete saved app");
+    expect(document.querySelector('[data-testid="app-menu-remove"]')?.getAttribute("data-danger")).toBeNull();
 
     await act(async () => {
       document.querySelector<HTMLButtonElement>('[data-testid="app-menu-stop"]')?.click();
@@ -368,6 +371,7 @@ describe("Sidebar APPS rows spec behavior", () => {
     await openRowMenu(runRow, "Bundled Run");
     const runLabels = Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
     expect(runLabels).toContain("Stop app");
+    expect(runLabels).not.toContain("Remove from Team");
     expect(runLabels).not.toContain("Stop and remove from Team");
     expect(runLabels).not.toContain("Delete saved app");
 
@@ -418,6 +422,171 @@ describe("Sidebar APPS rows spec behavior", () => {
     expect(host.querySelector('[data-testid="apps-collapse-toggle"]')?.getAttribute("aria-label")).toBe("APPS 1");
     const restoredRow = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"][data-app-slug="office"]');
     expect(restoredRow?.getAttribute("data-state")).toBe("stopped");
+  });
+
+  it("drops a running surface Browser row on tab close so clicking Browser launches a new tab", async () => {
+    const savedBrowser = makeSaved({
+      id: "surface:browser:browser",
+      slug: "browser",
+      title: "Browser",
+      icon: "globe",
+      scope: generalScope,
+      installed_scopes: [generalScope],
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser" },
+    });
+    const runningBrowser = makeActive({
+      app_id: "surface:37f54881",
+      slug: "browser",
+      workspace_id: "ws-gen",
+      title: "Browser",
+      icon: "globe",
+      scope: generalScope,
+      installed_scopes: [generalScope],
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "37f54881" },
+      serve_url: "",
+    });
+    const relaunchedBrowser = makeActive({
+      app_id: "surface:99aabbcc",
+      slug: "browser",
+      workspace_id: "ws-gen",
+      title: "Browser",
+      icon: "globe",
+      scope: generalScope,
+      installed_scopes: [generalScope],
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "99aabbcc" },
+      serve_url: "",
+    });
+
+    let serverActive: ActiveAppInstance[] = [runningBrowser];
+    const listSpy = vi.fn(async () => ({ active: serverActive, saved: [savedBrowser] }));
+    const launchSpy = vi.fn(async () => {
+      serverActive = [relaunchedBrowser];
+      return relaunchedBrowser;
+    });
+    __setWorkspaceAppsClientForTest({ list: listSpy, launch: launchSpy });
+    __seedAllAppsForTest({ active: [runningBrowser], saved: [savedBrowser] });
+    workspaceAppsSelectionStore.openApp("ws-gen", "surface:37f54881");
+
+    const host = await renderNode(
+      <ScopedAppsSidebarSection
+        scope={generalScope}
+        workspaceId="ws-gen"
+        sectionLabel="Apps"
+        testId="general-apps-section"
+      />,
+    );
+
+    let row = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"]');
+    expect(row?.getAttribute("data-app-id")).toBe("surface:37f54881");
+    expect(row?.getAttribute("data-state")).toBe("running");
+
+    // Closing the browser tab removes 37f54881 from live mux tabs without a workspace-apps-changed event.
+    serverActive = [];
+    await act(async () => {
+      reconcileSurfaceAppsWithTabs(new Set(["tab-main"]), new Set());
+      await Promise.resolve();
+    });
+
+    row = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"]');
+    expect(row?.getAttribute("data-app-id")).toBeNull();
+    expect(row?.getAttribute("data-app-slug")).toBe("browser");
+    expect(row?.getAttribute("data-running")).toBe("false");
+    expect(row?.getAttribute("data-state")).toBe("stopped");
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+    expect(listSpy).toHaveBeenCalled();
+
+    // Clicking the saved Browser row launches a fresh browser tab instead of no-oping on the dead ID.
+    const button = row!.querySelector<HTMLButtonElement>("button.scoped-app-row-main")!;
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
+
+    expect(launchSpy).toHaveBeenCalledWith("browser", generalScope, "ws-gen");
+    row = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"]');
+    expect(row?.getAttribute("data-app-id")).toBe("surface:99aabbcc");
+    expect(row?.getAttribute("data-state")).toBe("running");
+  });
+
+  it("removes a running core app from General without killing it, keeps it visible until stopped, then hides it", async () => {
+    const canvasSaved = makeSaved({
+      id: "core:canvas",
+      slug: "canvas",
+      title: "Canvas",
+      core: true,
+      source: { kind: "core", slug: "canvas", entry: "index.html" },
+      scope: generalScope,
+      installed_scopes: [generalScope],
+    });
+    const canvasRunning = makeActive({
+      app_id: "app-canvas-live",
+      slug: "canvas",
+      title: "Canvas",
+      core: true,
+      source: { kind: "core", slug: "canvas", entry: "index.html" },
+      scope: generalScope,
+      installed_scopes: undefined,
+    });
+
+    let activeList: ActiveAppInstance[] = [canvasRunning];
+    let savedList: SavedWorkspaceApp[] = [canvasSaved];
+    const closeSpy = vi.fn(async () => {
+      activeList = [];
+    });
+    const uninstallSpy = vi.fn(async (slug: string) => {
+      const updated = { ...canvasSaved, installed_scopes: [] };
+      savedList = savedList.map((entry) => (entry.slug === slug ? updated : entry));
+      return updated;
+    });
+
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: activeList, saved: savedList })),
+      close: closeSpy,
+      uninstall: uninstallSpy,
+    });
+    __seedAllAppsForTest({ active: activeList, saved: savedList });
+
+    const host = await renderNode(
+      <ScopedAppsSidebarSection
+        scope={generalScope}
+        workspaceId="ws-gen"
+        sectionLabel="Apps"
+        testId="general-apps-section"
+      />,
+    );
+
+    const row = () => host.querySelector<HTMLElement>('[data-testid="scoped-app-row"][data-app-slug="canvas"]');
+    await openRowMenu(row(), "Canvas");
+    const removeBtn = document.querySelector<HTMLButtonElement>('[data-testid="app-menu-remove"]');
+    expect(removeBtn?.textContent?.trim()).toBe("Remove from General");
+    expect(removeBtn?.getAttribute("data-danger")).toBeNull();
+    expect(document.querySelector('[data-testid="app-menu-stop-remove"]')).toBeNull();
+
+    await act(async () => {
+      removeBtn?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(uninstallSpy).toHaveBeenCalledExactlyOnceWith("canvas", generalScope);
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect(row()?.getAttribute("data-state")).toBe("running");
+
+    // Reopening the menu on the still-running app omits Remove from General since it is already removed.
+    await openRowMenu(row(), "Canvas");
+    expect(document.querySelector('[data-testid="app-menu-remove"]')).toBeNull();
+
+    // Once stopped, the row disappears completely from General.
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="app-menu-stop"]')?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(closeSpy).toHaveBeenCalledExactlyOnceWith("app-canvas-live");
+    expect(host.querySelector('[data-testid="general-apps-section"]')).toBeNull();
   });
 
   it("renders a dimmed app-card-drag-preview for a dragged stopped row and cancels without tear-off past the sidebar edge", async () => {

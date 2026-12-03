@@ -1,4 +1,4 @@
-import { SharedSidebarDnd } from "./components/Sidebar/sortable";
+import { AppProviders } from "./AppProviders";
 import { firstRunLocked, firstRunSelection } from "./lib/firstRunGate";
 import { FirstRunGeneralPicker } from "./components/AgentPicker/FirstRunGeneralPicker";
 import { Loader } from "./components/shared/Loader";
@@ -25,7 +25,6 @@ import { SidebarDrawer } from "./components/Sidebar/SidebarDrawer";
 import { NewSessionPickerHost } from "./components/Terminal/NewSessionPickerHost";
 import { WorkspaceTabLayer, useWorkspaceTabPrewarm } from "./components/Terminal/WorkspaceTabLayer";
 import { ChatWallpaperContext, useChatWallpaperAssetLease } from "./components/Terminal/ChatWallpaperBackdrop";
-import { LiveTranscriptHost } from "./components/Terminal/LiveTranscriptHost";
 import { LocalRecordingCaptureStatus } from "./components/Terminal/voice/LocalRecordingCaptureStatus";
 import { LocalRecordingSetup } from "./components/Terminal/voice/LocalRecordingSetup";
 import { useLocalRecordingCapture } from "./components/Terminal/voice/useLocalRecordingCapture";
@@ -47,9 +46,12 @@ import { NavigationBackBar } from "./components/Navigation/NavigationBackBar";
 import { navigationStore } from "./components/Navigation/navigationStore";
 import { workerFocusStore } from "./components/MemoryPanel/workerFocusStore";
 import { CommandPalette, buildDefaultCommands } from "./components/CommandPalette/CommandPalette";
+import { findLocalGeneralTarget, totalLocalSessionCount } from "./components/Terminal/generalExistingSessionsModel";
+import { bringInSessionsToGeneral, refreshLocalExistingSessions, useLocalExistingSessions } from "./components/Terminal/localExistingSessionsStore";
 import { useAppNotices } from "./hooks/useAppNotices";
 import { useDocumentPerfState } from "./hooks/useDocumentPerfState";
 import { StorageUnavailableToast } from "./components/StorageUnavailableToast";
+import { SecureInputProvider } from "./components/SecureInput/SecureInputContext";
 import { SecureInputRequestHost } from "./components/SecureInput/SecureInputRequestHost";
 import { UpdateProgressLayer } from "./components/UpdateProgressLayer";
 import { PlansProvider } from "./components/Canvas/PlansProvider";
@@ -65,7 +67,6 @@ import { cronSelectionStore, useCronSelection } from "./components/Cron/cronSele
 import { useWorkspaceAppsSelection, workspaceAppsSelectionStore } from "./lib/workspaceApps";
 import { WorkspaceAppHostLayer } from "./components/Apps/WorkspaceAppHostLayer";
 import { useWorkspaceAppWindowMode } from "./components/Apps/workspaceAppWindowStore";
-import { PageDataProvider } from "./hooks/PageDataProvider";
 import { useConfig } from "./hooks/useConfig";
 import { useAppearanceMotion } from "./hooks/useAppearanceMotion";
 import { useNotificationSound } from "./hooks/useNotificationSound";
@@ -74,14 +75,11 @@ import { useSidebarViewport } from "./hooks/useSidebarViewport";
 import { usageTrackingOverrides } from "./components/Terminal/usageTracking";
 import { useAgentProviderCachePublisher, useAgentProviders } from "./hooks/useAgentProviders";
 import { usePluginProviderMetaSync } from "./hooks/usePluginProviderMeta";
-import { UpdatePanelProvider } from "./hooks/useUpdatePanel";
-import { UpdateProvider } from "./hooks/useUpdate";
 import { usePluginActivity } from "./lib/usePluginActivity";
 import { createNoticePublisher } from "./lib/notices";
 import { useWorkspaceBrowseTarget } from "./lib/workspaceBrowseTarget";
 import { resolveRemoteWorkspaceForShortcut, useRemoteWorkspaceManagement } from "./components/Sidebar/remoteWorkspaceManagement";
 import {
-  MultiplexerProvider,
   useMultiplexer,
   useMuxSelector,
   usePairedWorkspaceInventory,
@@ -109,7 +107,6 @@ import { fontSizeToUiFontScale } from "./lib/uiFontScale";
 import { DEV_BUILD } from "./lib/devBuild";
 import { FreeLimitPlansModal } from "./components/billing/FreeLimitPlansModal";
 import { useSessionRevocationScreen } from "./components/Settings/useSessionRevocationScreen";
-import { useAccount } from "./components/Settings/useAccount";
 import { useAccountMeshLimitNotice } from "./components/MeshPanel/accountMeshLimitNotice";
 import type { MeshTab } from "./components/MeshPanel/types";
 import { precheckFreeLimit } from "./components/billing/freeLimitGate";
@@ -625,11 +622,28 @@ function AppInner() {
     const onOpenJob = (event: Event) => {
       if (lockedRef.current) return;
       const detail = (event as CustomEvent<OpenJobDetail>).detail;
+      if (detail?.peerId && detail.target.cronId) {
+        closePluginView();
+        setAutomationWorkspaceId(null);
+        setWorkspaceMapWorkspaceId(null);
+        canvasFocusStore.closeWorkspace();
+        canvasFocusStore.close();
+        workspaceAppsSelectionStore.close();
+        setMainView("workspace");
+        cronSelectionStore.open({
+          cronId: detail.target.cronId,
+          workspaceId: detail.workspaceId,
+          peerId: detail.peerId,
+          peerName: detail.peerName,
+        });
+        closeSidebarOnMobile();
+        return;
+      }
       if (detail?.workspaceId) openWorkspaceAutomation(detail.workspaceId, detail.target, "workspace", detail.returnTo);
     };
     window.addEventListener(OPEN_JOB_EVENT, onOpenJob);
     return () => window.removeEventListener(OPEN_JOB_EVENT, onOpenJob);
-  }, [openWorkspaceAutomation]);
+  }, [closePluginView, closeSidebarOnMobile, openWorkspaceAutomation, setMainView]);
   const openWorkspaceMap = useCallback((workspaceId: string) => {
     setAutomationWorkspaceId(null); closePluginView(); setActiveWorkspace(workspaceId);
     canvasFocusStore.closeWorkspace(); cronSelectionStore.close(); workspaceAppsSelectionStore.close();
@@ -690,6 +704,16 @@ function AppInner() {
   const showRevokedSignIn = useCallback(() => openSettings("account"), [openSettings]);
   useSessionRevocationScreen(showRevokedSignIn);
   const showBell = config.notifications?.show_bell !== false;
+  const localGeneralTarget = useMemo(() => findLocalGeneralTarget(state), [state.workspaces, state.tabs]);
+  const localSessionCounts = useLocalExistingSessions(!locked && Boolean(localGeneralTarget), localGeneralTarget?.agentSessionId ?? null);
+  const hasLocalSessions = Boolean(localGeneralTarget) && totalLocalSessionCount(localSessionCounts) > 0;
+  const handleBringInSessions = useCallback(() => {
+    const target = findLocalGeneralTarget(stateRef.current);
+    if (!target) return;
+    setActiveTab(target.workspaceId, target.tabId);
+    handleNavigateToTab();
+    void bringInSessionsToGeneral(target.tabId).catch(() => {});
+  }, [setActiveTab, handleNavigateToTab]);
 
   const paletteCommands = useMemo(
     () =>
@@ -701,6 +725,7 @@ function AppInner() {
         openThemeSettings: () => openSettings("general"),
         toggleSidebar,
         openNotifications: showBell ? openNotificationCenter : undefined,
+        bringInSessions: hasLocalSessions ? handleBringInSessions : undefined,
         spawnClaude: async () => {
           const wsId = stateRef.current.active_workspace_id ?? stateRef.current.workspaces[0]?.id;
           if (!wsId || precheckFreeLimit(["agent.tabs"])) return;
@@ -719,6 +744,8 @@ function AppInner() {
       handleNewWorkspace,
       openSettings,
       showBell,
+      hasLocalSessions,
+      handleBringInSessions,
       config.keybindings,
       pickFolder,
       spawnClaudeTab,
@@ -827,6 +854,7 @@ function AppInner() {
 
   return (
     <GuideNavigationProvider sections={GUIDE_SECTIONS} onOpen={openGuide}>
+    <SecureInputProvider>
     <ChatBlockHostProvider value={appChatBlockHost}>
     <MachineAppearanceContext.Provider value={{ ...machineAppearance, viewerTheme: stableTheme }}>
     <ChatWallpaperContext.Provider value={wallpaperStyle}>
@@ -884,42 +912,52 @@ function AppInner() {
       <div className="flex flex-1 min-h-0 relative">
         <LocalRecordingCaptureStatus state={larkCapture.state} />
         {larkCapture.setupPluginId && <LocalRecordingSetup pluginId={larkCapture.setupPluginId} onClose={larkCapture.closeSetup} />}
-        {sidebarMounted && (
-          <>
-            {/* Narrow shell: the sidebar overlays the content with a tap-to-close
-                backdrop; wide shell it participates in the flex row as before. */}
-            <div
-              className={`shell-wide:hidden fixed inset-0 z-30 bg-black/40 ct-sidebar-backdrop ${sidebarShown ? "is-open" : ""}`}
-              onClick={closeSidebar}
-              aria-hidden={!sidebarShown}
-              style={{ pointerEvents: sidebarOpen ? "auto" : "none" }}
-            />
-            <SidebarDrawer phone={phoneViewport} shown={sidebarShown}>
-              <Sidebar
-                firstRunActive={locked}
-                onCollapse={closeSidebar}
-                onCollapsedChange={setSidebarRailCollapsed}
-                expandRequest={sidebarExpandRequest}
-                onOpenMemory={openMemoryFromSidebar}
-                onOpenMesh={openMeshFromSidebar}
-                onOpenNeighbors={openNeighborsFromSidebar}
-                activeNeighborChat={mainView === "neighbor" ? neighborChat : null}
-                onNavigateToTab={handleNavigateToTab}
-                mainView={mainView}
-                config={config}
-                uiFontScale={uiFontScale}
-                workspaceCanvasActive={workspaceCanvasActive}
-                onOpenWorkspaceMap={openWorkspaceMap}
-                onOpenWorkspaceAutomation={openWorkspaceAutomation}
-                teamActions={teamActions}
-                restoring={!interfaceReady}
-              />
-            </SidebarDrawer>
-          </>
-        )}
         <NewSessionPickerHost firstRunActive={locked} agentsConfig={config.agents} />
 
-        <WorkspaceAppHostLayer mainView={mainView} navigationReady={navigationReady} workspaces={state.workspaces} activeWorkspaceId={state.active_workspace_id} tabs={state.tabs} onActivateWorkspace={setActiveWorkspace} onClearOverlays={clearOverlaysForApps}>
+        <WorkspaceAppHostLayer
+          mainView={mainView}
+          navigationReady={navigationReady}
+          workspaces={state.workspaces}
+          activeWorkspaceId={state.active_workspace_id}
+          tabs={state.tabs}
+          onActivateWorkspace={setActiveWorkspace}
+          onClearOverlays={clearOverlaysForApps}
+          sidebar={
+            sidebarMounted ? (
+              <>
+                {/* Narrow shell: the sidebar overlays the content with a tap-to-close
+                    backdrop; wide shell it participates in the flex row below Top dock. */}
+                <div
+                  className={`shell-wide:hidden fixed inset-0 z-30 bg-black/40 ct-sidebar-backdrop ${sidebarShown ? "is-open" : ""}`}
+                  onClick={closeSidebar}
+                  aria-hidden={!sidebarShown}
+                  style={{ pointerEvents: sidebarOpen ? "auto" : "none" }}
+                />
+                <SidebarDrawer phone={phoneViewport} shown={sidebarShown}>
+                  <Sidebar
+                    firstRunActive={locked}
+                    onCollapse={closeSidebar}
+                    onCollapsedChange={setSidebarRailCollapsed}
+                    expandRequest={sidebarExpandRequest}
+                    onOpenMemory={openMemoryFromSidebar}
+                    onOpenMesh={openMeshFromSidebar}
+                    onOpenNeighbors={openNeighborsFromSidebar}
+                    activeNeighborChat={mainView === "neighbor" ? neighborChat : null}
+                    onNavigateToTab={handleNavigateToTab}
+                    mainView={mainView}
+                    config={config}
+                    uiFontScale={uiFontScale}
+                    workspaceCanvasActive={workspaceCanvasActive}
+                    onOpenWorkspaceMap={openWorkspaceMap}
+                    onOpenWorkspaceAutomation={openWorkspaceAutomation}
+                    teamActions={teamActions}
+                    restoring={!interfaceReady}
+                  />
+                </SidebarDrawer>
+              </>
+            ) : null
+          }
+        >
         <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
           {locked ? (configLoading ? <Loader label="Loading settings" deferred={false} />
             : firstRunSettings ? <SettingsPanel config={config} onUpdateConfig={updateConfig} initialSection="general" onClose={() => setFirstRunSettings(false)} />
@@ -1082,7 +1120,7 @@ function AppInner() {
           )}
           {cronSelection && mainView === "workspace" && (
             <div className="absolute inset-0" style={{ zIndex: 24 }}>
-              <CronWorkspaceView cronId={cronSelection.cronId} />
+              <CronWorkspaceView cronId={cronSelection.cronId} peerId={cronSelection.peerId} peerName={cronSelection.peerName} />
             </div>
           )}
           {state.storageUnavailable ? (
@@ -1121,7 +1159,13 @@ function AppInner() {
       </AppChatBlockServices>
       </PlansProvider>
 
-      <CommandPalette commands={paletteCommands} disabled={locked} />
+      <CommandPalette
+        commands={paletteCommands}
+        disabled={locked}
+        onOpen={() => {
+          if (!locked && localGeneralTarget) void refreshLocalExistingSessions(localGeneralTarget.agentSessionId);
+        }}
+      />
       {folderPicker}
       <StorageUnavailableToast active={state.storageUnavailable === true} />
       <NavigationBackBar onBack={handleBackToMemory} />
@@ -1132,21 +1176,15 @@ function AppInner() {
     </ChatWallpaperContext.Provider>
     </MachineAppearanceContext.Provider>
     </ChatBlockHostProvider>
+    </SecureInputProvider>
     </GuideNavigationProvider>
   );
 }
 
 export function App() {
-  const { model } = useAccount();
-  const pairedCacheAccount = model.kind === "signed_in" ? model.identity.uid
-    : model.kind === "pending" ? false : null;
   return (
-    <MultiplexerProvider pairedCacheAccount={pairedCacheAccount}>
-      <PageDataProvider>
-      <UpdateProvider>
-        <UpdatePanelProvider><LiveTranscriptHost><SharedSidebarDnd><AppInner /></SharedSidebarDnd></LiveTranscriptHost></UpdatePanelProvider>
-      </UpdateProvider>
-      </PageDataProvider>
-    </MultiplexerProvider>
+    <AppProviders>
+      <AppInner />
+    </AppProviders>
   );
 }

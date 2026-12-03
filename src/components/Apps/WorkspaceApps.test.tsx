@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { nativeBridge } from "../../lib/nativeBridge";
 import { clearRelayTarget, setRelayTarget } from "../../lib/webApi";
 import {
   __resetWorkspaceAppsStoreForTest,
@@ -340,7 +341,7 @@ describe("Scoped Apps sidebar surfaces", () => {
   });
 
   it("renders all expanded app icon keys without fallback collision", async () => {
-    expect(APP_ICON_KEYS.length).toBe(29);
+    expect(APP_ICON_KEYS.length).toBe(30);
     const host = await renderNode(
       <div>
         {APP_ICON_KEYS.map((key) => (
@@ -350,7 +351,7 @@ describe("Scoped Apps sidebar surfaces", () => {
         ))}
       </div>,
     );
-    expect(host.querySelectorAll("svg")).toHaveLength(29);
+    expect(host.querySelectorAll("svg")).toHaveLength(30);
   });
 
   it("renders agent-bound apps tethered inside SurfaceOwnerBlock under their controlling tab without Bound pills", async () => {
@@ -800,20 +801,30 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     expect(host.querySelector('[data-testid="workspace-app-bridge-notice"]')?.textContent).toContain("Sent to Main");
 
     const bindTrigger = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-bind-trigger"]');
+    expect(bindTrigger?.getAttribute("aria-label")).toBe("Change agent");
     await act(async () => {
       bindTrigger?.click();
     });
-    const coderItem = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')).find(
-      (btn) => btn.textContent?.includes("Coder"),
-    );
+    expect(document.querySelector('[role="menu"][aria-label="Connected agent"]')).not.toBeNull();
+    const bindMenuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'));
+    expect(bindMenuItems.some((btn) => btn.textContent?.includes("Disconnect agent"))).toBe(true);
+    const coderItem = bindMenuItems.find((btn) => btn.textContent?.includes("Coder"));
     await act(async () => {
       coderItem?.click();
     });
     expect(bindSpy).toHaveBeenCalledWith("app-1", "tab-coder", undefined);
 
-    const saveTrigger = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-save-trigger"]');
+    const openMoreMenu = async () => {
+      const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')!;
+      const EventCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
+      await act(async () => {
+        moreBtn.dispatchEvent(new EventCtor("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+      });
+    };
+
+    await openMoreMenu();
     await act(async () => {
-      saveTrigger?.click();
+      document.querySelector<HTMLButtonElement>('[data-testid="workspace-app-save-item"]')?.click();
     });
     const saveForm = document.querySelector('form[aria-label="Save app to workspace"]');
     await act(async () => {
@@ -821,9 +832,9 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     });
     expect(saveSpy).toHaveBeenCalledWith("app-1", { title: "Sprite Studio", slug: "sprite-studio" });
 
-    const reloadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Reload app"]');
+    await openMoreMenu();
     await act(async () => {
-      reloadBtn?.click();
+      document.querySelector<HTMLButtonElement>('[data-testid="workspace-app-reload-item"]')?.click();
     });
     expect(reloadSpy).toHaveBeenCalledWith("app-1");
 
@@ -833,6 +844,11 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
         agentTabs={[{ id: "tab-main", title: "Main" }]}
       />,
     );
+    expect(host.querySelector('[data-testid="workspace-app-bind-trigger"]')).toBeNull();
+    await openMoreMenu();
+    expect(
+      document.querySelector('[data-testid="workspace-app-agent-menu-item"]')?.textContent,
+    ).toContain("Connect to an agent");
     const unboundIframe = host.querySelector("iframe") as HTMLIFrameElement;
     Object.defineProperty(unboundIframe, "contentWindow", { configurable: true, value: fakeFrameWindow });
     await act(async () => {
@@ -1075,5 +1091,105 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     root.style.removeProperty("--ct-red");
     root.style.removeProperty("--ct-custom-token");
     delete root.dataset.ctTheme;
+  });
+
+  it("enforces host-side gesture gating and mesh refusal for domios:reveal at the message handler", async () => {
+    const revealPathSpy = vi.fn(async (_appId: string, path: string) => ({
+      ok: true as const,
+      path: `/tmp/sprite-studio/${path}`,
+    }));
+    const nativeRevealCalls: string[] = [];
+    const origWindow = nativeBridge.window;
+    const origRevealFile = nativeBridge.revealFile;
+    nativeBridge.window = {} as typeof nativeBridge.window;
+    nativeBridge.revealFile = async (path: string) => {
+      nativeRevealCalls.push(path);
+    };
+
+    __setWorkspaceAppsClientForTest({
+      list: vi.fn(async () => ({ active: [], saved: [] })),
+      revealPath: revealPathSpy,
+    });
+
+    try {
+      const app = makeActiveApp({ app_id: "app-reveal" });
+      const host = await renderNode(<WorkspaceAppView app={app} agentTabs={[]} />);
+      const iframe = host.querySelector("iframe") as HTMLIFrameElement;
+      const posted: Array<{ message: Record<string, unknown>; origin: string }> = [];
+      const fakeFrameWindow = {
+        postMessage: (message: Record<string, unknown>, origin: string) => {
+          posted.push({ message, origin });
+        },
+      } as unknown as Window;
+      Object.defineProperty(iframe, "contentWindow", { configurable: true, value: fakeFrameWindow });
+
+      // 1. Without transient user activation (even with a forged flag from the iframe), reveal is refused.
+      Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: false } });
+      iframe.focus();
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { protocol: "domios.app/1", type: "domios:reveal", id: 1, path: "clip.mp4", gesture: true },
+            source: fakeFrameWindow,
+          }),
+        );
+        await Promise.resolve();
+      });
+      expect(posted.find((p) => p.message.type === "domios:reveal-result" && p.message.id === 1)?.message).toEqual({
+        protocol: "domios.app/1",
+        type: "domios:reveal-result",
+        id: 1,
+        ok: false,
+        error: "gesture_required",
+        message: "Show in folder requires a direct user gesture in the app",
+      });
+      expect(revealPathSpy).not.toHaveBeenCalled();
+      expect(nativeRevealCalls).toEqual([]);
+
+      // 2. With fresh activation and focused iframe, reveal is admitted and dispatched to OS file manager.
+      Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: true } });
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { protocol: "domios.app/1", type: "domios:reveal", id: 2, path: "clip.mp4" },
+            source: fakeFrameWindow,
+          }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(revealPathSpy).toHaveBeenCalledWith("app-reveal", "clip.mp4");
+      expect(nativeRevealCalls).toEqual(["/tmp/sprite-studio/clip.mp4"]);
+      expect(posted.find((p) => p.message.type === "domios:reveal-result" && p.message.id === 2)?.message).toEqual({
+        protocol: "domios.app/1",
+        type: "domios:reveal-result",
+        id: 2,
+        ok: true,
+      });
+
+      // 3. Over remote Mesh view, reveal is refused with reveal_local_only.
+      setRelayTarget("peer-remote", "Mac");
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { protocol: "domios.app/1", type: "domios:reveal", id: 3, path: "clip.mp4" },
+            source: fakeFrameWindow,
+          }),
+        );
+        await Promise.resolve();
+      });
+      expect(posted.find((p) => p.message.type === "domios:reveal-result" && p.message.id === 3)?.message).toEqual({
+        protocol: "domios.app/1",
+        type: "domios:reveal-result",
+        id: 3,
+        ok: false,
+        error: "reveal_local_only",
+        message: "Show in folder is only available on the local machine",
+      });
+    } finally {
+      delete (navigator as { userActivation?: unknown }).userActivation;
+      nativeBridge.window = origWindow;
+      nativeBridge.revealFile = origRevealFile;
+    }
   });
 });

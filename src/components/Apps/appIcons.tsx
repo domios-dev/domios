@@ -30,6 +30,7 @@ import {
   Wrench,
   Zap,
 } from "lucide-react";
+import { CanvasGlyph } from "@codeterm/chat-ui";
 import type { ActiveAppInstance } from "../../lib/workspaceApps";
 
 interface AppIconProps {
@@ -44,6 +45,7 @@ export const APP_ICON_KEYS = [
   "film",
   "music",
   "sparkles",
+  "canvas",
   "layout",
   "monitor",
   "git",
@@ -86,6 +88,8 @@ export function AppIcon({ icon, size = 14, className }: AppIconProps) {
       return <Music {...props} />;
     case "sparkles":
       return <Sparkles {...props} />;
+    case "canvas":
+      return <CanvasGlyph {...props} />;
     case "layout":
       return <LayoutGrid {...props} />;
     case "monitor":

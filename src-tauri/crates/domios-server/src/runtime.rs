@@ -112,6 +112,7 @@ pub fn run(
     codeterm_build_info::install_version(env!("DOMIOS_VERSION"));
     crate::headless_update::register_if_managed();
     crate::bundle::install();
+    crate::core_apps_bundle::install();
     codeterm_orchestration::register_orchestration();
     codeterm_agent_lifecycle::register_agent_lifecycle();
     codeterm_neighbors_service::register_neighbors();
@@ -638,6 +639,10 @@ fn shutdown(running: &crate::ComposedService) -> io::Result<()> {
     }
     surfaces.wait();
     running.service.revoke_all_tab_credentials();
+    let stopped_plugin_execs = codeterm_service_core::plugin::shutdown_plugin_execs();
+    if stopped_plugin_execs > 0 {
+        log::info!("[shutdown] stopped {stopped_plugin_execs} plugin exec process tree(s)");
+    }
     let stopped_git = codeterm_plugins::stop_live_git_children();
     if stopped_git > 0 {
         log::info!(

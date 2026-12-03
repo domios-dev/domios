@@ -255,4 +255,43 @@ async fn search_sessions_api_matches_windows_leading_slash_and_backslash_project
         assert_eq!(hits.len(), 1, "expected hit for project={project}");
         assert_eq!(hits[0]["meta"]["session_id"], "acp-win-session");
     }
+
+    let Json(empty_query_body) = search_sessions_api(
+        AxumState(state),
+        HeaderMap::new(),
+        axum::extract::Query(SearchSessionsQuery {
+            q: String::new(),
+            provider: Some("win-path-stub".into()),
+            project: None,
+            limit: Some(10),
+            max_snippets: Some(0),
+        }),
+    )
+    .await
+    .expect("empty-query search_sessions_api should succeed");
+    let hits = empty_query_body["hits"].as_array().expect("hits array");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["meta"]["session_id"], "acp-win-session");
+    assert_eq!(hits[0]["meta"]["provider"], "win-path-stub");
+}
+
+#[test]
+fn resumed_session_routes_provider_title_to_description_and_keeps_tab_name_free() {
+    let (title, provenance, description) =
+        resumed_tab_identity(None, Some("  Drafting\tCanvas App Plan Tasks  "));
+    assert_eq!(title, None);
+    assert_eq!(provenance, None);
+    assert_eq!(
+        description.as_deref(),
+        Some("Drafting Canvas App Plan Tasks")
+    );
+
+    let (title, provenance, description) =
+        resumed_tab_identity(Some("Scout".into()), Some("Windows ACP session"));
+    assert_eq!(title.as_deref(), Some("Scout"));
+    assert_eq!(
+        provenance,
+        Some(codeterm_service_core::service::SpawnIdentityProvenance::UserSupplied)
+    );
+    assert_eq!(description.as_deref(), Some("Windows ACP session"));
 }

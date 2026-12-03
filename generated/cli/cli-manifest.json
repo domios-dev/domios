@@ -2363,6 +2363,233 @@
           "subcommands": []
         },
         {
+          "name": "dock",
+          "about": "Dock a running Workspace App into a layout zone (top, right, bottom, or bottom-right)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            },
+            {
+              "name": "zone",
+              "positional": false,
+              "required": false,
+              "value_name": "ZONE",
+              "possible_values": [
+                "top",
+                "right",
+                "bottom",
+                "bottom-right"
+              ],
+              "default": "right",
+              "help": "Target dock zone (top, right, bottom, or bottom-right; alias: corner)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "docs",
+          "about": "Print the bundled SKILL.md documentation for an installed Workspace App (core, bundled, imported, or fork)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Installed Workspace App slug",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "embeds",
+          "about": "List declared chat embed views and parameter schemas for an installed Workspace App",
+          "aliases": [],
+          "args": [
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Installed Workspace App slug",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "export",
+          "about": "Export a saved, core, or bundled Workspace App to a portable .domapp archive",
+          "aliases": [],
+          "args": [
+            {
+              "name": "out",
+              "positional": false,
+              "required": false,
+              "value_name": "FILE",
+              "possible_values": [],
+              "default": null,
+              "help": "Output .domapp file path (defaults to ./<slug>.domapp)",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Workspace App slug to export",
+              "aliases": []
+            },
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional workspace ID to help locate legacy saved apps",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "focus",
+          "about": "Focus a running Workspace App (reopening its dock zone if collapsed)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "fork",
+          "about": "Fork an existing saved or bundled Workspace App into an editable local copy",
+          "aliases": [],
+          "args": [
+            {
+              "name": "dir",
+              "positional": false,
+              "required": false,
+              "value_name": "DEST",
+              "possible_values": [],
+              "default": null,
+              "help": "Destination directory for the copied app source files (defaults to `<workspace>/apps/<new-slug>/`)",
+              "aliases": []
+            },
+            {
+              "name": "launch",
+              "positional": false,
+              "required": false,
+              "value_name": "LAUNCH",
+              "possible_values": [],
+              "default": null,
+              "help": "Launch the forked app immediately into the target scope",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target app scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Source saved or bundled Workspace App slug to fork",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": false,
+              "required": false,
+              "value_name": "NEW_SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "New slug for the forked app (defaults to `<slug>-fork`)",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "title",
+              "positional": false,
+              "required": false,
+              "value_name": "TITLE",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional title override (defaults to \"<original title> (fork)\")",
+              "aliases": []
+            },
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional workspace ID",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "handles",
           "about": "Update declared open handles on a running Workspace App live",
           "aliases": [],
@@ -2395,6 +2622,146 @@
               "possible_values": [],
               "default": null,
               "help": "Open handle name (or '*') that other tabs in the same workspace may post to (repeatable)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "import",
+          "about": "Preview or import a portable .domapp Workspace App package",
+          "aliases": [],
+          "args": [
+            {
+              "name": "file",
+              "positional": true,
+              "required": true,
+              "value_name": "FILE",
+              "possible_values": [],
+              "default": null,
+              "help": "Path to the .domapp archive file",
+              "aliases": []
+            },
+            {
+              "name": "launch",
+              "positional": false,
+              "required": false,
+              "value_name": "LAUNCH",
+              "possible_values": [],
+              "default": null,
+              "help": "Launch the imported app immediately into the target scope",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target app scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": false,
+              "required": false,
+              "value_name": "NEW",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional slug override for the imported app",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional workspace ID",
+              "aliases": []
+            },
+            {
+              "name": "yes",
+              "positional": false,
+              "required": false,
+              "value_name": "YES",
+              "possible_values": [],
+              "default": null,
+              "help": "Confirm and install the package (agents cannot use --yes when host commands require owner consent)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "inspect",
+          "about": "Inspect a running Workspace App's live UI as a bounded accessibility outline (read-only)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app",
+              "positional": true,
+              "required": true,
+              "value_name": "APP",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d) or unambiguous running app slug (e.g. canvas)",
+              "aliases": []
+            },
+            {
+              "name": "depth",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Maximum expanded tree depth (1..=20, default: 6)",
+              "aliases": []
+            },
+            {
+              "name": "max-lines",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Maximum outline lines / node budget (1..=500, default: 120)",
+              "aliases": []
+            },
+            {
+              "name": "within",
+              "positional": false,
+              "required": false,
+              "value_name": "SELECTOR",
+              "possible_values": [],
+              "default": null,
+              "help": "Scope snapshot to a subtree matching data-agent-id (e.g. slot-S03) or role:name (e.g. region:Timeline)",
               "aliases": []
             }
           ],
@@ -2502,6 +2869,16 @@
               "aliases": []
             },
             {
+              "name": "url",
+              "positional": false,
+              "required": false,
+              "value_name": "URL",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional page URL to open when launching a native surface app (e.g. browser)",
+              "aliases": []
+            },
+            {
               "name": "workspace",
               "positional": false,
               "required": false,
@@ -2606,9 +2983,19 @@
         },
         {
           "name": "open",
-          "about": "Open an ephemeral or saved Workspace App from a directory or local URL",
+          "about": "Open a registered Workspace App by slug (e.g. `browser`), or open a new app from a directory or local URL",
           "aliases": [],
           "args": [
+            {
+              "name": "app",
+              "positional": true,
+              "required": false,
+              "value_name": "APP_SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional registered Workspace App slug to open directly (e.g. browser)",
+              "aliases": []
+            },
             {
               "name": "backend-arg",
               "positional": false,
@@ -2660,9 +3047,29 @@
               "aliases": []
             },
             {
+              "name": "cli",
+              "positional": false,
+              "required": false,
+              "value_name": "CMD",
+              "possible_values": [],
+              "default": null,
+              "help": "CLI command agents use to drive this app (e.g. vs)",
+              "aliases": []
+            },
+            {
+              "name": "cli-help",
+              "positional": false,
+              "required": false,
+              "value_name": "CMD",
+              "possible_values": [],
+              "default": null,
+              "help": "Help command for the app CLI (e.g. \"vs --help\"; requires --cli)",
+              "aliases": []
+            },
+            {
               "name": "description",
               "positional": false,
-              "required": true,
+              "required": false,
               "value_name": "DESC",
               "possible_values": [],
               "default": null,
@@ -2692,7 +3099,7 @@
             {
               "name": "icon",
               "positional": false,
-              "required": true,
+              "required": false,
               "value_name": "ICON",
               "possible_values": [],
               "default": null,
@@ -2707,6 +3114,16 @@
               "possible_values": [],
               "default": null,
               "help": "Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)",
+              "aliases": []
+            },
+            {
+              "name": "opens",
+              "positional": false,
+              "required": false,
+              "value_name": "KIND",
+              "possible_values": [],
+              "default": null,
+              "help": "Object kind this app can open via deep links (e.g. audio-project, board; repeatable)",
               "aliases": []
             },
             {
@@ -2731,6 +3148,16 @@
               ],
               "default": null,
               "help": "Owning app scope (tab, team, or general; defaults to caller's tab for agents)",
+              "aliases": []
+            },
+            {
+              "name": "skill",
+              "positional": false,
+              "required": false,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional mem skill slug teaching agents how to drive this app (e.g. video-studio)",
               "aliases": []
             },
             {
@@ -2766,7 +3193,7 @@
             {
               "name": "title",
               "positional": false,
-              "required": true,
+              "required": false,
               "value_name": "TITLE",
               "possible_values": [],
               "default": null,
@@ -2780,7 +3207,7 @@
               "value_name": "LOCAL_URL",
               "possible_values": [],
               "default": null,
-              "help": "Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>)",
+              "help": "Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>), or page URL when opening a native surface app",
               "aliases": []
             },
             {
@@ -2794,6 +3221,16 @@
               "aliases": []
             },
             {
+              "name": "when",
+              "positional": false,
+              "required": false,
+              "value_name": "PHRASE",
+              "possible_values": [],
+              "default": null,
+              "help": "Trigger phrase describing when agents should use this app (repeatable)",
+              "aliases": []
+            },
+            {
               "name": "workspace",
               "positional": false,
               "required": false,
@@ -2801,6 +3238,98 @@
               "possible_values": [],
               "default": null,
               "help": "Optional owning workspace ID (defaults to the resolved scope's workspace)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "open-link",
+          "about": "Open or focus an installed Workspace App in scope on a specific object (delivers { object, payload } on the 'open' handle)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "handle",
+              "positional": false,
+              "required": false,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional target handle name (defaults to 'open')",
+              "aliases": []
+            },
+            {
+              "name": "object",
+              "positional": false,
+              "required": true,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target object identifier delivered to the app",
+              "aliases": []
+            },
+            {
+              "name": "payload",
+              "positional": false,
+              "required": false,
+              "value_name": "JSON",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional JSON payload delivered alongside the object",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target app scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Installed Workspace App slug to open or focus",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional workspace ID",
               "aliases": []
             }
           ],
@@ -2881,6 +3410,49 @@
           "subcommands": []
         },
         {
+          "name": "root",
+          "about": "Show or safely change the Workspace Apps folder (owner or local General on owner request)",
+          "aliases": [],
+          "args": [],
+          "subcommands": [
+            {
+              "name": "set",
+              "about": "Safely move saved apps, app data, and runtime apps to a new folder (owner or local General on owner request)",
+              "aliases": [],
+              "args": [
+                {
+                  "name": "default",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "DEFAULT",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Reset back to the default Domios data directory",
+                  "aliases": []
+                },
+                {
+                  "name": "path",
+                  "positional": true,
+                  "required": false,
+                  "value_name": "PATH",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Target folder path (resolved against current working directory; omit with --default)",
+                  "aliases": []
+                }
+              ],
+              "subcommands": []
+            },
+            {
+              "name": "show",
+              "about": "Show the current Workspace Apps folder and its subdirectories",
+              "aliases": [],
+              "args": [],
+              "subcommands": []
+            }
+          ]
+        },
+        {
           "name": "save",
           "about": "Save a running ephemeral Workspace App into the persistent global Apps catalog",
           "aliases": [],
@@ -2893,6 +3465,26 @@
               "possible_values": [],
               "default": null,
               "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            },
+            {
+              "name": "cli",
+              "positional": false,
+              "required": false,
+              "value_name": "CMD",
+              "possible_values": [],
+              "default": null,
+              "help": "CLI command agents use to drive this app (e.g. vs; omitted keeps existing)",
+              "aliases": []
+            },
+            {
+              "name": "cli-help",
+              "positional": false,
+              "required": false,
+              "value_name": "CMD",
+              "possible_values": [],
+              "default": null,
+              "help": "Help command for the app CLI (e.g. \"vs --help\"; requires --cli)",
               "aliases": []
             },
             {
@@ -2926,6 +3518,26 @@
               "aliases": []
             },
             {
+              "name": "opens",
+              "positional": false,
+              "required": false,
+              "value_name": "KIND",
+              "possible_values": [],
+              "default": null,
+              "help": "Object kinds this app can open via deep links (repeatable; omitted keeps existing)",
+              "aliases": []
+            },
+            {
+              "name": "skill",
+              "positional": false,
+              "required": false,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Mem skill slug teaching agents how to drive this app (omitted keeps existing)",
+              "aliases": []
+            },
+            {
               "name": "slug",
               "positional": false,
               "required": false,
@@ -2944,6 +3556,16 @@
               "default": null,
               "help": "Optional display title override",
               "aliases": []
+            },
+            {
+              "name": "when",
+              "positional": false,
+              "required": false,
+              "value_name": "PHRASE",
+              "possible_values": [],
+              "default": null,
+              "help": "Trigger phrases describing when agents should use this app (repeatable; omitted keeps existing)",
+              "aliases": []
             }
           ],
           "subcommands": []
@@ -2961,6 +3583,37 @@
               "possible_values": [],
               "default": null,
               "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "undock",
+          "about": "Undock a running Workspace App to a full tab or floating window",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app_id",
+              "positional": true,
+              "required": true,
+              "value_name": "APP_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d)",
+              "aliases": []
+            },
+            {
+              "name": "to",
+              "positional": false,
+              "required": false,
+              "value_name": "TARGET",
+              "possible_values": [
+                "tab",
+                "floating"
+              ],
+              "default": "tab",
+              "help": "Destination mode after undocking (tab or floating)",
               "aliases": []
             }
           ],
@@ -4199,10 +4852,350 @@
     },
     {
       "name": "canvas",
-      "about": "Canvas control commands",
+      "about": "Canvas boards (domios.canvas/2) and plan-canvas focus/filter controls",
       "aliases": [],
       "args": [],
       "subcommands": [
+        {
+          "name": "add",
+          "about": "Add an item to a Canvas board through the revisioned ops API",
+          "aliases": [],
+          "args": [
+            {
+              "name": "after",
+              "positional": false,
+              "required": false,
+              "value_name": "ABS",
+              "possible_values": [],
+              "default": null,
+              "help": "Absolute after-image path for compare items (requires --before)",
+              "aliases": []
+            },
+            {
+              "name": "before",
+              "positional": false,
+              "required": false,
+              "value_name": "ABS",
+              "possible_values": [],
+              "default": null,
+              "help": "Absolute before-image path for compare items (requires --after)",
+              "aliases": []
+            },
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "clip",
+              "positional": false,
+              "required": false,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional initial animation clip name for model3d items",
+              "aliases": []
+            },
+            {
+              "name": "h",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Item height in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "html",
+              "positional": false,
+              "required": false,
+              "value_name": "HTML",
+              "possible_values": [],
+              "default": null,
+              "help": "Sandboxed HTML markup for html items",
+              "aliases": []
+            },
+            {
+              "name": "id",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional stable item ID (1..=64 ASCII letters, digits, '_' or '-')",
+              "aliases": []
+            },
+            {
+              "name": "kind",
+              "positional": false,
+              "required": true,
+              "value_name": "KIND",
+              "possible_values": [
+                "image",
+                "html",
+                "page",
+                "document",
+                "note",
+                "audio",
+                "video",
+                "model3d",
+                "compare"
+              ],
+              "default": null,
+              "help": "Item kind (image, html, page, document, note, audio, video, model3d, compare)",
+              "aliases": []
+            },
+            {
+              "name": "label",
+              "positional": false,
+              "required": false,
+              "value_name": "L",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional short label for media or compare items",
+              "aliases": []
+            },
+            {
+              "name": "markdown",
+              "positional": false,
+              "required": false,
+              "value_name": "MD",
+              "possible_values": [],
+              "default": null,
+              "help": "Markdown body for note items",
+              "aliases": []
+            },
+            {
+              "name": "meta",
+              "positional": false,
+              "required": false,
+              "value_name": "M",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional metadata line for media or compare items",
+              "aliases": []
+            },
+            {
+              "name": "poster",
+              "positional": false,
+              "required": false,
+              "value_name": "ABS",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional absolute poster image path for video or model3d items",
+              "aliases": []
+            },
+            {
+              "name": "region",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target region ID (agents default to their own region, auto-claiming if needed)",
+              "aliases": []
+            },
+            {
+              "name": "revision",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Expected board revision (omit to fetch current revision first)",
+              "aliases": []
+            },
+            {
+              "name": "src",
+              "positional": false,
+              "required": false,
+              "value_name": "ABS",
+              "possible_values": [],
+              "default": null,
+              "help": "Absolute file path for image, page, document, audio, video, or model3d items",
+              "aliases": []
+            },
+            {
+              "name": "title",
+              "positional": false,
+              "required": false,
+              "value_name": "T",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional display title shown on the item card",
+              "aliases": []
+            },
+            {
+              "name": "w",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Item width in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "x",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Item X coordinate in canvas pixels (provide together with --y)",
+              "aliases": []
+            },
+            {
+              "name": "y",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Item Y coordinate in canvas pixels (provide together with --x)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "boards",
+          "about": "List Canvas boards visible in your scope",
+          "aliases": [],
+          "args": [
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Filter by board scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Filter by tab ID",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Filter by team ID",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "create",
+          "about": "Create a new collaborative Canvas board (domios.canvas/2)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "open",
+              "positional": false,
+              "required": false,
+              "value_name": "OPEN",
+              "possible_values": [],
+              "default": null,
+              "help": "Launch or focus the Canvas app on the created board",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target board scope (tab, team, or general; defaults to caller's Team, General, or Tab)",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "title",
+              "positional": false,
+              "required": false,
+              "value_name": "TITLE",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional board display title",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "export",
+          "about": "Export a Canvas board as a standalone domios.canvas/2 JSON file",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "out",
+              "positional": false,
+              "required": true,
+              "value_name": "ABS_PATH",
+              "possible_values": [],
+              "default": null,
+              "help": "Destination absolute path ending in .canvas.json",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
         {
           "name": "filter",
           "about": "Dim the canvas to a facet value such as area:layout",
@@ -4254,6 +5247,460 @@
               "possible_values": [],
               "default": null,
               "help": null,
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "list",
+          "about": "List items and regions on a Canvas board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "region",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Filter items by region ID",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "move",
+          "about": "Move or resize an item on a Canvas board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "h",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional new height in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "item_id",
+              "positional": true,
+              "required": true,
+              "value_name": "ITEM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target item ID",
+              "aliases": []
+            },
+            {
+              "name": "revision",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Expected board revision (omit to fetch current revision first)",
+              "aliases": []
+            },
+            {
+              "name": "w",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional new width in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "x",
+              "positional": false,
+              "required": true,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "New X coordinate in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "y",
+              "positional": false,
+              "required": true,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "New Y coordinate in canvas pixels",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "open",
+          "about": "Launch or focus the Canvas app, optionally opening a specific board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": false,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional board ID to focus in the Canvas app",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target app scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "region",
+          "about": "Claim or resize your named collaborative region on a Canvas board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "h",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Region height in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "name",
+              "positional": false,
+              "required": false,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Display name for your region (defaults to your tab title)",
+              "aliases": []
+            },
+            {
+              "name": "revision",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional optimistic-concurrency board revision check",
+              "aliases": []
+            },
+            {
+              "name": "w",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Region width in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "x",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Region X coordinate in canvas pixels (omit to auto-place)",
+              "aliases": []
+            },
+            {
+              "name": "y",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Region Y coordinate in canvas pixels (omit to auto-place)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "remove",
+          "about": "Remove an item from a Canvas board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "item_id",
+              "positional": true,
+              "required": true,
+              "value_name": "ITEM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target item ID",
+              "aliases": []
+            },
+            {
+              "name": "revision",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Expected board revision (omit to fetch current revision first)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "update",
+          "about": "Update an item's title or content on a Canvas board",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "html",
+              "positional": false,
+              "required": false,
+              "value_name": "HTML",
+              "possible_values": [],
+              "default": null,
+              "help": "Updated sandboxed HTML body for html items",
+              "aliases": []
+            },
+            {
+              "name": "item_id",
+              "positional": true,
+              "required": true,
+              "value_name": "ITEM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target item ID",
+              "aliases": []
+            },
+            {
+              "name": "markdown",
+              "positional": false,
+              "required": false,
+              "value_name": "MD",
+              "possible_values": [],
+              "default": null,
+              "help": "Updated Markdown body for note items",
+              "aliases": []
+            },
+            {
+              "name": "revision",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Expected board revision (omit to fetch current revision first)",
+              "aliases": []
+            },
+            {
+              "name": "src",
+              "positional": false,
+              "required": false,
+              "value_name": "ABS",
+              "possible_values": [],
+              "default": null,
+              "help": "Updated absolute file path for src-backed items",
+              "aliases": []
+            },
+            {
+              "name": "title",
+              "positional": false,
+              "required": false,
+              "value_name": "T",
+              "possible_values": [],
+              "default": null,
+              "help": "Updated item title",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "view",
+          "about": "Render a spatial text map of a Canvas board with detail levels and windowing",
+          "aliases": [],
+          "args": [
+            {
+              "name": "around",
+              "positional": false,
+              "required": false,
+              "value_name": "ITEM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Frame a square window centered on an item ID",
+              "aliases": []
+            },
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "detail",
+              "positional": false,
+              "required": false,
+              "value_name": "LEVEL",
+              "possible_values": [
+                "overview",
+                "layout",
+                "full"
+              ],
+              "default": "layout",
+              "help": "Detail level: overview (regions), layout (grid + legend), or full (content + owner + revision)",
+              "aliases": []
+            },
+            {
+              "name": "expand",
+              "positional": false,
+              "required": false,
+              "value_name": "CLUSTER_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Expand a merged cluster ID (for example c1) into its bounding window",
+              "aliases": []
+            },
+            {
+              "name": "max-lines",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": "60",
+              "help": "Strict maximum output lines (default: 60, minimum: 12); degrades detail instead of silent truncation",
+              "aliases": []
+            },
+            {
+              "name": "page",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "1-based spatial page index for exact disjoint pagination across items",
+              "aliases": []
+            },
+            {
+              "name": "radius",
+              "positional": false,
+              "required": false,
+              "value_name": "PX",
+              "possible_values": [],
+              "default": null,
+              "help": "Radius in canvas pixels around --around item (default: 800)",
+              "aliases": []
+            },
+            {
+              "name": "rect",
+              "positional": false,
+              "required": false,
+              "value_name": "X,Y,W,H",
+              "possible_values": [],
+              "default": null,
+              "help": "Explicit world rectangle window as X,Y,W,H (negative X/Y allowed)",
+              "aliases": []
+            },
+            {
+              "name": "region",
+              "positional": false,
+              "required": false,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Frame a named region (matches region ID or case-insensitive name)",
               "aliases": []
             }
           ],
@@ -17091,6 +18538,34 @@
           "subcommands": []
         },
         {
+          "name": "export",
+          "about": "Export an installed plugin as a portable `.dompl` package archive",
+          "aliases": [],
+          "args": [
+            {
+              "name": "id",
+              "positional": true,
+              "required": true,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Installed plugin id to export",
+              "aliases": []
+            },
+            {
+              "name": "out",
+              "positional": false,
+              "required": false,
+              "value_name": "FILE",
+              "possible_values": [],
+              "default": null,
+              "help": "Output `.dompl` file path (defaults to `./<id>.dompl` in the current directory)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "get",
           "about": "Show a plugin's agent-facing config and guidance: its config.yaml, settings schema, secret field presence, configHelp, agent verbs, agent guide, and installed/configured/reload state",
           "aliases": [],
@@ -17103,6 +18578,34 @@
               "possible_values": [],
               "default": null,
               "help": null,
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "import",
+          "about": "Preview or install a portable `.dompl` plugin package (requires explicit owner consent with `--accept`)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "accept",
+              "positional": false,
+              "required": false,
+              "value_name": "ACCEPT",
+              "possible_values": [],
+              "default": null,
+              "help": "Confirm and install the validated plugin (owner-only; agents can preview but never accept)",
+              "aliases": []
+            },
+            {
+              "name": "file",
+              "positional": true,
+              "required": true,
+              "value_name": "FILE",
+              "possible_values": [],
+              "default": null,
+              "help": "Path to the `.dompl` package file",
               "aliases": []
             }
           ],
@@ -17996,7 +19499,7 @@
               "value_name": "TARGET",
               "possible_values": [],
               "default": null,
-              "help": "Explicit consumer: vault:<NAME>, provider-login:<tab>, or provider-key:<provider>",
+              "help": "Explicit consumer: vault:<NAME>, provider-login:<tab>, provider-key:<provider>, or plugin-input:<plugin-id>:<slot>",
               "aliases": []
             },
             {

@@ -1,7 +1,7 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useEffect, useRef, useState } from "react";
-import { Box, ChevronDown, ChevronRight, Columns2, FileCode, FileText, Film, FolderOpen, Image, LayoutDashboard, Table2, Volume2 } from "lucide-react";
-import { ChatBlockHostProvider, LocalArtifactScope, RichMarkdown, localArtifactOpeningAvailable, openLocalArtifact } from "@codeterm/chat-ui";
+import { Box, ChevronDown, ChevronRight, Columns2, FileCode, FileText, Film, FolderOpen, Image, Table2, Volume2 } from "lucide-react";
+import { CanvasGlyph, ChatBlockHostProvider, LocalArtifactScope, RichMarkdown, localArtifactOpeningAvailable, openLocalArtifact } from "@codeterm/chat-ui";
 import { formatCompact } from "../../lib/formatCompact";
 import { planSidePanelStore, usePlanSidePanelEntry } from "../Canvas/planSidePanelStore";
 import type { ChatDocument } from "./chatDocuments";
@@ -27,7 +27,7 @@ export function DocumentsButton({ tabId }: { tabId: string }) {
   </button>;
 }
 
-const DOCUMENT_ICON = { image: Image, audio: Volume2, video: Film, model3d: Box, compare: Columns2, page: FileCode, document: FileText, canvas: LayoutDashboard } as const;
+const DOCUMENT_ICON = { image: Image, audio: Volume2, video: Film, model3d: Box, compare: Columns2, page: FileCode, document: FileText, canvas: CanvasGlyph } as const;
 
 function documentTitle(document: ChatDocument): string {
   return `${document.path}${document.shownAt == null ? "" : `\nLast shown: ${new Date(document.shownAt).toLocaleString()}`}`;

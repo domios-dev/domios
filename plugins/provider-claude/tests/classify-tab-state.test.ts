@@ -302,5 +302,115 @@ console.log("\n--- filled composer under angle-bracket history is not a live men
   );
 }
 
+console.log("\n--- first-run & mid-session prompts (theme, security notes, login, oauth, session expired) ---\n");
+{
+  const themeScreen = [
+    "Choose the text style that looks best with your terminal:",
+    "To change this later, run /theme",
+    "",
+    "❯ 1. Dark mode ✔",
+    "  2. Light mode",
+    "  3. Dark mode (colorblind-friendly)",
+    "",
+    "╭────────────────────────╮",
+    "│ Preview text           │",
+    "╰────────────────────────╯",
+  ].join("\n");
+  const rTheme = classify(plugin, themeScreen);
+  eq(rTheme?.state, "clarifying_question", "first-run theme picker with preview classifies as clarifying_question");
+  assertSingleInputSurface(rTheme, "clarifying_question", "first-run theme picker");
+
+  const securityNotes = [
+    "Security notes:",
+    "",
+    "1. Claude can make mistakes.",
+    "2. Only use Claude Code with code you trust.",
+    "",
+    "Press Enter to continue",
+  ].join("\n");
+  const rSec = classify(plugin, securityNotes);
+  eq(rSec?.state, "clarifying_question", "security notes Press Enter to continue classifies as clarifying_question");
+  assertSingleInputSurface(rSec, "clarifying_question", "security notes");
+  assertNoInputRequest(classify(plugin, `${securityNotes}\n❯ `), "security notes with live composer does not fire");
+
+  const loginMethod = [
+    "Select login method:",
+    "",
+    "❯ 1. Claude account with subscription",
+    "  2. Anthropic Console account",
+  ].join("\n");
+  const rLogin = classify(plugin, loginMethod);
+  eq(rLogin?.state, "waiting_on_auth", "login method classifies as waiting_on_auth");
+  assertSingleInputSurface(rLogin, "auth_prompt", "login method");
+
+  const sessionExpired = [
+    "Your session expired. Sign in again to continue.",
+    "",
+    "❯ 1. Claude account with subscription",
+    "  2. Anthropic Console account",
+    "",
+    "Enter to confirm",
+  ].join("\n");
+  const rExpired = classify(plugin, sessionExpired);
+  eq(rExpired?.state, "waiting_on_auth", "mid-session expired classifies as waiting_on_auth");
+  assertSingleInputSurface(rExpired, "auth_prompt", "mid-session expired");
+
+  const oauthPaste = [
+    "Browser didn't open? Use the url below to sign in (c to copy)",
+    "https://claude.ai/oauth/authorize?code_challenge=abc",
+    "Paste code here if prompted >",
+  ].join("\n");
+  const rOauth = classify(plugin, oauthPaste);
+  eq(rOauth?.state, "waiting_on_auth", "OAuth paste screen classifies as waiting_on_auth");
+  assertSingleInputSurface(rOauth, "auth_prompt", "OAuth paste screen");
+}
+
+{
+  // Real Claude v2.1.334 unnumbered first-run theme picker + mid-session /theme after scrollback composer.
+  const firstRunUnnumberedTheme = [
+    "Welcome to Claude Code v2.1.334",
+    " Let's get started.",
+    "",
+    " Choose the text style that looks best with your terminal",
+    " To change this later, run /theme",
+    "",
+    " ❯ ✔ Auto (match terminal)",
+    "     Dark mode",
+    "     Light mode",
+    "     Dark mode (colorblind-friendly)",
+    "",
+    " ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "  1  function greet() {}",
+    " ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "  Syntax theme: Monokai Extended (ctrl+t to disable)",
+  ].join("\n");
+  const r = classify(plugin, firstRunUnnumberedTheme);
+  eq(r?.state, "clarifying_question", "v2.1.334 unnumbered theme picker classifies as clarifying_question");
+  assertSingleInputSurface(r, "clarifying_question", "v2.1.334 unnumbered theme picker");
+
+  const midSessionTheme = [
+    "✻ Baked for 3s · done 19:43",
+    "",
+    "❯ /theme",
+    "",
+    "────────────────────────────────────────────",
+    "  Theme",
+    "  Choose the text style that looks best with your terminal",
+    "",
+    "      Auto (match terminal)",
+    "  ❯ ✔ Dark mode",
+    "      Light mode",
+    "      Dark mode (colorblind-friendly)",
+    "",
+    "  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "   Syntax theme: Monokai Extended (ctrl+t to disable)",
+    "",
+    "  Enter to select · Esc to cancel",
+  ].join("\n");
+  const rMid = classify(plugin, midSessionTheme);
+  eq(rMid?.state, "clarifying_question", "mid-session /theme after scrollback prompt classifies as clarifying_question");
+  assertSingleInputSurface(rMid, "clarifying_question", "mid-session /theme");
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

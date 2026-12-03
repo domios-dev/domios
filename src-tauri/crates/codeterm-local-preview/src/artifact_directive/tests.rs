@@ -299,30 +299,6 @@ fn canvas_src_tags_are_file_cards_that_keep_their_view_through_mesh_rewrites() {
 }
 
 #[test]
-fn canvas_write_back_never_adds_a_file_the_author_did_not_reference() {
-    let none = std::collections::HashSet::new();
-    let current = r#"{"format":"domios.canvas/1","items":[{"id":"a","kind":"image","src":"/work/a.png"},{"id":"n","kind":"note","markdown":"x"}]}"#;
-    let moved = r#"{"format":"domios.canvas/1","items":[{"id":"a","kind":"image","src":"/work/a.png","x":10,"y":20},{"id":"n","kind":"note","markdown":"y"},{"id":"m","kind":"note","markdown":""}]}"#;
-    assert_eq!(canvas_write_permitted(current, moved, &none), Ok(()));
-    let removed =
-        r#"{"format":"domios.canvas/1","items":[{"id":"n","kind":"note","markdown":"x"}]}"#;
-    assert_eq!(canvas_write_permitted(current, removed, &none), Ok(()));
-    let added = r#"{"format":"domios.canvas/1","items":[{"id":"a","kind":"image","src":"/work/a.png"},{"id":"b","kind":"document","src":"/home/me/.ssh/config"}]}"#;
-    assert_eq!(
-        canvas_write_permitted(current, added, &none),
-        Err("Canvas edits cannot add files")
-    );
-    assert_eq!(
-        canvas_write_permitted(current, r#"{"items":[]}"#, &none),
-        Err("Canvas edit is not a valid canvas")
-    );
-    assert_eq!(
-        canvas_write_permitted("{", moved, &none),
-        Err("Canvas file is not a valid canvas")
-    );
-}
-
-#[test]
 fn canvas_files_need_the_format_header_first_and_a_known_major_version() {
     let items = r#""items":[{"kind":"image","src":"/work/a.png"}]"#;
     assert_eq!(
@@ -331,15 +307,18 @@ fn canvas_files_need_the_format_header_first_and_a_known_major_version() {
         )),
         Some(vec!["/work/a.png".to_string()])
     );
-    assert!(canvas_file_paths(&format!(r#"{{"format":"domios.canvas/1.4",{items}}}"#)).is_some());
+    assert!(canvas_file_paths(&format!(r#"{{"format":"domios.canvas/2.4",{items}}}"#)).is_some());
+    assert!(canvas_file_paths(r#"{"format":"domios.canvas/2","revision":2,"regions":[{"id":"r1","name":"UI","owner_tab_id":"t1","owner_label":"Milo","x":0,"y":0,"w":400,"h":300}],"items":[{"id":"i1","kind":"image","src":"/work/a.png","region":"r1","author":{"tab_id":"t1","label":"Milo"}}]}"#).is_some());
     for refused in [
         format!("{{{items}}}"),
-        format!(r#"{{{items},"format":"domios.canvas/1"}}"#),
-        format!(r#"{{"format":"domios.canvas/2",{items}}}"#),
-        format!(r#"{{"format":"domios.canvas/1.",{items}}}"#),
-        format!(r#"{{"format":"canvas/1",{items}}}"#),
-        format!(r#"{{"format":1,{items}}}"#),
-        format!(r#"{{"format":"domios.canvas/1","extra":true,{items}}}"#),
+        format!(r#"{{{items},"format":"domios.canvas/2"}}"#),
+        format!(r#"{{"format":"domios.canvas/1",{items}}}"#),
+        format!(r#"{{"format":"domios.canvas/1.4",{items}}}"#),
+        format!(r#"{{"format":"domios.canvas/99",{items}}}"#),
+        format!(r#"{{"format":"domios.canvas/2.",{items}}}"#),
+        format!(r#"{{"format":"canvas/2",{items}}}"#),
+        format!(r#"{{"format":2,{items}}}"#),
+        format!(r#"{{"format":"domios.canvas/2","extra":true,{items}}}"#),
     ] {
         assert_eq!(canvas_file_paths(&refused), None, "{refused}");
     }

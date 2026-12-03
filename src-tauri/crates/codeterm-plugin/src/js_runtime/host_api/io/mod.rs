@@ -200,7 +200,7 @@ fn execute(
     if !codeterm_decision::physical::effects_allowed()
         && matches!(
             &request,
-            ExecClose { .. } | FetchStreamPoll { .. } | FetchStreamClose { .. }
+            ExecClose { .. } | ExecWrite { .. } | FetchStreamPoll { .. } | FetchStreamClose { .. }
         )
     {
         return Err("effect job unavailable during observation".into());
@@ -228,6 +228,13 @@ fn execute(
                 .map_err(|error| error.to_string())?;
             host_exec::close_owned(sandbox.plugin_id(), &job);
             Ok(Value::Null)
+        }
+        ExecWrite { id, data, close } => {
+            operation
+                .begin_effect()
+                .map_err(|error| error.to_string())?;
+            let result = host_exec::write_owned(sandbox.plugin_id(), &id, &data, close);
+            serde_json::to_value(result).map_err(|error| Failure::from(error.to_string()))
         }
         FetchStreamPoll { job } => {
             operation

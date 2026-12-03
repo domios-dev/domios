@@ -401,13 +401,7 @@ async fn managed_backend_lifecycle_proxy_reload_save_launch_and_teardown() {
             &opened.app_id,
             SaveWorkspaceAppRequest {
                 slug: "pc-monitor".into(),
-                title: None,
-                description: None,
-                icon: None,
-                open_handles: None,
-                bundled_by_team: None,
-                backend: None,
-                watch_path: None,
+                ..Default::default()
             },
         )
         .expect("save app with backend");
@@ -447,6 +441,7 @@ async fn managed_backend_lifecycle_proxy_reload_save_launch_and_teardown() {
                 workspace_id: Some(ws_launch),
                 scope: Some(AppScope::General),
                 slug: "pc-monitor".into(),
+                url: None,
             },
             7686,
         )
@@ -800,6 +795,7 @@ async fn open_save_slug_upgrades_in_place_and_hot_reloads_all_running_instances(
                 workspace_id: Some(ws_proj_c),
                 scope: Some(AppScope::Team { team_id: team_c }),
                 slug: "pc-monitor".into(),
+                url: None,
             },
             7686,
         )
@@ -1079,9 +1075,7 @@ async fn save_over_existing_slug_fans_out_reload_and_restarts_sibling_backend() 
                 description: Some("Upgraded Office v2".into()),
                 icon: Some("rocket".into()),
                 open_handles: Some(vec!["status".into()]),
-                bundled_by_team: None,
-                backend: None,
-                watch_path: None,
+                ..Default::default()
             },
         )
     })

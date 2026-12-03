@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "1.14.43",
+  "version": "1.14.46",
   "minCodeterm": "1.23.3",
   "hostApi": 2,
   "accounts": {
@@ -331,10 +331,11 @@
       "model": {
         "command": "/model",
         "confirmation": "(?i)^Set model to `?(?:{model}|{display_name})(?: [^`\\r\\n]+)?`? for this session only(?:$|[^a-z0-9_-])",
+        "failure": "(?i)^(?:Kept model as .+|Set model to .+|Couldn't switch model:.+|Model switch cancelled|The model changed while you were confirming.+|Kept the model .+|Kept the workspace[’']s current model|No response from the cloud session.+|Cloud session couldn't switch to .+)$",
         "picker": {
-          "screenRegex": "(?m)^\\s*Select model\\s*$[\\s\\S]*^\\s*(?:Enter to set as default · s to use this session only|(?:←/→ to adjust · )?s to use this session only · Enter to save) · Esc to cancel[^\\S\\r\\n]*\\r?$",
-          "selectedRegex": "(?m)^\\s*❯\\s*(?P<position>\\d+)\\.\\s+[^\\r\\n]+\\r?$",
-          "targetRegex": "(?im)^\\s*(?:❯\\s*)?(?P<position>\\d+)\\.\\s+(?P<label>{display_name}|{model})(?:\\s*[✓✔])?(?:\\s+[^\\r\\n]+)?\\r?$",
+          "screenRegex": "(?m)^\\s*Select model\\s*$[\\s\\S]*^\\s*(?:Enter to set as default · s to use this session only|(?:←/→ to adjust · )?s to use this session only · (?:/ to search · )?Enter to (?:save|confirm)) · Esc to cancel[^\\S\\r\\n]*\\r?$",
+          "selectedRegex": "(?m)^\\s*[❯>]\\s*(?P<position>\\d+)\\.\\s+[^\\r\\n]+\\r?$",
+          "targetRegex": "(?im)^\\s*(?:[❯>]\\s*)?(?P<position>\\d+)\\.\\s+(?P<label>{display_name}|{model})(?:\\s*[✓✔√])?(?:\\s{2,}[^\\r\\n]*|\\s*·[^\\r\\n]*|\\s*)\\r?$",
           "position": "number",
           "previousKey": "\u001b[A",
           "nextKey": "\u001b[B",

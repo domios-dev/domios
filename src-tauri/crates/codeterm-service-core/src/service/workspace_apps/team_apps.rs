@@ -9,6 +9,7 @@ use std::time::Duration;
 use wait_timeout::ChildExt;
 
 use super::backend::ManagedBackend;
+use super::core_apps;
 use super::plugin_apps;
 use super::registry::{emit_apps_changed, new_app_id, now_epoch_ms, WorkspaceAppsRegistry};
 use super::store;
@@ -18,8 +19,9 @@ use super::types::{
 };
 use super::validation::{
     is_windows_reserved_name, normalize_title, resolve_safe_file, validate_backend_spec,
-    validate_entry, validate_open_handles, validate_required_description, validate_required_icon,
-    validate_slug,
+    validate_cli_spec, validate_entry, validate_open_handles, validate_opens,
+    validate_optional_skill, validate_required_description, validate_required_icon, validate_slug,
+    validate_when,
 };
 use crate::service::team_template_payload::domios_apps::validate_setup_spec;
 use crate::service::team_template_payload::{AppSetupSpec, TeamBundledAppSpec};
@@ -29,17 +31,17 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_SETUP_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_SLUG_LEN: usize = 64;
 
-struct StagingGuard {
+pub(super) struct StagingGuard {
     path: PathBuf,
     armed: bool,
 }
 
 impl StagingGuard {
-    fn new(path: PathBuf) -> Self {
+    pub(super) fn new(path: PathBuf) -> Self {
         Self { path, armed: true }
     }
 
-    fn disarm(&mut self) {
+    pub(super) fn disarm(&mut self) {
         self.armed = false;
     }
 }
@@ -351,11 +353,14 @@ pub(crate) fn run_bundled_app_setup_with_timeout(
     Ok(())
 }
 
-fn run_bundled_app_setup(app_dir: &Path, setup: &AppSetupSpec) -> Result<(), WorkspaceAppError> {
+pub(super) fn run_bundled_app_setup(
+    app_dir: &Path,
+    setup: &AppSetupSpec,
+) -> Result<(), WorkspaceAppError> {
     run_bundled_app_setup_with_timeout(app_dir, setup, SETUP_TIMEOUT)
 }
 
-fn safe_stage_path(root: &Path, relative: &str) -> Result<PathBuf, WorkspaceAppError> {
+pub(crate) fn safe_stage_path(root: &Path, relative: &str) -> Result<PathBuf, WorkspaceAppError> {
     if relative.is_empty()
         || relative.starts_with('/')
         || relative.ends_with('/')
@@ -438,6 +443,7 @@ fn resolve_bundled_slug(
     team_id: &str,
     requested_slug: &str,
 ) -> Result<(String, Option<SavedWorkspaceApp>), WorkspaceAppError> {
+    core_apps::forbid_core_mutation(requested_slug, "overwrite")?;
     if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, requested_slug) {
         return Err(WorkspaceAppError::AppBundledWithPlugin {
             bundled_by_plugin: desc.plugin_id,
@@ -460,6 +466,7 @@ fn resolve_bundled_slug(
     }
 
     let candidate = disambiguated_team_slug(requested_slug, team_id)?;
+    core_apps::forbid_core_mutation(&candidate, "overwrite")?;
     if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, &candidate) {
         return Err(WorkspaceAppError::AppBundledWithPlugin {
             bundled_by_plugin: desc.plugin_id,
@@ -587,13 +594,14 @@ impl WorkspaceAppsRegistry {
         for backend in backends {
             backend.stop();
         }
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
         for dir in ephemeral_dirs {
-            store::cleanup_ephemeral_dir(&svc.agent_pad_data_dir, &dir);
+            store::cleanup_ephemeral_dir(apps_paths.root(), &dir);
         }
         for id in &closed_ids {
             self.persist_delete(svc, id);
         }
-        let cleaned = cleanup_team_bundled_apps(&svc.agent_pad_data_dir, team_id)?;
+        let cleaned = cleanup_team_bundled_apps(apps_paths.root(), team_id)?;
         for ws_id in workspaces {
             emit_apps_changed(svc, &ws_id);
         }
@@ -616,6 +624,10 @@ impl WorkspaceAppsRegistry {
         let icon = validate_required_icon(Some(spec.icon.clone()))?;
         let entry = validate_entry(&spec.entry)?;
         let open_handles = validate_open_handles(&spec.open_handles)?;
+        let opens = validate_opens(&spec.opens)?;
+        let when = validate_when(&spec.when)?;
+        let cli = spec.cli.as_ref().map(validate_cli_spec).transpose()?;
+        let skill = validate_optional_skill(spec.skill.clone())?;
         let backend = spec
             .backend
             .as_ref()
@@ -628,7 +640,8 @@ impl WorkspaceAppsRegistry {
             .transpose()
             .map_err(WorkspaceAppError::BadRequest)?;
 
-        let data_dir = &svc.agent_pad_data_dir;
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
+        let data_dir = apps_paths.root();
         let (effective_slug, existing) = resolve_bundled_slug(svc, data_dir, team_id, &spec.slug)?;
 
         if files.len() > store::MAX_SAVE_FILES {
@@ -703,9 +716,14 @@ impl WorkspaceAppsRegistry {
             team_id: team_id.to_string(),
         };
         let now = now_epoch_ms();
-        let (saved_id, created_at, mut installed_scopes) = match existing {
-            Some(app) => (app.id, app.created_at, app.installed_scopes),
-            None => (new_app_id(), now, Vec::new()),
+        let (saved_id, created_at, mut installed_scopes, revision) = match existing {
+            Some(app) => (
+                app.id,
+                app.created_at,
+                app.installed_scopes,
+                app.revision.max(1).saturating_add(1),
+            ),
+            None => (new_app_id(), now, Vec::new(), 1),
         };
         if !installed_scopes.contains(&team_scope) {
             installed_scopes.push(team_scope.clone());
@@ -721,10 +739,20 @@ impl WorkspaceAppsRegistry {
             bundled_by_team: Some(team_id.to_string()),
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            core: false,
+            audience: None,
             title,
             description,
             icon,
             open_handles,
+            opens,
+            embeds: Vec::new(),
+            when,
+            cli,
+            skill,
+            forked_from: None,
+            imported_from: None,
+            revision,
             source: WorkspaceAppSource::Dir {
                 path: clean_display_path(&saved_dir),
                 entry: entry.clone(),
@@ -795,6 +823,7 @@ impl WorkspaceAppsRegistry {
                         workspace_id: (!workspace_id.is_empty()).then_some(workspace_id),
                         scope: Some(team_scope),
                         slug: saved_app.slug.clone(),
+                        url: None,
                     },
                     0,
                 )?;

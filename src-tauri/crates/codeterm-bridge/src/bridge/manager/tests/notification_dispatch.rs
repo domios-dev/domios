@@ -161,14 +161,6 @@ impl crate::ports::BridgeTabPort for NotificationBridgeTab {
             .push((receipt.clone(), locator.to_string()));
     }
 
-    fn telegram_token(&self) -> Option<String> {
-        None
-    }
-
-    fn telegram_token_path(&self) -> std::path::PathBuf {
-        std::path::PathBuf::new()
-    }
-
     fn threads(&self) -> Arc<crate::bridge::threads::ThreadService> {
         self.threads.clone()
     }

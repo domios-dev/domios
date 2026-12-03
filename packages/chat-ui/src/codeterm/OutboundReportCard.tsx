@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { usePersistedRowUiState } from "../chatRowUiState";
 import { Send } from "lucide-react";
 import { InboundActivityCard } from "./InboundActivityCard";
 import type { OpenPlan, ResolvedChatPlanRef } from "./LinkedText";
@@ -40,7 +40,11 @@ interface Props {
 }
 
 export function OutboundReportCard({ report, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, defaultExpanded = false }: Props) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [expanded, setExpanded] = usePersistedRowUiState<boolean>(
+    `outboundReport:${report.reportId}`,
+    defaultExpanded,
+    report.reportId ? `outboundReport:${report.reportId}` : undefined,
+  );
   const outcome = report.taskOutcome;
   const chips = [reportVerdict(report.status, outcome), shortSha(report.sha)]
     .filter((value): value is string => Boolean(value));

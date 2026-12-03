@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DsCanvas } from "@codeterm/chat-core";
 import { readThemeVars } from "../HtmlPreviewBlock";
+import { CanvasRegionsLayer } from "./CanvasRegionsLayer";
 import { CanvasItemView } from "./canvasItems";
 import { CanvasViewer } from "./CanvasViewer";
-import type { CanvasEditor } from "./canvasEditing";
 import { useVisibleIds } from "./useVisibleIds";
 import { CANVAS_INLINE_HEIGHT, canvasViewTarget, chooseLiveFrames, fitPreview, isLiveFrameItem, layoutCanvas } from "./canvasBlockModel";
 
 const DOTTED_GROUND = {
   backgroundColor: "var(--ct-bg)",
-  backgroundImage: "radial-gradient(circle, color-mix(in srgb, var(--ct-accent) 25%, transparent) 1px, transparent 1px)",
-  backgroundSize: "24px 24px",
+  backgroundImage: "radial-gradient(circle, color-mix(in srgb, var(--ct-fg) 10%, transparent) 0.85px, transparent 1.3px)",
+  backgroundSize: "32px 32px",
 };
 
 function usePreviewWidth() {
@@ -29,10 +29,12 @@ function usePreviewWidth() {
   return { ref, width };
 }
 
-/** The static preview; a file canvas adds its source path, a named view and, for its owner, an editor. */
-export function CanvasPreview({ canvas, view, editor, fullscreenRequest = 0, details, notice, onOpen }: {
-  canvas: DsCanvas; view?: string; editor?: CanvasEditor; fullscreenRequest?: number; onOpen?: () => void; details?: string;
-  /** A quiet sentence the opened canvas shows under its header, such as a file error over the last good board. */
+/** Static inline preview for a read-only chat `<ds-canvas>` that opens into `CanvasViewer`. */
+export function CanvasPreview({ canvas, view, fullscreenRequest = 0, notice, onOpen }: {
+  canvas: DsCanvas;
+  view?: string;
+  fullscreenRequest?: number;
+  onOpen?: () => void;
   notice?: { text: string; reason?: string };
 }) {
   const layout = useMemo(() => layoutCanvas(canvas), [canvas]);
@@ -47,7 +49,12 @@ export function CanvasPreview({ canvas, view, editor, fullscreenRequest = 0, det
   const fit = fitPreview(viewBounds ?? layout.bounds, width, CANVAS_INLINE_HEIGHT);
   const onScreen = !open && width > 0 && isVisible("preview");
   const live = chooseLiveFrames(layout.items.filter((placed) => isLiveFrameItem(placed.item)).map((placed) => ({ id: placed.item.id, visible: onScreen })), null);
-  const items = layout.items.map((placed) => <CanvasItemView key={placed.item.id} placed={placed} live={live.has(placed.item.id)} interactive={false} theme={theme} />);
+  const items = (
+    <>
+      <CanvasRegionsLayer regions={canvas.regions} />
+      {layout.items.map((placed) => <CanvasItemView key={placed.item.id} placed={placed} live={live.has(placed.item.id)} interactive={false} theme={theme} />)}
+    </>
+  );
   const title = canvas.title || "Canvas";
   const count = `${layout.items.length} ${layout.items.length === 1 ? "item" : "items"}`;
   return (
@@ -69,9 +76,8 @@ export function CanvasPreview({ canvas, view, editor, fullscreenRequest = 0, det
         <span className="min-w-0 truncate" style={{ color: "var(--ct-fg)" }}>{title}</span>
         <span aria-hidden>·</span>
         <span className="shrink-0">{count}</span>
-        {details && <details data-canvas-details="" className="min-w-0 opacity-80"><summary className="cursor-pointer select-none">Details</summary><p className="m-0 mt-1 break-words">{details}</p></details>}
       </figcaption>
-      {open && <CanvasViewer canvas={canvas} layout={layout} title={title} view={view} editor={editor} notice={notice} anchorRef={ref} onClose={() => setOpen(false)} />}
+      {open && <CanvasViewer canvas={canvas} layout={layout} title={title} view={view} notice={notice} anchorRef={ref} onClose={() => setOpen(false)} />}
     </figure>
   );
 }

@@ -145,4 +145,12 @@ describe("detached reader on the frozen bottom edge", () => {
     expect(rendered().slice(-1)[0]).toBe("m-19");
     expect(journal).not.toHaveBeenCalled();
   });
+
+  it("keeps handleContentLayout and followSend reference-stable when new messages arrive", async () => {
+    const beforeLayout = hook.handleContentLayout;
+    const beforeFollow = hook.followSend;
+    await act(async () => setAll(items(25)));
+    expect(hook.handleContentLayout).toBe(beforeLayout);
+    expect(hook.followSend).toBe(beforeFollow);
+  });
 });

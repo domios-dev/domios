@@ -104,7 +104,9 @@ mod tab_input_policy;
 pub use paired_planner::{bind_pending_paired_planner, tab_has_pending_paired_planner};
 pub mod orchestrator;
 pub mod ordered_actions;
+pub mod package_container;
 pub mod parked_user_delivery;
+pub mod plugin_packages;
 pub mod post_update;
 pub mod process_tree;
 pub mod prompt_resolution;
@@ -370,7 +372,10 @@ pub use plan_authority::{
 };
 pub use session_binding_state::SessionBindingState;
 pub use spawn_params::starter_prompt_for_role;
-pub use tab::{normalize_tab_description, task_tab_description, MAX_TAB_DESCRIPTION_CHARS};
+pub use tab::{
+    normalize_tab_description, sanitize_auto_tab_description, task_tab_description,
+    MAX_TAB_DESCRIPTION_CHARS,
+};
 pub use tab_budget::{evaluate_tab_budget, TabBudgetLevel, TabBudgetNotice};
 pub use team_core::TeamMutationCaller;
 pub use team_core::TeamPlanError;
@@ -464,6 +469,10 @@ pub struct ServiceContext {
 pub type ServiceState = Arc<ServiceContext>;
 
 impl ServiceContext {
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.agent_pad_data_dir
+    }
+
     pub fn weak_self(&self) -> std::sync::Weak<Self> {
         self.try_ext::<std::sync::Weak<Self>>()
             .cloned()

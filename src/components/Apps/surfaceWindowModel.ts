@@ -1,21 +1,16 @@
 import {
   clampFloatingRect,
   clampFloatingRectForAnchor,
-  clampSplitWidth,
   computeFlushFloatingRect,
-  DEFAULT_SPLIT_WIDTH,
   DEFAULT_VIEWPORT,
   defaultFloatingRect,
   equalDockedRatios,
   FLOATING_BASE_Z_INDEX,
   FLOATING_MAX_Z_INDEX,
   isStickyEdgeAnchor,
-  MAX_DOCKED_RIGHT_SURFACES,
   MAX_PERSISTED_SURFACE_LAYOUTS,
-  normalizeDockedRatios,
   removeDockedKeys,
   removeRatioAt,
-  resizeDockedStackRatios,
   shellBoundsFromViewport,
   type DetachedSurfaceBounds,
   type FloatingSurfaceRect,
@@ -24,8 +19,35 @@ import {
   type StickyEdgeAnchor,
   type ViewportSize,
 } from "./surfaceWindowGeometry";
+import {
+  clampBottomRowHeight,
+  clampRightColWidth,
+  clampTopHeight,
+  cloneDockZones,
+  createEmptyDockZones,
+  DOCK_ZONES,
+  findSurfaceZone,
+  isDockZone,
+  normalizeZoneRatios,
+  resizeZoneRatios,
+  ZONE_MAX_SURFACES,
+  type DockPlacementAction,
+  type DockPlacementActor,
+  type DockZone,
+  type DockZonesMap,
+  type OuterDividerTrack,
+  type UndockTarget,
+} from "./dockZoneModel";
+import {
+  hasAnyZoneContent,
+  resolvePersistedSurfaceRef,
+  type PersistedDockLayout,
+} from "./surfaceWindowPersistence";
 
 export * from "./surfaceWindowGeometry";
+export * from "./dockZoneModel";
+export * from "./surfaceWindowPersistence";
+export * from "./surfaceWindowPlacement";
 
 export type SurfaceKind = "app" | "tab";
 export type SurfaceWindowMode = "full" | "docked" | "floating" | "detached";
@@ -44,6 +66,7 @@ export interface SurfaceWindowEntry {
   appId?: string;
   workspaceId: string;
   mode: SurfaceWindowMode;
+  dockZone?: DockZone;
   floating: FloatingWindowState;
   edgeAnchor: StickyEdgeAnchor | null;
   updatedAt: number;
@@ -51,49 +74,33 @@ export interface SurfaceWindowEntry {
 
 export type WorkspaceAppWindowEntry = SurfaceWindowEntry;
 
-export interface PersistedDockedSurfaceItem {
-  surfaceKind?: SurfaceKind;
-  surfaceId?: string;
-  appId?: string;
+export interface DockPlacementEventRecord {
+  action: DockPlacementAction;
+  appId: string;
   workspaceId: string;
-}
-
-export interface PersistedDockedStack {
-  order: PersistedDockedSurfaceItem[];
-  ratios?: number[];
-}
-
-export interface PersistedSurfaceWindowEntry {
-  surfaceKind: SurfaceKind;
-  surfaceId: string;
-  appId?: string;
-  workspaceId: string;
-  mode: SurfaceWindowMode;
-  floating: FloatingSurfaceRect;
-  edgeAnchor: StickyEdgeAnchor | null;
-  updatedAt: number;
-}
-
-export type PersistedAppWindowEntry = PersistedSurfaceWindowEntry;
-
-export interface PersistedWindowLayout {
-  entries: PersistedSurfaceWindowEntry[];
+  zone?: DockZone;
+  target?: UndockTarget;
+  actor: DockPlacementActor;
+  callerTabId?: string | null;
+  reopenedCollapsed: boolean;
+  ts: number;
 }
 
 export interface SurfaceWindowState {
   entries: Record<string, SurfaceWindowEntry>;
-  dockedRightOrder: string[];
-  dockedRightRatios: number[];
+  zones: DockZonesMap;
+  zonesByWorkspace: Record<string, DockZonesMap>;
+  activeWorkspaceId: string;
   detachedBounds: Record<string, DetachedSurfaceBounds>;
-  splitWidth: number;
   nextZIndex: number;
+  lastPlacementEvent: DockPlacementEventRecord | null;
 }
 
 export type WorkspaceAppWindowState = SurfaceWindowState;
 
+const DEFAULT_WORKSPACE_KEY = "__default__";
 const TAB_SURFACE_KEY_PREFIX = "tab:";
 const VALID_SURFACE_KINDS = new Set<string>(["app", "tab"]);
-const VALID_WINDOW_MODES = new Set<string>(["full", "docked", "floating", "detached"]);
 
 let logicalClock = 1;
 function nextTimestamp(explicitNow?: number): number {
@@ -104,6 +111,11 @@ function nextTimestamp(explicitNow?: number): number {
   const now = Date.now();
   logicalClock = Math.max(logicalClock + 1, now);
   return logicalClock;
+}
+
+function workspaceSlotKey(workspaceId: string | null | undefined): string {
+  const trimmed = workspaceId?.trim();
+  return trimmed ? trimmed : DEFAULT_WORKSPACE_KEY;
 }
 
 export function isSurfaceKind(value: unknown): value is SurfaceKind {
@@ -137,6 +149,7 @@ function buildSurfaceEntry(input: {
   surface: SurfaceRef;
   workspaceId: string;
   mode: SurfaceWindowMode;
+  dockZone?: DockZone;
   floating: FloatingWindowState;
   edgeAnchor: StickyEdgeAnchor | null;
   updatedAt: number;
@@ -146,6 +159,7 @@ function buildSurfaceEntry(input: {
     surfaceId: input.surface.id,
     workspaceId: input.workspaceId,
     mode: input.mode,
+    ...(input.mode === "docked" && input.dockZone ? { dockZone: input.dockZone } : {}),
     floating: input.floating,
     edgeAnchor: input.edgeAnchor,
     updatedAt: input.updatedAt,
@@ -154,26 +168,6 @@ function buildSurfaceEntry(input: {
     entry.appId = input.surface.id;
   }
   return entry;
-}
-
-function resolvePersistedSurfaceRef(candidate: Record<string, unknown>): SurfaceRef | null {
-  let kind: SurfaceKind;
-  if (candidate.surfaceKind === undefined) {
-    kind = "app";
-  } else if (isSurfaceKind(candidate.surfaceKind)) {
-    kind = candidate.surfaceKind;
-  } else {
-    return null;
-  }
-
-  const rawId =
-    typeof candidate.surfaceId === "string" && candidate.surfaceId
-      ? candidate.surfaceId
-      : kind === "app" && typeof candidate.appId === "string" && candidate.appId
-        ? candidate.appId
-        : "";
-  if (!rawId) return null;
-  return { kind, id: rawId };
 }
 
 export function getSurfaceEntry(
@@ -190,145 +184,12 @@ export function listSurfaceEntriesByKind(
   return Object.values(state.entries).filter((entry) => entry.surfaceKind === kind);
 }
 
-export function parsePersistedDockedStack(raw: unknown): PersistedDockedStack | null {
-  if (!raw || typeof raw !== "object") return null;
-  const obj = raw as Record<string, unknown>;
-  if (!Array.isArray(obj.order)) return null;
-  const order: PersistedDockedSurfaceItem[] = [];
-  const seen = new Set<string>();
-  for (const item of obj.order) {
-    if (!item || typeof item !== "object") continue;
-    const candidate = item as Record<string, unknown>;
-    const surface = resolvePersistedSurfaceRef(candidate);
-    if (!surface) continue;
-    const key = surfaceKey(surface);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const persistedItem: PersistedDockedSurfaceItem = {
-      surfaceKind: surface.kind,
-      surfaceId: surface.id,
-      workspaceId: typeof candidate.workspaceId === "string" ? candidate.workspaceId : "",
-    };
-    if (surface.kind === "app") {
-      persistedItem.appId = surface.id;
-    }
-    order.push(persistedItem);
-    if (order.length >= MAX_DOCKED_RIGHT_SURFACES) break;
-  }
-  const ratios = Array.isArray(obj.ratios)
-    ? obj.ratios.filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0)
-    : undefined;
-  return { order, ratios };
-}
-
-export function serializePersistedDockedStack(state: SurfaceWindowState): PersistedDockedStack {
-  return {
-    order: state.dockedRightOrder.map((key) => {
-      const entry = state.entries[key];
-      const surface = entry
-        ? { kind: entry.surfaceKind, id: entry.surfaceId }
-        : parseSurfaceKey(key);
-      const item: PersistedDockedSurfaceItem = {
-        surfaceKind: surface.kind,
-        surfaceId: surface.id,
-        workspaceId: entry?.workspaceId ?? "",
-      };
-      if (surface.kind === "app") {
-        item.appId = surface.id;
-      }
-      return item;
-    }),
-    ratios: state.dockedRightRatios.map((value) => Number(value.toFixed(4))),
-  };
-}
-
-export function parsePersistedWindowLayout(raw: unknown): PersistedWindowLayout | null {
-  if (!raw || typeof raw !== "object") return null;
-  const obj = raw as Record<string, unknown>;
-  if (!Array.isArray(obj.entries)) return null;
-  const deduped = new Map<string, PersistedSurfaceWindowEntry>();
-  for (const item of obj.entries) {
-    if (!item || typeof item !== "object") continue;
-    const candidate = item as Record<string, unknown>;
-    const surface = resolvePersistedSurfaceRef(candidate);
-    if (!surface) continue;
-    if (typeof candidate.mode !== "string" || !VALID_WINDOW_MODES.has(candidate.mode)) continue;
-    const mode = candidate.mode as SurfaceWindowMode;
-    if (mode === "detached" && !surfaceSupportsDetachedWindow(surface.kind)) continue;
-    const floatingRaw = candidate.floating;
-    if (!floatingRaw || typeof floatingRaw !== "object") continue;
-    const f = floatingRaw as Record<string, unknown>;
-    if (
-      typeof f.x !== "number" ||
-      !Number.isFinite(f.x) ||
-      typeof f.y !== "number" ||
-      !Number.isFinite(f.y) ||
-      typeof f.width !== "number" ||
-      !Number.isFinite(f.width) ||
-      typeof f.height !== "number" ||
-      !Number.isFinite(f.height)
-    ) {
-      continue;
-    }
-    const edgeAnchor = isStickyEdgeAnchor(candidate.edgeAnchor) ? candidate.edgeAnchor : null;
-    const updatedAt =
-      typeof candidate.updatedAt === "number" && Number.isFinite(candidate.updatedAt)
-        ? candidate.updatedAt
-        : 0;
-    const entry: PersistedSurfaceWindowEntry = {
-      surfaceKind: surface.kind,
-      surfaceId: surface.id,
-      workspaceId: typeof candidate.workspaceId === "string" ? candidate.workspaceId : "",
-      mode,
-      floating: {
-        x: Math.round(f.x),
-        y: Math.round(f.y),
-        width: Math.round(f.width),
-        height: Math.round(f.height),
-      },
-      edgeAnchor,
-      updatedAt,
-    };
-    if (surface.kind === "app") {
-      entry.appId = surface.id;
-    }
-    const key = surfaceKey(surface);
-    const existing = deduped.get(key);
-    if (!existing || entry.updatedAt >= existing.updatedAt) {
-      deduped.set(key, entry);
-    }
-  }
-  const entries = Array.from(deduped.values())
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, MAX_PERSISTED_SURFACE_LAYOUTS);
-  return { entries };
-}
-
-export function serializePersistedWindowLayout(state: SurfaceWindowState): PersistedWindowLayout {
-  const entries: PersistedSurfaceWindowEntry[] = Object.values(state.entries)
-    .map((entry) => {
-      const persisted: PersistedSurfaceWindowEntry = {
-        surfaceKind: entry.surfaceKind,
-        surfaceId: entry.surfaceId,
-        workspaceId: entry.workspaceId,
-        mode: entry.mode,
-        floating: {
-          x: Math.round(entry.floating.x),
-          y: Math.round(entry.floating.y),
-          width: Math.round(entry.floating.width),
-          height: Math.round(entry.floating.height),
-        },
-        edgeAnchor: entry.edgeAnchor,
-        updatedAt: entry.updatedAt,
-      };
-      if (entry.surfaceKind === "app") {
-        persisted.appId = entry.surfaceId;
-      }
-      return persisted;
-    })
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, MAX_PERSISTED_SURFACE_LAYOUTS);
-  return { entries };
+export function getSurfaceDockZone(
+  state: SurfaceWindowState,
+  surface: SurfaceRef,
+): DockZone | null {
+  const key = surfaceKey(surface);
+  return findSurfaceZone(state.zones, key);
 }
 
 function compactFloatingZIndices(
@@ -345,19 +206,13 @@ function compactFloatingZIndices(
   let z = FLOATING_BASE_Z_INDEX;
   for (const item of ordered) {
     const key = surfaceKey({ kind: item.surfaceKind, id: item.surfaceId });
-    nextEntries[key] = {
-      ...item,
-      floating: { ...item.floating, zIndex: z },
-    };
+    nextEntries[key] = { ...item, floating: { ...item.floating, zIndex: z } };
     z += 1;
   }
   return { entries: nextEntries, nextZIndex: z };
 }
 
-function countFloating(
-  entries: Record<string, SurfaceWindowEntry>,
-  excludeKey?: string,
-): number {
+function countFloating(entries: Record<string, SurfaceWindowEntry>, excludeKey?: string): number {
   let count = 0;
   for (const [key, entry] of Object.entries(entries)) {
     if (entry.mode === "floating" && key !== excludeKey) count += 1;
@@ -365,19 +220,52 @@ function countFloating(
   return count;
 }
 
+function removeKeyFromZones(zones: DockZonesMap, key: string): {
+  zones: DockZonesMap;
+  removedFrom: DockZone | null;
+} {
+  let removedFrom: DockZone | null = null;
+  let next: DockZonesMap | null = null;
+  for (const zone of DOCK_ZONES) {
+    const z = zones[zone];
+    const idx = z.order.indexOf(key);
+    if (idx < 0) continue;
+    removedFrom = zone;
+    if (!next) next = cloneDockZones(zones);
+    const nextOrder = z.order.filter((id) => id !== key);
+    next[zone] = {
+      ...next[zone],
+      order: nextOrder,
+      ratios: removeRatioAt(z.ratios, idx, nextOrder.length),
+      hidden: z.hidden.filter((id) => id !== key),
+    };
+  }
+  return { zones: next ?? zones, removedFrom };
+}
+
+function syncActiveZonesIntoMap(
+  state: SurfaceWindowState,
+  nextZones: DockZonesMap,
+): Record<string, DockZonesMap> {
+  const wsKey = workspaceSlotKey(state.activeWorkspaceId);
+  return {
+    ...state.zonesByWorkspace,
+    [wsKey]: nextZones,
+  };
+}
+
 export function createInitialWindowState(
-  splitWidth = DEFAULT_SPLIT_WIDTH,
-  persistedDocked?: PersistedDockedStack | null,
+  persisted?: PersistedDockLayout | null,
   viewport: ViewportSize = DEFAULT_VIEWPORT,
-  persistedLayout?: PersistedWindowLayout | null,
   shellRect?: ShellBounds,
+  activeWorkspaceId = "",
 ): SurfaceWindowState {
   const entries: Record<string, SurfaceWindowEntry> = {};
-  const dockedRightOrder: string[] = [];
+  const zonesByWorkspace: Record<string, DockZonesMap> = {};
   let nextZIndex = FLOATING_BASE_Z_INDEX;
 
-  if (persistedLayout?.entries) {
-    const ordered = [...persistedLayout.entries]
+  if (persisted?.entries) {
+    const ordered = [...persisted.entries]
       .sort((a, b) => a.updatedAt - b.updatedAt)
       .slice(-MAX_PERSISTED_SURFACE_LAYOUTS);
     for (const item of ordered) {
@@ -394,211 +282,466 @@ export function createInitialWindowState(
         surface,
         workspaceId: typeof item.workspaceId === "string" ? item.workspaceId : "",
         mode: item.mode,
-        floating: {
-          ...clampedRect,
-          zIndex,
-        },
+        dockZone: item.mode === "docked" && isDockZone(item.dockZone) ? item.dockZone : undefined,
+        floating: { ...clampedRect, zIndex },
         edgeAnchor,
         updatedAt: item.updatedAt,
       });
     }
   }
 
-  if (persistedDocked?.order) {
-    const seen = new Set<string>();
-    for (const item of persistedDocked.order) {
-      if (!item || typeof item !== "object") continue;
-      const surface = resolvePersistedSurfaceRef(item as unknown as Record<string, unknown>);
-      if (!surface) continue;
-      const key = surfaceKey(surface);
-      if (seen.has(key)) continue;
-      if (dockedRightOrder.length >= MAX_DOCKED_RIGHT_SURFACES) break;
-      seen.add(key);
-      dockedRightOrder.push(key);
-      const existing = entries[key];
-      entries[key] = buildSurfaceEntry({
-        surface,
-        workspaceId:
-          typeof item.workspaceId === "string" && item.workspaceId
-            ? item.workspaceId
-            : existing?.workspaceId ?? "",
-        mode: "docked",
-        floating: existing
-          ? { ...clampFloatingRect(existing.floating, viewport), zIndex: FLOATING_BASE_Z_INDEX }
-          : {
-              ...defaultFloatingRect(viewport, 0),
-              zIndex: FLOATING_BASE_Z_INDEX,
-            },
-        edgeAnchor: null,
-        updatedAt: existing?.updatedAt ?? 0,
-      });
+  let openedSeed = 1;
+  if (persisted?.byWorkspace) {
+    for (const [wsId, wsLayout] of Object.entries(persisted.byWorkspace)) {
+      const wsZones = createEmptyDockZones();
+      const seenInWs = new Set<string>();
+      for (const zone of DOCK_ZONES) {
+        const persistedZone = wsLayout.zones?.[zone];
+        if (!persistedZone) continue;
+        const order: string[] = [];
+        for (const item of persistedZone.order ?? []) {
+          const surface = resolvePersistedSurfaceRef(item as unknown as Record<string, unknown>);
+          if (!surface) continue;
+          const key = surfaceKey(surface);
+          if (seenInWs.has(key)) continue;
+          if (order.length >= ZONE_MAX_SURFACES[zone]) break;
+          seenInWs.add(key);
+          order.push(key);
+          const existing = entries[key];
+          entries[key] = buildSurfaceEntry({
+            surface,
+            workspaceId:
+              typeof item.workspaceId === "string" && item.workspaceId
+                ? item.workspaceId
+                : existing?.workspaceId ?? (wsId === DEFAULT_WORKSPACE_KEY ? "" : wsId),
+            mode: "docked",
+            dockZone: zone,
+            floating: existing
+              ? { ...clampFloatingRect(existing.floating, viewport), zIndex: FLOATING_BASE_Z_INDEX }
+              : { ...defaultFloatingRect(viewport, 0), zIndex: FLOATING_BASE_Z_INDEX },
+            edgeAnchor: null,
+            updatedAt: existing?.updatedAt ?? 0,
+          });
+        }
+        const hidden = (persistedZone.hidden ?? []).filter((k) => order.includes(k));
+        const span = zone === "top" || zone === "bottom" ? viewport.width : viewport.height;
+        wsZones[zone] = {
+          zone,
+          order,
+          ratios: normalizeZoneRatios(zone, persistedZone.ratios ?? [], order.length, span),
+          size:
+            typeof persistedZone.size === "number" && Number.isFinite(persistedZone.size)
+              ? Math.round(persistedZone.size)
+              : null,
+          hidden,
+          openedAt: order.length > 0 ? openedSeed++ : 0,
+        };
+      }
+      zonesByWorkspace[wsId] = wsZones;
     }
   }
 
-  for (const [key, entry] of Object.entries(entries)) {
-    if (entry.mode !== "docked") continue;
-    if (dockedRightOrder.includes(key)) continue;
-    if (dockedRightOrder.length < MAX_DOCKED_RIGHT_SURFACES) {
-      dockedRightOrder.push(key);
-    } else {
-      entries[key] = { ...entry, mode: "full" };
-    }
-  }
-
-  const dockedRightRatios = normalizeDockedRatios(
-    persistedDocked?.ratios ?? [],
-    dockedRightOrder.length,
-    viewport.height,
-  );
+  const wsKey = workspaceSlotKey(activeWorkspaceId);
+  const initialZones = zonesByWorkspace[wsKey]
+    ? cloneDockZones(zonesByWorkspace[wsKey])
+    : zonesByWorkspace[DEFAULT_WORKSPACE_KEY] && !activeWorkspaceId
+      ? cloneDockZones(zonesByWorkspace[DEFAULT_WORKSPACE_KEY])
+      : createEmptyDockZones();
+  zonesByWorkspace[wsKey] = initialZones;
 
   const compacted = compactFloatingZIndices(entries, nextZIndex);
-
   return {
     entries: compacted.entries,
-    dockedRightOrder,
-    dockedRightRatios,
+    zones: initialZones,
+    zonesByWorkspace,
+    activeWorkspaceId,
     detachedBounds: {},
-    splitWidth: clampSplitWidth(splitWidth, viewport.width),
     nextZIndex: compacted.nextZIndex,
+    lastPlacementEvent: null,
   };
 }
 
-export function dockSurfaceRight(
+export function setActiveWorkspace(
+  state: SurfaceWindowState,
+  workspaceId: string,
+): SurfaceWindowState {
+  const nextId = workspaceId ?? "";
+  if (nextId === state.activeWorkspaceId) return state;
+  const prevKey = workspaceSlotKey(state.activeWorkspaceId);
+  const nextKey = workspaceSlotKey(nextId);
+
+  const nextMap: Record<string, DockZonesMap> = {
+    ...state.zonesByWorkspace,
+    [prevKey]: state.zones,
+  };
+
+  // If moving from empty default workspace (boot) into the first real workspace and the
+  // real workspace has no saved layout yet, carry over any default layout if present.
+  let nextZones: DockZonesMap;
+  if (nextMap[nextKey]) {
+    nextZones = cloneDockZones(nextMap[nextKey]);
+  } else if (!state.activeWorkspaceId && hasAnyZoneContent(state.zones)) {
+    nextZones = cloneDockZones(state.zones);
+  } else {
+    nextZones = createEmptyDockZones();
+  }
+  nextMap[nextKey] = nextZones;
+
+  return {
+    ...state,
+    activeWorkspaceId: nextId,
+    zones: nextZones,
+    zonesByWorkspace: nextMap,
+  };
+}
+
+export interface DockSurfaceOptions {
+  index?: number;
+  position?: DockRightPosition;
+  viewport?: ViewportSize;
+  now?: number;
+}
+
+export function dockSurface(
   state: SurfaceWindowState,
   surface: SurfaceRef,
   workspaceId: string,
-  position?: DockRightPosition,
-  viewport: ViewportSize = DEFAULT_VIEWPORT,
+  zone: DockZone = "right",
+  options: DockSurfaceOptions = {},
 ): SurfaceWindowState {
+  const viewport = options.viewport ?? DEFAULT_VIEWPORT;
   const key = surfaceKey(surface);
   const existing = state.entries[key];
+  const currentZone = findSurfaceZone(state.zones, key);
+  const targetZoneState = state.zones[zone];
+  const alreadyInTarget = currentZone === zone;
+
+  // Refuse docking into a full zone (Iris §3 & §5: full zones accept no new drops).
+  if (!alreadyInTarget && targetZoneState.order.length >= ZONE_MAX_SURFACES[zone]) {
+    return state;
+  }
+
+  const now = nextTimestamp(options.now);
   const nextEntries: Record<string, SurfaceWindowEntry> = { ...state.entries };
   const baseFloating = existing
     ? clampFloatingRect(existing.floating, viewport)
     : defaultFloatingRect(viewport, countFloating(nextEntries, key));
+
   nextEntries[key] = buildSurfaceEntry({
     surface,
-    workspaceId,
+    workspaceId: workspaceId || existing?.workspaceId || state.activeWorkspaceId || "",
     mode: "docked",
+    dockZone: zone,
     floating: {
       ...baseFloating,
       zIndex: existing?.floating.zIndex ?? FLOATING_BASE_Z_INDEX,
     },
     edgeAnchor: null,
-    updatedAt: nextTimestamp(),
+    updatedAt: now,
   });
 
-  const currentOrder = [...state.dockedRightOrder];
-  const currentRatios = normalizeDockedRatios(
-    state.dockedRightRatios,
-    currentOrder.length,
-    viewport.height,
-  );
-  const existingIndex = currentOrder.indexOf(key);
+  const nextZones = cloneDockZones(state.zones);
+  const prevVisibleCount =
+    nextZones[zone].order.filter((k) => !nextZones[zone].hidden.includes(k)).length;
+
+  // Remove from previous zone if moving across zones.
+  if (currentZone && currentZone !== zone) {
+    const oldZone = nextZones[currentZone];
+    const oldIdx = oldZone.order.indexOf(key);
+    if (oldIdx >= 0) {
+      const nextOldOrder = oldZone.order.filter((id) => id !== key);
+      nextZones[currentZone] = {
+        ...oldZone,
+        order: nextOldOrder,
+        ratios: removeRatioAt(oldZone.ratios, oldIdx, nextOldOrder.length),
+        hidden: oldZone.hidden.filter((id) => id !== key),
+      };
+    }
+  }
+
+  const dest = nextZones[zone];
+  const span = zone === "top" || zone === "bottom" ? viewport.width : viewport.height;
+  const existingIdx = dest.order.indexOf(key);
 
   let nextOrder: string[];
   let nextRatios: number[];
 
-  if (existingIndex >= 0) {
-    if (position === "top" && existingIndex !== 0) {
-      const movedRatio = currentRatios[existingIndex];
-      nextOrder = [key, ...currentOrder.filter((id) => id !== key)];
-      nextRatios = [movedRatio, ...currentRatios.filter((_, idx) => idx !== existingIndex)];
-    } else if (position === "bottom" && existingIndex !== currentOrder.length - 1) {
-      const movedRatio = currentRatios[existingIndex];
-      nextOrder = [...currentOrder.filter((id) => id !== key), key];
-      nextRatios = [...currentRatios.filter((_, idx) => idx !== existingIndex), movedRatio];
+  if (existingIdx >= 0) {
+    const currentRatios = normalizeZoneRatios(zone, dest.ratios, dest.order.length, span);
+    let desiredIndex = existingIdx;
+    if (typeof options.index === "number" && Number.isFinite(options.index)) {
+      desiredIndex = Math.max(0, Math.min(dest.order.length - 1, Math.floor(options.index)));
+    } else if (options.position === "top") {
+      desiredIndex = 0;
+    } else if (options.position === "bottom") {
+      desiredIndex = dest.order.length - 1;
+    }
+
+    if (desiredIndex !== existingIdx) {
+      const movedRatio = currentRatios[existingIdx];
+      nextOrder = dest.order.filter((id) => id !== key);
+      nextRatios = currentRatios.filter((_, idx) => idx !== existingIdx);
+      nextOrder.splice(desiredIndex, 0, key);
+      nextRatios.splice(desiredIndex, 0, movedRatio);
     } else {
-      nextOrder = currentOrder;
+      nextOrder = [...dest.order];
       nextRatios = currentRatios;
     }
   } else {
-    const placement: DockRightPosition = position ?? "bottom";
-    if (currentOrder.length < MAX_DOCKED_RIGHT_SURFACES) {
-      nextOrder = placement === "top" ? [key, ...currentOrder] : [...currentOrder, key];
-      nextRatios = equalDockedRatios(nextOrder.length);
-    } else {
-      const evictedKey = currentOrder[currentOrder.length - 1];
-      if (evictedKey && nextEntries[evictedKey]) {
-        nextEntries[evictedKey] = {
-          ...nextEntries[evictedKey],
-          mode: "full",
-        };
-      }
-      const kept = currentOrder.slice(0, MAX_DOCKED_RIGHT_SURFACES - 1);
-      nextOrder = placement === "top" ? [key, ...kept] : [...kept, key];
-      nextRatios = normalizeDockedRatios(currentRatios, MAX_DOCKED_RIGHT_SURFACES, viewport.height);
+    nextOrder = [...dest.order];
+    let insertAt = nextOrder.length;
+    if (typeof options.index === "number" && Number.isFinite(options.index)) {
+      insertAt = Math.max(0, Math.min(nextOrder.length, Math.floor(options.index)));
+    } else if (options.position === "top") {
+      insertAt = 0;
     }
+    nextOrder.splice(insertAt, 0, key);
+    nextRatios = equalDockedRatios(nextOrder.length);
   }
+
+  const nextHidden = dest.hidden.filter((id) => id !== key);
+  nextZones[zone] = {
+    ...dest,
+    order: nextOrder,
+    ratios: normalizeZoneRatios(zone, nextRatios, nextOrder.length, span),
+    hidden: nextHidden,
+    openedAt: prevVisibleCount === 0 ? now : dest.openedAt || now,
+  };
 
   return {
     ...state,
     entries: nextEntries,
-    dockedRightOrder: nextOrder,
-    dockedRightRatios: normalizeDockedRatios(nextRatios, nextOrder.length, viewport.height),
+    zones: nextZones,
+    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
   };
 }
 
-export function moveDockedSurfaceRight(
+export function reorderSurfaceInZone(
+  state: SurfaceWindowState,
+  zone: DockZone,
+  surface: SurfaceRef,
+  targetIndex: number,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+): SurfaceWindowState {
+  const key = surfaceKey(surface);
+  const z = state.zones[zone];
+  const fromIdx = z.order.indexOf(key);
+  if (fromIdx < 0) return state;
+  const clampedTarget = Math.max(0, Math.min(z.order.length - 1, Math.floor(targetIndex)));
+  if (clampedTarget === fromIdx) return state;
+
+  const span = zone === "top" || zone === "bottom" ? viewport.width : viewport.height;
+  const ratios = normalizeZoneRatios(zone, z.ratios, z.order.length, span);
+  const nextOrder = z.order.filter((id) => id !== key);
+  const nextRatios = ratios.filter((_, idx) => idx !== fromIdx);
+  nextOrder.splice(clampedTarget, 0, key);
+  nextRatios.splice(clampedTarget, 0, ratios[fromIdx]);
+
+  const nextZones = cloneDockZones(state.zones);
+  nextZones[zone] = { ...nextZones[zone], order: nextOrder, ratios: nextRatios };
+  return {
+    ...state,
+    zones: nextZones,
+    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
+  };
+}
+
+export function moveDockedSurfaceInZone(
   state: SurfaceWindowState,
   surface: SurfaceRef,
   direction: DockMoveDirection,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
 ): SurfaceWindowState {
   const key = surfaceKey(surface);
-  const index = state.dockedRightOrder.indexOf(key);
-  if (index < 0) return state;
-  const targetIndex = direction === "up" ? index - 1 : index + 1;
-  if (targetIndex < 0 || targetIndex >= state.dockedRightOrder.length) return state;
+  const zone = findSurfaceZone(state.zones, key);
+  if (!zone) return state;
+  const idx = state.zones[zone].order.indexOf(key);
+  if (idx < 0) return state;
+  const target = direction === "up" ? idx - 1 : idx + 1;
+  return reorderSurfaceInZone(state, zone, surface, target, viewport);
+}
 
-  const nextOrder = [...state.dockedRightOrder];
-  [nextOrder[index], nextOrder[targetIndex]] = [nextOrder[targetIndex], nextOrder[index]];
+export function setSurfaceHiddenInDock(
+  state: SurfaceWindowState,
+  surface: SurfaceRef,
+  hidden: boolean,
+  now?: number,
+): SurfaceWindowState {
+  const key = surfaceKey(surface);
+  const zone = findSurfaceZone(state.zones, key);
+  if (!zone) return state;
+  const z = state.zones[zone];
+  const currentlyHidden = z.hidden.includes(key);
+  if (currentlyHidden === hidden) return state;
 
-  const alignedRatios = normalizeDockedRatios(state.dockedRightRatios, nextOrder.length);
-  [alignedRatios[index], alignedRatios[targetIndex]] = [
-    alignedRatios[targetIndex],
-    alignedRatios[index],
-  ];
-
+  const prevVisibleCount = z.order.filter((k) => !z.hidden.includes(k)).length;
+  const nextHidden = hidden ? [...z.hidden, key] : z.hidden.filter((k) => k !== key);
+  const nextZones = cloneDockZones(state.zones);
+  nextZones[zone] = {
+    ...nextZones[zone],
+    hidden: nextHidden,
+    openedAt: !hidden && prevVisibleCount === 0 ? nextTimestamp(now) : z.openedAt,
+  };
   return {
     ...state,
-    dockedRightOrder: nextOrder,
-    dockedRightRatios: alignedRatios,
+    zones: nextZones,
+    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
   };
 }
 
-export function setDockedRightRatios(
+export function toggleSurfaceHiddenInDock(
   state: SurfaceWindowState,
-  ratios: readonly number[],
-  stackHeight = DEFAULT_VIEWPORT.height,
+  surface: SurfaceRef,
+  now?: number,
 ): SurfaceWindowState {
-  const count = state.dockedRightOrder.length;
-  const normalized = normalizeDockedRatios(ratios, count, stackHeight);
+  const key = surfaceKey(surface);
+  const zone = findSurfaceZone(state.zones, key);
+  if (!zone) return state;
+  const isHidden = state.zones[zone].hidden.includes(key);
+  return setSurfaceHiddenInDock(state, surface, !isHidden, now);
+}
+
+export function setZoneRatios(
+  state: SurfaceWindowState,
+  zone: DockZone,
+  visibleKeys: readonly string[],
+  visibleRatios: readonly number[],
+  axisSpanPx: number,
+): SurfaceWindowState {
+  const z = state.zones[zone];
+  if (visibleKeys.length === 0) return state;
+  const normalizedVisible = normalizeZoneRatios(zone, visibleRatios, visibleKeys.length, axisSpanPx);
+
+  // Merge updated ratios for visible keys back into full order ratios, preserving hidden keys' weights.
+  const fullRatios =
+    z.ratios.length === z.order.length ? [...z.ratios] : equalDockedRatios(z.order.length);
+  const visibleIndexSet = new Set(visibleKeys);
+  let visibleSumBefore = 0;
+  for (let i = 0; i < z.order.length; i += 1) {
+    if (visibleIndexSet.has(z.order[i])) visibleSumBefore += fullRatios[i];
+  }
+  const budget = visibleSumBefore > 0 ? visibleSumBefore : 1;
+  const ratioByKey = new Map<string, number>();
+  for (let i = 0; i < visibleKeys.length; i += 1) {
+    ratioByKey.set(visibleKeys[i], normalizedVisible[i] * budget);
+  }
+  const merged = z.order.map((k, idx) => ratioByKey.get(k) ?? fullRatios[idx]);
+  const total = merged.reduce((acc, v) => acc + v, 0);
+  const finalRatios = total > 0 ? merged.map((v) => v / total) : equalDockedRatios(z.order.length);
+
   if (
-    normalized.length === state.dockedRightRatios.length &&
-    normalized.every((value, idx) => Math.abs(value - state.dockedRightRatios[idx]) < 1e-6)
+    finalRatios.length === z.ratios.length &&
+    finalRatios.every((value, idx) => Math.abs(value - z.ratios[idx]) < 1e-6)
   ) {
     return state;
   }
+
+  const nextZones = cloneDockZones(state.zones);
+  nextZones[zone] = { ...nextZones[zone], ratios: finalRatios };
   return {
     ...state,
-    dockedRightRatios: normalized,
+    zones: nextZones,
+    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
   };
 }
 
-export function resizeDockedStackDivider(
+export function resizeZoneDivider(
   state: SurfaceWindowState,
+  zone: DockZone,
+  visibleKeys: readonly string[],
   dividerIndex: number,
   deltaPx: number,
-  stackHeight = DEFAULT_VIEWPORT.height,
+  axisSpanPx: number,
 ): SurfaceWindowState {
-  if (state.dockedRightOrder.length < 2) return state;
-  const nextRatios = resizeDockedStackRatios(
-    state.dockedRightRatios,
-    dividerIndex,
-    deltaPx,
-    stackHeight,
-  );
-  return setDockedRightRatios(state, nextRatios, stackHeight);
+  if (visibleKeys.length < 2) return state;
+  const z = state.zones[zone];
+  const baseRatios = visibleKeys.map((k) => {
+    const idx = z.order.indexOf(k);
+    return idx >= 0 && z.ratios[idx] ? z.ratios[idx] : 1 / visibleKeys.length;
+  });
+  const nextVisible = resizeZoneRatios(zone, baseRatios, dividerIndex, deltaPx, axisSpanPx);
+  return setZoneRatios(state, zone, visibleKeys, nextVisible, axisSpanPx);
+}
+
+export function setZoneTrackSize(
+  state: SurfaceWindowState,
+  track: OuterDividerTrack,
+  sizePx: number,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+  shellHeight = viewport.height,
+): SurfaceWindowState {
+  const nextZones = cloneDockZones(state.zones);
+  if (track === "top") {
+    const clamped = clampTopHeight(sizePx, shellHeight);
+    if (nextZones.top.size === clamped) return state;
+    nextZones.top = { ...nextZones.top, size: clamped };
+  } else if (track === "right") {
+    const clamped = clampRightColWidth(sizePx, viewport.width);
+    if (nextZones.right.size === clamped) return state;
+    nextZones.right = { ...nextZones.right, size: clamped };
+  } else {
+    const clamped = clampBottomRowHeight(sizePx, shellHeight);
+    if (nextZones.bottom.size === clamped && nextZones["bottom-right"].size === clamped) {
+      return state;
+    }
+    nextZones.bottom = { ...nextZones.bottom, size: clamped };
+    nextZones["bottom-right"] = { ...nextZones["bottom-right"], size: clamped };
+  }
+  return {
+    ...state,
+    zones: nextZones,
+    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
+  };
+}
+
+export function resetZoneTrackSize(
+  state: SurfaceWindowState,
+  track: OuterDividerTrack,
+): SurfaceWindowState {
+  const nextZones = cloneDockZones(state.zones);
+  if (track === "top") {
+    if (nextZones.top.size === null) return state;
+    nextZones.top = { ...nextZones.top, size: null };
+  } else if (track === "right") {
+    if (nextZones.right.size === null) return state;
+    nextZones.right = { ...nextZones.right, size: null };
+  } else {
+    if (nextZones.bottom.size === null && nextZones["bottom-right"].size === null) return state;
+    nextZones.bottom = { ...nextZones.bottom, size: null };
+    nextZones["bottom-right"] = { ...nextZones["bottom-right"], size: null };
+  }
+  return {
+    ...state,
+    zones: nextZones,
+    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
+  };
+}
+
+export function resizeCrossJunctionTracks(
+  state: SurfaceWindowState,
+  rightWidthPx: number,
+  bottomHeightPx: number,
+  viewport: ViewportSize = DEFAULT_VIEWPORT,
+  shellHeight = viewport.height,
+): SurfaceWindowState {
+  const clampedRight = clampRightColWidth(rightWidthPx, viewport.width);
+  const clampedBottom = clampBottomRowHeight(bottomHeightPx, shellHeight);
+  if (
+    state.zones.right.size === clampedRight &&
+    state.zones.bottom.size === clampedBottom &&
+    state.zones["bottom-right"].size === clampedBottom
+  ) {
+    return state;
+  }
+  const nextZones = cloneDockZones(state.zones);
+  nextZones.right = { ...nextZones.right, size: clampedRight };
+  nextZones.bottom = { ...nextZones.bottom, size: clampedBottom };
+  nextZones["bottom-right"] = { ...nextZones["bottom-right"], size: clampedBottom };
+  return {
+    ...state,
+    zones: nextZones,
+    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
+  };
 }
 
 export function setSurfaceWindowMode(
@@ -607,28 +750,20 @@ export function setSurfaceWindowMode(
   workspaceId: string,
   mode: SurfaceWindowMode,
   viewport: ViewportSize = DEFAULT_VIEWPORT,
+  dockZone: DockZone = "right",
 ): SurfaceWindowState {
   if (mode === "detached" && !surfaceSupportsDetachedWindow(surface.kind)) {
     return state;
   }
   if (mode === "docked") {
-    return dockSurfaceRight(state, surface, workspaceId, undefined, viewport);
+    return dockSurface(state, surface, workspaceId, dockZone, { viewport });
   }
 
   const key = surfaceKey(surface);
   const existing = state.entries[key];
   const nextEntries: Record<string, SurfaceWindowEntry> = { ...state.entries };
   let nextZIndex = state.nextZIndex;
-
-  const dockedIdx = state.dockedRightOrder.indexOf(key);
-  const nextDockedOrder =
-    dockedIdx >= 0
-      ? state.dockedRightOrder.filter((id) => id !== key)
-      : state.dockedRightOrder;
-  const nextDockedRatios =
-    dockedIdx >= 0
-      ? removeRatioAt(state.dockedRightRatios, dockedIdx, nextDockedOrder.length, viewport.height)
-      : state.dockedRightRatios;
+  const { zones: nextZones } = removeKeyFromZones(state.zones, key);
 
   const baseRect = existing
     ? clampFloatingRect(existing.floating, viewport)
@@ -637,12 +772,9 @@ export function setSurfaceWindowMode(
   if (mode === "floating") {
     nextEntries[key] = buildSurfaceEntry({
       surface,
-      workspaceId,
+      workspaceId: workspaceId || existing?.workspaceId || state.activeWorkspaceId || "",
       mode: "floating",
-      floating: {
-        ...baseRect,
-        zIndex: nextZIndex,
-      },
+      floating: { ...baseRect, zIndex: nextZIndex },
       edgeAnchor: existing?.mode === "floating" ? existing.edgeAnchor : null,
       updatedAt: nextTimestamp(),
     });
@@ -650,7 +782,7 @@ export function setSurfaceWindowMode(
   } else {
     nextEntries[key] = buildSurfaceEntry({
       surface,
-      workspaceId,
+      workspaceId: workspaceId || existing?.workspaceId || state.activeWorkspaceId || "",
       mode,
       floating: {
         ...baseRect,
@@ -665,8 +797,8 @@ export function setSurfaceWindowMode(
   return {
     ...state,
     entries: compacted.entries,
-    dockedRightOrder: nextDockedOrder,
-    dockedRightRatios: nextDockedRatios,
+    zones: nextZones,
+    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
     nextZIndex: compacted.nextZIndex,
   };
 }
@@ -750,10 +882,7 @@ export function updateSurfaceFloatingRect(
       ...state.entries,
       [key]: {
         ...existing,
-        floating: {
-          ...existing.floating,
-          ...clamped,
-        },
+        floating: { ...existing.floating, ...clamped },
         edgeAnchor: nextAnchor,
         updatedAt: nextTimestamp(options?.now),
       },
@@ -772,16 +901,7 @@ export function stickFloatingSurface(
   now?: number,
 ): SurfaceWindowState {
   const key = surfaceKey(surface);
-  const dockedIdx = state.dockedRightOrder.indexOf(key);
-  const nextDockedOrder =
-    dockedIdx >= 0
-      ? state.dockedRightOrder.filter((id) => id !== key)
-      : state.dockedRightOrder;
-  const nextDockedRatios =
-    dockedIdx >= 0
-      ? removeRatioAt(state.dockedRightRatios, dockedIdx, nextDockedOrder.length, viewport.height)
-      : state.dockedRightRatios;
-
+  const { zones: nextZones } = removeKeyFromZones(state.zones, key);
   const flush = computeFlushFloatingRect(
     rect,
     anchor,
@@ -793,10 +913,7 @@ export function stickFloatingSurface(
       surface,
       workspaceId: workspaceId || state.entries[key]?.workspaceId || "",
       mode: "floating",
-      floating: {
-        ...flush,
-        zIndex: state.nextZIndex,
-      },
+      floating: { ...flush, zIndex: state.nextZIndex },
       edgeAnchor: anchor,
       updatedAt: nextTimestamp(now),
     }),
@@ -805,8 +922,8 @@ export function stickFloatingSurface(
   return {
     ...state,
     entries: compacted.entries,
-    dockedRightOrder: nextDockedOrder,
-    dockedRightRatios: nextDockedRatios,
+    zones: nextZones,
+    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
     nextZIndex: compacted.nextZIndex,
   };
 }
@@ -820,16 +937,7 @@ export function unsnapDockedSurfaceToFloating(
   now?: number,
 ): SurfaceWindowState {
   const key = surfaceKey(surface);
-  const dockedIdx = state.dockedRightOrder.indexOf(key);
-  const nextDockedOrder =
-    dockedIdx >= 0
-      ? state.dockedRightOrder.filter((id) => id !== key)
-      : state.dockedRightOrder;
-  const nextDockedRatios =
-    dockedIdx >= 0
-      ? removeRatioAt(state.dockedRightRatios, dockedIdx, nextDockedOrder.length, viewport.height)
-      : state.dockedRightRatios;
-
+  const { zones: nextZones } = removeKeyFromZones(state.zones, key);
   const clamped = clampFloatingRect(rect, viewport);
   const nextEntries: Record<string, SurfaceWindowEntry> = {
     ...state.entries,
@@ -837,10 +945,7 @@ export function unsnapDockedSurfaceToFloating(
       surface,
       workspaceId: workspaceId || state.entries[key]?.workspaceId || "",
       mode: "floating",
-      floating: {
-        ...clamped,
-        zIndex: state.nextZIndex,
-      },
+      floating: { ...clamped, zIndex: state.nextZIndex },
       edgeAnchor: null,
       updatedAt: nextTimestamp(now),
     }),
@@ -849,8 +954,8 @@ export function unsnapDockedSurfaceToFloating(
   return {
     ...state,
     entries: compacted.entries,
-    dockedRightOrder: nextDockedOrder,
-    dockedRightRatios: nextDockedRatios,
+    zones: nextZones,
+    zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
     nextZIndex: compacted.nextZIndex,
   };
 }
@@ -873,10 +978,7 @@ export function bringSurfaceFloatingToFront(
     ...state.entries,
     [key]: {
       ...existing,
-      floating: {
-        ...existing.floating,
-        zIndex: state.nextZIndex,
-      },
+      floating: { ...existing.floating, zIndex: state.nextZIndex },
       updatedAt: nextTimestamp(),
     },
   };
@@ -919,23 +1021,7 @@ export function setDetachedSurfaceBounds(
   }
   return {
     ...state,
-    detachedBounds: {
-      ...state.detachedBounds,
-      [key]: nextBounds,
-    },
-  };
-}
-
-export function setSplitWidth(
-  state: SurfaceWindowState,
-  width: number,
-  viewportWidth: number,
-): SurfaceWindowState {
-  const clamped = clampSplitWidth(width, viewportWidth);
-  if (clamped === state.splitWidth) return state;
-  return {
-    ...state,
-    splitWidth: clamped,
+    detachedBounds: { ...state.detachedBounds, [key]: nextBounds },
   };
 }
 
@@ -944,23 +1030,20 @@ export function removeSurfaceWindow(
   surface: SurfaceRef,
 ): SurfaceWindowState {
   const key = surfaceKey(surface);
-  const dockedIdx = state.dockedRightOrder.indexOf(key);
-  if (!(key in state.entries) && dockedIdx < 0) return state;
+  const { zones: nextZones, removedFrom } = removeKeyFromZones(state.zones, key);
+  if (!(key in state.entries) && !removedFrom) return state;
   const nextEntries = { ...state.entries };
   delete nextEntries[key];
-  const nextDockedOrder =
-    dockedIdx >= 0
-      ? state.dockedRightOrder.filter((id) => id !== key)
-      : state.dockedRightOrder;
-  const nextDockedRatios =
-    dockedIdx >= 0
-      ? removeRatioAt(state.dockedRightRatios, dockedIdx, nextDockedOrder.length)
-      : state.dockedRightRatios;
+  const nextByWs: Record<string, DockZonesMap> = {};
+  for (const [wsId, wsZones] of Object.entries(state.zonesByWorkspace)) {
+    nextByWs[wsId] = removeKeyFromZones(wsZones, key).zones;
+  }
+  nextByWs[workspaceSlotKey(state.activeWorkspaceId)] = nextZones;
   return {
     ...state,
     entries: nextEntries,
-    dockedRightOrder: nextDockedOrder,
-    dockedRightRatios: nextDockedRatios,
+    zones: nextZones,
+    zonesByWorkspace: nextByWs,
   };
 }
 
@@ -977,13 +1060,26 @@ export function setSurfaceWorkspace(
     ...state,
     entries: {
       ...state.entries,
-      [key]: {
-        ...existing,
-        workspaceId,
-        updatedAt: nextTimestamp(),
-      },
+      [key]: { ...existing, workspaceId, updatedAt: nextTimestamp() },
     },
   };
+}
+
+function pruneKeysFromZonesMap(zones: DockZonesMap, removed: ReadonlySet<string>): DockZonesMap {
+  let next: DockZonesMap | null = null;
+  for (const zone of DOCK_ZONES) {
+    const z = zones[zone];
+    if (!z.order.some((k) => removed.has(k))) continue;
+    if (!next) next = cloneDockZones(zones);
+    const pruned = removeDockedKeys(z.order, z.ratios, removed);
+    next[zone] = {
+      ...next[zone],
+      order: pruned.order,
+      ratios: pruned.ratios,
+      hidden: z.hidden.filter((k) => !removed.has(k)),
+    };
+  }
+  return next ?? zones;
 }
 
 export function pruneClosedSurfaceWindows(
@@ -1007,12 +1103,17 @@ export function pruneClosedSurfaceWindows(
     nextEntries[key] = entry;
   }
   if (removed.size === 0) return state;
-  const nextDocked = removeDockedKeys(state.dockedRightOrder, state.dockedRightRatios, removed);
+  const nextZones = pruneKeysFromZonesMap(state.zones, removed);
+  const nextByWs: Record<string, DockZonesMap> = {};
+  for (const [wsId, wsZones] of Object.entries(state.zonesByWorkspace)) {
+    nextByWs[wsId] = pruneKeysFromZonesMap(wsZones, removed);
+  }
+  nextByWs[workspaceSlotKey(state.activeWorkspaceId)] = nextZones;
   return {
     ...state,
     entries: nextEntries,
-    dockedRightOrder: nextDocked.order,
-    dockedRightRatios: nextDocked.ratios,
+    zones: nextZones,
+    zonesByWorkspace: nextByWs,
   };
 }
 
@@ -1044,16 +1145,8 @@ export function clampAllWindowGeometry(
   viewport: ViewportSize,
   shellRect?: ShellBounds,
 ): SurfaceWindowState {
-  const nextSplit = clampSplitWidth(state.splitWidth, shellRect?.width ?? viewport.width);
-  const nextRatios = normalizeDockedRatios(
-    state.dockedRightRatios,
-    state.dockedRightOrder.length,
-    shellRect?.height ?? viewport.height,
-  );
-  const ratiosChanged =
-    nextRatios.length !== state.dockedRightRatios.length ||
-    nextRatios.some((value, idx) => Math.abs(value - state.dockedRightRatios[idx]) > 1e-6);
-  let changed = nextSplit !== state.splitWidth || ratiosChanged;
+  // Never overwrite saved zone sizes on viewport resize (Iris §2). Only clamp floating rects.
+  let changed = false;
   const nextEntries: Record<string, SurfaceWindowEntry> = {};
   for (const [key, entry] of Object.entries(state.entries)) {
     const clamped = clampFloatingRectForAnchor(
@@ -1069,19 +1162,11 @@ export function clampAllWindowGeometry(
       clamped.height !== entry.floating.height
     ) {
       changed = true;
-      nextEntries[key] = {
-        ...entry,
-        floating: { ...entry.floating, ...clamped },
-      };
+      nextEntries[key] = { ...entry, floating: { ...entry.floating, ...clamped } };
     } else {
       nextEntries[key] = entry;
     }
   }
   if (!changed) return state;
-  return {
-    ...state,
-    splitWidth: nextSplit,
-    dockedRightRatios: nextRatios,
-    entries: nextEntries,
-  };
+  return { ...state, entries: nextEntries };
 }

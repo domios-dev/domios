@@ -335,3 +335,41 @@ test("ledger ordinals let several sends share one merged record without text rec
   assert.deepEqual([...result.echoes.keys()], ["local-1", "local-2"]);
   assert.deepEqual(result.rows.map(row => row.id), ["history", "merged"]);
 });
+
+test("turn_interrupted system rows never reconcile an owner send", () => {
+  const pendingSend: ChatSend = {
+    ...send("send-interrupted"),
+    content: "Interrupted",
+  };
+  const interrupted: NormalizedChatMessage = {
+    id: "sys-int",
+    type: "system",
+    systemSubtype: "turn_interrupted",
+    content: "Interrupted",
+    sourceSessionId: "own-session",
+    timestamp: String(serverAt + 30_000),
+    toolInput: { reason: "tool use" },
+  };
+  const result = projectTranscript(append(history, [interrupted]), [pendingSend]);
+  assert.deepEqual(result.pending.map((item) => item.id), ["send-interrupted"]);
+  assert.equal(result.echoes.size, 0);
+});
+
+test("model_switch system rows never reconcile an owner send", () => {
+  const pendingSend: ChatSend = {
+    ...send("send-model"),
+    content: "/model",
+  };
+  const switched: NormalizedChatMessage = {
+    id: "sys-model",
+    type: "system",
+    systemSubtype: "model_switch",
+    content: "",
+    sourceSessionId: "own-session",
+    timestamp: String(serverAt + 31_000),
+    toolInput: { action: "switched", model: "Opus 5.5" },
+  };
+  const result = projectTranscript(append(history, [switched]), [pendingSend]);
+  assert.deepEqual(result.pending.map((item) => item.id), ["send-model"]);
+  assert.equal(result.echoes.size, 0);
+});

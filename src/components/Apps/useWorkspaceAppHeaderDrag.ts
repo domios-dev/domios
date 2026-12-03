@@ -37,8 +37,8 @@ import {
   clampFloatingRectForAnchor,
   DEFAULT_VIEWPORT,
   FLOATING_VIEWPORT_MARGIN,
-  RIGHT_DOCK_SNAP_EDGE_PX,
-  type DockRightPosition,
+  isDockZone,
+  type DockZone,
   type FloatingAppRect,
   type FloatingWindowState,
   type ViewportSize,
@@ -79,8 +79,9 @@ export interface UseWorkspaceAppHeaderDragOptions {
   edgeAnchor: StickyEdgeAnchor | null;
   surfaceNodeRef: RefObject<HTMLDivElement | null>;
   getShellBounds: () => ShellBounds;
+  getLiveDockContext: (movingKey: string) => DockSnapContext;
   onBringToFront: (appId: string) => void;
-  onDockRight: (app: ActiveAppInstance, position?: DockRightPosition) => void;
+  onDockToZone: (app: ActiveAppInstance, zone: DockZone, insertIndex?: number) => void;
   onStickFloating: (app: ActiveAppInstance, rect: FloatingAppRect, anchor: StickyEdgeAnchor) => void;
   onTearOffToDetached: (
     app: ActiveAppInstance,
@@ -107,8 +108,9 @@ export function useWorkspaceAppHeaderDrag({
   edgeAnchor,
   surfaceNodeRef,
   getShellBounds,
+  getLiveDockContext,
   onBringToFront,
-  onDockRight,
+  onDockToZone,
   onStickFloating,
   onTearOffToDetached,
   onSnapPreviewChange,
@@ -124,6 +126,8 @@ export function useWorkspaceAppHeaderDrag({
   appRef.current = app;
   const getShellBoundsRef = useRef(getShellBounds);
   getShellBoundsRef.current = getShellBounds;
+  const getLiveDockContextRef = useRef(getLiveDockContext);
+  getLiveDockContextRef.current = getLiveDockContext;
 
   const clearMorphRestoring = useCallback(() => {
     setMorphRestoring(false);
@@ -136,13 +140,18 @@ export function useWorkspaceAppHeaderDrag({
     };
   }, []);
 
-  const readLiveDockContext = useCallback((): DockSnapContext => {
-    const snap = workspaceAppWindowStore.get();
-    return {
-      splitWidth: snap.splitWidth,
-      dockedCount: snap.dockedRightOrder.length,
-      dockedRatios: snap.dockedRightRatios,
-    };
+  const readLiveDockContext = useCallback((point?: SnapPointer): DockSnapContext => {
+    const base = getLiveDockContextRef.current(appRef.current.app_id);
+    if (!point || typeof document === "undefined" || typeof document.elementFromPoint !== "function") {
+      return base;
+    }
+    const el = document.elementFromPoint(point.x, point.y);
+    const groupEl = el?.closest?.("[data-dock-activity-zone]");
+    const zoneAttr = groupEl?.getAttribute?.("data-dock-activity-zone");
+    if (isDockZone(zoneAttr)) {
+      return { ...base, activityBarZone: zoneAttr };
+    }
+    return base;
   }, []);
 
   const handleHeaderPointerDown = useCallback(
@@ -231,9 +240,6 @@ export function useWorkspaceAppHeaderDrag({
       };
 
       let unsnapped = startsFloating;
-      let hasExitedRightDockZone =
-        mode !== "docked" ||
-        startX < cachedShellRect.left + cachedShellRect.width - RIGHT_DOCK_SNAP_EDGE_PX;
       let tornOff = false;
       let armed = false;
       let cardActive = false;
@@ -301,6 +307,7 @@ export function useWorkspaceAppHeaderDrag({
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("blur", onAbort);
         window.removeEventListener("resize", refreshGeometry);
         headerEl.removeEventListener("lostpointercapture", onLostCapture);
@@ -460,20 +467,13 @@ export function useWorkspaceAppHeaderDrag({
         const liveRect = clampFloatingRectForAnchor(nextRect, null, vp, shellRect);
         lastRect = liveRect;
         applyDragTransform(liveRect.x - baseX, liveRect.y - baseY);
-        const hadExitedRightDockZone = hasExitedRightDockZone;
-        if (
-          !hasExitedRightDockZone &&
-          point.x < shellRect.left + shellRect.width - RIGHT_DOCK_SNAP_EDGE_PX
-        ) {
-          hasExitedRightDockZone = true;
-        }
         const snap = resolveEdgeSnap({
           pointer: point,
           windowRect: liveRect,
           shellRect,
-          dock: readLiveDockContext(),
+          dock: readLiveDockContext(point),
           source: "floating",
-          activeSnap: hadExitedRightDockZone ? activeSnap : NO_SNAP,
+          activeSnap,
         });
         activeSnap = snap;
         onSnapPreviewChange(snap);
@@ -561,26 +561,29 @@ export function useWorkspaceAppHeaderDrag({
 
         const finalRect = computeRectAt(point, shellRect);
         const liveRect = clampFloatingRectForAnchor(finalRect, null, vp, shellRect) ?? lastRect;
-        const hadExitedRightDockZone = hasExitedRightDockZone;
-        if (
-          !hasExitedRightDockZone &&
-          point.x < shellRect.left + shellRect.width - RIGHT_DOCK_SNAP_EDGE_PX
-        ) {
-          hasExitedRightDockZone = true;
-        }
         const snap = commit
           ? resolveEdgeSnap({
               pointer: point,
               windowRect: liveRect,
               shellRect,
-              dock: readLiveDockContext(),
+              dock: readLiveDockContext(point),
               source: "floating",
-              activeSnap: hadExitedRightDockZone ? priorSnap : NO_SNAP,
+              activeSnap: priorSnap,
             })
           : NO_SNAP;
 
-        if (snap.kind === "dock-right") {
-          onDockRight(appRef.current, snap.position);
+        if (snap.kind === "dock") {
+          if (!snap.full) {
+            onDockToZone(appRef.current, snap.zone, snap.insertIndex);
+          } else {
+            // Full zone: drop does nothing (Iris §5); keep floating at current position.
+            workspaceAppWindowStore.updateFloatingRect(app.app_id, finalRect, vp, {
+              persist: true,
+              edgeAnchor: null,
+              shellRect,
+            });
+            workspaceAppWindowStore.persistLayout();
+          }
         } else if (snap.kind === "stick") {
           onStickFloating(appRef.current, snap.rect, snap.anchor);
         } else {
@@ -599,6 +602,11 @@ export function useWorkspaceAppHeaderDrag({
 
       const onUp = (upEvent: PointerEvent) => finish(upEvent, true);
       const onCancel = (cancelEvent: PointerEvent) => finish(cancelEvent, false);
+      const onKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key !== "Escape") return;
+        keyEvent.preventDefault();
+        onAbort();
+      };
       const onAbort = () => {
         if (tornOff) return;
         detachListeners();
@@ -618,6 +626,7 @@ export function useWorkspaceAppHeaderDrag({
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("keydown", onKeyDown);
       window.addEventListener("blur", onAbort);
       window.addEventListener("resize", refreshGeometry);
       headerEl.addEventListener("lostpointercapture", onLostCapture);
@@ -641,7 +650,7 @@ export function useWorkspaceAppHeaderDrag({
       floating.y,
       mode,
       onBringToFront,
-      onDockRight,
+      onDockToZone,
       onInteractionChange,
       onSnapPreviewChange,
       onStickFloating,

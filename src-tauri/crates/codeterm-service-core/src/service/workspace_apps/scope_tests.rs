@@ -261,13 +261,7 @@ fn team_scoped_app_allows_all_team_members_and_restricts_non_members_to_open_han
             &team_app.app_id,
             SaveWorkspaceAppRequest {
                 slug: "team-dash".into(),
-                title: None,
-                description: None,
-                icon: None,
-                open_handles: None,
-                bundled_by_team: None,
-                backend: None,
-                watch_path: None,
+                ..Default::default()
             },
         )
         .expect("team member can save");
@@ -543,13 +537,7 @@ fn bundled_protection_install_uninstall_and_global_catalog_with_legacy_manifests
             &bundled_open.app_id,
             SaveWorkspaceAppRequest {
                 slug: "office-bundle".into(),
-                title: None,
-                description: None,
-                icon: None,
-                open_handles: None,
-                bundled_by_team: None,
-                backend: None,
-                watch_path: None,
+                ..Default::default()
             },
         )
         .expect("save bundled app");
@@ -586,13 +574,7 @@ fn bundled_protection_install_uninstall_and_global_catalog_with_legacy_manifests
         &standalone_open.app_id,
         SaveWorkspaceAppRequest {
             slug: "standalone-tool".into(),
-            title: None,
-            description: None,
-            icon: None,
-            open_handles: None,
-            bundled_by_team: None,
-            backend: None,
-            watch_path: None,
+            ..Default::default()
         },
     )
     .expect("save standalone app");
@@ -669,6 +651,7 @@ fn bundled_protection_install_uninstall_and_global_catalog_with_legacy_manifests
                     team_id: s.team_b.clone(),
                 }),
                 slug: "agent-office-3d".into(),
+                url: None,
             },
             7686,
         )

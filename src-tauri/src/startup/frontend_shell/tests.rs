@@ -1012,3 +1012,77 @@ fn resolved_window_browser_arguments_matches_main_window_configuration() {
         Some("--disable-features=opaque-feature --remote-debugging-port=9223 --remote-debugging-address=127.0.0.1 --remote-debugging-port=9441")
     );
 }
+
+#[test]
+fn frontend_shell_contract_allows_srcdoc_subframes_without_weakening_guard() {
+    let origin = Some("http://127.0.0.1:7686");
+    let unavailable = unavailable_url().unwrap();
+    let fallback = fallback_url().unwrap();
+    let guard = ShellNavigationGuard::default();
+    guard.mark_frontend_active();
+    let permit_op = guard
+        .grant_for_navigation(GuardedShellDocument::Reconnecting, false)
+        .expect("reconnecting permit granted");
+
+    for raw in ["about:srcdoc", "about:srcdoc#section-1", "ABOUT:srcdoc"] {
+        let url = Url::parse(raw).unwrap();
+        let direct = shell_navigation_decision(
+            &url,
+            origin,
+            None,
+            &unavailable,
+            &fallback,
+            ShellNavigationState {
+                frontend_active: true,
+                permit: None,
+            },
+        );
+        assert!(
+            direct.allowed,
+            "{raw} must be allowed for sandboxed srcdoc frames"
+        );
+        assert!(!direct.open_externally, "{raw} must never open externally");
+
+        let guarded = guard.decide(&url, origin, None, &unavailable, &fallback);
+        assert!(
+            guarded.allowed,
+            "{raw} must be allowed by ShellNavigationGuard"
+        );
+        assert!(!guarded.open_externally, "{raw} must never open externally");
+        assert_eq!(
+            guard.pending_permit(),
+            Some(GuardedShellDocument::Reconnecting),
+            "{raw} must not consume or clear a pending shell navigation permit"
+        );
+        assert!(!navigation_allowed(
+            &url,
+            origin,
+            None,
+            &unavailable,
+            &fallback
+        ));
+    }
+    guard.revoke_operation(permit_op);
+
+    for denied in [
+        "about:blank",
+        "about:srcdoc?query=1",
+        "about:srcdoc/extra",
+        "about://srcdoc",
+        "data:text/html,<p>x</p>",
+        "javascript:alert(1)",
+    ] {
+        let url = Url::parse(denied).unwrap();
+        let decision = guard.decide(&url, origin, None, &unavailable, &fallback);
+        assert!(!decision.allowed, "{denied} must remain denied");
+        assert!(
+            !decision.open_externally,
+            "{denied} must not open externally"
+        );
+    }
+
+    let external = Url::parse("https://evil.example/exfil").unwrap();
+    let external_decision = guard.decide(&external, origin, None, &unavailable, &fallback);
+    assert!(!external_decision.allowed);
+    assert!(external_decision.open_externally);
+}

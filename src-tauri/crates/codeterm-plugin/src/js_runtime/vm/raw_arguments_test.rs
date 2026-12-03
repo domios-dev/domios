@@ -33,12 +33,7 @@ fn session_parser_argument_channels_preserve_rows() {
             let records = std::fs::read_to_string(&path).unwrap();
             let args = [serde_json::json!(records)];
             for method in ["parseSessionDelta", "parseSessionMessages"] {
-                let json = Arguments {
-                    json: serde_json::to_string(&args).unwrap(),
-                    raw: None,
-                    objects: None,
-                    window: None,
-                };
+                let json = Arguments::prepare("jsonChannel", &args).unwrap();
                 let raw = Arguments::prepare(method, &args).unwrap();
                 assert!(raw.raw.is_some());
                 let operation = vm
@@ -80,12 +75,7 @@ fn stored_history_argument_measurement() {
             let prepared = if raw {
                 Arguments::prepare("runtimeStoredHistory", &args).unwrap()
             } else {
-                Arguments {
-                    json: serde_json::to_string(&args).unwrap(),
-                    raw: None,
-                    objects: None,
-                    window: None,
-                }
+                Arguments::prepare("jsonChannel", &args).unwrap()
             };
             prepare += start.elapsed();
             let start = std::time::Instant::now();

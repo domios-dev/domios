@@ -422,6 +422,11 @@ pub(crate) fn initialize_ordinary_pty_agent_tab(
     tab.audience = params.audience;
     if params.description.is_some() {
         tab.description = params.description.clone();
+        tab.description_origin = if params.task_description_managed {
+            crate::multiplexer::types::TabDescriptionOrigin::Task
+        } else {
+            crate::multiplexer::types::TabDescriptionOrigin::User
+        };
     }
     tab.agent_booting = true;
     crate::service::boot_stage::apply_boot_stage(

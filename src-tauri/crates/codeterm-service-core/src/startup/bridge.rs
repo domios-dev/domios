@@ -1,33 +1,68 @@
 //! Telegram bridge boot/restart entry. Re-exported at the crate root.
 
-use crate::service::MuxEmitCause;
+use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
 
 use crate::bridge;
-use crate::bridge_host::{attachment_store, ServiceBridgeTabPort};
-use crate::config;
-use crate::service::{self, ServiceState};
+use crate::bridge_host::{attachment_store_for, ServiceBridgeTabPort};
+use crate::service::{self, MuxEmitCause, ServiceState};
+
+mod token;
+pub use token::{
+    delete_telegram_host_token_at, get_telegram_host_secret_ref_at,
+    get_telegram_host_secret_value_at, has_telegram_host_token, has_telegram_host_token_at,
+    is_telegram_host_secret_slot, legacy_telegram_token_path, read_telegram_host_token_at,
+    resolve_or_migrate_telegram_token_at, resolve_telegram_token, save_telegram_host_token_at,
+    ResolvedTelegramToken, TelegramTokenError, TelegramTokenSource, TELEGRAM_HOST_SECRET_ACCOUNT,
+    TELEGRAM_HOST_SECRET_ITEM_ID, TELEGRAM_HOST_SECRET_SERVICE, TELEGRAM_MISSING_TOKEN_ERROR,
+    TELEGRAM_SECRET_NAME,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BridgeStartError {
+    Token(TelegramTokenError),
+    Failed(String),
+}
+
+impl fmt::Display for BridgeStartError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Token(error) => fmt::Display::fmt(error, f),
+            Self::Failed(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for BridgeStartError {}
 
 /// Start (or hot-restart) the Telegram bridge. Async because we may need to
 /// stop a previously running supervisor before claiming the getUpdates lock.
 /// Caller MUST hold `bridge_supervisor.op_guard()` to serialize against
 /// concurrent /api/bridge/{start,stop} — this fn does not lock.
-pub async fn start_telegram_bridge(svc: &ServiceState) -> Result<(), String> {
-    let attachments = attachment_store();
-    let token = bridge::telegram::read_token(attachments.as_ref())
-        .ok_or_else(|| "telegram: no token at secrets_dir/telegram.token".to_string())?;
+pub async fn start_telegram_bridge(svc: &ServiceState) -> Result<(), BridgeStartError> {
+    start_telegram_bridge_with_base(svc, None).await
+}
+
+async fn start_telegram_bridge_with_base(
+    svc: &ServiceState,
+    api_base: Option<String>,
+) -> Result<(), BridgeStartError> {
+    let token = resolve_telegram_token(svc)
+        .await
+        .map_err(BridgeStartError::Token)?;
 
     if svc
-        .ext::<std::sync::Arc<crate::bridge::supervisor::BridgeSupervisor>>()
+        .ext::<Arc<crate::bridge::supervisor::BridgeSupervisor>>()
         .is_active()
     {
         log::info!("[bridge] hot-restart: stopping previous supervisor");
-        svc.ext::<std::sync::Arc<crate::bridge::supervisor::BridgeSupervisor>>()
+        svc.ext::<Arc<crate::bridge::supervisor::BridgeSupervisor>>()
             .stop(Duration::from_secs(30))
             .await
-            .map_err(|e| format!("previous bridge stop failed: {}", e))?;
+            .map_err(|e| BridgeStartError::Failed(format!("previous bridge stop failed: {e}")))?;
     }
 
     let (tx, rx) = bridge::manager::outbound_channel();
@@ -46,30 +81,48 @@ pub async fn start_telegram_bridge(svc: &ServiceState) -> Result<(), String> {
         }
     })
     .await
-    .map_err(|error| format!("bridge connection state task failed: {error}"))?;
+    .map_err(|error| {
+        BridgeStartError::Failed(format!("bridge connection state task failed: {error}"))
+    })?;
 
-    svc.ext::<std::sync::Arc<codeterm_bridge::bridge::threads::ThreadService>>()
+    let topic_transport = match &api_base {
+        Some(base) => codeterm_bridge::bridge::threads::TelegramTopicTransport::with_base(
+            token.clone(),
+            base.clone(),
+        ),
+        None => codeterm_bridge::bridge::threads::TelegramTopicTransport::new(token.clone()),
+    };
+    svc.ext::<Arc<codeterm_bridge::bridge::threads::ThreadService>>()
         .attach(
-            std::sync::Arc::new(
-                codeterm_bridge::bridge::threads::TelegramTopicTransport::new(token.clone()),
-            ),
+            Arc::new(topic_transport),
             codeterm_bridge::bridge::threads::transport::bot_id_from_token(&token),
         );
 
-    let cfg = config::load_config();
-    let telegram = bridge::telegram::TelegramService::new(
-        token,
-        cfg.integrations.telegram_allowed_users.clone(),
-        attachments,
-    );
-    let tab: std::sync::Arc<dyn codeterm_bridge::ports::BridgeTabPort> =
-        std::sync::Arc::new(ServiceBridgeTabPort((**svc).clone()));
-    let manager = bridge::BridgeManager::new(tab);
+    let attachments = attachment_store_for((**svc).clone());
+    let telegram = match &api_base {
+        Some(base) => {
+            bridge::telegram::TelegramService::with_base(token.clone(), base.clone(), attachments)
+        }
+        None => bridge::telegram::TelegramService::new(
+            token.clone(),
+            svc.configuration()
+                .integrations
+                .telegram_allowed_users
+                .clone(),
+            attachments,
+        ),
+    };
+    let tab: Arc<dyn codeterm_bridge::ports::BridgeTabPort> =
+        Arc::new(ServiceBridgeTabPort((**svc).clone()));
+    let manager = match api_base {
+        Some(base) => bridge::BridgeManager::new(tab, token).with_api_base(base),
+        None => bridge::BridgeManager::new(tab, token),
+    };
     let cancel = svc
-        .ext::<std::sync::Arc<crate::bridge::supervisor::BridgeSupervisor>>()
+        .ext::<Arc<crate::bridge::supervisor::BridgeSupervisor>>()
         .cancel_token();
     let status = svc
-        .ext::<std::sync::Arc<crate::bridge::supervisor::BridgeSupervisor>>()
+        .ext::<Arc<crate::bridge::supervisor::BridgeSupervisor>>()
         .as_status_sink();
 
     let handle = tokio::spawn(async move {
@@ -80,10 +133,37 @@ pub async fn start_telegram_bridge(svc: &ServiceState) -> Result<(), String> {
         log::info!("[bridge] manager exited");
     });
 
-    svc.ext::<std::sync::Arc<crate::bridge::supervisor::BridgeSupervisor>>()
+    svc.ext::<Arc<crate::bridge::supervisor::BridgeSupervisor>>()
         .set_task(handle, Utc::now());
     log::info!("[bridge] Telegram bridge started");
     Ok(())
+}
+
+/// Serialized start/restart entry shared by CLI `bridge restart`, boot spawn,
+/// and config reload.
+pub async fn restart_telegram_bridge(svc: &ServiceState) -> Result<(), BridgeStartError> {
+    let _op = svc
+        .ext::<Arc<crate::bridge::supervisor::BridgeSupervisor>>()
+        .op_guard()
+        .await;
+    start_telegram_bridge(svc).await
+}
+
+/// Serialized stop entry shared by config disable and shutdown paths.
+pub async fn stop_telegram_bridge(svc: &ServiceState) -> Result<Duration, String> {
+    let _op = svc
+        .ext::<Arc<crate::bridge::supervisor::BridgeSupervisor>>()
+        .op_guard()
+        .await;
+    svc.ext::<Arc<codeterm_bridge::bridge::threads::ThreadService>>()
+        .detach();
+    let supervisor = svc.ext::<Arc<crate::bridge::supervisor::BridgeSupervisor>>();
+    if !supervisor.is_active() {
+        return Ok(Duration::ZERO);
+    }
+    let elapsed = supervisor.stop(Duration::from_secs(30)).await?;
+    unmark_tab_connected_service(svc, "telegram");
+    Ok(elapsed)
 }
 
 /// Drop the service tag from the General Agent tab's connected_services so
@@ -107,16 +187,57 @@ pub fn unmark_tab_connected_service(svc: &ServiceState, service: &str) {
     }
 }
 
-/// Synchronous wrapper used at boot — schedules the async start on the
-/// tauri runtime and logs failures. Callers must NOT block on completion.
+/// Synchronous wrapper used at boot and config reload — schedules the async
+/// start on the host runtime and logs failures. Callers must NOT block.
 pub fn spawn_telegram_bridge(svc: ServiceState) {
     crate::async_runtime::spawn(async move {
-        let _op = svc
-            .ext::<std::sync::Arc<crate::bridge::supervisor::BridgeSupervisor>>()
-            .op_guard()
-            .await;
-        if let Err(e) = start_telegram_bridge(&svc).await {
-            log::warn!("[bridge] start failed: {}", e);
+        if let Err(e) = restart_telegram_bridge(&svc).await {
+            log::warn!("[bridge] start failed: {e}");
         }
     });
 }
+
+/// Synchronous wrapper used when config disables the bridge — schedules the
+/// async stop on the host runtime and logs failures.
+pub fn spawn_stop_telegram_bridge(svc: ServiceState) {
+    crate::async_runtime::spawn(async move {
+        if let Err(e) = stop_telegram_bridge(&svc).await {
+            log::warn!("[bridge] stop failed: {e}");
+        }
+    });
+}
+
+/// Run the one-time Telegram bot token migration in the background at boot
+/// when the bridge itself is not auto-starting.
+pub fn spawn_telegram_token_migration(svc: ServiceState) {
+    crate::async_runtime::spawn(async move {
+        if let Err(TelegramTokenError::Store(reason)) = resolve_telegram_token(&svc).await {
+            log::warn!("[bridge] Telegram token migration check failed: {reason}");
+        }
+    });
+}
+
+/// After the configured secret backend finishes async startup/auto-unlock,
+/// migrate `telegram_bot_token` once if the host-local slot is still empty,
+/// and start the bridge if it is enabled and not yet active.
+pub async fn migrate_telegram_token_after_backend_init(svc: &ServiceState) {
+    let data_dir = svc.data_dir().to_path_buf();
+    let already_present =
+        tokio::task::spawn_blocking(move || has_telegram_host_token_at(&data_dir))
+            .await
+            .unwrap_or(false);
+    if already_present {
+        return;
+    }
+    if resolve_telegram_token(svc).await.is_ok()
+        && svc.configuration().integrations.telegram_enabled
+        && !svc
+            .ext::<Arc<crate::bridge::supervisor::BridgeSupervisor>>()
+            .is_active()
+    {
+        spawn_telegram_bridge(svc.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests;

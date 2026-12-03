@@ -5,7 +5,8 @@ import { ArrowUpRight, Copy, MessageSquarePlus, SquareTerminal } from "lucide-re
 import { useCompactToolRow } from "../useCompactToolRow";
 import { CardChevron } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
-import { useId, useState, type CSSProperties, type ReactNode } from "react";
+import { useId, type CSSProperties, type ReactNode } from "react";
+import { usePersistedRowUiState } from "../chatRowUiState";
 import { useChatBlockHost, type ChatBlockHost, type ChatCardMenuItem } from "../blocks/ChatBlockHost";
 import { askExcerpt, ChatCardMenu, copyPlainText } from "../ChatCardMenu";
 import type { ToolKindVisual } from "./toolKindVisual";
@@ -89,7 +90,7 @@ function shortLocationLabel(path: string, line?: number): string {
 export function ToolCardFrame({ testId = "chat-tool-call", event, expanded, onToggle, children, primaryContent, liveOutput, title, subtitle, summary, metric, chips, tail, action, variant = "smart", visualOverride, disclosureLabel, disclosureToggleLabel, menu, minHeight, communication = false, showTechnicalDetails = true, headerTestId, statusTestId = "toolcard-status", statusLabel, expandable = true }: ToolCardFrameProps) {
   const host = useChatBlockHost();
   const compact = useCompactToolRow();
-  const [technicalOpen, setTechnicalOpen] = useState(false);
+  const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("tool:technical", false);
   const images = event.message.attachments?.filter(attachment => attachment.mimeType.startsWith("image/"));
   const canExpand = expandable || technicalOpen || Boolean(images?.length);
   const open = expanded && canExpand;

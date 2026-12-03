@@ -8,6 +8,7 @@ pub struct CommandEvidence {
     pub path: PathBuf,
     pub boundary: u64,
     pub pattern: Regex,
+    pub failure: Option<Regex>,
 }
 
 pub(super) fn can_await_buffered_stdout(
@@ -188,9 +189,34 @@ impl PendingCommandExt for ServiceContext {
                                 });
                         }
                     }
-                    if evidence.iter().all(|entry| {
-                        read_confirmation(&entry.path, entry.boundary, &source, &entry.pattern)
+                    let outcomes: Vec<_> = evidence
+                        .iter()
+                        .map(|entry| {
+                            read_outcome(
+                                &entry.path,
+                                entry.boundary,
+                                &source,
+                                &entry.pattern,
+                                entry.failure.as_ref(),
+                            )
+                        })
+                        .collect();
+                    if let Some(output) = outcomes.iter().find_map(|outcome| match outcome {
+                        TranscriptOutcome::Failed(output) => Some(output.clone()),
+                        _ => None,
                     }) {
+                        observer.svc.log_system_notice(
+                            "Model switch did not apply".into(),
+                            Some(format!("Tab {}: {output}", observer.target.tab_id)),
+                            Some("warning"),
+                        );
+                        observer.settled = true;
+                        break;
+                    }
+                    if outcomes
+                        .iter()
+                        .all(|outcome| *outcome == TranscriptOutcome::Confirmed)
+                    {
                         if !observer.current() {
                             break;
                         }

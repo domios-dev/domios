@@ -386,7 +386,9 @@ fn main_impl() {
         } => client.call("diagnostics.memory", None),
 
         Commands::Capabilities => {
-            let result = client.call("system.capabilities", None);
+            let params = nonempty_env("CODETERM_TAB_ID")
+                .map(|caller_tab_id| serde_json::json!({ "caller_tab_id": caller_tab_id }));
+            let result = client.call("system.capabilities", params);
             if cli.json {
                 result
             } else {
@@ -652,7 +654,7 @@ fn main_impl() {
         }
 
         Commands::Canvas { action } => {
-            cmd::task::handle_canvas(&mut client, cli.json, action);
+            cmd::canvas::handle(client, cli.json, action);
             return;
         }
 

@@ -165,13 +165,16 @@ fn launch(
     }
     let resuming = session_id.is_some();
     let cwd = general_dir().to_string_lossy().to_string();
-    if resuming {
+    if ownership == LaunchOwnership::Main {
         let m = mux.read();
         let tab = m
             .get_tab(&tab_id)
             .ok_or("General runtime tab disappeared")?;
-        selection.model = tab.agent_requested_model.clone();
-        selection.reasoning_effort = tab.reasoning_effort_identity.requested.clone();
+        selection = super::super::session_contract::preserved_launch_selection(
+            provider,
+            super::super::session_contract::TabModelChoice::from_tab(tab),
+            selection,
+        );
     }
     let resolution = crate::service::spawn::resolve_fresh_agent_model_with_notice(
         &svc.configuration(),

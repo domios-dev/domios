@@ -118,6 +118,11 @@ server_url = "https://vault.bitwarden.com"   # Public vault, or self-hosted Vaul
 
 [kpi]
 enabled = true                   # Local orchestration-economics ledger; false opts out
+
+[apps]
+# Optional per-machine apps folder for apps/, apps-data/ and runtime/apps/ (default: <data_dir>).
+# Change via Settings -> General -> Apps folder, `domios app root set <PATH>`, or `domios config set apps.root <PATH>`.
+# root = "/path/to/domios-apps"
 ```
 
 ## Terminal transport diagnostics
@@ -237,4 +242,10 @@ Domios account sign-in and product analytics settings: `domios docs ACCOUNT`.
 
 **Docker server:** See the distribution's packaging/docker/README.md for setup and recovery.
 Docs vectors build only on the first enabled hybrid-doc search. With docs hybrid search disabled, startup does not load a model for docs; BM25 remains available while an enabled vector build warms. Actual mem vector search still loads its model on demand.
-<!-- revision: 137 -->
+## Apps folder
+
+`apps.root` sets the per-machine root directory for saved Workspace Apps (`apps/`), per-app persistent data (`apps-data/`, including `DOMIOS_APP_DATA_DIR` and `revealPath`), and managed ephemeral runtime apps (`runtime/apps/`). When unset or `null`, it defaults to `<data_dir>`.
+
+Changing `apps.root` through **Settings → General → Apps folder**, `domios app root set <PATH>` (`--default` to reset), or `domios config set apps.root <PATH>` runs a verified safe move: running app backends stop, files copy and verify by count, byte size, and SHA-256 hash, the root switches atomically, and backends restart on the new folder. The previous folder is kept intact until the owner clicks **Delete** in Settings. Targets inside the current folder, non-empty unrelated folders, and unwritable locations are refused with typed errors. Only the owner or the local General agent (only when asked by the owner) may change `apps.root`; other agent tabs are refused (`403`). Inspect the active paths with `domios app root show` or `domios config get apps.root`.
+
+<!-- revision: 138 -->

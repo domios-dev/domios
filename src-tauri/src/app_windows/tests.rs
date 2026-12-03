@@ -7,15 +7,36 @@ fn window_label_accepts_safe_ids_and_rejects_empty_or_invalid_ids() {
         "appwin-app_pc-monitor_123"
     );
     assert_eq!(
-        app_id_from_label("appwin-app_pc-monitor_123"),
+        app_id_from_label("appwin-app_pc-monitor_123").as_deref(),
         Some("app_pc-monitor_123")
+    );
+    assert_eq!(
+        window_label("surface:tab-browser_1").unwrap(),
+        "appwin-surface__tab-browser_1"
+    );
+    assert_eq!(
+        app_id_from_label("appwin-surface__tab-browser_1").as_deref(),
+        Some("surface:tab-browser_1")
     );
     assert_eq!(app_id_from_label("main"), None);
     assert_eq!(app_id_from_label("appwin-"), None);
+    assert_eq!(app_id_from_label("appwin-surface__"), None);
+    assert_eq!(app_id_from_label("appwin-surface__bad/id"), None);
     assert_eq!(app_id_from_label("appwin-bad/id"), None);
     assert_eq!(app_id_from_label("appwin-bad id"), None);
 
-    for invalid in ["", " ", "bad/id", "../escape", "app?x=1", "app#hash", "a.b"] {
+    for invalid in [
+        "",
+        " ",
+        "bad/id",
+        "../escape",
+        "app?x=1",
+        "app#hash",
+        "a.b",
+        "surface:",
+        "surface:bad/id",
+        "other:tab-1",
+    ] {
         assert!(
             window_label(invalid).is_err(),
             "expected '{invalid}' to be rejected"
@@ -23,6 +44,8 @@ fn window_label_accepts_safe_ids_and_rejects_empty_or_invalid_ids() {
     }
     let oversized = "a".repeat(MAX_APP_ID_LEN + 1);
     assert!(window_label(&oversized).is_err());
+    let oversized_surface = format!("surface:{}", "a".repeat(MAX_APP_ID_LEN));
+    assert!(window_label(&oversized_surface).is_err());
 }
 
 #[test]
@@ -68,6 +91,12 @@ fn build_detached_app_url_preserves_dev_and_prod_paths_and_clears_prior_query_an
     );
 
     assert!(build_detached_app_url(&dev_base, "bad/id", "ws-1").is_err());
+
+    let surface_built = build_detached_app_url(&dev_base, "surface:tab-1", "ws-1").unwrap();
+    assert_eq!(
+        surface_built.as_str(),
+        "http://localhost:1420/?appWindow=surface%3Atab-1&ws=ws-1"
+    );
 }
 
 #[test]

@@ -240,7 +240,7 @@ pub fn resolve_launch_target(
     )
 }
 
-fn validate_caller_workspace(
+pub(super) fn validate_caller_workspace(
     mux: &MultiplexerState,
     caller_tab_id: Option<&str>,
     requested_workspace_id: Option<&str>,
@@ -453,8 +453,18 @@ pub fn matches_active_filter(instance: &ActiveAppInstance, filter: &ListAppsFilt
     true
 }
 
+pub fn effective_installed_scopes(saved: &SavedWorkspaceApp) -> Vec<&AppScope> {
+    if super::scope_visibility::is_scope_visibility_managed(saved) {
+        return saved.installed_scopes.iter().collect();
+    }
+    if !saved.installed_scopes.is_empty() {
+        return saved.installed_scopes.iter().collect();
+    }
+    vec![&saved.scope]
+}
+
 fn saved_has_scope(saved: &SavedWorkspaceApp, predicate: impl Fn(&AppScope) -> bool) -> bool {
-    predicate(&saved.scope) || saved.installed_scopes.iter().any(&predicate)
+    effective_installed_scopes(saved).into_iter().any(predicate)
 }
 
 pub fn matches_saved_filter(saved: &SavedWorkspaceApp, filter: &ListAppsFilter) -> bool {
@@ -495,4 +505,77 @@ pub fn is_bundled_scope(saved: &SavedWorkspaceApp, scope: &AppScope) -> bool {
         AppScope::Team { team_id } => team_id == team_ref || *scope == saved.scope,
         _ => false,
     }
+}
+
+pub fn scope_matches_team(svc: &ServiceContext, target_scope: &AppScope, team_id: &str) -> bool {
+    match target_scope {
+        AppScope::Team { team_id: id } => id == team_id,
+        AppScope::Tab { tab_id } => {
+            svc.mux
+                .read()
+                .get_tab(tab_id)
+                .and_then(|t| t.team_id.as_deref())
+                == Some(team_id)
+        }
+        AppScope::General => false,
+    }
+}
+
+pub fn scope_controls_saved_app(
+    svc: &ServiceContext,
+    target_scope: &AppScope,
+    existing: &SavedWorkspaceApp,
+) -> bool {
+    if let Some(owner_team) = existing.bundled_by_team.as_deref() {
+        return scope_matches_team(svc, target_scope, owner_team);
+    }
+    match &existing.scope {
+        AppScope::Tab { tab_id } => {
+            matches!(target_scope, AppScope::Tab { tab_id: id } if id == tab_id)
+        }
+        AppScope::Team { team_id } => scope_matches_team(svc, target_scope, team_id),
+        AppScope::General => matches!(target_scope, AppScope::General),
+    }
+}
+
+pub fn caller_controls_saved_app(
+    svc: &ServiceContext,
+    caller_tab_id: Option<&str>,
+    existing: &SavedWorkspaceApp,
+) -> bool {
+    let Some(caller) = caller_tab_id else {
+        return true;
+    };
+    let mux = svc.mux.read();
+    if let Some(owner_team) = existing.bundled_by_team.as_deref() {
+        return mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(owner_team);
+    }
+    match &existing.scope {
+        AppScope::Tab { tab_id } => tab_id == caller,
+        AppScope::Team { team_id } => {
+            mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(team_id.as_str())
+        }
+        AppScope::General => is_general_tab(&mux, caller),
+    }
+}
+
+pub fn check_bundled_by_team_for_caller(
+    svc: &ServiceContext,
+    caller_tab_id: Option<&str>,
+    bundled_by_team: Option<&str>,
+) -> Result<(), WorkspaceAppError> {
+    let (Some(caller), Some(team_id)) = (caller_tab_id, bundled_by_team) else {
+        return Ok(());
+    };
+    let caller_team = svc
+        .mux
+        .read()
+        .get_tab(caller)
+        .and_then(|t| t.team_id.clone());
+    if caller_team.as_deref() != Some(team_id) {
+        return Err(WorkspaceAppError::Forbidden(
+            "Agent tabs may only set bundled_by_team to their own team".into(),
+        ));
+    }
+    Ok(())
 }

@@ -21,8 +21,7 @@ import { invoke } from "../../lib/bridge";
 import type { AppConfig, PluginActivity, ProviderDescriptor } from "../../lib/types";
 import { useAgentDescriptors } from "../../lib/useAgentDescriptor";
 import { resolvePluginActivityDisplay, type PluginActivityDisplayMap } from "../../lib/usePluginActivity";
-import { webJson } from "../../lib/webApi";
-import { workspaceAppsSelectionStore, type ActiveAppInstance } from "../../lib/workspaceApps";
+import { openBundledPluginApp } from "./storePluginAppOpen";
 import { useOptionalUpdatePanel } from "../../hooks/useUpdatePanel";
 import { useProviderAccounts } from "../../hooks/useProviderAccounts";
 import { ChannelAddForm } from "../Channels/ChannelParts";
@@ -262,6 +261,8 @@ export function StorePluginsTab({
   onAddChannelOpenChange,
   onAddChannel,
   appsData,
+  onExportPlugin,
+  exportingPluginId,
 }: {
   entries: readonly CatalogEntry[];
   filter: CatalogFilter;
@@ -291,6 +292,8 @@ export function StorePluginsTab({
   onAddChannelOpenChange: (open: boolean) => void;
   onAddChannel: (input: { name: string; url: string }) => Promise<boolean>;
   appsData?: StoreAppsData;
+  onExportPlugin?: (entry: CatalogEntry) => void;
+  exportingPluginId?: string | null;
 }) {
   const updatePanel = useOptionalUpdatePanel();
   const descriptors = useAgentDescriptors();
@@ -604,25 +607,16 @@ export function StorePluginsTab({
         pluginId: selectedEntry.id,
         disabled: openingBundledApp,
         onClick: () => {
-          const generalWsId = mux.workspaces.find((ws) => ws.protected)?.id ?? "";
-          if (bundledActive) {
-            const wsId = bundledActive.workspace_id || generalWsId;
-            if (wsId) muxActions?.setActiveWorkspace(wsId);
-            workspaceAppsSelectionStore.openApp(wsId, bundledActive.app_id);
-            return;
-          }
-          if (!bundledSaved?.slug) return;
           setOpeningBundledApp(true);
-          void webJson<ActiveAppInstance>("POST", "/api/apps/launch", {
-            slug: bundledSaved.slug,
-            scope: { kind: "general" },
+          void openBundledPluginApp({
+            bundledSaved,
+            bundledActive,
+            allActiveApps: appsData?.response.active ?? [],
+            mux,
+            selectTabByTab: muxActions?.selectTabByTab,
+            setActiveWorkspace: muxActions?.setActiveWorkspace,
+            refreshApps: appsData?.refresh,
           })
-            .then((launched) => {
-              const wsId = launched.workspace_id || generalWsId;
-              if (wsId) muxActions?.setActiveWorkspace(wsId);
-              workspaceAppsSelectionStore.openApp(wsId, launched.app_id);
-              return appsData?.refresh();
-            })
             .catch(() => undefined)
             .finally(() => setOpeningBundledApp(false));
         },
@@ -945,6 +939,16 @@ export function StorePluginsTab({
         testId={selectedEntry ? "extensions-plugin-detail" : "extensions-detail-error"}
         dataAttributes={selectedEntry ? { "data-plugin-id": selectedEntry.id } : undefined}
         primaryAction={selectedEntry ? selectedPrimaryAction : null}
+        secondaryActions={
+          selectedEntry?.installed && !selectedEntry.dev && onExportPlugin
+            ? [{
+                label: exportingPluginId === selectedEntry.id ? "Exporting…" : "Export .dompl",
+                testId: "store-sheet-plugin-export",
+                disabled: selectedBusy || exportingPluginId !== null,
+                onClick: () => onExportPlugin(selectedEntry),
+              }]
+            : undefined
+        }
         activeTab={selectedEntry ? sheetTab : undefined}
         onActiveTabChange={selectedEntry ? setSheetTab : undefined}
         description={selectedEntry ? pluginOverviewDescription(selectedEntry) : null}

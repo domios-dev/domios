@@ -20,6 +20,13 @@ import { chatLaunchFailureDescription } from "./chatSetupModel";
 import { LaunchProviderQuestion } from "./LaunchProviderQuestion";
 import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { ModelUnavailableCard } from "./ModelUnavailableCard";
+import {
+  PtyStartupTimeoutCard,
+  PtyStartupWaitingCard,
+  type PtyChatActions,
+} from "./PtyPromptCard";
+import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
+import { usePtyPromptScreenSnapshot } from "./usePtyStartupPrompt";
 
 export { chatSetupView } from "./chatSetupModel";
 
@@ -42,6 +49,8 @@ interface ChatSetupStateProps {
   onEscape?: () => void;
   onRetry?: () => void;
   onOpenTerminal?: () => void;
+  ptyActions?: PtyChatActions;
+  binaryName?: string | null;
   lock?: LockedView;
   /** Kept rows share the log with this state, so a launch failure takes a row instead of the whole body. */
   inLog?: boolean;
@@ -54,12 +63,24 @@ export function ChatSetupState({
   workspace,
   tab,
   view,
+  providerName,
   onEscape,
   onRetry,
   onOpenTerminal,
+  ptyActions,
+  binaryName,
   lock,
   inLog = false,
 }: ChatSetupStateProps) {
+  const ptyPrompt = usePtyStartupPromptState(tab?.id);
+  const needsPtyScreen = Boolean(
+    visible && tab && (ptyPrompt.phase === "startup_waiting" || ptyPrompt.phase === "startup_timeout"),
+  );
+  const ptyScreen = usePtyPromptScreenSnapshot(
+    tab?.id,
+    needsPtyScreen,
+    `${ptyPrompt.phase}:${ptyPrompt.lastScreenRevision}`,
+  );
   const { restart: recovery, fresh, actions: launchActions, error: launchActionError } = useTabRecovery(tab?.id,
     view.kind === "launch_failed" && !isReadOnlyTab(tab) ? tabFailure({
       bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state, launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend",
@@ -73,17 +94,53 @@ export function ChatSetupState({
   if (view.kind === "locked") {
     return lock ? <LockedOverlay view={lock} onActivate={() => openLockedPlans(lock)} /> : null;
   }
-  if (view.kind === "terminal_prompt") {
-    return visible ? <section role="status" className="mx-auto my-2 flex w-full max-w-2xl items-center justify-between gap-4 p-3">
-      <p>The agent is waiting for input in the terminal.</p>
-      {onOpenTerminal && <button type="button" data-terminal-fallback-toggle="true" onClick={onOpenTerminal}>Open terminal</button>}
-    </section> : null;
-  }
   if (view.kind === "exited") {
     return <ChatStatusBanner title="Agent exited" reason="Restart to continue this session."
       action={isReadOnlyTab(tab) ? undefined : <button type="button" aria-label="Restart the agent" disabled={recovery.restarting}
         onClick={() => void recovery.restart()}>{recovery.restarting ? "Restarting…" : "Restart"}</button>}
       details={recovery.error} testId="chat-agent-exited" />;
+  }
+  if (tab && visible && ptyPrompt.phase === "startup_timeout" && tab.boot_stage !== "spawn_failed") {
+    const openTerminal = ptyActions?.onOpenTerminalView ?? onOpenTerminal;
+    const elapsedMs = ptyPrompt.timedOutAtMs != null && ptyPrompt.launchStartedAtMs != null
+      ? Math.max(0, ptyPrompt.timedOutAtMs - ptyPrompt.launchStartedAtMs)
+      : 90_000;
+    return (
+      <div className={inLog ? "my-3" : "absolute inset-0 z-20 flex items-center justify-center overflow-auto bg-[var(--ct-bg)] px-4"}>
+        <PtyStartupTimeoutCard
+          tab={tab}
+          providerName={providerName}
+          binaryName={binaryName}
+          screen={ptyScreen}
+          elapsedMs={elapsedMs}
+          onOpenTerminal={tab.backing?.kind === "chat_backend" ? undefined : openTerminal}
+          onRetry={isReadOnlyTab(tab) ? undefined : ptyActions?.onRetryAgent}
+          onUseAnotherProvider={isReadOnlyTab(tab) ? undefined : ptyActions?.onUseAnotherProvider}
+        />
+      </div>
+    );
+  }
+  if (tab && visible && ptyPrompt.phase === "startup_waiting" && tab.boot_stage !== "spawn_failed") {
+    const openTerminal = ptyActions?.onOpenTerminalView ?? onOpenTerminal;
+    return (
+      <div className={inLog ? "my-3" : "absolute inset-0 z-20 flex items-center justify-center overflow-auto bg-[var(--ct-bg)] px-4"}>
+        <PtyStartupWaitingCard
+          tab={tab}
+          providerName={providerName}
+          prompt={tab.pending_prompt ?? null}
+          knownPrompt={ptyPrompt.knownPrompt}
+          screen={ptyScreen}
+          readOnly={isReadOnlyTab(tab)}
+          onOpenTerminal={tab.backing?.kind === "chat_backend" ? undefined : openTerminal}
+        />
+      </div>
+    );
+  }
+  if (view.kind === "terminal_prompt") {
+    return visible ? <section role="status" className="mx-auto my-2 flex w-full max-w-2xl items-center justify-between gap-4 p-3">
+      <p>The agent is waiting for input in the terminal.</p>
+      {onOpenTerminal && <button type="button" data-terminal-fallback-toggle="true" onClick={onOpenTerminal}>Open terminal</button>}
+    </section> : null;
   }
   if (tab?.boot_stage === "awaiting_owner_prompt" && tab.pending_prompt_kind === "provider" && tab.pending_prompt) {
     return visible ? <LaunchProviderQuestion key={JSON.stringify(tab.pending_prompt)} tabId={tab.id}

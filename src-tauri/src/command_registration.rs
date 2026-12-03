@@ -12,6 +12,7 @@ pub(crate) fn register_commands(builder: tauri::Builder<Runtime>) -> tauri::Buil
         crate::os_notify::notify_permission_state,
         crate::os_notify::establish_notify_permission,
         crate::team_files::take_opened_team_file,
+        crate::window_capture::capture_window_region,
         codeterm_client_shell::commands::get_windows_build_number,
         codeterm_client_shell::commands::materialize_dropped_files,
         codeterm_client_shell::clipboard_files::read_clipboard_files,

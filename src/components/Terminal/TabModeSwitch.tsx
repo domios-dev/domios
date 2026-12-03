@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { MessageSquare, Terminal } from "lucide-react";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { emitTabUiMode, type TabUiMode } from "../../lib/chatUiMode";
@@ -9,11 +9,14 @@ import {
 import { useMuxSelector } from "../../store/multiplexer/hooks";
 import { tabFieldsEqual, selectTab } from "../../store/multiplexer/selectors";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
+import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
 
-const OPTIONS: readonly SegmentedOption<TabUiMode>[] = [
-  { value: "chat", label: "Chat", icon: <MessageSquare size={13} aria-hidden="true" /> },
-  { value: "terminal", label: "Terminal", icon: <Terminal size={13} aria-hidden="true" /> },
-];
+const CHAT_OPTION: SegmentedOption<TabUiMode> = {
+  value: "chat",
+  label: "Chat",
+  icon: <MessageSquare size={13} aria-hidden="true" />,
+};
+const TERMINAL_ICON = <Terminal size={13} aria-hidden="true" />;
 
 export function TabModeSwitch({
   tabId,
@@ -25,6 +28,7 @@ export function TabModeSwitch({
   const tabSelector = useCallback((s: Parameters<typeof selectTab>[0]) => selectTab(s, tabId), [tabId]);
   const tab = useMuxSelector(tabSelector, tabFieldsEqual);
   const descriptor = useAgentDescriptor(tab?.agent_type);
+  const ptyPrompt = usePtyStartupPromptState(tabId);
   const chatCapable =
     tab?.backing?.kind === "chat_backend"
       ? true
@@ -41,12 +45,25 @@ export function TabModeSwitch({
   );
   useEffect(() => listenCurrentTabUiMode(tabId, setMode), [tabId]);
 
+  const options = useMemo<readonly SegmentedOption<TabUiMode>[]>(
+    () => [
+      CHAT_OPTION,
+      {
+        value: "terminal",
+        label: "Terminal",
+        icon: TERMINAL_ICON,
+        pip: ptyPrompt.showTerminalPip,
+      },
+    ],
+    [ptyPrompt.showTerminalPip],
+  );
+
   if (!chatPty) return null;
 
   return (
     <Segmented
       value={mode}
-      options={OPTIONS}
+      options={options}
       height={26}
       iconOnly
       aria-label="View"

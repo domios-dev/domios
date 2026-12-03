@@ -862,3 +862,321 @@ async fn neighbor_concierge_is_refused_403_on_workspace_apps_and_content() {
         );
     }
 }
+
+#[tokio::test]
+async fn core_app_routes_expose_core_origin_refuse_mutations_403_and_fork_extracts_copy() {
+    use codeterm_service_core::service::workspace_apps::core_apps::{
+        install_for_async_test, Dir, DirEntry, File,
+    };
+
+    static CANVAS_ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new(
+            "canvas/domios-app.json",
+            br#"{"slug":"canvas","title":"Canvas","description":"Collaborative board","icon":"layout","entry":"index.html","when":["draw diagram"]}"#,
+        )),
+        DirEntry::File(File::new(
+            "canvas/index.html",
+            b"<html><body><h1>Core Canvas</h1></body></html>",
+        )),
+    ];
+    static ROOT: Dir<'static> = Dir::new("", &[DirEntry::Dir(Dir::new("canvas", CANVAS_ENTRIES))]);
+
+    let _guard = install_for_async_test(
+        &[(
+            "canvas",
+            "1111111111111111111111111111111111111111111111111111111111111111",
+        )],
+        &ROOT,
+    )
+    .await;
+
+    let h = setup();
+
+    // GET /api/apps lists the core app with core: true.
+    let (status, listed) =
+        send_json(&h.state, Method::GET, "/api/apps", Some(OWNER_TOKEN), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let core_saved = listed["saved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|app| app["slug"] == "canvas")
+        .expect("core canvas in GET /api/apps");
+    assert_eq!(core_saved["core"], true);
+    assert_eq!(core_saved["audience"], "managers");
+
+    // Launch into general scope and serve its HTML with bridge injection.
+    let (status, launched) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/launch",
+        Some(OWNER_TOKEN),
+        Some(json!({ "slug": "canvas", "scope": { "kind": "general" } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(launched["core"], true);
+    let app_id = launched["app_id"].as_str().unwrap();
+    let (status, _, bytes) = send_raw(
+        &h.state,
+        Method::GET,
+        &format!("/api/apps/{app_id}/content"),
+        Some(OWNER_TOKEN),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8_lossy(&bytes);
+    assert!(html.contains("Core Canvas"));
+    assert!(html.contains("/__domios/bridge.js"));
+
+    // All 4 in-place mutation paths refuse with 403 app_is_core naming domios app fork.
+    let (status, body) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/open",
+        Some(OWNER_TOKEN),
+        Some(json!({
+            "workspace_id": h.ws_id,
+            "scope": { "kind": "general" },
+            "title": "Overwrite",
+            "icon": "box",
+            "description": "Attempt overwrite",
+            "html": "<h1>no</h1>",
+            "save": true,
+            "slug": "canvas"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "app_is_core");
+    assert!(body["message"]
+        .as_str()
+        .unwrap()
+        .contains("domios app fork canvas"));
+
+    let (status, body) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/save"),
+        Some(OWNER_TOKEN),
+        Some(json!({ "slug": "canvas" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "app_is_core");
+
+    let (status, body) = send_json(
+        &h.state,
+        Method::DELETE,
+        "/api/apps/saved/canvas",
+        Some(OWNER_TOKEN),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error"], "app_is_core");
+
+    // Owner scope removal hides Canvas from General without deleting it, and install restores it.
+    let (status, body) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/uninstall",
+        Some(OWNER_TOKEN),
+        Some(json!({ "slug": "canvas", "scope": { "kind": "general" } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "owner scope remove failed: {body}");
+    assert_eq!(body["installed_scopes"], json!([]));
+
+    let (status, gen_list) = send_json(
+        &h.state,
+        Method::GET,
+        "/api/apps?scope=general",
+        Some(OWNER_TOKEN),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!gen_list["saved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|app| app["slug"] == "canvas"));
+
+    let (status, restored) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/install",
+        Some(OWNER_TOKEN),
+        Some(json!({ "slug": "canvas", "scope": { "kind": "general" } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "owner re-add failed: {restored}");
+    assert_eq!(restored["installed_scopes"], json!([{ "kind": "general" }]));
+
+    // Fork extracts an editable local copy with forked_from provenance.
+    let (status, forked) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/fork",
+        Some(OWNER_TOKEN),
+        Some(json!({ "slug": "canvas", "new_slug": "canvas-custom" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "fork failed: {forked}");
+    assert_eq!(forked["saved_app"]["slug"], "canvas-custom");
+    assert!(forked["saved_app"].get("core").is_none() || forked["saved_app"]["core"] == false);
+    assert_eq!(forked["saved_app"]["forked_from"]["slug"], "canvas");
+}
+
+#[path = "placement_tests.rs"]
+mod placement_tests;
+
+#[tokio::test]
+async fn reveal_path_and_drop_files_routes_enforce_local_owner_roots_and_drop_caps() {
+    use codeterm_service_core::mesh::crown::{sign_request_with_origin, AuthenticatedOrigin};
+
+    let h = setup();
+    let owner_mesh_token = sign_request_with_origin(
+        &h.peer_private_key,
+        "remote-peer",
+        AuthenticatedOrigin::Owner,
+    )
+    .unwrap();
+
+    let (status, opened) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/open",
+        Some(OWNER_TOKEN),
+        Some(json!({
+            "workspace_id": h.ws_id,
+            "scope": { "kind": "general" },
+            "title": "Media Studio",
+            "icon": "film",
+            "description": "Local media reveal and drop test",
+            "html": "<html><body>Studio</body></html>"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "open failed: {opened}");
+    let app_id = opened["app_id"].as_str().unwrap().to_string();
+    let app_dir = std::path::PathBuf::from(opened["source"]["path"].as_str().unwrap());
+    let clip_path = app_dir.join("clip.mp4");
+    std::fs::write(&clip_path, b"video-bytes").unwrap();
+
+    // Outside-root file in a separate temp directory.
+    let outside = tempfile::tempdir().unwrap();
+    let outside_file = outside.path().join("outside.png");
+    std::fs::write(&outside_file, b"image-bytes").unwrap();
+
+    // Agents and remote owner Mesh are refused with 403 local_owner_only on both routes.
+    for token in [h.tab_a_token.as_str(), owner_mesh_token.as_str()] {
+        let (status, body) = send_json(
+            &h.state,
+            Method::POST,
+            &format!("/api/apps/{app_id}/reveal-path"),
+            Some(token),
+            Some(json!({ "path": clip_path.to_string_lossy() })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "local_owner_only");
+
+        let (status, body) = send_json(
+            &h.state,
+            Method::POST,
+            &format!("/api/apps/{app_id}/drop-files"),
+            Some(token),
+            Some(json!({ "paths": [outside_file.to_string_lossy()] })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "local_owner_only");
+    }
+
+    // Local owner reveal succeeds inside root and refuses outside root / traversal.
+    let (status, ok_reveal) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/reveal-path"),
+        Some(OWNER_TOKEN),
+        Some(json!({ "path": "clip.mp4" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "reveal failed: {ok_reveal}");
+    assert_eq!(ok_reveal["ok"], true);
+
+    let (status, out_err) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/reveal-path"),
+        Some(OWNER_TOKEN),
+        Some(json!({ "path": outside_file.to_string_lossy() })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(out_err["error"], "path_outside_roots");
+
+    // Local owner drop copies into .domios-inbox, streams progress, leaves original intact,
+    // and the dropped inbox file is immediately revealable via reveal-path.
+    let (status, dropped) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/drop-files"),
+        Some(OWNER_TOKEN),
+        Some(json!({
+            "paths": [outside_file.to_string_lossy()],
+            "drop_id": "drop-route-1"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "drop failed: {dropped}");
+    assert_eq!(dropped["ok"], true);
+    let dropped_rel = dropped["files"][0]["path"].as_str().unwrap();
+    assert_eq!(dropped_rel, ".domios-inbox/outside.png");
+    assert_eq!(dropped["files"][0]["name"], "outside.png");
+    assert_eq!(dropped["files"][0]["mime"], "image/png");
+    assert!(outside_file.exists(), "original must stay untouched");
+
+    let (status, inbox_reveal) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/reveal-path"),
+        Some(OWNER_TOKEN),
+        Some(json!({ "path": dropped_rel })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "inbox reveal failed: {inbox_reveal}"
+    );
+
+    let events = h.fixture.ui.0.lock().clone();
+    assert!(
+        events
+            .iter()
+            .any(|(ev, payload)| ev == "workspace-app-drop-progress"
+                && payload["drop_id"] == "drop-route-1"
+                && payload["phase"] == "done"),
+        "expected workspace-app-drop-progress done event"
+    );
+
+    // Tight max_bytes returns 413 drop_size_cap_exceeded.
+    let (status, cap_err) = send_json(
+        &h.state,
+        Method::POST,
+        &format!("/api/apps/{app_id}/drop-files"),
+        Some(OWNER_TOKEN),
+        Some(json!({
+            "paths": [outside_file.to_string_lossy()],
+            "max_bytes": 4
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(cap_err["error"], "drop_size_cap_exceeded");
+}

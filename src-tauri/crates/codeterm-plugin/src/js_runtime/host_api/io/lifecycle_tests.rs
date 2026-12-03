@@ -106,6 +106,16 @@ fn lifecycle_poll_and_close_never_claim_foreign_jobs() {
             Value::Null
         );
     }
+    let opaque = "opaque-foreign-write-4f8a";
+    let write_refused: Value = call_json(
+        &vm,
+        "request",
+        &[json!({"op":"execWrite","id":"foreign","data":opaque})],
+    )
+    .unwrap();
+    assert_eq!(write_refused["ok"], false);
+    assert_eq!(write_refused["code"], "not_found");
+    assert!(!write_refused.to_string().contains(opaque));
 }
 
 #[test]

@@ -52,6 +52,7 @@ export interface BrowsedWorkspace {
   workspace: Workspace;
   teams: Team[];
   tabs: ObservedPeerTab[];
+  hiddenTabs?: ObservedPeerTab[];
   planTitles?: ReadonlyMap<string, string>;
   selected?: boolean;
   tabIds?: readonly string[];
@@ -163,6 +164,7 @@ export function projectBrowsedWorkspaces(
       teams: teams.filter(team => team.workspace_id === workspace.id).map(team => ({ ...team, remote_peer_id: peerId })),
       tabIds: sessions.map(session => session.viewerId),
       tabs: sessions.filter(({ tab }) => !tab.hidden && tab.show_in_tabbar !== false),
+      hiddenTabs: sessions.filter(({ tab }) => tab.hidden === true || tab.show_in_tabbar === false),
     };
   });
 }
@@ -203,4 +205,19 @@ export function resolvePeerLastActiveTab(
   }
   const main = generalSessions.find(session => session.tab.protected) ?? generalSessions[0];
   return main ? { viewerId: main.viewerId, workspaceId: null } : null;
+}
+
+export function hasObservedRemoteViewer(
+  generals: readonly PairedGeneral[],
+  peerWorkspaces: readonly BrowsedWorkspace[] | undefined,
+  viewerId: string,
+): boolean {
+  return (
+    generals.some((peer) => peer.sessions.some((session) => session.viewerId === viewerId)) ||
+    (peerWorkspaces?.some(
+      (ws) =>
+        ws.tabs.some((session) => session.viewerId === viewerId) ||
+        ws.hiddenTabs?.some((session) => session.viewerId === viewerId),
+    ) ?? false)
+  );
 }

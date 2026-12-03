@@ -335,13 +335,7 @@ fn url_source_watches_only_when_watch_path_is_declared_and_persists_on_save() {
             &watched_url.app_id,
             SaveWorkspaceAppRequest {
                 slug: "vite-watched".into(),
-                title: None,
-                description: None,
-                icon: None,
-                open_handles: None,
-                bundled_by_team: None,
-                backend: None,
-                watch_path: None,
+                ..Default::default()
             },
         )
         .expect("save watched url app");
@@ -375,6 +369,7 @@ fn url_source_watches_only_when_watch_path_is_declared_and_persists_on_save() {
                     tab_id: tab_id.clone(),
                 }),
                 slug: "vite-watched".into(),
+                url: None,
             },
             7686,
         )
@@ -389,13 +384,8 @@ fn url_source_watches_only_when_watch_path_is_declared_and_persists_on_save() {
             &plain_url.app_id,
             SaveWorkspaceAppRequest {
                 slug: "vite-plain".into(),
-                title: None,
-                description: None,
-                icon: None,
-                open_handles: None,
-                bundled_by_team: None,
-                backend: None,
                 watch_path: Some("frontend".into()),
+                ..Default::default()
             },
         )
         .expect("save plain url app adding watch_path");
@@ -743,12 +733,7 @@ fn save_ephemeral_app_unregisters_old_watch_before_cleanup_and_bumps_revision_on
             SaveWorkspaceAppRequest {
                 slug: "saved-once".into(),
                 title: Some("Saved Once".into()),
-                description: None,
-                icon: None,
-                open_handles: None,
-                bundled_by_team: None,
-                backend: None,
-                watch_path: None,
+                ..Default::default()
             },
         )
         .expect("save ephemeral app");

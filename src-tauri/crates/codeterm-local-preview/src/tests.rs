@@ -791,14 +791,15 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
         workspace.join("repo-check.png"),
         workspace.join("src/diagram.svg"),
     ];
+    let other_image = data.join("provisioned-workspaces/other/image.png");
     let denied = [
         workspace.join(".env"),
         workspace.join("secrets/key.png"),
         data.join("config.json"),
         pads.join("foreign/report.md"),
-        data.join("provisioned-workspaces/other/image.png"),
+        data.join("provisioned-workspaces/other/report.md"),
     ];
-    for file in allowed.iter().chain(&denied) {
+    for file in allowed.iter().chain(&denied).chain([&other_image]) {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, b"fixture").unwrap();
     }
@@ -809,6 +810,7 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
             allowed
                 .iter()
                 .chain(&denied)
+                .chain([&other_image])
                 .map(|file| path_key(file))
                 .collect(),
             PreviewRoots {
@@ -843,6 +845,19 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
         );
     }
     assert!(
+        html_preview::read_local_image_file(other_image.to_str().unwrap(), &scoped).is_ok(),
+        "passive media in another provisioned workspace previews as image"
+    );
+    assert!(
+        html_preview::open_passive_media_file(other_image.to_str().unwrap(), &scoped).is_ok(),
+        "passive media in another provisioned workspace opens as passive media"
+    );
+    assert_eq!(
+        read(&scoped, &other_image).unwrap_err(),
+        "Preview path is private",
+        "document reads outside the tab's own workspace stay refused"
+    );
+    assert!(
         read(&scoped, &unreferenced).is_err(),
         "unreferenced workspace files stay refused"
     );
@@ -857,6 +872,8 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
         );
     }
 }
+
+mod provisioned_workspace;
 
 #[test]
 fn pasted_attachment_markers_never_grant_references_with_or_without_provider_segments() {
@@ -923,7 +940,7 @@ fn canvas_file_items_authorize_through_the_board_and_write_back_skips_upload_buc
     for path in [&item, &hidden, &secret, &other] {
         std::fs::write(path, b"image").unwrap();
     }
-    let body = serde_json::json!({"format": "domios.canvas/1", "items": [
+    let body = serde_json::json!({"format": "domios.canvas/2", "items": [
         {"kind": "image", "src": item.to_string_lossy()},
         {"kind": "image", "src": hidden.to_string_lossy()},
         {"kind": "image", "src": secret.to_string_lossy()},

@@ -212,7 +212,7 @@ fn frame_extent(text: &str, opening: usize, line_start: bool) -> Option<usize> {
     let mut within_nested_sender = Vec::new();
     let mut first_literal_close = None;
     while offset < text.len() {
-        if let Some(end) = quoted_end(text, offset) {
+        if let Some(end) = quoted_end_in(text, offset, QuotedMode::FrameExtent) {
             offset = end;
             continue;
         }
@@ -311,12 +311,68 @@ fn partial_frame(raw: &str, opening: Option<usize>) -> MessageSegment {
     }
 }
 
+fn strip_trailing_pasted_marker(text: &str) -> &str {
+    let trimmed = text.trim_end();
+    if let Some(before) = trimmed.strip_suffix(DOMIOS_PASTED_MARKER) {
+        if before.is_empty() || before.ends_with(char::is_whitespace) {
+            return before.trim_end();
+        }
+    }
+    trimmed
+}
+
+fn tip_span_end(text: &str) -> Option<usize> {
+    if !text.starts_with(TIP_OPEN) {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut pos = TIP_OPEN.len();
+    while pos < text.len() {
+        let rest = &text[pos..];
+        if rest.starts_with(TIP_OPEN) {
+            depth += 1;
+            pos += TIP_OPEN.len();
+        } else if rest.starts_with(TIP_CLOSE) {
+            depth -= 1;
+            pos += TIP_CLOSE.len();
+            if depth == 0 {
+                return Some(pos);
+            }
+        } else {
+            pos += rest.chars().next()?.len_utf8();
+        }
+    }
+    None
+}
+
+fn trailing_tip_span(text: &str) -> Option<Range<usize>> {
+    let trimmed = strip_trailing_pasted_marker(text);
+    if !trimmed.ends_with(TIP_CLOSE) {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut cursor = trimmed.len();
+    while cursor > 0 {
+        if trimmed[..cursor].ends_with(TIP_CLOSE) {
+            depth += 1;
+            cursor -= TIP_CLOSE.len();
+        } else if trimmed[..cursor].ends_with(TIP_OPEN) {
+            cursor -= TIP_OPEN.len();
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some(cursor..trimmed.len());
+            }
+        } else {
+            let ch = trimmed[..cursor].chars().next_back()?;
+            cursor -= ch.len_utf8();
+        }
+    }
+    None
+}
+
 fn trailing_tip(content: &str) -> Option<String> {
-    content
-        .trim_end()
-        .strip_suffix(TIP_CLOSE)
-        .and_then(|source| source.rsplit_once(TIP_OPEN))
-        .map(|(_, tip)| tip.to_string())
+    let span = trailing_tip_span(content)?;
+    Some(content[span.start + TIP_OPEN.len()..span.end - TIP_CLOSE.len()].to_string())
 }
 
 /// The sender's words without host markup: tips, paste wrappers and typed
@@ -325,16 +381,16 @@ fn display_body(content: &str, partial: bool) -> String {
     let mut body = String::new();
     let mut offset = 0;
     while offset < content.len() {
-        if let Some(end) = quoted_end(content, offset) {
+        if let Some(end) = quoted_end_in(content, offset, QuotedMode::FrameBody) {
             body.push_str(&content[offset..end]);
             offset = end;
             continue;
         }
         let rest = &content[offset..];
-        if let Some(inner) = rest.strip_prefix(TIP_OPEN) {
-            match inner.find(TIP_CLOSE) {
+        if rest.starts_with(TIP_OPEN) {
+            match tip_span_end(rest) {
                 Some(end) => {
-                    offset += TIP_OPEN.len() + end + TIP_CLOSE.len();
+                    offset += end;
                     continue;
                 }
                 None if partial => break,
@@ -484,13 +540,111 @@ pub(super) fn paste(text: &str) -> Option<FoundPaste> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuotedMode {
+    TopLevel,
+    FrameExtent,
+    FrameBody,
+}
+
+fn is_host_frame_trailer(mut rest: &str, allow_eof: bool) -> bool {
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix(DOMIOS_PASTED_MARKER) {
+            if after.is_empty()
+                || after.starts_with(char::is_whitespace)
+                || after.starts_with(TIP_OPEN)
+                || after.starts_with(DOMIOS_CLOSE_TAG)
+            {
+                rest = after;
+                continue;
+            }
+        }
+        if rest.starts_with(TIP_OPEN) {
+            if let Some(end) = tip_span_end(rest) {
+                rest = &rest[end..];
+                continue;
+            }
+            return false;
+        }
+        break;
+    }
+    rest.starts_with(DOMIOS_CLOSE_TAG) || (allow_eof && rest.is_empty())
+}
+
+fn find_line_host_trailer(line: &str, allow_eof: bool) -> Option<usize> {
+    let mut search = 0;
+    while search < line.len() {
+        let rest = &line[search..];
+        let next_tip = rest.find(TIP_OPEN).map(|i| search + i);
+        let next_close = rest.find(DOMIOS_CLOSE_TAG).map(|i| search + i);
+        let idx = match (next_tip, next_close) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => return None,
+        };
+        if !line[..idx].contains(FRAME_OPEN) && is_host_frame_trailer(&line[idx..], allow_eof) {
+            return Some(idx);
+        }
+        search = idx + 1;
+        while search < line.len() && !line.is_char_boundary(search) {
+            search += 1;
+        }
+    }
+    None
+}
+
+fn find_unclosed_fence_trailer(tail: &str, mode: QuotedMode) -> Option<usize> {
+    match mode {
+        QuotedMode::TopLevel => None,
+        QuotedMode::FrameExtent => {
+            let mut search = 0;
+            while let Some(rel) = tail[search..].find(DOMIOS_CLOSE_TAG) {
+                let close_idx = search + rel;
+                let after = &tail[close_idx + DOMIOS_CLOSE_TAG.len()..];
+                if after.trim().is_empty()
+                    || after.starts_with(FRAME_OPEN)
+                    || after.trim_start().starts_with(DOMIOS_PASTED_MARKER)
+                {
+                    return Some(close_idx);
+                }
+                search = close_idx + DOMIOS_CLOSE_TAG.len();
+            }
+            None
+        }
+        QuotedMode::FrameBody => {
+            let mut end = tail.len();
+            let mut found = None;
+            while let Some(span) = trailing_tip_span(&tail[..end]) {
+                found = Some(span.start);
+                end = span.start;
+            }
+            found
+        }
+    }
+}
+
 pub(super) fn quoted_end(text: &str, offset: usize) -> Option<usize> {
+    quoted_end_in(text, offset, QuotedMode::TopLevel)
+}
+
+fn quoted_end_in(text: &str, offset: usize, mode: QuotedMode) -> Option<usize> {
     let rest = &text[offset..];
+    let within_frame = mode != QuotedMode::TopLevel;
+    let allow_eof = mode == QuotedMode::FrameBody;
     let line_start = offset == 0 || text.as_bytes()[offset - 1] == b'\n';
     if line_start {
         let line = rest.lines().next().unwrap_or_default();
         if line.starts_with("    ") || line.starts_with('\t') || line.starts_with('>') {
-            return Some(offset + rest.find('\n').map_or(rest.len(), |end| end + 1));
+            let line_end = rest.find('\n').map_or(rest.len(), |end| end + 1);
+            if within_frame {
+                let line_at_eof = allow_eof && line_end == rest.len();
+                if let Some(trailer) = find_line_host_trailer(&rest[..line_end], line_at_eof) {
+                    return (trailer > 0).then_some(offset + trailer);
+                }
+            }
+            return Some(offset + line_end);
         }
         let trimmed = line.trim_start_matches(' ');
         if line.len() - trimmed.len() <= 3 {
@@ -501,8 +655,10 @@ pub(super) fn quoted_end(text: &str, offset: usize) -> Option<usize> {
                     .take_while(|character| *character == fence_char)
                     .count();
                 if count >= 3 {
-                    let mut position = offset + line.len();
+                    let body_start = offset + line.len();
+                    let mut position = body_start;
                     for next in text[position..].split_inclusive('\n') {
+                        let line_pos = position;
                         let candidate = next.trim();
                         position += next.len();
                         if candidate.chars().count() >= count
@@ -510,6 +666,26 @@ pub(super) fn quoted_end(text: &str, offset: usize) -> Option<usize> {
                         {
                             return Some(position);
                         }
+                        if within_frame {
+                            let stripped = next.trim_start_matches(' ');
+                            let indent = next.len() - stripped.len();
+                            if indent <= 3 {
+                                let close_count = stripped
+                                    .chars()
+                                    .take_while(|character| *character == fence_char)
+                                    .count();
+                                if close_count >= count {
+                                    let after_offset = indent + close_count * fence_char.len_utf8();
+                                    let at_eof = allow_eof && position == text.len();
+                                    if is_host_frame_trailer(&next[after_offset..], at_eof) {
+                                        return Some(line_pos + after_offset);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(trailer) = find_unclosed_fence_trailer(&text[body_start..], mode) {
+                        return Some(body_start + trailer);
                     }
                     return Some(text.len());
                 }
@@ -531,9 +707,18 @@ pub(super) fn quoted_end(text: &str, offset: usize) -> Option<usize> {
     if rest.starts_with('`') {
         let count = rest.bytes().take_while(|byte| *byte == b'`').count();
         let delimiter = &rest[..count];
-        return rest[count..]
-            .find(delimiter)
-            .map(|end| offset + count + end + count);
+        if let Some(end) = rest[count..].find(delimiter) {
+            if within_frame && count < 3 {
+                let inner = &rest[count..count + end];
+                if (inner.contains(DOMIOS_CLOSE_TAG) && !inner.contains(FRAME_OPEN))
+                    || inner.contains(TIP_OPEN)
+                {
+                    return None;
+                }
+            }
+            return Some(offset + count + end + count);
+        }
+        return None;
     }
     None
 }

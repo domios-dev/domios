@@ -104,7 +104,7 @@ it("renders a remote chat's canvas, canvas image, page and document from its own
     expect(request.path).toBe("/api/tabs/host-tab/preview/read");
     reads.push(request.body);
     const data = request.body.kind === "canvas" ? {
-      data: JSON.stringify({ format: "domios.canvas/1", title: "Peer board", items: [
+      data: JSON.stringify({ format: "domios.canvas/2", title: "Peer board", items: [
         { id: "picture", kind: "image", src: imagePath, x: 0, y: 0, w: 320, h: 200 },
       ] }),
       media_type: "application/json",
@@ -282,7 +282,7 @@ it("opens page, document, image and canvas through web relayTarget even when pre
     const kind = envelope.body?.kind;
     const data = kind === "page" ? { data: "<main>Web relayed page</main>", media_type: "text/html" }
       : kind === "document" ? { data: "# Web relayed doc", media_type: "text/markdown" }
-      : kind === "canvas" ? { data: JSON.stringify({ format: "domios.canvas/1", title: "Web board", items: [{ id: "n1", kind: "note", markdown: "Note", x: 0, y: 0, w: 200, h: 120 }] }), media_type: "application/json" }
+      : kind === "canvas" ? { data: JSON.stringify({ format: "domios.canvas/2", title: "Web board", items: [{ id: "n1", kind: "note", markdown: "Note", x: 0, y: 0, w: 200, h: 120 }] }), media_type: "application/json" }
       : { data: previewImage, media_type: "image/jpeg" };
     return Response.json({ ok: true, status: 200, data });
   });
@@ -407,7 +407,7 @@ it("validates all 4 rich media ds-blocks and canvas item kinds", () => {
   expect(blocks.map((seg) => localArtifactFromBlock(seg.block)?.kind)).toEqual(["audio", "video", "model3d", "compare"]);
 
   const canvas = parseDsCanvasFile(JSON.stringify({
-    format: "domios.canvas/1",
+    format: "domios.canvas/2",
     items: [
       { kind: "audio", src: "/media/voice.mp3", label: "Take 1" },
       { kind: "video", src: "/media/reel.mp4", poster: "/media/reel.jpg" },

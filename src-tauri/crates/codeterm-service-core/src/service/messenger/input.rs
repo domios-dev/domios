@@ -121,15 +121,25 @@ impl FramedDelivery {
             "pebble" => super::MessageKind::Pebble,
             _ => super::MessageKind::Message,
         };
+        let from_app = (parsed.attr("from") == Some("app")).then(|| super::AppEnvelope {
+            app_id: attr("app_id").unwrap_or_default(),
+            slug: attr("app"),
+            title: attr("title").or_else(|| attr("label")).unwrap_or_default(),
+            icon: attr("icon"),
+        });
         let envelope = super::MessageEnvelope {
             kind,
-            from_label: attr("label").or_else(|| attr("source")).unwrap_or_default(),
+            from_label: attr("label")
+                .or_else(|| attr("title"))
+                .or_else(|| attr("source"))
+                .unwrap_or_default(),
             from_tab: attr("tab").unwrap_or_default(),
             from_model: attr("model"),
             purpose: attr("purpose"),
             context: attr("context"),
             from_mesh: attr("mesh").or_else(|| attr("peer")),
             from_plugin: attr("plugin"),
+            from_app,
             from_neighbor: attr("friendship"),
             ..Default::default()
         };

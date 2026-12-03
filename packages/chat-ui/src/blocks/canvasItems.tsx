@@ -1,20 +1,25 @@
-import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { DsCanvasItem } from "@codeterm/chat-core";
-import { buildHtmlPreviewDocument, HTML_PREVIEW_MESSAGE_SOURCE, sanitizeLocalHtml, SandboxedHtmlFrame, type ThemeVars } from "../HtmlPreviewBlock";
+import { buildHtmlPreviewDocument, HTML_PREVIEW_MESSAGE_SOURCE, sanitizeLocalHtml, SandboxedHtmlFrame, type HtmlPreviewDocumentAttrs, type ThemeVars } from "../HtmlPreviewBlock";
 import { CameraRestContext, sharpFrameZoom } from "../canvasRest";
 import { loadLocalArtifact } from "../localArtifactLoader";
 import { loadHtmlFile } from "../htmlFileLoader";
 import { useLocalArtifactTabId } from "../LocalArtifactScope";
 import { RichMarkdown } from "../MarkdownBody";
 import { canvasItemLabel, isLiveFrameItem, type PlacedCanvasItem } from "./canvasBlockModel";
-import { CanvasItemRecoveryContext, CanvasSourceContext } from "./canvasFilePort";
 import type { CanvasItemEdit } from "./canvasEditing";
 import { AudioBlock } from "./AudioBlock";
 import { VideoBlock } from "./VideoBlock";
 import { Model3dBlock } from "./Model3dBlock";
 import { CompareBlock } from "./CompareBlock";
 
-type FileContent = { kind: "image"; src: string } | { kind: "text"; text: string; markdown: boolean } | { kind: "html"; html: string };
+/** The `<ds-canvas src>` file whose items are being read; its items are authorized through it. */
+export const CanvasSourceContext = createContext<string | undefined>(undefined);
+
+type FileContent =
+  | { kind: "image"; src: string }
+  | { kind: "text"; text: string; markdown: boolean }
+  | { kind: "html"; html: string; attrs?: HtmlPreviewDocumentAttrs };
 type FileState = { status: "loading" } | { status: "ready"; content: FileContent } | { status: "error"; reason: string; retry(): void };
 
 const isMarkdownPath = (path: string) => /\.(md|markdown)$/i.test(path);
@@ -37,7 +42,14 @@ async function readItemFile(kind: DsCanvasItem["kind"], src: string, tabId: stri
     if (!file.data.startsWith("data:image/")) throw new Error("The file is not an image.");
     return { kind: "image", src: file.data };
   }
-  if (kind === "page" && !isMarkdownPath(src)) return { kind: "html", html: sanitizeLocalHtml(await loadHtmlFile(src, tabId, canvas)).html };
+  if (kind === "page" && !isMarkdownPath(src)) {
+    const sanitized = sanitizeLocalHtml(await loadHtmlFile(src, tabId, canvas));
+    return {
+      kind: "html",
+      html: sanitized.html,
+      attrs: { htmlClass: sanitized.htmlClass, bodyClass: sanitized.bodyClass, bodyStyle: sanitized.bodyStyle },
+    };
+  }
   const file = await loadLocalArtifact(src, "document", tabId, canvas);
   return { kind: "text", text: file.data, markdown: file.media_type === "text/markdown" };
 }
@@ -46,7 +58,6 @@ async function readItemFile(kind: DsCanvasItem["kind"], src: string, tabId: stri
 function useItemFile(item: DsCanvasItem): FileState | null {
   const tabId = useLocalArtifactTabId();
   const canvas = useContext(CanvasSourceContext);
-  const recovery = useContext(CanvasItemRecoveryContext);
   const src = "src" in item && !isMediaCanvasItem(item.kind) ? item.src : null;
   const kind = item.kind;
   const [state, setState] = useState<{ key: string; value: FileState } | null>(null);
@@ -55,25 +66,21 @@ function useItemFile(item: DsCanvasItem): FileState | null {
     if (src === null) return;
     let current = true;
     let reading = false;
-    let failed = false;
     const read = () => {
       if (!current || reading) return;
       reading = true;
-      failed = false;
       setState({ key, value: { status: "loading" } });
       void readItemFile(kind, src, tabId, canvas).then(
         (content) => { if (current) setState({ key, value: { status: "ready", content } }); },
         (error: unknown) => {
           if (!current) return;
-          failed = true;
           setState({ key, value: { status: "error", reason: error instanceof Error ? error.message : String(error), retry: read } });
         },
       ).finally(() => { reading = false; });
     };
-    const unsubscribe = recovery?.subscribe(() => { if (failed) read(); });
     read();
-    return () => { current = false; unsubscribe?.(); };
-  }, [key, kind, src, tabId, canvas, recovery]);
+    return () => { current = false; };
+  }, [key, kind, src, tabId, canvas]);
   if (src === null) return null;
   return state?.key === key ? state.value : { status: "loading" };
 }
@@ -173,7 +180,10 @@ function ItemContent({ item, live, active, interactive, theme }: { item: DsCanva
   const label = canvasItemLabel(item);
   const html = item.kind === "html" ? item.html : null;
   const inlineDoc = useMemo(() => html === null ? null : buildHtmlPreviewDocument(html, theme), [html, theme]);
-  const pageDoc = useMemo(() => file?.status === "ready" && file.content.kind === "html" ? buildHtmlPreviewDocument(file.content.html, theme) : null, [file, theme]);
+  const pageDoc = useMemo(
+    () => (file?.status === "ready" && file.content.kind === "html" ? buildHtmlPreviewDocument(file.content.html, theme, undefined, file.content.attrs) : null),
+    [file, theme],
+  );
   if (item.kind === "note") return <TextBox scrolls={active} fill><Markdown text={item.markdown} /></TextBox>;
   if (item.kind === "audio") return <MediaCanvasSurface active={active} className="h-full w-full overflow-auto"><AudioBlock src={item.src} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
   if (item.kind === "video") return <MediaCanvasSurface active={active} className="h-full w-full overflow-hidden"><VideoBlock src={item.src} poster={item.poster} label={item.label} meta={item.meta} bare /></MediaCanvasSurface>;
@@ -195,11 +205,17 @@ function ImageContent({ src, label }: { src: string; label: string }) {
   return <img src={src} alt={label} draggable={false} onError={() => setFailed(true)} className="block h-full w-full object-contain" />;
 }
 
-const ITEM_RING = "outline-offset-[3px]";
+export const CANVAS_SELECTION_RING_OFFSET = 2;
+const ITEM_RING = "outline-offset-[2px]";
 /** Items with their own hairline recolour it on hover instead of drawing a second line around it. */
 const HOVER_OUTSIDE = "hover:outline hover:outline-1 hover:outline-[var(--ct-border)]";
 const HOVER_ON_BORDER = "hover:outline hover:outline-1 hover:-outline-offset-1 hover:outline-[var(--ct-muted-fg)]";
 const hasOwnBorder = (item: DsCanvasItem) => item.kind === "html" || item.kind === "page" || item.kind === "document";
+
+/** Corner radius of a canvas card; filled note cards use `--radius-md` so CSS outline hugs them at radius + 2px offset. */
+export function canvasItemBorderRadius(kind: DsCanvasItem["kind"]): string | undefined {
+  return kind === "note" ? "var(--radius-md, 6px)" : undefined;
+}
 
 /** A note in edit mode: its Markdown source on the same soft surface, with no extra border. */
 function NoteEditor({ text, edit }: { text: string; edit: CanvasItemEdit }) {
@@ -219,8 +235,8 @@ function NoteEditor({ text, edit }: { text: string; edit: CanvasItemEdit }) {
   );
 }
 
-/** World distance from the item edge to the centre line of its selection ring (3px offset + half of 2px). */
-const RING_CENTRE = 4;
+/** World distance from the item edge to the centre line of its selection ring (2px offset + half of 2px). */
+const RING_CENTRE = CANVAS_SELECTION_RING_OFFSET + 1;
 const coarsePointer = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 /**
@@ -244,38 +260,110 @@ function ResizeHandle({ edit }: { edit: CanvasItemEdit }) {
 }
 
 /** One placed item; the viewer adds hover and selection, the inline preview never takes input. */
-export function CanvasItemView({ placed, live, selected = false, interactive, theme, onSelect, itemRef, edit }: {
+export function CanvasItemView({
+  placed,
+  live,
+  selected = false,
+  showResizeHandle = true,
+  tool = "select",
+  interactive,
+  theme,
+  onSelect,
+  itemRef,
+  edit,
+}: {
   itemRef?: (element: HTMLDivElement | null) => void;
   placed: PlacedCanvasItem;
   live: boolean;
   selected?: boolean;
+  showResizeHandle?: boolean;
+  tool?: "select" | "hand";
   interactive: boolean;
   theme: ThemeVars;
-  onSelect?: (id: string) => void;
+  onSelect?: (id: string, modifiers: { shift: boolean; toggle: boolean }) => void;
   /** Owner editing; html and page frames then stay non-interactive so a drag always moves. */
   edit?: CanvasItemEdit;
 }) {
   const { item } = placed;
   const label = canvasItemLabel(item);
-  const directMediaInput = interactive && !edit && isMediaCanvasItem(item.kind);
-  const takesInput = directMediaInput || (interactive && selected && !(edit && isLiveFrameItem(item)));
-  const outline = selected ? { outline: "2px solid var(--ct-accent)" } : {};
+  const handMode = tool === "hand";
+  const directMediaInput = interactive && !handMode && !edit && isMediaCanvasItem(item.kind);
+  const takesInput = !handMode && (directMediaInput || (interactive && selected && !(edit && isLiveFrameItem(item))));
+  const itemRadius = canvasItemBorderRadius(item.kind);
+  const outline: CSSProperties = selected
+    ? { outline: "2px solid var(--ct-accent)", outlineOffset: `${CANVAS_SELECTION_RING_OFFSET}px` }
+    : {};
   // The selected or moving item draws above its neighbours, so its ring and handle stay in sight; file order is unchanged.
   const raised = selected || Boolean(edit?.dragging);
   const editing = edit?.draft !== null && edit?.draft !== undefined;
-  const editStyle: CSSProperties = edit ? { cursor: editing ? "text" : "move", userSelect: "none", touchAction: "none" } : {};
+  const editStyle: CSSProperties = handMode
+    ? { cursor: "inherit", userSelect: "none" }
+    : edit
+      ? { cursor: editing ? "text" : "move", userSelect: "none", touchAction: "none" }
+      : {};
+  const hoverClass =
+    interactive && !handMode && !selected
+      ? hasOwnBorder(item)
+        ? HOVER_ON_BORDER
+        : `${ITEM_RING} ${HOVER_OUTSIDE}`
+      : ITEM_RING;
   return (
-    <div ref={itemRef} data-canvas-item={item.id} data-zoom-target={interactive ? placed.index : undefined} data-selected={selected || undefined}
-      role={interactive ? "group" : undefined} aria-label={interactive ? label : undefined}
-      className={`${ITEM_RING} ${interactive && !selected ? (hasOwnBorder(item) ? HOVER_ON_BORDER : HOVER_OUTSIDE) : ""}`}
-      style={{ position: "absolute", left: placed.x, top: placed.y, width: placed.w, height: placed.h, zIndex: raised ? 1 : undefined, ...outline, ...editStyle }}
-      onPointerDown={edit && !editing ? edit.onBodyPointerDown : undefined}
-      onMouseDown={edit ? (event) => event.stopPropagation() : undefined}
-      onDoubleClick={edit && item.kind === "note" ? (event) => { event.stopPropagation(); edit.onOpenNote(); } : undefined}
-      onClick={interactive ? (event) => { event.stopPropagation(); onSelect?.(item.id); } : undefined}>
+    <div
+      ref={itemRef}
+      data-canvas-item={item.id}
+      data-agent-id={`item:${item.id}`}
+      data-zoom-target={interactive && !handMode ? placed.index : undefined}
+      data-selected={selected || undefined}
+      role={interactive ? "group" : undefined}
+      aria-label={interactive ? label : undefined}
+      className={hoverClass}
+      style={{
+        position: "absolute",
+        left: placed.x,
+        top: placed.y,
+        width: placed.w,
+        height: placed.h,
+        borderRadius: itemRadius,
+        zIndex: raised ? 1 : undefined,
+        ...outline,
+        ...editStyle,
+      }}
+      onPointerDown={edit && !editing && !handMode ? edit.onBodyPointerDown : undefined}
+      onMouseDown={edit && !handMode ? (event) => event.stopPropagation() : undefined}
+      onDoubleClick={edit && !handMode && item.kind === "note" ? (event) => { event.stopPropagation(); edit.onOpenNote(); } : undefined}
+      onClick={
+        interactive && !handMode
+          ? (event) => {
+              event.stopPropagation();
+              onSelect?.(item.id, { shift: event.shiftKey, toggle: event.ctrlKey || event.metaKey });
+            }
+          : undefined
+      }
+    >
       {editing ? <NoteEditor text={edit!.draft!} edit={edit!} /> : <ItemContent item={item} live={live && isLiveFrameItem(item)} active={takesInput} interactive={interactive} theme={theme} />}
-      {interactive && !selected && !directMediaInput && <button type="button" aria-label={`Select ${label}`} data-canvas-select="" className="absolute inset-0 border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]" style={{ cursor: "inherit" }} />}
-      {edit && selected && !editing && <ResizeHandle edit={edit} />}
+      {item.author?.label && (
+        <span
+          data-canvas-item-author={item.author.label}
+          className="pointer-events-none absolute -top-5 left-0 max-w-full truncate rounded px-1.5 py-0.5 text-[10px] leading-none"
+          style={{
+            background: "color-mix(in srgb, var(--ct-surface) 92%, transparent)",
+            color: "var(--ct-muted-fg)",
+            border: "1px solid var(--ct-border)",
+          }}
+        >
+          {item.author.label}
+        </span>
+      )}
+      {interactive && !handMode && !selected && !directMediaInput && (
+        <button
+          type="button"
+          aria-label={`Select ${label}`}
+          data-canvas-select=""
+          className="absolute inset-0 border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[2px] focus-visible:outline-[var(--ct-accent)]"
+          style={{ cursor: "inherit", borderRadius: itemRadius }}
+        />
+      )}
+      {edit && selected && showResizeHandle && !editing && !handMode && <ResizeHandle edit={edit} />}
     </div>
   );
 }

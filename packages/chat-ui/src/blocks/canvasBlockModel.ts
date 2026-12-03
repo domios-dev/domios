@@ -45,6 +45,7 @@ export const canvasItemLabel = (item: DsCanvasItem) => {
 };
 
 function union(boxes: ViewportBox[]): ViewportBox {
+  if (boxes.length === 0) return { x: 0, y: 0, width: 800, height: 600 };
   const left = Math.min(...boxes.map((box) => box.x)), top = Math.min(...boxes.map((box) => box.y));
   const right = Math.max(...boxes.map((box) => box.x + box.width)), bottom = Math.max(...boxes.map((box) => box.y + box.height));
   return { x: left, y: top, width: right - left, height: bottom - top };
@@ -66,7 +67,13 @@ export function layoutCanvas(canvas: DsCanvas): CanvasLayout {
     return placed;
   });
   const items = [...fixed, ...flowed].sort((a, b) => a.index - b.index);
-  return { items, bounds: union(items.map(placedBox)) };
+  const regionBoxes: ViewportBox[] = (canvas.regions ?? []).map((region) => ({
+    x: region.x,
+    y: region.y,
+    width: region.w,
+    height: region.h,
+  }));
+  return { items, bounds: union([...items.map(placedBox), ...regionBoxes]) };
 }
 
 /** A view name such as `side_by-side` reads as "Side by side"; written titles keep their case. */
@@ -75,9 +82,39 @@ export function sentenceCase(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** The pager steps through named views, or through items when a canvas names none. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** True when a region's display label already names its owning agent as a standalone token. */
+export function regionLabelNamesOwner(name: string, ownerLabel?: string): boolean {
+  const owner = ownerLabel?.trim();
+  const label = name.trim();
+  if (!owner || !label) return false;
+  if (label.toLowerCase() === owner.toLowerCase()) return true;
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(owner)}(?![\\p{L}\\p{N}])`, "iu");
+  return pattern.test(label);
+}
+
+/** The pager steps through named views (plus regions), or regions, or items when none are named. */
 export function canvasPagerTargets(canvas: DsCanvas, layout: CanvasLayout): CanvasPagerTarget[] {
-  if (canvas.views.length) return canvas.views.map((view) => ({ key: `view:${view.name}`, label: sentenceCase(view.name), bounds: { x: view.x, y: view.y, width: view.w, height: view.h } }));
+  const regionTargets: CanvasPagerTarget[] = (canvas.regions ?? []).map((region) => {
+    const owner = region.owner_label?.trim();
+    return {
+      key: `region:${region.id}`,
+      label: owner && !regionLabelNamesOwner(region.name, owner) ? `${region.name} · ${owner}` : region.name,
+      bounds: { x: region.x, y: region.y, width: region.w, height: region.h },
+    };
+  });
+  if (canvas.views.length) {
+    const viewTargets = canvas.views.map((view) => ({
+      key: `view:${view.name}`,
+      label: sentenceCase(view.name),
+      bounds: { x: view.x, y: view.y, width: view.w, height: view.h },
+    }));
+    return [...viewTargets, ...regionTargets];
+  }
+  if (regionTargets.length) return regionTargets;
   return layout.items.map((placed) => ({ key: `item:${placed.item.id}`, label: canvasItemLabel(placed.item), bounds: placedBox(placed) }));
 }
 
@@ -129,7 +166,7 @@ export function canvasViewTarget(canvas: DsCanvas, name: string | undefined): { 
 
 export const CANVAS_MIN_ITEM = { w: 120, h: 80 };
 export const CANVAS_DRAG_THRESHOLD = 4;
-export const CANVAS_NUDGE = { step: 8, fine: 1 };
+export const CANVAS_NUDGE = { step: 1, shift: 10 };
 export const CANVAS_NOTE_SIZE = { w: 320, h: 180 };
 const NOTE_STACK_OFFSET = 24;
 

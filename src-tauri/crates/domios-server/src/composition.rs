@@ -138,6 +138,7 @@ pub(crate) fn compose_observed(
         tab_menu: tab_menu_registry.clone(),
         surfaces: surface_registry.clone(),
         bundled_apps: Arc::new(codeterm_plugin::bundled_apps::BundledAppRegistry::new()),
+        plugin_input: Arc::new(codeterm_plugin::plugin_input::PluginInputRegistry::new()),
     };
     let mut plugin_vms: Vec<Arc<plugin::js_runtime::PluginVm>> = Vec::new();
     let mut plugin_manager = plugin::PluginManager::new();
@@ -297,8 +298,9 @@ pub(crate) fn compose_observed(
             caps.transcriber
         );
             let core = plugin::js_runtime::loader::is_core_plugin(p.manifest(), trust);
+            let input_trust = plugin::js_runtime::loader::plugin_input_trust(p.manifest(), trust);
             let registration_started = std::time::Instant::now();
-            cap_registries.register_plugin_with_core(p.manifest(), p.vm(), core);
+            cap_registries.register_plugin_with_trust(p.manifest(), p.vm(), core, input_trust);
             log::debug!("[boot-operation] capability registration plugin={} including_binary_resolution_fingerprint elapsed_ms={}", id, registration_started.elapsed().as_millis());
             if !caps.agent_provider {
                 plugin::audit::append_daemon_reloaded(&id, &version);
@@ -514,6 +516,13 @@ pub(crate) fn compose_observed(
         }
     }
     {
+        let removed_stale =
+            codeterm_service_core::service::workspace_apps::core_apps::reconcile_service_disk_catalog(
+                &service_state,
+            );
+        if removed_stale > 0 {
+            log::info!("[workspace-apps] removed {removed_stale} stale core app disk copy(ies)");
+        }
         let restored_apps = service_state
             .workspace_apps()
             .restore_from_storage(&service_state);
@@ -533,6 +542,7 @@ pub(crate) fn compose_observed(
             service_state
                 .ext::<codeterm_service_core::agent_commands::AgentCommandRegistryHandle>(),
         );
+        codeterm_service_core::service::workspace_apps::core_prompt::refresh();
         codeterm_service_core::service::plugin_skills::spawn_sync(
             service_state.mem.clone(),
             agent_command_registry.clone(),
@@ -802,6 +812,11 @@ fn bind_secret_backend_fallback(
                         log::warn!(
                             "[secrets] live activation init for '{plugin_id}' failed: {error}"
                         );
+                    } else {
+                        codeterm_service_core::startup::migrate_telegram_token_after_backend_init(
+                            &service,
+                        )
+                        .await;
                     }
                     let previous_notice = notice_slot.lock().take();
                     if let Some(id) = previous_notice {

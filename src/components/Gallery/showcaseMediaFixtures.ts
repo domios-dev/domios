@@ -1,4 +1,4 @@
-import type { CanvasFilePort, LocalArtifactKind, LocalPreviewFile } from "@codeterm/chat-ui";
+import type { LocalArtifactKind, LocalPreviewFile } from "@codeterm/chat-ui";
 
 export const SHOWCASE_PATHS = {
   imageSingle: "/showcase/media/lighting-study.png",
@@ -700,7 +700,7 @@ const TELEMETRY_PAGE_HTML = `<!doctype html>
 
 const CANVAS_BOARD_JSON = JSON.stringify(
   {
-    format: "domios.canvas/1",
+    format: "domios.canvas/2",
     title: "v24 Media Review Board",
     items: [
       {
@@ -792,7 +792,7 @@ const CANVAS_BOARD_JSON = JSON.stringify(
   </div>
   <div class="flex gap-2 mt-3">
     <span class="px-2 py-0.5 text-[11px] rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Offline Blob</span>
-    <span class="px-2 py-0.5 text-[11px] rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">domios.canvas/1</span>
+    <span class="px-2 py-0.5 text-[11px] rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">domios.canvas/2</span>
   </div>
 </div>`,
       },
@@ -815,7 +815,6 @@ export interface ShowcaseMediaRegistry {
   ) => Promise<LocalPreviewFile>;
   loadHtmlFile: (path: string) => Promise<string>;
   leaseMedia: (_tabId: string | undefined, path: string) => Promise<string>;
-  canvasFilePort: CanvasFilePort;
   isDisposed: () => boolean;
   dispose: () => void;
 }
@@ -860,7 +859,7 @@ export function createShowcaseMediaRegistry(): ShowcaseMediaRegistry {
   const glbBytes = buildCrystalGlbBytes();
   leaseMap.set(SHOWCASE_PATHS.modelCrystal, createBlobUrl(new Blob([glbBytes], { type: "model/gltf-binary" })));
 
-  let canvasDocText = CANVAS_BOARD_JSON;
+  const canvasDocText = CANVAS_BOARD_JSON;
   const specText = `[pipeline]\nprofile = "aces-filmic"\nsamples = 256\ndenosing = true\n\n[output]\nformat = "png"\nresolution = [960, 540]\n`;
 
   const loadLocalArtifact = async (
@@ -898,14 +897,6 @@ export function createShowcaseMediaRegistry(): ShowcaseMediaRegistry {
     return url;
   };
 
-  const canvasFilePort: CanvasFilePort = {
-    write: async (_path, _tabId, _base, document) => {
-      canvasDocText = document;
-      return { status: "written" };
-    },
-    watch: async () => ({ writable: false, watching: true, release() {} }),
-  };
-
   const dispose = () => {
     disposed = true;
     if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
@@ -919,7 +910,6 @@ export function createShowcaseMediaRegistry(): ShowcaseMediaRegistry {
     loadLocalArtifact,
     loadHtmlFile,
     leaseMedia,
-    canvasFilePort,
     isDisposed: () => disposed,
     dispose,
   };

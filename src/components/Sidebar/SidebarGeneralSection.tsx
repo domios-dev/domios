@@ -35,12 +35,14 @@ import { stopSidebarWorkspaceApp } from "../Apps/sidebarAppMenu";
 import {
   filterAppsByScope,
   resolveAppScope,
+  surfaceTabIdFromAppId,
   useAllApps,
   useWorkspaceAppsSelection,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type SavedWorkspaceApp,
 } from "../../lib/workspaceApps";
+import { surfaceFocusTabId } from "../../lib/surfaceAppOpenDecision";
 
 const EMPTY_SAVED_APPS: readonly SavedWorkspaceApp[] = [];
 
@@ -127,6 +129,7 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
       rawToViewerId.set(session.tab.id, session.viewerId);
     }
     for (const app of selectedPeerApps.active) {
+      if (app.source?.kind === "surface") continue;
       const scope = resolveAppScope(app);
       const targetViewerId = scope.kind === "tab" ? rawToViewerId.get(scope.tab_id) : undefined;
       if (!targetViewerId) continue;
@@ -267,9 +270,17 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
           sectionLabel="Apps"
           active={selectedPeerGeneralApps.active}
           saved={EMPTY_SAVED_APPS}
+          allActive={selectedPeerApps.active}
           touchMode={data.touchMode}
           testId="general-apps-section"
-          onOpenApp={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId, selectedPeerId)}
+          onOpenApp={(wsId, appId) => {
+            const surfaceTabId = surfaceTabIdFromAppId(appId);
+            if (surfaceTabId) {
+              activateTab(surfaceFocusTabId(surfaceTabId, selectedPeerId));
+              return;
+            }
+            workspaceAppsSelectionStore.openApp(wsId, appId, selectedPeerId);
+          }}
         />
       )}
       {expanded && <div hidden={typeof machineFilter === "object"}><GeneralInventory

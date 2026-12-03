@@ -48,6 +48,10 @@ impl TabCaller {
                 self.validate_claim(Some(claim))?;
             }
         }
+        if method == "system.capabilities" {
+            body.insert("caller_tab_id".into(), self.tab_id.clone().into());
+            return Ok(());
+        }
         if method.starts_with("system.") || method.starts_with("rest_api.") {
             return Ok(());
         }

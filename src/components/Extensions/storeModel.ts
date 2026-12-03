@@ -1,5 +1,5 @@
 import type { Tab, Team, Workspace } from "../../lib/types";
-import type { ActiveAppInstance, AppScope, SavedWorkspaceApp, WorkspaceAppSource } from "../../lib/workspaceApps";
+import type { ActiveAppInstance, AppScope, CoreAppAudience, SavedWorkspaceApp, WorkspaceAppSource } from "../../lib/workspaceApps";
 import type { TemplateSummary } from "../../lib/teamTemplates/startModel";
 import type { CatalogEntry } from "./pluginCatalog";
 import { capabilityKeys } from "./pluginCatalog";
@@ -153,6 +153,7 @@ const APP_ICON_ACCENTS: Readonly<Record<string, string>> = {
   sparkles: "#a78bfa",
   users: "#60a5fa",
   shield: "#60a5fa",
+  canvas: "#818cf8",
   layout: "#818cf8",
   monitor: "#818cf8",
   box: "#818cf8",
@@ -536,6 +537,8 @@ export interface StoreAppWireExtra {
   bundled_by_team_name?: string | null;
   bundled_by_plugin?: string | null;
   bundled_by_plugin_name?: string | null;
+  core?: boolean;
+  audience?: CoreAppAudience | null;
   agent_type?: string | null;
 }
 
@@ -580,6 +583,7 @@ export interface StoreAppItem {
   bundledByTeamName: string | null;
   bundledByPlugin: string | null;
   bundledByPluginName: string | null;
+  core: boolean;
   openHandles: string[];
   source: WorkspaceAppSource;
   protocolVersion: number;
@@ -741,14 +745,22 @@ function collectOwnerKinds(
   instances: readonly StoreAppInstance[],
   savedApp: StoreSavedApp | null,
 ): AppOwnerKind[] {
-  const kinds = new Set<AppOwnerKind>([primary]);
+  const kinds = new Set<AppOwnerKind>();
   for (const inst of instances) kinds.add(inst.ownerKind);
-  if (savedApp?.bundled_by_team) kinds.add("team");
-  if (savedApp?.bundled_by_plugin) kinds.add("general");
-  for (const scope of savedApp?.installed_scopes ?? []) {
-    if (scope.kind === "general") kinds.add("general");
-    else if (scope.kind === "team") kinds.add("team");
-    else if (scope.kind === "tab") kinds.add("agent");
+  if (savedApp) {
+    if (savedApp.bundled_by_team) kinds.add("team");
+    if (Array.isArray(savedApp.installed_scopes)) {
+      for (const scope of savedApp.installed_scopes) {
+        if (scope.kind === "general") kinds.add("general");
+        else if (scope.kind === "team") kinds.add("team");
+        else if (scope.kind === "tab") kinds.add("agent");
+      }
+    } else {
+      kinds.add(primary);
+      if (savedApp.bundled_by_plugin || savedApp.core) kinds.add("general");
+    }
+  } else {
+    kinds.add(primary);
   }
   return [...kinds];
 }
@@ -799,6 +811,8 @@ export function buildStoreAppItems(
     const owner = resolveAppOwner(mergedWire, mux);
     const bundledByPlugin = mergedWire.bundled_by_plugin?.trim() || null;
     const bundledByPluginName = mergedWire.bundled_by_plugin_name?.trim() || bundledByPlugin;
+    const source = latest?.source ?? savedApp.source;
+    const core = Boolean(savedApp.core || latest?.core || source?.kind === "core");
     items.push({
       id: savedApp.id || savedApp.slug || `${savedWorkspaceId}:${savedApp.title}`,
       key: savedApp.slug ? `saved:${savedApp.slug}` : `saved:${savedApp.id}`,
@@ -819,8 +833,9 @@ export function buildStoreAppItems(
       bundledByTeamName: owner.bundledByTeamName,
       bundledByPlugin,
       bundledByPluginName,
+      core,
       openHandles: latest?.open_handles ?? savedApp.open_handles ?? [],
-      source: latest?.source ?? savedApp.source,
+      source,
       protocolVersion: savedApp.protocol_version ?? 1,
       createdAt: latest?.created_at ?? savedApp.updated_at ?? savedApp.created_at ?? 0,
       instances,
@@ -863,6 +878,7 @@ export function buildStoreAppItems(
       bundledByTeamName: owner.bundledByTeamName,
       bundledByPlugin: latest.bundled_by_plugin?.trim() || null,
       bundledByPluginName: latest.bundled_by_plugin_name?.trim() || latest.bundled_by_plugin?.trim() || null,
+      core: Boolean(latest.core || latest.source?.kind === "core"),
       openHandles: latest.open_handles ?? [],
       source: latest.source,
       protocolVersion: 1,
@@ -886,6 +902,7 @@ function matchesAppQuery(item: StoreAppItem, q: string): boolean {
     item.bundledByTeamName ?? "",
     item.bundledByPluginName ?? "",
     item.bundledByPlugin ?? "",
+    item.core ? "core" : "",
     instanceOwners,
     item.slug ?? "",
   ]

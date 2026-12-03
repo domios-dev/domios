@@ -4,10 +4,9 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { isTabMarkerPlaceholderLabel, materializeToolEvent, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
+import { isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
-  Network,         // mesh
   ChevronsRight,   // slash-command chip
   Settings,        // plugin_config (Configure card)
   Puzzle,          // plugin webhook fallback
@@ -24,6 +23,7 @@ import { ThoughtLine } from "./toolcard/ThoughtLine";
 import { ShellCommandItem } from "./ShellCommandItem";
 import { ReminderCard } from "./codeterm/ReminderCard";
 import { AutomationCard } from "./codeterm/AutomationCard";
+import { AppAreaQuestionCard } from "./codeterm/AppAreaQuestionCard";
 import { InboundReportCard, parseInboundReport } from "./codeterm/InboundReportCard";
 import { InboundMessageCard } from "./codeterm/InboundMessageCard";
 import { NeighborOriginHeader } from "./codeterm/NeighborOriginHeader";
@@ -32,6 +32,7 @@ import { TaskStridesBlock } from "./TaskStridesBlock";
 import { ChatNoticeCard } from "./ChatNoticeCard";
 import { BoundedMessageContent } from "./BoundedMessageContent";
 import { BoundedNoticeText } from "./BoundedNoticeText";
+import { ChatRowUiScopeProvider, readChatRowUiValue, writeChatRowUiValue } from "./chatRowUiState";
 import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
 import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
@@ -60,8 +61,11 @@ import { hasPlanRefs } from "./codeterm/planRefs";
 import { parseCoordinationReport } from "./codeterm/coordinationReport";
 import { useDsSegments } from "./blocks/useDsSegments";
 import { DsRenderContext } from "./blocks/DsRenderContext";
+import { EmbedActionChip } from "./blocks/EmbedActionChip";
 import { ChatBlockMessageProvider } from "./blocks/ChatBlockHost";
 import { normalizedTimelineMarker, TimelineMarkerRow } from "./timelineMarkers";
+import { resolveTurnInterruptedMarker } from "./turnInterruptedModel";
+import { resolveModelSwitchMarker } from "./modelSwitchModel";
 import {
   hasMeaningfulToolResult,
   isRenderableMessage,
@@ -106,14 +110,13 @@ interface MessageBubbleProps {
   onJumpToShellCommand?: (message: ChatMessage) => void;
   onStopReminder?: (id: string) => void;
   /** Opens the Jobs view for a cron or blueprint delivery card. */
-  onOpenJobs?: () => void;
+  onOpenJobs?: (origin?: Extract<ChatOrigin, { kind: "automation" }>) => void;
   /** Scroll to a quoted message; a user bubble's reply block calls it with the quoted id. */
   onJumpToMessage?: (messageId: string) => void;
   /** Continue a turn that stopped at an output or turn limit. */
   onContinueTurn?: () => void;
 }
 
-const TOOL_EXPANDED_BY_ID = new Map<string, boolean>();
 const ARCHIVED_SESSION_UNAVAILABLE_TEXT = "Earlier messages in this tab aren't available.";
 
 function tabOriginTitle(origin: Extract<ChatOrigin, { kind: "tab" }>, resolveTabName?: TabNameResolver): string {
@@ -141,7 +144,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
   useLayoutEffect(() => { onContentLayout?.(); });
   recordBubbleRender(message.id);
-  const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
+  const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "mesh" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
   const isCoordinationReport = message.inboundKind === "report" && parseCoordinationReport(message.content) != null;
   const isCompactStatusReport = message.inboundKind === "report" && /^(?:partial|in[ _-]?review)$/i.test(parseInboundReport(message.content).status ?? "");
   const [startedPendingCommand] = useState(() => {
@@ -150,9 +153,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   });
   const isToolOperation = item?.kind === "tool" || message.type === "tool_call" || message.type === "tool_result";
   const shouldAutoExpand = !isToolOperation && !startedPendingCommand && isInboundCommunication && !isCoordinationReport && !isCompactStatusReport;
-  const persistKey = toolPresentationKey(message, item);
+  const persistKey = `tool:${toolPresentationKey(message, item)}`;
   const [expanded, setExpanded] = useState(() => {
-    const persisted = TOOL_EXPANDED_BY_ID.get(persistKey);
+    const persisted = readChatRowUiValue<boolean>(persistKey);
     return persisted ?? shouldAutoExpand;
   });
 
@@ -172,21 +175,16 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }, [message.id, message.type, renderedText, fontScale, onOpenPlan, resolvePlanRef, streaming, origin?.kind, sourceIdentity, referenceSegments, dsScope.trusted, dsScope.cancelled, dsScope.streaming]);
 
   useEffect(() => {
-    const persisted = TOOL_EXPANDED_BY_ID.get(persistKey);
+    const persisted = readChatRowUiValue<boolean>(persistKey);
     if (persisted != null) {
       setExpanded(persisted);
       return;
     }
-    if (shouldAutoExpand) {
-      setExpanded(true);
-      TOOL_EXPANDED_BY_ID.set(persistKey, true);
-    } else {
-      setExpanded(false);
-    }
+    setExpanded(shouldAutoExpand);
   }, [persistKey, shouldAutoExpand]);
 
   const setExpandedPersistent = useCallback((next: boolean) => {
-    TOOL_EXPANDED_BY_ID.set(persistKey, next);
+    writeChatRowUiValue(persistKey, next);
     setExpanded(next);
   }, [persistKey]);
 
@@ -223,6 +221,21 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (message.type === "user") {
+    if (message.parsePending) {
+      return (
+        <div className="ct-chat-message-row ct-chat-message-row--user mb-3 w-full min-w-0">
+          <div
+            data-testid="chat-parse-skeleton"
+            role="status"
+            aria-label="Loading message"
+            className="ct-chat-parse-skeleton rounded-lg border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3 py-2.5 opacity-70"
+          >
+            <div className="h-2.5 w-24 rounded bg-[var(--ct-muted-fg)]/20" />
+            <div className="mt-2 h-2.5 w-3/4 rounded bg-[var(--ct-muted-fg)]/15" />
+          </div>
+        </div>
+      );
+    }
     const attachments = message.attachments;
     const userText = pickUiFontScaleValue(fontScale, ["text-xs", "text-sm", "text-base", "text-lg"]);
     const structuredInbound = structuredInboundFromMessage(message);
@@ -299,7 +312,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       return (
         <AutomationCard
           origin={effectiveOrigin}
-          onOpen={tabSender ? onOriginClick : onOpenJobs}
+          onOpen={tabSender ? onOriginClick : onOpenJobs ? () => onOpenJobs(effectiveOrigin) : undefined}
           openLabel={tabSender ? "Open tab" : "Open job"}
         >
           <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
@@ -320,6 +333,16 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           skippedTicks={effectiveOrigin.skippedTicks}
           onStop={onStopReminder}
           body={message.content}
+        />
+      );
+    }
+
+    if (effectiveOrigin?.kind === "app") {
+      return (
+        <AppAreaQuestionCard
+          message={message}
+          origin={effectiveOrigin}
+          fontScale={fontScale}
         />
       );
     }
@@ -356,11 +379,29 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       );
     }
 
-    // codeterm channel (cross-tab, Telegram, plugin, Pebble, mesh) or wraps slash-commands.
+    if (effectiveOrigin?.kind === "mesh") {
+      const peerName = resolvePeerName?.(effectiveOrigin.peerId) ?? effectiveOrigin.peerId;
+      const sender = effectiveOrigin.label?.trim() || peerName;
+      return (
+        <InboundMessageCard
+          message={message}
+          sender={sender}
+          model={effectiveOrigin.model}
+          channel="mesh"
+          expanded={expanded}
+          onToggle={() => setExpandedPersistent(!expanded)}
+          onFocusTab={onOriginClick}
+          onOpenPlan={onOpenPlan}
+          resolvePlanRef={resolvePlanRef}
+          fontScale={fontScale}
+        />
+      );
+    }
+
+    // codeterm channel (Telegram, plugin, Pebble, neighbor) or wraps slash-commands.
     const originHeader = effectiveOrigin ? (() => {
       if (effectiveOrigin.kind === "neighbor") return <NeighborOriginHeader origin={effectiveOrigin} />;
       const OriginIcon =
-        effectiveOrigin.kind === "mesh"          ? Network :
         effectiveOrigin.kind === "command"       ? ChevronsRight :
         effectiveOrigin.kind === "plugin_config" ? Settings :
         effectiveOrigin.kind === "plugin"       ? Puzzle :
@@ -369,7 +410,6 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         effectiveOrigin.kind === "telegram"     ? `Telegram · ${effectiveOrigin.userId.slice(0, 12)}` :
         effectiveOrigin.kind === "pebble"       ? "Pebble" :
         effectiveOrigin.kind === "plugin"       ? effectiveOrigin.name || effectiveOrigin.pluginId :
-        effectiveOrigin.kind === "mesh"         ? `Mesh · ${effectiveOrigin.peerId.slice(0, 10)}` :
         effectiveOrigin.kind === "plugin_config"? `Configure · ${effectiveOrigin.name}` :
         effectiveOrigin.kind === "command" ? (
           effectiveOrigin.commands.length === 1
@@ -400,11 +440,16 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     const appearanceContext = !effectiveOrigin && message.content.startsWith("Make me a new look for ")
       ? /\n\n<context>\nAppearance Lab · for ([^\n]+)\nInstallation: [^\n]+\nCurrent look: [^\n]*\nSee domios docs APPEARANCE[^\n]*\n<\/context>\s*$/.exec(message.content) : null;
-    const userContent = appearanceContext ? message.content.slice(0, appearanceContext.index) : message.content;
+    const rawUserContent = appearanceContext ? message.content.slice(0, appearanceContext.index) : message.content;
+    const segmentedEmbedAction = !effectiveOrigin && message.segments ? parseEmbedActionSegments(message.segments) : null;
+    const embedAction = !effectiveOrigin && !message.segments ? parseEmbedActionMessage(rawUserContent) : null;
+    const embedActionMeta = segmentedEmbedAction?.meta ?? embedAction?.meta ?? null;
+    const userSegments = segmentedEmbedAction ? segmentedEmbedAction.segments : message.segments;
+    const userContent = embedAction ? embedAction.visibleText : rawUserContent;
     const userAttachments = message.segments ? { text: userContent, images: attachments ?? [], files: [], inline: null, reply: null } : userMessageAttachments(userContent, attachments);
     const renderUserText = (content: string) => {
       if (effectiveOrigin?.kind === "neighbor") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} localArtifacts={false} fontScale={fontScale} />;
-      if (effectiveOrigin?.kind === "mesh" || effectiveOrigin?.kind === "telegram") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} fontScale={fontScale} />;
+      if (effectiveOrigin?.kind === "telegram") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} fontScale={fontScale} />;
       if (effectiveOrigin?.kind === "command") return <CommandBody commands={effectiveOrigin.commands} body={message.content} />;
       const renderText = (text: string) => hasPlanRefs(text) || hasCanonicalMentions(text)
         ? <LinkedText text={text} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} /> : text;
@@ -423,7 +468,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       </>;
     };
     const renderInlineUserText = (content: string) => {
-      if (effectiveOrigin?.kind === "neighbor" || effectiveOrigin?.kind === "mesh" || effectiveOrigin?.kind === "telegram") {
+      if (effectiveOrigin?.kind === "neighbor" || effectiveOrigin?.kind === "telegram") {
         return <RichMarkdown text={content} inlineParagraphs sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} localArtifacts={effectiveOrigin.kind !== "neighbor"} fontScale={fontScale} />;
       }
       if (effectiveOrigin?.kind === "command") return renderUserText(content);
@@ -441,9 +486,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             onOpen={onJumpToMessage && quotedId ? () => onJumpToMessage(quotedId) : undefined}
           />
         )}
-        {userProgress ?? (message.segments
-        ? <EnvelopeContent segments={message.segments} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} onJumpToMessage={onJumpToMessage} attachmentNames={message.attachmentNames} />
+        {userProgress ?? (userSegments
+        ? <EnvelopeContent segments={userSegments} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} onJumpToMessage={onJumpToMessage} attachmentNames={message.attachmentNames} />
           : <OrderedAttachmentContent content={userContent} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} attachmentNames={message.attachmentNames} />)}
+        {embedActionMeta && <EmbedActionChip meta={embedActionMeta} />}
       </>
     );
 
@@ -457,6 +503,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
               <div data-testid="user-bubble-row" className="ct-user-bubble-row relative ml-auto w-fit max-w-full min-w-0">
                 <BoundedMessageContent
                   collapsedHeight={`${LONG_ARTIFACT_PREVIEW_MAX_HEIGHT}px`}
+                  stateKey={`user:${sourceIdentity}`}
                   role="group"
                   aria-label="User message"
                   className={`ct-user-bubble${effectiveOrigin ? " ct-user-bubble--relayed" : ""} min-w-0 ${userText} select-text cursor-text ${TEXT_WRAP_CLASS}`}
@@ -567,6 +614,40 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         >
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
           <span className="max-w-[70%] text-center text-[11px]">{message.content}</span>
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+        </div>
+      );
+    }
+    const interruptedMarker = resolveTurnInterruptedMarker(message);
+    if (interruptedMarker) {
+      return (
+        <div
+          role="separator"
+          aria-label={interruptedMarker.accessibleName}
+          data-testid="chat-turn-interrupted-marker"
+          data-interrupt-reason={interruptedMarker.reason}
+          className="mb-3 flex w-full min-w-0 items-center gap-3"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+          <span className="max-w-[70%] truncate text-center text-[11px]">{interruptedMarker.label}</span>
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+        </div>
+      );
+    }
+    const modelSwitchMarker = resolveModelSwitchMarker(message);
+    if (modelSwitchMarker) {
+      return (
+        <div
+          role="separator"
+          aria-label={modelSwitchMarker.accessibleName}
+          data-testid="chat-model-switch-marker"
+          data-model-switch-action={modelSwitchMarker.action}
+          className="mb-3 flex w-full min-w-0 items-center gap-3"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+          <span className="max-w-[70%] truncate text-center text-[11px]">{modelSwitchMarker.label}</span>
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
         </div>
       );
@@ -780,8 +861,14 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 });
 
 export const MessageBubble = React.memo(function MessageBubble(props: MessageBubbleProps) {
+  const dsScope = useContext(DsRenderContext);
+  const rowKey = `${dsScope.authority}:${props.message.sourceSessionId ?? ""}:${props.message.sourceMessageId ?? props.message.id}:${props.message.contextEpoch ?? 0}`;
   const time = messageRowTime(props.message, props.item, props.origin);
-  const content = <MessageBubbleContent {...props} />;
+  const content = (
+    <ChatRowUiScopeProvider rowKey={rowKey}>
+      <MessageBubbleContent {...props} />
+    </ChatRowUiScopeProvider>
+  );
   if (!isRenderableMessage(props.message)) return null;
   if (props.origin?.kind === "system" && props.origin.context === "checklist") return null;
   return (

@@ -6,7 +6,7 @@
 //! revealed back to agents.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -18,6 +18,14 @@ use zeroize::Zeroize;
 use crate::secrets::{SaveRequest, SecretError, SecretString as VaultSecretString};
 use crate::service::agent_runtime::login::{self, LoginBinding, LoginRequest, SecretString};
 use crate::service::ServiceContext;
+
+mod plugin_input;
+mod protected_slots;
+pub use plugin_input::{
+    is_plugin_config_disabled, kind_to_plugin_input, resolve_local_plugin_input,
+    SecureInputPluginMeta,
+};
+use protected_slots::{load_protected_slots, persist_protected_slots};
 
 pub const SECURE_INPUT_CHANGED_EVENT: &str = "secure-input-requests-changed";
 pub const DEFAULT_TTL_SECS: u64 = 300;
@@ -89,6 +97,10 @@ pub enum SecureInputConsumer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         method_id: Option<String>,
     },
+    PluginInput {
+        plugin_id: String,
+        slot: String,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -127,9 +139,20 @@ impl SecureInputConsumer {
                 tab_id: clean_optional(opts.tab_id),
                 method_id: clean_optional(opts.method_id),
             }
+        } else if let Some(rest) = trimmed.strip_prefix("plugin-input:") {
+            let Some((plugin_id, slot)) = rest.split_once(':') else {
+                return Err(
+                    "Target plugin-input:<plugin-id>:<slot> requires both plugin id and slot id"
+                        .to_string(),
+                );
+            };
+            Self::PluginInput {
+                plugin_id: plugin_id.to_owned(),
+                slot: slot.to_owned(),
+            }
         } else {
             return Err(
-                "Target must be vault:<NAME>, provider-login:<tab>, or provider-key:<provider>"
+                "Target must be vault:<NAME>, provider-login:<tab>, provider-key:<provider>, or plugin-input:<plugin-id>:<slot>"
                     .to_string(),
             );
         };
@@ -181,6 +204,11 @@ impl SecureInputConsumer {
                 }
                 Ok(())
             }
+            Self::PluginInput { plugin_id, slot } => {
+                codeterm_plugin::plugin_id::validate(plugin_id)?;
+                codeterm_plugin::plugin_input::validate_slot_id(slot)?;
+                Ok(())
+            }
         }
     }
 
@@ -208,6 +236,7 @@ impl SecureInputConsumer {
             Self::ProviderLogin { tab_id, .. } => format!("provider-login:{tab_id}"),
             Self::VaultSlot { name, .. } => format!("vault:{name}"),
             Self::ProviderKey { provider_id, .. } => format!("provider-key:{provider_id}"),
+            Self::PluginInput { plugin_id, slot } => format!("plugin-input:{plugin_id}:{slot}"),
         }
     }
 }
@@ -220,12 +249,16 @@ pub fn is_reserved_vault_slot(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     lower.starts_with("domios.instance:")
         || lower.starts_with("domios:instance:")
+        || lower.starts_with("domios.bridge:")
+        || lower.starts_with("domios:bridge:")
         || lower.starts_with("codeterm.plugin.")
+        || lower.starts_with("domios:plugin:")
 }
 
 pub fn is_always_owner_only_vault_slot(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     is_reserved_vault_slot(&lower)
+        || crate::startup::is_telegram_host_secret_slot(&lower)
         || lower.starts_with("domios:provider:")
         || lower.starts_with("domios:git:")
 }
@@ -317,6 +350,10 @@ pub struct SecureInputRequestView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason_detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_input: Option<SecureInputPluginMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requester_tab_id: Option<String>,
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
@@ -332,6 +369,7 @@ pub struct SecureInputCreateParams {
     pub reason: String,
     pub requester_tab_id: Option<String>,
     pub ttl_secs: Option<u64>,
+    pub plugin_input: Option<SecureInputPluginMeta>,
 }
 
 #[derive(Deserialize)]
@@ -364,6 +402,58 @@ pub struct SecureInputDeliveryResult {
     pub status: SecureInputStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal_code: Option<String>,
+}
+
+impl SecureInputDeliveryResult {
+    pub fn delivered() -> Self {
+        Self {
+            status: SecureInputStatus::Delivered,
+            reason: None,
+            refusal_code: None,
+        }
+    }
+
+    pub fn refused(reason: impl Into<String>) -> Self {
+        Self {
+            status: SecureInputStatus::Refused,
+            reason: Some(reason.into()),
+            refusal_code: None,
+        }
+    }
+
+    pub fn refused_with_code(code: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            status: SecureInputStatus::Refused,
+            reason: Some(reason.into()),
+            refusal_code: Some(code.into()),
+        }
+    }
+
+    pub fn uncertain(reason: impl Into<String>) -> Self {
+        Self {
+            status: SecureInputStatus::Uncertain,
+            reason: Some(reason.into()),
+            refusal_code: None,
+        }
+    }
+
+    pub fn uncertain_with_code(code: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            status: SecureInputStatus::Uncertain,
+            reason: Some(reason.into()),
+            refusal_code: Some(code.into()),
+        }
+    }
+
+    pub fn expired(reason: impl Into<String>) -> Self {
+        Self {
+            status: SecureInputStatus::Expired,
+            reason: Some(reason.into()),
+            refusal_code: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -497,6 +587,8 @@ impl SecureInputRegistry {
             reason,
             status: SecureInputStatus::Pending,
             reason_detail: None,
+            refusal_code: None,
+            plugin_input: params.plugin_input,
             requester_tab_id: params.requester_tab_id.clone(),
             created_at_ms: now,
             expires_at_ms: now.saturating_add(ttl_secs.saturating_mul(1000)),
@@ -675,11 +767,24 @@ impl SecureInputRegistry {
         status: SecureInputStatus,
         detail: Option<String>,
     ) -> Option<SecureInputRequestView> {
+        self.settle_submission_with_code(request_id, status, detail, None)
+    }
+
+    pub fn settle_submission_with_code(
+        &self,
+        request_id: &str,
+        status: SecureInputStatus,
+        detail: Option<String>,
+        refusal_code: Option<String>,
+    ) -> Option<SecureInputRequestView> {
         let mut inner = self.inner.lock();
         let entry = inner.requests.get_mut(request_id)?;
         entry.in_flight = false;
         entry.view.status = status;
         entry.view.reason_detail = detail
+            .map(|s| sanitize_detail(&s))
+            .filter(|s| !s.is_empty());
+        entry.view.refusal_code = refusal_code
             .map(|s| sanitize_detail(&s))
             .filter(|s| !s.is_empty());
         Some(entry.view.clone())
@@ -734,44 +839,6 @@ impl SecureInputRegistry {
         }
         let key = name.trim().to_ascii_lowercase();
         self.inner.lock().protected_vault_slots.contains(&key)
-    }
-}
-
-fn load_protected_slots(path: &Path) -> HashSet<String> {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return HashSet::new();
-    };
-    let Ok(list) = serde_json::from_str::<Vec<String>>(&raw) else {
-        return HashSet::new();
-    };
-    list.into_iter()
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .take(MAX_PROTECTED_SLOTS)
-        .collect()
-}
-
-fn persist_protected_slots(path: &Path, slots: &[String]) {
-    let Some(parent) = path.parent() else {
-        return;
-    };
-    if std::fs::create_dir_all(parent).is_err() {
-        return;
-    }
-    let Ok(json) = serde_json::to_vec_pretty(slots) else {
-        return;
-    };
-    let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4().simple()));
-    if std::fs::write(&tmp, &json).is_err() {
-        return;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
-    if std::fs::rename(&tmp, path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -831,58 +898,38 @@ pub async fn deliver_to_consumer(
     now: u64,
 ) -> SecureInputDeliveryResult {
     if payload.request_id.trim().is_empty() {
-        return SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some("Missing secure input request id".into()),
-        };
+        return SecureInputDeliveryResult::refused("Missing secure input request id");
     }
     if payload.target_installation_id != own_installation_id {
-        return SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some("Secure input payload belongs to a different installation".into()),
-        };
+        return SecureInputDeliveryResult::refused(
+            "Secure input payload belongs to a different installation",
+        );
     }
     if payload.expires_at_ms <= now {
-        return SecureInputDeliveryResult {
-            status: SecureInputStatus::Expired,
-            reason: Some("Secure input request has expired".into()),
-        };
+        return SecureInputDeliveryResult::expired("Secure input request has expired");
     }
     if let Err(reason) = payload.consumer.validate() {
-        return SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some(reason),
-        };
+        return SecureInputDeliveryResult::refused(reason);
     }
     if is_remote_delivery {
         if let Err(reason) = payload.consumer.validate_remote_requirements() {
-            return SecureInputDeliveryResult {
-                status: SecureInputStatus::Refused,
-                reason: Some(reason),
-            };
+            return SecureInputDeliveryResult::refused(reason);
         }
     }
     let raw_len = payload.value.as_str().len();
     if payload.value.as_str().trim().is_empty() || raw_len > MAX_VALUE_BYTES {
-        return SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some("Secret value must be non-empty and within size limits".into()),
-        };
+        return SecureInputDeliveryResult::refused(
+            "Secret value must be non-empty and within size limits",
+        );
     }
     if payload.value.as_str().contains('\0') {
-        return SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some("Secret value must not contain NUL bytes".into()),
-        };
+        return SecureInputDeliveryResult::refused("Secret value must not contain NUL bytes");
     }
     if !svc
         .secure_input()
         .claim_target_delivery(&payload.request_id)
     {
-        return SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some("Secure input request was already consumed".into()),
-        };
+        return SecureInputDeliveryResult::refused("Secure input request was already consumed");
     }
 
     match payload.consumer {
@@ -917,6 +964,17 @@ pub async fn deliver_to_consumer(
             tab_id,
             method_id,
         } => deliver_provider_key(svc, &provider_id, tab_id, method_id, payload.value).await,
+        SecureInputConsumer::PluginInput { plugin_id, slot } => {
+            plugin_input::deliver_plugin_input(
+                svc,
+                &payload.request_id,
+                &plugin_id,
+                &slot,
+                payload.kind,
+                payload.value,
+            )
+            .await
+        }
     }
 }
 
@@ -929,6 +987,32 @@ async fn deliver_vault_slot(
     // Persist protection in host-owned state before saving so even an uncertain write
     // can never be revealed, overwritten, or deleted by agents.
     svc.secure_input().mark_protected_vault_slot(name);
+    if crate::startup::is_telegram_host_secret_slot(name) {
+        let data_dir = svc.data_dir().to_path_buf();
+        let outcome = tokio::task::spawn_blocking(move || {
+            crate::startup::save_telegram_host_token_at(&data_dir, value.as_str(), overwrite)
+        })
+        .await;
+        return match outcome {
+            Err(_) => SecureInputDeliveryResult::refused("Host secret save task failed"),
+            Ok(Ok(_)) => {
+                if svc.configuration().integrations.telegram_enabled {
+                    crate::startup::spawn_telegram_bridge(std::sync::Arc::new(svc.clone()));
+                }
+                SecureInputDeliveryResult::delivered()
+            }
+            Ok(Err(SecretError::AlreadyExists)) => SecureInputDeliveryResult::refused(format!(
+                "Vault slot '{name}' already exists; request with --overwrite to replace it"
+            )),
+            Ok(Err(SecretError::BadRequest { message })) => {
+                SecureInputDeliveryResult::refused(message)
+            }
+            Ok(Err(other)) => SecureInputDeliveryResult::refused(format!(
+                "Host secret save failed ({})",
+                other.redacted().kind()
+            )),
+        };
+    }
     let store = svc.secrets.read().await.clone();
     let save_req = SaveRequest {
         name: name.to_owned(),
@@ -945,41 +1029,26 @@ async fn deliver_vault_slot(
     )
     .await;
     match save_outcome {
-        Err(_) => SecureInputDeliveryResult {
-            status: SecureInputStatus::Uncertain,
-            reason: Some(
-                "Vault write timed out; outcome is uncertain — verify the slot before retrying"
-                    .into(),
-            ),
-        },
-        Ok(Ok(_)) => SecureInputDeliveryResult {
-            status: SecureInputStatus::Delivered,
-            reason: None,
-        },
-        Ok(Err(SecretError::WriteUncertain { .. })) => SecureInputDeliveryResult {
-            status: SecureInputStatus::Uncertain,
-            reason: Some(
-                "Vault write outcome was uncertain; verify the slot before retrying".into(),
-            ),
-        },
-        Ok(Err(SecretError::AlreadyExists)) => SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some(format!(
-                "Vault slot '{name}' already exists; request with --overwrite to replace it"
-            )),
-        },
-        Ok(Err(SecretError::Locked)) => SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some("Target secret vault is locked".into()),
-        },
-        Ok(Err(SecretError::LoggedOut)) => SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some("Target secret vault is logged out".into()),
-        },
-        Ok(Err(other)) => SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some(format!("Vault save failed ({})", other.redacted().kind())),
-        },
+        Err(_) => SecureInputDeliveryResult::uncertain(
+            "Vault write timed out; outcome is uncertain — verify the slot before retrying",
+        ),
+        Ok(Ok(_)) => SecureInputDeliveryResult::delivered(),
+        Ok(Err(SecretError::WriteUncertain { .. })) => SecureInputDeliveryResult::uncertain(
+            "Vault write outcome was uncertain; verify the slot before retrying",
+        ),
+        Ok(Err(SecretError::AlreadyExists)) => SecureInputDeliveryResult::refused(format!(
+            "Vault slot '{name}' already exists; request with --overwrite to replace it"
+        )),
+        Ok(Err(SecretError::Locked)) => {
+            SecureInputDeliveryResult::refused("Target secret vault is locked")
+        }
+        Ok(Err(SecretError::LoggedOut)) => {
+            SecureInputDeliveryResult::refused("Target secret vault is logged out")
+        }
+        Ok(Err(other)) => SecureInputDeliveryResult::refused(format!(
+            "Vault save failed ({})",
+            other.redacted().kind()
+        )),
     }
 }
 
@@ -1032,33 +1101,24 @@ async fn deliver_provider_login(
                 .and_then(|s| s.as_str())
                 .map(|r| scrub_secret(r, secret_copy.as_str()));
             match status {
-                Some("uncertain") => SecureInputDeliveryResult {
-                    status: SecureInputStatus::Uncertain,
-                    reason: detail.or_else(|| {
-                        Some("Code delivery to provider was uncertain; do not replay".into())
-                    }),
-                },
-                Some("failed") => SecureInputDeliveryResult {
-                    status: SecureInputStatus::Refused,
-                    reason: detail.or_else(|| Some("Provider refused sign-in code".into())),
-                },
-                _ => SecureInputDeliveryResult {
-                    status: SecureInputStatus::Delivered,
-                    reason: None,
-                },
+                Some("uncertain") => {
+                    SecureInputDeliveryResult::uncertain(detail.unwrap_or_else(|| {
+                        "Code delivery to provider was uncertain; do not replay".into()
+                    }))
+                }
+                Some("failed") => SecureInputDeliveryResult::refused(
+                    detail.unwrap_or_else(|| "Provider refused sign-in code".into()),
+                ),
+                _ => SecureInputDeliveryResult::delivered(),
             }
         }
         Err(reason) => {
             let safe = scrub_secret(&reason, secret_copy.as_str());
             let lower = safe.to_ascii_lowercase();
-            let status = if lower.contains("uncertain") || lower.contains("unconfirmed") {
-                SecureInputStatus::Uncertain
+            if lower.contains("uncertain") || lower.contains("unconfirmed") {
+                SecureInputDeliveryResult::uncertain(safe)
             } else {
-                SecureInputStatus::Refused
-            };
-            SecureInputDeliveryResult {
-                status,
-                reason: Some(safe),
+                SecureInputDeliveryResult::refused(safe)
             }
         }
     }
@@ -1096,25 +1156,18 @@ async fn deliver_provider_key(
             api_key: Some(value),
         };
         return match login::operate(svc, &tab, request).await {
-            Ok(_) => SecureInputDeliveryResult {
-                status: SecureInputStatus::Delivered,
-                reason: None,
-            },
+            Ok(_) => SecureInputDeliveryResult::delivered(),
             Err(reason) => {
                 let safe = scrub_secret(&reason, secret_copy.as_str());
                 let lower = safe.to_ascii_lowercase();
-                let status = if lower.contains("uncertain")
+                if lower.contains("uncertain")
                     || lower.contains("unconfirmed")
                     || lower.contains("timed out")
                     || lower.contains("was saved")
                 {
-                    SecureInputStatus::Uncertain
+                    SecureInputDeliveryResult::uncertain(safe)
                 } else {
-                    SecureInputStatus::Refused
-                };
-                SecureInputDeliveryResult {
-                    status,
-                    reason: Some(safe),
+                    SecureInputDeliveryResult::refused(safe)
                 }
             }
         };

@@ -7,7 +7,9 @@ import {
   appScopeKey,
   buildScopedAppItems,
   filterAppsForSidebarScope,
+  isSurfaceWorkspaceApp,
   launchWorkspaceApp,
+  matchesSavedScope,
   normalizeAppPeerId,
   parseAppAlreadyRunningError,
   refreshAllApps,
@@ -30,6 +32,11 @@ import {
   type ScopedAppRowItem,
   type SidebarAppRowState,
 } from "../../lib/workspaceApps";
+import {
+  decideSurfaceAppClickFromSnapshot,
+  surfaceAppTargetOf,
+} from "../../lib/surfaceAppOpenDecision";
+import { useStoreMuxSnapshot } from "../Extensions/useOptionalMux";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { SidebarSectionHeader } from "../Sidebar/SidebarSectionHeader";
@@ -51,6 +58,8 @@ import {
   buildSavedAppMenuItems,
   stopSidebarMenuEvent,
 } from "./sidebarAppMenu";
+import { applyOpenAppPlacementAndFocus } from "./workspaceAppBridgeOpenApp";
+import { decideSurfaceHostOpenAction } from "./workspaceAppHostModel";
 import { useWorkspaceAppWindowMode } from "./workspaceAppWindowStore";
 import "./appWindowMotion.css";
 import "./workspaceApps.css";
@@ -118,14 +127,20 @@ export function defaultAppsSectionExpanded(count: number, storedOverride: boolea
   return count <= AUTO_EXPAND_MAX_ITEMS;
 }
 
-function isInstalledInScope(item: ScopedAppRowItem, scope: AppScope): boolean {
+function isInstalledInScope(
+  item: ScopedAppRowItem,
+  scope: AppScope,
+  allSaved: readonly SavedWorkspaceApp[],
+): boolean {
   if (item.savedApp) return true;
   const inst = item.activeInstance;
   if (!inst || !inst.saved || !inst.slug) return false;
+  const savedEntry = allSaved.find((entry) => entry.slug === inst.slug);
+  if (savedEntry) return matchesSavedScope(savedEntry, scope);
   if (Array.isArray(inst.installed_scopes)) {
     return inst.installed_scopes.some((s) => sameAppScope(s, scope));
   }
-  return true;
+  return false;
 }
 
 function ScopedAppRow({
@@ -167,6 +182,7 @@ function ScopedAppRow({
         bundledByTeam,
         installedInScope,
         stopping: rowState === "stopping",
+        onOpen: onActivate,
       })
     : buildSavedAppMenuItems({
         slug: item.savedApp?.slug ?? item.slug,
@@ -174,6 +190,9 @@ function ScopedAppRow({
         scope,
         peerId,
         bundledByTeam,
+        bundledByPlugin: item.savedApp?.bundled_by_plugin ?? null,
+        isSurface: isSurfaceWorkspaceApp(item.savedApp),
+        sourceKind: item.savedApp?.source?.kind ?? null,
         launching: rowState === "starting",
         onLaunch: onActivate,
       });
@@ -262,6 +281,7 @@ export interface ScopedAppsSidebarSectionProps {
   allActive?: readonly ActiveAppInstance[];
   scopeTabIds?: ReadonlySet<string> | readonly string[];
   borrowedSlugs?: ReadonlySet<string>;
+  liveTabIds?: ReadonlySet<string>;
   touchMode?: boolean;
   testId?: string;
   onOpenApp?: (workspaceId: string, appId: string) => void;
@@ -277,6 +297,7 @@ export function ScopedAppsSidebarSection({
   allActive: allActiveProp,
   scopeTabIds,
   borrowedSlugs,
+  liveTabIds,
   touchMode = false,
   testId = "scoped-apps-section",
   onOpenApp,
@@ -289,6 +310,7 @@ export function ScopedAppsSidebarSection({
   const appOrder = useWorkspaceAppsOrder(storageScopeKey);
   const pending = useWorkspaceAppsPending();
   const selection = useWorkspaceAppsSelection();
+  const mux = useStoreMuxSnapshot(explicitPeerId);
   const listId = useId();
   const [userExpanded, setUserExpanded] = useState<boolean | null>(() => loadScopedAppsDisclosure(storageScopeKey));
 
@@ -303,6 +325,7 @@ export function ScopedAppsSidebarSection({
       allActive: allActiveProp ?? (controlled ? rawActive : allApps.active),
       scopeTabIds,
       borrowedSlugs,
+      liveTabIds,
     });
   }, [
     controlled,
@@ -315,6 +338,7 @@ export function ScopedAppsSidebarSection({
     allActiveProp,
     scopeTabIds,
     borrowedSlugs,
+    liveTabIds,
   ]);
 
   const items = useMemo(
@@ -420,15 +444,80 @@ export function ScopedAppsSidebarSection({
   if (!group.visible) return null;
 
   const expanded = group.expanded;
-  const openTargetApp = (targetWorkspaceId: string, appId: string) => {
-    if (onOpenApp) onOpenApp(targetWorkspaceId, appId);
-    else workspaceAppsSelectionStore.openApp(targetWorkspaceId, appId, explicitPeerId);
+  const allActiveApps = allActiveProp ?? (controlled ? (activeProp ?? []) : allApps.active);
+  const openTargetApp = (
+    targetWorkspaceId: string,
+    appId: string,
+    instance?: ActiveAppInstance | null,
+    slugFallback?: string | null,
+  ) => {
+    if (onOpenApp) {
+      onOpenApp(targetWorkspaceId, appId);
+      return;
+    }
+    const resolvedInstance =
+      instance ??
+      allActiveApps.find((candidate) => candidate.app_id === appId) ??
+      null;
+    if (resolvedInstance) {
+      applyOpenAppPlacementAndFocus(
+        {
+          ...resolvedInstance,
+          workspace_id: resolvedInstance.workspace_id || targetWorkspaceId,
+        },
+        explicitPeerId,
+      );
+      return;
+    }
+    if (slugFallback) {
+      applyOpenAppPlacementAndFocus(
+        {
+          app_id: appId,
+          slug: slugFallback,
+          workspace_id: targetWorkspaceId,
+          title: slugFallback,
+          saved: true,
+          source: { kind: "surface", plugin_id: "", surface_id: "" },
+          serve_url: "",
+          controller_tab_id: null,
+          revision: 1,
+          created_at: 0,
+        },
+        explicitPeerId,
+      );
+      return;
+    }
+    workspaceAppsSelectionStore.openApp(targetWorkspaceId, appId, explicitPeerId);
   };
 
   const handleRowClick = async (item: ScopedAppRowItem, rowState: SidebarAppRowState) => {
     if (rowState === "starting" || rowState === "stopping") return;
-    if (item.activeInstance) {
-      openTargetApp(item.activeInstance.workspace_id || workspaceId, item.activeInstance.app_id);
+    const surfaceTarget = surfaceAppTargetOf(item.activeInstance ?? item.savedApp);
+    if (surfaceTarget) {
+      const decision = decideSurfaceAppClickFromSnapshot({
+        target: surfaceTarget,
+        workspaceId,
+        tabs: mux.tabs,
+        workspaces: mux.workspaces,
+        activeApps: allActiveApps,
+        remote: Boolean(explicitPeerId),
+      });
+      const hostAction = decideSurfaceHostOpenAction({
+        decision,
+        workspaceId,
+        peerId: explicitPeerId,
+      });
+      if (hostAction.kind === "focus-app") {
+        openTargetApp(hostAction.workspaceId, hostAction.appId, null, item.slug);
+        return;
+      }
+    } else if (item.activeInstance) {
+      openTargetApp(
+        item.activeInstance.workspace_id || workspaceId,
+        item.activeInstance.app_id,
+        item.activeInstance,
+        item.slug,
+      );
       return;
     }
     if (explicitPeerId) return;
@@ -437,12 +526,17 @@ export function ScopedAppsSidebarSection({
     workspaceAppsPendingStore.markStarting(storageScopeKey, slug);
     try {
       const launched = await launchWorkspaceApp(slug, scope, workspaceId, null);
-      openTargetApp(launched.workspace_id || workspaceId, launched.app_id);
+      openTargetApp(
+        launched.workspace_id || workspaceId,
+        launched.app_id,
+        launched,
+        launched.slug ?? slug,
+      );
     } catch (error) {
       const conflict = parseAppAlreadyRunningError(error);
       if (conflict) {
         await refreshAllApps(null);
-        openTargetApp(workspaceId, conflict.app_id);
+        openTargetApp(workspaceId, conflict.app_id, null, slug);
       } else {
         publishNotice({
           kind: "toast",
@@ -533,7 +627,8 @@ export function ScopedAppsSidebarSection({
                 starting,
                 stopping,
               });
-              const installedInScope = isInstalledInScope(item, scope);
+              const rawSaved = controlled ? (savedProp ?? []) : allApps.saved;
+              const installedInScope = isInstalledInScope(item, scope, rawSaved);
               const bundledByTeam = item.savedApp?.bundled_by_team ?? item.activeInstance?.bundled_by_team ?? null;
               const rowContent = (
                 <ScopedAppRow

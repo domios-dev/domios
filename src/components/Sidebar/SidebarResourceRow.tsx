@@ -1,48 +1,123 @@
 import type { ReactNode } from "react";
-import { Clock3, X } from "lucide-react";
-import type { CronJob, Tab } from "../../lib/types";
+import { Bot, Clock3, X } from "lucide-react";
+import type { CronJob, Tab, TabStatus } from "../../lib/types";
 import { invoke } from "../../lib/bridge";
+import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { cronSelectionStore } from "../Cron/cronSelectionStore";
+import { cronMeta } from "../Jobs/jobRowModel";
 import { cronState, jobStateLabel } from "../Jobs/jobsModel";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { cronRowMenu } from "./cronRowMenu";
 import { cronReportTitle } from "./teamRowLabels";
 
-export function SidebarResourceRow({ name, state, icon, title, accessibleName, onOpen, actions }: {
-  name: string; state: string; icon: ReactNode; title?: string; accessibleName?: string;
+export function SidebarResourceRow({ name, state, meta, icon, title, accessibleName, onOpen, actions }: {
+  name: string; state: string; meta?: string; icon: ReactNode; title?: string; accessibleName?: string;
   onOpen: () => void; actions?: ReactNode;
 }) {
   return <div className="sidebar-team-cron-row">
     <button type="button" className="sidebar-team-cron-main" onClick={onOpen} title={title} aria-label={accessibleName}>
       {icon}
-      <span className="sidebar-team-cron-name">{name}</span>
-      <span className="sidebar-team-cron-state">{state}</span>
+      <span className="sidebar-team-cron-text">
+        <span className="sidebar-team-cron-line">
+          <span className="sidebar-team-cron-name">{name}</span>
+          <span className="sidebar-team-cron-state">{state}</span>
+        </span>
+        {meta && <span className="sidebar-team-cron-meta">{meta}</span>}
+      </span>
     </button>
     {actions}
   </div>;
 }
 
-export function SidebarCronRow({ job, tabs, onBeforeOpen, onDeleted }: {
-  job: CronJob; tabs: Record<string, Tab>; onBeforeOpen?: () => void; onDeleted: () => void;
+export interface SidebarCronRunningTab {
+  viewerId: string;
+  title: string;
+  status?: TabStatus | null;
+  onOpen: () => void;
+}
+
+export function SidebarCronRow({
+  job,
+  tabs,
+  peerId,
+  peerName,
+  meta,
+  canToggle = true,
+  canDelete = !job.protected,
+  runningTab,
+  onBeforeOpen,
+  onDeleted,
+}: {
+  job: CronJob;
+  tabs: Record<string, Tab>;
+  peerId?: string | null;
+  peerName?: string | null;
+  meta?: string;
+  canToggle?: boolean;
+  canDelete?: boolean;
+  runningTab?: SidebarCronRunningTab | null;
+  onBeforeOpen?: () => void;
+  onDeleted: () => void;
 }) {
-  return <SidebarResourceRow name={job.name} state={jobStateLabel(cronState(job))} accessibleName={`Open job ${job.name}`}
-    icon={<Clock3 size={11} aria-hidden="true" />}
-    title={cronReportTitle(job.report_target_tab_id, job.report_target_tab_id ? tabs[job.report_target_tab_id]?.title : null)}
-    onOpen={() => {
-      onBeforeOpen?.();
-      cronSelectionStore.open({ cronId: job.id, workspaceId: job.workspace_id });
-    }}
-    actions={<DropdownMenu className="sidebar-team-cron-menu" menuLabel="Cron actions"
-      items={cronRowMenu(job).map((item) => ({
-        label: item.label, disabled: item.disabled, danger: item.action === "delete",
-        icon: item.action === "delete" ? <X size={11} strokeWidth={2} /> : undefined,
-        onClick: item.disabled ? undefined : () => {
-          const request = item.action === "toggle"
+  const reportTitle = cronReportTitle(job.report_target_tab_id, job.report_target_tab_id ? tabs[job.report_target_tab_id]?.title : null);
+  const fullMeta = meta ?? cronMeta(job);
+  const tooltip = reportTitle ? `${fullMeta} · ${reportTitle}` : fullMeta;
+  const menuItems = cronRowMenu(job)
+    .filter((item) => {
+      if (!peerId) return true;
+      return item.action === "toggle" ? canToggle : canDelete;
+    })
+    .map((item) => ({
+      label: item.label,
+      disabled: item.disabled || (item.action === "toggle" ? !canToggle : !canDelete),
+      danger: item.action === "delete",
+      icon: item.action === "delete" ? <X size={11} strokeWidth={2} /> : undefined,
+      onClick: item.disabled ? undefined : () => {
+        const request = peerId
+          ? item.action === "toggle"
+            ? daemonTransportForPeer(peerId).json("POST", `/api/crons/${encodeURIComponent(job.id)}/${job.enabled ? "disable" : "enable"}`)
+            : daemonTransportForPeer(peerId).json("DELETE", `/api/crons/${encodeURIComponent(job.id)}`)
+          : item.action === "toggle"
             ? invoke("cron_toggle", { id: job.id, enabled: !job.enabled })
             : invoke("cron_delete", { id: job.id });
-          void request.then(onDeleted);
-        },
-      }))}
-      trigger={<RowMenuButton label={`Cron actions for ${job.name}`} title="Cron actions" />} />} />;
+        void request.then(onDeleted, () => undefined);
+      },
+    }));
+  const row = <SidebarResourceRow
+    name={job.name}
+    state={jobStateLabel(cronState(job))}
+    meta={meta}
+    accessibleName={`Open job ${job.name}`}
+    icon={<Clock3 size={11} aria-hidden="true" />}
+    title={tooltip}
+    onOpen={() => {
+      onBeforeOpen?.();
+      cronSelectionStore.open({
+        cronId: job.id,
+        workspaceId: job.workspace_id,
+        ...(peerId ? { peerId, peerName } : {}),
+      });
+    }}
+    actions={menuItems.length > 0 ? <DropdownMenu className="sidebar-team-cron-menu" menuLabel="Cron actions"
+      items={menuItems}
+      trigger={<RowMenuButton label={`Cron actions for ${job.name}`} title="Cron actions" />} /> : undefined}
+  />;
+  if (!runningTab) return row;
+  return <>
+    {row}
+    <div className="sidebar-team-cron-row sidebar-team-cron-run-tab" data-testid="sidebar-cron-running-tab">
+      <button
+        type="button"
+        className="sidebar-team-cron-main"
+        onClick={runningTab.onOpen}
+        aria-label={`Open running cron tab ${runningTab.title}`}
+        title={`Open running cron tab ${runningTab.title}`}
+      >
+        <Bot size={11} aria-hidden="true" />
+        <span className="sidebar-team-cron-name">{runningTab.title}</span>
+        <span className="sidebar-team-cron-state">{runningTab.status === "Waiting" ? "waiting" : "live"}</span>
+      </button>
+    </div>
+  </>;
 }

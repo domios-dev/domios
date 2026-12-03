@@ -42,14 +42,15 @@ export function framePrefix(attrs: Record<string, string>, body: string, tip?: s
   if (automation) return { origin: automation, body };
   const from = attrs.from;
   if (from === "tab" || from === "report") {
-    if (!attrs.tab) return null;
+    const mesh = attrs.mesh || attrs.peer;
+    if (!attrs.tab && !mesh) return null;
     return {
       origin: {
         kind: "tab",
-        title: attrs.label ?? "tab",
-        tabIdShort: attrs.tab,
+        title: attrs.label ?? (mesh ? `Mesh · ${mesh.slice(0, 10)}` : "tab"),
+        tabIdShort: attrs.tab ?? "",
         ...(attrs.model ? { model: attrs.model } : {}),
-        ...(attrs.mesh ? { mesh: attrs.mesh } : {}),
+        ...(mesh ? { mesh } : {}),
         ...(from === "report" ? { report: true } : {}),
       },
       body,
@@ -60,7 +61,18 @@ export function framePrefix(attrs: Record<string, string>, body: string, tip?: s
   }
   if (from === "mesh") {
     const peerId = attrs.peer ?? attrs.mesh;
-    if (peerId) return { origin: { kind: "mesh", peerId }, body };
+    if (peerId) {
+      return {
+        origin: {
+          kind: "mesh",
+          peerId,
+          ...(attrs.label ? { label: attrs.label } : {}),
+          ...(attrs.tab ? { tabIdShort: attrs.tab } : {}),
+          ...(attrs.model ? { model: attrs.model } : {}),
+        },
+        body,
+      };
+    }
   }
   if (from === "neighbor" && attrs.friendship && attrs.message) {
     // The routed envelope carries ids as attributes and the reply instruction as the host tip; the body is only the friend's words.
@@ -114,6 +126,21 @@ export function framePrefix(attrs: Record<string, string>, body: string, tip?: s
   }
   if (from === "plugin" && attrs.plugin) {
     return { origin: { kind: "plugin", pluginId: attrs.plugin }, body };
+  }
+  if (from === "app" && (attrs.app_id || attrs.app || attrs.title)) {
+    const appId = attrs.app_id || attrs.app || "";
+    const title = attrs.title || attrs.label || attrs.app || appId;
+    return {
+      origin: {
+        kind: "app",
+        ...(attrs.context ? { context: attrs.context } : {}),
+        appId,
+        ...(attrs.app ? { slug: attrs.app } : {}),
+        title,
+        ...(attrs.icon ? { icon: attrs.icon } : {}),
+      },
+      body,
+    };
   }
   if (from === "cli") {
     return { origin: { kind: "system", context: "CLI" }, body };
@@ -262,8 +289,10 @@ export function labelFor(origin: ChatOrigin): string {
       return "Pebble";
     case "plugin":
       return origin.name || origin.pluginId;
+    case "app":
+      return origin.context === "area-question" ? `${origin.title} · Area question` : origin.title;
     case "mesh":
-      return `Mesh · ${origin.peerId.slice(0, 10)}`;
+      return origin.label?.trim() || `Mesh · ${origin.peerId.slice(0, 10)}`;
     case "neighbor":
       return `From ${origin.friend ?? "a friend"} via Neighbors`;
     case "service":

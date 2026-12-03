@@ -104,6 +104,7 @@ async fn crashed_backend_returns_502_on_mount_and_backend_mode_with_error_detail
     let app = build_router(AppServerState {
         lookup,
         mesh: Arc::new(Mutex::new(None)),
+        svc: std::sync::Weak::new(),
     });
 
     // Dir app: mount route returns 502 with stderr detail instead of 404.

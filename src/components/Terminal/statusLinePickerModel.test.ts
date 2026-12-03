@@ -4,6 +4,7 @@ import { serviceTierOptions, tierAfterModelChange } from "./serviceTierPickerMod
 import type { ProviderDescriptor } from "../../lib/types";
 import {
   currentModelId,
+  describeModelFallback,
   effortAfterModelChange,
   effortChoices,
   pickerModelGroups,
@@ -242,4 +243,73 @@ test("tier choices retain provider availability and model changes clear unavaila
   assert.equal(serviceTierOptions(declared,[{id:"ultrafast",name:"Ultrafast",description:""}])[1].disabled,false);
   assert.deepEqual(tierAfterModelChange({id:"ultrafast"},undefined),{id:null});
   assert.deepEqual(tierAfterModelChange({id:"ultrafast"},[{id:"ultrafast",name:"Ultrafast",description:""}]),{id:"ultrafast"});
+});
+
+test("provider fallback presentation surfaces explicit and runtime mismatch reasons honestly and clears once matched", () => {
+  const descriptor = provider({
+    display_name: "Claude Code",
+    available_models: [
+      { id: "opus", display_name: "Opus 5.5" },
+      { id: "sonnet", display_name: "Sonnet 5.5" },
+    ],
+  });
+  const explicitReason = describeModelFallback({
+    agent_requested_model: "opus",
+    agent_provider_resolved_model: "sonnet",
+    agent_session_model: "sonnet",
+    model_identity_mismatch: {
+      requested_model: "opus",
+      provider_resolved_model: "opus",
+      actual_model: "sonnet",
+      reason: "Opus limit reached",
+    },
+  }, descriptor);
+  assert.deepEqual(explicitReason, {
+    requestedModel: "opus",
+    actualModel: "sonnet",
+    requestedLabel: "Opus 5.5",
+    actualLabel: "Sonnet 5.5",
+    reason: "Opus limit reached",
+    summary: "Claude Code switched to Sonnet 5.5: Opus limit reached",
+    detail: "Claude Code switched from Opus 5.5 to Sonnet 5.5: Opus limit reached",
+  });
+
+  const runtimeMismatch = describeModelFallback({
+    agent_requested_model: "opus",
+    agent_session_model: "sonnet",
+    model_identity_mismatch: {
+      requested_model: "opus",
+      actual_model: "sonnet",
+      reason: "runtime_session_model_mismatch",
+    },
+  }, descriptor);
+  assert.equal(runtimeMismatch?.summary, "Claude Code switched to Sonnet 5.5: requested Opus 5.5");
+  assert.equal(runtimeMismatch?.detail, "Claude Code ran Sonnet 5.5 instead of requested Opus 5.5.");
+
+  const launchFallback = describeModelFallback({
+    agent_requested_model: "opus",
+    agent_provider_resolved_model: "sonnet",
+    model_fallback: {
+      requested_model: "opus",
+      provider_resolved_model: "sonnet",
+      actual_model: null,
+      reason: "Account tier restriction",
+    },
+  }, descriptor);
+  assert.equal(launchFallback?.summary, "Claude Code switched to Sonnet 5.5: Account tier restriction");
+
+  // Once the observed session model matches the requested model (including by display name), no fallback is shown.
+  assert.equal(describeModelFallback({
+    agent_requested_model: "opus",
+    agent_session_model: "Opus 5.5",
+    model_identity_mismatch: {
+      requested_model: "opus",
+      actual_model: "sonnet",
+      reason: "Opus limit reached",
+    },
+  }, descriptor), null);
+  assert.equal(describeModelFallback({
+    agent_requested_model: "opus",
+    agent_session_model: "opus",
+  }, descriptor), null);
 });

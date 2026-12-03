@@ -4,6 +4,7 @@ pub mod agent_acp;
 pub mod agent_runtime;
 pub mod analytics;
 pub mod blueprint;
+pub mod canvas;
 pub mod cli;
 pub mod cron;
 pub mod curator;

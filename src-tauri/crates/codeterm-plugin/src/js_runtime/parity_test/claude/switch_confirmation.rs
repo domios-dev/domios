@@ -18,13 +18,20 @@ fn during_turn_command_capability_native_js_parity() {
     assert!(native.during_turn);
     assert_eq!(native, js);
     let current_picker = provider_fixture(&provider_id, "model-switch/live-2.1.332-picker.txt");
+    let picker_336 = provider_fixture(&provider_id, "model-switch/live-2.1.336-picker.txt");
+    let picker_336_ascii =
+        provider_fixture(&provider_id, "model-switch/live-2.1.336-picker-ascii.txt");
     for commands in [&native, &js] {
-        let screen_regex =
-            regex::Regex::new(&commands.model.picker.as_ref().unwrap().screen_regex).unwrap();
+        let picker = commands.model.picker.as_ref().unwrap();
+        let screen_regex = regex::Regex::new(&picker.screen_regex).unwrap();
         assert!(screen_regex.is_match(&current_picker));
+        assert!(screen_regex.is_match(&picker_336));
+        assert!(screen_regex.is_match(&picker_336_ascii));
         assert!(
             !screen_regex.is_match(&current_picker.replace("s to use this session only · ", ""))
         );
+        let failure_regex = regex::Regex::new(commands.model.failure.as_deref().unwrap()).unwrap();
+        assert!(failure_regex.is_match("Kept model as `Sonnet 5.5`"));
     }
     assert!(native.model.prompt.is_some());
     assert!(native.effort.as_ref().unwrap().prompt.is_some());
@@ -91,4 +98,82 @@ fn cached_switch_confirmation_native_js_parity() {
             .parse_switch_confirmation_prompt("composer", "sonnet")
             .is_none());
     }
+}
+
+#[test]
+fn parse_model_command_fixture_with_native_and_flatten_parity() {
+    require_plugins().expect("bundled plugins are required for the model-command fixture");
+    let (native, js) = pair();
+    let fixture_path =
+        plugin_fixture_root().join("tests/fixtures/model-switch/live-2.1.336-records.jsonl");
+    let contents = std::fs::read_to_string(&fixture_path).unwrap();
+    let total = contents.len() as u64;
+
+    let source = js
+        .record_source("sessionTranscript")
+        .expect("provider declares sessionTranscript record source");
+    let window =
+        crate::jsonl_window::records::read_records(&fixture_path, 0, total, source, None).unwrap();
+    let from_records = js
+        .parse_session_records(&window)
+        .expect("model-command fixture must parse cleanly via parse_session_records");
+    let from_delta = js.parse_session_delta(&fixture_path, 0);
+    assert_eq!(from_records.new_offset, total);
+    assert_eq!(
+        serde_json::to_value(&from_records).unwrap(),
+        serde_json::to_value(&from_delta).unwrap(),
+        "parse_session_records and parse_session_delta must agree on model-command fixture"
+    );
+
+    let msgs: Vec<_> = from_records
+        .messages
+        .iter()
+        .enumerate()
+        .flat_map(|(i, r)| crate::rich_to_chat::rich_to_chat_msgs(r, i))
+        .collect();
+    let markers: Vec<_> = msgs
+        .iter()
+        .filter(|m| m.system_subtype.as_deref() == Some("model_switch"))
+        .collect();
+    assert_eq!(markers.len(), 4);
+    assert!(markers
+        .iter()
+        .all(|m| m.kind == "system" && m.content.is_empty()));
+    assert_eq!(
+        markers[0].tool_input,
+        Some(serde_json::json!({ "action": "kept", "model": "Sonnet 5.5" }))
+    );
+    assert_eq!(
+        markers[1].tool_input,
+        Some(serde_json::json!({ "action": "switched", "model": "Opus 5.5" }))
+    );
+    assert_eq!(
+        markers[2].tool_input,
+        Some(serde_json::json!({ "action": "switched", "model": "Fable 5.2" }))
+    );
+    assert_eq!(
+        markers[3].tool_input,
+        Some(serde_json::json!({ "action": "switched", "model": "Sonnet 5.5" }))
+    );
+    // Model echo rows are suppressed; non-model /effort command and stdout remain intact.
+    assert!(msgs
+        .iter()
+        .all(|m| m.system_subtype.as_deref() != Some("model_switch_command")));
+    assert!(msgs
+        .iter()
+        .any(|m| m.kind == "user" && m.content.contains("<command-name>/effort</command-name>")));
+    assert!(msgs
+        .iter()
+        .any(|m| m.kind == "local_command" && m.content.contains("Set effort level to high")));
+    assert!(msgs.iter().any(|m| m.kind == "user"
+        && m.content == "Why did Claude print <local-command-stdout>Kept model as `Sonnet 5.5`</local-command-stdout>?"));
+
+    let native_search = native.parse_session_messages(&fixture_path).unwrap();
+    let js_search = js.parse_session_messages(&fixture_path).unwrap();
+    assert_eq!(
+        serde_json::to_value(&native_search).unwrap(),
+        serde_json::to_value(&js_search).unwrap(),
+        "native and JS parse_session_messages must agree on model-command fixture"
+    );
+    assert_eq!(native_search.len(), 5);
 }

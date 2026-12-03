@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { capture, renderReport } from './collect-rust-warnings.mjs';
 import { frontendWarningCollection } from './frontend-warnings.mjs';
 import { syncBuildDirectory } from './build-artifacts.cjs';
+import { buildCoreApps } from './build-core-apps.mjs';
 
 export async function buildFrontend({ root = process.cwd(), platform = process.platform, run = capture } = {}) {
   const directory = path.join(root, 'ci-rust-warnings');
@@ -33,6 +34,7 @@ export async function buildFrontend({ root = process.cwd(), platform = process.p
   const collection = frontendWarningCollection(fs.readFileSync(log, 'utf8'), { platform, root, complete: exit === 0 }, baseline);
   try {
     if (!exit) syncBuildDirectory(staging, path.join(root, 'dist'));
+    if (!exit) exit = await buildCoreApps({ root });
   } catch (error) {
     console.error(error);
     exit = 1;

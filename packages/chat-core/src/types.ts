@@ -135,6 +135,8 @@ export interface NormalizedChatMessage extends Omit<Partial<ChatMsg>, "pluginIco
   type: ChatMessageKind;
   content: string;
   segments?: import("./envelope").MessageSegment[] | null;
+  /** True while an off-screen row awaits incremental enrichment; renders a neutral skeleton instead of raw wire markup. */
+  parsePending?: boolean;
   routing?: { kind: string; label?: string; model?: string; tab?: string; tip?: string | null };
   attachments?: ChatAttachment[];
   timestamp?: string;
@@ -212,7 +214,7 @@ export interface NormalizedChatMessage extends Omit<Partial<ChatMsg>, "pluginIco
   fromTab?: string;
   fromModel?: string;
   fromMesh?: string;
-  inboundKind?: "tab" | "report" | "reminder" | "system" | "mesh" | "telegram" | "pebble" | "plugin";
+  inboundKind?: "tab" | "report" | "reminder" | "system" | "mesh" | "telegram" | "pebble" | "plugin" | "app";
   /** Utility-shell purpose of the sender (build, dev, qa, …). */
   fromPurpose?: string;
   /** System-notice context, e.g. `blueprint:<id>:result` or `cron:<job>:<status>`. */
@@ -252,7 +254,8 @@ export type ChatOrigin =
   | { kind: "telegram"; userId: string; messageId?: string }
   | { kind: "pebble" }
   | { kind: "plugin"; pluginId: string; name?: string; iconSvg?: string | null }
-  | { kind: "mesh"; peerId: string }
+  | { kind: "app"; context?: string; appId: string; slug?: string; title: string; icon?: string }
+  | { kind: "mesh"; peerId: string; label?: string; tabIdShort?: string; model?: string }
   /** A friend's request routed to their concierge; the host's own framing stays in `instruction`. */
   | { kind: "neighbor"; friendshipId: string; friend?: string; sender?: string; instruction?: string;
       /** The routed envelope's message id, its kind, and the message it answers. */

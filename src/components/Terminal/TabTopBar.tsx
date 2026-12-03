@@ -54,6 +54,10 @@ import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { UsageMachineContext } from "../../hooks/usageMachine";
 import { directTranscriptAvailable } from "../../lib/transport/liveTranscript";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
+import { isGeneralAgent } from "../../lib/roleKind";
+import { isReadOnlyTab } from "../../lib/tabInputPolicy";
+import { totalLocalSessionCount } from "./generalExistingSessionsModel";
+import { refreshLocalExistingSessions, useLocalExistingSessions } from "./localExistingSessionsStore";
 
 /** Single height rhythm for every control in the bar (switch + pills). */
 export { TAB_BAR_CONTROL_H };
@@ -235,6 +239,10 @@ export function TabTopBar({
       }
     : undefined;
 
+  const isLocalGeneral = Boolean(menuTab && isGeneralAgent(menuTab) && !menuTab.remote_peer_id && !isReadOnlyTab(menuTab));
+  const localSessionCounts = useLocalExistingSessions(isLocalGeneral, menuTab?.agent_session_id ?? null);
+  const canBringInSessions = isLocalGeneral && totalLocalSessionCount(localSessionCounts) > 0;
+
   const entries = tabMenu
     ? buildTabMenu({
       ...tabMenu.context,
@@ -243,6 +251,7 @@ export function TabTopBar({
       canRename: Boolean(tabMenu.onRename),
       canClose: Boolean(tabMenu.onClose),
       canOpenLiveTranscript: Boolean(liveTranscript && directTranscriptAvailable()),
+      canBringInSessions,
       pluginTabMenu,
       telegramThread: telegramThread.state,
       busy: { reconnecting, restarting },
@@ -422,7 +431,10 @@ export function TabTopBar({
             entries={entries}
             busy={reconnecting || restarting}
             onAction={runMenuAction}
-            onOpen={telegramThread.refresh}
+            onOpen={() => {
+              telegramThread.refresh();
+              if (isLocalGeneral) void refreshLocalExistingSessions(menuTab?.agent_session_id ?? null);
+            }}
           />
         )}
         {isWindowed && (

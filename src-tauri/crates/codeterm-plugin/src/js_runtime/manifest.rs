@@ -317,9 +317,12 @@ fn default_capabilities() -> Capabilities {
         surfaces: Vec::new(),
         view_host_actions: Vec::new(),
         view_inputs: None,
+        input_slots: Vec::new(),
         unknown: Default::default(),
     }
 }
 
+#[cfg(test)]
+mod input_slots_tests;
 #[cfg(test)]
 mod tests;

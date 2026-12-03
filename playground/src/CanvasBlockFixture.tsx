@@ -33,7 +33,7 @@ configureHtmlFileLoader(async () => "<main style='padding:16px'><h2 style='margi
 
 const mock = "<div class='grid gap-3 p-1'><div class='flex items-center justify-between'><h2 class='m-0 text-base font-semibold'>Option B</h2><span class='rounded-full bg-sky-500/20 px-2 py-0.5 text-xs text-sky-300'>denser</span></div><div class='grid grid-cols-3 gap-2'><div class='rounded-lg bg-white/5 p-3'><div class='text-xs opacity-70'>Rows</div><div class='text-2xl font-bold'>+2</div></div><div class='rounded-lg bg-white/5 p-3'><div class='text-xs opacity-70'>Header</div><div class='text-2xl font-bold'>40px</div></div><div class='rounded-lg bg-white/5 p-3'><div class='text-xs opacity-70'>Contrast</div><div class='text-2xl font-bold'>AA</div></div></div><button class='w-fit rounded-md bg-sky-600 px-3 py-1.5 text-sm text-white hover:bg-sky-500'>Approve B</button></div>";
 const board = JSON.stringify({
-  format: "domios.canvas/1",
+  format: "domios.canvas/2",
   title: "Header options",
   items: [
     { id: "a", kind: "image", src: "/work/shots/header-a.png", x: 0, y: 0, w: 560, h: 350, title: "Option A" },

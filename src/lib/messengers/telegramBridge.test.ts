@@ -29,8 +29,8 @@ function fakeApi(initial = raw()) {
   const api: TelegramBridgeApi = {
     async state() { calls.push("state"); return current; },
     async saveToken(name, token) { calls.push(`save:${name}:${token === TOKEN}`); current = { ...current, has_secret_in_vault: true }; },
-    async start(replace) {
-      calls.push(`start:${replace}`);
+    async start() {
+      calls.push("start");
       current = { ...current, active: true, config_enabled: true, started_at: "2026-10-08T10:00:00Z", last_poll_ok: "2026-10-08T10:00:01Z", bot_id: 123456789 };
     },
     async stop() { calls.push("stop"); current = { ...current, active: false, config_enabled: false }; },
@@ -62,13 +62,13 @@ test("tokens_are_checked_before_anything_is_saved", async () => {
   assert(threw && calls.length === 0, "an invalid token reached the daemon");
 });
 
-test("connect_saves_to_the_secret_store_before_starting_and_replaces_the_old_file", async () => {
+test("connect_saves_to_the_secret_store_before_starting", async () => {
   const { api, calls } = fakeApi();
   await connectTelegram(api, `  ${TOKEN}  `);
-  assert(calls.join(",") === "save:telegram_bot_token:true,start:true", `calls ${calls.join(",")}`);
-  const saved = fakeApi(raw({ token_present: true }));
+  assert(calls.join(",") === "save:telegram_bot_token:true,start", `calls ${calls.join(",")}`);
+  const saved = fakeApi(raw({ has_secret_in_vault: true }));
   await connectTelegram(saved.api);
-  assert(saved.calls.join(",") === "start:false", "a saved-token connect must not save or replace");
+  assert(saved.calls.join(",") === "start", "a saved-token connect must not save again");
 });
 
 test("store_rereads_on_config_change_and_after_its_own_actions", async () => {

@@ -12,6 +12,7 @@ use parking_lot::{Condvar, Mutex};
 use wait_timeout::ChildExt;
 
 use super::app_server::BackendProxyTarget;
+use super::paths::AppsPaths;
 use super::types::{
     AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, WorkspaceAppError,
     DEFAULT_BACKEND_STARTUP_TIMEOUT_MS, MAX_BACKEND_STARTUP_TIMEOUT_MS,
@@ -44,6 +45,26 @@ pub struct BackendLaunchContext<'a> {
     pub slug: Option<&'a str>,
     pub app_dir: &'a Path,
     pub cwd: &'a Path,
+    pub data_dir: &'a Path,
+}
+
+fn primary_app_data_dir(apps_root: &Path, app_id: &str, slug: Option<&str>) -> Option<PathBuf> {
+    AppsPaths::at(apps_root).primary_app_data_dir(app_id, slug)
+}
+
+fn ensure_app_data_dir(
+    data_dir: &Path,
+    app_id: &str,
+    slug: Option<&str>,
+) -> Result<Option<PathBuf>, WorkspaceAppError> {
+    let Some(dir) = primary_app_data_dir(data_dir, app_id, slug) else {
+        return Ok(None);
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        let clean = codeterm_paths::strip_verbatim_prefix(&dir.to_string_lossy());
+        WorkspaceAppError::BackendStartFailed(format!("create app data directory '{clean}': {e}"))
+    })?;
+    Ok(Some(dir))
 }
 
 #[derive(Default)]
@@ -215,6 +236,7 @@ impl ManagedBackend {
         spec: &AppBackendSpec,
         ctx: &BackendLaunchContext<'_>,
     ) -> Result<Arc<Self>, WorkspaceAppError> {
+        ensure_app_data_dir(ctx.data_dir, ctx.app_id, ctx.slug)?;
         let timeout_ms = spec
             .startup_timeout_ms
             .unwrap_or(DEFAULT_BACKEND_STARTUP_TIMEOUT_MS)
@@ -552,6 +574,10 @@ fn build_backend_command(
     if let Some(slug) = ctx.slug {
         cmd.env("DOMIOS_APP_SLUG", slug);
     }
+    if let Some(app_data_dir) = primary_app_data_dir(ctx.data_dir, ctx.app_id, ctx.slug) {
+        let clean_data_dir = codeterm_paths::strip_verbatim_prefix(&app_data_dir.to_string_lossy());
+        cmd.env("DOMIOS_APP_DATA_DIR", clean_data_dir);
+    }
     cmd
 }
 
@@ -872,6 +898,7 @@ pub fn start_backend_for_app(
     slug: Option<&str>,
     app_dir: Option<&Path>,
     fallback_base: Option<&Path>,
+    data_dir: &Path,
 ) -> Result<(Arc<ManagedBackend>, PathBuf), WorkspaceAppError> {
     let cwd = resolve_backend_cwd(spec.cwd.as_deref(), app_dir, fallback_base)?;
     let effective_app_dir = app_dir
@@ -882,6 +909,7 @@ pub fn start_backend_for_app(
         slug,
         app_dir: &effective_app_dir,
         cwd: &cwd,
+        data_dir,
     };
     let backend = ManagedBackend::start(spec, &ctx)?;
     Ok((backend, effective_app_dir))

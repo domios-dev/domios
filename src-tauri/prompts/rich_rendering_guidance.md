@@ -3,7 +3,7 @@ Rich chat blocks (standalone outside code/quotes/lists; `domios docs CHAT-BLOCKS
 - `<ds-audio>`, `<ds-video poster="...">`, `<ds-model3d poster="..." clip="...">` (`.glb`, click-to-mount)
 - `<ds-compare before="..." after="..." />`, `<ds-canvas src="NAME.canvas.json" />`, `<ds-choice options='[...]' />`, `<ds-guide section="..." />`
 - `<ds-html>…</ds-html>` (sandboxed, no net/fs; Mermaid renders); `<domios type="tab" id="..." />` (`peer="..."` remote, replaces name)
-- Workspace Apps (`domios app`, `domios docs WORKSPACE-APPS`): live interactive HTML/Three.js/local-server apps inside Domios.
+- Workspace Apps (`domios app`, `domios app dock|undock|focus`, `domios docs WORKSPACE-APPS`): live interactive HTML/Three.js/local-server apps inside Domios dock zones.
 Passive media works from AgentPads/working dirs & streams over Mesh.
 
-<!-- revision: 10 -->
+<!-- revision: 11 -->

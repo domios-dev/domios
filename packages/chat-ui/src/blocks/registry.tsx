@@ -10,17 +10,18 @@ import { ChoiceBlock } from "./ChoiceBlock";
 import { JobBlock } from "./JobBlock";
 import { TasksBlock } from "./TasksBlock";
 import { CanvasFileBlock } from "./CanvasFileBlock";
+import { AppEmbedBlock } from "./AppEmbedBlock";
 import { DS_TASK_GROUP_ALIASES } from "../codeterm/dsTasksBlock";
 import { useChatBlockHost } from "./ChatBlockHost";
 
-export const CHAT_BLOCKS = ["guide", "plugin", "connect", "setting", "choice", "agent", "job", "checklist", "tasks", "canvas", "appearance"] as const;
+export const CHAT_BLOCKS = ["guide", "plugin", "connect", "setting", "choice", "agent", "job", "checklist", "tasks", "canvas", "appearance", "app"] as const;
 export interface ParsedChatBlock { name: DsBlock["kind"]; source: string; render(): React.ReactNode }
 
 function AppearanceBlock({ id, machine }: { id: string; machine: string }) {
   return useChatBlockHost().renderAppearance?.(id, machine) ?? null;
 }
 
-export function renderDsCard(block: DsBlock): React.ReactNode {
+export function renderDsCard(block: DsBlock, segmentId = "card"): React.ReactNode {
   const source = serializeDsBlock(block);
   switch (block.kind) {
     case "guide": return <GuideDirective sectionId={block.section} />;
@@ -33,6 +34,7 @@ export function renderDsCard(block: DsBlock): React.ReactNode {
     case "checklist": return <ChecklistBlock checklistId={block.id} source={source} renderBlock={renderNestedBlock} />;
     case "canvas": return <CanvasFileBlock src={block.src} view={block.view} />;
     case "appearance": return <AppearanceBlock id={block.id} machine={block.machine} />;
+    case "app": return <AppEmbedBlock embedId={segmentId} app={block.app} view={block.view} params={block.params} title={block.title} height={block.height} source={source} />;
     case "tasks": return <TasksBlock spec={{ planId: block.plan, refs: block.refs, groups: [...new Set(block.statuses.flatMap((status) => DS_TASK_GROUP_ALIASES[status] ?? []))], items: block.snapshot?.items ?? null, planTitle: block.snapshot?.title }} source={source} />;
     default: return null;
   }

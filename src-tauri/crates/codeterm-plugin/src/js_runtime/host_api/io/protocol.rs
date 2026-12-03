@@ -88,6 +88,12 @@ pub(super) enum Request {
     ExecClose {
         job: String,
     },
+    ExecWrite {
+        id: String,
+        data: String,
+        #[serde(default)]
+        close: bool,
+    },
     FetchStart {
         options: Value,
     },

@@ -103,6 +103,15 @@
   },
   {
     "record": {
+      "type": "system",
+      "subtype": "local_command",
+      "content": "<local-command-stdout>Set model to `Opus 5.5` for this session only</local-command-stdout>"
+    },
+    "stdout": "Set model to `Opus 5.5` for this session only",
+    "foreign": false
+  },
+  {
+    "record": {
       "parentUuid": "79fb0571-e046-496c-a78b-2f62b9985f22",
       "isSidechain": false,
       "type": "system",

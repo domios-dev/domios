@@ -116,6 +116,82 @@ impl Drop for ProvisionalCronLaunch {
 }
 
 impl ServiceContext {
+    pub(crate) fn claim_cron_allocation_from_spec(
+        &self,
+        spec: &crate::service::spawn::SpawnTabSpec,
+    ) -> Result<Option<(CronAllocation, crate::service::spawn::RuntimeOwnerLinkage)>, String> {
+        let Some(linkage @ crate::service::spawn::RuntimeOwnerLinkage::CronRun { job_id, run_id }) =
+            spec.chatbackend_launch
+                .as_ref()
+                .and_then(|launch| launch.owner_linkage.as_ref())
+        else {
+            return Ok(None);
+        };
+        let cron = self
+            .try_ext::<crate::CronState>()
+            .ok_or("Cron state unavailable before visible provisional allocation")?;
+        self.run_watcher
+            .reserve_cron_slot(self, cron, job_id, run_id)?;
+        Ok(Some((
+            CronAllocation::claim(self, job_id, run_id)?,
+            linkage.clone(),
+        )))
+    }
+
+    pub(crate) fn admit_visible_cron_launch(
+        &self,
+        tab_id: &str,
+        allocation: CronAllocation,
+        linkage: &crate::service::spawn::RuntimeOwnerLinkage,
+    ) -> Result<(), String> {
+        let crate::service::spawn::RuntimeOwnerLinkage::CronRun { job_id, run_id } = linkage else {
+            return Ok(());
+        };
+        let tab = self
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .cloned()
+            .ok_or("Visible cron launch tab absent")?;
+        let owner = self
+            .run_watcher
+            .provisional_cron_generation(&tab, linkage)
+            .ok_or("Visible cron launch has no original run linkage")?;
+        let provisional = allocation.captured(owner);
+        provisional.prepare()?;
+        provisional.pad()?;
+        let cron = self
+            .try_ext::<crate::CronState>()
+            .ok_or("Cron state unavailable before visible cron admission")?;
+        let owner = provisional.owner();
+        self.reserve_captured_cron_launch(cron, owner)?;
+        self.bind_cron_spawn(
+            cron,
+            tab_id,
+            job_id,
+            run_id,
+            owner.nonce().map(str::to_string),
+            None,
+        )?;
+        provisional.transfer();
+        Ok(())
+    }
+
+    pub(crate) fn attach_visible_cron_pty(&self, tab_id: &str, pty_id: &str) {
+        let nonce = {
+            let mux = self.mux.read();
+            mux.get_tab(tab_id)
+                .filter(|tab| tab.pty_id.as_deref() == Some(pty_id))
+                .and_then(|tab| tab.session_binding_nonce.clone())
+        };
+        if let Some(owner) = self
+            .run_watcher
+            .attach_cron_pty(tab_id, nonce.as_deref(), pty_id)
+        {
+            let _ = self.run_watcher.journal_cron_owner(&owner);
+        }
+    }
+
     pub(crate) fn capture_allocated_cron_generation(
         &self,
         expected: &crate::multiplexer::types::Tab,

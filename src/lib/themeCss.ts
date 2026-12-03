@@ -21,6 +21,19 @@ export function contrastRatio(a: string, b: string): number {
   return (Math.max(first, second) + .05) / (Math.min(first, second) + .05);
 }
 
+export const ASK_PRESSED_TINT_ALPHA = 0.16;
+export const ASK_PRESSED_MIN_CONTRAST = 3;
+
+export function askPressedForegroundToken(
+  surface: string,
+  accent: string,
+): "var(--ct-accent)" | "var(--ct-fg)" {
+  const pressedBg = blendColor(surface, accent, ASK_PRESSED_TINT_ALPHA);
+  return contrastRatio(accent, pressedBg) >= ASK_PRESSED_MIN_CONTRAST
+    ? "var(--ct-accent)"
+    : "var(--ct-fg)";
+}
+
 function mentionTextColor(theme: ThemeConfig, light: boolean): string {
   const bubble = blendColor(deriveColor(theme.background, 10), theme.blue, .08);
   const surface = luminance(blendColor(bubble, theme.blue, .18));
@@ -72,6 +85,7 @@ export function themeToCSS(theme: ThemeConfig, borderStrength = DEFAULT_BORDER_S
   const isLight = isLightColor(theme.background);
   const syntax = syntaxColors(theme, isLight);
   const chromeBg = deriveColor(theme.background, 8);
+  const surface = deriveColor(theme.background, 10);
   const semanticEdgeBase = blendColor(theme.background, theme.bright_black, 0.38);
   const definedEdge = blendColor(semanticEdgeBase, theme.foreground, 0.32);
   const towardDefault = Math.min(1, borderStrength / DEFAULT_BORDER_STRENGTH);
@@ -95,8 +109,8 @@ export function themeToCSS(theme: ThemeConfig, borderStrength = DEFAULT_BORDER_S
     "--ct-border": border,
     "--ct-hover": deriveColor(theme.background, 14),
     "--ct-active": deriveColor(theme.background, 22),
-    "--ct-surface": deriveColor(theme.background, 10),
-    "--ct-bg-elev": deriveColor(theme.background, 10),
+    "--ct-surface": surface,
+    "--ct-bg-elev": surface,
     "--ct-bg-hover": deriveColor(theme.background, 14),
     "--ct-bg-active": deriveColor(theme.background, 22),
     "--ct-bg-selected": blendColor(theme.background, theme.blue, 0.22),
@@ -110,6 +124,7 @@ export function themeToCSS(theme: ThemeConfig, borderStrength = DEFAULT_BORDER_S
     "--ct-muted-fg": blendColor(theme.bright_black, theme.foreground, 0.45),
     "--ct-control-border": theme.foreground,
     "--ct-accent": theme.blue,
+    "--ct-ask-pressed-fg": askPressedForegroundToken(surface, theme.blue),
     "--ct-mention-text": mentionTextColor(theme, isLight),
     "--ct-red": theme.red,
     "--ct-green": theme.green,

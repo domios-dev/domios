@@ -1,4 +1,5 @@
-import React, { useId, useState } from "react";
+import React, { useId } from "react";
+import { usePersistedRowUiState } from "./chatRowUiState";
 import { History } from "lucide-react";
 import { taskStridesLabel, type TaskStridesBlockData } from "@codeterm/chat-core";
 import { ChevronIcon, PRE_WRAP_CLASS } from "./CodeBlock";
@@ -44,7 +45,7 @@ function DefaultStridesBody({ body }: { body: string }) {
 }
 
 export function TaskStridesBlock({ block, renderBody }: Props) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = usePersistedRowUiState<boolean>(`strides:${block.taskId}`, false);
   const bodyId = useId();
   const label = taskStridesLabel(block.count);
 

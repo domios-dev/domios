@@ -16,6 +16,8 @@ import { accountIdentity, tabAccountIndicator } from "../shared/accountChoices";
 import { TabMenu } from "../Terminal/TabMenu";
 import { buildTabMenu, unavailableTabMenu, type TabMenuAction } from "../Terminal/tabMenuModel";
 import { performTabMenuAction } from "../Terminal/tabMenuActions";
+import { totalLocalSessionCount } from "../Terminal/generalExistingSessionsModel";
+import { useLocalExistingSessions } from "../Terminal/localExistingSessionsStore";
 import { useProviderSwitchDialog } from "./ProviderSwitchDialog";
 import { useTelegramThreadMenu } from "../Terminal/useTelegramThreadMenu";
 import { ActivityDots } from "../shared/ActivityDots";
@@ -45,6 +47,8 @@ import {
   tabAttention, type TabAttention,
 } from "./tabAttention";
 import { tabRowText } from "./tabRowModel";
+import { ptyPromptStatusBadge } from "../../lib/ptyStartupPromptState";
+import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
 import { sameRowTab } from "./tabRowEquality";
 import { useLiveRowTab } from "./useLiveRowTab";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/with-selector";
@@ -408,6 +412,9 @@ function TabItemInner({
   const telegramThread = useTelegramThreadMenu(tab.id, !readOnly && !tab.remote_peer_id);
   const observedPeerId = observedMachine?.peerId;
   const observedName = remote?.name;
+  const isLocalGeneralForMenu = isGeneralAgentTab(tab) && !tab.remote_peer_id && !observedPeerId && !readOnly;
+  const localSessionCounts = useLocalExistingSessions(isLocalGeneralForMenu, tab.agent_session_id ?? null);
+  const canBringInSessions = isLocalGeneralForMenu && totalLocalSessionCount(localSessionCounts) > 0;
   const standardMenu = useMemo(() => buildTabMenu({
     tab: readOnly && observedPeerId && !tab.remote_peer_id
       ? { ...tab, remote_peer_id: observedPeerId, remote_peer_name: observedName }
@@ -421,6 +428,7 @@ function TabItemInner({
     orchestrators,
     canRename: true,
     canClose,
+    canBringInSessions,
     pluginTabMenu,
     telegramThread: telegramThread.state,
     window: readOnly
@@ -430,7 +438,7 @@ function TabItemInner({
           dockedIndex: tabDockedIndex >= 0 ? tabDockedIndex : undefined,
           dockedCount: tabDockedCount,
         },
-  }), [activity, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabDockedCount, tabDockedIndex, tabState.status, tab, tabWindowMode, telegramThread.state]);
+  }), [activity, canBringInSessions, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabDockedCount, tabDockedIndex, tabState.status, tab, tabWindowMode, telegramThread.state]);
 
   // Only an observed peer row closes on the peer; an attached remote row keeps its shared close even offline.
   const remoteClose = remote && readOnly
@@ -485,6 +493,8 @@ function TabItemInner({
   ) : null;
 
   const iconStatusLabel = tabState.label || backgroundLabel;
+  const ptyPrompt = usePtyStartupPromptState(tab.id);
+  const ptyPromptBadge = ptyPromptStatusBadge(ptyPrompt);
   const harnessIcon = provider ? (
             <ProviderGlyph
               iconSvg={provider.iconSvg} fallbackIconSvg={provider.fallbackIconSvg}
@@ -606,13 +616,13 @@ function TabItemInner({
           >
             {rowText.title}
           </span>
-          {showActivityMarkers && <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} placement="title" remote={Boolean(remote)} />}
-          {showActivityMarkers && hasAgent && (
+          {showActivityMarkers && !ptyPromptBadge && <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} placement="title" remote={Boolean(remote)} />}
+          {showActivityMarkers && !ptyPromptBadge && hasAgent && (
             tabState.active
               ? <TabWorkingActivity activity={tabState} label={tabState.label} />
               : backgroundLabel && <TabBackgroundActivity label={backgroundLabel} />
           )}
-          {showActivityMarkers && shellRunning && <TabWorkingActivity activity={tabState} label={`${displayTitle} working`} />}
+          {showActivityMarkers && !ptyPromptBadge && shellRunning && <TabWorkingActivity activity={tabState} label={`${displayTitle} working`} />}
         </span>
         <span className={`sidebar-tab-body__trailing ${touchMode ? "gap-2.5" : "gap-2"}`}>
           <LockBadge view={lock} />
@@ -638,6 +648,22 @@ function TabItemInner({
             {collapsed && groupCollapsible && collapsedSummary ? (
               <span data-testid="group-collapsed-summary" className="truncate text-[10px] leading-3 text-[var(--ct-muted-fg)]">
                 {collapsedSummary}
+              </span>
+            ) : ptyPromptBadge ? (
+              <span
+                data-testid="tab-pty-prompt-status"
+                className="inline-flex items-center gap-1.5 truncate text-[11px] leading-3 text-[var(--ct-muted-fg)]"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-block shrink-0 rounded-full"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    background: ptyPromptBadge.kind === "failed" ? "var(--ct-err, #ff7b72)" : "var(--ct-warn, #d29922)",
+                  }}
+                />
+                <span className="truncate">{ptyPromptBadge.label}</span>
               </span>
             ) : !attachment && (rowText.typeLabel || rowText.description?.trim()) ? (
               <span className="min-w-0">
@@ -672,9 +698,9 @@ function TabItemInner({
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        aria-label={`${accessibleTitle} tab status ${tabState.phase === "compacting" ? tabState.label : tabState.status}${backgroundLabel ? `, ${backgroundLabel}` : ""}`}
+        aria-label={`${accessibleTitle} tab status ${ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status}${backgroundLabel && !ptyPromptBadge ? `, ${backgroundLabel}` : ""}`}
       >
-        {accessibleTitle} tab status {tabState.phase === "compacting" ? tabState.label : tabState.status}{backgroundLabel && `, ${backgroundLabel}`}
+        {accessibleTitle} tab status {ptyPromptBadge ? ptyPromptBadge.label : tabState.phase === "compacting" ? tabState.label : tabState.status}{backgroundLabel && !ptyPromptBadge && `, ${backgroundLabel}`}
       </span>}
       <div className={`shrink-0 relative z-[1] flex items-center justify-end ${touchMode ? "" : `sidebar-tab-end ${tabText}`}`}>
         {checklistToggle && <ChecklistToggleButton toggle={checklistToggle} title={displayTitle} />}

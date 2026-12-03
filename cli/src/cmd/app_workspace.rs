@@ -1,12 +1,18 @@
-use std::path::Path;
-
 use serde_json::{json, Value};
 
-use crate::args::app::{AppAction, AppScopeArg};
+use crate::args::app::AppAction;
 use crate::client::SocketClient;
-use crate::cmd::error_contract::ErrorCode;
 use crate::cmd::print::CliError;
 use crate::local_api::{LocalApiClient, LocalApiError, LocalApiResponse};
+
+mod domapp;
+mod human;
+mod requests;
+
+use human::human_lines;
+#[cfg(test)]
+use human::{instance_summary_lines, list_lines};
+use requests::build_request;
 
 #[derive(Debug, PartialEq)]
 struct AppRequest {
@@ -24,6 +30,11 @@ enum Outcome {
 
 pub fn handle(client: SocketClient, json: bool, action: AppAction) {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    if matches!(action, AppAction::Import { yes: true, .. }) {
+        let http = LocalApiClient::from_rpc(client);
+        domapp::handle_import_yes(&http, &action, &cwd, json);
+        return;
+    }
     let request = match build_request(&action, &cwd) {
         Ok(request) => request,
         Err(error) => crate::cmd::print::fail_with(2, &error),
@@ -77,351 +88,6 @@ fn classify(result: Result<LocalApiResponse, LocalApiError>) -> Outcome {
     }
 }
 
-fn build_scope_json(
-    scope: Option<AppScopeArg>,
-    team: Option<&str>,
-    tab: Option<&str>,
-) -> Result<Option<Value>, CliError> {
-    let trimmed_team = team.map(str::trim).filter(|s| !s.is_empty());
-    let trimmed_tab = tab.map(str::trim).filter(|s| !s.is_empty());
-
-    let effective = match scope {
-        Some(s) => s,
-        None if trimmed_team.is_some() => AppScopeArg::Team,
-        None if trimmed_tab.is_some() => AppScopeArg::Tab,
-        None => return Ok(None),
-    };
-
-    match effective {
-        AppScopeArg::Tab => {
-            if trimmed_team.is_some() {
-                return Err(CliError::typed(
-                    ErrorCode::InvalidArgument,
-                    "--team cannot be used with --scope tab",
-                ));
-            }
-            let tab_id = trimmed_tab
-                .map(str::to_owned)
-                .or_else(|| crate::nonempty_env("CODETERM_TAB_ID"))
-                .unwrap_or_default();
-            Ok(Some(json!({ "kind": "tab", "tab_id": tab_id })))
-        }
-        AppScopeArg::Team => {
-            if trimmed_tab.is_some() {
-                return Err(CliError::typed(
-                    ErrorCode::InvalidArgument,
-                    "--tab cannot be used with --scope team",
-                ));
-            }
-            let team_id = trimmed_team.unwrap_or_default();
-            Ok(Some(json!({ "kind": "team", "team_id": team_id })))
-        }
-        AppScopeArg::General => {
-            if trimmed_team.is_some() || trimmed_tab.is_some() {
-                return Err(CliError::typed(
-                    ErrorCode::InvalidArgument,
-                    "--team and --tab cannot be used with --scope general",
-                ));
-            }
-            Ok(Some(json!({ "kind": "general" })))
-        }
-    }
-}
-
-fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError> {
-    match action {
-        AppAction::Quit { .. } => unreachable!("app quit is handled pre-socket"),
-        AppAction::List {
-            workspace,
-            scope,
-            team,
-            tab,
-            all,
-        } => {
-            let path = if *all {
-                "/api/apps".to_string()
-            } else {
-                let mut params: Vec<String> = Vec::new();
-                if let Some(id) = workspace
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty())
-                {
-                    params.push(format!("workspace_id={}", urlencoding::encode(id)));
-                }
-                if let Some(s) = scope {
-                    params.push(format!("scope={}", s.as_str()));
-                }
-                if let Some(id) = team.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-                    params.push(format!("team_id={}", urlencoding::encode(id)));
-                }
-                if let Some(id) = tab.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-                    params.push(format!("tab_id={}", urlencoding::encode(id)));
-                }
-                if params.is_empty() {
-                    "/api/apps".to_string()
-                } else {
-                    format!("/api/apps?{}", params.join("&"))
-                }
-            };
-            Ok(AppRequest {
-                method: "GET",
-                path,
-                body: None,
-            })
-        }
-        AppAction::Open {
-            title,
-            dir,
-            url,
-            watch_path,
-            entry,
-            description,
-            icon,
-            scope,
-            team,
-            tab,
-            bundled_by_team,
-            save,
-            slug,
-            workspace,
-            open_handles,
-            backend_cmd,
-            backend_args,
-            backend_mount,
-            backend_health,
-        } => {
-            let trimmed_icon = icon.trim();
-            if trimmed_icon.is_empty() {
-                return Err(CliError::typed(
-                    ErrorCode::InvalidArgument,
-                    "--icon must not be blank (e.g. box, gamepad, monitor, sparkles)",
-                ));
-            }
-            let trimmed_desc = description.trim();
-            if trimmed_desc.is_empty() {
-                return Err(CliError::typed(
-                    ErrorCode::InvalidArgument,
-                    "--description must not be blank (1..=240 characters)",
-                ));
-            }
-            let scope_json = build_scope_json(*scope, team.as_deref(), tab.as_deref())?;
-            let resolved_dir = dir.as_deref().map(|raw| resolve_dir_path(raw, cwd));
-            let resolved_watch_path = watch_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|raw| !raw.is_empty())
-                .map(|raw| resolve_dir_path(raw, cwd));
-            let pure_backend = backend_cmd.is_some() && dir.is_none() && url.is_none();
-            let effective_entry = if url.is_some() || pure_backend {
-                None
-            } else {
-                Some(entry.as_deref().unwrap_or("index.html"))
-            };
-            let mut body = json!({
-                "workspace_id": workspace,
-                "title": title,
-                "description": trimmed_desc,
-                "icon": trimmed_icon,
-                "dir": resolved_dir,
-                "url": url,
-                "entry": effective_entry,
-                "save": save,
-                "slug": slug,
-            });
-            if let Some(path) = resolved_watch_path {
-                body["watch_path"] = json!(path);
-            }
-            if pure_backend {
-                body["source"] = json!({ "kind": "backend" });
-            }
-            if let Some(cmd_raw) = backend_cmd.as_deref() {
-                let cmd = cmd_raw.trim();
-                if cmd.is_empty() {
-                    return Err(CliError::typed(
-                        ErrorCode::InvalidArgument,
-                        "--backend-cmd must not be blank",
-                    ));
-                }
-                let mut backend = json!({
-                    "command": cmd,
-                    "args": backend_args,
-                    "mount": backend_mount.as_deref().unwrap_or("/api"),
-                });
-                if let Some(health) = backend_health
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    backend["health_path"] = json!(health);
-                }
-                body["backend"] = backend;
-            }
-            if let Some(scope_val) = scope_json {
-                body["scope"] = scope_val;
-            }
-            if let Some(team_ref) = bundled_by_team
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                body["bundled_by_team"] = json!(team_ref);
-            }
-            if !open_handles.is_empty() {
-                body["open_handles"] = json!(open_handles);
-            }
-            Ok(AppRequest {
-                method: "POST",
-                path: "/api/apps/open".to_string(),
-                body: Some(body),
-            })
-        }
-        AppAction::Launch {
-            slug,
-            scope,
-            team,
-            tab,
-            workspace,
-        } => {
-            let scope_json = build_scope_json(*scope, team.as_deref(), tab.as_deref())?;
-            let mut body = json!({
-                "workspace_id": workspace,
-                "slug": slug,
-            });
-            if let Some(scope_val) = scope_json {
-                body["scope"] = scope_val;
-            }
-            Ok(AppRequest {
-                method: "POST",
-                path: "/api/apps/launch".to_string(),
-                body: Some(body),
-            })
-        }
-        AppAction::Install {
-            slug,
-            scope,
-            team,
-            tab,
-        } => {
-            let scope_json = build_scope_json(Some(*scope), team.as_deref(), tab.as_deref())?
-                .expect("explicit scope always resolves");
-            Ok(AppRequest {
-                method: "POST",
-                path: "/api/apps/install".to_string(),
-                body: Some(json!({
-                    "slug": slug,
-                    "scope": scope_json,
-                })),
-            })
-        }
-        AppAction::Save {
-            app_id,
-            slug,
-            title,
-            description,
-            icon,
-            open_handles,
-        } => {
-            let mut body = json!({
-                "slug": slug,
-                "title": title,
-                "description": description,
-            });
-            if let Some(icon_val) = icon.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                body["icon"] = json!(icon_val);
-            }
-            if !open_handles.is_empty() {
-                body["open_handles"] = json!(open_handles);
-            }
-            Ok(AppRequest {
-                method: "POST",
-                path: format!("/api/apps/{}/save", urlencoding::encode(app_id)),
-                body: Some(body),
-            })
-        }
-        AppAction::Handles {
-            app_id,
-            open_handles,
-            clear,
-        } => {
-            if open_handles.is_empty() && !clear {
-                return Err(CliError::typed(
-                    ErrorCode::InvalidArgument,
-                    "specify at least one --open-handle <NAME> or --clear",
-                ));
-            }
-            let handles = if *clear {
-                Vec::new()
-            } else {
-                open_handles.clone()
-            };
-            Ok(AppRequest {
-                method: "POST",
-                path: format!("/api/apps/{}/handles", urlencoding::encode(app_id)),
-                body: Some(json!({ "open_handles": handles })),
-            })
-        }
-        AppAction::Post {
-            app_id,
-            handle,
-            payload,
-        } => {
-            let parsed = parse_post_payload(payload)?;
-            let mut body = json!({ "payload": parsed });
-            if let Some(handle_name) = handle.as_deref() {
-                body["handle"] = json!(handle_name);
-            }
-            Ok(AppRequest {
-                method: "POST",
-                path: format!("/api/apps/{}/post", urlencoding::encode(app_id)),
-                body: Some(body),
-            })
-        }
-        AppAction::State { app_id } => Ok(AppRequest {
-            method: "GET",
-            path: format!("/api/apps/{}/state", urlencoding::encode(app_id)),
-            body: None,
-        }),
-        AppAction::Reload { app_id } => Ok(AppRequest {
-            method: "POST",
-            path: format!("/api/apps/{}/reload", urlencoding::encode(app_id)),
-            body: None,
-        }),
-        AppAction::Logs { app_id, tail } => Ok(AppRequest {
-            method: "GET",
-            path: format!(
-                "/api/apps/{}/backend-logs?tail={}",
-                urlencoding::encode(app_id),
-                (*tail).clamp(1, 200)
-            ),
-            body: None,
-        }),
-        AppAction::Close { app_id } => Ok(AppRequest {
-            method: "DELETE",
-            path: format!("/api/apps/{}", urlencoding::encode(app_id)),
-            body: None,
-        }),
-    }
-}
-
-fn resolve_dir_path(raw: &str, cwd: &Path) -> String {
-    let path = Path::new(raw);
-    if path.is_absolute() {
-        raw.to_string()
-    } else {
-        cwd.join(path).to_string_lossy().into_owned()
-    }
-}
-
-fn parse_post_payload(raw: &str) -> Result<Value, CliError> {
-    serde_json::from_str::<Value>(raw).map_err(|error| {
-        CliError::typed(
-            ErrorCode::InvalidArgument,
-            format!("invalid JSON payload: {error}"),
-        )
-    })
-}
-
 fn format_controller(tab_id: Option<&str>, tab_title: Option<&str>) -> String {
     match (tab_id, tab_title) {
         (Some(id), Some(title)) if !title.trim().is_empty() => format!("bound to {title} {id}"),
@@ -457,6 +123,9 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
         if status == 409 && code == Some("app_already_running") {
             let slug = match action {
                 AppAction::Launch { slug, .. } => slug.as_str(),
+                AppAction::Open {
+                    app: Some(slug), ..
+                } => slug.as_str(),
                 _ => data.get("slug").and_then(Value::as_str).unwrap_or("app"),
             };
             let controller = format_controller(
@@ -482,6 +151,9 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
                 | AppAction::Handles { app_id, .. }
                 | AppAction::Post { app_id, .. }
                 | AppAction::Reload { app_id }
+                | AppAction::Dock { app_id, .. }
+                | AppAction::Undock { app_id, .. }
+                | AppAction::Focus { app_id }
                 | AppAction::Close { app_id } => app_id.as_str(),
                 _ => data.get("app_id").and_then(Value::as_str).unwrap_or("app"),
             };
@@ -514,6 +186,93 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
                 data: Some(data),
             };
         }
+        if status == 403 && code == Some("app_bundled_with_plugin") {
+            let plugin = data
+                .get("bundled_by_plugin")
+                .and_then(Value::as_str)
+                .unwrap_or("plugin");
+            let message = data
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("Cannot modify app bundled with plugin '{plugin}'"));
+            data["http_status"] = json!(status);
+            return CliError {
+                message,
+                code: None,
+                data: Some(data),
+            };
+        }
+        if status == 404 && code == Some("app_not_available") {
+            let slug = data.get("slug").and_then(Value::as_str).unwrap_or("app");
+            let install_hint = data
+                .get("install_hint")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let message = data
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| match install_hint {
+                    Some(hint) => {
+                        format!("App '{slug}' is not installed or visible in this scope ({hint})")
+                    }
+                    None => format!("App '{slug}' is not installed or visible in this scope"),
+                });
+            if let Some(hint) = install_hint {
+                data["hint"] = json!(hint);
+            }
+            data["http_status"] = json!(status);
+            return CliError {
+                message,
+                code: None,
+                data: Some(data),
+            };
+        }
+        if status == 403 && code == Some("app_is_core") {
+            let slug = data.get("slug").and_then(Value::as_str).unwrap_or("app");
+            let message = data
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    format!("Cannot modify core app '{slug}'; fork it first with `domios app fork {slug}`.")
+                });
+            data["http_status"] = json!(status);
+            return CliError {
+                message,
+                code: None,
+                data: Some(data),
+            };
+        }
+        if matches!(
+            code,
+            Some(
+                "target_inside_source"
+                    | "target_not_empty"
+                    | "target_not_writable"
+                    | "move_in_progress"
+                    | "verification_failed"
+                    | "apps_root_forbidden"
+            )
+        ) {
+            let message = data
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    format!("Apps folder operation failed ({})", code.unwrap_or("error"))
+                });
+            data["http_status"] = json!(status);
+            return CliError {
+                message,
+                code: None,
+                data: Some(data),
+            };
+        }
+        if let Some(domapp_err) = domapp::format_domapp_http_error(status, data) {
+            return domapp_err;
+        }
     }
     CliError::http(status, body)
 }
@@ -525,289 +284,15 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|text| !text.is_empty())
 }
 
-fn dir_from_instance(value: &Value) -> Option<&str> {
-    if let Some(source) = value.get("source") {
-        if str_field(source, "kind") == Some("dir") {
-            if let Some(path) = str_field(source, "path") {
-                return Some(path);
-            }
-        }
-    }
-    str_field(value, "dir")
-}
-
-fn url_from_instance(value: &Value) -> Option<&str> {
-    value
-        .get("source")
-        .filter(|source| str_field(source, "kind") == Some("url"))
-        .and_then(|source| str_field(source, "url"))
-}
-
-fn watch_path_from_instance(value: &Value) -> Option<&str> {
-    value
-        .get("source")
-        .filter(|source| str_field(source, "kind") == Some("url"))
-        .and_then(|source| str_field(source, "watch_path"))
-}
-
-fn open_handles_from(value: &Value) -> Vec<&str> {
-    value
-        .get("open_handles")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|item| !item.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn instance_summary_lines(value: &Value) -> Vec<String> {
-    let mut lines = vec![
-        format!("app_id: {}", str_field(value, "app_id").unwrap_or("-")),
-        format!("title: {}", str_field(value, "title").unwrap_or("-")),
-        format!("scope: {}", format_scope(value.get("scope"))),
-        format!("icon: {}", str_field(value, "icon").unwrap_or("-")),
-        format!(
-            "description: {}",
-            str_field(value, "description").unwrap_or("-")
-        ),
-        format!(
-            "serve_url: {}",
-            str_field(value, "serve_url").unwrap_or("-")
-        ),
-        format!(
-            "controller_tab_id: {}",
-            match str_field(value, "controller_tab_id") {
-                Some(id) => match str_field(value, "controller_tab_title") {
-                    Some(title) => format!("{id} ({title})"),
-                    None => id.to_string(),
-                },
-                None => "Owner-only".to_string(),
-            }
-        ),
-        format!(
-            "saved: {}",
-            value.get("saved").and_then(Value::as_bool).unwrap_or(false)
-        ),
-    ];
-    if let Some(slug) = str_field(value, "slug") {
-        lines.push(format!("slug: {slug}"));
-    }
-    if let Some(team) = str_field(value, "bundled_by_team") {
-        lines.push(format!("bundled_by_team: {team}"));
-    }
-    let handles = open_handles_from(value);
-    if !handles.is_empty() {
-        lines.push(format!("open_handles: {}", handles.join(", ")));
-    }
-    if let Some(dir) = dir_from_instance(value) {
-        lines.push(format!("dir: {dir}"));
-    } else if let Some(url) = url_from_instance(value) {
-        lines.push(format!("url: {url}"));
-        if let Some(watch_path) = watch_path_from_instance(value) {
-            lines.push(format!("watch_path: {watch_path}"));
-        }
-    }
-    if let Some(runtime) = value.get("backend_runtime").filter(|v| v.is_object()) {
-        let status = str_field(runtime, "status").unwrap_or("unknown");
-        let detail = match runtime.get("port").and_then(Value::as_u64) {
-            Some(port) => format!("{status} (port {port})"),
-            None => match str_field(runtime, "error") {
-                Some(err) => format!("{status} ({err})"),
-                None => status.to_string(),
-            },
-        };
-        lines.push(format!("backend: {detail}"));
-    }
-    lines
-}
-
-fn install_summary_lines(value: &Value) -> Vec<String> {
-    let installed = value
-        .get("installed_scopes")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .map(|s| format_scope(Some(s)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_else(|| "-".to_string());
-    let mut lines = vec![
-        format!("slug: {}", str_field(value, "slug").unwrap_or("-")),
-        format!("title: {}", str_field(value, "title").unwrap_or("-")),
-        format!("icon: {}", str_field(value, "icon").unwrap_or("-")),
-        format!(
-            "description: {}",
-            str_field(value, "description").unwrap_or("-")
-        ),
-        format!("scope: {}", format_scope(value.get("scope"))),
-        format!("installed_scopes: {installed}"),
-    ];
-    if let Some(team) = str_field(value, "bundled_by_team") {
-        lines.push(format!("bundled_by_team: {team}"));
-    }
-    lines
-}
-
-fn list_lines(value: &Value) -> Vec<String> {
-    let active = value
-        .get("active")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    let saved = value
-        .get("saved")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-
-    let mut lines = vec![format!("Active apps ({})", active.len())];
-    for row in active {
-        let app_id = str_field(row, "app_id").unwrap_or("-");
-        let title = str_field(row, "title").unwrap_or("-");
-        let icon = str_field(row, "icon").unwrap_or("box");
-        let scope = format_scope(row.get("scope"));
-        let lifecycle = if row.get("saved").and_then(Value::as_bool) == Some(true) {
-            match str_field(row, "slug") {
-                Some(slug) => format!("saved:{slug}"),
-                None => "saved".to_string(),
-            }
-        } else {
-            "ephemeral".to_string()
-        };
-        let controller = format_controller(
-            str_field(row, "controller_tab_id"),
-            str_field(row, "controller_tab_title"),
-        );
-        let serve_url = str_field(row, "serve_url").unwrap_or("-");
-        let bundled_suffix = match str_field(row, "bundled_by_team") {
-            Some(team) => format!("  bundled_by_team:{team}"),
-            None => String::new(),
-        };
-        let handles = open_handles_from(row);
-        let handles_suffix = if handles.is_empty() {
-            String::new()
-        } else {
-            format!("  open_handles:[{}]", handles.join(", "))
-        };
-        let desc_suffix = match str_field(row, "description") {
-            Some(desc) => format!("  — {desc}"),
-            None => String::new(),
-        };
-        lines.push(format!(
-            "  {app_id}  [{icon}]  {title}  scope:{scope}  [{lifecycle}]  {controller}{bundled_suffix}{handles_suffix}  {serve_url}{desc_suffix}"
-        ));
-    }
-
-    lines.push(format!("Saved workspace apps ({})", saved.len()));
-    for row in saved {
-        let slug = str_field(row, "slug").unwrap_or("-");
-        let title = str_field(row, "title").unwrap_or("-");
-        let icon = str_field(row, "icon").unwrap_or("box");
-        let scope = format_scope(row.get("scope"));
-        let running = active
-            .iter()
-            .find(|instance| str_field(instance, "slug") == Some(slug));
-        let status = match running.and_then(|instance| str_field(instance, "app_id")) {
-            Some(app_id) => format!("running ({app_id})"),
-            None => "stopped".to_string(),
-        };
-        let bundled_suffix = match str_field(row, "bundled_by_team") {
-            Some(team) => format!("  bundled_by_team:{team}"),
-            None => String::new(),
-        };
-        let handles = open_handles_from(row);
-        let handles_suffix = if handles.is_empty() {
-            String::new()
-        } else {
-            format!("  open_handles:[{}]", handles.join(", "))
-        };
-        match str_field(row, "description") {
-            Some(desc) => {
-                lines.push(format!(
-                    "  {slug}  [{icon}]  {title}  scope:{scope}  [{status}]{bundled_suffix}{handles_suffix}  — {desc}"
-                ));
-            }
-            None => lines.push(format!(
-                "  {slug}  [{icon}]  {title}  scope:{scope}  [{status}]{bundled_suffix}{handles_suffix}"
-            )),
-        }
-    }
-    lines
-}
-
-fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
-    match action {
-        AppAction::Quit { .. } => unreachable!("app quit is handled pre-socket"),
-        AppAction::List { .. } => list_lines(value),
-        AppAction::Open { .. } | AppAction::Launch { .. } | AppAction::Save { .. } => {
-            instance_summary_lines(value)
-        }
-        AppAction::Install { .. } => install_summary_lines(value),
-        AppAction::Handles { .. } => {
-            let mut lines = instance_summary_lines(value);
-            if open_handles_from(value).is_empty() {
-                lines.push("open_handles: (none)".to_string());
-            }
-            lines
-        }
-        AppAction::Post { app_id, handle, .. } => match handle.as_deref() {
-            Some(name) => vec![format!("Posted message to {app_id} (handle: {name})")],
-            None => vec![format!("Posted message to {app_id}")],
-        },
-        AppAction::State { app_id } => {
-            let id = str_field(value, "app_id").unwrap_or(app_id);
-            let revision = value.get("revision").and_then(Value::as_u64).unwrap_or(0);
-            let controller = format_controller(
-                str_field(value, "controller_tab_id"),
-                str_field(value, "controller_tab_title"),
-            );
-            let state = match value.get("state") {
-                Some(Value::Null) | None => "(none)".to_string(),
-                Some(state) => serde_json::to_string_pretty(state).unwrap_or_default(),
-            };
-            vec![
-                format!("app_id: {id}"),
-                format!("revision: {revision}"),
-                format!("controller: {controller}"),
-                format!("state: {state}"),
-            ]
-        }
-        AppAction::Reload { app_id } => {
-            let id = str_field(value, "app_id").unwrap_or(app_id);
-            let title = str_field(value, "title").unwrap_or("-");
-            let revision = value.get("revision").and_then(Value::as_u64).unwrap_or(0);
-            vec![format!("Reloaded {id} ({title}) revision={revision}")]
-        }
-        AppAction::Logs { .. } => {
-            let lines: Vec<String> = value
-                .get("lines")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if lines.is_empty() {
-                vec!["(no backend logs)".to_string()]
-            } else {
-                lines
-            }
-        }
-        AppAction::Close { app_id } => {
-            let id = str_field(value, "app_id").unwrap_or(app_id);
-            vec![format!("Closed {id}")]
-        }
-    }
-}
-
+#[cfg(test)]
+mod domapp_tests;
+#[cfg(test)]
+mod open_link_tests;
+#[cfg(test)]
+mod placement_tests;
+#[cfg(test)]
+mod root_tests;
+#[cfg(test)]
+mod surface_tests;
 #[cfg(test)]
 mod tests;

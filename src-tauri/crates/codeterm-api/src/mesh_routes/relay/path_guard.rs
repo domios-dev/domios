@@ -75,9 +75,31 @@ pub(super) fn is_legacy_workspace_app_path(bare: &str) -> bool {
     )
 }
 
+pub(super) fn is_plugin_package_path(bare: &str) -> bool {
+    if matches!(
+        bare,
+        "/api/plugins/export" | "/api/plugins/import" | "/api/plugins/import/preview"
+    ) {
+        return true;
+    }
+    let Some(rest) = bare.strip_prefix("/api/plugins/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(id), Some("export"), None) if !id.is_empty()
+    )
+}
+
 pub(super) fn is_workspace_app_path(path: &str) -> bool {
     let bare = codeterm_service_core::api_support::access_policy::request_path(path);
-    bare == "/api/apps" || bare.starts_with("/api/apps/") || is_legacy_workspace_app_path(bare)
+    bare == "/api/apps"
+        || bare.starts_with("/api/apps/")
+        || bare == "/api/canvas/boards"
+        || bare.starts_with("/api/canvas/boards/")
+        || is_legacy_workspace_app_path(bare)
+        || is_plugin_package_path(bare)
 }
 
 pub(super) fn preflight_outbound(

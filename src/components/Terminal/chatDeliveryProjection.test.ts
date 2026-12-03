@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTranscriptState, reduceTranscript, projectTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
-import { deliveryProjectionSends, queuedBehindTurn, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, deliveryProjectionSends, deliveryState, queuedBehindTurn, type DeliverySend } from "./chatDeliveryModel";
+import { normalizeChatSendStatusTab, type ChatSendStatus } from "./chatSendStatus";
 import { createDeliveryProjectionMemory, queuedDeliveryIds, stableDeliveryEntries } from "./chatDeliveryProjection";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 import { conversationEntries } from "./chatPagingModel";
@@ -349,4 +350,93 @@ test("received system_send keeps its authoritative slot during work, tool patche
   };
   assert.equal(queuedDeliveryIds([releasedSystem], true, heldMemory).has("held-system"), false);
   assert.equal(queuedDeliveryIds([releasedSystem], true, memory()).has("held-system"), false);
+});
+
+test("remote mesh tab send merges with peer echo into one row once raw-tab status normalizes to composite id", () => {
+  const compositeTabId = "mesh:peer-eight/orch-1";
+  const remoteTabId = "orch-1";
+  const authority = { sourceSessionId: "eight-session-1", sessionBindingNonce: "eight-nonce-1" };
+  const record = { kind: "jsonl" as const, incarnation: "eight-file-1", record_start: 240, record_row: 0 };
+  const base = send.sentAtMs;
+  const priorAssistant: NormalizedChatMessage = {
+    id: "peer-assistant-0", type: "assistant", content: "opaque prompt",
+    sourceSessionId: authority.sourceSessionId, timestamp: String(base - 5_000),
+  };
+  const localSend: DeliverySend = {
+    id: "opt-remote-1",
+    correlationId: "opt-remote-1",
+    content: "opaque remote message",
+    sentAtMs: base,
+    echoBoundary: { ...authority, lastRowId: priorAssistant.id, endOffset: 240 },
+  };
+  const rawHeld: ChatSendStatus = {
+    tab_id: remoteTabId,
+    send_id: "tx-eight-1",
+    correlationId: localSend.correlationId,
+    state: "held",
+    sequence: 1,
+    ledger_id: "eight-ledger",
+    retained_from: 1,
+    error: null,
+  };
+  const heldStatus = normalizeChatSendStatusTab(compositeTabId, rawHeld);
+  assert.equal(heldStatus?.tab_id, compositeTabId);
+  assert.equal(normalizeChatSendStatusTab(compositeTabId, { ...rawHeld, tab_id: "other-tab" }), null);
+
+  const queuedSend = applyDeliveryStatus(localSend, heldStatus!);
+  assert.equal(deliveryState(queuedSend), "queued");
+
+  const state = createDeliveryProjectionMemory(`${compositeTabId}:${authority.sourceSessionId}`);
+  const render = (current: DeliverySend, rows: NormalizedChatMessage[], turnRunning: boolean) => {
+    const sends = deliveryProjectionSends([current], null, queuedDeliveryIds([current], turnRunning, state));
+    const transcript = reduceTranscript(createTranscriptState(), {
+      kind: "snapshot", authority, range: { start: 0, end: 512 }, rows,
+    }).state;
+    const projection = projectTranscript(transcript, sends);
+    return {
+      projection,
+      entries: stableDeliveryEntries(projection.rows.map(entry), sends, projection.echoes, state, projection.outside),
+    };
+  };
+
+  // Phase 1: pending bubble before peer echo arrives.
+  const beforeEcho = render(queuedSend, [priorAssistant], false);
+  assert.deepEqual(beforeEcho.entries.map(({ msg }) => msg.id), [priorAssistant.id, localSend.id]);
+
+  // Phase 2: peer echo arrives over mesh (with remote row id, no correlationId) alongside normalized delivered receipt.
+  const peerEcho: NormalizedChatMessage = {
+    id: "peer-user-row-1",
+    type: "user",
+    content: localSend.content,
+    sourceSessionId: authority.sourceSessionId,
+    sourceRecord: record,
+    timestamp: String(base + 300),
+  };
+  const rawDelivered: ChatSendStatus = {
+    ...rawHeld,
+    state: "delivered",
+    sequence: 2,
+    matched_row: { source: { source_session_id: authority.sourceSessionId, record }, ordinal: 1 },
+  };
+  const deliveredStatus = normalizeChatSendStatusTab(compositeTabId, rawDelivered);
+  assert.equal(deliveredStatus?.tab_id, compositeTabId);
+  const deliveredSend = applyDeliveryStatus(queuedSend, deliveredStatus!);
+  assert.equal(deliveryState(deliveredSend), "delivered");
+
+  const afterEcho = render(deliveredSend, [priorAssistant, peerEcho], true);
+  assert.deepEqual(afterEcho.projection.pending, []);
+  assert.equal(afterEcho.entries.filter(({ msg }) => msg.type === "user").length, 1);
+  assert.deepEqual(afterEcho.entries.map(({ msg }) => msg.id), [priorAssistant.id, localSend.id]);
+  assert.equal(afterEcho.entries[1]?.msg.sourceMessageId, peerEcho.id);
+  assert.equal(state.pending.size, 0);
+
+  // Phase 3: peer streams assistant reply; the merged bubble stays single and reference-stable in memory.stabilized.
+  const assistantReply: NormalizedChatMessage = {
+    id: "peer-assistant-1", type: "assistant", content: "opaque reply",
+    sourceSessionId: authority.sourceSessionId, timestamp: String(base + 1_000),
+  };
+  const duringReply = render(deliveredSend, [priorAssistant, peerEcho, assistantReply], true);
+  assert.equal(duringReply.entries.filter(({ msg }) => msg.type === "user").length, 1);
+  assert.deepEqual(duringReply.entries.map(({ msg }) => msg.id), [priorAssistant.id, localSend.id, assistantReply.id]);
+  assert.equal(duringReply.entries[1]?.msg.sourceMessageId, peerEcho.id);
 });

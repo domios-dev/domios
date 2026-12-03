@@ -3,7 +3,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { ChatBlockHostProvider, type ChatBlockHost, type ChatMentionValue } from "./blocks/ChatBlockHost";
-import { configureCanvasFilePort } from "./blocks/canvasFilePort";
 import { configureLocalArtifactLoader } from "./localArtifactLoader";
 import { LocalArtifactScope } from "./LocalArtifactScope";
 import { MessageBubble } from "./MessageBubble";
@@ -159,7 +158,6 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   configureLocalArtifactLoader(null);
-  configureCanvasFilePort(null);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -308,7 +306,7 @@ describe("CollapsibleMessageBody synthetic stress suite", () => {
     const blockHost = createHostStub((value) => chosen.push(value));
     const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     const canvasDoc = JSON.stringify({
-      format: "domios.canvas/1",
+      format: "domios.canvas/2",
       title: "Release Board",
       items: [{ id: "note-1", kind: "note", title: "Release Note", markdown: "Verified board item" }],
     });
@@ -316,10 +314,6 @@ describe("CollapsibleMessageBody synthetic stress suite", () => {
       if (kind === "image") return { data: `data:image/png;base64,${pngBase64}`, media_type: "image/png" };
       if (path.endsWith(".canvas.json")) return { data: canvasDoc, media_type: "application/json" };
       return { data: "plain text", media_type: "text/plain" };
-    });
-    configureCanvasFilePort({
-      write: async () => ({ status: "written" }),
-      watch: async () => ({ writable: false, watching: true, release() {} }),
     });
 
     const richLongAssistant = [

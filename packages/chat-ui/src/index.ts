@@ -15,9 +15,15 @@ export { LocalArtifactBlock, parseLocalArtifactDirective } from "./LocalArtifact
 export { RichMarkdown, parseVoiceMessage } from "./MarkdownBody";
 export { MarkdownLink, configureMarkdownLinkOpener, openMarkdownLink } from "./MarkdownLink";
 export { GuideNavigationProvider, useGuideNavigation } from "./GuideDirective";
-export { HtmlPreviewBlock, buildHtmlPreviewDocument } from "./HtmlPreviewBlock";
+export { HtmlPreviewBlock, buildHtmlPreviewDocument, readThemeVars, type ThemeVars } from "./HtmlPreviewBlock";
 export { configureHtmlFileLoader } from "./htmlFileLoader";
-export { configureCanvasFilePort, type CanvasFilePort, type CanvasFileWatch, type CanvasWriteResult } from "./blocks/canvasFilePort";
+export { CanvasBoardSurface, type CanvasBoardSurfaceProps } from "./blocks/CanvasBoardSurface";
+export { CanvasGlyph, type CanvasGlyphProps } from "./CanvasGlyph";
+export { CanvasRegionsLayer, type CanvasRegionsLayerProps } from "./blocks/CanvasRegionsLayer";
+export { CANVAS_GHOST_BUTTON } from "./CanvasToolbar";
+export { layoutCanvas, type CanvasLayout } from "./blocks/canvasBlockModel";
+export type { CanvasEditor } from "./blocks/canvasEditing";
+export { configureMediaLeaseLoader, clearMediaLeaseCache, type MediaLeaseLoader } from "./blocks/mediaLease";
 export type { HtmlFileLoader } from "./htmlFileLoader";
 export { configureLocalArtifactLoader, configureLocalArtifactOpener, openLocalArtifact } from "./localArtifactLoader";
 export { FileDiffCards, FileDiffPreview } from "./toolcard/FileDiffCards";
@@ -59,6 +65,76 @@ export type { ChatBlockAction, ChatBlockFrameProps, ChatBlockStatus, ChatBlockTo
 export { ChatBlockHostProvider, useChatBlockHost } from "./blocks/ChatBlockHost";
 export type { ChatCardMenuItem, ChatCardMenuSpec, MessageMenuKind } from "./blocks/ChatBlockHost";
 export type { AgentBlockHost, ChatBlockHost, ChatMentionValue, ChecklistBlockHost, ChoiceBlockHost, ConnectBlockHost, JobBlockHost, PluginBlockHost, SettingBlockHost, TasksBlockHost } from "./blocks/ChatBlockHost";
+export { AppEmbedBlock, type AppEmbedBlockHost, type AppEmbedBlockProps } from "./blocks/AppEmbedBlock";
+export { EmbedActionChip } from "./blocks/EmbedActionChip";
+export {
+  chatEmbedManager,
+  createChatEmbedManager,
+  DEFAULT_MAX_LIVE_EMBEDS,
+  DEFAULT_EMBED_READY_TIMEOUT_MS,
+  MAX_REMEMBERED_EMBED_HEIGHTS,
+  type ChatEmbedManager,
+  type ChatEmbedManagerOptions,
+  type ChatEmbedManagerStats,
+  type EmbedEvictionReason,
+  type EmbedLifecycle,
+  type EmbedSlotState,
+  type RegisterEmbedSlotInput,
+} from "./blocks/chatEmbedManager";
+export {
+  embedBridgeRouter,
+  createEmbedBridgeRouter,
+  EMBED_APP_PROTOCOL,
+} from "./blocks/chatEmbedBridgeRouter";
+export {
+  validateEmbedParams,
+  validateEmbedParamsMemoized,
+  resetEmbedParamValidationCache,
+  resolveEmbedHeightBounds,
+  resolveEmbedThrottleMs,
+  computeReservedEmbedHeight,
+  sanitizeEmbedSnapshot,
+  EMBED_MIN_HEIGHT_PX,
+  EMBED_MAX_HEIGHT_PX,
+  EMBED_DEFAULT_HEIGHT_PX,
+  EMBED_MIN_THROTTLE_MS,
+  EMBED_MAX_THROTTLE_MS,
+  EMBED_DEFAULT_THROTTLE_MS,
+  type AppEmbedHeightSpec,
+  type AppEmbedSpec,
+  type AppEmbedHeightBounds,
+  type AppEmbedSnapshot,
+  type EmbedParamValidationResult,
+} from "./blocks/chatEmbedParams";
+export {
+  formatHumanEmbedSummary,
+  resolveEmbedHeaderStatus,
+  resolveEmbedPlaceholderContent,
+  type EmbedHeaderStatus,
+  type EmbedHeaderStatusAction,
+  type EmbedPlaceholderContent,
+  type ResolveEmbedHeaderStatusInput,
+  type ResolveEmbedPlaceholderInput,
+} from "./blocks/chatEmbedPresentation";
+export {
+  resolveChatEmbed,
+  buildChatEmbedUrl,
+  type EmbedAppScope,
+  type EmbedTabScope,
+  type EmbedActiveAppLike,
+  type EmbedSavedAppLike,
+  type EmbedAppsCatalogSnapshot,
+  type ResolvedChatEmbed,
+} from "./blocks/chatEmbedResolver";
+export {
+  createEmbedActionController,
+  hasEmbedUserGesture,
+  type EmbedActionContext,
+  type EmbedActionOutcome,
+  type EmbedOpenAppOutcome,
+  type EmbedOpenAppRequest,
+  type EmbedUserGestureIntent,
+} from "./blocks/chatEmbedActionModel";
 export { ChatBlockMessageProvider, useChatBlockMessageId } from "./blocks/ChatBlockHost";
 export { useLiveBinding } from "./blocks/liveBinding";
 export type { LiveBindingSource } from "./blocks/liveBinding";
@@ -106,3 +182,9 @@ export { DsRenderContext, type DsRenderScope } from "./blocks/DsRenderContext";
 export { CompactToolRowsProvider, useCompactCard } from "./useCompactToolRow";
 export { mergeMessageMenu, messageMenuGroup, MessageMenuBridgeProvider, type MessageMenuBridge } from "./messageMenu";
 export { ChatBlockActivityProvider } from "./blocks/liveBinding";
+export {
+  ChatRowUiScopeProvider,
+  ChatRowUiStateStore,
+  ChatRowMeasurementCache,
+  resetChatRowUiState,
+} from "./chatRowUiState";

@@ -13,12 +13,17 @@ import {
   type WorkspaceAppsClient,
 } from "../../lib/workspaceApps";
 import { setWorkspaceBrowseTarget } from "../../lib/workspaceBrowseTarget";
-import { PairedWorkspaceInventoryContext } from "../../store/multiplexer/context";
+import {
+  MultiplexerActionsContext,
+  PairedWorkspaceInventoryContext,
+  type MultiplexerActionsContextType,
+} from "../../store/multiplexer/context";
 import type { BrowsedWorkspace, PairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { appCardTarget } from "../Apps/appCardDropModel";
 import { useAppScopeDrop } from "../Apps/useAppScopeDrop";
 import { SharedSidebarDnd, SidebarDnd, SortableRow } from "../Sidebar/sortable";
 import { ExtensionsView } from "./ExtensionsView";
+import { buildStoreAppItems, filterFlatStoreApps } from "./storeModel";
 import { StoreAppsTab, type StoreAppsData } from "./StoreAppsTab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -507,5 +512,164 @@ describe("Store Apps tab and card drag for an observed remote peer", () => {
     expect(peerLaunch).toHaveBeenCalledExactlyOnceWith("mesh-board", expectedScope, REMOTE_WS_ID);
     expect(localCalls).toEqual([]);
     expect(workspaceAppsSelectionStore.get().activeAppPeerId).toBe(PEER_ID);
+  });
+
+  it("renders a core app with a Core badge, searchable as core, and no Remove action", async () => {
+    const coreSaved: SavedWorkspaceApp = {
+      id: "core:canvas",
+      slug: "canvas",
+      workspace_id: REMOTE_GENERAL_WS_ID,
+      scope: { kind: "general" },
+      installed_scopes: [{ kind: "general" }],
+      core: true,
+      audience: "managers",
+      title: "Canvas",
+      description: "Collaborative visual board",
+      icon: "layout",
+      source: { kind: "core", slug: "canvas", entry: "index.html" },
+      protocol_version: 1,
+      created_at: 0,
+      updated_at: 0,
+    };
+    const modelItems = buildStoreAppItems(
+      { active: [], saved: [coreSaved] },
+      { workspaces: [], teams: [], tabs: {}, activeWorkspaceId: null },
+    );
+    expect(modelItems).toHaveLength(1);
+    expect(modelItems[0].core).toBe(true);
+    expect(filterFlatStoreApps(modelItems, "all", "core")).toHaveLength(1);
+
+    const data: StoreAppsData = {
+      response: { active: [], saved: [coreSaved] },
+      loading: false,
+      loaded: true,
+      error: null,
+      refresh: async () => {},
+    };
+    let selectedId: string | null = null;
+    const renderTab = async () => {
+      await act(async () => {
+        root.render(
+          <StoreAppsTab
+            data={data}
+            peerId={PEER_ID}
+            filter="all"
+            query=""
+            onClearSearch={() => {}}
+            onShowAll={() => {}}
+            selectedId={selectedId}
+            onSelectId={(id) => {
+              selectedId = id;
+            }}
+          />,
+        );
+      });
+    };
+    await renderTab();
+    const card = host.querySelector<HTMLElement>('[data-testid="store-app-card"]');
+    expect(card?.getAttribute("data-app-core")).toBe("true");
+    expect(card?.querySelector('[data-testid="store-app-core-badge"]')?.textContent).toBe("Core");
+
+    selectedId = coreSaved.id;
+    await renderTab();
+    expect(host.querySelector('[data-testid="store-app-remove"]')).toBeNull();
+    expect(host.textContent).toContain("domios app fork");
+  });
+
+  it("focuses the peer's most recent running browser tab (including agent-owned) on Browser Open click without launching", async () => {
+    const selectTabByTab = vi.fn().mockResolvedValue(undefined);
+    const savedBrowser: SavedWorkspaceApp = {
+      id: "surface:browser:browser",
+      slug: "browser",
+      workspace_id: REMOTE_GENERAL_WS_ID,
+      scope: { kind: "general" },
+      installed_scopes: [{ kind: "general" }],
+      bundled_by_plugin: "browser",
+      title: "Browser",
+      description: "Live Chromium browser",
+      icon: "globe",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser" },
+      protocol_version: 1,
+      created_at: 0,
+      updated_at: 0,
+    };
+    const olderUnowned: ActiveAppInstance = {
+      app_id: "surface:tab-remote-browser-1",
+      slug: "browser",
+      workspace_id: REMOTE_WS_ID,
+      title: "Browser",
+      saved: true,
+      bundled_by_plugin: "browser",
+      scope: { kind: "general" },
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-remote-browser-1" },
+      serve_url: "",
+      controller_tab_id: null,
+      revision: 1,
+      created_at: 1000,
+    };
+    const newerAgentOwned: ActiveAppInstance = {
+      app_id: "surface:tab-remote-browser-2",
+      slug: "browser",
+      workspace_id: REMOTE_WS_ID,
+      title: "Browser",
+      saved: true,
+      bundled_by_plugin: "browser",
+      scope: { kind: "tab", tab_id: REMOTE_TAB_ID },
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-remote-browser-2" },
+      serve_url: "",
+      controller_tab_id: REMOTE_TAB_ID,
+      revision: 1,
+      created_at: 5000,
+    };
+    const data: StoreAppsData = {
+      response: { active: [olderUnowned, newerAgentOwned], saved: [savedBrowser] },
+      loading: false,
+      loaded: true,
+      error: null,
+      refresh: vi.fn(async () => undefined),
+    };
+    const onSelectId = vi.fn();
+    await act(async () => {
+      root.render(
+        <MultiplexerActionsContext.Provider value={{ selectTabByTab } as unknown as MultiplexerActionsContextType}>
+          <PairedWorkspaceInventoryContext.Provider
+            value={{
+              generals: remoteGenerals,
+              browse: {
+                target: { id: PEER_ID, name: "ROG #2" },
+                availability: "online",
+                workspaces: remoteBrowsedWorkspaces,
+              },
+              peerWorkspaces: remoteBrowsedWorkspaces,
+            }}
+          >
+            <StoreAppsTab
+              data={data}
+              peerId={PEER_ID}
+              filter="all"
+              query=""
+              onClearSearch={() => {}}
+              onShowAll={() => {}}
+              selectedId={null}
+              onSelectId={onSelectId}
+            />
+          </PairedWorkspaceInventoryContext.Provider>
+        </MultiplexerActionsContext.Provider>,
+      );
+    });
+
+    const openBtn = host.querySelector<HTMLButtonElement>('[data-testid="store-app-open-btn"]');
+    expect(openBtn).not.toBeNull();
+    await act(async () => {
+      openBtn!.click();
+    });
+    expect(selectTabByTab).not.toHaveBeenCalled();
+    expect(workspaceAppsSelectionStore.get()).toEqual({
+      activeAppId: "surface:tab-remote-browser-2",
+      activeAppWorkspaceId: REMOTE_WS_ID,
+      activeAppPeerId: PEER_ID,
+    });
+    expect(onSelectId).not.toHaveBeenCalled();
+    expect(peerLaunch).not.toHaveBeenCalled();
   });
 });

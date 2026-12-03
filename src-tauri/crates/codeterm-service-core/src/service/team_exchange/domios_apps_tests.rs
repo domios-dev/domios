@@ -76,10 +76,26 @@ fn bundled_workspace_apps_pack_validate_strict_atp_and_materialize_on_fresh_team
             bundled_by_team: Some(team_a.id.clone()),
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            core: false,
+            audience: None,
             title: "Agent Office 3D".into(),
             description: "Live 3D office for this team".into(),
             icon: "gamepad".into(),
             open_handles: vec!["scene".into()],
+            opens: Vec::new(),
+            embeds: Vec::new(),
+            when: vec![
+                "show live 3d office".into(),
+                "visualize team activity".into(),
+            ],
+            cli: Some(crate::service::workspace_apps::AppCliSpec {
+                command: "office-cli".into(),
+                help: Some("office-cli --help".into()),
+            }),
+            skill: Some("agent-office-3d".into()),
+            forked_from: None,
+            imported_from: None,
+            revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),
                 entry: "index.html".into(),
@@ -104,10 +120,20 @@ fn bundled_workspace_apps_pack_validate_strict_atp_and_materialize_on_fresh_team
             bundled_by_team: None,
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            core: false,
+            audience: None,
             title: "Dev Vite".into(),
             description: "External local server".into(),
             icon: "globe".into(),
             open_handles: Vec::new(),
+            opens: Vec::new(),
+            embeds: Vec::new(),
+            when: Vec::new(),
+            cli: None,
+            skill: None,
+            forked_from: None,
+            imported_from: None,
+            revision: 1,
             source: WorkspaceAppSource::Url {
                 url: "http://127.0.0.1:5173".into(),
                 watch_path: None,
@@ -132,10 +158,20 @@ fn bundled_workspace_apps_pack_validate_strict_atp_and_materialize_on_fresh_team
             bundled_by_team: None,
             bundled_by_plugin: Some("dev.domios.plugin".into()),
             bundled_by_plugin_name: Some("Demo Plugin".into()),
+            core: false,
+            audience: None,
             title: "Plugin Owned".into(),
             description: "Shipped by plugin".into(),
             icon: "box".into(),
             open_handles: Vec::new(),
+            opens: Vec::new(),
+            embeds: Vec::new(),
+            when: Vec::new(),
+            cli: None,
+            skill: None,
+            forked_from: None,
+            imported_from: None,
+            revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),
                 entry: "index.html".into(),
@@ -296,6 +332,21 @@ fn bundled_workspace_apps_pack_validate_strict_atp_and_materialize_on_fresh_team
     assert_eq!(installed.description, "Live 3D office for this team");
     assert_eq!(installed.icon, "gamepad");
     assert_eq!(installed.open_handles, vec!["scene".to_string()]);
+    assert_eq!(
+        installed.when,
+        vec![
+            "show live 3d office".to_string(),
+            "visualize team activity".to_string()
+        ]
+    );
+    assert_eq!(
+        installed.cli,
+        Some(crate::service::workspace_apps::AppCliSpec {
+            command: "office-cli".into(),
+            help: Some("office-cli --help".into()),
+        })
+    );
+    assert_eq!(installed.skill.as_deref(), Some("agent-office-3d"));
     assert_eq!(installed.backend.as_ref(), Some(&backend_spec));
 
     let WorkspaceAppSource::Dir { path, entry } = &installed.source else {
@@ -389,10 +440,20 @@ fn packing_strips_dependency_build_vcs_artifacts_and_populates_setup_in_valid_at
             bundled_by_team: Some(team.id.clone()),
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            core: false,
+            audience: None,
             title: "Host Monitor".into(),
             description: "Backend app with dependencies".into(),
             icon: "monitor".into(),
             open_handles: Vec::new(),
+            opens: Vec::new(),
+            embeds: Vec::new(),
+            when: Vec::new(),
+            cli: None,
+            skill: None,
+            forked_from: None,
+            imported_from: None,
+            revision: 1,
             source: WorkspaceAppSource::Dir {
                 path: String::new(),
                 entry: "index.html".into(),
@@ -505,6 +566,13 @@ fn utf8_bundled_app_round_trips_through_one_file_yaml_and_failed_setup_reports_c
                 entry: "index.html".into(),
                 auto_open: false,
                 open_handles: vec!["status".into()],
+                opens: Vec::new(),
+                when: vec!["check team status board".into()],
+                cli: Some(crate::service::workspace_apps::AppCliSpec {
+                    command: "sb".into(),
+                    help: Some("sb --help".into()),
+                }),
+                skill: Some("status-board".into()),
                 backend: None,
                 setup: None,
             },
@@ -556,6 +624,15 @@ fn utf8_bundled_app_round_trips_through_one_file_yaml_and_failed_setup_reports_c
         .unwrap();
     assert_eq!(snap.saved.len(), 1);
     assert_eq!(snap.saved[0].slug, "status-board");
+    assert_eq!(snap.saved[0].when, vec!["check team status board"]);
+    assert_eq!(
+        snap.saved[0].cli,
+        Some(crate::service::workspace_apps::AppCliSpec {
+            command: "sb".into(),
+            help: Some("sb --help".into()),
+        })
+    );
+    assert_eq!(snap.saved[0].skill.as_deref(), Some("status-board"));
     assert_eq!(
         snap.saved[0].scope,
         AppScope::Team {
@@ -579,6 +656,10 @@ fn utf8_bundled_app_round_trips_through_one_file_yaml_and_failed_setup_reports_c
                     entry: "index.html".into(),
                     auto_open: false,
                     open_handles: Vec::new(),
+                    opens: Vec::new(),
+                    when: Vec::new(),
+                    cli: None,
+                    skill: None,
                     backend: None,
                     setup: Some(AppSetupSpec {
                         command: "domios-nonexistent-setup-binary-xyz".into(),

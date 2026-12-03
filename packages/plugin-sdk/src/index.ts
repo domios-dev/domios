@@ -11,6 +11,8 @@ export type {
   ExecConversationStep,
   ExecOpts,
   ExecResult,
+  ExecWriteErrorCode,
+  ExecWriteResult,
   FetchOpts,
   FetchResult,
   FetchStreamStart,

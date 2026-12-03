@@ -171,8 +171,16 @@ assert.equal(keyInput(key("ShiftLeft", "Shift", { shiftKey: true })), null, "bar
 
 const interactive: KeyContext = { interactive: true, picking: false, origin: "surface" };
 assert.deepEqual(decideKey(key("KeyC", "c", { ctrlKey: true }), interactive), { action: "copy" });
+assert.deepEqual(decideKey(key("KeyC", "с", { ctrlKey: true }), interactive), { action: "copy" }, "non-Latin layout Ctrl+C still copies via e.code");
+assert.deepEqual(decideKey(key("KeyC", "C", { ctrlKey: true, shiftKey: true }), interactive), { action: "copy" }, "Ctrl+Shift+C copies");
+assert.deepEqual(decideKey(key("", "c", { metaKey: true }), interactive), { action: "copy" }, "synthetic Cmd+C without code still copies");
 assert.deepEqual(decideKey(key("KeyV", "v", { metaKey: true }), interactive), { action: "paste" });
+assert.deepEqual(decideKey(key("KeyV", "м", { ctrlKey: true }), interactive), { action: "paste" }, "non-Latin layout Ctrl+V still pastes via e.code");
+assert.deepEqual(decideKey(key("KeyC", "c", { ctrlKey: true }), { ...interactive, origin: "editable" }), { action: "keep" }, "editable fields keep native copy");
 assert.equal(keyInput(key("KeyA", "a", { ctrlKey: true }))?.kind, "key");
+assert.deepEqual(keyInput(key("KeyA", "ф", { ctrlKey: true })), {
+  kind: "key", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: MODIFIER.ctrl,
+}, "non-Latin Ctrl+A forwards Latin Select All");
 const decisionCases: Array<[string, KeyLike, KeyContext, KeyDecision]> = [
   ["Shift+Esc exits interaction", key("Escape", "Escape", { shiftKey: true }), interactive, { action: "exit-interaction" }],
   ["Shift+Esc exits from the address field", key("Escape", "Escape", { shiftKey: true }), { ...interactive, origin: "editable" }, { action: "exit-interaction" }],

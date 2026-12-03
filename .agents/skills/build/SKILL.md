@@ -500,15 +500,19 @@ and compact unit/stale-reason entries enter the job JSON. History shows up to te
 rebuilt units per job, ranked by observed dirty events; the complete list is in
 JSON. Missing Cargo reasons stay unknown. This counts invalidations, not CPU time.
 
-Normal idle cache-server starts enable `sccache::server=debug` and write
-`sccache-server.log` in the gateway directory (or use `SCCACHE_ERROR_LOG`). Each
-job copies only its new `CannotCache` lines into `jobs/<id>.sccache.log`, preserving
-the observed Rust unit, crate type and reason (including build scripts and
-proc-macros). A pre-existing server keeps its logging configuration: per-unit
-evidence remains unavailable until a normal owned idle server transition enables
-logging. History says so alongside aggregate non-cacheable reason counts; do not
-restart a matching live server solely to populate history. Raw side logs remain
-diagnostic artifacts, not a second job store. No history can reconstruct old reasons.
+Normal idle cache-server starts log at `SCCACHE_LOG=warn` to `sccache-server.log`
+in the gateway directory (or `SCCACHE_ERROR_LOG`), and rotate the log when it
+exceeds `CODETERM_SCCACHE_LOG_MAX_MB` (default **50 MiB**, configured in
+`scripts/cache-retention.config.json`), keeping at most one bounded
+`sccache-server.log.1` backup. Persistent debug-level logging is off by default;
+set `CODETERM_SCCACHE_DEBUG_LOG=1` (or an explicit `SCCACHE_LOG`) when starting an
+idle server to capture `sccache::server=debug` per-unit `CannotCache` lines into
+`jobs/<id>.sccache.log`. A pre-existing server keeps its logging configuration:
+per-unit evidence remains unavailable until an idle server transition enables
+debug logging. History says so alongside aggregate non-cacheable reason counts; do
+not restart a matching live server solely to populate history. Raw side logs
+remain diagnostic artifacts, not a second job store. No history can reconstruct
+old reasons.
 
 Check syntax with `bash -n build.sh && bash -n scripts/build-gateway.sh && bash -n scripts/cache-policy.sh` and inspect
 `./build.ps1 build-history --last 5 --json` on BLACKSTAR.
@@ -810,7 +814,15 @@ Missing-checkout targets and targets unused for `CODETERM_CACHE_MAX_AGE_DAYS` (d
 
 At the same hook, installed `cargo-sweep` prunes the current checkout's `src-tauri/target` and `cli/target` with the same configurable age. An unavailable sweep tool prints one installation hint; sweep failures do not fail a build. `SCCACHE_CACHE_SIZE` is explicitly exported with default **10G** before starting sccache. An already-running server retains its startup configuration: apply changed sccache limits only by restarting it with the gateway idle, never during compilation.
 
-Run `./build.sh gc --dry-run` to preview or `./build.sh gc` to reclaim immediately (Windows: `./build.ps1 gc --dry-run` / `./build.ps1 gc`). Manual GC acquires the machine gateway, bypasses the hourly throttle, and reports exceptional bytes reclaimed plus sweep output. Dry-run preserves artifacts and the hourly timestamp. Normal targets have an age policy; current artifacts and protected exceptional targets can exceed their usual retained size.
+Run `./build.sh gc --dry-run` to preview or `./build.sh gc` to reclaim immediately (Windows: `./build.ps1 gc --dry-run` / `./build.ps1 gc`). Manual GC acquires the machine gateway, bypasses the hourly throttle, and reports bytes reclaimed across all retention steps. Dry-run preserves artifacts and the hourly timestamp. If one retention step fails, GC logs the failure, continues the remaining steps, and exits non-zero at the end so one broken step never blocks the rest of retention.
+
+Cargo writes `CACHEDIR.TAG` only in final target directories, not in `CARGO_BUILD_BUILD_DIR` (`lanes` or hashed `build/<2hex>/<14hex>` directories). GC guards (`cargo-build-gc.py`, `cargo-build-gc.mjs`, `rust-build-dir-retention.mjs`) therefore recognize a Cargo cache directory by a positive marker (`CACHEDIR.TAG`, `.rustc_info.json`, or `.domios-intermediates.json`) inside the strict cache layout, refusing anything outside it. Superseded-unit trimming covers both live hashed build directories and `lanes`.
+
+Incremental retention defaults live in `scripts/cache-retention.config.json` (with optional additive overrides in `<gateway>/cache-retention.config.json` or environment variables):
+- `CODETERM_INCREMENTAL_IDLE_HOURS` (default **2**): idle age threshold for pruning superseded incremental variants and old `s-*` sessions across `build/*/*`, `lanes`, and checkout targets.
+- `CODETERM_INCREMENTAL_MAX_VARIANTS` (default **1**): hard cap on retained incremental variants per crate and profile in the check-worktree and `lanes` (newest variant kept; other live build directories keep up to 3 active variants within the idle window before trimming to 1).
+- `CODETERM_SCCACHE_LOG_MAX_MB` (default **50**): caps and rotates `sccache-server.log` on idle sccache starts and during idle `build.sh gc`.
+- `CODETERM_QA_RESIDUE_TTL_DAYS` (default **3**): `build.sh gc` and hourly retention sweep caches (`fastembed_cache`, `frontend-bundles`, `cache`), `logs`, `crashes`, and `pdb` from non-running named `~/.domios-dev-*` instance directories and their `com.domios.dev.*` WebView2 profiles once idle past the TTL (preserving instance config, DBs, and secrets; empty residue-only dirs and orphaned WebView2 profiles whose instance dir is gone entirely are removed). Protected peer names (`acceptance-r161`, `curated`, plus any machine-local entries in `<gateway>/cache-retention.config.json` or `CODETERM_PROTECTED_DEV_INSTANCES`) are read from config, never hard-coded in scripts. Default `~/.domios-dev`, `com.domios.dev`, and prod `~/.domios` / `com.domios.app` are never touched.
 
 Check-queue worktrees live in `check-worktrees/<common-gitdir-hash>/check-worktree`
 inside the gateway. Linked lanes share their repository's checkout; independent

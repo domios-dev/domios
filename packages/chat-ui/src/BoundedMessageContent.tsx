@@ -1,5 +1,12 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type HTMLAttributes } from "react";
 import { boundedMessageIsClipped, boundedMessageLayout } from "./boundedMessageModel";
+import {
+  readChatRowMeasurementHint,
+  resolveChatRowUiKey,
+  useChatRowUiScope,
+  usePersistedRowUiState,
+  writeChatRowMeasurementHint,
+} from "./chatRowUiState";
 import { ExpandableReader, useReaderHost } from "./ExpandableReader";
 import { useFullscreenViewer } from "./FullscreenOverlay";
 
@@ -13,9 +20,10 @@ interface Props extends HTMLAttributes<HTMLElement> {
   collapsedHeight: string;
   as?: "div" | "pre";
   unbounded?: boolean;
+  stateKey?: string;
 }
 
-export function BoundedMessageContent({ collapsedHeight, as: Tag = "div", unbounded = false,
+export function BoundedMessageContent({ collapsedHeight, as: Tag = "div", unbounded = false, stateKey,
   children, style, hidden, id, ...props }: Props) {
   const readerHost = useReaderHost();
   const parentOwnsBounds = useParentMessageBounds();
@@ -24,13 +32,33 @@ export function BoundedMessageContent({ collapsedHeight, as: Tag = "div", unboun
   const generatedId = useId();
   const contentId = id ?? generatedId;
   const contentRef = useRef<HTMLElement | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [clipped, setClipped] = useState(false);
+  const rowScope = useChatRowUiScope();
+  const persistKey = resolveChatRowUiKey(rowScope, `bounded:${collapsedHeight}`, stateKey);
+  const clipHintKey = persistKey ? `${persistKey}:clipped` : null;
+  const [expanded, setExpanded] = usePersistedRowUiState<boolean>(
+    `bounded:${collapsedHeight}`,
+    false,
+    persistKey ?? undefined,
+  );
+  const [clippedState, setClippedState] = useState<{ key: string | null; value: boolean }>(() => ({
+    key: clipHintKey,
+    value: clipHintKey ? (readChatRowMeasurementHint(clipHintKey) ?? false) : false,
+  }));
+  const clipped = clippedState.key === clipHintKey
+    ? clippedState.value
+    : (clipHintKey ? (readChatRowMeasurementHint(clipHintKey) ?? false) : false);
+  if (clippedState.key !== clipHintKey) {
+    setClippedState({ key: clipHintKey, value: clipped });
+  }
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (!content || !ownsBounds || hidden) return;
     const measure = () => {
-      if (content.style.maxHeight !== "none") setClipped(boundedMessageIsClipped(content.scrollHeight, content.clientHeight));
+      if (content.style.maxHeight !== "none") {
+        const next = boundedMessageIsClipped(content.scrollHeight, content.clientHeight);
+        if (clipHintKey) writeChatRowMeasurementHint(clipHintKey, next);
+        setClippedState((prev) => (prev.key === clipHintKey && prev.value === next ? prev : { key: clipHintKey, value: next }));
+      }
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -38,7 +66,7 @@ export function BoundedMessageContent({ collapsedHeight, as: Tag = "div", unboun
     observer.observe(content);
     for (const child of content.children) observer.observe(child);
     return () => observer.disconnect();
-  }, [children, hidden, ownsBounds]);
+  }, [children, hidden, ownsBounds, clipHintKey]);
   const content = (full = false) => (
     <Tag {...props} hidden={hidden} id={contentId} ref={(node: HTMLDivElement | HTMLPreElement | null) => { contentRef.current = node; }}
       data-bounded-message={!ownsBounds ? undefined : expanded ? "expanded" : "collapsed"}

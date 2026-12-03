@@ -22,9 +22,104 @@ export interface EnrichedChatEntry {
   origin: ChatOrigin | undefined;
 }
 
-/** Keyed by message identity: entries are pure derivations of the message, and
- *  reusing them keeps MessageBubble memo props stable across streamed chunks. */
-export type EnrichmentCache = WeakMap<ChatMessage, EnrichedChatEntry[]>;
+export const MAX_ENRICHMENT_CACHE_ENTRIES = 2048;
+
+/** Caches enriched entries by object identity first, then by stable message id and content snapshot
+ *  so refreshes that emit new message objects never re-parse or drop rows back to skeletons. */
+export interface EnrichmentCache {
+  get(message: ChatMessage): EnrichedChatEntry[] | undefined;
+  set(message: ChatMessage, entries: EnrichedChatEntry[]): unknown;
+  has(message: ChatMessage): boolean;
+  getItem?(item: TimelineItem, message: ChatMessage): EnrichedChatEntry;
+}
+
+function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (left == null || right == null || typeof left !== typeof right || typeof left !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (!sameJsonValue(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  const a = left as Record<string, unknown>;
+  const b = right as Record<string, unknown>;
+  for (const key of Object.keys(a)) {
+    if (!sameJsonValue(a[key], b[key])) return false;
+  }
+  for (const key of Object.keys(b)) {
+    if (!(key in a) && b[key] !== undefined) return false;
+  }
+  return true;
+}
+
+function sameMessageSnapshot(left: ChatMessage, right: ChatMessage): boolean {
+  if (left === right) return true;
+  if (left.id !== right.id || left.type !== right.type || left.content !== right.content) return false;
+  return sameJsonValue(left, right);
+}
+
+function setBounded<V>(map: Map<string, V>, key: string, value: V, limit: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+export function createEnrichmentCache(maxEntries = MAX_ENRICHMENT_CACHE_ENTRIES): EnrichmentCache {
+  const limit = Math.max(1, maxEntries);
+  const byObject = new WeakMap<ChatMessage, EnrichedChatEntry[]>();
+  const byId = new Map<string, { source: ChatMessage; entries: EnrichedChatEntry[] }>();
+  const byItem = new WeakMap<TimelineItem, EnrichedChatEntry>();
+  const itemById = new Map<string, { source: ChatMessage; entry: EnrichedChatEntry }>();
+
+  const get = (message: ChatMessage): EnrichedChatEntry[] | undefined => {
+    const direct = byObject.get(message);
+    if (direct) return direct;
+    const keyed = byId.get(message.id);
+    if (!keyed || !sameMessageSnapshot(keyed.source, message)) return undefined;
+    byId.delete(message.id);
+    byId.set(message.id, keyed);
+    byObject.set(message, keyed.entries);
+    return keyed.entries;
+  };
+
+  const set = (message: ChatMessage, entries: EnrichedChatEntry[]): void => {
+    byObject.set(message, entries);
+    setBounded(byId, message.id, { source: message, entries }, limit);
+  };
+
+  const getItem = (item: TimelineItem, message: ChatMessage): EnrichedChatEntry => {
+    const direct = byItem.get(item);
+    if (direct) return direct;
+    if (item.kind === "message") {
+      const keyed = itemById.get(message.id);
+      if (keyed && sameMessageSnapshot(keyed.source, message)) {
+        itemById.delete(message.id);
+        itemById.set(message.id, keyed);
+        byItem.set(item, keyed.entry);
+        return keyed.entry;
+      }
+    }
+    const entry: EnrichedChatEntry = { msg: message, item, origin: undefined };
+    byItem.set(item, entry);
+    if (item.kind === "message") {
+      setBounded(itemById, message.id, { source: message, entry }, limit);
+    }
+    return entry;
+  };
+
+  return {
+    get,
+    set,
+    has: (message) => get(message) !== undefined,
+    getItem,
+  };
+}
 
 const AGENT_SETUP = /^\s*(<session_context(?:\s[^>]*)?>[\s\S]*?<\/session_context>)\s*/;
 
@@ -55,6 +150,7 @@ function enrichUserMessage(raw: ChatMessage, rawItem: TimelineItem): EnrichedCha
     return [setup.notice, ...enrichUserMessage(setup.rest, { kind: "message", message: setup.rest })];
   }
   if (raw.segments) {
+    if (!raw.segments.length && !raw.content.trim() && !raw.attachments?.length) return [];
     const segments = liftHostFrames(raw.segments) as typeof raw.segments;
     const hasFrames = segments.some((segment) => segment.type === "frame");
     // With no closed frame and one correlation there is nothing to split: the message keeps its exact text, partial frames included.
@@ -123,6 +219,15 @@ function emptySystemNotice(entry: EnrichedChatEntry): boolean {
   return !entry.msg.content.trim() && !files && !entry.msg.attachments?.length;
 }
 
+function hiddenChecklistNotice(entry: EnrichedChatEntry): boolean {
+  return (entry.origin?.kind === "system" && entry.origin.context === "checklist")
+    || (entry.msg.inboundKind === "system" && entry.msg.fromContext === "checklist");
+}
+
+export function enrichSingleUserItem(message: ChatMessage, item: TimelineItem): EnrichedChatEntry[] {
+  return enrichUserMessage(message, item).filter((entry) => !emptySystemNotice(entry) && !hiddenChecklistNotice(entry));
+}
+
 /** One rendered row per message identity. A duplicate occurrence of the same
  *  message object is dropped; a distinct object with grown content is a streamed
  *  update and replaces the stale row in place. */
@@ -144,7 +249,7 @@ export function enrichTimelineItems(visible: TimelineItem[], cache: EnrichmentCa
     const m = item.kind === "message" ? item.message : item.event.message;
     if (m.type === "system" && m.systemSubtype === "provider_handoff") continue;
     if (m.type !== "user") {
-      append({ msg: m, item, origin: undefined });
+      append(cache.getItem ? cache.getItem(item, m) : { msg: m, item, origin: undefined });
       continue;
     }
     const cached = cache.get(m);
@@ -152,7 +257,7 @@ export function enrichTimelineItems(visible: TimelineItem[], cache: EnrichmentCa
       for (const entry of cached) append(entry);
       continue;
     }
-    const entries = enrichUserMessage(m, item).filter((entry) => !emptySystemNotice(entry));
+    const entries = enrichSingleUserItem(m, item);
     cache.set(m, entries);
     for (const entry of entries) append(entry);
   }

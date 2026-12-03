@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-pub mod canvas_watch;
 pub(crate) mod model_copies;
 pub(super) mod pad_shares;
 pub mod reference_inventory;
@@ -14,7 +13,7 @@ use crate::service::local_preview::html_preview::{
 use codeterm_local_preview::PreviewPolicy;
 pub use codeterm_local_preview::{html_preview, references};
 
-fn agent_pad_root(svc: &super::ServiceContext, tab_id: &str) -> Option<PathBuf> {
+pub(crate) fn agent_pad_root(svc: &super::ServiceContext, tab_id: &str) -> Option<PathBuf> {
     svc.mux.read().get_tab(tab_id)?;
     let pad = super::agent_pad::AgentPad::open(&svc.agent_pad_data_dir, tab_id).ok()?;
     let root = pad.path().canonicalize().ok()?;
@@ -230,6 +229,14 @@ pub fn open_owner_share_passive_media(
     pad_shares::open_passive_media(svc, tab_id, configured, path, canvas)
 }
 
+pub(crate) fn read_with_policy(
+    policy: PreviewPolicy,
+    path: &str,
+    kind: &str,
+) -> Result<LocalPreviewFile, String> {
+    read_with(Ok(policy), path, kind)
+}
+
 fn read_with(
     policy: Result<PreviewPolicy, String>,
     path: &str,
@@ -297,70 +304,4 @@ pub fn check(
         started.elapsed().as_micros()
     );
     Ok(result)
-}
-
-#[derive(Debug, serde::Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum CanvasWriteResponse {
-    Written,
-    Conflict { current: String },
-}
-
-/// Owner write-back of a referenced canvas file, refused for upload and mesh-delivered copies.
-pub fn write_canvas(
-    svc: &super::ServiceContext,
-    tab_id: &str,
-    configured: &[String],
-    path: &str,
-    base: &str,
-    document: &str,
-) -> Result<CanvasWriteResponse, String> {
-    let policy = tab_policy(svc, tab_id, configured, &[path.to_owned()])?;
-    let outcome = html_preview::write_canvas_file(
-        path,
-        |path, canonical| policy.authorize_write(path, canonical),
-        base,
-        document,
-    );
-    svc.record_product_canvas_file(&outcome, base, document);
-    Ok(match outcome? {
-        html_preview::CanvasWrite::Written => CanvasWriteResponse::Written,
-        html_preview::CanvasWrite::Conflict(current) => CanvasWriteResponse::Conflict { current },
-    })
-}
-
-#[derive(Debug, serde::Serialize)]
-pub struct CanvasWatchResponse {
-    pub writable: bool,
-    /// `false` when every watch slot is held by an open viewer: the board shows without live updates.
-    pub watching: bool,
-}
-
-/// Starts change events for a canvas file the tab may read, and says whether the owner may write
-/// it; `watch: false` releases this viewer's hold.
-pub fn watch_canvas(
-    svc: &super::ServiceContext,
-    tab_id: &str,
-    configured: &[String],
-    path: &str,
-    watch: bool,
-) -> Result<CanvasWatchResponse, String> {
-    if !watch {
-        canvas_watch::watches().release(tab_id, path);
-        return Ok(CanvasWatchResponse {
-            writable: false,
-            watching: false,
-        });
-    }
-    let policy = tab_policy(svc, tab_id, configured, &[path.to_owned()])?;
-    html_preview::probe_canvas_file(path, |path, canonical| policy.authorize(path, canonical))?;
-    let writable = html_preview::probe_canvas_file(path, |path, canonical| {
-        policy.authorize_write(path, canonical)
-    })
-    .is_ok();
-    let canonical = html_preview::checked_path(path)?
-        .canonicalize()
-        .map_err(|error| format!("Unable to resolve preview file: {error}"))?;
-    let watching = canvas_watch::watches().watch(svc.ui.clone(), tab_id, path, &canonical)?;
-    Ok(CanvasWatchResponse { writable, watching })
 }

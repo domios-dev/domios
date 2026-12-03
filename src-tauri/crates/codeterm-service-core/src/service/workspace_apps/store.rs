@@ -3,8 +3,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::types::{SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
-use super::validation::{validate_path_segment, validate_slug};
+use super::paths::AppsPaths;
+use super::types::{AppEmbedSpec, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
+use super::validation::{validate_embeds, validate_path_segment, validate_slug};
 
 pub const MANIFEST_FILE: &str = "domios-app.json";
 pub const MAX_SAVE_FILES: usize = 500;
@@ -12,17 +13,77 @@ pub const MAX_SAVE_BYTES: u64 = 50 * 1024 * 1024;
 pub const MAX_RUNTIME_DEP_FILES: usize = 10_000;
 pub const MAX_RUNTIME_DEP_BYTES: u64 = 250 * 1024 * 1024;
 
-pub fn ephemeral_apps_root(data_dir: &Path) -> PathBuf {
-    data_dir.join("runtime").join("apps")
+pub(crate) const PORTABLE_STRIPPED_DIRS: &[&str] = &[
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "target",
+    ".git",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".parcel-cache",
+    ".cache",
+    "dist-cache",
+    ".domios-inbox",
+];
+
+pub(crate) const PORTABLE_STRIPPED_FILES: &[&str] = &[".ds_store", "thumbs.db", ".env"];
+
+pub(crate) const PORTABLE_STRIPPED_EXTENSIONS: &[&str] = &[
+    ".pyc",
+    ".pyo",
+    ".db",
+    ".db-wal",
+    ".db-shm",
+    ".db-journal",
+    ".sqlite",
+    ".sqlite3",
+    ".sqlite-wal",
+    ".sqlite-shm",
+    ".sqlite3-wal",
+    ".sqlite3-shm",
+    ".sqlite3-journal",
+    ".log",
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+];
+
+pub(crate) fn is_portable_stripped_dir(name: &str) -> bool {
+    PORTABLE_STRIPPED_DIRS
+        .iter()
+        .any(|skip| name.eq_ignore_ascii_case(skip))
 }
 
-pub fn allocate_ephemeral_dir(data_dir: &Path, app_id: &str) -> Result<PathBuf, WorkspaceAppError> {
-    validate_path_segment(app_id, "app_id")?;
-    let root = ephemeral_apps_root(data_dir);
+pub(crate) fn is_portable_stripped_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    PORTABLE_STRIPPED_FILES.contains(&lower.as_str())
+        || lower.starts_with(".env.")
+        || PORTABLE_STRIPPED_EXTENSIONS
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+}
+
+pub fn ephemeral_apps_root(apps_root: &Path) -> PathBuf {
+    AppsPaths::at(apps_root).ephemeral_apps_root()
+}
+
+pub fn allocate_ephemeral_dir(
+    apps_root: &Path,
+    app_id: &str,
+) -> Result<PathBuf, WorkspaceAppError> {
+    let paths = AppsPaths::at(apps_root);
+    let root = paths.ephemeral_apps_root();
+    let dir = paths.ephemeral_app_dir(app_id)?;
     fs::create_dir_all(&root).map_err(|e| {
         WorkspaceAppError::Internal(format!("create runtime workspace apps root: {e}"))
     })?;
-    let dir = root.join(app_id);
     fs::create_dir_all(&dir)
         .map_err(|e| WorkspaceAppError::Internal(format!("create ephemeral app directory: {e}")))?;
     Ok(dir)
@@ -58,13 +119,12 @@ pub fn cleanup_ephemeral_dir(data_dir: &Path, dir: &Path) {
     }
 }
 
-pub fn global_saved_apps_root(data_dir: &Path) -> PathBuf {
-    data_dir.join("apps")
+pub fn global_saved_apps_root(apps_root: &Path) -> PathBuf {
+    AppsPaths::at(apps_root).saved_apps_dir()
 }
 
-pub fn global_saved_app_dir(data_dir: &Path, slug: &str) -> Result<PathBuf, WorkspaceAppError> {
-    validate_slug(slug)?;
-    Ok(global_saved_apps_root(data_dir).join(slug))
+pub fn global_saved_app_dir(apps_root: &Path, slug: &str) -> Result<PathBuf, WorkspaceAppError> {
+    AppsPaths::at(apps_root).saved_app_dir(slug)
 }
 
 pub fn legacy_saved_apps_root(
@@ -94,6 +154,31 @@ fn read_manifest(path: &Path) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
     })?;
     serde_json::from_str(&raw)
         .map_err(|e| WorkspaceAppError::Internal(format!("parse app manifest: {e}")))
+}
+
+#[derive(serde::Deserialize)]
+struct DirManifestEmbeds {
+    #[serde(default)]
+    embeds: Option<Vec<AppEmbedSpec>>,
+}
+
+/// Reads and validates optional `"embeds"` from `<dir>/domios-app.json` when present.
+pub fn read_embeds_from_dir(dir: &Path) -> Result<Option<Vec<AppEmbedSpec>>, WorkspaceAppError> {
+    let manifest_path = dir.join(MANIFEST_FILE);
+    if !manifest_path.is_file() {
+        return Ok(None);
+    }
+    let raw = match fs::read_to_string(&manifest_path) {
+        Ok(text) => text,
+        Err(_) => return Ok(None),
+    };
+    let parsed: DirManifestEmbeds = serde_json::from_str(&raw).map_err(|e| {
+        WorkspaceAppError::BadRequest(format!("Invalid domios-app.json embeds: {e}"))
+    })?;
+    match parsed.embeds {
+        Some(embeds) => validate_embeds(&embeds).map(Some),
+        None => Ok(None),
+    }
 }
 
 pub fn write_manifest(dir: &Path, manifest: &SavedWorkspaceApp) -> Result<(), WorkspaceAppError> {
@@ -238,7 +323,7 @@ struct CopyStats {
     runtime_dep_bytes: u64,
 }
 
-const ALWAYS_SKIPPED_SAVE_DIR_NAMES: &[&str] = &["__pycache__", ".git", "target"];
+const ALWAYS_SKIPPED_SAVE_DIR_NAMES: &[&str] = &["__pycache__", ".git", "target", ".domios-inbox"];
 const RUNTIME_DEP_DIR_NAMES: &[&str] = &["node_modules", ".venv", "venv"];
 const SKIPPED_SAVE_FILE_NAMES: &[&str] = &[".ds_store", "thumbs.db", ".git"];
 

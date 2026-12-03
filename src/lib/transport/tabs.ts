@@ -153,6 +153,13 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             }>("GET", `/api/tabs/${enc(s(a, "tabId"))}/text?formatted=${a.formatted ? "true" : "false"}`);
             return resp.text ?? "";
         },
+        get_tab_screen_info: async (a: Args) => {
+            const resp = await clientFor(a).json<{
+                text?: string;
+                pid?: number | null;
+            }>("GET", `/api/tabs/${enc(s(a, "tabId"))}/text?formatted=false`);
+            return { text: resp.text ?? "", pid: typeof resp.pid === "number" ? resp.pid : null };
+        },
         shell_command_snapshot: (a: Args) => clientFor(a).json<ShellCommandSnapshot>("GET", `/api/tabs/${enc(s(a, "tabId"))}/shell-commands`),
         tab_todo_list: (a: Args) => clientFor(a).json("GET", `/api/tabs/${enc(s(a, "tabId"))}/todos`),
         tab_todo_review: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/todos/review`, a.request),
@@ -323,8 +330,10 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             }
             if (suffix === "/chat-send" && relay.data != null) {
                 const project = (receipt: ChatSendStatus): ChatSendStatus => {
-                    if (receipt?.tab_id !== remoteTab) throw new Error("Remote Chat send receipt tab mismatch");
-                    return { ...receipt, tab_id: ordinary };
+                    if (receipt?.tab_id !== remoteTab && receipt?.tab_id !== ordinary) {
+                        throw new Error("Remote Chat send receipt tab mismatch");
+                    }
+                    return receipt.tab_id === ordinary ? receipt : { ...receipt, tab_id: ordinary };
                 };
                 return Array.isArray(relay.data) ? relay.data.map(project) : project(relay.data as ChatSendStatus);
             }

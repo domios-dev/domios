@@ -51,10 +51,10 @@ export function playOneShotFocusHighlight(surface: HTMLElement): void {
 }
 
 export function moveKeyboardFocusToSurface(surface: HTMLElement): void {
-  const iframe = surface.querySelector<HTMLIFrameElement>("iframe");
-  if (iframe && typeof iframe.focus === "function") {
-    iframe.focus({ preventScroll: true });
-    if (document.activeElement === iframe) return;
+  const focusTarget = surface.querySelector<HTMLElement>("iframe, [data-testid='stream-surface']");
+  if (focusTarget && typeof focusTarget.focus === "function") {
+    focusTarget.focus({ preventScroll: true });
+    if (document.activeElement === focusTarget) return;
   }
   if (typeof surface.focus === "function") {
     surface.focus({ preventScroll: true });
@@ -98,7 +98,7 @@ export function useSurfaceWindowFocus() {
       pendingFocusRef.current = { surfaceKey: key, seq };
       onActivate?.();
       const node = surfaceMapRef.current.get(key);
-      if (node && node.isConnected && node.style.display !== "none") {
+      if (node && node.isConnected && node.style.display !== "none" && node.style.visibility !== "hidden") {
         pendingFocusRef.current = null;
         focusSurfaceByKeyNow(key, mode);
       }

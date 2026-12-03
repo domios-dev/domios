@@ -28,7 +28,7 @@ pub enum SecretAction {
         /// Target machine name or installation id (defaults to local machine)
         #[arg(long)]
         machine: Option<String>,
-        /// Explicit consumer: vault:<NAME>, provider-login:<tab>, or provider-key:<provider>
+        /// Explicit consumer: vault:<NAME>, provider-login:<tab>, provider-key:<provider>, or plugin-input:<plugin-id>:<slot>
         #[arg(long)]
         target: String,
         /// Kind of secret requested from the owner

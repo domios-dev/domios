@@ -586,6 +586,9 @@ impl ServiceFixture {
         extensions.insert::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>(Arc::new(
             codeterm_plugin::bundled_apps::BundledAppRegistry::new(),
         ));
+        extensions.insert::<codeterm_plugin::plugin_input::PluginInputRegistryHandle>(Arc::new(
+            codeterm_plugin::plugin_input::PluginInputRegistry::new(),
+        ));
         extensions.insert::<Arc<crate::service::surface::SurfaceRuntimeRegistry>>(Arc::new(
             super::surface::SurfaceRuntimeRegistry::with_builtin_runtimes(&data_dir),
         ));

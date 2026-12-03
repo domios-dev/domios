@@ -139,7 +139,7 @@ fn authorized(state: &AppState, caller: Option<&CallerIdentity>, scope: PeerScop
 }
 
 fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
-    use PeerOperation::{ReadHost, ReadMux, ReadOutput, ReadPlan, ReadTabs};
+    use PeerOperation::{ReadCron, ReadHost, ReadMux, ReadOutput, ReadPlan, ReadTabs};
     if let Some(tab) = chat_send_status_tab(event) {
         return Some(PeerScope::new(ReadOutput, PeerResource::Tab(tab)));
     }
@@ -148,6 +148,9 @@ fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
         SystemEvent::ConfigChanged { .. } => Some(PeerScope::new(ReadHost, PeerResource::Host)),
         SystemEvent::Generic { event_type, .. } if event_type == "mux-state-changed" => {
             Some(PeerScope::new(ReadMux, PeerResource::Host))
+        }
+        SystemEvent::Generic { event_type, .. } if event_type == "cron-run-finished" => {
+            Some(PeerScope::new(ReadCron, PeerResource::Host))
         }
         SystemEvent::Generic { event_type, .. }
             if matches!(event_type.as_str(), "plan-changed" | "plans-loaded") =>
@@ -169,7 +172,13 @@ fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
         SystemEvent::Generic { event_type, .. }
             if matches!(
                 event_type.as_str(),
-                "workspace-apps-changed" | "workspace-app-updated" | "workspace-app-message"
+                "workspace-apps-changed"
+                    | "workspace-app-updated"
+                    | "workspace-app-message"
+                    | "workspace-app-placement"
+                    | "workspace-app-open-link"
+                    | "workspace-app-root-move-progress"
+                    | "workspace-app-root-changed"
             ) =>
         {
             Some(PeerScope::new(
@@ -206,6 +215,9 @@ pub(super) fn peer_rail_frame(event: &SystemEvent) -> Option<(&'static str, serd
         SystemEvent::ConfigChanged { .. } => Some(("config-changed", serde_json::json!({}))),
         SystemEvent::Generic { event_type, .. } if event_type == "config-changed" => {
             Some(("config-changed", serde_json::json!({})))
+        }
+        SystemEvent::Generic { event_type, .. } if event_type == "cron-run-finished" => {
+            Some(("cron-run-finished", serde_json::json!({})))
         }
         SystemEvent::Generic { event_type, data } if event_type == "appearance-committed" => {
             Some((

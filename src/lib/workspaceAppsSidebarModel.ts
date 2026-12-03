@@ -1,4 +1,11 @@
-import type { ActiveAppInstance, AppScope, SavedWorkspaceApp } from "./workspaceAppsTypes";
+import {
+  isSurfaceWorkspaceApp,
+  surfaceTabIdOfApp,
+  type ActiveAppInstance,
+  type AppScope,
+  type SavedWorkspaceApp,
+  type WorkspaceAppSource,
+} from "./workspaceAppsTypes";
 
 export type SidebarAppRowState = "running" | "starting" | "stopping" | "stopped";
 
@@ -92,6 +99,7 @@ export function borrowedSlugsForScope(
   const tabSet = scopeTabIds instanceof Set ? scopeTabIds : new Set(scopeTabIds);
   if (tabSet.size === 0) return borrowed;
   for (const app of allActive) {
+    if (isSurfaceWorkspaceApp(app)) continue;
     const slug = app.slug?.trim();
     if (!slug) continue;
     const appScope = resolveInstanceScope(app);
@@ -102,6 +110,45 @@ export function borrowedSlugsForScope(
   return borrowed;
 }
 
+export function dropClosedSurfaceInstances(
+  active: readonly ActiveAppInstance[],
+  liveTabIds: ReadonlySet<string> | null | undefined,
+): ActiveAppInstance[] {
+  if (!liveTabIds) return [...active];
+  return active.filter((app) => {
+    const surfaceTabId = surfaceTabIdOfApp(app);
+    return !surfaceTabId || liveTabIds.has(surfaceTabId);
+  });
+}
+
+export function findStaleSurfaceAppIds(
+  active: readonly ActiveAppInstance[],
+  liveTabIds: ReadonlySet<string>,
+): string[] {
+  const stale: string[] = [];
+  for (const app of active) {
+    const surfaceTabId = surfaceTabIdOfApp(app);
+    if (surfaceTabId && !liveTabIds.has(surfaceTabId)) stale.push(app.app_id);
+  }
+  return stale;
+}
+
+export function hasUnlistedSurfaceTab(
+  active: readonly ActiveAppInstance[],
+  liveSurfaceTabIds: ReadonlySet<string>,
+): boolean {
+  if (liveSurfaceTabIds.size === 0) return false;
+  const activeSurfaceTabIds = new Set<string>();
+  for (const app of active) {
+    const surfaceTabId = surfaceTabIdOfApp(app);
+    if (surfaceTabId) activeSurfaceTabIds.add(surfaceTabId);
+  }
+  for (const tabId of liveSurfaceTabIds) {
+    if (!activeSurfaceTabIds.has(tabId)) return true;
+  }
+  return false;
+}
+
 export function filterAppsForSidebarScope({
   active,
   saved,
@@ -110,6 +157,7 @@ export function filterAppsForSidebarScope({
   allActive,
   scopeTabIds,
   borrowedSlugs,
+  liveTabIds,
 }: {
   active: readonly ActiveAppInstance[];
   saved: readonly SavedWorkspaceApp[];
@@ -118,12 +166,16 @@ export function filterAppsForSidebarScope({
   allActive?: readonly ActiveAppInstance[];
   scopeTabIds?: ReadonlySet<string> | readonly string[];
   borrowedSlugs?: ReadonlySet<string>;
+  liveTabIds?: ReadonlySet<string>;
 }): { active: ActiveAppInstance[]; saved: SavedWorkspaceApp[] } {
-  const scopedActive = active.filter((app) => sameScope(resolveInstanceScope(app), scope));
+  const effectiveActive = !remote && liveTabIds ? dropClosedSurfaceInstances(active, liveTabIds) : active;
+  const effectiveAllActive =
+    !remote && liveTabIds ? dropClosedSurfaceInstances(allActive ?? active, liveTabIds) : (allActive ?? active);
+  const scopedActive = effectiveActive.filter((app) => sameScope(resolveInstanceScope(app), scope));
   if (remote || !isHomeAppScope(scope)) {
     return { active: scopedActive, saved: [] };
   }
-  const borrowed = borrowedSlugs ?? borrowedSlugsForScope(allActive ?? active, scope, scopeTabIds);
+  const borrowed = borrowedSlugs ?? borrowedSlugsForScope(effectiveAllActive, scope, scopeTabIds);
   const scopedSaved = saved.filter(
     (app) => matchesSavedScope(app, scope) && !borrowed.has(app.slug),
   );
@@ -235,18 +287,25 @@ export function canRemoveAppFromScope({
   peerId,
   slug,
   bundledByTeam,
+  sourceKind,
+  isBuiltin,
   installedInScope,
 }: {
   scope: AppScope;
   peerId?: string | null;
   slug: string | null | undefined;
   bundledByTeam?: string | null;
+  bundledByPlugin?: string | null;
+  isSurface?: boolean;
+  sourceKind?: WorkspaceAppSource["kind"] | null;
+  isBuiltin?: boolean;
   installedInScope: boolean;
 }): boolean {
   if (peerId?.trim()) return false;
   if (!isHomeAppScope(scope)) return false;
   if (!slug?.trim()) return false;
   if (!installedInScope) return false;
+  if (isBuiltin || sourceKind === "builtin") return false;
   if (isBundledInScope(bundledByTeam, scope)) return false;
   return true;
 }
@@ -254,12 +313,6 @@ export function canRemoveAppFromScope({
 export function sidebarScopeRemoveLabel(scope: AppScope): string | null {
   if (scope.kind === "team") return "Remove from Team";
   if (scope.kind === "general") return "Remove from General";
-  return null;
-}
-
-export function sidebarScopeStopAndRemoveLabel(scope: AppScope): string | null {
-  if (scope.kind === "team") return "Stop and remove from Team";
-  if (scope.kind === "general") return "Stop and remove from General";
   return null;
 }
 

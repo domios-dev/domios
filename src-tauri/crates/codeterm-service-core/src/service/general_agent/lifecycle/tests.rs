@@ -536,11 +536,13 @@ fn general_agent_launch_uses_capability_backed_permission_bypass() {
         "claude",
         "session-1",
         permission_bypass,
+        &["--model".into(), "opus".into()],
     )
     .expect("resume command");
 
     assert!(permission_bypass);
     assert!(command.contains("--dangerously-skip-permissions"));
+    assert!(command.contains("--model opus"));
     assert!(
         crate::service::permission_policy::authorize_permission_bypass(
             &registry,

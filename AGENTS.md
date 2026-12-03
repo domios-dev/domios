@@ -29,6 +29,13 @@
 - Move inline test bodies to `<name>/tests.rs`, retaining `mod tests;` in source.
 - Run `bash scripts/check-file-sizes.sh --fail`; its exclusions cover generated/vendor/build artifacts.
 
+## Working loop (owner rule)
+
+- Workers write code; nobody compiles while lanes are still open. When the wave is written, merge it and build once.
+- Live DEV is the oracle: build the candidate, restart DEV with a warning to its users, test every feature live with screenshots. Do not run extra local test batches; long suites run on CI and once on the release SHA.
+- Close each Worker as soon as its lane is merged; never keep idle Workers waiting for a build.
+- Run only the tests of what changed: an app's suite only when its files or dependencies changed. Shard heavy suites across CI runners or mesh peers (`build.sh nextest … --peer auto`), never pile them on one machine.
+
 ## Build, run, test
 
 - Read the owning skill (`build`, `dev-run`, `testing`, `gates`, `github-release`) and use named `build.sh` operations; `build.ps1` only forwards. Keep recipes and recovery procedures in those skills.
@@ -139,10 +146,6 @@ Provider contracts live in `essences/core.md`; load `provider-authoring` before 
 - New or changed provider contracts require native/JS parity on shared fixtures. Audit every new plugin host API against its filesystem, SQLite and environment authority and QuickJS limitations.
 - Official plugins version independently: manifest, package and channel metadata must agree; `minCodeterm` states the required host capability. Use `scripts/release-plugin.mjs` and the plugin release skill/procedure rather than changing generated bundles by hand. Startup must not downgrade a newer installed channel release.
 - System plugins live in this repository's `plugins/` channel (`codeterm-core`). Other official capability plugins live in `~/Developer/codeterm-plugins` (`domios-dev/domios-plugins`). Local installation does not authorize replacing reserved system IDs; use their official channel.
-
-## Code navigation
-
-Prefer cached SCIP indexes for definitions, references, and implementation graphs; use `rg` for exact text.
 
 ## GitHub and release
 
