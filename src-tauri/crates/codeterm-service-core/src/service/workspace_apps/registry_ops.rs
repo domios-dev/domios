@@ -499,8 +499,12 @@ impl WorkspaceAppsRegistry {
             let mut guard = self.inner.lock();
             if !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
                 drop(guard);
-                if let Some(backend) = &managed_backend { backend.stop(); }
-                return Err(WorkspaceAppError::NotFound("App scope tab is no longer active".into()));
+                if let Some(backend) = &managed_backend {
+                    backend.stop();
+                }
+                return Err(WorkspaceAppError::NotFound(
+                    "App scope tab is no longer active".into(),
+                ));
             }
             guard.order.push(new_app_id.clone());
             guard.active.insert(

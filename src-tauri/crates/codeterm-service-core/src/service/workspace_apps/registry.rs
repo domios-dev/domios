@@ -19,8 +19,8 @@ use super::scope;
 use super::store;
 use super::surface_apps;
 use super::types::{
-    ActiveAppInstance, AppScope, LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest,
-    WorkspaceAppError, WorkspaceAppSource, WorkspaceAppsSnapshot,
+    ActiveAppInstance, AppScope, LaunchWorkspaceAppRequest, ListAppsFilter,
+    OpenWorkspaceAppRequest, WorkspaceAppError, WorkspaceAppSource, WorkspaceAppsSnapshot,
 };
 use super::validation::{
     is_path_within, normalize_bundled_by_team, normalize_title, resolve_backend_cwd,
@@ -790,9 +790,15 @@ impl WorkspaceAppsRegistry {
             let mut guard = self.inner.lock();
             if !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
                 drop(guard);
-                if let Some(backend) = &managed_backend { backend.stop(); }
-                if let Some(dir) = &created_temp_ephemeral { store::cleanup_ephemeral_dir(apps_root, dir); }
-                return Err(WorkspaceAppError::NotFound("App scope tab is no longer active".into()));
+                if let Some(backend) = &managed_backend {
+                    backend.stop();
+                }
+                if let Some(dir) = &created_temp_ephemeral {
+                    store::cleanup_ephemeral_dir(apps_root, dir);
+                }
+                return Err(WorkspaceAppError::NotFound(
+                    "App scope tab is no longer active".into(),
+                ));
             }
             guard.order.push(app_id.clone());
             guard.active.insert(
@@ -1063,8 +1069,12 @@ impl WorkspaceAppsRegistry {
             let mut guard = self.inner.lock();
             if !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
                 drop(guard);
-                if let Some(backend) = &managed_backend { backend.stop(); }
-                return Err(WorkspaceAppError::NotFound("App scope tab is no longer active".into()));
+                if let Some(backend) = &managed_backend {
+                    backend.stop();
+                }
+                return Err(WorkspaceAppError::NotFound(
+                    "App scope tab is no longer active".into(),
+                ));
             }
             guard.order.push(app_id.clone());
             guard.active.insert(
@@ -1098,10 +1108,16 @@ impl WorkspaceAppsRegistry {
         let ids: Vec<String> = {
             let guard = self.inner.lock();
             let mux = svc.mux.read();
-            guard.active.iter().filter_map(|(id, entry)| {
-                scope_should_close(&entry.instance.scope, &ended, |id| mux.get_tab(id).is_some())
+            guard
+                .active
+                .iter()
+                .filter_map(|(id, entry)| {
+                    scope_should_close(&entry.instance.scope, &ended, |id| {
+                        mux.get_tab(id).is_some()
+                    })
                     .then(|| id.clone())
-            }).collect()
+                })
+                .collect()
         };
         for id in ids {
             if let Err(error) = self.close(svc, None, &id) {
@@ -1157,7 +1173,11 @@ impl WorkspaceAppsRegistry {
     }
 }
 
-fn scope_should_close(scope: &AppScope, ended: &[String], tab_exists: impl FnOnce(&str) -> bool) -> bool {
+fn scope_should_close(
+    scope: &AppScope,
+    ended: &[String],
+    tab_exists: impl FnOnce(&str) -> bool,
+) -> bool {
     match scope {
         AppScope::Tab { tab_id } => ended.contains(tab_id) || !tab_exists(tab_id),
         _ => false,

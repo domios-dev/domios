@@ -24,7 +24,10 @@ use crate::{
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/canvas/boards", get(list_boards).post(create_board))
-        .route("/api/canvas/boards/{id}", get(get_board).delete(delete_board))
+        .route(
+            "/api/canvas/boards/{id}",
+            get(get_board).delete(delete_board),
+        )
         .route("/api/canvas/boards/{id}/regions/claim", post(claim_region))
         .route("/api/canvas/boards/{id}/ops", post(apply_ops))
         .route("/api/canvas/boards/{id}/export", get(export_board))
@@ -176,7 +179,8 @@ async fn delete_board(
     let result = tokio::task::spawn_blocking(move || {
         let resolved = CanvasBoardsService::resolve_caller(&svc, tab_id.as_deref())?;
         svc.canvas_boards().delete_board(&svc, &resolved, &id, None)
-    }).await;
+    })
+    .await;
     match result {
         Ok(Ok(())) => Json(json!({ "deleted": true })).into_response(),
         Ok(Err(err)) => error_to_response(err),

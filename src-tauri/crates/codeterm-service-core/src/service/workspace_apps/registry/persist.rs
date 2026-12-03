@@ -8,8 +8,8 @@ use codeterm_storage::{DeskWorkspaceApp, Storage};
 use serde_json::Value;
 
 use super::{
-    emit_apps_changed, forbidden_ports, refresh_controller_title, ActiveEntry,
-    scope_can_register, WorkspaceAppsRegistry,
+    emit_apps_changed, forbidden_ports, refresh_controller_title, scope_can_register, ActiveEntry,
+    WorkspaceAppsRegistry,
 };
 use crate::service::workspace_apps::backend::start_backend_for_app;
 use crate::service::workspace_apps::builtin_apps;
@@ -695,7 +695,10 @@ impl WorkspaceAppsRegistry {
             let inserted = {
                 let mut guard = self.inner.lock();
                 if guard.active.contains_key(&instance.app_id)
-                    || !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
+                    || !scope_can_register(&instance.scope, |id| {
+                        svc.mux.read().get_tab(id).is_some()
+                    })
+                {
                     false
                 } else {
                     let ws_id = instance.workspace_id.clone();
