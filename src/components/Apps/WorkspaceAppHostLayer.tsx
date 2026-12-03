@@ -16,6 +16,7 @@ import {
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
+import { surfaceFocusTabId } from "../../lib/surfaceAppOpenDecision";
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import { useOptionalMuxActions } from "../Extensions/useOptionalMux";
 import { Loader } from "../shared/Loader";
@@ -387,17 +388,21 @@ export function WorkspaceAppHostLayer({
       ? `app:${selectedPeerId ?? "self"}:${selection.activeAppWorkspaceId ?? ""}:${selection.activeAppId}`
       : null;
     if (key && key !== lastSelectionKeyRef.current) {
-      if (selection.activeAppId && !selectedPeerId) {
+      if (selection.activeAppId) {
         const selectedAppId = selection.activeAppId;
         const selectedWorkspaceId = selection.activeAppWorkspaceId ?? "";
         const surfaceTabId = surfaceTabIdFromAppId(selectedAppId);
         if (surfaceTabId) {
           lastSelectionKeyRef.current = null;
           onClearOverlays();
-          workspaceAppsSelectionStore.closeApp(selectedAppId);
-          void muxActions?.selectTabByTab(selectedWorkspaceId, surfaceTabId);
+          workspaceAppsSelectionStore.closeApp(selectedAppId, selectedPeerId);
+          void muxActions?.selectTabByTab(selectedWorkspaceId, surfaceFocusTabId(surfaceTabId, selectedPeerId));
           return;
         }
+      }
+      if (selection.activeAppId && !selectedPeerId) {
+        const selectedAppId = selection.activeAppId;
+        const selectedWorkspaceId = selection.activeAppWorkspaceId ?? "";
         const currentMode = workspaceAppWindowStore.get().entries[selectedAppId]?.mode;
         if (currentMode === "detached") {
           lastSelectionKeyRef.current = null;

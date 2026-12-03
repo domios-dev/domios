@@ -5,10 +5,12 @@ import { peerEventRail } from "../../lib/peerEventRail";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
 import {
   parseAppAlreadyRunningError,
+  SURFACE_APP_ID_PREFIX,
   surfaceTabIdFromAppId,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
+import { decideSurfaceAppClickFromSnapshot, surfaceAppTargetOf, surfaceFocusTabId } from "../../lib/surfaceAppOpenDecision";
 import { normalizeAppPeerId, resolveWorkspaceAppsClient } from "../../lib/workspaceAppsClient";
 import { triggerBlobDownload } from "../../lib/workspaceAppsDomapp";
 import type { AppScope, DomappImportPreview } from "../../lib/workspaceAppsTypes";
@@ -351,9 +353,7 @@ export function StoreAppsTab({
     (workspaceId: string, appId: string) => {
       const surfaceTabId = surfaceTabIdFromAppId(appId);
       if (surfaceTabId) {
-        if (!explicitPeerId) {
-          void muxActions?.selectTabByTab(workspaceId, surfaceTabId);
-        }
+        void muxActions?.selectTabByTab(workspaceId, surfaceFocusTabId(surfaceTabId, explicitPeerId));
         workspaceAppsSelectionStore.openApp(workspaceId, appId, explicitPeerId);
         return;
       }
@@ -365,16 +365,39 @@ export function StoreAppsTab({
 
   const openApp = useCallback(
     async (item: StoreAppItem, fromCard: boolean) => {
+      const surfaceTarget = surfaceAppTargetOf(item);
       // Multi-instance cards open the Detail Sheet so the user picks the exact instance.
-      if (fromCard && item.instances.length >= 2) {
+      if (!surfaceTarget && fromCard && item.instances.length >= 2) {
         onSelectId(item.id);
         return;
+      }
+      const generalWsId = mux.workspaces.find((ws) => ws.protected)?.id ?? "";
+      if (surfaceTarget) {
+        const surfaceWorkspaceId = mux.activeWorkspaceId || item.workspaceId || generalWsId;
+        const decision = decideSurfaceAppClickFromSnapshot({
+          target: surfaceTarget,
+          workspaceId: surfaceWorkspaceId,
+          tabs: mux.tabs,
+          workspaces: mux.workspaces,
+          activeApps: data.response.active,
+          stoppedAppIds: stoppedInstanceIds,
+          remote: Boolean(explicitPeerId),
+        });
+        if (decision.action === "focus") {
+          openInstance(decision.workspaceId || surfaceWorkspaceId, `${SURFACE_APP_ID_PREFIX}${decision.tabId}`);
+          return;
+        }
       }
       setBusyKey(`open:${item.id}`);
       setActionError(null);
       try {
-        let appId = item.instances[0]?.appId ?? null;
-        let targetWorkspaceId = item.instances[0]?.workspaceId ?? item.workspaceId;
+        const launchWorkspaceId = surfaceTarget
+          ? mux.activeWorkspaceId || item.workspaceId || generalWsId
+          : item.workspaceId;
+        let appId = surfaceTarget ? null : (item.instances[0]?.appId ?? null);
+        let targetWorkspaceId = surfaceTarget
+          ? launchWorkspaceId
+          : (item.instances[0]?.workspaceId ?? item.workspaceId);
         if (!appId && item.slug) {
           try {
             let launched: ActiveAppInstance;
@@ -382,7 +405,7 @@ export function StoreAppsTab({
               launched = await resolveWorkspaceAppsClient(explicitPeerId).launch(
                 item.slug,
                 item.bundledByPlugin || item.core ? { kind: "general" } : undefined,
-                item.workspaceId || undefined,
+                launchWorkspaceId || undefined,
               );
             } else {
               const launchBody: Record<string, unknown> = {
@@ -390,15 +413,14 @@ export function StoreAppsTab({
               };
               if (item.bundledByPlugin || item.core) {
                 launchBody.scope = { kind: "general" };
-                if (item.workspaceId) launchBody.workspace_id = item.workspaceId;
+                if (launchWorkspaceId) launchBody.workspace_id = launchWorkspaceId;
               } else {
                 launchBody.workspace_id = item.workspaceId;
               }
               launched = await webJson<ActiveAppInstance>("POST", "/api/apps/launch", launchBody);
             }
             appId = launched.app_id;
-            const generalWsId = mux.workspaces.find((ws) => ws.protected)?.id ?? "";
-            targetWorkspaceId = launched.workspace_id || item.workspaceId || generalWsId;
+            targetWorkspaceId = launched.workspace_id || launchWorkspaceId || generalWsId;
           } catch (err) {
             const conflict = parseAppAlreadyRunningError(err);
             if (conflict) appId = conflict.app_id;
@@ -421,7 +443,7 @@ export function StoreAppsTab({
         setBusyKey(null);
       }
     },
-    [data, explicitPeerId, mux.workspaces, onSelectId, openInstance],
+    [data, explicitPeerId, mux.activeWorkspaceId, mux.tabs, mux.workspaces, onSelectId, openInstance, stoppedInstanceIds],
   );
 
   const stopInstance = useCallback(

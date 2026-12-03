@@ -318,6 +318,23 @@ describe("summarizeWorkspaceAppState and buildWorkspaceAppAskMessage", () => {
     expect(huge!.endsWith("…")).toBe(true);
   });
 
+  it("excludes host-injected theme and --ct-* keys so app fields fit within the summary budget", () => {
+    const themeVars = Object.fromEntries(
+      Array.from({ length: 30 }, (_, index) => [`--ct-token-${index}`, `#${String(index).padStart(6, "0")}`]),
+    );
+    const summary = summarizeWorkspaceAppState({
+      theme: { name: "tokyo-night", vars: themeVars },
+      vars: themeVars,
+      "--ct-bg": "#0d1117",
+      uiTheme: { mode: "dark", vars: themeVars },
+      ui: { theme: { mode: "dark", vars: themeVars }, "ui theme": "dark" },
+      project: "audio-studio-demo",
+      revision: 12,
+    });
+    expect(summary).toBe('{"project":"audio-studio-demo","revision":12}');
+    expect(summarizeWorkspaceAppState({ theme: { vars: themeVars }, "--ct-fg": "#fff" })).toBeNull();
+  });
+
   it("builds a message with attachment tag, app identity, state, bounds, elements, and verbatim question", () => {
     const question = "Why is the waveform clipped here?\nLine 2 with <raw> & \"quotes\"";
     const msg = buildWorkspaceAppAskMessage({

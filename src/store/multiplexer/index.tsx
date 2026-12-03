@@ -78,6 +78,7 @@ import { clearPeerRemoteChatFailures, remoteChatPeer, resetRemoteChatStatus } fr
 import { useMeshPeerProjection, type PairedRoster } from "./useMeshPeerProjection";
 import { useMuxNotificationActions } from "./useMuxNotificationActions";
 import { useRemoteAttachments } from "./useRemoteAttachments";
+import { hasObservedRemoteViewer } from "./pairedWorkspaceProjection";
 import { resumeRemoteOutputStreams } from "../../lib/outputStream";
 import { resumeRemoteTabEvents } from "../../lib/remoteTabEvents";
 import type { PeerEvent } from "../../lib/peerEventRail";
@@ -1047,8 +1048,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   // tab may lag local state, so fall back to an authoritative snapshot.
   const selectTabByTab = useCallback(async (workspaceId: string, requestedTabId: string) => {
     if (requestedTabId.startsWith("mesh:")) {
-      if (stateRef.current.tabs[requestedTabId] || pairedInventoryRef.current.generals.some(peer =>
-        peer.sessions.some(session => session.viewerId === requestedTabId))) setActiveTab(workspaceId, requestedTabId);
+      const { generals, peerWorkspaces } = pairedInventoryRef.current;
+      if (stateRef.current.tabs[requestedTabId] || hasObservedRemoteViewer(generals, peerWorkspaces, requestedTabId)) setActiveTab(workspaceId, requestedTabId);
       return;
     }
     const findTab = (s: MultiplexerState) =>

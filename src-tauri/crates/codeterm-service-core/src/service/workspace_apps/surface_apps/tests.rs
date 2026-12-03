@@ -84,23 +84,28 @@ fn duplicate_surface_ids_across_plugins_disambiguate_slugs() {
     );
 }
 
+fn open_browser_tab(
+    tab_id: &str,
+    workspace_id: &str,
+    owner_tab_id: Option<&str>,
+    last_active_at_ms: u64,
+) -> OpenSurfaceTab {
+    OpenSurfaceTab {
+        tab_id: tab_id.to_string(),
+        workspace_id: workspace_id.to_string(),
+        plugin_id: "browser".to_string(),
+        surface_id: "browser".to_string(),
+        owner_tab_id: owner_tab_id.map(str::to_string),
+        last_active_at_ms,
+        closed: false,
+    }
+}
+
 #[test]
 fn decide_surface_open_reuses_agent_owned_tab_only_for_that_agent() {
     let open = vec![
-        OpenSurfaceTab {
-            tab_id: "surf-owner".to_string(),
-            workspace_id: "ws-1".to_string(),
-            plugin_id: "browser".to_string(),
-            surface_id: "browser".to_string(),
-            owner_tab_id: None,
-        },
-        OpenSurfaceTab {
-            tab_id: "surf-agent-a".to_string(),
-            workspace_id: "ws-1".to_string(),
-            plugin_id: "browser".to_string(),
-            surface_id: "browser".to_string(),
-            owner_tab_id: Some("agent-a".to_string()),
-        },
+        open_browser_tab("surf-owner", "ws-1", None, 100),
+        open_browser_tab("surf-agent-a", "ws-1", Some("agent-a"), 200),
     ];
 
     assert_eq!(
@@ -117,32 +122,63 @@ fn decide_surface_open_reuses_agent_owned_tab_only_for_that_agent() {
 
 #[test]
 fn decide_surface_open_reuses_unowned_tab_per_workspace_for_owner() {
-    let open = vec![
-        OpenSurfaceTab {
-            tab_id: "surf-agent".to_string(),
-            workspace_id: "ws-1".to_string(),
-            plugin_id: "browser".to_string(),
-            surface_id: "browser".to_string(),
-            owner_tab_id: Some("agent-a".to_string()),
-        },
-        OpenSurfaceTab {
-            tab_id: "surf-ws1".to_string(),
-            workspace_id: "ws-1".to_string(),
-            plugin_id: "browser".to_string(),
-            surface_id: "browser".to_string(),
-            owner_tab_id: None,
-        },
-    ];
-
     assert_eq!(
-        decide_surface_open(&open, "browser", "browser", None, "ws-1"),
+        decide_surface_open(&[], "browser", "browser", None, "ws-1"),
+        SurfaceOpenDecision::OpenNew
+    );
+
+    let unowned = vec![open_browser_tab("surf-ws1", "ws-1", None, 100)];
+    assert_eq!(
+        decide_surface_open(&unowned, "browser", "browser", None, "ws-1"),
         SurfaceOpenDecision::Reuse {
             tab_id: "surf-ws1".to_string(),
         }
     );
     assert_eq!(
-        decide_surface_open(&open, "browser", "browser", None, "ws-2"),
+        decide_surface_open(&unowned, "browser", "browser", None, "ws-2"),
         SurfaceOpenDecision::OpenNew
+    );
+}
+
+#[test]
+fn decide_surface_open_owner_focuses_agent_owned_most_recent_and_ignores_closed() {
+    let agent_only = vec![open_browser_tab("surf-agent", "ws-1", Some("agent-a"), 250)];
+    assert_eq!(
+        decide_surface_open(&agent_only, "browser", "browser", None, "ws-1"),
+        SurfaceOpenDecision::Reuse {
+            tab_id: "surf-agent".to_string(),
+        }
+    );
+
+    let several = vec![
+        open_browser_tab("surf-old", "ws-1", None, 100),
+        open_browser_tab("surf-newest-agent", "ws-1", Some("agent-a"), 500),
+        open_browser_tab("surf-mid-agent", "ws-1", Some("agent-b"), 300),
+    ];
+    assert_eq!(
+        decide_surface_open(&several, "browser", "browser", None, "ws-1"),
+        SurfaceOpenDecision::Reuse {
+            tab_id: "surf-newest-agent".to_string(),
+        }
+    );
+
+    let mut closed = open_browser_tab("surf-closed", "ws-1", None, 999);
+    closed.closed = true;
+    assert_eq!(
+        decide_surface_open(&[closed.clone()], "browser", "browser", None, "ws-1"),
+        SurfaceOpenDecision::OpenNew
+    );
+    assert_eq!(
+        decide_surface_open(
+            &[closed, open_browser_tab("surf-live", "ws-1", None, 100)],
+            "browser",
+            "browser",
+            None,
+            "ws-1",
+        ),
+        SurfaceOpenDecision::Reuse {
+            tab_id: "surf-live".to_string(),
+        }
     );
 }
 
@@ -154,6 +190,8 @@ fn decide_surface_open_ignores_different_plugin_or_surface_id() {
         plugin_id: "other".to_string(),
         surface_id: "browser".to_string(),
         owner_tab_id: None,
+        last_active_at_ms: 100,
+        closed: false,
     }];
     assert_eq!(
         decide_surface_open(&open, "browser", "browser", None, "ws-1"),

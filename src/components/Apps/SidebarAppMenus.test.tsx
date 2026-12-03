@@ -424,4 +424,97 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     expect(document.querySelector('[data-testid="app-menu-copy-url"]')).toBeNull();
     expect(document.querySelector('[data-testid="app-menu-stop-remove"]')).toBeNull();
   });
+
+  it("focuses the most recently active running browser tab (including agent-owned) instead of launching a new one", async () => {
+    const selectTabByTab = vi.fn().mockResolvedValue(undefined);
+    const launch = vi.fn();
+    __setWorkspaceAppsClientForTest({ launch });
+
+    const savedBrowser: SavedWorkspaceApp = {
+      id: "surface:browser:browser",
+      slug: "browser",
+      workspace_id: "ws-general",
+      title: "Browser",
+      description: "Live Chromium browser",
+      icon: "globe",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser" },
+      protocol_version: 1,
+      scope: { kind: "general" },
+      installed_scopes: [{ kind: "general" }],
+      bundled_by_plugin: "browser",
+      created_at: 0,
+      updated_at: 0,
+    };
+    const unownedOlder = makeActiveApp({
+      app_id: "surface:tab-browser-unowned",
+      slug: "browser",
+      workspace_id: "ws-general",
+      title: "Browser",
+      icon: "globe",
+      scope: { kind: "general" },
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-browser-unowned" },
+      serve_url: "",
+      controller_tab_id: null,
+      created_at: 1000,
+    });
+    const agentNewer = makeActiveApp({
+      app_id: "surface:tab-browser-agent",
+      slug: "browser",
+      workspace_id: "ws-general",
+      title: "Browser",
+      icon: "globe",
+      scope: { kind: "tab", tab_id: "agent-1" },
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-browser-agent" },
+      serve_url: "",
+      controller_tab_id: "agent-1",
+      created_at: 5000,
+    });
+
+    const muxActions = { selectTabByTab } as unknown as MultiplexerActionsContextType;
+    const host = await renderNode(
+      <MultiplexerActionsContext.Provider value={muxActions}>
+        <ScopedAppsSidebarSection
+          scope={{ kind: "general" }}
+          workspaceId="ws-general"
+          sectionLabel="Apps"
+          active={[]}
+          saved={[savedBrowser]}
+          allActive={[agentNewer]}
+          testId="general-apps-section"
+        />
+      </MultiplexerActionsContext.Provider>,
+    );
+
+    const rowBtn = host.querySelector<HTMLButtonElement>('[data-app-slug="browser"] .scoped-app-row-main');
+    await act(async () => {
+      rowBtn?.click();
+      await Promise.resolve();
+    });
+    expect(selectTabByTab).toHaveBeenCalledExactlyOnceWith("ws-general", "tab-browser-agent");
+    expect(launch).not.toHaveBeenCalled();
+
+    // When both unowned and agent-owned exist, click focuses the most recently active one.
+    selectTabByTab.mockClear();
+    await renderNode(
+      <MultiplexerActionsContext.Provider value={muxActions}>
+        <ScopedAppsSidebarSection
+          scope={{ kind: "general" }}
+          workspaceId="ws-general"
+          sectionLabel="Apps"
+          active={[unownedOlder]}
+          saved={[savedBrowser]}
+          allActive={[unownedOlder, agentNewer]}
+          testId="general-apps-section"
+        />
+      </MultiplexerActionsContext.Provider>,
+    );
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-app-slug="browser"] .scoped-app-row-main')?.click();
+      await Promise.resolve();
+    });
+    expect(selectTabByTab).toHaveBeenCalledExactlyOnceWith("ws-general", "tab-browser-agent");
+    expect(launch).not.toHaveBeenCalled();
+  });
 });

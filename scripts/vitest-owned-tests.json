@@ -236,6 +236,7 @@
   "src/components/Sidebar/surfaceAttachmentModel.test.ts",
   "src/components/Sidebar/SurfaceAttachments.test.tsx",
   "src/lib/surfaceActivity.test.ts",
+  "src/lib/surfaceAppOpenDecision.test.ts",
   "src/lib/surfaceControlStore.test.tsx",
   "src/components/Surface/surfaceIcon.test.ts",
   "src/components/CrashReportToast.test.tsx",

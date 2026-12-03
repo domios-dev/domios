@@ -28,6 +28,7 @@ import {
   applyWorkspaceAppOrder,
   filterAppsByScope,
   resolveAppScope,
+  surfaceTabIdFromAppId,
   useAllApps,
   useWorkspaceAppsOrder,
   useWorkspaceAppsSelection,
@@ -35,6 +36,7 @@ import {
   type ActiveAppInstance,
   type SavedWorkspaceApp,
 } from "../../lib/workspaceApps";
+import { surfaceFocusTabId } from "../../lib/surfaceAppOpenDecision";
 import { APP_PREFIX, SortableRow, TAB_PREFIX } from "./sortable";
 import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
 import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
@@ -274,9 +276,17 @@ export function WorkspaceBrowseSection({
               sectionLabel={teamAppsLabel}
               active={teamApps.active}
               saved={EMPTY_SAVED_APPS}
+              allActive={activeApps}
               touchMode={touchMode}
               testId="team-apps-section"
-              onOpenApp={(wsId, appId) => workspaceAppsSelectionStore.openApp(wsId, appId, peerId)}
+              onOpenApp={(wsId, appId) => {
+                const surfaceTabId = surfaceTabIdFromAppId(appId);
+                if (surfaceTabId) {
+                  onSelectViewer(surfaceFocusTabId(surfaceTabId, peerId));
+                  return;
+                }
+                workspaceAppsSelectionStore.openApp(wsId, appId, peerId);
+              }}
             />
           ) : undefined}
           appDropScope={team && !foreign && remoteOnline ? { kind: "team", team_id: team.id } : undefined}
