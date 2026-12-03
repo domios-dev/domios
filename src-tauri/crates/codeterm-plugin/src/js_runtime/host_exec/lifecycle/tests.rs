@@ -1,0 +1,294 @@
+use super::*;
+use crate::js_runtime::host_api::PluginSandbox;
+use crate::js_runtime::PROCESS_TEST_LOCK as TEST_LOCK;
+
+fn entry(
+    job_id: &str,
+    plugin_id: &str,
+    detached: bool,
+    scoped: bool,
+    invocation: Option<&str>,
+    vm_instance: Option<&str>,
+) -> ExecOwnership {
+    ExecOwnership {
+        job_id: job_id.into(),
+        plugin_id: plugin_id.into(),
+        detached,
+        scoped,
+        invocation: invocation.map(str::to_owned),
+        vm_instance: vm_instance.map(str::to_owned),
+    }
+}
+
+#[test]
+fn exec_close_selects_own_foreground_and_detached_and_refuses_foreign() {
+    let entries = vec![
+        entry("fg-a", "plugin-a", false, false, None, Some("vm-1")),
+        entry("det-a", "plugin-a", true, false, None, Some("vm-1")),
+        entry("det-b", "plugin-b", true, false, None, Some("vm-2")),
+    ];
+
+    assert_eq!(
+        select_execs_to_close(
+            &entries,
+            &CloseTarget::Job {
+                plugin_id: "plugin-a".into(),
+                job_id: "det-a".into(),
+                invocation: Some("cancel-invocation".into()),
+            }
+        ),
+        vec!["det-a"]
+    );
+    assert_eq!(
+        select_execs_to_close(
+            &entries,
+            &CloseTarget::Job {
+                plugin_id: "plugin-a".into(),
+                job_id: "fg-a".into(),
+                invocation: None,
+            }
+        ),
+        vec!["fg-a"]
+    );
+    assert!(select_execs_to_close(
+        &entries,
+        &CloseTarget::Job {
+            plugin_id: "plugin-a".into(),
+            job_id: "det-b".into(),
+            invocation: None,
+        }
+    )
+    .is_empty());
+}
+
+#[test]
+fn exec_close_enforces_bound_invocation_while_allowing_unbound_detached_close() {
+    let entries = vec![
+        entry("bound", "plugin-a", false, true, Some("inv-1"), Some("vm-1")),
+        entry("detached", "plugin-a", true, false, None, Some("vm-1")),
+    ];
+
+    assert!(select_execs_to_close(
+        &entries,
+        &CloseTarget::Job {
+            plugin_id: "plugin-a".into(),
+            job_id: "bound".into(),
+            invocation: Some("inv-2".into()),
+        }
+    )
+    .is_empty());
+    assert_eq!(
+        select_execs_to_close(
+            &entries,
+            &CloseTarget::Job {
+                plugin_id: "plugin-a".into(),
+                job_id: "bound".into(),
+                invocation: Some("inv-1".into()),
+            }
+        ),
+        vec!["bound"]
+    );
+    assert_eq!(
+        select_execs_to_close(
+            &entries,
+            &CloseTarget::Job {
+                plugin_id: "plugin-a".into(),
+                job_id: "detached".into(),
+                invocation: Some("inv-2".into()),
+            }
+        ),
+        vec!["detached"]
+    );
+}
+
+#[test]
+fn plugin_unload_selects_all_owned_foreground_and_detached_execs_only() {
+    let entries = vec![
+        entry("fg-a", "plugin-a", false, false, None, Some("vm-1")),
+        entry("det-a", "plugin-a", true, false, None, Some("vm-1")),
+        entry("scoped-a", "plugin-a", false, true, Some("inv-1"), Some("vm-1")),
+        entry("det-b", "plugin-b", true, false, None, Some("vm-2")),
+    ];
+
+    let selected = select_execs_to_close(
+        &entries,
+        &CloseTarget::Plugin {
+            plugin_id: "plugin-a".into(),
+            vm_instance: None,
+        },
+    );
+    assert_eq!(selected, vec!["fg-a", "det-a"]);
+}
+
+#[test]
+fn vm_drop_selects_only_matching_vm_instance_and_unbound_jobs_sparing_reloaded_vm() {
+    let entries = vec![
+        entry("old-det", "telegram", true, false, None, Some("vm-1")),
+        entry("new-det", "telegram", true, false, None, Some("vm-2")),
+        entry("unbound", "telegram", false, false, None, None),
+        entry("other", "other", true, false, None, Some("vm-1")),
+    ];
+
+    let selected = select_execs_to_close(
+        &entries,
+        &CloseTarget::Plugin {
+            plugin_id: "telegram".into(),
+            vm_instance: Some("vm-1".into()),
+        },
+    );
+    assert_eq!(selected, vec!["old-det", "unbound"]);
+}
+
+#[test]
+fn daemon_shutdown_selects_every_exec_across_all_plugins() {
+    let entries = vec![
+        entry("fg-a", "plugin-a", false, false, None, Some("vm-1")),
+        entry("det-a", "plugin-a", true, false, None, Some("vm-1")),
+        entry("scoped-a", "plugin-a", false, true, Some("inv-1"), Some("vm-1")),
+        entry("det-b", "plugin-b", true, false, None, Some("vm-2")),
+    ];
+
+    assert_eq!(
+        select_execs_to_close(&entries, &CloseTarget::All),
+        vec!["fg-a", "det-a", "scoped-a", "det-b"]
+    );
+}
+
+#[test]
+fn settings_and_config_disable_detectors_match_explicit_false_only() {
+    assert!(settings_disables_plugin(r#"{"enabled":false}"#));
+    assert!(!settings_disables_plugin(r#"{"enabled":true}"#));
+    assert!(!settings_disables_plugin(r#"{}"#));
+    assert!(!settings_disables_plugin("null"));
+
+    let before = HashMap::from([
+        ("a".into(), serde_json::json!({"enabled": true})),
+        ("b".into(), serde_json::json!({"enabled": false})),
+    ]);
+    let after = HashMap::from([
+        ("a".into(), serde_json::json!({"enabled": false})),
+        ("b".into(), serde_json::json!({"enabled": false})),
+        ("c".into(), serde_json::json!({"enabled": false})),
+        ("d".into(), serde_json::json!({"enabled": true})),
+    ]);
+    assert_eq!(disabled_plugin_ids(&before, &after), vec!["a", "c"]);
+}
+
+fn detached_sleep_opts() -> serde_json::Value {
+    #[cfg(windows)]
+    {
+        serde_json::json!({
+            "bin": "powershell",
+            "args": [
+                "-NoProfile",
+                "-Command",
+                "$null = ([System.Threading.ManualResetEvent]::new($false)).WaitOne()"
+            ],
+            "detach": true,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        serde_json::json!({
+            "bin": "sh",
+            "args": ["-c", "tail -f /dev/null"],
+            "detach": true,
+        })
+    }
+}
+
+fn wait_detached_started(plugin_id: &str, job_id: &str) -> serde_json::Value {
+    match super::super::wait_json(plugin_id, job_id) {
+        super::super::WaitResult::Completed(raw) => serde_json::from_str(&raw).unwrap(),
+        super::super::WaitResult::TimedOut => panic!("detached start timed out"),
+    }
+}
+
+#[test]
+fn detached_exec_close_works_even_after_poll_removes_job_entry() {
+    let _guard = TEST_LOCK.lock();
+    super::super::EXEC_JOBS.lock().clear();
+    clear_detached();
+    let plugin = "detached-close-fixture";
+    let sandbox = Arc::new(PluginSandbox::unrestricted().with_identity(plugin));
+    sandbox.set_vm_instance("vm-close");
+    let started: serde_json::Value = serde_json::from_str(&super::super::start_with_host_env(
+        plugin,
+        &detached_sleep_opts().to_string(),
+        &HashMap::new(),
+        sandbox,
+    ))
+    .unwrap();
+    let job_id = started["jobId"].as_str().expect("job id");
+
+    let done = wait_detached_started(plugin, job_id);
+    assert_eq!(done["code"], 0, "{done}");
+    assert!(done["pid"].as_u64().is_some(), "detached pid must survive poll: {done}");
+    assert_eq!(super::super::plugin_job_count(plugin), 0);
+    assert_eq!(detached_count(plugin), 1);
+
+    // Foreign plugin cannot close it.
+    super::super::close_owned("other-plugin", job_id);
+    assert_eq!(detached_count(plugin), 1);
+
+    // Owner plugin closes it even after poll consumed EXEC_JOBS.
+    super::super::close_owned(plugin, job_id);
+    assert_eq!(detached_count(plugin), 0);
+}
+
+#[test]
+fn plugin_unload_vm_drop_and_shutdown_close_owned_detached_execs() {
+    let _guard = TEST_LOCK.lock();
+    super::super::EXEC_JOBS.lock().clear();
+    clear_detached();
+
+    let sb_a1 = Arc::new(PluginSandbox::unrestricted().with_identity("plugin-a"));
+    sb_a1.set_vm_instance("vm-a1");
+    let job_a1: serde_json::Value = serde_json::from_str(&super::super::start_with_host_env(
+        "plugin-a",
+        &detached_sleep_opts().to_string(),
+        &HashMap::new(),
+        sb_a1,
+    ))
+    .unwrap();
+    let _ = wait_detached_started("plugin-a", job_a1["jobId"].as_str().unwrap());
+
+    let sb_b = Arc::new(PluginSandbox::unrestricted().with_identity("plugin-b"));
+    sb_b.set_vm_instance("vm-b1");
+    let job_b: serde_json::Value = serde_json::from_str(&super::super::start_with_host_env(
+        "plugin-b",
+        &detached_sleep_opts().to_string(),
+        &HashMap::new(),
+        sb_b,
+    ))
+    .unwrap();
+    let _ = wait_detached_started("plugin-b", job_b["jobId"].as_str().unwrap());
+
+    assert_eq!(detached_count("plugin-a"), 1);
+    assert_eq!(detached_count("plugin-b"), 1);
+
+    // Unload/reload plugin-a closes plugin-a only.
+    super::super::drop_plugin_jobs("plugin-a");
+    assert_eq!(detached_count("plugin-a"), 0);
+    assert_eq!(detached_count("plugin-b"), 1);
+
+    // Reloaded plugin-a VM starts a new detached exec; dropping superseded vm-a1 spares vm-a2.
+    let sb_a2 = Arc::new(PluginSandbox::unrestricted().with_identity("plugin-a"));
+    sb_a2.set_vm_instance("vm-a2");
+    let job_a2: serde_json::Value = serde_json::from_str(&super::super::start_with_host_env(
+        "plugin-a",
+        &detached_sleep_opts().to_string(),
+        &HashMap::new(),
+        sb_a2,
+    ))
+    .unwrap();
+    let _ = wait_detached_started("plugin-a", job_a2["jobId"].as_str().unwrap());
+    super::super::drop_vm_jobs("plugin-a", "vm-a1");
+    assert_eq!(detached_count("plugin-a"), 1);
+
+    // Daemon shutdown closes every remaining plugin exec.
+    let closed = super::super::shutdown_all();
+    assert_eq!(closed, 2);
+    assert_eq!(detached_count("plugin-a"), 0);
+    assert_eq!(detached_count("plugin-b"), 0);
+}

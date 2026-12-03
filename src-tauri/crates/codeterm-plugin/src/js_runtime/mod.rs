@@ -52,6 +52,9 @@ pub use decision_model::JsDecisionModel;
 pub use event_source::JsEventSource;
 pub use glance::JsGlanceProvider;
 pub use host_api::sqlite::{lease_plugin_sqlite, PluginSqliteLease};
+pub use host_exec::{
+    close_plugin_execs, disabled_plugin_ids, shutdown_all as shutdown_plugin_execs,
+};
 pub use transcriber::JsTranscriber;
 pub use view::JsViewProvider;
 pub use webhook::JsWebhookReceiver;

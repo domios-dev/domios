@@ -274,6 +274,7 @@ impl CapabilityRegistries {
 
     fn deregister_common(&self, id: &str) {
         super::host_transfer::deactivate(id);
+        super::host_exec::drop_plugin_jobs(id);
         crate::media_delivery::revoke_plugin(id);
         self.decision_model.unregister(id);
         self.transcribe.unregister(id);

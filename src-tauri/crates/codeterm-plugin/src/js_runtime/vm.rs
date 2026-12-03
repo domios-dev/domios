@@ -350,6 +350,8 @@ impl PluginVm {
                     .and_then(|value| value.as_str())
                     .map(str::to_owned)
             });
+        let runtime_identity = uuid::Uuid::new_v4().simple().to_string();
+        sandbox.set_vm_instance(&runtime_identity);
         Ok(Self {
             connection: Mutex::new(connection::ConnectionSnapshot::default()),
             bundle_access: crate::bundle_access::BundleAccess::for_plugin(plugin_id),
@@ -366,7 +368,7 @@ impl PluginVm {
             }),
             sandbox,
             plugin_id: plugin_id.to_string(),
-            runtime_identity: uuid::Uuid::new_v4().simple().to_string(),
+            runtime_identity,
             cli_binary,
             binary_digest: binary_digest::BinaryDigestCache::default(),
             bundle_dir: None,
@@ -455,9 +457,13 @@ impl PluginVm {
     /// Re-stamp the plugin's settings into the existing sandbox without rebuilding the
     /// VM, so a config-only reload preserves in-memory state (open chatBackend sessions).
     pub fn reload_settings(&self, settings_json: String) {
+        let disabled = super::host_exec::settings_disables_plugin(&settings_json);
         self.sandbox.set_settings(settings_json);
         self.dictation_generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        if disabled {
+            super::host_exec::drop_plugin_jobs(self.sandbox.plugin_id());
+        }
     }
 
     /// Re-load the plugin from a fresh source string. Used by the
@@ -506,6 +512,7 @@ impl PluginVm {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         drop(inner);
         *self.runtime_inner.lock() = None;
+        super::host_exec::drop_plugin_jobs(self.sandbox.plugin_id());
         super::host_api::sqlite::drop_plugin_connections(self.sandbox.plugin_id());
         Ok(())
     }
@@ -517,7 +524,7 @@ impl Drop for PluginVm {
         // The sandbox's id, not the VM's: that is what `host.exec`/`host.fetch`
         // keyed the jobs by when the plugin started them.
         super::host_net::drop_plugin_jobs(self.sandbox.plugin_id());
-        super::host_exec::drop_plugin_jobs(self.sandbox.plugin_id());
+        super::host_exec::drop_vm_jobs(self.sandbox.plugin_id(), &self.runtime_identity);
         super::host_api::sqlite::drop_plugin_connections(self.sandbox.plugin_id());
     }
 }

@@ -112,6 +112,7 @@ use std::time::Instant;
 
 fn reset_exec_jobs() {
     EXEC_JOBS.lock().clear();
+    lifecycle::clear_detached();
 }
 
 fn print_hello_opts() -> serde_json::Value {
