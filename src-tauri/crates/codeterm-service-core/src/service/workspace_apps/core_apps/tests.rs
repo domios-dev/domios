@@ -6,8 +6,8 @@ use super::*;
 use crate::multiplexer::state::MultiplexerState;
 use crate::service::test_fixture::ServiceFixture;
 use crate::service::workspace_apps::types::{
-    ForkWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest,
-    SaveWorkspaceAppRequest, UninstallWorkspaceAppRequest,
+    ForkWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
+    OpenWorkspaceAppRequest, SaveWorkspaceAppRequest, UninstallWorkspaceAppRequest,
 };
 use codeterm_types::team::Team;
 
@@ -259,7 +259,7 @@ fn core_apps_catalog_launch_all_scopes_and_live_transcript_preserved() {
 #[test]
 fn core_apps_refuse_in_place_mutations_and_fork_extracts_editable_local_copy() {
     let _guard = install_for_test(CORE_HASHES, &CORE_BUNDLE_ROOT);
-    let (fixture, _general_tab, team_tab, _team_id) = setup_fixture_with_team();
+    let (fixture, general_tab, team_tab, _team_id) = setup_fixture_with_team();
     let registry = fixture.service.workspace_apps();
 
     let open_err = registry
@@ -318,7 +318,23 @@ fn core_apps_refuse_in_place_mutations_and_fork_extracts_editable_local_copy() {
         .unwrap_err();
     assert!(matches!(del_err, WorkspaceAppError::AppIsCore { .. }));
 
-    let uninst_err = registry
+    let agent_uninst_err = registry
+        .uninstall(
+            &fixture.service,
+            Some(&general_tab),
+            UninstallWorkspaceAppRequest {
+                slug: "canvas".into(),
+                scope: AppScope::General,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        agent_uninst_err,
+        WorkspaceAppError::AppIsCore { .. }
+    ));
+
+    // Owner scope removal hides Canvas from General without deleting it; install brings it back.
+    let hidden = registry
         .uninstall(
             &fixture.service,
             None,
@@ -327,8 +343,19 @@ fn core_apps_refuse_in_place_mutations_and_fork_extracts_editable_local_copy() {
                 scope: AppScope::General,
             },
         )
-        .unwrap_err();
-    assert!(matches!(uninst_err, WorkspaceAppError::AppIsCore { .. }));
+        .expect("owner removes canvas from general");
+    assert!(hidden.installed_scopes.is_empty());
+    let restored = registry
+        .install(
+            &fixture.service,
+            None,
+            InstallWorkspaceAppRequest {
+                slug: "canvas".into(),
+                scope: AppScope::General,
+            },
+        )
+        .expect("owner re-adds canvas to general");
+    assert_eq!(restored.installed_scopes, vec![AppScope::General]);
 
     // Fork extracts into <data_dir>/apps/<new-slug>/ even without workspace cwd.
     let forked = registry

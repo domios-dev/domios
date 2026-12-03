@@ -230,7 +230,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     expect(document.querySelector('[data-testid="app-menu-delete"]')).toBeNull();
     const removeItem = document.querySelector<HTMLButtonElement>('[data-testid="app-menu-remove"]');
     expect(removeItem?.textContent?.trim()).toBe("Remove from Team");
-    expect(removeItem?.getAttribute("data-danger")).toBe("true");
+    expect(removeItem?.getAttribute("data-danger")).toBeNull();
     await act(async () => {
       removeItem?.click();
       await Promise.resolve();
@@ -380,7 +380,9 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     );
     await openMenuTrigger(savedTrigger);
     expect(document.querySelector('[data-testid="app-menu-launch"]')?.textContent).toContain("Open");
-    expect(document.querySelector('[data-testid="app-menu-remove"]')).toBeNull();
+    const savedBrowserRemove = document.querySelector<HTMLButtonElement>('[data-testid="app-menu-remove"]');
+    expect(savedBrowserRemove?.textContent?.trim()).toBe("Remove from General");
+    expect(savedBrowserRemove?.getAttribute("data-danger")).toBeNull();
     await act(async () => {
       document.querySelector<HTMLButtonElement>('[data-testid="app-menu-launch"]')?.click();
       await Promise.resolve();
@@ -389,7 +391,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     expect(launch).toHaveBeenCalledWith("browser", { kind: "general" }, "ws-general");
     expect(selectTabByTab).toHaveBeenCalledWith("ws-general", "tab-browser-1");
 
-    // Re-render as running surface app: menu exposes Open + Stop only, no iframe actions.
+    // Re-render as running surface app: menu exposes Open, plain Remove from General, and Stop; no iframe actions or Stop-and-remove.
     await renderNode(
       <MultiplexerActionsContext.Provider value={muxActions}>
         <ScopedAppsSidebarSection
@@ -417,6 +419,9 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     );
     await openMenuTrigger(runningTrigger);
     expect(document.querySelector('[data-testid="app-menu-open"]')).not.toBeNull();
+    const runningBrowserRemove = document.querySelector<HTMLButtonElement>('[data-testid="app-menu-remove"]');
+    expect(runningBrowserRemove?.textContent?.trim()).toBe("Remove from General");
+    expect(runningBrowserRemove?.getAttribute("data-danger")).toBeNull();
     expect(document.querySelector('[data-testid="app-menu-stop"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="app-menu-split"]')).toBeNull();
     expect(document.querySelector('[data-testid="app-menu-popout"]')).toBeNull();

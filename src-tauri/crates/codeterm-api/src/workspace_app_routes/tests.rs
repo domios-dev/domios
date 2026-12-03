@@ -978,6 +978,7 @@ async fn core_app_routes_expose_core_origin_refuse_mutations_403_and_fork_extrac
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(body["error"], "app_is_core");
 
+    // Owner scope removal hides Canvas from General without deleting it, and install restores it.
     let (status, body) = send_json(
         &h.state,
         Method::POST,
@@ -986,8 +987,34 @@ async fn core_app_routes_expose_core_origin_refuse_mutations_403_and_fork_extrac
         Some(json!({ "slug": "canvas", "scope": { "kind": "general" } })),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(body["error"], "app_is_core");
+    assert_eq!(status, StatusCode::OK, "owner scope remove failed: {body}");
+    assert_eq!(body["installed_scopes"], json!([]));
+
+    let (status, gen_list) = send_json(
+        &h.state,
+        Method::GET,
+        "/api/apps?scope=general",
+        Some(OWNER_TOKEN),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!gen_list["saved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|app| app["slug"] == "canvas"));
+
+    let (status, restored) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/install",
+        Some(OWNER_TOKEN),
+        Some(json!({ "slug": "canvas", "scope": { "kind": "general" } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "owner re-add failed: {restored}");
+    assert_eq!(restored["installed_scopes"], json!([{ "kind": "general" }]));
 
     // Fork extracts an editable local copy with forked_from provenance.
     let (status, forked) = send_json(

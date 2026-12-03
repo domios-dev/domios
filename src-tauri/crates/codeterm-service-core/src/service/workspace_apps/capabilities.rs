@@ -52,12 +52,12 @@ pub fn is_scope_visible(scope: &AppScope, visibility: &CallerScopeVisibility) ->
     }
 }
 
-fn effective_visible_scopes(
+pub(crate) fn effective_visible_scopes(
     saved: &SavedWorkspaceApp,
     visibility: &CallerScopeVisibility,
 ) -> Vec<String> {
     let mut scopes = Vec::new();
-    for scope in std::iter::once(&saved.scope).chain(saved.installed_scopes.iter()) {
+    for scope in super::scope::effective_installed_scopes(saved) {
         if !is_scope_visible(scope, visibility) {
             continue;
         }

@@ -14,7 +14,6 @@ import {
   sidebarAppRowAriaLabel,
   sidebarAppsGroupSummary,
   sidebarScopeRemoveLabel,
-  sidebarScopeStopAndRemoveLabel,
 } from "./workspaceAppsSidebarModel";
 import {
   isSurfaceWorkspaceApp,
@@ -223,9 +222,6 @@ describe("workspaceAppsSidebarModel", () => {
     expect(sidebarScopeRemoveLabel(team1)).toBe("Remove from Team");
     expect(sidebarScopeRemoveLabel(general)).toBe("Remove from General");
     expect(sidebarScopeRemoveLabel(agentTab)).toBeNull();
-    expect(sidebarScopeStopAndRemoveLabel(team1)).toBe("Stop and remove from Team");
-    expect(sidebarScopeStopAndRemoveLabel(general)).toBe("Stop and remove from General");
-    expect(sidebarScopeStopAndRemoveLabel(agentTab)).toBeNull();
 
     expect(
       canRemoveAppFromScope({ scope: team1, slug: "office", installedInScope: true }),
@@ -233,6 +229,18 @@ describe("workspaceAppsSidebarModel", () => {
     expect(
       canRemoveAppFromScope({ scope: general, slug: "office", installedInScope: true }),
     ).toBe(true);
+    expect(
+      canRemoveAppFromScope({ scope: general, slug: "canvas", sourceKind: "core", installedInScope: true }),
+    ).toBe(true);
+    expect(
+      canRemoveAppFromScope({ scope: general, slug: "browser", bundledByPlugin: "browser", isSurface: true, sourceKind: "surface", installedInScope: true }),
+    ).toBe(true);
+    expect(
+      canRemoveAppFromScope({ scope: general, slug: "bitwarden", bundledByPlugin: "bitwarden", sourceKind: "dir", installedInScope: true }),
+    ).toBe(true);
+    expect(
+      canRemoveAppFromScope({ scope: general, slug: "live-transcript", sourceKind: "builtin", installedInScope: true }),
+    ).toBe(false);
     expect(
       canRemoveAppFromScope({ scope: team1, slug: "office", bundledByTeam: "team-1", installedInScope: true }),
     ).toBe(false);
@@ -260,7 +268,7 @@ describe("workspaceAppsSidebarModel", () => {
     expect(findRunningInstanceInScope([running], null, agentTab)).toBeNull();
   });
 
-  it("keeps native surface apps in General launcher, non-removable, and out of agent app attachments", () => {
+  it("keeps native surface apps in General launcher, removable from scope, and out of agent app attachments", () => {
     const savedBrowser = makeSaved({
       id: "surface:browser:browser",
       slug: "browser",
@@ -304,9 +312,10 @@ describe("workspaceAppsSidebarModel", () => {
         slug: "browser",
         bundledByPlugin: "browser",
         isSurface: true,
+        sourceKind: "surface",
         installedInScope: true,
       }),
-    ).toBe(false);
+    ).toBe(true);
 
     const partitioned = partitionWorkspaceAppsByController([agentBrowser], new Set(["tab-gen"]));
     expect(partitioned.boundByTab.size).toBe(0);

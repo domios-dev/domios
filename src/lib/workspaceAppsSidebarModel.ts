@@ -4,6 +4,7 @@ import {
   type ActiveAppInstance,
   type AppScope,
   type SavedWorkspaceApp,
+  type WorkspaceAppSource,
 } from "./workspaceAppsTypes";
 
 export type SidebarAppRowState = "running" | "starting" | "stopping" | "stopped";
@@ -286,8 +287,8 @@ export function canRemoveAppFromScope({
   peerId,
   slug,
   bundledByTeam,
-  bundledByPlugin,
-  isSurface,
+  sourceKind,
+  isBuiltin,
   installedInScope,
 }: {
   scope: AppScope;
@@ -296,13 +297,15 @@ export function canRemoveAppFromScope({
   bundledByTeam?: string | null;
   bundledByPlugin?: string | null;
   isSurface?: boolean;
+  sourceKind?: WorkspaceAppSource["kind"] | null;
+  isBuiltin?: boolean;
   installedInScope: boolean;
 }): boolean {
   if (peerId?.trim()) return false;
   if (!isHomeAppScope(scope)) return false;
   if (!slug?.trim()) return false;
   if (!installedInScope) return false;
-  if (isSurface || bundledByPlugin?.trim()) return false;
+  if (isBuiltin || sourceKind === "builtin") return false;
   if (isBundledInScope(bundledByTeam, scope)) return false;
   return true;
 }
@@ -310,12 +313,6 @@ export function canRemoveAppFromScope({
 export function sidebarScopeRemoveLabel(scope: AppScope): string | null {
   if (scope.kind === "team") return "Remove from Team";
   if (scope.kind === "general") return "Remove from General";
-  return null;
-}
-
-export function sidebarScopeStopAndRemoveLabel(scope: AppScope): string | null {
-  if (scope.kind === "team") return "Stop and remove from Team";
-  if (scope.kind === "general") return "Stop and remove from General";
   return null;
 }
 

@@ -387,13 +387,14 @@ pub fn forbid_protected_mutation(
 fn descriptor_to_saved_app(
     desc: &CoreAppDescriptor,
     general_workspace_id: &str,
+    installed_scopes: Vec<AppScope>,
 ) -> SavedWorkspaceApp {
     SavedWorkspaceApp {
         id: format!("core:{}", desc.slug),
         slug: desc.slug.clone(),
         workspace_id: general_workspace_id.to_string(),
         scope: AppScope::General,
-        installed_scopes: vec![AppScope::General],
+        installed_scopes,
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
@@ -428,16 +429,27 @@ pub fn list_core_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
         return Vec::new();
     }
     let general_ws_id = scope::resolve_general_workspace_id(&svc.mux.read());
+    let overrides = super::scope_visibility::load_overrides(&svc.agent_pad_data_dir);
     descriptors
         .iter()
-        .map(|desc| descriptor_to_saved_app(desc, &general_ws_id))
+        .map(|desc| {
+            let installed_scopes =
+                super::scope_visibility::resolve_scopes_for_slug(&overrides, &desc.slug);
+            descriptor_to_saved_app(desc, &general_ws_id, installed_scopes)
+        })
         .collect()
 }
 
 pub fn find_core_app_by_slug(svc: &ServiceContext, slug: &str) -> Option<SavedWorkspaceApp> {
     let desc = find_descriptor_by_slug(slug)?;
     let general_ws_id = scope::resolve_general_workspace_id(&svc.mux.read());
-    Some(descriptor_to_saved_app(&desc, &general_ws_id))
+    let overrides = super::scope_visibility::load_overrides(&svc.agent_pad_data_dir);
+    let installed_scopes = super::scope_visibility::resolve_scopes_for_slug(&overrides, &desc.slug);
+    Some(descriptor_to_saved_app(
+        &desc,
+        &general_ws_id,
+        installed_scopes,
+    ))
 }
 
 pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {

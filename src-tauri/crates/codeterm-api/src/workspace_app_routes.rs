@@ -362,7 +362,7 @@ async fn list_apps(
     headers: HeaderMap,
     Query(query): Query<ListAppsQuery>,
 ) -> RouteResult {
-    let _tab_id = caller_tab_id(&caller, &headers)?;
+    let tab_id = caller_tab_id(&caller, &headers)?;
     let svc = state.svc.clone();
     let filter = ListAppsFilter {
         workspace_id: query.workspace_id,
@@ -370,7 +370,11 @@ async fn list_apps(
         team_id: query.team_id,
         tab_id: query.tab_id,
     };
-    run_blocking(move || svc.workspace_apps().list(&svc, &filter)).await
+    run_blocking(move || {
+        svc.workspace_apps()
+            .list_for_caller(&svc, tab_id.as_deref(), &filter)
+    })
+    .await
 }
 
 async fn open_app(
