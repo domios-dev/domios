@@ -186,25 +186,21 @@ function appOriginMeta(item: StoreAppItem) {
       </>
     );
   }
-  if (item.bundledByPlugin) {
+  const source = item.bundledByPlugin
+    ? item.bundledByPluginName ?? item.bundledByPlugin
+    : item.bundledByTeam ? item.bundledByTeamName ?? item.ownerName : null;
+  if (source !== null) {
+    // A source named like the app says nothing the card title doesn't.
+    if (source.trim().toLowerCase() === item.title.trim().toLowerCase()) return null;
+    const Icon = item.bundledByPlugin ? Puzzle : Users;
     return (
       <>
-        <Puzzle size={13} strokeWidth={1.8} aria-hidden="true" />
-        <span className="store-meta-text">Bundled with {item.bundledByPluginName ?? item.bundledByPlugin}</span>
+        <Icon size={13} strokeWidth={1.8} aria-hidden="true" />
+        <span className="store-meta-text" data-testid="store-app-origin">Bundled with {source}</span>
       </>
     );
   }
-  if (item.bundledByTeam) {
-    return (
-      <>
-        <Users size={13} strokeWidth={1.8} aria-hidden="true" />
-        <span className="store-meta-text">Bundled with {item.bundledByTeamName ?? item.ownerName}</span>
-      </>
-    );
-  }
-  if (item.savedApp) {
-    return <span className="store-meta-text">Saved app</span>;
-  }
+  if (item.savedApp) return null;
   return <span className="store-meta-text">Ephemeral</span>;
 }
 
@@ -759,16 +755,17 @@ export function StoreAppsTab({
         onClick: () => void stopInstance(selected, only, true),
       });
     }
-    if (canExportDomapp(selected)) {
-      actions.push({
+    return actions;
+  }, [busyKey, generalTarget, installInTarget, selected, stopInstance]);
+
+  const sheetOverflowActions: SheetAction[] = selected && canExportDomapp(selected)
+    ? [{
         label: busyKey === `export:${selected.id}` ? "Exporting…" : "Export .domapp",
         testId: "store-sheet-app-export",
         disabled: busyKey !== null,
         onClick: () => void exportApp(selected),
-      });
-    }
-    return actions;
-  }, [busyKey, exportApp, generalTarget, installInTarget, selected, stopInstance]);
+      }]
+    : [];
 
   const selectedStatusLabel = selected
     ? selected.instances.length >= 2
@@ -992,7 +989,7 @@ export function StoreAppsTab({
         icon={selected ? <AppIcon icon={selected.icon} size={28} /> : undefined}
         iconAccent={selected ? appIconAccent(selected.icon) : null}
         subtitle={
-          selected ? (
+          selected && appOriginMeta(selected) ? (
             <span className="store-meta-line">{appOriginMeta(selected)}</span>
           ) : null
         }
@@ -1010,6 +1007,7 @@ export function StoreAppsTab({
             : null
         }
         secondaryActions={sheetSecondaryActions}
+        overflowActions={sheetOverflowActions}
         note={installNotice}
         description={selected?.description}
         capabilities={[]}

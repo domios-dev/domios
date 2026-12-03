@@ -32,7 +32,7 @@ export function ActivityFeed({ api, teamId, embedded = false, memoryOnly = false
           const validTime = Number.isFinite(row.time) && !Number.isNaN(date.getTime());
           const Icon = row.icon;
           const time = validTime ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
-          const chip = row.tone === "fallback" ? "fallback" : row.tone === "skipped" ? "skipped" : row.confidence === "low" ? "low confidence" : undefined;
+          const chip = row.fallbackHint ? "fallback" : row.tone === "skipped" ? "skipped" : row.confidence === "low" ? "low confidence" : undefined;
           const accessibleName = `${time} · ${row.phrase}${row.count > 1 ? ` · ×${row.count}` : ""}${chip ? ` · ${chip}` : ""}`;
           return (
             <li
@@ -50,7 +50,7 @@ export function ActivityFeed({ api, teamId, embedded = false, memoryOnly = false
               <Icon size={14} strokeWidth={1.7} aria-hidden="true" />
               <span className="ct-reflex-row__phrase">{row.phrase}</span>
               <span className="ct-reflex-row__count">{row.count > 1 ? `×${row.count}` : ""}</span>
-              {chip && <span className="ct-reflex-row__chip">{chip}</span>}
+              {chip && <span className="ct-reflex-row__chip" title={row.fallbackHint}>{chip}</span>}
             </li>
           );
         })}

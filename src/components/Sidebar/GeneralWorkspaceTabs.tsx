@@ -13,7 +13,7 @@ import { useSidebarMachineFilter } from "./sidebarMachineFilter";
 
 interface GeneralWorkspaceTabsProps extends Omit<
   SidebarWorkspaceTabsProps,
-  "onNewSession" | "newSessionTitle" | "newSessionDisabledReason"
+  "onNewSession" | "newSessionTitle" | "newSessionLabel" | "newSessionDisabledReason"
 > {
   providerId?: string;
   generalCwd: string | null;
@@ -100,6 +100,7 @@ export function GeneralWorkspaceTabs({
     {...props}
     newSessionDisabled={effectiveDisabled}
     newSessionTitle={newSessionTitle}
+    newSessionLabel={remotePeerId ? `New General session on ${remotePeerName}` : "New General session"}
     newSessionDisabledReason={newSessionDisabledReason}
     onNewSession={() => {
       if (remotePeerId) {

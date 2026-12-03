@@ -110,23 +110,19 @@ function child(parent: TabMenuSubmenuEntry | undefined, id: string): TabMenuLeaf
   return parent?.entries.find((entry) => entry.id === id);
 }
 
-it("the session header carries the tab name alongside its copyable session", () => {
+it("only the header menu names the tab beside its copyable session", () => {
   const namedTab = tab({ title: "Chat", agent_session_id: "fixture-uuid" });
   for (const surface of SURFACES) {
     const header = buildTabMenu(input(surface, { tab: namedTab })).find(entry => entry.kind === "header");
-    expect(header).toEqual({ kind: "header", id: "session", title: namedTab.title, testId: "tab-menu-copy-session-id", sessionId: namedTab.agent_session_id, copyAction: { type: "copySessionId", sessionId: namedTab.agent_session_id } });
+    expect(header).toEqual({ kind: "header", id: "session", title: surface === "header" ? namedTab.title : null, testId: "tab-menu-copy-session-id", sessionId: namedTab.agent_session_id, copyAction: { type: "copySessionId", sessionId: namedTab.agent_session_id } });
   }
 });
 
 describe("tab menu model", () => {
-  it("lists the same actions on both surfaces except the header-only auto-confirm toggle", () => {
-    const sidebar = shape(buildTabMenu(input("sidebar")));
-    const header = shape(buildTabMenu(input("header")));
-    const autoConfirm = header.find((entry) => entry.id === "auto-confirm");
-    expect(autoConfirm?.kind).toBe("check");
-    expect(autoConfirm?.testId).toBe("tab-permission-auto-confirm");
-    expect(sidebar.some((entry) => entry.id === "auto-confirm")).toBe(false);
-    expect(header.filter((entry) => entry.id !== "auto-confirm")).toEqual(sidebar);
+  it("lists the same actions in the same order on both surfaces", () => {
+    const sidebar = shape(buildTabMenu(input("sidebar", { canOpenLiveTranscript: true })));
+    const header = shape(buildTabMenu(input("header", { canOpenLiveTranscript: true })));
+    expect(header).toEqual(sidebar);
     expect(sidebar.map((entry) => entry.id)).toEqual([
       "session",
       "rename",
@@ -135,7 +131,9 @@ describe("tab menu model", () => {
       "provider",
       "reconnect",
       "restart",
+      "auto-confirm",
       "plugins",
+      "live-transcript",
       "close",
     ]);
   });

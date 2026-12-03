@@ -758,9 +758,9 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
       `unexpected install payload: ${JSON.stringify(installCall.body)}`,
     );
 
-    // Non-bundled saved app: footer shows "Saved app", Remove requires ConfirmDialog, confirming calls DELETE /api/apps/saved/{slug}.
+    // Non-bundled saved app: no origin caption, Remove requires ConfirmDialog, confirming calls DELETE /api/apps/saved/{slug}.
     const unbundledCard = view.host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="saved_synth"]');
-    assert(unbundledCard?.textContent?.includes("Saved app"), "saved non-bundled app shows Saved app origin");
+    assert(unbundledCard?.querySelector('[data-testid="store-app-origin"]') === null, "a plain saved app has no origin caption");
     await act(async () => unbundledCard!.click());
     const removeBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-app-remove"]');
     assert(removeBtn, "Remove should appear at bottom of Overview on non-bundled app");
@@ -1026,7 +1026,7 @@ test("Transcriber card/sheet copy parity, duplicate owner disambiguation, single
   );
 });
 
-test("plugin-bundled app shows Bundled with <Plugin>, hides Remove with uninstall note, and launches into general scope", async () => {
+test("plugin-bundled app named like its plugin has no caption, hides Remove with uninstall note, and launches into general scope", async () => {
   const pluginAppsResponse = {
     active: [],
     saved: [
@@ -1055,10 +1055,7 @@ test("plugin-bundled app shows Bundled with <Plugin>, hides Remove with uninstal
     assert(card, "plugin-bundled app card should render");
     assert(card.getAttribute("data-app-bundled") === "true", "card should mark data-app-bundled=true");
     assert(card.getAttribute("data-app-bundled-plugin") === "bitwarden", "card should carry plugin id");
-    assert(
-      card.textContent?.includes("Bundled with Bitwarden"),
-      `card origin footer should say Bundled with Bitwarden, got: ${card.textContent}`,
-    );
+    assert(card.querySelector('[data-testid="store-app-origin"]') === null, "a source named like the app adds no caption");
 
     await act(async () => card.click());
     const removeBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-app-remove"]');

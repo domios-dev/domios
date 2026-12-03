@@ -75,8 +75,18 @@ function lookup<T>(table: Record<string, T>, key: string): T | undefined {
   return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
 }
 
+const SPENT = "The Spinal Cord's request budget or credit ran out, so a built-in rule decided. Raise the cap or add credit.";
+const DISCONNECTED = "No Spinal Cord model could be reached, so a built-in rule decided. Check its connection in Settings.";
+// Only a fallback the owner can fix earns a chip; the others are routine.
+const actionableFallbacks: Record<string, string> = {
+  budget: SPENT, budget_exhausted: SPENT, credit_exhausted: SPENT,
+  no_adapter: DISCONNECTED, adapter_disconnected: DISCONNECTED, unavailable: DISCONNECTED,
+};
+
 export interface ReflexRow extends Outcome {
   key: string;
+  /** Set only when the fallback changes what the owner should do. */
+  fallbackHint?: string;
   kind: string;
   confidence: string;
   subject?: string;
@@ -117,6 +127,7 @@ export function reflexOutcome(entry: SupporterActivity): ReflexRow {
   const fallback = entry.fallback === true;
   return {
     ...result, phrase, subject, fallback, tone: fallback ? "fallback" : result.tone,
+    fallbackHint: fallback ? lookup(actionableFallbacks, entry.reason) : undefined,
     kind: kind ? entry.kind : "unknown",
     confidence: ["strong", "weak", "low", "unknown"].includes(entry.confidence_band) ? entry.confidence_band : "unknown",
     key: JSON.stringify([entry.kind, entry.action, entry.label, entry.tab_id ?? subject, entry.reason, entry.confidence_band, fallback]),
