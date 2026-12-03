@@ -120,12 +120,10 @@ impl ServiceContext {
         &self,
         spec: &crate::service::spawn::SpawnTabSpec,
     ) -> Result<Option<(CronAllocation, crate::service::spawn::RuntimeOwnerLinkage)>, String> {
-        let Some(
-            linkage @ crate::service::spawn::RuntimeOwnerLinkage::CronRun { job_id, run_id },
-        ) = spec
-            .chatbackend_launch
-            .as_ref()
-            .and_then(|launch| launch.owner_linkage.as_ref())
+        let Some(linkage @ crate::service::spawn::RuntimeOwnerLinkage::CronRun { job_id, run_id }) =
+            spec.chatbackend_launch
+                .as_ref()
+                .and_then(|launch| launch.owner_linkage.as_ref())
         else {
             return Ok(None);
         };

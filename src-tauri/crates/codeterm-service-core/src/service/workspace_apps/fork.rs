@@ -574,8 +574,8 @@ impl WorkspaceAppsRegistry {
                 svc,
                 caller_tab_id,
                 LaunchWorkspaceAppRequest {
-                    workspace_id: (!target.workspace_id.is_empty())
-                        .then_some(target.workspace_id.clone()),
+                    workspace_id:
+                        (!target.workspace_id.is_empty()).then_some(target.workspace_id.clone()),
                     scope: Some(target.scope),
                     slug: new_slug,
                     url: None,

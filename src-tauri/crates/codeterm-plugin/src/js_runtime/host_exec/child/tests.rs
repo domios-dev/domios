@@ -176,7 +176,10 @@ fn detached_piped_stdin_delivers_data_and_closes_on_close_tree() {
     #[cfg(unix)]
     let mut command = {
         let mut command = Command::new("sh");
-        command.args(["-c", "IFS= read -r line; printf 'got:%s\\n' \"$line\"; cat >/dev/null"]);
+        command.args([
+            "-c",
+            "IFS= read -r line; printf 'got:%s\\n' \"$line\"; cat >/dev/null",
+        ]);
         command
     };
     command

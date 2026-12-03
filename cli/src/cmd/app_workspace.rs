@@ -1004,18 +1004,16 @@ fn instance_summary_lines(value: &Value) -> Vec<String> {
         .get("source")
         .filter(|source| str_field(source, "kind") == Some("surface"))
     {
-        if let (Some(plugin_id), Some(surface_id)) =
-            (str_field(source, "plugin_id"), str_field(source, "surface_id"))
-        {
+        if let (Some(plugin_id), Some(surface_id)) = (
+            str_field(source, "plugin_id"),
+            str_field(source, "surface_id"),
+        ) {
             lines.push(format!("surface: {plugin_id}:{surface_id}"));
         }
         if let Some(tab_id) = str_field(source, "tab_id") {
             lines.push(format!("tab_id: {tab_id}"));
         }
-        if let Some(page_url) = value
-            .get("state")
-            .and_then(|state| str_field(state, "url"))
-        {
+        if let Some(page_url) = value.get("state").and_then(|state| str_field(state, "url")) {
             lines.push(format!("url: {page_url}"));
         }
     }
@@ -1309,9 +1307,9 @@ fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
 #[cfg(test)]
 mod domapp_tests;
 #[cfg(test)]
-mod placement_tests;
-#[cfg(test)]
 mod open_link_tests;
+#[cfg(test)]
+mod placement_tests;
 #[cfg(test)]
 mod surface_tests;
 #[cfg(test)]

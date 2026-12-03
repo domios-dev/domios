@@ -47,12 +47,8 @@ impl HotReloadRegistry {
         let core = super::super::loader::is_core_plugin(provider.manifest(), provider.trust());
         let input_trust =
             super::super::loader::plugin_input_trust(provider.manifest(), provider.trust());
-        self.caps.register_plugin_with_trust(
-            provider.manifest(),
-            provider.vm(),
-            core,
-            input_trust,
-        );
+        self.caps
+            .register_plugin_with_trust(provider.manifest(), provider.vm(), core, input_trust);
         if self.caps.local_recording.contains(&id) {
             self.notify_local_recording_registered(&id);
         }

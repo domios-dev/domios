@@ -747,7 +747,11 @@ async fn plugin_input_routes_enforce_eligibility_deliver_once_and_never_leak_sec
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "persist create failed: {persist_create}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "persist create failed: {persist_create}"
+    );
     let persist_json: serde_json::Value = serde_json::from_str(&persist_create).unwrap();
     let persist_id = persist_json["requestId"].as_str().unwrap().to_owned();
     assert_eq!(persist_json["pluginInput"]["mode"], "persistent");

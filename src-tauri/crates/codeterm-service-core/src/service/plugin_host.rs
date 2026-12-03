@@ -630,7 +630,9 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
                 .unwrap_or(false);
             let owns_slot = self
                 .try_ext::<codeterm_plugin::plugin_input::PluginInputRegistryHandle>()
-                .is_some_and(|reg| reg.owns_persistent_vault_slot(plugin_id, name, config_disabled));
+                .is_some_and(|reg| {
+                    reg.owns_persistent_vault_slot(plugin_id, name, config_disabled)
+                });
             if !owns_slot {
                 return None;
             }

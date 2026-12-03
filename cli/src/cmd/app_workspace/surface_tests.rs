@@ -126,6 +126,10 @@ fn surface_summary_and_list_lines_render_surface_metadata() {
         }]
     });
     let lines = list_lines(&list_payload);
-    assert!(lines.iter().any(|l| l.contains("surface:tab_9") && l.contains("[surface]")));
-    assert!(lines.iter().any(|l| l.contains("browser") && l.contains("[surface]")));
+    assert!(lines
+        .iter()
+        .any(|l| l.contains("surface:tab_9") && l.contains("[surface]")));
+    assert!(lines
+        .iter()
+        .any(|l| l.contains("browser") && l.contains("[surface]")));
 }

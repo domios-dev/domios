@@ -190,7 +190,8 @@ pub fn build_surface_catalog(
         let Some(slug) = resolve_surface_slug(&input.plugin_id, &input.decl.id, count) else {
             continue;
         };
-        let description = bounded_description(input.plugin_description.as_deref(), &input.decl.title);
+        let description =
+            bounded_description(input.plugin_description.as_deref(), &input.decl.title);
         let icon = input
             .decl
             .icon
@@ -602,7 +603,12 @@ pub fn launch_surface_app(
                 })
             })
             .collect();
-        (resolved_caller, effective_owner, target_workspace_id, open_tabs)
+        (
+            resolved_caller,
+            effective_owner,
+            target_workspace_id,
+            open_tabs,
+        )
     };
 
     let decision = decide_surface_open(
@@ -643,10 +649,9 @@ pub fn launch_surface_app(
 
     let (tab, workspace_id, owner_title) = {
         let mux = svc.mux.read();
-        let tab = mux
-            .get_tab(&tab_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceAppError::NotFound(format!("Surface tab '{tab_id}' vanished")))?;
+        let tab = mux.get_tab(&tab_id).cloned().ok_or_else(|| {
+            WorkspaceAppError::NotFound(format!("Surface tab '{tab_id}' vanished"))
+        })?;
         let workspace_id = mux.find_workspace_for_tab(&tab_id).unwrap_or_default();
         let owner_title = tab
             .parent_tab_id

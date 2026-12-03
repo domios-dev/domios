@@ -615,11 +615,21 @@ fn view_action_is_strictly_read_only_and_surfaces_calm_old_format_http_error() {
         body: all_kinds_board().to_string(),
         methods: std::cell::RefCell::new(Vec::new()),
     };
-    let action = parse_canvas(&["domios", "canvas", "view", "brd_kinds", "--detail", "overview"]);
+    let action = parse_canvas(&[
+        "domios",
+        "canvas",
+        "view",
+        "brd_kinds",
+        "--detail",
+        "overview",
+    ]);
     let rendered = execute_view_action(&ok_api, &action, None).expect("read-only view succeeds");
     assert_eq!(
         *ok_api.methods.borrow(),
-        vec![("GET".to_string(), "/api/canvas/boards/brd_kinds".to_string())]
+        vec![(
+            "GET".to_string(),
+            "/api/canvas/boards/brd_kinds".to_string()
+        )]
     );
     assert_eq!(rendered.json["detail"]["actual"], "overview");
 
@@ -628,6 +638,7 @@ fn view_action_is_strictly_read_only_and_surfaces_calm_old_format_http_error() {
         body: json!({ "error": "old_format", "message": CANVAS_OLD_FORMAT_NOTICE }).to_string(),
         methods: std::cell::RefCell::new(Vec::new()),
     };
-    let err = execute_view_action(&old_api, &action, None).expect_err("422 old_format returns calm notice");
+    let err = execute_view_action(&old_api, &action, None)
+        .expect_err("422 old_format returns calm notice");
     assert_eq!(err.message, CANVAS_OLD_FORMAT_NOTICE);
 }

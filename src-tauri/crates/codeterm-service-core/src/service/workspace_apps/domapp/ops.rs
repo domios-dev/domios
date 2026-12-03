@@ -233,7 +233,9 @@ impl WorkspaceAppsRegistry {
             )));
         }
 
-        if let Some(entry) = crate::service::workspace_apps::surface_apps::find_surface_app_by_slug(svc, slug) {
+        if let Some(entry) =
+            crate::service::workspace_apps::surface_apps::find_surface_app_by_slug(svc, slug)
+        {
             return Err(
                 crate::service::workspace_apps::surface_apps::unsupported_surface_verb_error(
                     &entry.plugin_id,
@@ -673,8 +675,8 @@ impl WorkspaceAppsRegistry {
                 svc,
                 caller_tab_id,
                 LaunchWorkspaceAppRequest {
-                    workspace_id: (!target.workspace_id.is_empty())
-                        .then_some(target.workspace_id.clone()),
+                    workspace_id:
+                        (!target.workspace_id.is_empty()).then_some(target.workspace_id.clone()),
                     scope: Some(target.scope),
                     slug: effective_slug.clone(),
                     url: None,

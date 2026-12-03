@@ -598,7 +598,10 @@ async fn plugin_input_persistent_stores_protected_vault_slot_and_enforces_secret
     )
     .await;
     assert_eq!(saved.status, SecureInputStatus::Delivered);
-    assert!(fixture.service.secure_input().is_protected_vault_slot(vault_name));
+    assert!(fixture
+        .service
+        .secure_input()
+        .is_protected_vault_slot(vault_name));
 
     // Owning plugin reads by reference; foreign plugin cannot read; plugin cannot overwrite via secret_set.
     assert_eq!(

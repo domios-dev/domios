@@ -252,7 +252,9 @@ pub fn plugin_vault_prefix(plugin_id: &str) -> String {
 pub fn validate_plugin_vault_name(plugin_id: &str, vault_name: &str) -> Result<(), String> {
     crate::plugin_id::validate(plugin_id)?;
     if vault_name.is_empty() || vault_name != vault_name.trim() {
-        return Err("plugin vault name must be non-empty without leading or trailing spaces".into());
+        return Err(
+            "plugin vault name must be non-empty without leading or trailing spaces".into(),
+        );
     }
     if vault_name.chars().count() > MAX_PLUGIN_INPUT_VAULT_NAME_CHARS {
         return Err(format!(

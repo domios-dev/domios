@@ -74,8 +74,8 @@ pub use event_source::EventSourceRegistry;
 pub use graph_nodes::GraphNodeRegistry;
 pub use host_traits::{PluginHostCtx, PluginProviderRegistrar, SecretBackendRegistrar};
 pub use js_runtime::hot_reload::{set_watcher_service, CapabilityRegistries, HotReloadRegistry};
-pub use js_runtime::{close_plugin_execs, disabled_plugin_ids, shutdown_plugin_execs};
 pub use js_runtime::manifest::WebhookReceiverKind;
+pub use js_runtime::{close_plugin_execs, disabled_plugin_ids, shutdown_plugin_execs};
 pub use plugin_manager::{
     Plugin, PluginActivation, PluginCapabilities, PluginManager, PluginManifest, PluginMeta,
     PluginPermissions, PluginPrompt, PluginTier,

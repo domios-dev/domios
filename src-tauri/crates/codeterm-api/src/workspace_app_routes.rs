@@ -14,10 +14,10 @@ use codeterm_service_core::{
     service::workspace_apps::{
         app_server, BindWorkspaceAppRequest, DockWorkspaceAppRequest, DropError,
         ForkWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest,
-        ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest, PostWorkspaceAppBody, RevealPathError,
-        SaveWorkspaceAppRequest, SetWorkspaceAppOpenHandlesRequest, UndockWorkspaceAppRequest,
-        UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody, WorkspaceAppError,
-        WorkspaceAppSource, DOMAPP_MAX_UPLOAD_BODY_BYTES,
+        ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest, PostWorkspaceAppBody,
+        RevealPathError, SaveWorkspaceAppRequest, SetWorkspaceAppOpenHandlesRequest,
+        UndockWorkspaceAppRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
+        WorkspaceAppError, WorkspaceAppSource, DOMAPP_MAX_UPLOAD_BODY_BYTES,
     },
 };
 

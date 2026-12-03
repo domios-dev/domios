@@ -34,8 +34,8 @@ pub use codeterm_plugin::webhook;
 
 pub use codeterm_plugin::plugin_manager::SkillFile;
 pub use codeterm_plugin::AgentProvider;
-pub use codeterm_plugin::{set_watcher_service, CapabilityRegistries, HotReloadRegistry};
 pub use codeterm_plugin::{close_plugin_execs, disabled_plugin_ids, shutdown_plugin_execs};
+pub use codeterm_plugin::{set_watcher_service, CapabilityRegistries, HotReloadRegistry};
 pub use codeterm_plugin::{
     CapabilityRegistry, PluginHostCtx, PluginProviderRegistrar, SecretBackendRegistrar,
 };

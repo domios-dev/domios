@@ -106,8 +106,8 @@ pub fn disabled_plugin_ids(
     let mut disabled: Vec<String> = after
         .iter()
         .filter_map(|(id, settings)| {
-            let now_disabled = settings.get("enabled").and_then(serde_json::Value::as_bool)
-                == Some(false);
+            let now_disabled =
+                settings.get("enabled").and_then(serde_json::Value::as_bool) == Some(false);
             let was_disabled = before
                 .get(id)
                 .and_then(|old| old.get("enabled"))

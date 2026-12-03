@@ -4,8 +4,8 @@
 //! travel via `env`/`stdin`, never argv (visible to `ps`).
 
 mod protocol;
-use protocol::{ExecPollResult, ExecResult};
 pub(super) use protocol::ExecWriteResult;
+use protocol::{ExecPollResult, ExecResult};
 mod output;
 
 use std::cell::RefCell;
@@ -892,7 +892,14 @@ pub(super) fn write_owned(
 ) -> ExecWriteResult {
     let invocation = crate::surface_invocation::root_identity();
     let foreground_owned = invocation_owned(plugin_id, job_id);
-    lifecycle::write_detached(plugin_id, job_id, &invocation, data, close, foreground_owned)
+    lifecycle::write_detached(
+        plugin_id,
+        job_id,
+        &invocation,
+        data,
+        close,
+        foreground_owned,
+    )
 }
 
 pub(super) fn allow_observation(plugin_id: &str, job_id: &str) {

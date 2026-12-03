@@ -1072,9 +1072,11 @@ async fn deliver_provider_login(
                 .and_then(|s| s.as_str())
                 .map(|r| scrub_secret(r, secret_copy.as_str()));
             match status {
-                Some("uncertain") => SecureInputDeliveryResult::uncertain(detail.unwrap_or_else(
-                    || "Code delivery to provider was uncertain; do not replay".into(),
-                )),
+                Some("uncertain") => {
+                    SecureInputDeliveryResult::uncertain(detail.unwrap_or_else(|| {
+                        "Code delivery to provider was uncertain; do not replay".into()
+                    }))
+                }
                 Some("failed") => SecureInputDeliveryResult::refused(
                     detail.unwrap_or_else(|| "Provider refused sign-in code".into()),
                 ),

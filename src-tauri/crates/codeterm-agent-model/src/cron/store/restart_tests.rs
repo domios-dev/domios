@@ -144,8 +144,7 @@ fn refresh_past_due_recomputes_stale_enabled_schedules_from_injected_clock() {
     let recurring = store
         .create(make_params("Stale hourly", "workspace", "0 * * * *"))
         .unwrap();
-    let mut curator_params =
-        make_params("Stale curator", "workspace", &(START + 1000).to_string());
+    let mut curator_params = make_params("Stale curator", "workspace", &(START + 1000).to_string());
     curator_params.oneshot = Some(true);
     curator_params.role = Some("curator".into());
     let curator = store.create(curator_params).unwrap();

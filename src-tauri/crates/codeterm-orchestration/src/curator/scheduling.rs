@@ -499,7 +499,9 @@ impl CuratorSchedulingExt for ServiceContext {
                 .is_some_and(|job| cron.lock().is_job_running(&job.id));
             if !job_running
                 && existing.as_ref().is_none_or(|job| {
-                    job.next_run != Some(next) || job.next_occurrence_at != Some(next) || !job.enabled
+                    job.next_run != Some(next)
+                        || job.next_occurrence_at != Some(next)
+                        || !job.enabled
                 })
             {
                 let workspace = plan

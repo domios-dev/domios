@@ -64,7 +64,14 @@ fn exec_close_selects_own_foreground_and_detached_and_refuses_foreign() {
 #[test]
 fn exec_close_enforces_bound_invocation_while_allowing_unbound_detached_close() {
     let entries = vec![
-        entry("bound", "plugin-a", false, true, Some("inv-1"), Some("vm-1")),
+        entry(
+            "bound",
+            "plugin-a",
+            false,
+            true,
+            Some("inv-1"),
+            Some("vm-1"),
+        ),
         entry("detached", "plugin-a", true, false, None, Some("vm-1")),
     ];
 
@@ -106,7 +113,14 @@ fn plugin_unload_selects_all_owned_foreground_and_detached_execs_only() {
     let entries = vec![
         entry("fg-a", "plugin-a", false, false, None, Some("vm-1")),
         entry("det-a", "plugin-a", true, false, None, Some("vm-1")),
-        entry("scoped-a", "plugin-a", false, true, Some("inv-1"), Some("vm-1")),
+        entry(
+            "scoped-a",
+            "plugin-a",
+            false,
+            true,
+            Some("inv-1"),
+            Some("vm-1"),
+        ),
         entry("det-b", "plugin-b", true, false, None, Some("vm-2")),
     ];
 
@@ -144,7 +158,14 @@ fn daemon_shutdown_selects_every_exec_across_all_plugins() {
     let entries = vec![
         entry("fg-a", "plugin-a", false, false, None, Some("vm-1")),
         entry("det-a", "plugin-a", true, false, None, Some("vm-1")),
-        entry("scoped-a", "plugin-a", false, true, Some("inv-1"), Some("vm-1")),
+        entry(
+            "scoped-a",
+            "plugin-a",
+            false,
+            true,
+            Some("inv-1"),
+            Some("vm-1"),
+        ),
         entry("det-b", "plugin-b", true, false, None, Some("vm-2")),
     ];
 
@@ -223,7 +244,10 @@ fn detached_exec_close_works_even_after_poll_removes_job_entry() {
 
     let done = wait_detached_started(plugin, job_id);
     assert_eq!(done["code"], 0, "{done}");
-    assert!(done["pid"].as_u64().is_some(), "detached pid must survive poll: {done}");
+    assert!(
+        done["pid"].as_u64().is_some(),
+        "detached pid must survive poll: {done}"
+    );
     assert_eq!(super::super::plugin_job_count(plugin), 0);
     assert_eq!(detached_count(plugin), 1);
 

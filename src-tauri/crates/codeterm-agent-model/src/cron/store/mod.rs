@@ -14,10 +14,10 @@ mod accounting;
 #[cfg(test)]
 mod corruption_tests;
 mod crud;
-pub mod storage;
-mod tabs;
 #[cfg(test)]
 mod restart_tests;
+pub mod storage;
+mod tabs;
 #[cfg(test)]
 mod tests;
 
