@@ -14,6 +14,7 @@ pub mod inspect;
 mod placement;
 mod plugin_apps;
 pub mod registry;
+mod registry_control;
 mod registry_ops;
 pub mod reveal;
 pub mod scope;
