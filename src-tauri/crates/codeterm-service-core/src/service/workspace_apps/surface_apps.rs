@@ -484,6 +484,36 @@ pub fn list_active_surface_apps(svc: &ServiceContext) -> Vec<ActiveAppInstance> 
     instances
 }
 
+pub fn find_active_surface_app(svc: &ServiceContext, app_id: &str) -> Option<ActiveAppInstance> {
+    let raw_tab_id = parse_surface_app_id(app_id)?;
+    let (tab, workspace_id, owner_title) = {
+        let mux = svc.mux.read();
+        let resolved = mux.resolve_tab_id(raw_tab_id)?;
+        let tab = mux.get_tab(&resolved)?.clone();
+        tab.surface()?;
+        let workspace_id = mux.find_workspace_for_tab(&resolved).unwrap_or_default();
+        let owner_title = tab
+            .parent_tab_id
+            .as_deref()
+            .and_then(|id| mux.get_tab(id))
+            .map(|owner| owner.title.clone());
+        (tab, workspace_id, owner_title)
+    };
+    let backing = tab.surface()?;
+    let entry = collect_surface_catalog_entries(svc)
+        .into_iter()
+        .find(|entry| {
+            entry.plugin_id == backing.plugin_id && entry.decl.id == backing.surface_id
+        })?;
+    Some(build_active_instance_for_tab(
+        svc,
+        &tab,
+        workspace_id,
+        owner_title,
+        &entry,
+    ))
+}
+
 fn map_surface_error(err: SurfaceError) -> WorkspaceAppError {
     match err {
         SurfaceError::PluginUnavailable(_)

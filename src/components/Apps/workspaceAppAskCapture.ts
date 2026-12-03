@@ -69,7 +69,7 @@ async function buildThumbnailFromPng(bytes: number[]): Promise<string | null> {
 }
 
 export async function captureWorkspaceAppRegion(
-  iframe: Pick<HTMLIFrameElement, "getBoundingClientRect"> | null,
+  target: Pick<HTMLElement, "getBoundingClientRect"> | null,
   region: AppAskRegion,
   deps?: AppAskCaptureDeps,
 ): Promise<AppAskCaptureOutcome> {
@@ -77,14 +77,14 @@ export async function captureWorkspaceAppRegion(
     deps && "captureWindowRegion" in deps
       ? deps.captureWindowRegion
       : nativeBridge.captureWindowRegion;
-  if (!captureFn || !iframe) {
+  if (!captureFn || !target) {
     return { screenshot: null, note: APP_ASK_NO_SCREENSHOT_NOTE };
   }
   const viewport = {
     width: typeof window !== "undefined" ? window.innerWidth : region.frameWidth,
     height: typeof window !== "undefined" ? window.innerHeight : region.frameHeight,
   };
-  const rect = toWindowCaptureRect(iframe.getBoundingClientRect(), region, viewport);
+  const rect = toWindowCaptureRect(target.getBoundingClientRect(), region, viewport);
   if (!rect) {
     return { screenshot: null, note: APP_ASK_NO_SCREENSHOT_NOTE };
   }

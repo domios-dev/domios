@@ -14,6 +14,7 @@ import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { saveRememberedLiveTranscriptRect } from "../Terminal/liveTranscriptWindowModel";
 import { useWorkspaceAppHeaderDrag } from "./useWorkspaceAppHeaderDrag";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
+import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import type {
   DockSnapContext,
   EdgeSnapResult,
@@ -81,6 +82,7 @@ export interface WorkspaceAppSurfaceProps {
   onSurfaceRef?: (appId: string, node: HTMLElement | null) => void;
   onClose: (appId: string) => void;
   onStop: (appId: string) => void;
+  surfaceTestHooks?: SurfaceHostTestHooks;
 }
 
 export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
@@ -115,6 +117,7 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
   onSurfaceRef,
   onClose,
   onStop,
+  surfaceTestHooks,
 }: WorkspaceAppSurfaceProps) {
   const [exiting, setExiting] = useState(false);
   const isLiveTranscript = isLiveTranscriptApp(app);
@@ -428,6 +431,7 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
         onResizeKeyDown={handleResizeKeyDown}
         onClose={handleDismissClose}
         onStop={() => onStop(app.app_id)}
+        surfaceTestHooks={surfaceTestHooks}
       />
     </div>
   );

@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::registry::{check_control, now_epoch_ms, WorkspaceAppsRegistry};
+use super::surface_apps;
 use super::types::{
     AppDockZone, AppUndockTarget, DockWorkspaceAppRequest, UndockWorkspaceAppRequest,
     WorkspaceAppError, WorkspaceAppPlacementResponse,
@@ -31,7 +32,10 @@ impl WorkspaceAppsRegistry {
         caller_tab_id: Option<&str>,
         app_id: &str,
     ) -> Result<super::types::ActiveAppInstance, WorkspaceAppError> {
-        let current = {
+        let current = if surface_apps::parse_surface_app_id(app_id).is_some() {
+            surface_apps::find_active_surface_app(svc, app_id)
+                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?
+        } else {
             let guard = self.inner.lock();
             guard
                 .active

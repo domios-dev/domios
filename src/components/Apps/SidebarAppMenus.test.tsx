@@ -329,7 +329,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it("hides iframe-only actions for native surface apps and selects the native tab on launcher click", async () => {
+  it("opens native surface apps in the Workspace App host frame and exposes dock/popout/copy/stop menu actions", async () => {
     const selectTabByTab = vi.fn().mockResolvedValue(undefined);
     const launchedBrowser = makeActiveApp({
       app_id: "surface:tab-browser-1",
@@ -360,6 +360,17 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     };
     const launch = vi.fn().mockResolvedValue(launchedBrowser);
     __setWorkspaceAppsClientForTest({ launch });
+    __setNativeAppWindowsAdapterForTest({
+      supported: true,
+      openWindow: vi.fn().mockResolvedValue(null),
+      focusWindow: vi.fn().mockResolvedValue(true),
+      closeWindow: vi.fn().mockResolvedValue(true),
+      listWindows: vi.fn().mockResolvedValue([]),
+      emitRedock: vi.fn().mockResolvedValue(undefined),
+      listenBounds: vi.fn().mockResolvedValue(() => {}),
+      listenClosed: vi.fn().mockResolvedValue(() => {}),
+      listenRedock: vi.fn().mockResolvedValue(() => {}),
+    });
 
     const muxActions = { selectTabByTab } as unknown as MultiplexerActionsContextType;
     const host = await renderNode(
@@ -387,9 +398,11 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
       await Promise.resolve();
     });
     expect(launch).toHaveBeenCalledWith("browser", { kind: "general" }, "ws-general");
-    expect(selectTabByTab).toHaveBeenCalledWith("ws-general", "tab-browser-1");
+    expect(selectTabByTab).not.toHaveBeenCalled();
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe("surface:tab-browser-1");
 
-    // Re-render as running surface app: menu exposes Open + Stop only, no iframe actions.
+    // Re-render as running surface app: menu exposes full app window actions (split, pop out, copy URL, stop) without iframe-only reload/remove.
+    workspaceAppsSelectionStore.close();
     await renderNode(
       <MultiplexerActionsContext.Provider value={muxActions}>
         <ScopedAppsSidebarSection
@@ -409,23 +422,23 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
       runningRowMain?.click();
       await Promise.resolve();
     });
-    expect(selectTabByTab).toHaveBeenCalledTimes(2);
+    expect(selectTabByTab).not.toHaveBeenCalled();
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe("surface:tab-browser-1");
     expect(launch).toHaveBeenCalledTimes(1);
 
     const runningTrigger = host.querySelector<HTMLButtonElement>(
       'button[aria-label="App actions for Browser"]',
     );
     await openMenuTrigger(runningTrigger);
-    expect(document.querySelector('[data-testid="app-menu-open"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="app-menu-split"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="app-menu-popout"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="app-menu-copy-url"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="app-menu-stop"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="app-menu-split"]')).toBeNull();
-    expect(document.querySelector('[data-testid="app-menu-popout"]')).toBeNull();
     expect(document.querySelector('[data-testid="app-menu-reload"]')).toBeNull();
-    expect(document.querySelector('[data-testid="app-menu-copy-url"]')).toBeNull();
     expect(document.querySelector('[data-testid="app-menu-stop-remove"]')).toBeNull();
   });
 
-  it("focuses the most recently active running browser tab (including agent-owned) instead of launching a new one", async () => {
+  it("focuses the most recently active running browser instance in the app host frame (including agent-owned) instead of launching a new one", async () => {
     const selectTabByTab = vi.fn().mockResolvedValue(undefined);
     const launch = vi.fn();
     __setWorkspaceAppsClientForTest({ launch });
@@ -492,11 +505,15 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
       rowBtn?.click();
       await Promise.resolve();
     });
-    expect(selectTabByTab).toHaveBeenCalledExactlyOnceWith("ws-general", "tab-browser-agent");
+    expect(selectTabByTab).not.toHaveBeenCalled();
+    expect(workspaceAppsSelectionStore.get()).toMatchObject({
+      activeAppId: "surface:tab-browser-agent",
+      activeAppWorkspaceId: "ws-general",
+    });
     expect(launch).not.toHaveBeenCalled();
 
-    // When both unowned and agent-owned exist, click focuses the most recently active one.
-    selectTabByTab.mockClear();
+    // When both unowned and agent-owned exist, click focuses the most recently active one in the app host.
+    workspaceAppsSelectionStore.close();
     await renderNode(
       <MultiplexerActionsContext.Provider value={muxActions}>
         <ScopedAppsSidebarSection
@@ -514,7 +531,11 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
       host.querySelector<HTMLButtonElement>('[data-app-slug="browser"] .scoped-app-row-main')?.click();
       await Promise.resolve();
     });
-    expect(selectTabByTab).toHaveBeenCalledExactlyOnceWith("ws-general", "tab-browser-agent");
+    expect(selectTabByTab).not.toHaveBeenCalled();
+    expect(workspaceAppsSelectionStore.get()).toMatchObject({
+      activeAppId: "surface:tab-browser-agent",
+      activeAppWorkspaceId: "ws-general",
+    });
     expect(launch).not.toHaveBeenCalled();
   });
 });

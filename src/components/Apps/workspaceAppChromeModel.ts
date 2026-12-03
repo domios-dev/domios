@@ -78,6 +78,7 @@ export interface BuildWorkspaceAppMoreMenuInput {
   isSaved: boolean;
   canDisconnect: boolean;
   openHandlesCount: number;
+  isSurface?: boolean;
 }
 
 export function buildWorkspaceAppMoreMenuModel(
@@ -104,6 +105,14 @@ export function buildWorkspaceAppMoreMenuModel(
     windowGroup.push({ id: "close", label: "Close", title: "Close panel" });
   } else if (input.mode === "detached") {
     windowGroup.push({ id: "dock-right-in-domios", label: "Dock right in Domios" });
+  }
+
+  if (input.isSurface) {
+    const appGroup: MoreMenuAppAction[] = [
+      { id: "copy-link", label: "Copy link" },
+      { id: "stop", label: "Stop app", danger: true },
+    ];
+    return { windowGroup, appGroup };
   }
 
   const appGroup: MoreMenuAppAction[] = [

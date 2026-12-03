@@ -58,6 +58,8 @@ export interface StreamSurfaceViewProps {
   /** Opens the page in the user's own browser; the desktop host routes it through `open_url`. */
   openExternal?(url: string): void;
   clipboard?: Pick<Clipboard, "readText" | "writeText">;
+  /** Optional observer notified whenever live surface state (url, title, profile, etc.) updates. */
+  onStateChange?(state: SurfaceState): void;
 }
 
 interface Picked {
@@ -80,11 +82,16 @@ const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable='true']";
 
 type ProfilesResult = import("../../../gen/ProfilesResult").ProfilesResult;
 
-export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTitle, initialState, ownerName, surfaceTabId, decode, openExternal = openInNewTab, clipboard }: StreamSurfaceViewProps) {
+export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTitle, initialState, ownerName, surfaceTabId, decode, openExternal = openInNewTab, clipboard, onStateChange }: StreamSurfaceViewProps) {
   const [interactive, setInteractive] = useSurfaceTakeControl(surfaceTabId);
   const stream = useSurfaceStream(transport, initialState, visible, interactive);
   const { notice, setNotice } = stream;
   const state = withOwner(stream.state, ownerName);
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
+  useEffect(() => {
+    onStateChangeRef.current?.(state);
+  }, [state]);
   const [inputFailure, setInputFailure] = useState<string | null>(null);
   const wasInteractive = useRef(interactive);
   useEffect(() => {

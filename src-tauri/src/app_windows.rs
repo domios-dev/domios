@@ -12,6 +12,8 @@ mod drag_hook;
 pub(crate) use drag_hook::*;
 
 pub(crate) const APP_WINDOW_PREFIX: &str = "appwin-";
+const SURFACE_APP_ID_PREFIX: &str = "surface:";
+const SURFACE_LABEL_PREFIX: &str = "surface__";
 pub(crate) const EVENT_APP_WINDOW_BOUNDS: &str = "workspace-app-window-bounds";
 pub(crate) const EVENT_APP_WINDOW_CLOSED: &str = "workspace-app-window-closed";
 pub(crate) const EVENT_APP_WINDOW_DRAG: &str = "workspace-app-window-drag";
@@ -66,12 +68,21 @@ struct DetachedBootstrap {
     frontend_origin: Option<String>,
 }
 
-fn is_valid_app_id(app_id: &str) -> bool {
-    !app_id.is_empty()
-        && app_id.len() <= MAX_APP_ID_LEN
-        && app_id
+fn is_safe_id_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn is_valid_app_id(app_id: &str) -> bool {
+    if app_id.is_empty() || app_id.len() > MAX_APP_ID_LEN {
+        return false;
+    }
+    if let Some(tab_id) = app_id.strip_prefix(SURFACE_APP_ID_PREFIX) {
+        return is_safe_id_segment(tab_id);
+    }
+    is_safe_id_segment(app_id)
 }
 
 pub(crate) fn window_label(app_id: &str) -> Result<String, String> {
@@ -80,12 +91,19 @@ pub(crate) fn window_label(app_id: &str) -> Result<String, String> {
             "Invalid workspace app id for detached window: '{app_id}'"
         ));
     }
+    if let Some(tab_id) = app_id.strip_prefix(SURFACE_APP_ID_PREFIX) {
+        return Ok(format!("{APP_WINDOW_PREFIX}{SURFACE_LABEL_PREFIX}{tab_id}"));
+    }
     Ok(format!("{APP_WINDOW_PREFIX}{app_id}"))
 }
 
-pub(crate) fn app_id_from_label(label: &str) -> Option<&str> {
-    let app_id = label.strip_prefix(APP_WINDOW_PREFIX)?;
-    is_valid_app_id(app_id).then_some(app_id)
+pub(crate) fn app_id_from_label(label: &str) -> Option<String> {
+    let raw = label.strip_prefix(APP_WINDOW_PREFIX)?;
+    if let Some(tab_id) = raw.strip_prefix(SURFACE_LABEL_PREFIX) {
+        let app_id = format!("{SURFACE_APP_ID_PREFIX}{tab_id}");
+        return is_valid_app_id(&app_id).then_some(app_id);
+    }
+    is_valid_app_id(raw).then(|| raw.to_owned())
 }
 
 pub(crate) fn build_detached_app_url(
@@ -624,7 +642,7 @@ pub(crate) async fn list_workspace_app_windows(
     let mut windows = Vec::new();
     for (label, window) in app.webview_windows() {
         if let Some(app_id) = app_id_from_label(&label) {
-            windows.push(read_webview_window_info(app_id, &window));
+            windows.push(read_webview_window_info(&app_id, &window));
         }
     }
     windows.sort_by(|a, b| a.app_id.cmp(&b.app_id));
@@ -655,7 +673,7 @@ pub(crate) fn handle_detached_window_event(window: &Window, event: &tauri::Windo
             if CLOSING_ALL_FOR_QUIT.load(Ordering::Acquire) {
                 return;
             }
-            if let Some(info) = read_window_info(app_id, window) {
+            if let Some(info) = read_window_info(&app_id, window) {
                 if let Err(error) =
                     window
                         .app_handle()
@@ -674,7 +692,7 @@ pub(crate) fn handle_detached_window_event(window: &Window, event: &tauri::Windo
                 return;
             }
             let payload = DetachedAppWindowClosedPayload {
-                app_id: app_id.to_owned(),
+                app_id: app_id.clone(),
             };
             if let Err(error) =
                 window

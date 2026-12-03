@@ -8,19 +8,16 @@ import {
 } from "react";
 import type { Tab, Workspace } from "../../lib/types";
 import {
-  isSurfaceWorkspaceApp,
-  surfaceTabIdFromAppId,
   useAllApps,
   useWorkspaceApps,
   useWorkspaceAppsSelection,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
-import { surfaceFocusTabId } from "../../lib/surfaceAppOpenDecision";
 import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
-import { useOptionalMuxActions } from "../Extensions/useOptionalMux";
 import { Loader } from "../shared/Loader";
 import { WorkspaceAppDockSlots } from "./WorkspaceAppDockSlots";
+import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
 import { WorkspaceAppDragCardOverlay } from "./WorkspaceAppDragCardOverlay";
@@ -110,6 +107,7 @@ export interface WorkspaceAppHostLayerProps {
   /** Optional left sidebar element rendered below the Top dock zone so Top pushes both sidebar and main down. */
   sidebar?: ReactNode;
   children?: ReactNode;
+  surfaceTestHooks?: SurfaceHostTestHooks;
 }
 
 export function WorkspaceAppHostLayer({
@@ -122,10 +120,10 @@ export function WorkspaceAppHostLayer({
   onClearOverlays,
   sidebar,
   children,
+  surfaceTestHooks,
 }: WorkspaceAppHostLayerProps) {
   const selection = useWorkspaceAppsSelection();
   const windowState = useWorkspaceAppWindowState();
-  const muxActions = useOptionalMuxActions();
   const resolveAppMetadata = useWorkspaceAppHostMetadata(workspaces, tabs);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -388,18 +386,6 @@ export function WorkspaceAppHostLayer({
       ? `app:${selectedPeerId ?? "self"}:${selection.activeAppWorkspaceId ?? ""}:${selection.activeAppId}`
       : null;
     if (key && key !== lastSelectionKeyRef.current) {
-      if (selection.activeAppId) {
-        const selectedAppId = selection.activeAppId;
-        const selectedWorkspaceId = selection.activeAppWorkspaceId ?? "";
-        const surfaceTabId = surfaceTabIdFromAppId(selectedAppId);
-        if (surfaceTabId) {
-          lastSelectionKeyRef.current = null;
-          onClearOverlays();
-          workspaceAppsSelectionStore.closeApp(selectedAppId, selectedPeerId);
-          void muxActions?.selectTabByTab(selectedWorkspaceId, surfaceFocusTabId(surfaceTabId, selectedPeerId));
-          return;
-        }
-      }
       if (selection.activeAppId && !selectedPeerId) {
         const selectedAppId = selection.activeAppId;
         const selectedWorkspaceId = selection.activeAppWorkspaceId ?? "";
@@ -435,7 +421,6 @@ export function WorkspaceAppHostLayer({
     selectedPeerId,
     targetWorkspaceId,
     workspaces,
-    muxActions,
     onActivateWorkspace,
     onClearOverlays,
   ]);
@@ -536,7 +521,6 @@ export function WorkspaceAppHostLayer({
     const peers = new Map<string, string>();
     const authoritativeWorkspaces = new Set<string>();
     const mergeApp = (app: ActiveAppInstance, ownerPeer: string | null = null) => {
-      if (isSurfaceWorkspaceApp(app)) return;
       const existing = map.get(app.app_id);
       if (!existing || app.revision >= existing.revision || ownerPeer !== null) {
         map.set(app.app_id, app);
@@ -1113,6 +1097,7 @@ export function WorkspaceAppHostLayer({
                 onSurfaceRef={registerSurfaceElement}
                 onClose={handleDismissAppView}
                 onStop={handleStopApp}
+                surfaceTestHooks={surfaceTestHooks}
               />
             );
           })}

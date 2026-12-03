@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 use super::registry::WorkspaceAppsRegistry;
 use super::scope;
+use super::surface_apps;
 use super::types::{ActiveAppInstance, AppScope, WorkspaceAppError};
 use crate::multiplexer::types::Tab;
 use crate::service::message_gateway::DeliveryClass;
@@ -457,7 +458,11 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         req: AskWorkspaceAppRequest,
     ) -> Result<AskWorkspaceAppResponse, WorkspaceAppError> {
-        let instance = {
+        let instance = if surface_apps::parse_surface_app_id(app_id).is_some() {
+            surface_apps::find_active_surface_app(svc, app_id).ok_or_else(|| {
+                WorkspaceAppError::NotFound(format!("Active app '{app_id}' not found"))
+            })?
+        } else {
             let guard = self.inner.lock();
             guard
                 .active
