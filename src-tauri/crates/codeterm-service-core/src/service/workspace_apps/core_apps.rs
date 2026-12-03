@@ -464,7 +464,8 @@ pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
         .chain(surface_saved.iter())
         .map(|app| app.slug.as_str())
         .collect();
-    let mut combined: Vec<SavedWorkspaceApp> = store::list_all_saved_apps(&svc.agent_pad_data_dir)
+    let apps_paths = super::paths::AppsPaths::from_service(svc);
+    let mut combined: Vec<SavedWorkspaceApp> = store::list_all_saved_apps(apps_paths.root())
         .into_iter()
         .filter(|app| !reserved_slugs.contains(app.slug.as_str()))
         .collect();
@@ -641,7 +642,8 @@ pub fn collect_core_app_files(slug: &str) -> Result<Vec<(String, Vec<u8>)>, Work
 }
 
 pub fn reconcile_service_disk_catalog(svc: &ServiceContext) -> usize {
-    reconcile_disk_catalog(&svc.agent_pad_data_dir)
+    let apps_paths = super::paths::AppsPaths::from_service(svc);
+    reconcile_disk_catalog(apps_paths.root())
 }
 
 /// Removes any stale disk copy under `<data_dir>/apps/<slug>` whose manifest declares `"core": true`.

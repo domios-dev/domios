@@ -204,6 +204,35 @@ pub async fn patch_config_api(
         )
             .into_response();
     }
+    if body.key.as_deref() == Some("apps.root") {
+        return crate::workspace_app_routes::root::handle_config_apps_root_patch(
+            &state,
+            origin,
+            headers,
+            body.value.as_ref(),
+        )
+        .await
+        .into_response();
+    }
+    if body
+        .key
+        .iter()
+        .chain(body.partial.keys())
+        .any(|key| key == "apps" || key.starts_with("apps."))
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": {
+                    "code": "apps_root_route_required",
+                    "message": "Use POST /api/apps/root, `domios app root set <path>`, or `domios config set apps.root <path>` to change the apps folder.",
+                    "method": "POST",
+                    "path": "/api/apps/root",
+                }
+            })),
+        )
+            .into_response();
+    }
     apply_config_patch(state, origin, headers, body)
         .await
         .into_response()

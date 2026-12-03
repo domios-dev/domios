@@ -128,7 +128,8 @@ fn find_saved_app_by_slug(
     if let Some((_, saved, _)) = plugin_apps::find_plugin_app_by_slug(svc, slug) {
         return Some(saved);
     }
-    store::load_saved_app_by_slug(&svc.agent_pad_data_dir, slug, workspace_id).ok()
+    let apps_paths = super::paths::AppsPaths::from_service(svc);
+    store::load_saved_app_by_slug(apps_paths.root(), slug, workspace_id).ok()
 }
 
 fn new_delivery_id() -> String {

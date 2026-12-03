@@ -245,6 +245,31 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
                 data: Some(data),
             };
         }
+        if matches!(
+            code,
+            Some(
+                "target_inside_source"
+                    | "target_not_empty"
+                    | "target_not_writable"
+                    | "move_in_progress"
+                    | "verification_failed"
+                    | "apps_root_forbidden"
+            )
+        ) {
+            let message = data
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    format!("Apps folder operation failed ({})", code.unwrap_or("error"))
+                });
+            data["http_status"] = json!(status);
+            return CliError {
+                message,
+                code: None,
+                data: Some(data),
+            };
+        }
         if let Some(domapp_err) = domapp::format_domapp_http_error(status, data) {
             return domapp_err;
         }
@@ -265,6 +290,8 @@ mod domapp_tests;
 mod open_link_tests;
 #[cfg(test)]
 mod placement_tests;
+#[cfg(test)]
+mod root_tests;
 #[cfg(test)]
 mod surface_tests;
 #[cfg(test)]

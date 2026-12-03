@@ -55,11 +55,12 @@ impl Drop for CreatedDirGuard {
 }
 
 fn slug_exists(svc: &ServiceContext, slug: &str) -> bool {
+    let apps_paths = super::paths::AppsPaths::from_service(svc);
     builtin_apps::is_builtin_slug(slug)
         || core_apps::is_core_slug(slug)
         || plugin_apps::find_plugin_app_by_slug(svc, slug).is_some()
         || surface_apps::find_surface_app_by_slug(svc, slug).is_some()
-        || store::load_saved_app_by_slug(&svc.agent_pad_data_dir, slug, None).is_ok()
+        || store::load_saved_app_by_slug(apps_paths.root(), slug, None).is_ok()
 }
 
 fn make_fork_slug(base: &str, suffix_num: Option<u32>) -> String {
@@ -377,13 +378,14 @@ impl WorkspaceAppsRegistry {
             ));
         }
 
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
         let source_saved = match core_apps::find_core_app_by_slug(svc, &req.slug) {
             Some(saved) => saved,
             None => match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
                 Some((_, saved, _)) => saved,
                 None => {
                     store::load_saved_app_with_dir(
-                        &svc.agent_pad_data_dir,
+                        apps_paths.root(),
                         &req.slug,
                         req.workspace_id.as_deref(),
                     )?
@@ -460,7 +462,7 @@ impl WorkspaceAppsRegistry {
         let requested_dir = req.dir.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let dest_dir = match (&origin, requested_dir) {
             (ForkOrigin::Core { .. }, None) => {
-                let dir = store::global_saved_app_dir(&svc.agent_pad_data_dir, &new_slug)?;
+                let dir = store::global_saved_app_dir(apps_paths.root(), &new_slug)?;
                 if dir.exists() {
                     if !dir.is_dir() {
                         return Err(WorkspaceAppError::BadRequest(format!(
@@ -566,7 +568,7 @@ impl WorkspaceAppsRegistry {
             updated_at: now,
         };
 
-        let saved_app = store::save_url_app(&svc.agent_pad_data_dir, fork_manifest)?;
+        let saved_app = store::save_url_app(apps_paths.root(), fork_manifest)?;
         guard.disarm();
         emit_apps_changed(svc, &target.workspace_id);
 

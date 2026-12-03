@@ -69,10 +69,11 @@ fn source_is_visible(saved: &SavedWorkspaceApp, visibility: &CallerScopeVisibili
 }
 
 fn slug_exists(svc: &ServiceContext, slug: &str) -> bool {
+    let apps_paths = super::super::paths::AppsPaths::from_service(svc);
     builtin_apps::is_builtin_slug(slug)
         || core_apps::is_core_slug(slug)
         || plugin_apps::find_plugin_app_by_slug(svc, slug).is_some()
-        || store::load_saved_app_by_slug(&svc.agent_pad_data_dir, slug, None).is_ok()
+        || store::load_saved_app_by_slug(apps_paths.root(), slug, None).is_ok()
 }
 
 fn make_disambiguated_slug(base: &str, suffix_num: u32) -> String {
@@ -249,7 +250,8 @@ impl WorkspaceAppsRegistry {
             None => match plugin_apps::find_plugin_app_by_slug(svc, slug) {
                 Some((_, saved, _)) => saved,
                 None => {
-                    store::load_saved_app_with_dir(&svc.agent_pad_data_dir, slug, workspace_id)?.1
+                    let apps_paths = super::super::paths::AppsPaths::from_service(svc);
+                    store::load_saved_app_with_dir(apps_paths.root(), slug, workspace_id)?.1
                 }
             },
         };
@@ -566,7 +568,8 @@ impl WorkspaceAppsRegistry {
         let (effective_slug, slug_disambiguated) =
             resolve_import_slug(svc, &pkg.manifest.slug, req.slug.as_deref())?;
 
-        let data_dir = &svc.agent_pad_data_dir;
+        let apps_paths = super::super::paths::AppsPaths::from_service(svc);
+        let data_dir = apps_paths.root();
         let apps_root = store::global_saved_apps_root(data_dir);
         fs::create_dir_all(&apps_root).map_err(|error| {
             WorkspaceAppError::Internal(format!("create saved apps root: {error}"))

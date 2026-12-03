@@ -95,7 +95,8 @@ fn load_board_policy(
     scope: &AppScope,
     board_id: &str,
 ) -> Result<PreviewPolicy, CanvasBoardError> {
-    let path = board_file_path(&svc.agent_pad_data_dir, scope, board_id)?;
+    let apps_paths = super::super::paths::AppsPaths::from_service(svc);
+    let path = board_file_path(apps_paths.root(), scope, board_id)?;
     let (_, raw) = read_board_file(&path)?;
     build_board_preview_policy(svc, scope, &raw)
 }

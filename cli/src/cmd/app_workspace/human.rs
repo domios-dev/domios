@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::args::app::AppAction;
+use crate::args::app::{AppAction, AppRootAction};
 
 use super::{domapp, format_controller, format_scope, str_field};
 
@@ -498,5 +498,71 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             let id = str_field(value, "app_id").unwrap_or(app_id);
             vec![format!("Closed {id}")]
         }
+        AppAction::Root { action } => match action {
+            AppRootAction::Show => {
+                let root = str_field(value, "root").unwrap_or("-");
+                let is_default = value
+                    .get("is_default")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let tag = if is_default { "default" } else { "custom" };
+                let mut lines = vec![format!("root: {root} ({tag})")];
+                if let Some(saved) = str_field(value, "saved_dir") {
+                    lines.push(format!("saved_dir: {saved}"));
+                }
+                if let Some(data) = str_field(value, "data_dir") {
+                    lines.push(format!("data_dir: {data}"));
+                }
+                if let Some(runtime) = str_field(value, "runtime_dir") {
+                    lines.push(format!("runtime_dir: {runtime}"));
+                }
+                if let Some(prev) = str_field(value, "previous_root") {
+                    lines.push(format!(
+                        "previous_root: {prev} (kept until deleted in Settings)"
+                    ));
+                }
+                lines
+            }
+            AppRootAction::Set { .. } => {
+                let root = str_field(value, "root").unwrap_or("-");
+                let changed = value
+                    .get("changed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                if !changed {
+                    return vec![format!("Apps folder is already {root}")];
+                }
+                let files = value
+                    .get("files_copied")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let bytes = value
+                    .get("bytes_copied")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let restarted = value
+                    .get("backends_restarted")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let mut lines = vec![
+                    format!("Moved apps folder to {root}"),
+                    format!("files_copied: {files} ({bytes} bytes, verified)"),
+                ];
+                if restarted > 0 {
+                    lines.push(format!("backends_restarted: {restarted}"));
+                }
+                if let Some(failed) = value.get("backends_failed").and_then(Value::as_array) {
+                    if !failed.is_empty() {
+                        lines.push(format!("backends_failed: {}", failed.len()));
+                    }
+                }
+                if let Some(prev) = str_field(value, "previous_root") {
+                    lines.push(format!(
+                        "old_folder_kept: {prev} (delete in Settings when ready)"
+                    ));
+                }
+                lines
+            }
+        },
     }
 }

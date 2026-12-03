@@ -9,6 +9,7 @@ use super::{
 };
 use crate::service::workspace_apps::backend::{start_backend_for_app, ManagedBackend};
 use crate::service::workspace_apps::builtin_apps;
+use crate::service::workspace_apps::paths::AppsPaths;
 use crate::service::workspace_apps::scope;
 use crate::service::workspace_apps::store;
 use crate::service::workspace_apps::surface_apps;
@@ -192,6 +193,7 @@ impl WorkspaceAppsRegistry {
             self.sync_app_watch(svc, &id, &source);
         }
 
+        let apps_paths = AppsPaths::from_service(svc);
         let mut touched_workspaces: Vec<String> = Vec::new();
         for (id, inst_slug, spec, app_dir, fallback_base) in candidates {
             match start_backend_for_app(
@@ -200,7 +202,7 @@ impl WorkspaceAppsRegistry {
                 inst_slug.as_deref(),
                 app_dir.as_deref(),
                 fallback_base.as_deref(),
-                &svc.agent_pad_data_dir,
+                apps_paths.root(),
             ) {
                 Ok((new_backend, resolved_base)) => {
                     let runtime = new_backend.runtime_info();
@@ -298,26 +300,26 @@ impl WorkspaceAppsRegistry {
         for backend in removed_backends {
             backend.stop();
         }
+        let apps_paths = AppsPaths::from_service(svc);
+        let apps_root = apps_paths.root();
         for dir in removed_ephemeral {
-            store::cleanup_ephemeral_dir(&svc.agent_pad_data_dir, &dir);
+            store::cleanup_ephemeral_dir(apps_root, &dir);
         }
         for id in &closed_ids {
             self.persist_delete(svc, id);
         }
 
         let mut cleared_bundle_slugs: Vec<String> = Vec::new();
-        for saved in store::list_all_saved_apps(&svc.agent_pad_data_dir) {
+        for saved in store::list_all_saved_apps(apps_root) {
             let was_bundled = saved.bundled_by_team.as_deref() == Some(team_id);
             let has_scope =
                 saved.scope == target_scope || saved.installed_scopes.contains(&target_scope);
             if !was_bundled && !has_scope {
                 continue;
             }
-            let Ok((dir, mut manifest)) = store::load_saved_app_with_dir(
-                &svc.agent_pad_data_dir,
-                &saved.slug,
-                Some(&saved.workspace_id),
-            ) else {
+            let Ok((dir, mut manifest)) =
+                store::load_saved_app_with_dir(apps_root, &saved.slug, Some(&saved.workspace_id))
+            else {
                 continue;
             };
             if manifest.scope != target_scope
@@ -329,7 +331,7 @@ impl WorkspaceAppsRegistry {
 
             if was_bundled && manifest.installed_scopes.is_empty() {
                 if let Err(err) = store::delete_saved_app_by_slug(
-                    &svc.agent_pad_data_dir,
+                    apps_root,
                     &manifest.slug,
                     Some(&manifest.workspace_id),
                 ) {
@@ -421,7 +423,8 @@ impl WorkspaceAppsRegistry {
             .map(PathBuf::from);
         let canonical = watch::resolve_watch_path_dir(&raw_watch, fallback_base.as_deref())?;
         if let Some(tab_id) = caller_tab_id {
-            let is_ephemeral = store::is_ephemeral_app_dir(&svc.agent_pad_data_dir, &canonical);
+            let apps_paths = AppsPaths::from_service(svc);
+            let is_ephemeral = store::is_ephemeral_app_dir(apps_paths.root(), &canonical);
             let target = scope::ResolvedTarget {
                 scope: current.scope.clone(),
                 workspace_id: current.workspace_id.clone(),

@@ -200,7 +200,9 @@ impl CanvasBoardsService {
         };
         let lock = self.board_lock(&resolved_scope, &board_id);
         let _guard = lock.lock();
-        if storage::find_board_in_any_scope(&svc.agent_pad_data_dir, &board_id).is_some() {
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
+        let apps_root = apps_paths.root();
+        if storage::find_board_in_any_scope(apps_root, &board_id).is_some() {
             return Err(CanvasBoardError::AlreadyExists(format!(
                 "Canvas board '{board_id}' already exists"
             )));
@@ -212,7 +214,7 @@ impl CanvasBoardsService {
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         let doc = CanvasBoardDocument::empty(title);
-        let path = storage::board_file_path(&svc.agent_pad_data_dir, &resolved_scope, &board_id)?;
+        let path = storage::board_file_path(apps_root, &resolved_scope, &board_id)?;
         storage::write_board_atomic(&path, &doc)?;
         Ok(CanvasBoardEnvelope {
             id: board_id,
@@ -228,6 +230,8 @@ impl CanvasBoardsService {
         caller: &CanvasCaller,
         filter: &ListBoardsFilter,
     ) -> Result<Vec<CanvasBoardSummary>, CanvasBoardError> {
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
+        let apps_root = apps_paths.root();
         let scopes: Vec<AppScope> = match caller {
             CanvasCaller::Owner => {
                 if let Some(kind) = filter.scope.as_deref().filter(|s| !s.is_empty()) {
@@ -237,7 +241,7 @@ impl CanvasBoardsService {
                             Some(team_id) => vec![AppScope::Team {
                                 team_id: team_id.to_string(),
                             }],
-                            None => storage::list_all_scopes_on_disk(&svc.agent_pad_data_dir)
+                            None => storage::list_all_scopes_on_disk(apps_root)
                                 .into_iter()
                                 .filter(|s| matches!(s, AppScope::Team { .. }))
                                 .collect(),
@@ -246,7 +250,7 @@ impl CanvasBoardsService {
                             Some(tab_id) => vec![AppScope::Tab {
                                 tab_id: tab_id.to_string(),
                             }],
-                            None => storage::list_all_scopes_on_disk(&svc.agent_pad_data_dir)
+                            None => storage::list_all_scopes_on_disk(apps_root)
                                 .into_iter()
                                 .filter(|s| matches!(s, AppScope::Tab { .. }))
                                 .collect(),
@@ -266,7 +270,7 @@ impl CanvasBoardsService {
                         tab_id: tab_id.to_string(),
                     }]
                 } else {
-                    storage::list_all_scopes_on_disk(&svc.agent_pad_data_dir)
+                    storage::list_all_scopes_on_disk(apps_root)
                 }
             }
             CanvasCaller::Tab { tab_id, .. } => {
@@ -321,7 +325,7 @@ impl CanvasBoardsService {
 
         let mut all = Vec::new();
         for sc in scopes {
-            all.extend(storage::list_boards_in_scope(&svc.agent_pad_data_dir, &sc)?);
+            all.extend(storage::list_boards_in_scope(apps_root, &sc)?);
         }
         all.sort_by(|a, b| {
             b.updated_at
@@ -336,7 +340,8 @@ impl CanvasBoardsService {
         svc: &ServiceContext,
         scope: &AppScope,
     ) -> Result<Vec<CanvasBoardSummary>, CanvasBoardError> {
-        storage::list_boards_in_scope(&svc.agent_pad_data_dir, scope)
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
+        storage::list_boards_in_scope(apps_paths.root(), scope)
     }
 
     fn locate_authorized_board(
@@ -346,10 +351,12 @@ impl CanvasBoardsService {
         board_id: &str,
         expected_scope: Option<&AppScope>,
     ) -> Result<(AppScope, std::path::PathBuf), CanvasBoardError> {
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
+        let apps_root = apps_paths.root();
         let id = storage::validate_board_id(board_id)?;
         if let Some(scope) = expected_scope {
             Self::authorize_scope(svc, caller, scope)?;
-            let path = storage::board_file_path(&svc.agent_pad_data_dir, scope, &id)?;
+            let path = storage::board_file_path(apps_root, scope, &id)?;
             if !path.is_file() {
                 return Err(CanvasBoardError::NotFound(format!(
                     "Canvas board '{id}' not found"
@@ -357,8 +364,7 @@ impl CanvasBoardsService {
             }
             return Ok((scope.clone(), path));
         }
-        let Some((scope, path)) = storage::find_board_in_any_scope(&svc.agent_pad_data_dir, &id)
-        else {
+        let Some((scope, path)) = storage::find_board_in_any_scope(apps_root, &id) else {
             return Err(CanvasBoardError::NotFound(format!(
                 "Canvas board '{id}' not found"
             )));

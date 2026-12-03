@@ -453,7 +453,8 @@ impl PayloadPort for ServicePort<'_> {
 
     fn apps(&self, team_id: &str) -> Result<Vec<CollectedTeamApp>, String> {
         let mut collected = Vec::new();
-        for app in workspace_apps::store::list_all_saved_apps(&self.svc.agent_pad_data_dir) {
+        let apps_paths = workspace_apps::paths::AppsPaths::from_service(&self.svc);
+        for app in workspace_apps::store::list_all_saved_apps(apps_paths.root()) {
             if app.bundled_by_plugin.is_some() {
                 continue;
             }

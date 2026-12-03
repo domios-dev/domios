@@ -362,7 +362,7 @@ fn read_skill_doc_for_app(
             return Ok(Some(text));
         }
     }
-    let catalog_dir = svc.agent_pad_data_dir.join("apps").join(&app.slug);
+    let catalog_dir = super::paths::AppsPaths::from_service(svc).saved_app_dir(&app.slug)?;
     read_contained_skill_file(&catalog_dir)
 }
 

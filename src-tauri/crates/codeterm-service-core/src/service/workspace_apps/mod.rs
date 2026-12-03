@@ -11,12 +11,14 @@ pub mod domapp;
 pub mod drop_inbox;
 pub mod fork;
 pub mod inspect;
+pub mod paths;
 mod placement;
 mod plugin_apps;
 pub mod registry;
 mod registry_control;
 mod registry_ops;
 pub mod reveal;
+pub mod root_move;
 pub mod scope;
 pub mod scope_visibility;
 pub mod store;
@@ -44,8 +46,14 @@ pub use inspect::{
     DEFAULT_INSPECT_MAX_LINES, MAX_INSPECT_DEPTH, MAX_INSPECT_MAX_LINES,
     MAX_INSPECT_RESULT_BODY_BYTES,
 };
+pub use paths::AppsPaths;
 pub use registry::WorkspaceAppsRegistry;
 pub use reveal::{admit_reveal_path, AppRevealRoots, RevealPathError};
+pub use root_move::{
+    AppsRootMoveError, AppsRootMovePlan, AppsRootMoveProgress, AppsRootStatus,
+    DeletePreviousAppsRootResponse, MoveAppsRootResponse, APPS_ROOT_CHANGED_EVENT,
+    APPS_ROOT_MOVE_PROGRESS_EVENT,
+};
 pub use types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
     AppDockZone, AppEmbedHeightSpec, AppEmbedSpec, AppForkProvenance, AppImportProvenance,

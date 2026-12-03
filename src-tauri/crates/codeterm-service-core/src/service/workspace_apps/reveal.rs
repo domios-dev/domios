@@ -2,12 +2,13 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use super::paths::AppsPaths;
 use super::registry::WorkspaceAppsRegistry;
 use super::types::{WorkspaceAppError, WorkspaceAppSource};
 use super::validation::is_windows_reserved_name;
 use crate::service::ServiceContext;
 
-pub const APPS_DATA_DIR_NAME: &str = "apps-data";
+pub use super::paths::APPS_DATA_DIR_NAME;
 const MAX_REVEAL_PATH_LEN: usize = 4096;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -260,19 +261,8 @@ pub fn admit_reveal_path(
     }
 }
 
-pub fn app_data_dirs_for(data_dir: &Path, app_id: &str, slug: Option<&str>) -> Vec<PathBuf> {
-    let base = data_dir.join(APPS_DATA_DIR_NAME);
-    let mut dirs = Vec::new();
-    if let Some(s) = slug.filter(|s| !s.is_empty()) {
-        dirs.push(base.join(s));
-    }
-    if !app_id.is_empty() {
-        let by_id = base.join(app_id);
-        if !dirs.contains(&by_id) {
-            dirs.push(by_id);
-        }
-    }
-    dirs
+pub fn app_data_dirs_for(apps_root: &Path, app_id: &str, slug: Option<&str>) -> Vec<PathBuf> {
+    AppsPaths::at(apps_root).app_data_dirs_for(app_id, slug)
 }
 
 impl WorkspaceAppsRegistry {
@@ -315,11 +305,8 @@ impl WorkspaceAppsRegistry {
             push_unique(dir.clone());
         }
 
-        let app_data_dirs = app_data_dirs_for(
-            &svc.agent_pad_data_dir,
-            &entry.instance.app_id,
-            entry.instance.slug.as_deref(),
-        );
+        let app_data_dirs = AppsPaths::from_service(svc)
+            .app_data_dirs_for(&entry.instance.app_id, entry.instance.slug.as_deref());
         let library_roots = entry.granted_library_roots.clone();
 
         Ok(AppRevealRoots {

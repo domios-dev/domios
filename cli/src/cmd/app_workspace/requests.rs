@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::args::app::{AppAction, AppScopeArg};
+use crate::args::app::{AppAction, AppRootAction, AppScopeArg};
 use crate::cmd::error_contract::ErrorCode;
 use crate::cmd::print::CliError;
 
@@ -662,6 +662,39 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
             path: format!("/api/apps/{}", urlencoding::encode(app_id)),
             body: None,
         }),
+        AppAction::Root { action } => match action {
+            AppRootAction::Show => Ok(AppRequest {
+                method: "GET",
+                path: "/api/apps/root".to_string(),
+                body: None,
+            }),
+            AppRootAction::Set { path, default } => {
+                if *default {
+                    return Ok(AppRequest {
+                        method: "POST",
+                        path: "/api/apps/root".to_string(),
+                        body: Some(json!({ "path": Value::Null })),
+                    });
+                }
+                let raw = path.as_deref().map(str::trim).unwrap_or("");
+                if raw.is_empty() {
+                    return Err(CliError::typed(
+                        ErrorCode::InvalidArgument,
+                        "apps root path must not be blank (pass a folder path or --default)",
+                    ));
+                }
+                let resolved = if raw == "~" || raw.starts_with("~/") || raw.starts_with("~\\") {
+                    raw.to_string()
+                } else {
+                    resolve_dir_path(raw, cwd)
+                };
+                Ok(AppRequest {
+                    method: "POST",
+                    path: "/api/apps/root".to_string(),
+                    body: Some(json!({ "path": resolved })),
+                })
+            }
+        },
     }
 }
 

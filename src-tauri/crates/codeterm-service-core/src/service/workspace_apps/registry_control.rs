@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::backend::start_backend_for_app;
 use super::builtin_apps;
+use super::paths::AppsPaths;
 use super::registry::{
     check_control, controlled_by_another_tab, emit_app_message, emit_app_state, emit_app_updated,
     emit_apps_changed, refresh_controller_title, WorkspaceAppsRegistry,
@@ -305,7 +306,7 @@ impl WorkspaceAppsRegistry {
                 current.slug.as_deref(),
                 base_dir.as_deref(),
                 None,
-                &svc.agent_pad_data_dir,
+                AppsPaths::from_service(svc).root(),
             ) {
                 Ok((backend, resolved_base)) => Some((backend, resolved_base)),
                 Err(err) => {

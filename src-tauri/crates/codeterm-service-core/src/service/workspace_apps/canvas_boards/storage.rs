@@ -8,11 +8,12 @@ use codeterm_local_preview::artifact_directive::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::super::paths::{AppsPaths, APPS_DATA_DIR_NAME, CANVAS_APP_SLUG as PATHS_CANVAS_SLUG};
 use super::super::types::AppScope;
 use super::super::validation::{is_windows_reserved_name, validate_path_segment};
 
-pub const CANVAS_DATA_DIR_NAME: &str = "apps-data";
-pub const CANVAS_APP_SLUG: &str = "canvas";
+pub const CANVAS_DATA_DIR_NAME: &str = APPS_DATA_DIR_NAME;
+pub const CANVAS_APP_SLUG: &str = PATHS_CANVAS_SLUG;
 pub const MAX_BOARD_ITEMS: usize = 64;
 pub const MAX_BOARD_REGIONS: usize = 32;
 pub const MAX_BOARD_VIEWS: usize = 16;
@@ -145,8 +146,8 @@ pub fn new_board_id() -> String {
     format!("brd_{}", &hex[..8])
 }
 
-pub fn canvas_data_root(data_dir: &Path) -> PathBuf {
-    data_dir.join(CANVAS_DATA_DIR_NAME).join(CANVAS_APP_SLUG)
+pub fn canvas_data_root(apps_root: &Path) -> PathBuf {
+    AppsPaths::at(apps_root).canvas_data_root()
 }
 
 pub fn scope_storage_key(scope: &AppScope) -> String {

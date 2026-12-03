@@ -12,7 +12,7 @@ use parking_lot::{Condvar, Mutex};
 use wait_timeout::ChildExt;
 
 use super::app_server::BackendProxyTarget;
-use super::reveal::app_data_dirs_for;
+use super::paths::AppsPaths;
 use super::types::{
     AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, WorkspaceAppError,
     DEFAULT_BACKEND_STARTUP_TIMEOUT_MS, MAX_BACKEND_STARTUP_TIMEOUT_MS,
@@ -48,8 +48,8 @@ pub struct BackendLaunchContext<'a> {
     pub data_dir: &'a Path,
 }
 
-fn primary_app_data_dir(data_dir: &Path, app_id: &str, slug: Option<&str>) -> Option<PathBuf> {
-    app_data_dirs_for(data_dir, app_id, slug).into_iter().next()
+fn primary_app_data_dir(apps_root: &Path, app_id: &str, slug: Option<&str>) -> Option<PathBuf> {
+    AppsPaths::at(apps_root).primary_app_data_dir(app_id, slug)
 }
 
 fn ensure_app_data_dir(

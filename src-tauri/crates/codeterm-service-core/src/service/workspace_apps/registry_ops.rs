@@ -4,6 +4,7 @@ use std::sync::Arc;
 use super::backend::start_backend_for_app;
 use super::builtin_apps;
 use super::core_apps;
+use super::paths::AppsPaths;
 use super::registry::{
     check_control, emit_app_updated, emit_apps_changed, now_epoch_ms, refresh_controller_title,
     ActiveEntry, WorkspaceAppsRegistry,
@@ -82,6 +83,7 @@ impl WorkspaceAppsRegistry {
         target_app_ids: &[String],
         primary_app_id: Option<&str>,
     ) -> Result<Vec<ActiveAppInstance>, WorkspaceAppError> {
+        let apps_paths = AppsPaths::from_service(svc);
         let mut updated_instances = Vec::with_capacity(target_app_ids.len());
         let mut touched_workspaces: Vec<String> = Vec::new();
         let mut primary_error: Option<WorkspaceAppError> = None;
@@ -137,7 +139,7 @@ impl WorkspaceAppsRegistry {
                 old.stop();
             }
             if let Some(old_dir) = old_ephemeral {
-                store::cleanup_ephemeral_dir(&svc.agent_pad_data_dir, &old_dir);
+                store::cleanup_ephemeral_dir(apps_paths.root(), &old_dir);
             }
 
             if let Some(spec) = saved_app.backend.as_ref() {
@@ -147,7 +149,7 @@ impl WorkspaceAppsRegistry {
                     Some(&saved_app.slug),
                     base_dir.as_deref(),
                     fallback_base.as_deref(),
-                    &svc.agent_pad_data_dir,
+                    apps_paths.root(),
                 ) {
                     Ok((new_backend, resolved_base)) => {
                         let runtime = new_backend.runtime_info();
@@ -236,7 +238,8 @@ impl WorkspaceAppsRegistry {
             created_temp_ephemeral,
             backend_fallback_dir,
         } = params;
-        let data_dir = &svc.agent_pad_data_dir;
+        let apps_paths = AppsPaths::from_service(svc);
+        let data_dir = apps_paths.root();
         if let Err(err) = core_apps::forbid_protected_mutation(svc, &slug, "overwrite") {
             if let Some(temp_dir) = &created_temp_ephemeral {
                 store::cleanup_ephemeral_dir(data_dir, temp_dir);
@@ -591,12 +594,10 @@ impl WorkspaceAppsRegistry {
         }
 
         let now = now_epoch_ms();
-        let existing = store::load_saved_app_by_slug(
-            &svc.agent_pad_data_dir,
-            &slug,
-            Some(&current.workspace_id),
-        )
-        .ok();
+        let apps_paths = AppsPaths::from_service(svc);
+        let existing =
+            store::load_saved_app_by_slug(apps_paths.root(), &slug, Some(&current.workspace_id))
+                .ok();
         if let Some(app) = existing.as_ref() {
             if !scope::caller_controls_saved_app(svc, caller_tab_id, app) {
                 return Err(WorkspaceAppError::Forbidden(format!(
@@ -689,7 +690,7 @@ impl WorkspaceAppsRegistry {
             .or_else(|| current.skill.clone())
             .or(inherited_skill);
 
-        let saved_dir = store::global_saved_app_dir(&svc.agent_pad_data_dir, &slug)?;
+        let saved_dir = store::global_saved_app_dir(apps_paths.root(), &slug)?;
         let resolved_source = self.resolve_save_source(
             svc,
             caller_tab_id,
@@ -730,7 +731,7 @@ impl WorkspaceAppsRegistry {
         let saved_app = match &current.source {
             WorkspaceAppSource::Dir { path, entry } => {
                 let (_, saved) = store::save_dir_app_with_hooks(
-                    &svc.agent_pad_data_dir,
+                    apps_paths.root(),
                     Path::new(path),
                     entry,
                     base_manifest,
@@ -752,7 +753,7 @@ impl WorkspaceAppsRegistry {
             | WorkspaceAppSource::Core { .. }
             | WorkspaceAppSource::Surface { .. } => {
                 self.stop_backends_for_saved_dir(&slug, &saved_dir, Some(app_id));
-                store::save_url_app(&svc.agent_pad_data_dir, base_manifest)?
+                store::save_url_app(apps_paths.root(), base_manifest)?
             }
         };
 
@@ -807,7 +808,7 @@ impl WorkspaceAppsRegistry {
             return Ok(saved);
         }
         let (dir, mut saved) =
-            store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;
+            store::load_saved_app_with_dir(AppsPaths::from_service(svc).root(), &req.slug, None)?;
         if !saved.installed_scopes.contains(&saved.scope) {
             saved.installed_scopes.push(saved.scope.clone());
         }
@@ -841,7 +842,7 @@ impl WorkspaceAppsRegistry {
         }
         core_apps::forbid_protected_mutation(svc, &req.slug, "uninstall")?;
         let (dir, mut saved) =
-            store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;
+            store::load_saved_app_with_dir(AppsPaths::from_service(svc).root(), &req.slug, None)?;
         if scope::is_bundled_scope(&saved, &resolved_scope) {
             let team_ref = saved.bundled_by_team.clone().unwrap_or_default();
             return Err(WorkspaceAppError::AppBundledWithTeam {

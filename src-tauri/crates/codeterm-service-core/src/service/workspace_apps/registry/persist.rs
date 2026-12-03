@@ -14,6 +14,7 @@ use super::{
 use crate::service::workspace_apps::backend::start_backend_for_app;
 use crate::service::workspace_apps::builtin_apps;
 use crate::service::workspace_apps::core_apps;
+use crate::service::workspace_apps::paths::AppsPaths;
 use crate::service::workspace_apps::store;
 use crate::service::workspace_apps::types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppScope,
@@ -269,6 +270,8 @@ impl WorkspaceAppsRegistry {
             .unwrap_or(0);
         let forbidden = forbidden_ports(svc, api_port);
 
+        let apps_paths = AppsPaths::from_service(svc);
+        let apps_root = apps_paths.root();
         let mut restored_count = 0usize;
         let mut touched_workspaces: Vec<String> = Vec::new();
         let active_capture_owner = svc.live_capture_sessions().active_owner();
@@ -374,8 +377,7 @@ impl WorkspaceAppsRegistry {
                         continue;
                     }
                     let canonical_dir = dir_path.canonicalize().unwrap_or(dir_path);
-                    let is_ephemeral =
-                        store::is_ephemeral_app_dir(&svc.agent_pad_data_dir, &canonical_dir);
+                    let is_ephemeral = store::is_ephemeral_app_dir(apps_root, &canonical_dir);
                     let port = match self.ensure_server_port(svc) {
                         Ok(port) => port,
                         Err(err) => {
@@ -439,7 +441,7 @@ impl WorkspaceAppsRegistry {
                         }
                         row.slug.as_deref().and_then(|slug| {
                             store::load_saved_app_with_dir(
-                                &svc.agent_pad_data_dir,
+                                apps_root,
                                 slug,
                                 (!row.workspace_id.is_empty()).then_some(row.workspace_id.as_str()),
                             )
@@ -481,9 +483,9 @@ impl WorkspaceAppsRegistry {
                             continue;
                         }
                     }
-                    let is_ephemeral = base_dir.as_deref().is_some_and(|dir| {
-                        store::is_ephemeral_app_dir(&svc.agent_pad_data_dir, dir)
-                    });
+                    let is_ephemeral = base_dir
+                        .as_deref()
+                        .is_some_and(|dir| store::is_ephemeral_app_dir(apps_root, dir));
                     let port = match self.ensure_server_port(svc) {
                         Ok(port) => port,
                         Err(err) => {
@@ -591,7 +593,7 @@ impl WorkspaceAppsRegistry {
                     row.slug.as_deref(),
                     app_dir_opt.as_deref(),
                     fallback_base.as_deref(),
-                    &svc.agent_pad_data_dir,
+                    apps_root,
                 ) {
                     Ok((backend, base)) => {
                         let runtime = backend.runtime_info();
@@ -623,7 +625,7 @@ impl WorkspaceAppsRegistry {
                 row.slug.as_deref().and_then(|slug| {
                     core_apps::find_core_app_by_slug(svc, slug).or_else(|| {
                         store::load_saved_app_by_slug(
-                            &svc.agent_pad_data_dir,
+                            apps_root,
                             slug,
                             (!row.workspace_id.is_empty()).then_some(row.workspace_id.as_str()),
                         )

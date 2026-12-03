@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::paths::AppsPaths;
 use super::registry::WorkspaceAppsRegistry;
-use super::reveal::app_data_dirs_for;
 use super::types::{WorkspaceAppError, WorkspaceAppSource};
 use super::validation::is_windows_reserved_name;
 use crate::service::ServiceContext;
@@ -521,11 +521,8 @@ impl WorkspaceAppsRegistry {
             ));
         }
 
-        let data_dirs = app_data_dirs_for(
-            &svc.agent_pad_data_dir,
-            &entry.instance.app_id,
-            entry.instance.slug.as_deref(),
-        );
+        let data_dirs = AppsPaths::from_service(svc)
+            .app_data_dirs_for(&entry.instance.app_id, entry.instance.slug.as_deref());
         let data_root = data_dirs.into_iter().next().ok_or_else(|| {
             WorkspaceAppError::Internal("Could not resolve app data directory for inbox".into())
         })?;
