@@ -391,6 +391,7 @@ impl WorkspaceAppsRegistry {
         for ws_id in touched_workspaces {
             emit_apps_changed(svc, &ws_id);
         }
+        crate::service::workspace_apps::mem_index::refresh(svc);
     }
 
     pub(crate) fn resolve_save_source(
@@ -609,6 +610,7 @@ impl WorkspaceAppsRegistry {
             self.persist_delete(svc, id);
         }
         emit_apps_changed(svc, "");
+        crate::service::workspace_apps::mem_index::refresh(svc);
     }
 
     pub fn backend_logs(

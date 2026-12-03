@@ -96,6 +96,12 @@ pub enum AppAction {
         #[arg(long)]
         all: bool,
     },
+    /// Search saved apps by title, triggers and description; run before building a new one
+    Search {
+        /// What the app should do, e.g. `drawing board`
+        #[arg(value_name = "WORDS", required = true)]
+        query: Vec<String>,
+    },
     /// Open a registered Workspace App by slug (e.g. `browser`), or open a new app from a directory or local URL
     Open {
         /// Optional registered Workspace App slug to open directly (e.g. browser)

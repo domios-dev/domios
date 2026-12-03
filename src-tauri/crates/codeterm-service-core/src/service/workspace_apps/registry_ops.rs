@@ -780,6 +780,7 @@ impl WorkspaceAppsRegistry {
             .find(|inst| inst.app_id == app_id)
             .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
 
+        super::mem_index::refresh(svc);
         Ok(SaveWorkspaceAppResponse {
             instance: updated_instance,
             saved_app,

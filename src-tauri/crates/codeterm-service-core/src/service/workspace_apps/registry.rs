@@ -807,6 +807,9 @@ impl WorkspaceAppsRegistry {
 
         self.persist_app(svc, &app_id);
         emit_apps_changed(svc, &target.workspace_id);
+        if instance.saved {
+            super::mem_index::refresh(svc);
+        }
         Ok(instance)
     }
 
