@@ -146,8 +146,9 @@ Each step uses standalone validation, authority and redaction; put `--of` in its
 - `key Enter --repeat 3 [shift|ctrl|alt|meta]`: 1–100 repetitions.
 - `form-value @ref true|false`: set a checkbox. For a select, pass option value or exact visible text; ambiguous options refuse. Re-snapshot to prove the value.
 - `screenshot zoom.png --region x,y,width,height --scale 2`: page CSS coordinates, scale 0.1–4, maximum 16 megapixels. Scale also works without region. Region/full are exclusive; region/scale cannot combine with device viewport options.
+- `screenshot header.png --ref @ref` or `--selector 'header'`: scrolls one element into view and captures its border box (selector: first match in the main document). Optional `--scale`; the 16-megapixel limit includes DPR. Missing, stale or invisible elements refuse. Not combinable with region, full or device viewport options.
 - `console [--pattern TEXT] [--limit N]`: literal substring filter, primitive values only; object previews omitted.
 - `network [--limit N]`: request/response URL, method and status. Credentials, queries, fragments, headers and bodies are omitted. Both histories retain at most 200 bounded entries per browser session, starting at page open; output defaults to 100, maximum 200.
 - `snapshot --ref @ref [--depth N]`: current-ref subtree; cannot combine with `--scope`. Depth 0–64 also applies to full/scoped trees; zero includes only roots. Omitted descendants set truncation and receive no refs.
 
-<!-- revision: 30 -->
+<!-- revision: 31 -->

@@ -1,3 +1,4 @@
+use super::element_shot::ElementTarget;
 use super::BrowserRuntime;
 use crate::surface::runtime::SurfaceCallCtx;
 use codeterm_browser::viewport::{clamp, Viewport, ViewportDecision, ViewportRequest};
@@ -13,6 +14,7 @@ pub(super) struct MetricsArgs {
     pub name: Option<String>,
     pub region: Option<[f64; 4]>,
     pub scale: Option<f64>,
+    pub element: Option<ElementTarget>,
 }
 
 pub(super) fn parse(args: &[String], setting: bool) -> Result<MetricsArgs, String> {
@@ -25,6 +27,7 @@ pub(super) fn parse(args: &[String], setting: bool) -> Result<MetricsArgs, Strin
         name: None,
         region: None,
         scale: None,
+        element: None,
     };
     let mut size = None;
     let mut mobile = false;
@@ -69,6 +72,13 @@ pub(super) fn parse(args: &[String], setting: bool) -> Result<MetricsArgs, Strin
                     return Err("invalid region".into());
                 }
                 out.region = Some(region);
+            }
+            flag @ ("--ref" | "--selector") if !setting => {
+                if out.element.is_some() {
+                    return Err("use only one --ref or --selector".into());
+                }
+                i += 1;
+                out.element = Some(ElementTarget::parse(flag, args.get(i))?);
             }
             "--mobile" => mobile = true,
             "--restore" => out.restore = true,
@@ -115,6 +125,12 @@ pub(super) fn parse(args: &[String], setting: bool) -> Result<MetricsArgs, Strin
     }
     if out.region.is_some() && out.full {
         return Err("region cannot combine with full capture".into());
+    }
+    if out.element.is_some() && (out.region.is_some() || out.full || out.viewport.is_some()) {
+        return Err(
+            "element capture cannot combine with --region, --full or device viewport options"
+                .into(),
+        );
     }
     if let Some([_, _, w, h]) = out.region {
         if w * h * out.scale.unwrap_or(1.0).powi(2) > 16_777_216.0 {
@@ -199,7 +215,10 @@ impl BrowserRuntime {
         let _guard = self.action_gate.lock().await;
         let options = parse(args, false)?;
         let page = self.ensure_page().await?;
-        let (base64, metrics) = if options.region.is_some() || options.scale.is_some() {
+        let (base64, metrics) = if let Some(target) = &options.element {
+            self.element_screenshot(&page, target, options.scale, options.include_overlay)
+                .await?
+        } else if options.region.is_some() || options.scale.is_some() {
             let metrics = self.screenshot_metrics(&page).await?;
             let bounds = if options.full {
                 &metrics["cssContentSize"]

@@ -8,6 +8,7 @@ mod diagnostics;
 mod dialog;
 mod domios_instance;
 mod drag;
+mod element_shot;
 mod grab;
 mod heuristics;
 mod hit_test;
