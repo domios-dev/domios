@@ -24,7 +24,7 @@ const labels: Record<typeof ACTIVITY_LABELS[number], Outcome> = {
   status_only: outcome(ListChecks, "has a status update", "quiet"),
   ranked: outcome(ArrowDownWideNarrow, "Ranked memory for recall"),
   relevance_scored: outcome(ArrowDownWideNarrow, "Scored memory relevance"),
-  ready_idle: outcome(CircleCheck, "is ready and idle", "quiet"),
+  ready_idle: outcome(CircleCheck, "is ready for input", "quiet"),
   working_normally: outcome(Play, "is working normally", "quiet"),
   provider_update_prompt: outcome(RefreshCw, "needs a harness update"),
   trust_or_permission_prompt: outcome(ShieldCheck, "needs trust or permission"),
@@ -33,7 +33,7 @@ const labels: Record<typeof ACTIVITY_LABELS[number], Outcome> = {
   crashed_to_shell: outcome(TriangleAlert, "exited to the shell"),
   dead_pty: outcome(Unplug, "lost its terminal"),
   error_loop: outcome(TriangleAlert, "is stuck in an error loop"),
-  other: outcome(CircleHelp, "could not be classified"),
+  other: outcome(CircleHelp, "is in an unrecognized state"),
   still_starting: outcome(Clock, "is still starting", "quiet"),
 };
 const actions: Record<typeof ACTIVITY_ACTIONS[number], Outcome> = {

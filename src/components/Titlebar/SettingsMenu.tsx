@@ -29,7 +29,7 @@ export function SettingsMenu({ onOpenSection, onOpenStore, onToggleAnalytics, af
     quickTools.push(
       {
         label: "Apps",
-        description: "Workspace, team, and agent apps",
+        description: "Apps for General, teams, and agents",
         icon: <LayoutGrid size={14} />,
         onClick: () => onOpenStore("apps"),
         "data-testid": "settings-menu-apps",

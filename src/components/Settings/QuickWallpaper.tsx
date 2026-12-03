@@ -73,7 +73,7 @@ export function QuickWallpaper({ config, onOpenLab }: { config: AppConfig; onOpe
     {error && <p role="alert" className="ct-appearance-error">{error}</p>}
     {onOpenLab && <div className="ct-quick-wallpaper__footer">
       <small>More patterns, colours, your own file, shadows and roundness live in the Lab.</small>
-      <Button variant="outline" className="gap-1.5" onClick={onOpenLab}><FlaskConical size={15} aria-hidden="true" /> Open Appearance Lab</Button>
+      <Button variant="outline" className="gap-1.5" onClick={onOpenLab}><FlaskConical size={15} aria-hidden="true" /> More wallpapers</Button>
     </div>}
   </div>;
 }
