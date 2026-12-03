@@ -7,6 +7,8 @@ import {
 } from "./workspaceAppsDomapp";
 import type {
   ActiveAppInstance,
+  AskWorkspaceAppRequest,
+  AskWorkspaceAppResponse,
   DropWorkspaceAppFilesResult,
   ListAppsFilter,
   OpenAppLinkRequest,
@@ -94,6 +96,14 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
     },
     save(appId, req = {}) {
       return requestJson<ActiveAppInstance>("POST", `/api/apps/${encodeURIComponent(appId)}/save`, req, targetPeer);
+    },
+    ask(appId, req) {
+      return requestJson<AskWorkspaceAppResponse>(
+        "POST",
+        `/api/apps/${encodeURIComponent(appId)}/ask`,
+        req,
+        targetPeer,
+      );
     },
     bind(appId, controllerTabId, scope) {
       return requestJson<ActiveAppInstance>("POST", `/api/apps/${encodeURIComponent(appId)}/bind`, {
@@ -298,4 +308,16 @@ export function resolveWorkspaceAppsClient(peerId?: string | null): WorkspaceApp
   if (!clientOverride) return base;
   const override = typeof clientOverride === "function" ? clientOverride(normalized) : clientOverride;
   return override ? { ...base, ...override } : base;
+}
+
+export function askWorkspaceApp(
+  appId: string,
+  req: AskWorkspaceAppRequest,
+  peerId?: string | null,
+): Promise<AskWorkspaceAppResponse> {
+  const client = resolveWorkspaceAppsClient(peerId);
+  if (!client.ask) {
+    return Promise.reject(new Error("Workspace app ask API is unavailable"));
+  }
+  return client.ask(appId, req);
 }

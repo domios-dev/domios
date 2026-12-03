@@ -31,7 +31,7 @@ import {
 } from "./workspaceAppsTypes";
 
 export * from "./workspaceAppsTypes";
-export { createWorkspaceAppsClient, normalizeAppPeerId } from "./workspaceAppsClient";
+export { askWorkspaceApp, createWorkspaceAppsClient, normalizeAppPeerId } from "./workspaceAppsClient";
 export {
   dockWorkspaceApp,
   focusWorkspaceApp,

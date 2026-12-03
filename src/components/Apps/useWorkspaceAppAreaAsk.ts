@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { ActiveAppInstance } from "../../lib/workspaceApps";
+import { askWorkspaceApp, type ActiveAppInstance } from "../../lib/workspaceApps";
 import { askPopoverPosition, type AreaRect, type PopoverAnchor } from "../shared/areaAsk/areaAskModel";
-import { isProvenAdmissionRefusal, sendTrackedChatMessage } from "../Terminal/chatSendStatus";
-import { addChatSend, failChatSendRequest } from "../Terminal/chatSendStore";
 import {
   captureWorkspaceAppRegion,
   persistWorkspaceAppAskImage,
@@ -11,9 +9,6 @@ import {
 } from "./workspaceAppAskCapture";
 import {
   APP_ASK_INSPECT_TIMEOUT_MS,
-  buildWorkspaceAppAskMessage,
-  createAppAskClientToken,
-  createAppAskSendId,
   filterInspectElementsInRegion,
   isAppAskShortcut,
   normalizeAppAskRegion,
@@ -266,30 +261,35 @@ export function useWorkspaceAppAreaAsk({
           }
           if (!mountedRef.current || run !== askRunRef.current) return;
 
-          const content = buildWorkspaceAppAskMessage({
-            app,
-            region: currentDraft.region,
-            question: comment,
-            imagePath,
-            elements: currentDraft.elements,
-            elementsTruncated: currentDraft.elementsTruncated,
-          });
-          const sendId = createAppAskSendId();
-          const clientToken = createAppAskClientToken();
-          addChatSend(recipient.sendTabId, {
-            id: sendId,
-            correlationId: clientToken,
-            content,
-            sentAtMs: Date.now(),
-          });
-          try {
-            await sendTrackedChatMessage(recipient.sendTabId, clientToken, content);
-          } catch (error) {
-            if (isProvenAdmissionRefusal(error)) {
-              failChatSendRequest(recipient.sendTabId, clientToken, error);
-            }
-            throw error;
-          }
+          await askWorkspaceApp(
+            app.app_id,
+            {
+              question: comment,
+              region: {
+                x: currentDraft.region.x,
+                y: currentDraft.region.y,
+                width: currentDraft.region.width,
+                height: currentDraft.region.height,
+                frame_width: currentDraft.region.frameWidth,
+                frame_height: currentDraft.region.frameHeight,
+                x_pct: currentDraft.region.xPct,
+                y_pct: currentDraft.region.yPct,
+                w_pct: currentDraft.region.wPct,
+                h_pct: currentDraft.region.hPct,
+              },
+              elements: currentDraft.elements.map((el) => ({
+                role: el.role,
+                name: el.name,
+                agent_id: el.agentId,
+              })),
+              elements_truncated: currentDraft.elementsTruncated,
+              state: app.state ?? null,
+              screenshot_path: imagePath,
+              target_tab_id: recipient.tabId,
+              use_general: currentDraft.useGeneral,
+            },
+            peerId,
+          );
           if (!mountedRef.current || run !== askRunRef.current) return;
 
           onNotice(`Sent to ${recipient.label}`);
@@ -306,7 +306,7 @@ export function useWorkspaceAppAreaAsk({
         }
       })();
     },
-    [app, draft, activeTarget, onNotice, onError],
+    [app, peerId, draft, activeTarget, onNotice, onError],
   );
 
   return {

@@ -521,3 +521,30 @@ fn routed_frames_with_mesh_peer_nested_tip_and_code_trailers_parse_as_frames() {
         "unmatched inline backtick must not swallow tip or closer: {spans:?}"
     );
 }
+
+#[test]
+fn app_area_question_frame_parses_with_nested_image_attachment() {
+    let raw = "<domios from=\"app\" context=\"area-question\" app=\"video-studio\" app_id=\"app_123\" title=\"Video Studio\" icon=\"film\">Align this button.\n\n<domios type=\"attachment\" kind=\"image\" path=\"/tmp/crop.png\" />\n\n<app-area-context>\nregion: 320×150 at (80, 50) in 800×500 (10%, 10%, 40%×30%)\n</app-area-context></domios>";
+    let segments = parse_envelope(raw);
+    assert!(
+        matches!(
+            segments.as_slice(),
+            [MessageSegment::Frame {
+                kind: FrameKind::App,
+                from,
+                attrs,
+                segments: inner,
+                ..
+            }] if from == "app"
+                && attrs.get("context").map(String::as_str) == Some("area-question")
+                && attrs.get("app").map(String::as_str) == Some("video-studio")
+                && attrs.get("app_id").map(String::as_str) == Some("app_123")
+                && inner.iter().any(|seg| matches!(
+                    seg,
+                    MessageSegment::Attachment { kind, path, .. }
+                        if kind == "image" && path == "/tmp/crop.png"
+                ))
+        ),
+        "expected App frame with nested image attachment, got {segments:?}"
+    );
+}

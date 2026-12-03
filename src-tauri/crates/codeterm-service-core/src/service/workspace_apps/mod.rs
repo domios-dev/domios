@@ -1,4 +1,5 @@
 pub mod app_server;
+pub mod ask;
 pub mod backend;
 pub mod builtin_apps;
 pub mod canvas_boards;
@@ -22,6 +23,10 @@ pub(crate) mod team_apps;
 pub mod types;
 pub mod validation;
 
+pub use ask::{
+    AskAppElement, AskAppRegion, AskWorkspaceAppRequest, AskWorkspaceAppResponse,
+    AREA_QUESTION_CONTEXT,
+};
 pub use domapp::{
     DomappExportRequest, DomappExportResponse, DomappExportedBytes, DomappImportConsent,
     DomappImportPreview, DomappImportRequest, DomappImportResponse, DomappManifest, DomappPackage,

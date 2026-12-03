@@ -497,6 +497,44 @@ export interface WorkspaceAppInspectResultPayload {
   error?: string;
 }
 
+export interface AskWorkspaceAppRegionPayload {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  frame_width: number;
+  frame_height: number;
+  x_pct: number;
+  y_pct: number;
+  w_pct: number;
+  h_pct: number;
+}
+
+export interface AskWorkspaceAppElementPayload {
+  role: string;
+  name?: string | null;
+  agent_id?: string | null;
+}
+
+export interface AskWorkspaceAppRequest {
+  question: string;
+  region: AskWorkspaceAppRegionPayload;
+  elements?: AskWorkspaceAppElementPayload[];
+  elements_truncated?: number;
+  state?: unknown;
+  screenshot_path?: string | null;
+  target_tab_id?: string | null;
+  use_general?: boolean;
+}
+
+export interface AskWorkspaceAppResponse {
+  ok: boolean;
+  app_id: string;
+  target_tab_id: string;
+  delivery: "written" | "pending" | "unconfirmed" | string;
+  delivery_id?: string | null;
+}
+
 export interface WorkspaceAppsClient {
   list(filter?: string | ListAppsFilter): Promise<WorkspaceAppsListResponse>;
   open(req: OpenWorkspaceAppRequest): Promise<ActiveAppInstance>;
@@ -504,6 +542,7 @@ export interface WorkspaceAppsClient {
   install(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
   uninstall(slug: string, scope: AppScope): Promise<SavedWorkspaceApp | void>;
   save(appId: string, req?: SaveWorkspaceAppRequest): Promise<ActiveAppInstance>;
+  ask?(appId: string, req: AskWorkspaceAppRequest): Promise<AskWorkspaceAppResponse>;
   bind(appId: string, controllerTabId: string | null, scope?: AppScope): Promise<ActiveAppInstance>;
   setHandles(appId: string, openHandles: string[]): Promise<ActiveAppInstance>;
   post(appId: string, payload: unknown, handle?: string): Promise<void>;
