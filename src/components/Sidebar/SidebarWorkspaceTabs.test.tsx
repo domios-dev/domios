@@ -1,3 +1,4 @@
+import "./sidebarTestDom";
 // Run: npx tsx src/components/Sidebar/SidebarWorkspaceTabs.test.tsx
 
 import type { ProviderDescriptor, Tab, TabStatus, Workspace } from "../../lib/types";
