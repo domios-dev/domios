@@ -40,6 +40,8 @@ pub mod windows_env;
 #[cfg(windows)]
 pub mod windows_job;
 pub mod windows_powershell;
+#[cfg(windows)]
+pub mod windows_watch;
 pub mod worktree_cleanup;
 
 pub mod plugin_runtime_files;

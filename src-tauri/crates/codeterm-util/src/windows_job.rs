@@ -103,6 +103,45 @@ impl Job {
         Ok(())
     }
 
+    /// Blocks on member handles until the job is empty; returns the (pid, exit code) of each waited.
+    pub fn wait_until_empty(&self) -> Result<Vec<(u32, u32)>, String> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+        let mut exits = Vec::new();
+        while self.active_processes()? != 0 {
+            for pid in self.process_ids()? {
+                let raw = unsafe {
+                    OpenProcess(
+                        PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                        0,
+                        pid,
+                    )
+                };
+                if raw.is_null() {
+                    let error = std::io::Error::last_os_error();
+                    if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+                        continue;
+                    }
+                    return Err(error.to_string());
+                }
+                let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+                if !unsafe { self.contains_process(handle.as_raw_handle()) }? {
+                    continue;
+                }
+                if unsafe { WaitForSingleObject(handle.as_raw_handle(), INFINITE) } != WAIT_OBJECT_0
+                {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
+                let mut code = 0;
+                if unsafe { GetExitCodeProcess(handle.as_raw_handle(), &mut code) } != 0 {
+                    exits.push((pid, code));
+                }
+                break;
+            }
+        }
+        Ok(exits)
+    }
+
     pub fn process_ids(&self) -> Result<Vec<u32>, String> {
         #[repr(C)]
         struct ProcessIds {
