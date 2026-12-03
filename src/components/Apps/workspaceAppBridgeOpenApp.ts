@@ -5,16 +5,19 @@ import {
   type OpenAppLinkResult,
   type OpenAppLinkSuccess,
 } from "../../lib/workspaceApps";
-import {
-  readRememberedAppPlacement,
-  resolveOpenLinkPlacement,
-} from "../../lib/workspaceAppsDeepLink";
+import { readRememberedAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import {
   DOMIOS_APP_PROTOCOL,
   hasAppRevealGesture,
   type AppRevealGate,
   type AppRevealIntent,
 } from "./workspaceAppBridgeModel";
+import { resolveOpenLinkAction } from "./workspaceAppChromeModel";
+import {
+  focusWorkspaceAppWindow,
+  markRememberedDetachedState,
+} from "./workspaceAppNativeWindows";
+import { appSurface, findSurfaceZone } from "./workspaceAppWindowModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
 
 export type DomiosOpenAppResultMessage =
@@ -190,15 +193,59 @@ export function applyOpenAppPlacementAndFocus(
   instance: ActiveAppInstance,
   peerId?: string | null,
 ): void {
-  const currentMode = workspaceAppWindowStore.get().entries[instance.app_id]?.mode;
-  const placement = resolveOpenLinkPlacement({
-    currentMode,
+  const state = workspaceAppWindowStore.get();
+  const entry = state.entries[instance.app_id];
+  const targetZones = state.zonesByWorkspace[instance.workspace_id] ?? state.zones;
+  const dockZone =
+    entry?.mode === "docked"
+      ? (findSurfaceZone(targetZones, instance.app_id) ?? findSurfaceZone(state.zones, instance.app_id))
+      : null;
+  const isDockHidden = Boolean(
+    dockZone &&
+      ((targetZones[dockZone]?.hidden.includes(instance.app_id) ?? false) ||
+        state.zones[dockZone].hidden.includes(instance.app_id)),
+  );
+  const action = resolveOpenLinkAction({
+    currentMode: entry?.mode,
+    isDockHidden,
     rememberedMode: readRememberedAppPlacement(instance.slug),
   });
-  if (placement === "docked") {
-    workspaceAppWindowStore.dockApp(instance.app_id, instance.workspace_id, "right");
-  } else if (placement === "floating") {
-    workspaceAppWindowStore.setMode(instance.app_id, instance.workspace_id, "floating");
+  switch (action.kind) {
+    case "focus-detached":
+      void focusWorkspaceAppWindow(instance.app_id)
+        .then((focused) => {
+          if (!focused) {
+            markRememberedDetachedState(instance.app_id, false);
+            workspaceAppWindowStore.undockToTab(instance.app_id, instance.workspace_id);
+            workspaceAppsSelectionStore.openApp(instance.workspace_id, instance.app_id, peerId);
+          }
+        })
+        .catch(() => {
+          markRememberedDetachedState(instance.app_id, false);
+          workspaceAppWindowStore.undockToTab(instance.app_id, instance.workspace_id);
+          workspaceAppsSelectionStore.openApp(instance.workspace_id, instance.app_id, peerId);
+        });
+      return;
+    case "focus-docked":
+      if (action.unhide) {
+        workspaceAppWindowStore.setSurfaceHidden(appSurface(instance.app_id), false);
+      }
+      workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      return;
+    case "focus-floating":
+      workspaceAppWindowStore.bringToFront(instance.app_id);
+      workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      return;
+    case "dock-right":
+      workspaceAppWindowStore.dockApp(instance.app_id, instance.workspace_id, "right");
+      workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      return;
+    case "open-floating":
+      workspaceAppWindowStore.setMode(instance.app_id, instance.workspace_id, "floating");
+      workspaceAppsSelectionStore.focusApp(instance.workspace_id, instance.app_id, peerId);
+      return;
+    case "open-full":
+      workspaceAppsSelectionStore.openApp(instance.workspace_id, instance.app_id, peerId);
+      return;
   }
-  workspaceAppsSelectionStore.openApp(instance.workspace_id, instance.app_id, peerId);
 }

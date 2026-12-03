@@ -679,15 +679,18 @@
 }
 
 .workspace-app-header {
+  container-type: inline-size;
+  container-name: workspace-app-header;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  height: 40px;
-  padding: 0 12px 0 14px;
+  height: 36px;
+  padding: 0 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--ct-fg) 9%, transparent);
   background: var(--ct-surface, var(--ct-titlebar-bg, var(--ct-bg)));
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .workspace-app-header:not(.is-detached) {
@@ -698,7 +701,8 @@
 
 .workspace-app-header.is-compact {
   height: 34px;
-  padding: 0 8px 0 12px;
+  padding: 0 8px 0 10px;
+  gap: 6px;
   cursor: grab;
   user-select: none;
   touch-action: none;
@@ -720,7 +724,13 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+.workspace-app-header.is-compact .workspace-app-header-left,
+.workspace-app-header.is-compact-dock .workspace-app-header-left {
+  gap: 6px;
 }
 
 .workspace-app-icon-tile {
@@ -735,12 +745,26 @@
 }
 
 .workspace-app-header-title {
+  min-width: 0;
+  flex: 0 1 auto;
   font-size: 13px;
   font-weight: 600;
   color: var(--ct-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.workspace-app-header-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.workspace-app-header.is-compact .workspace-app-header-agent {
+  gap: 6px;
 }
 
 .workspace-app-header-sep {
@@ -754,16 +778,49 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
+  height: 28px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 6px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--ct-muted-fg);
   font-size: 12px;
+  overflow: hidden;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
+}
+
+.workspace-app-owner-btn > svg {
+  flex-shrink: 0;
+}
+
+.workspace-app-header-left .workspace-app-popover-anchor {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
   max-width: 180px;
+}
+
+.workspace-app-header.is-compact .workspace-app-header-left .workspace-app-popover-anchor {
+  max-width: 112px;
+}
+
+.workspace-app-header.is-compact .workspace-app-owner-btn {
+  height: 24px;
+}
+
+@container workspace-app-header (max-width: 379px) {
+  .workspace-app-header.is-compact .workspace-app-header-agent {
+    display: none;
+  }
+}
+
+@container workspace-app-header (max-width: 419px) {
+  .workspace-app-header:not(.is-compact):not(.is-detached) .workspace-app-header-agent {
+    display: none;
+  }
 }
 
 .workspace-app-owner-btn:hover:not(:disabled),
@@ -779,6 +836,7 @@
 }
 
 .workspace-app-owner-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -805,6 +863,7 @@
   color: var(--ct-muted-fg);
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -933,6 +992,11 @@
 
 .workspace-app-popover-anchor {
   position: relative;
+  min-width: 0;
+}
+
+.workspace-app-header-right .workspace-app-popover-anchor {
+  flex-shrink: 0;
 }
 
 .workspace-app-popover {
@@ -942,6 +1006,7 @@
   border: 1px solid var(--ct-border);
   background: var(--ct-surface);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  color-scheme: inherit;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1027,16 +1092,18 @@
   color: var(--ct-muted-fg);
   font-size: 12px;
   font-weight: 500;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.workspace-app-ask-btn.workspace-app-ico-btn {
+.workspace-app-ask-btn.is-compact {
+  width: 24px;
+  height: 24px;
   padding: 0;
-  border: 0;
 }
 
-.workspace-app-ask-btn:hover:not(:disabled) {
+.workspace-app-ask-btn:hover:not(:disabled):not([aria-pressed="true"]):not(.is-active) {
   background: color-mix(in srgb, var(--ct-fg) 6.5%, transparent);
   color: var(--ct-fg);
 }
@@ -1044,8 +1111,13 @@
 .workspace-app-ask-btn[aria-pressed="true"],
 .workspace-app-ask-btn.is-active {
   border-color: var(--ct-accent);
-  background: var(--ct-accent);
-  color: var(--ct-on-accent, #ffffff);
+  background: color-mix(in srgb, var(--ct-accent) 16%, transparent);
+  color: var(--ct-ask-pressed-fg, var(--ct-accent));
+}
+
+.workspace-app-ask-btn[aria-pressed="true"]:hover:not(:disabled),
+.workspace-app-ask-btn.is-active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ct-accent) 22%, transparent);
 }
 
 .workspace-app-ask-btn:focus-visible {

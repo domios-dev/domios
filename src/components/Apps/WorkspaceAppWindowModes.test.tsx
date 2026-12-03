@@ -14,7 +14,6 @@ import {
 import { DetachedAppWindow } from "./DetachedAppWindow";
 import { WorkspaceAppAttachmentRow } from "./WorkspaceAppAttachmentRow";
 import { WorkspaceAppHostLayer } from "./WorkspaceAppHostLayer";
-import { WorkspaceAppView } from "./WorkspaceAppView";
 import {
   __setNativeAppWindowsAdapterForTest,
   DETACHED_APPS_STORAGE_KEY,
@@ -344,75 +343,7 @@ describe("workspaceAppWindowModel pure unit tests", () => {
   });
 });
 
-describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode windowing", () => {
-  it("renders a clean quiet icon-only header with quiet owner selector and hides close X in full/detached modes only", async () => {
-    const app = makeActiveApp({ saved: true });
-    const host = await renderNode(
-      <WorkspaceAppView
-        app={app}
-        workspaceName="Atlas"
-        agentTabs={[{ id: "tab-dante", title: "Dante" }]}
-        mode="full"
-      />,
-    );
-
-    const ownerBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-bind-trigger"]');
-    expect(ownerBtn).not.toBeNull();
-    expect(ownerBtn?.className).toContain("workspace-app-owner-btn");
-    expect(ownerBtn?.className).not.toContain("workspace-app-btn");
-    expect(ownerBtn?.textContent).toContain("Dante");
-
-    const dockBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Dock right (Split)"]');
-    const floatBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Float window"]');
-    const reloadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Reload app"]');
-    const moreBtn = host.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
-    const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-close-btn"]');
-
-    expect(dockBtn).not.toBeNull();
-    expect(floatBtn).not.toBeNull();
-    expect(reloadBtn).not.toBeNull();
-    expect(moreBtn).not.toBeNull();
-    expect(closeBtn).toBeNull();
-
-    // All action buttons are quiet icon-only ghosts (no visible text labels, no red is-danger close border).
-    for (const btn of [dockBtn, floatBtn, reloadBtn, moreBtn]) {
-      expect(btn?.classList.contains("workspace-app-ico-btn")).toBe(true);
-      expect(btn?.classList.contains("is-danger")).toBe(false);
-      expect(btn?.textContent?.trim()).toBe("");
-    }
-
-    // More menu opens with Copy URL, Open handles, and explicit destructive Stop app.
-    await act(async () => {
-      moreBtn?.click();
-    });
-    const menuItems = Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
-    expect(menuItems.some((text) => text?.includes("Copy URL"))).toBe(true);
-    expect(menuItems.some((text) => text?.includes("Open handles"))).toBe(true);
-    expect(menuItems.some((text) => text?.includes("Stop app"))).toBe(true);
-
-    // Floating preserves X return button; docked uses Hide + unified More menu (Iris §4); detached omits X.
-    for (const [mode, expectClose] of [
-      ["docked", false],
-      ["floating", true],
-      ["detached", false],
-    ] as const) {
-      await renderNode(
-        <WorkspaceAppView
-          app={app}
-          workspaceName="Atlas"
-          agentTabs={[{ id: "tab-dante", title: "Dante" }]}
-          mode={mode}
-        />,
-      );
-      const btn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-close-btn"]');
-      expect(btn !== null).toBe(expectClose);
-      if (mode === "docked") {
-        expect(host.querySelector('[data-testid="workspace-app-hide-btn"]')).not.toBeNull();
-        expect(host.querySelector('[data-testid="workspace-app-more-trigger"]')).not.toBeNull();
-      }
-    }
-  });
-
+describe("WorkspaceAppHostLayer 3-mode windowing", () => {
   it("preserves the exact same HTMLIFrameElement DOM node across full -> floating -> docked -> full (zero reload)", async () => {
     const app = makeActiveApp();
     __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
@@ -605,7 +536,8 @@ describe("WorkspaceAppView clean icon-only header & WorkspaceAppHostLayer 3-mode
       workspaceAppsSelectionStore.openApp("ws-1", app.app_id);
     });
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')?.click();
+      const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')!;
+      dispatchPointer(moreBtn, "pointerdown", { clientX: 1000, clientY: 20 });
     });
     await act(async () => {
       document.querySelector<HTMLButtonElement>('[data-testid="workspace-app-stop-item"]')?.click();
@@ -976,8 +908,13 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
     });
     __seedAllAppsForTest({ active: [app], saved: [] });
     const hostRight = await renderNode(<DetachedAppWindow appId={app.app_id} workspaceId="ws-1" />);
+    expect(hostRight.querySelector('[data-testid="workspace-app-redock-right-btn"]')).toBeNull();
     await act(async () => {
-      hostRight.querySelector<HTMLButtonElement>('[data-testid="workspace-app-redock-right-btn"]')?.click();
+      const moreBtn = hostRight.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')!;
+      dispatchPointer(moreBtn, "pointerdown", { clientX: 900, clientY: 20 });
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="workspace-app-redock-right-item"]')?.click();
       await Promise.resolve();
     });
     expect(mockNative.emitRedock).toHaveBeenCalledWith({

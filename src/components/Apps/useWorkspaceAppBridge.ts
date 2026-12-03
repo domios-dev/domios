@@ -464,7 +464,9 @@ export function useWorkspaceAppBridge(
               sender_tab_title: null,
               payload: buildLinkPayloadFromRequest(opened.object, data.payload),
             });
-            applyOpenAppPlacementAndFocus(opened.instance, targetPeer);
+            if (modeRef.current !== "detached") {
+              applyOpenAppPlacementAndFocus(opened.instance, targetPeer);
+            }
           },
         }).then((outcome) => {
           if (isFrameAlive()) {

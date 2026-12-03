@@ -26,9 +26,17 @@ function samePosition(a: FloatingPosition | null, b: FloatingPosition): boolean 
 function naturalSize(floating: HTMLElement): { width: number; height: number } {
   const previous = floating.style.maxHeight;
   floating.style.maxHeight = "none";
-  const size = { width: floating.offsetWidth, height: floating.offsetHeight };
+  let width = floating.offsetWidth;
+  let height = floating.offsetHeight;
+  for (const child of Array.from(floating.children)) {
+    if (child instanceof HTMLElement) {
+      const borderY = child.offsetHeight - child.clientHeight;
+      width = Math.max(width, child.offsetWidth);
+      height = Math.max(height, child.scrollHeight + borderY);
+    }
+  }
   floating.style.maxHeight = previous;
-  return size;
+  return { width: Math.ceil(width), height: Math.ceil(height) };
 }
 
 export function useAnchoredPopoverPosition(
@@ -42,7 +50,7 @@ export function useAnchoredPopoverPosition(
   const anchorRef = "current" in anchor ? anchor : null;
   const pointX = "current" in anchor ? null : anchor.x;
   const pointY = "current" in anchor ? null : anchor.y;
-  const { margin, gap, keepSide } = spacing;
+  const { margin, gap, keepSide, shift } = spacing;
   useLayoutEffect(() => {
     if (!open) {
       setPosition(null);
@@ -53,7 +61,7 @@ export function useAnchoredPopoverPosition(
       const element = anchorRef?.current;
       const rect = element ? element.getBoundingClientRect() : pointX !== null && pointY !== null ? pointAnchor(pointX, pointY) : null;
       if (!floating || !rect) return;
-      const next = anchoredPopoverPosition(rect, naturalSize(floating), visualViewportBounds(), placement, { margin, gap, keepSide });
+      const next = anchoredPopoverPosition(rect, naturalSize(floating), visualViewportBounds(), placement, { margin, gap, keepSide, shift });
       setPosition((current) => (samePosition(current, next) ? current : next));
     };
     update();
@@ -79,6 +87,6 @@ export function useAnchoredPopoverPosition(
       visual?.removeEventListener("resize", update);
       visual?.removeEventListener("scroll", update);
     };
-  }, [open, anchorRef, pointX, pointY, floatingRef, placement, margin, gap, keepSide]);
+  }, [open, anchorRef, pointX, pointY, floatingRef, placement, margin, gap, keepSide, shift]);
   return open ? position : null;
 }

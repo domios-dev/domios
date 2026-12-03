@@ -8,24 +8,15 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowDown,
   ArrowDownLeft,
-  ArrowUp,
-  BookmarkPlus,
   Check,
   ChevronDown,
-  ChevronRight,
-  Copy,
   ExternalLink,
-  Link2,
   Maximize2,
   Minus,
   MoreHorizontal,
-  MoreVertical,
   PanelRight,
   PictureInPicture2,
-  RotateCw,
-  Square,
   X,
 } from "lucide-react";
 import {
@@ -42,19 +33,24 @@ import {
 } from "../../lib/workspaceApps";
 import { relayTarget } from "../../lib/webApi";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import { Button } from "../shared/Button";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { AppIcon, controllerTabLabel } from "./appIcons";
-import { buildDockAppMenuItems } from "./dockZoneMenu";
 import { formatStopAppError } from "./sidebarAppMenu";
 import { useSeamlessAppFrame } from "./useSeamlessAppFrame";
 import { useWorkspaceAppAreaAsk } from "./useWorkspaceAppAreaAsk";
 import { WorkspaceAppAreaAskLayer, WorkspaceAppAskButton } from "./WorkspaceAppAreaAskLayer";
 import { WorkspaceAppHandlesPopover, WorkspaceAppSavePopover } from "./WorkspaceAppPopovers";
+import { buildMoreMenuEntries, WorkspaceAppHealthControl } from "./WorkspaceAppHeaderMenu";
 import type { AppAskCaptureDeps } from "./workspaceAppAskCapture";
 import type { AppAskTabCandidate } from "./workspaceAppAskModel";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
+import {
+  buildWorkspaceAppMoreMenuModel,
+  resolveAskButtonChrome,
+  resolveFrameHealthIndicator,
+  resolveHeaderAgentPart,
+} from "./workspaceAppChromeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
 import {
@@ -113,13 +109,9 @@ export function WorkspaceAppView({
   agentTabs,
   generalTab = null,
   askCaptureDeps,
-  workspaceName,
   mode = "full",
   dockZone = null,
   zones,
-  dockHidden = false,
-  dockedIndex,
-  dockedCount = 0,
   isDragging = false,
   pointerShieldActive = false,
   canPopOut,
@@ -127,7 +119,6 @@ export function WorkspaceAppView({
   onDockRight,
   onDockToZone,
   onToggleDockHidden,
-  onMoveDocked,
   onPopOut,
   onRedockInDomios,
   onRedockRightInDomios,
@@ -144,11 +135,9 @@ export function WorkspaceAppView({
   surfaceZIndex,
 }: WorkspaceAppViewProps) {
   const [bindMenuOpen, setBindMenuOpen] = useState(false);
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
-  const [saveFromMore, setSaveFromMore] = useState(false);
   const [handlesOpen, setHandlesOpen] = useState(false);
-  const [stalePopoverOpen, setStalePopoverOpen] = useState(false);
+  const [healthPopoverOpen, setHealthPopoverOpen] = useState(false);
   const [saveTitle, setSaveTitle] = useState(app.title);
   const [saveSlug, setSaveSlug] = useState(app.slug ?? slugifyAppTitle(app.title));
   const [handlesDraft, setHandlesDraft] = useState((app.open_handles ?? []).join(", "));
@@ -166,8 +155,7 @@ export function WorkspaceAppView({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const bindAnchorRef = useRef<HTMLDivElement | null>(null);
   const moreAnchorRef = useRef<HTMLDivElement | null>(null);
-  const saveAnchorRef = useRef<HTMLDivElement | null>(null);
-  const staleAnchorRef = useRef<HTMLDivElement | null>(null);
+  const healthAnchorRef = useRef<HTMLDivElement | null>(null);
   const pendingIframeRef = useRef<HTMLIFrameElement | null>(null);
   const pendingReadyRef = useRef<() => void>(() => {});
   const activeReadyRef = useRef<() => void>(() => {});
@@ -219,7 +207,8 @@ export function WorkspaceAppView({
     [agentTabs],
   );
   const controllerLabel = controllerTabLabel(app, tabTitles);
-  const scopeLabel = controllerLabel ?? (workspaceName?.trim() || "General");
+  const headerAgentPart = resolveHeaderAgentPart({ controllerLabel, mode });
+  const askChrome = resolveAskButtonChrome(mode);
   const resolvedUrls = useMemo(
     () => resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin, reloadNonce),
     [app, remotePeerId, localAppOrigin, reloadNonce],
@@ -295,9 +284,15 @@ export function WorkspaceAppView({
   pendingReadyRef.current = handlePendingReady;
   activeReadyRef.current = handleActiveReady;
 
+  const healthIndicator = resolveFrameHealthIndicator({
+    appTitle: app.title,
+    failedReload,
+    backendRuntime: app.backend_runtime,
+  });
+
   useEffect(() => {
-    if (!failedReload) setStalePopoverOpen(false);
-  }, [failedReload]);
+    if (!healthIndicator) setHealthPopoverOpen(false);
+  }, [healthIndicator]);
 
   const openHandlesSignature = (app.open_handles ?? []).join(",");
 
@@ -312,10 +307,9 @@ export function WorkspaceAppView({
 
   const closeAllMenus = () => {
     setBindMenuOpen(false);
-    setMoreMenuOpen(false);
     setSaveOpen(false);
     setHandlesOpen(false);
-    setStalePopoverOpen(false);
+    setHealthPopoverOpen(false);
   };
 
   const handleBind = async (controllerTabId: string | null) => {
@@ -349,18 +343,17 @@ export function WorkspaceAppView({
     }
   };
 
-  const handleCopyUrl = async () => {
-    setMoreMenuOpen(false);
+  const handleCopyLink = async () => {
     const urlToCopy = resolvedUrls?.iframeUrl ?? app.serve_url;
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(urlToCopy);
-        showLocalNotice("URL copied");
+        showLocalNotice("Link copied");
       } else {
         showLocalNotice(urlToCopy);
       }
     } catch {
-      setActionError("Could not copy URL");
+      setActionError("Could not copy link");
     }
   };
 
@@ -399,13 +392,7 @@ export function WorkspaceAppView({
     }
   };
 
-  const handleDismissView = () => {
-    closeAllMenus();
-    onClose?.();
-  };
-
   const handleStop = async () => {
-    setMoreMenuOpen(false);
     setBusyAction("stop");
     setActionError(null);
     try {
@@ -420,23 +407,11 @@ export function WorkspaceAppView({
 
   const isFloating = mode === "floating";
   const isDetached = mode === "detached";
+  const isDocked = mode === "docked";
+  const isCompactMode = isFloating || isDocked;
   const dragRegionProps = isDetached ? ({ "data-tauri-drag-region": "" } as const) : undefined;
-  const isStackedDock = mode === "docked" && dockedCount > 1;
-  const canMoveUp = isStackedDock && typeof dockedIndex === "number" && dockedIndex > 0;
-  const canMoveDown =
-    isStackedDock && typeof dockedIndex === "number" && dockedIndex < dockedCount - 1;
   const showPopOutButton = (canPopOut ?? isNativeDesktopAppWindowsSupported()) && !isDetached;
   const activeNotice = notice ?? (localNotice ? { kind: "info" as const, text: localNotice } : null);
-  const backendRuntime = app.backend_runtime;
-  const backendProblemText =
-    backendRuntime && (backendRuntime.status === "failed" || backendRuntime.status === "exited")
-      ? backendRuntime.error?.trim() ||
-        (backendRuntime.status === "exited" && typeof backendRuntime.exit_code === "number"
-          ? `Backend exited (code ${backendRuntime.exit_code})`
-          : backendRuntime.status === "exited"
-            ? "Backend exited"
-            : "Backend failed")
-      : null;
 
   const triggerDockRight = (position?: DockRightPosition) => {
     closeAllMenus();
@@ -449,44 +424,42 @@ export function WorkspaceAppView({
     }
   };
 
-  const dockMenuItems = useMemo(() => {
-    if (mode !== "docked") return [];
-    return buildDockAppMenuItems({
-      appId: app.app_id,
-      currentZone: dockZone ?? "right",
-      hidden: dockHidden,
-      zones: zones ?? createEmptyDockZones(),
-      onToggleHidden: () => onToggleDockHidden?.(),
-      onMoveToZone: (targetZone) => onDockToZone?.(targetZone),
-      onFloat: () => onModeChange?.("floating"),
-      onOpenAsTab: () => onModeChange?.("full"),
-      onClose: () => onClose?.(),
-    });
-  }, [
-    app.app_id,
-    dockHidden,
-    dockZone,
+  const moreMenuModel = buildWorkspaceAppMoreMenuModel({
     mode,
-    onClose,
-    onDockToZone,
-    onModeChange,
-    onToggleDockHidden,
-    zones,
-  ]);
+    showPopOut: showPopOutButton,
+    isBound: controllerLabel !== null,
+    isSaved: Boolean(app.saved),
+    canDisconnect: !isLiveTranscriptApp(app),
+    openHandlesCount: (app.open_handles ?? []).length,
+  });
 
-  const renderReloadBtn = (className: string) => (
-    <button
-      type="button"
-      data-testid="workspace-app-reload-btn"
-      className={className}
-      aria-label="Reload app"
-      title="Reload app"
-      disabled={busyAction === "reload"}
-      onClick={() => void handleReload()}
-    >
-      <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />
-    </button>
-  );
+  const moreMenuItems = buildMoreMenuEntries({
+    model: moreMenuModel,
+    appId: app.app_id,
+    dockZone: dockZone ?? "right",
+    zones: zones ?? createEmptyDockZones(),
+    agentTabs,
+    controllerTabId: app.controller_tab_id ?? null,
+    busyAction,
+    onMoveToZone: (targetZone) => onDockToZone?.(targetZone),
+    onFloat: () => onModeChange?.("floating"),
+    onOpenAsTab: () => onModeChange?.("full"),
+    onPopOut: () => onPopOut?.(),
+    onClose: () => onClose?.(),
+    onDockRightInDomios: () => onRedockRightInDomios?.(),
+    onBind: (tabId) => void handleBind(tabId),
+    onReload: () => void handleReload(),
+    onCopyLink: () => void handleCopyLink(),
+    onOpenSave: () => {
+      closeAllMenus();
+      setSaveOpen(true);
+    },
+    onOpenHandles: () => {
+      closeAllMenus();
+      setHandlesOpen(true);
+    },
+    onStop: () => void handleStop(),
+  });
 
   return (
     <div
@@ -500,146 +473,102 @@ export function WorkspaceAppView({
         data-testid="workspace-app-header"
         data-dragging={isDragging ? "true" : undefined}
         data-window-focused={isDetached ? (windowFocused === false ? "false" : "true") : undefined}
-        className={`workspace-app-header${isDetached ? " is-detached" : ""}${isDetached && windowChromeStart ? " has-chrome-start" : ""}${isFloating ? " is-compact" : ""}${mode === "docked" ? " is-docked is-compact-dock" : ""}`}
+        className={`workspace-app-header${isDetached ? " is-detached" : ""}${isDetached && windowChromeStart ? " has-chrome-start" : ""}${isFloating ? " is-compact" : ""}${isDocked ? " is-docked is-compact-dock" : ""}`}
         onPointerDown={!isDetached ? onHeaderPointerDown : undefined}
         {...dragRegionProps}
       >
         {windowChromeStart}
         <div className="workspace-app-header-left" {...dragRegionProps}>
           <span className="workspace-app-icon-tile" {...dragRegionProps}>
-            <AppIcon icon={app.icon} size={mode === "docked" ? 16 : isFloating ? 13 : 14} />
+            <AppIcon icon={app.icon} size={isDocked ? 14 : isFloating ? 13 : 14} />
           </span>
           <span className="workspace-app-header-title" title={app.title} {...dragRegionProps}>
             {app.title}
           </span>
-          {mode !== "docked" && (
-          <>
-          <span className="workspace-app-header-sep" aria-hidden="true" {...dragRegionProps}>
-            ·
-          </span>
-          <div ref={bindAnchorRef} className="workspace-app-popover-anchor">
-            <button
-              type="button"
-              data-testid="workspace-app-bind-trigger"
-              className="workspace-app-owner-btn"
-              aria-haspopup="menu"
-              aria-expanded={bindMenuOpen}
-              aria-label="Change controlling tab or scope"
-              title={isDetached ? scopeLabel : "Change controlling tab or scope"}
-              disabled={busyAction === "bind"}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={() => {
-                const next = !bindMenuOpen;
-                closeAllMenus();
-                setBindMenuOpen(next);
-              }}
-            >
-              {controllerLabel && (
-                <span className="workspace-app-live-dot is-bound" aria-hidden="true" />
-              )}
-              <span className="workspace-app-owner-label">{scopeLabel}</span>
-              <ChevronDown size={12} aria-hidden="true" />
-            </button>
-            <AnchoredPopover
-              open={bindMenuOpen}
-              anchor={bindAnchorRef}
-              placement="bottom-start"
-              gap={6}
-              onClose={() => setBindMenuOpen(false)}
-            >
-              <div
-                role="menu"
-                aria-label="Bind app controller"
-                className="workspace-app-popover"
-              >
-                {agentTabs.map((tab) => {
-                  const selected = app.controller_tab_id === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="menuitem"
-                      className={`workspace-app-menu-item${selected ? " is-selected" : ""}`}
-                      onClick={() => void handleBind(tab.id)}
-                    >
-                      <span>{tab.title}</span>
-                      {selected && <Check size={12} aria-hidden="true" />}
-                    </button>
-                  );
-                })}
-                {!isLiveTranscriptApp(app) && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={`workspace-app-menu-item${app.controller_tab_id === null ? " is-selected" : ""}`}
-                    onClick={() => void handleBind(null)}
+          {headerAgentPart.kind === "agent" && (
+            <div className="workspace-app-header-agent" {...dragRegionProps}>
+              <span className="workspace-app-header-sep" aria-hidden="true" {...dragRegionProps}>
+                ·
+              </span>
+              <div ref={bindAnchorRef} className="workspace-app-popover-anchor">
+                <button
+                  type="button"
+                  data-testid="workspace-app-bind-trigger"
+                  className="workspace-app-owner-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={bindMenuOpen}
+                  aria-label="Change agent"
+                  title="Change agent"
+                  disabled={busyAction === "bind"}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() => {
+                    const next = !bindMenuOpen;
+                    closeAllMenus();
+                    setBindMenuOpen(next);
+                  }}
+                >
+                  <span className="workspace-app-live-dot is-bound" aria-hidden="true" />
+                  <span className="workspace-app-owner-label">{headerAgentPart.label}</span>
+                  <ChevronDown size={12} aria-hidden="true" />
+                </button>
+                <AnchoredPopover
+                  open={bindMenuOpen}
+                  anchor={bindAnchorRef}
+                  placement="bottom-start"
+                  gap={6}
+                  shift
+                  onClose={() => setBindMenuOpen(false)}
+                >
+                  <div
+                    role="menu"
+                    aria-label="Connected agent"
+                    className="workspace-app-popover"
                   >
-                    <span>Owner only (unbind)</span>
-                    {app.controller_tab_id === null && <Check size={12} aria-hidden="true" />}
-                  </button>
-                )}
+                    {agentTabs.map((tab) => {
+                      const selected = app.controller_tab_id === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="menuitem"
+                          className={`workspace-app-menu-item${selected ? " is-selected" : ""}`}
+                          onClick={() => void handleBind(tab.id)}
+                        >
+                          <span>{tab.title}</span>
+                          {selected && <Check size={12} aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                    {!isLiveTranscriptApp(app) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="workspace-app-menu-item"
+                        onClick={() => void handleBind(null)}
+                      >
+                        <span>Disconnect agent</span>
+                      </button>
+                    )}
+                  </div>
+                </AnchoredPopover>
               </div>
-            </AnchoredPopover>
-          </div>
-          </>
+            </div>
           )}
 
-          {failedReload && (
-            <div ref={staleAnchorRef} className="workspace-app-popover-anchor">
-              <button
-                type="button"
-                data-testid="workspace-app-stale-status"
-                className="app-frame-stale-btn"
-                aria-haspopup="dialog"
-                aria-expanded={stalePopoverOpen}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() => {
-                  const next = !stalePopoverOpen;
-                  closeAllMenus();
-                  setStalePopoverOpen(next);
-                }}
-              >
-                <span className="app-frame-stale-dot" aria-hidden="true" />
-                <span>Not updated</span>
-              </button>
-              <AnchoredPopover
-                open={stalePopoverOpen}
-                anchor={staleAnchorRef}
-                placement="bottom-start"
-                gap={6}
-                onClose={() => setStalePopoverOpen(false)}
-              >
-                <div
-                  role="dialog"
-                  data-testid="workspace-app-stale-popover"
-                  aria-label="Reload failed"
-                  className="workspace-app-popover app-frame-stale-popover"
-                  onPointerDown={(event) => event.stopPropagation()}
-                >
-                  <p className="app-frame-stale-message">
-                    Couldn&rsquo;t load the latest version of {app.title}.
-                  </p>
-                  <Button
-                    variant="outline"
-                    className="app-frame-reload-btn"
-                    disabled={busyAction === "reload"}
-                    onClick={() => {
-                      setStalePopoverOpen(false);
-                      void handleReload();
-                    }}
-                  >
-                    Reload
-                  </Button>
-                  <details className="app-frame-stale-details">
-                    <summary className="app-frame-stale-summary">
-                      <ChevronRight size={12} aria-hidden="true" className="app-frame-stale-chevron" />
-                      <span>Details</span>
-                    </summary>
-                    <pre className="app-frame-stale-pre">{failedReload.detail}</pre>
-                  </details>
-                </div>
-              </AnchoredPopover>
-            </div>
+          {healthIndicator && (
+            <WorkspaceAppHealthControl
+              indicator={healthIndicator}
+              open={healthPopoverOpen}
+              anchor={healthAnchorRef}
+              reloading={busyAction === "reload"}
+              onToggle={() => {
+                const next = !healthPopoverOpen;
+                closeAllMenus();
+                setHealthPopoverOpen(next);
+              }}
+              onClose={() => setHealthPopoverOpen(false)}
+              onReload={() => void handleReload()}
+            />
           )}
 
           {activeNotice && (
@@ -652,230 +581,154 @@ export function WorkspaceAppView({
               {activeNotice.text}
             </span>
           )}
-          {backendProblemText && (
-            <span
-              role="alert"
-              data-testid="workspace-app-backend-notice"
-              className="workspace-app-notice is-warn"
-              title={backendProblemText}
-            >
-              <span>{backendProblemText}</span>
-              <button
-                type="button"
-                className="workspace-app-btn"
-                style={{ marginLeft: 6, padding: "1px 6px", fontSize: 11 }}
-                disabled={busyAction === "reload"}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={() => void handleReload()}
-              >
-                Reload
-              </button>
-            </span>
-          )}
         </div>
 
         {isDetached && (
           <div className="workspace-app-drag-spacer" data-tauri-drag-region="" aria-hidden="true" />
         )}
 
-        <div
-          className="workspace-app-header-right"
-          onPointerDown={!isDetached ? (event) => event.stopPropagation() : undefined}
-        >
-            {canAreaAsk && (
-              <>
-                <WorkspaceAppAskButton
-                  ask={areaAsk}
-                  compact={isFloating || mode === "docked"}
-                  onBeforeToggle={closeAllMenus}
-                />
-                {!isFloating && mode !== "docked" && (
-                  <span className="workspace-app-sep-v" aria-hidden="true" />
-                )}
-              </>
-            )}
-            {mode === "full" && (
-              <>
+        <div className="workspace-app-header-right">
+          {canAreaAsk && (
+            <>
+              <WorkspaceAppAskButton
+                ask={areaAsk}
+                compact={askChrome.compact}
+                onBeforeToggle={closeAllMenus}
+              />
+              {!isCompactMode && <span className="workspace-app-sep-v" aria-hidden="true" />}
+            </>
+          )}
+
+          {mode === "full" && (
+            <>
+              <button
+                type="button"
+                data-testid="workspace-app-dock-btn"
+                className="workspace-app-ico-btn"
+                aria-label="Dock right"
+                title="Dock right"
+                onClick={() => triggerDockRight()}
+              >
+                <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              {showPopOutButton ? (
                 <button
                   type="button"
-                  data-testid="workspace-app-dock-btn"
+                  data-testid="workspace-app-popout-btn"
                   className="workspace-app-ico-btn"
-                  aria-label="Dock right (Split)"
-                  title={
-                    dockedCount > 0
-                      ? "Dock right (stack in right pane)"
-                      : "Dock right (side-by-side with chat)"
-                  }
-                  onClick={() => triggerDockRight()}
-                >
-                  <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
-                {showPopOutButton ? (
-                  <button
-                    type="button"
-                    data-testid="workspace-app-popout-btn"
-                    className="workspace-app-ico-btn"
-                    aria-label="Pop out to separate window"
-                    title="Pop out to separate window"
-                    onClick={() => {
-                      closeAllMenus();
-                      onPopOut?.();
-                    }}
-                  >
-                    <ExternalLink size={14} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    data-testid="workspace-app-float-btn"
-                    className="workspace-app-ico-btn"
-                    aria-label="Float window"
-                    title="Float as draggable window"
-                    onClick={() => {
-                      closeAllMenus();
-                      onModeChange?.("floating");
-                    }}
-                  >
-                    <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                )}
-                <span className="workspace-app-sep-v" aria-hidden="true" />
-                {renderReloadBtn("workspace-app-ico-btn")}
-              </>
-            )}
-
-            {mode === "docked" && (
-              <>
-                <button
-                  type="button"
-                  data-testid="workspace-app-hide-btn"
-                  className="workspace-app-ico-btn is-sm"
-                  aria-label="Hide"
-                  title="Hide"
-                  onClick={() => onToggleDockHidden?.()}
-                >
-                  <Minus size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
-                <DropdownMenu
-                  items={dockMenuItems}
-                  placement="bottom-end"
-                  menuLabel={`${app.title} dock actions`}
-                  menuTestId={`dock-header-menu-${app.app_id}`}
-                  trigger={
-                    <button
-                      type="button"
-                      data-testid="workspace-app-more-trigger"
-                      className="workspace-app-ico-btn is-sm"
-                      aria-label="More actions"
-                      title="More actions"
-                    >
-                      <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
-                  }
-                />
-              </>
-            )}
-
-            {mode === "floating" && (
-              <>
-                <button
-                  type="button"
-                  data-testid="workspace-app-dock-btn"
-                  className="workspace-app-ico-btn is-sm"
-                  aria-label="Dock right"
-                  title="Dock right"
-                  onClick={() => triggerDockRight()}
-                >
-                  <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  data-testid="workspace-app-full-btn"
-                  className="workspace-app-ico-btn is-sm"
-                  aria-label="Return to full tab"
-                  title="Return to full tab"
+                  aria-label="Pop out to separate window"
+                  title="Pop out to separate window"
                   onClick={() => {
                     closeAllMenus();
-                    onModeChange?.("full");
+                    onPopOut?.();
                   }}
                 >
-                  <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                  <ExternalLink size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
-                {showPopOutButton && (
-                  <button
-                    type="button"
-                    data-testid="workspace-app-popout-btn"
-                    className="workspace-app-ico-btn is-sm"
-                    aria-label="Pop out to separate window"
-                    title="Pop out to separate window"
-                    onClick={() => {
-                      closeAllMenus();
-                      onPopOut?.();
-                    }}
-                  >
-                    <ExternalLink size={14} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                )}
-              </>
-            )}
-
-            {mode === "detached" && (
-              <>
+              ) : (
                 <button
                   type="button"
-                  data-testid="workspace-app-redock-right-btn"
+                  data-testid="workspace-app-float-btn"
                   className="workspace-app-ico-btn"
-                  aria-label="Dock right in Domios"
-                  title="Dock right in Domios"
+                  aria-label="Float window"
+                  title="Float as draggable window"
                   onClick={() => {
                     closeAllMenus();
-                    onRedockRightInDomios?.();
+                    onModeChange?.("floating");
                   }}
                 >
-                  <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
+                  <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
+              )}
+              <span className="workspace-app-sep-v" aria-hidden="true" />
+            </>
+          )}
+
+          {isDocked && (
+            <button
+              type="button"
+              data-testid="workspace-app-hide-btn"
+              className="workspace-app-ico-btn is-sm"
+              aria-label="Hide"
+              title="Hide"
+              onClick={() => onToggleDockHidden?.()}
+            >
+              <Minus size={14} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          )}
+
+          {isFloating && (
+            <>
+              <button
+                type="button"
+                data-testid="workspace-app-dock-btn"
+                className="workspace-app-ico-btn is-sm"
+                aria-label="Dock right"
+                title="Dock right"
+                onClick={() => triggerDockRight()}
+              >
+                <PanelRight size={14} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-testid="workspace-app-full-btn"
+                className="workspace-app-ico-btn is-sm"
+                aria-label="Open as tab"
+                title="Open as tab"
+                onClick={() => {
+                  closeAllMenus();
+                  onModeChange?.("full");
+                }}
+              >
+                <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            </>
+          )}
+
+          {isDetached && (
+            <>
+              <button
+                type="button"
+                data-testid="workspace-app-redock-btn"
+                className="workspace-app-ico-btn"
+                aria-label="Return to Domios"
+                title="Return to Domios"
+                onClick={() => {
+                  closeAllMenus();
+                  onRedockInDomios?.();
+                }}
+              >
+                <ArrowDownLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              <span className="workspace-app-sep-v" aria-hidden="true" />
+            </>
+          )}
+
+          <div ref={moreAnchorRef} className="workspace-app-popover-anchor">
+            <DropdownMenu
+              items={moreMenuItems}
+              placement="bottom-end"
+              menuLabel="App more actions"
+              menuTestId={isDocked ? `dock-header-menu-${app.app_id}` : "workspace-app-more-menu"}
+              onOpenChange={(open) => {
+                if (open) closeAllMenus();
+              }}
+              trigger={
                 <button
                   type="button"
-                  data-testid="workspace-app-redock-btn"
-                  className="workspace-app-ico-btn"
-                  aria-label="Return to Domios"
-                  title="Return to Domios"
-                  onClick={() => {
-                    closeAllMenus();
-                    onRedockInDomios?.();
-                  }}
+                  data-testid="workspace-app-more-trigger"
+                  className={`workspace-app-ico-btn${isCompactMode ? " is-sm" : ""}`}
+                  aria-label="More actions"
+                  title="More actions"
                 >
-                  <ArrowDownLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+                  <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
-                {renderReloadBtn("workspace-app-ico-btn")}
-              </>
-            )}
-
-            {mode !== "docked" && !isFloating && !app.saved && (
-              <div ref={saveAnchorRef} className="workspace-app-popover-anchor">
-                <button
-                  type="button"
-                  data-testid="workspace-app-save-trigger"
-                  className="workspace-app-ico-btn"
-                  aria-label="Save to workspace"
-                  title="Save to workspace"
-                  aria-expanded={saveOpen}
-                  onClick={() => {
-                    const next = !saveOpen;
-                    closeAllMenus();
-                    setSaveFromMore(false);
-                    setSaveOpen(next);
-                  }}
-                >
-                  <BookmarkPlus size={14} strokeWidth={1.8} aria-hidden="true" />
-                </button>
-              </div>
-            )}
-
+              }
+            />
             {!app.saved && (
               <WorkspaceAppSavePopover
                 open={saveOpen}
-                anchor={saveFromMore || isFloating ? moreAnchorRef : saveAnchorRef}
+                anchor={moreAnchorRef}
                 title={saveTitle}
                 slug={saveSlug}
                 busy={busyAction === "save"}
@@ -885,224 +738,43 @@ export function WorkspaceAppView({
                 onClose={() => setSaveOpen(false)}
               />
             )}
-
-            {mode !== "docked" && (
-            <div ref={moreAnchorRef} className="workspace-app-popover-anchor">
-              <button
-                type="button"
-                data-testid="workspace-app-more-trigger"
-                className={`workspace-app-ico-btn${isFloating || isStackedDock ? " is-sm" : ""}`}
-                aria-label="More actions"
-                title="More actions"
-                aria-haspopup="menu"
-                aria-expanded={moreMenuOpen}
-                onClick={() => {
-                  const next = !moreMenuOpen;
-                  closeAllMenus();
-                  setMoreMenuOpen(next);
-                }}
-              >
-                <MoreVertical size={14} strokeWidth={2} aria-hidden="true" />
-              </button>
-              <AnchoredPopover
-                open={moreMenuOpen}
-                anchor={moreAnchorRef}
-                placement="bottom-end"
-                gap={6}
-                onClose={() => setMoreMenuOpen(false)}
-              >
-                <div
-                  role="menu"
-                  aria-label="App more actions"
-                  className="workspace-app-popover"
-                >
-                  {mode === "full" && dockedCount > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid="workspace-app-dock-top-item"
-                        className="workspace-app-menu-item"
-                        onClick={() => triggerDockRight("top")}
-                      >
-                        <span className="workspace-app-menu-item-label">
-                          <ArrowUp size={13} aria-hidden="true" />
-                          <span>Dock right (top)</span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid="workspace-app-dock-bottom-item"
-                        className="workspace-app-menu-item"
-                        onClick={() => triggerDockRight("bottom")}
-                      >
-                        <span className="workspace-app-menu-item-label">
-                          <ArrowDown size={13} aria-hidden="true" />
-                          <span>Dock right (bottom)</span>
-                        </span>
-                      </button>
-                    </>
-                  )}
-                  {isStackedDock && (
-                    <>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid="workspace-app-move-up-item"
-                        className="workspace-app-menu-item"
-                        disabled={!canMoveUp}
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          onMoveDocked?.("up");
-                        }}
-                      >
-                        <span className="workspace-app-menu-item-label">
-                          <ArrowUp size={13} aria-hidden="true" />
-                          <span>Move up</span>
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid="workspace-app-move-down-item"
-                        className="workspace-app-menu-item"
-                        disabled={!canMoveDown}
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          onMoveDocked?.("down");
-                        }}
-                      >
-                        <span className="workspace-app-menu-item-label">
-                          <ArrowDown size={13} aria-hidden="true" />
-                          <span>Move down</span>
-                        </span>
-                      </button>
-                    </>
-                  )}
-                  {isDetached && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="workspace-app-redock-right-item"
-                      className="workspace-app-menu-item workspace-app-narrow-only-item"
-                      onClick={() => {
-                        closeAllMenus();
-                        onRedockRightInDomios?.();
-                      }}
-                    >
-                      <span className="workspace-app-menu-item-label">
-                        <PanelRight size={13} aria-hidden="true" />
-                        <span>Dock right in Domios</span>
-                      </span>
-                    </button>
-                  )}
-                  {!app.saved && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="workspace-app-menu-item"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        setSaveFromMore(true);
-                        setSaveOpen(true);
-                      }}
-                    >
-                      <span className="workspace-app-menu-item-label">
-                        <BookmarkPlus size={13} aria-hidden="true" />
-                        <span>Save to workspace</span>
-                      </span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="workspace-app-menu-item"
-                    onClick={() => void handleCopyUrl()}
-                  >
-                    <span className="workspace-app-menu-item-label">
-                      <Copy size={13} aria-hidden="true" />
-                      <span>Copy URL</span>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="workspace-app-menu-item"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      setHandlesOpen(true);
-                    }}
-                  >
-                    <span className="workspace-app-menu-item-label">
-                      <Link2 size={13} aria-hidden="true" />
-                      <span>Open handles</span>
-                    </span>
-                    <span className="workspace-app-menu-item-meta">
-                      {(app.open_handles ?? []).length}
-                    </span>
-                  </button>
-                  <div className="workspace-app-menu-divider" role="separator" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="workspace-app-stop-item"
-                    className="workspace-app-menu-item"
-                    style={{ color: "var(--ct-red)" }}
-                    disabled={busyAction === "stop"}
-                    onClick={() => void handleStop()}
-                  >
-                    <span className="workspace-app-menu-item-label">
-                      <Square size={13} aria-hidden="true" />
-                      <span>Stop app</span>
-                    </span>
-                  </button>
-                </div>
-              </AnchoredPopover>
-              <WorkspaceAppHandlesPopover
-                appId={app.app_id}
-                open={handlesOpen}
-                anchor={moreAnchorRef}
-                value={handlesDraft}
-                busy={busyAction === "handles"}
-                onChange={setHandlesDraft}
-                onSubmit={() => void handleSaveHandles()}
-                onClose={() => setHandlesOpen(false)}
-              />
-            </div>
-            )}
-
-            {!isDetached && mode === "floating" && (
-              <button
-                type="button"
-                data-testid="workspace-app-close-btn"
-                className={`workspace-app-ico-btn${isFloating || isStackedDock ? " is-sm" : ""}`}
-                aria-label="Return to tab"
-                title="Return to tab"
-                onClick={handleDismissView}
-              >
-                <X size={14} strokeWidth={2} aria-hidden="true" />
-              </button>
-            )}
-            {windowChromeEnd}
+            <WorkspaceAppHandlesPopover
+              appId={app.app_id}
+              open={handlesOpen}
+              anchor={moreAnchorRef}
+              value={handlesDraft}
+              busy={busyAction === "handles"}
+              onChange={setHandlesDraft}
+              onSubmit={() => void handleSaveHandles()}
+              onClose={() => setHandlesOpen(false)}
+            />
           </div>
-          {hairline !== "hidden" && (
-            <div
-              data-testid="workspace-app-reload-hairline"
-              data-state={hairline}
-              className={`app-frame-hairline${hairline === "leaving" ? " is-leaving" : ""}${reducedMotionActive ? " is-reduced-motion" : ""}`}
-              aria-hidden="true"
-              onTransitionEnd={(event) => handleHairlineTransitionEnd(event.propertyName)}
-            >
-              <span className="app-frame-hairline-bar" />
-            </div>
-          )}
-        </header>
+
+          {windowChromeEnd}
+        </div>
+
+        {hairline !== "hidden" && (
+          <div
+            data-testid="workspace-app-reload-hairline"
+            data-state={hairline}
+            className={`app-frame-hairline${hairline === "leaving" ? " is-leaving" : ""}${reducedMotionActive ? " is-reduced-motion" : ""}`}
+            aria-hidden="true"
+            onTransitionEnd={(event) => handleHairlineTransitionEnd(event.propertyName)}
+          >
+            <span className="app-frame-hairline-bar" />
+          </div>
+        )}
+      </header>
 
       {actionError && (
         <div role="alert" data-testid="workspace-app-action-error" className="workspace-app-action-error">
           <span>{actionError}</span>
-          <button type="button" className="workspace-app-ico-btn is-sm" aria-label="Dismiss error" onClick={() => setActionError(null)}>
+          <button
+            type="button"
+            className="workspace-app-ico-btn is-sm"
+            aria-label="Dismiss error"
+            onClick={() => setActionError(null)}
+          >
             <X size={12} strokeWidth={2} aria-hidden="true" />
           </button>
         </div>

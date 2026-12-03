@@ -801,20 +801,30 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     expect(host.querySelector('[data-testid="workspace-app-bridge-notice"]')?.textContent).toContain("Sent to Main");
 
     const bindTrigger = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-bind-trigger"]');
+    expect(bindTrigger?.getAttribute("aria-label")).toBe("Change agent");
     await act(async () => {
       bindTrigger?.click();
     });
-    const coderItem = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')).find(
-      (btn) => btn.textContent?.includes("Coder"),
-    );
+    expect(document.querySelector('[role="menu"][aria-label="Connected agent"]')).not.toBeNull();
+    const bindMenuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'));
+    expect(bindMenuItems.some((btn) => btn.textContent?.includes("Disconnect agent"))).toBe(true);
+    const coderItem = bindMenuItems.find((btn) => btn.textContent?.includes("Coder"));
     await act(async () => {
       coderItem?.click();
     });
     expect(bindSpy).toHaveBeenCalledWith("app-1", "tab-coder", undefined);
 
-    const saveTrigger = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-save-trigger"]');
+    const openMoreMenu = async () => {
+      const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')!;
+      const EventCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
+      await act(async () => {
+        moreBtn.dispatchEvent(new EventCtor("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+      });
+    };
+
+    await openMoreMenu();
     await act(async () => {
-      saveTrigger?.click();
+      document.querySelector<HTMLButtonElement>('[data-testid="workspace-app-save-item"]')?.click();
     });
     const saveForm = document.querySelector('form[aria-label="Save app to workspace"]');
     await act(async () => {
@@ -822,9 +832,9 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
     });
     expect(saveSpy).toHaveBeenCalledWith("app-1", { title: "Sprite Studio", slug: "sprite-studio" });
 
-    const reloadBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Reload app"]');
+    await openMoreMenu();
     await act(async () => {
-      reloadBtn?.click();
+      document.querySelector<HTMLButtonElement>('[data-testid="workspace-app-reload-item"]')?.click();
     });
     expect(reloadSpy).toHaveBeenCalledWith("app-1");
 
@@ -834,6 +844,11 @@ describe("WorkspaceAppView and isolated postMessage bridge", () => {
         agentTabs={[{ id: "tab-main", title: "Main" }]}
       />,
     );
+    expect(host.querySelector('[data-testid="workspace-app-bind-trigger"]')).toBeNull();
+    await openMoreMenu();
+    expect(
+      document.querySelector('[data-testid="workspace-app-agent-menu-item"]')?.textContent,
+    ).toContain("Connect to an agent");
     const unboundIframe = host.querySelector("iframe") as HTMLIFrameElement;
     Object.defineProperty(unboundIframe, "contentWindow", { configurable: true, value: fakeFrameWindow });
     await act(async () => {

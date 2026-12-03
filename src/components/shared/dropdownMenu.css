@@ -27,8 +27,38 @@
   background: var(--ct-glass-sheen), var(--ct-glass-bg);
   box-shadow: var(--ct-glass-edge), var(--ct-shadow-lg);
   backdrop-filter: blur(var(--ct-glass-blur)) saturate(var(--ct-glass-saturate));
+  color-scheme: inherit;
+  overscroll-behavior: contain;
   transform-origin: var(--ct-menu-origin, top left);
   animation: ct-menu-in var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle) both;
+}
+
+.ct-menu::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.ct-menu::-webkit-scrollbar-track,
+.ct-menu::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.ct-menu::-webkit-scrollbar-button {
+  display: none;
+}
+
+.ct-menu::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  border-radius: 99px;
+  background-color: color-mix(in srgb, var(--ct-fg) 26%, transparent);
+  background-clip: padding-box;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .ct-menu {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--ct-fg) 26%, transparent) transparent;
+  }
 }
 
 /* Keep text from the underlying surface out of menus over busy content. */
@@ -127,7 +157,7 @@
 }
 
 .ct-menu-row[data-danger="true"] {
-  color: var(--ct-muted-fg);
+  color: var(--ct-fg);
 }
 
 .ct-menu-row[data-danger="true"]:hover,
