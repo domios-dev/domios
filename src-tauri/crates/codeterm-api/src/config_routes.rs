@@ -427,6 +427,16 @@ async fn apply_config_patch(
     }
 
     if serde_json::to_value(&cfg.plugins).ok() != serde_json::to_value(&new_cfg.plugins).ok() {
+        let disabled_plugins =
+            codeterm_service_core::plugin::disabled_plugin_ids(&cfg.plugins, &new_cfg.plugins);
+        if !disabled_plugins.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || {
+                for id in disabled_plugins {
+                    codeterm_service_core::plugin::close_plugin_execs(&id);
+                }
+            })
+            .await;
+        }
         if let Err(error) =
             codeterm_commands::update::discovery::plugins_changed(state.svc.ui.clone()).await
         {

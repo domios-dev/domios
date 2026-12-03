@@ -177,6 +177,7 @@ pub(super) struct PluginSandbox {
     settings_json: parking_lot::Mutex<String>,
     /// Late-bound handle to the host `ServiceContext` (the VM is built before it exists).
     svc: LateRef<dyn PluginHostCtx>,
+    vm_instance: OnceLock<String>,
 }
 
 impl PluginSandbox {
@@ -210,6 +211,7 @@ impl PluginSandbox {
             receiver_status_query: None,
             settings_json: parking_lot::Mutex::new("null".to_string()),
             svc: LateRef::new(),
+            vm_instance: OnceLock::new(),
         }
     }
 
@@ -242,6 +244,7 @@ impl PluginSandbox {
             receiver_status_query: None,
             settings_json: parking_lot::Mutex::new("null".to_string()),
             svc: LateRef::new(),
+            vm_instance: OnceLock::new(),
         }
     }
 
@@ -298,6 +301,14 @@ impl PluginSandbox {
 
     pub(super) fn plugin_id(&self) -> &str {
         &self.plugin_id
+    }
+
+    pub(super) fn set_vm_instance(&self, instance: &str) {
+        let _ = self.vm_instance.set(instance.to_owned());
+    }
+
+    pub(super) fn vm_instance(&self) -> Option<&str> {
+        self.vm_instance.get().map(String::as_str)
     }
 
     /// How many sandbox capabilities this plugin has been denied so far. Read
