@@ -89,7 +89,6 @@ export {
   validateEmbedParams,
   validateEmbedParamsMemoized,
   resetEmbedParamValidationCache,
-  formatEmbedParamSummary,
   resolveEmbedHeightBounds,
   resolveEmbedThrottleMs,
   computeReservedEmbedHeight,
@@ -106,6 +105,16 @@ export {
   type AppEmbedSnapshot,
   type EmbedParamValidationResult,
 } from "./blocks/chatEmbedParams";
+export {
+  formatHumanEmbedSummary,
+  resolveEmbedHeaderStatus,
+  resolveEmbedPlaceholderContent,
+  type EmbedHeaderStatus,
+  type EmbedHeaderStatusAction,
+  type EmbedPlaceholderContent,
+  type ResolveEmbedHeaderStatusInput,
+  type ResolveEmbedPlaceholderInput,
+} from "./blocks/chatEmbedPresentation";
 export {
   resolveChatEmbed,
   buildChatEmbedUrl,

@@ -24,6 +24,11 @@ import {
   type AppEmbedSnapshot,
 } from "./chatEmbedParams";
 import {
+  resolveEmbedHeaderStatus,
+  resolveEmbedPlaceholderContent,
+  type EmbedHeaderStatus,
+} from "./chatEmbedPresentation";
+import {
   resolveChatEmbed,
   type EmbedAppScope,
   type EmbedAppsCatalogSnapshot,
@@ -60,97 +65,137 @@ export interface AppEmbedBlockProps {
   source: string;
 }
 
-function StatusDot({ tone, label }: { tone: "ok" | "warn" | "muted" | "accent"; label: string }) {
-  const color =
-    tone === "ok"
-      ? "var(--ct-ok)"
-      : tone === "warn"
-        ? "var(--ct-warn)"
-        : tone === "accent"
-          ? "var(--ct-accent)"
-          : "var(--ct-muted-fg)";
+function HeaderStatus({
+  status,
+  busy,
+  onRetry,
+  onLaunch,
+}: {
+  status: EmbedHeaderStatus;
+  busy: boolean;
+  onRetry: () => void;
+  onLaunch: () => void;
+}) {
+  const color = status.tone === "warn" ? "var(--ct-warn)" : "var(--ct-muted-fg)";
   return (
     <span
       data-testid="ds-app-status"
-      data-tone={tone}
+      data-tone={status.tone}
       className="inline-flex shrink-0 items-center gap-1.5 text-[11px]"
       style={{ color }}
     >
       <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ background: "currentColor" }} />
-      {label}
+      <span>{status.label}</span>
+      {status.action && (
+        <>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            data-testid={`ds-app-status-${status.action.kind}`}
+            disabled={busy}
+            onClick={status.action.kind === "retry" ? onRetry : onLaunch}
+            className="cursor-pointer border-0 bg-transparent p-0 text-[11px] font-medium underline decoration-current/50 underline-offset-2 hover:decoration-current disabled:opacity-50"
+            style={{ color: "inherit" }}
+          >
+            {status.action.kind === "launch" && busy ? "Launching…" : status.action.label}
+          </button>
+        </>
+      )}
     </span>
   );
 }
 
-function FrozenSnapshotPreview({
+function OverflowPlaceholder({
+  viewTitle,
   snapshot,
-  paramSummary,
+  humanSummary,
   capped,
-  onLoadNow,
+  onShow,
 }: {
+  viewTitle: string;
   snapshot: AppEmbedSnapshot | null;
-  paramSummary: string;
+  humanSummary: string;
   capped: boolean;
-  onLoadNow?: () => void;
+  onShow?: () => void;
 }) {
+  const content = resolveEmbedPlaceholderContent({
+    viewTitle,
+    snapshot,
+    humanSummary,
+    capped,
+  });
+
+  const inner = (
+    <div className="flex min-h-0 min-w-0 flex-1 items-center gap-3 overflow-hidden">
+      {content.thumbnailUrl && (
+        <img
+          src={content.thumbnailUrl}
+          alt={content.status ?? content.title}
+          className="h-full max-h-24 w-32 shrink-0 rounded border border-[var(--ct-border)] object-cover"
+        />
+      )}
+      <div className="min-w-0 flex-1 space-y-1">
+        {content.mode === "snapshot" ? (
+          <>
+            <p className="m-0 truncate text-[11px] text-[var(--ct-muted-fg)]">{content.title}</p>
+            {content.status && (
+              <p data-testid="ds-app-snapshot-status" className="m-0 truncate text-xs font-medium text-[var(--ct-fg)]">
+                {content.status}
+              </p>
+            )}
+            {content.progress !== null && (
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={content.progress}
+                className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ct-border)]"
+              >
+                <div
+                  className="h-full rounded-full"
+                  style={{ width: `${content.progress}%`, background: "var(--ct-accent)" }}
+                />
+              </div>
+            )}
+            {content.summary && (
+              <p className="m-0 truncate text-[11px] text-[var(--ct-muted-fg)]">{content.summary}</p>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="m-0 truncate text-sm font-medium text-[var(--ct-fg)]">{content.title}</p>
+            {content.summary && (
+              <p className="m-0 truncate text-xs text-[var(--ct-muted-fg)]">{content.summary}</p>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div
       data-testid="ds-app-placeholder"
-      data-frozen={snapshot ? "true" : "false"}
-      className="flex h-full w-full flex-col justify-between gap-2 p-3 text-xs text-[var(--ct-muted-fg)]"
+      data-frozen={content.mode === "snapshot" ? "true" : "false"}
+      className="h-full w-full text-xs text-[var(--ct-muted-fg)]"
       style={{ background: "var(--ct-bg)" }}
     >
-      <div className="flex min-h-0 flex-1 items-center gap-3 overflow-hidden">
-        {snapshot?.thumbnailUrl && (
-          <img
-            src={snapshot.thumbnailUrl}
-            alt={snapshot.status ?? "Latest frame"}
-            className="h-full max-h-24 w-32 shrink-0 rounded border border-[var(--ct-border)] object-cover"
-          />
-        )}
-        <div className="min-w-0 flex-1 space-y-1.5">
-          {snapshot?.status && (
-            <p data-testid="ds-app-snapshot-status" className="m-0 truncate font-medium text-[var(--ct-fg)]">
-              {snapshot.status}
-            </p>
-          )}
-          {typeof snapshot?.progress === "number" && (
-            <div
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={snapshot.progress}
-              className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ct-border)]"
-            >
-              <div
-                className="h-full rounded-full"
-                style={{ width: `${snapshot.progress}%`, background: "var(--ct-accent)" }}
-              />
-            </div>
-          )}
-          {(snapshot?.summary || paramSummary) && (
-            <p className="m-0 truncate text-[11px] text-[var(--ct-muted-fg)]">
-              {snapshot?.summary ?? paramSummary}
-            </p>
-          )}
-          {!snapshot && !paramSummary && (
-            <p className="m-0 text-[11px]">
-              {capped ? "Paused to keep chat fast." : "Loads automatically when in view."}
-            </p>
-          )}
-        </div>
-      </div>
-      {capped && onLoadNow && (
-        <div className="flex items-center justify-end">
-          <button
-            type="button"
-            data-testid="ds-app-load-btn"
-            onClick={onLoadNow}
-            className="ct-bar-pill inline-flex items-center gap-1.5 text-xs"
-          >
-            <Play size={11} aria-hidden="true" />
-            <span>Load view</span>
-          </button>
+      {content.showActionLabel && onShow ? (
+        <button
+          type="button"
+          data-testid="ds-app-load-btn"
+          aria-label={`Show ${content.title}`}
+          onClick={onShow}
+          className="group flex h-full w-full cursor-pointer items-center justify-between gap-4 border-0 bg-transparent px-4 py-3 text-left transition-colors hover:bg-[var(--ct-bg-hover,var(--ct-hover))] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
+        >
+          {inner}
+          <span className="shrink-0 text-xs font-medium text-[var(--ct-muted-fg)] transition-colors group-hover:text-[var(--ct-fg)]">
+            {content.showActionLabel}
+          </span>
+        </button>
+      ) : (
+        <div className="flex h-full w-full items-center gap-4 px-4 py-3">
+          {inner}
         </div>
       )}
     </div>
@@ -522,23 +567,15 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
     }
   }, [blockHost, busy, embedHost, params, resolved]);
 
-  const statusBadge = (() => {
-    if (!embedHost) return { tone: "muted" as const, label: "Preview" };
-    switch (resolved.status) {
-      case "loading": return { tone: "muted" as const, label: "Loading" };
-      case "ready":
-        if (slotState?.evictionReason === "ready_timeout") return { tone: "warn" as const, label: "Timed out" };
-        if (resolved.readOnly) return { tone: "muted" as const, label: "Read-only" };
-        if (isLive) return { tone: "ok" as const, label: resolved.view.live ? "Live" : "Active" };
-        if (slotState?.frozen) return { tone: "accent" as const, label: "Snapshot" };
-        return { tone: "muted" as const, label: "Idle" };
-      case "stopped": return { tone: "muted" as const, label: "Stopped" };
-      case "backend_unavailable": return { tone: "warn" as const, label: "Backend offline" };
-      case "not_installed": return { tone: "muted" as const, label: "Not installed" };
-      case "unknown_view": return { tone: "warn" as const, label: "View unavailable" };
-      case "invalid_params": return { tone: "warn" as const, label: "Invalid params" };
-    }
-  })();
+  const headerStatus = resolveEmbedHeaderStatus({
+    hasHost: Boolean(embedHost),
+    resolvedStatus: resolved.status,
+    readOnly: "readOnly" in resolved ? resolved.readOnly : true,
+    canLaunch: Boolean(embedHost?.launchApp),
+    isLive,
+    bridgeReady,
+    evictionReason: slotState?.evictionReason ?? null,
+  });
 
   const canOpenHeader =
     Boolean(embedHost)
@@ -566,7 +603,14 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
           <h4 className="ct-card__title m-0 min-w-0 truncate text-xs font-medium" title={resolved.title}>
             {resolved.title}
           </h4>
-          <StatusDot tone={statusBadge.tone} label={statusBadge.label} />
+          {headerStatus && (
+            <HeaderStatus
+              status={headerStatus}
+              busy={busy}
+              onRetry={() => manager.retryLoad(slotKey)}
+              onLaunch={() => void handleOpenInApp()}
+            />
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {notice && (
@@ -658,11 +702,12 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
               </div>
             </div>
           ) : (
-            <FrozenSnapshotPreview
+            <OverflowPlaceholder
+              viewTitle={title ?? resolved.view.title}
               snapshot={slotState?.snapshot ?? null}
-              paramSummary={resolved.paramSummary}
+              humanSummary={resolved.paramSummary}
               capped={slotState?.evictionReason === "cap_lru"}
-              onLoadNow={() => manager.requestLoad(slotKey)}
+              onShow={() => manager.requestLoad(slotKey)}
             />
           )
         ) : resolved.status === "stopped" ? (

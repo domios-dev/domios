@@ -20,6 +20,7 @@ export interface AppEmbedSpec {
   id: string;
   title: string;
   description?: string | null;
+  summary?: string | null;
   route: string;
   params?: Record<string, unknown> | null;
   height?: AppEmbedHeightSpec | null;

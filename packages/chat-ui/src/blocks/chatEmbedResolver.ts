@@ -1,5 +1,4 @@
 import {
-  formatEmbedParamSummary,
   resolveEmbedHeightBounds,
   resolveEmbedThrottleMs,
   validateEmbedParams,
@@ -7,6 +6,7 @@ import {
   type AppEmbedHeightBounds,
   type AppEmbedSpec,
 } from "./chatEmbedParams";
+import { formatHumanEmbedSummary } from "./chatEmbedPresentation";
 
 export type EmbedAppScope =
   | { kind: "tab"; tab_id: string }
@@ -246,7 +246,7 @@ export function resolveChatEmbed(input: {
 }): ResolvedChatEmbed {
   const { appSlug, viewId, params, titleOverride, cacheKey, tabScope, catalog } = input;
   const readOnly = tabScope.readOnly === true;
-  const paramSummary = formatEmbedParamSummary(params);
+  const fallbackSummary = formatHumanEmbedSummary(params);
   const defaultBounds = resolveEmbedHeightBounds(null);
 
   // Pick the most specific running instance matching slug + tab visibility (tab > team > general).
@@ -279,7 +279,7 @@ export function resolveChatEmbed(input: {
         appSlug,
         viewId,
         title: titleOverride ?? `${appSlug} · ${viewId}`,
-        paramSummary,
+        paramSummary: fallbackSummary,
         bounds: defaultBounds,
       };
     }
@@ -288,7 +288,7 @@ export function resolveChatEmbed(input: {
       appSlug,
       viewId,
       title: titleOverride ?? `${appSlug} · ${viewId}`,
-      paramSummary,
+      paramSummary: fallbackSummary,
       readOnly,
       bounds: defaultBounds,
     };
@@ -305,7 +305,7 @@ export function resolveChatEmbed(input: {
       appTitle,
       viewId,
       title: titleOverride ?? `${appTitle} · ${viewId}`,
-      paramSummary,
+      paramSummary: fallbackSummary,
       instance: bestActive,
       readOnly,
       bounds: defaultBounds,
@@ -314,6 +314,7 @@ export function resolveChatEmbed(input: {
 
   const bounds = resolveEmbedHeightBounds(view.height);
   const title = titleOverride ?? `${appTitle} · ${view.title}`;
+  const paramSummary = formatHumanEmbedSummary(params, view);
   const validation = cacheKey
     ? validateEmbedParamsMemoized(cacheKey, view.params ?? null, params)
     : validateEmbedParams(view.params ?? null, params);

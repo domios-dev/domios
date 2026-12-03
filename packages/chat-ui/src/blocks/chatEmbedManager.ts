@@ -7,7 +7,7 @@ import {
   type AppEmbedSnapshot,
 } from "./chatEmbedParams";
 
-export const DEFAULT_MAX_LIVE_EMBEDS = 3;
+export const DEFAULT_MAX_LIVE_EMBEDS = 6;
 export const MAX_REMEMBERED_EMBED_HEIGHTS = 2048;
 export const DEFAULT_EMBED_READY_TIMEOUT_MS = 10_000;
 const RESIZE_EPSILON_PX = 2;
