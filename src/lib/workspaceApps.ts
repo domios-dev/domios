@@ -291,6 +291,15 @@ export const workspaceAppsSelectionStore = {
     }
     emitActivation(workspaceId, appId, normalizedPeerId);
   },
+  focusApp(workspaceId: string, appId: string, peerId?: string | null) {
+    const normalizedPeerId = normalizeAppPeerId(peerId);
+    if (normalizedPeerId) {
+      remoteAppOwners.set(appId, normalizedPeerId);
+    } else {
+      remoteAppOwners.delete(appId);
+    }
+    emitActivation(workspaceId, appId, normalizedPeerId);
+  },
   close() {
     if (selection.activeAppId === null) return;
     selection = EMPTY_SELECTION;

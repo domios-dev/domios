@@ -17,6 +17,8 @@ export interface SnipOverlayProps {
   pageRect?(start: AreaPoint, end: AreaPoint): AreaRect | null;
   /** One-line guidance shown before the drag begins. */
   hint?: string;
+  /** Optional inline cancel button label rendered inside the hint chip. */
+  cancelLabel?: string;
   /** Minimum selection side in logical coordinates. */
   minSide?: number;
   /** `frame` is the selection in overlay px, so the area stays outlined while the question is asked. */
@@ -35,6 +37,7 @@ export function SnipOverlay({
   drawRect,
   pageRect,
   hint = SNIP_HINT,
+  cancelLabel,
   minSide = SNIP_MIN_SIDE,
   onFinish,
   onCancel,
@@ -149,8 +152,25 @@ export function SnipOverlay({
         <div className="ct-surface-snip__box" style={selection}>
           {size && <span className="ct-surface-snip__size" data-testid="surface-snip-size">{snipSizeLabel(size)}</span>}
         </div>
+      ) : cancelLabel ? (
+        <div className="ct-surface-snip__hint is-interactive" data-testid="surface-snip-hint">
+          <span>{hint}</span>
+          <span className="ct-surface-snip__hint-sep" aria-hidden="true">·</span>
+          <button
+            type="button"
+            data-testid="surface-snip-cancel"
+            className="ct-surface-snip__cancel"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onCancel();
+            }}
+          >
+            {cancelLabel}
+          </button>
+        </div>
       ) : (
-        <p className="ct-surface-snip__hint">{hint}</p>
+        <p className="ct-surface-snip__hint" data-testid="surface-snip-hint">{hint}</p>
       )}
     </div>
   );

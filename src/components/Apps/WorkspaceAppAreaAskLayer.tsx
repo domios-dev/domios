@@ -3,7 +3,9 @@ import type { ActiveAppInstance } from "../../lib/workspaceApps";
 import { PointAndAsk } from "../shared/areaAsk/PointAndAsk";
 import { SnipFrame, SnipOverlay } from "../shared/areaAsk/SnipOverlay";
 import type { WorkspaceAppAreaAskState } from "./useWorkspaceAppAreaAsk";
-import { APP_ASK_HINT, appAskButtonLabel, appAskContextLine } from "./workspaceAppAskModel";
+import { appAskButtonLabel, appAskContextLine } from "./workspaceAppAskModel";
+
+export const APP_AREA_ASK_CHIP_HINT = "Drag to select an area";
 
 export interface WorkspaceAppAskButtonProps {
   ask: WorkspaceAppAreaAskState;
@@ -20,7 +22,7 @@ export function WorkspaceAppAskButton({ ask, compact, onBeforeToggle }: Workspac
       data-testid="workspace-app-ask-btn"
       className={
         compact
-          ? `workspace-app-ico-btn is-sm workspace-app-ask-btn${ask.active ? " is-active" : ""}`
+          ? `workspace-app-ask-btn is-compact${ask.active ? " is-active" : ""}`
           : `workspace-app-ask-btn${ask.active ? " is-active" : ""}`
       }
       aria-label={label}
@@ -49,7 +51,8 @@ export function WorkspaceAppAreaAskLayer({ app, ask, onError }: WorkspaceAppArea
   if (ask.phase === "selecting") {
     return (
       <SnipOverlay
-        hint={APP_ASK_HINT}
+        hint={APP_AREA_ASK_CHIP_HINT}
+        cancelLabel="Cancel"
         onFinish={ask.handleSnipFinish}
         onCancel={() => ask.cancelAsk({ restoreFocus: true })}
       />

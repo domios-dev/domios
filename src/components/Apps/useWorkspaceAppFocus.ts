@@ -98,7 +98,7 @@ export function useSurfaceWindowFocus() {
       pendingFocusRef.current = { surfaceKey: key, seq };
       onActivate?.();
       const node = surfaceMapRef.current.get(key);
-      if (node && node.isConnected && node.style.display !== "none") {
+      if (node && node.isConnected && node.style.display !== "none" && node.style.visibility !== "hidden") {
         pendingFocusRef.current = null;
         focusSurfaceByKeyNow(key, mode);
       }

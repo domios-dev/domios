@@ -223,9 +223,9 @@ describe("Seamless workspace app frame swap", () => {
       frame1.dispatchEvent(new Event("load"));
     });
 
-    const reloadBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-reload-btn"]')!;
-    reloadBtn.focus();
-    expect(document.activeElement).toBe(reloadBtn);
+    const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')!;
+    moreBtn.focus();
+    expect(document.activeElement).toBe(moreBtn);
 
     await renderNode(<WorkspaceAppView app={makeApp({ revision: 2 })} agentTabs={[]} />);
     const frame2 = host.querySelector<HTMLIFrameElement>('iframe[data-frame-role="pending"]')!;
@@ -243,7 +243,7 @@ describe("Seamless workspace app frame swap", () => {
 
     expect(frame2.getAttribute("data-frame-role")).toBe("active");
     expect(frame1.getAttribute("data-frame-role")).toBe("exiting");
-    expect(document.activeElement).toBe(reloadBtn);
+    expect(document.activeElement).toBe(moreBtn);
     expect(w2.posted.some((m) => m.message.type === "domios:init")).toBe(true);
   });
 
@@ -393,9 +393,13 @@ describe("Seamless workspace app frame swap", () => {
       frame1.dispatchEvent(new Event("load"));
     });
 
-    const reloadBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-reload-btn"]')!;
+    const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')!;
+    const EventCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
     await act(async () => {
-      reloadBtn.click();
+      moreBtn.dispatchEvent(new EventCtor("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="workspace-app-reload-item"]')!.click();
       await Promise.resolve();
     });
     await renderNode(<WorkspaceAppView app={latest} agentTabs={[]} />);

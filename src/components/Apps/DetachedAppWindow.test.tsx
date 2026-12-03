@@ -290,6 +290,9 @@ describe("DetachedAppWindow frameless chrome", () => {
     expect(header.querySelector('[data-testid="slot-end"]')).not.toBeNull();
     expect(header.querySelector('[data-testid="workspace-app-close-btn"]')).toBeNull();
 
+    expect(header.querySelector('[data-testid="workspace-app-redock-right-btn"]')).toBeNull();
+    expect(header.querySelector('[data-testid="workspace-app-reload-btn"]')).toBeNull();
+
     const redockBtn = header.querySelector<HTMLButtonElement>('[data-testid="workspace-app-redock-btn"]')!;
     expect(redockBtn.getAttribute("aria-label")).toBe("Return to Domios");
     expect(redockBtn.getAttribute("title")).toBe("Return to Domios");
@@ -297,18 +300,19 @@ describe("DetachedAppWindow frameless chrome", () => {
     const moreBtn = header.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')!;
     expect(moreBtn.getAttribute("title")).toBe("More actions");
 
-    // Open More menu and verify narrow Dock right item, separator, and Stop app color token.
+    // Open More menu and verify Dock right in Domios, single separator between Window and App groups, and danger Stop app.
+    const EventCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
     await act(async () => {
-      moreBtn.click();
+      moreBtn.dispatchEvent(new EventCtor("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
     });
-    const moreMenu = document.querySelector<HTMLElement>('[role="menu"][aria-label="App more actions"]')!;
+    const moreMenu = document.querySelector<HTMLElement>('[data-testid="workspace-app-more-menu"]')!;
     expect(moreMenu).not.toBeNull();
     const dockRightItem = moreMenu.querySelector<HTMLButtonElement>('[data-testid="workspace-app-redock-right-item"]')!;
     expect(dockRightItem).not.toBeNull();
     expect(dockRightItem.textContent).toContain("Dock right in Domios");
-    expect(moreMenu.querySelector('[role="separator"].workspace-app-menu-divider')).not.toBeNull();
+    expect(moreMenu.querySelectorAll('[role="separator"]')).toHaveLength(1);
     const stopItem = moreMenu.querySelector<HTMLButtonElement>('[data-testid="workspace-app-stop-item"]')!;
-    expect(stopItem.style.color).toBe("var(--ct-red)");
+    expect(stopItem.getAttribute("data-danger")).toBe("true");
 
     // No button anywhere in the detached header or open menu may carry data-tauri-drag-region.
     const buttons = [

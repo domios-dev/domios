@@ -5,7 +5,8 @@ import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import type { ActiveAppInstance } from "../../lib/workspaceApps";
 import { resetCaptureOwnershipForTest } from "../Terminal/voice/localRecordingCaptureModel";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
-import { APP_ASK_HINT, APP_ASK_NO_SCREENSHOT_NOTE } from "./workspaceAppAskModel";
+import { APP_AREA_ASK_CHIP_HINT } from "./WorkspaceAppAreaAskLayer";
+import { APP_ASK_NO_SCREENSHOT_NOTE } from "./workspaceAppAskModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -126,7 +127,7 @@ describe("WorkspaceAppView area Ask", () => {
     resetCaptureOwnershipForTest();
   });
 
-  it("shows Ask across full, docked, floating, and detached chrome modes, and omits it on LiveTranscript", async () => {
+  it("shows Ask with label in full/detached and icon-only in docked/floating, and omits it on LiveTranscript", async () => {
     const tabs: WorkspaceAppAgentTab[] = [{ id: "tab-studio", title: "Studio" }];
     for (const mode of ["full", "docked", "floating", "detached"] as const) {
       await act(async () => {
@@ -136,6 +137,7 @@ describe("WorkspaceAppView area Ask", () => {
       expect(btn, `Ask button must render in mode=${mode}`).not.toBeNull();
       expect(btn?.getAttribute("aria-label")).toBe("Ask about an area (Ctrl+Shift+A)");
       expect(btn?.getAttribute("title")).toBe("Ask about an area (Ctrl+Shift+A)");
+      expect(btn?.textContent?.trim()).toBe(mode === "full" || mode === "detached" ? "Ask" : "");
     }
 
     await act(async () => {
@@ -148,6 +150,44 @@ describe("WorkspaceAppView area Ask", () => {
       );
     });
     expect(host.querySelector('[data-testid="workspace-app-ask-btn"]')).toBeNull();
+  });
+
+  it("places the Drag to select an area · Cancel chip inside the app frame and cancels via Cancel or Esc in every mode", async () => {
+    const tabs: WorkspaceAppAgentTab[] = [{ id: "tab-studio", title: "Studio" }];
+    for (const mode of ["full", "docked", "floating", "detached"] as const) {
+      await act(async () => {
+        root.render(<WorkspaceAppView app={makeApp()} agentTabs={tabs} mode={mode} />);
+      });
+      const askBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-ask-btn"]')!;
+      await act(async () => {
+        askBtn.click();
+      });
+      const header = host.querySelector<HTMLElement>('[data-testid="workspace-app-header"]')!;
+      const frameWrap = host.querySelector<HTMLElement>(".workspace-app-iframe-wrap")!;
+      const chip = host.querySelector<HTMLElement>('[data-testid="surface-snip-hint"]')!;
+      expect(chip, `chip in mode=${mode}`).not.toBeNull();
+      expect(frameWrap.contains(chip)).toBe(true);
+      expect(header.contains(chip)).toBe(false);
+      expect(chip.textContent).toContain(APP_AREA_ASK_CHIP_HINT);
+      expect(chip.textContent).toContain("Cancel");
+
+      // Esc cancels in every mode.
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape", code: "Escape" }));
+      });
+      expect(host.querySelector('[data-testid="surface-snip"]')).toBeNull();
+      expect(askBtn.getAttribute("aria-pressed")).toBe("false");
+
+      // Clicking Cancel in the chip also cancels cleanly.
+      await act(async () => {
+        askBtn.click();
+      });
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="surface-snip-cancel"]')!.click();
+      });
+      expect(host.querySelector('[data-testid="surface-snip"]')).toBeNull();
+      expect(askBtn.getAttribute("aria-pressed")).toBe("false");
+    }
   });
 
   it("box-selects an area, outlines it, captures screenshot + inspect elements, and sends one tracked message to the owning agent", async () => {
@@ -219,7 +259,8 @@ describe("WorkspaceAppView area Ask", () => {
     });
     const overlay = host.querySelector<HTMLElement>('[data-testid="surface-snip"]')!;
     expect(overlay).not.toBeNull();
-    expect(overlay.textContent).toContain(APP_ASK_HINT);
+    expect(overlay.textContent).toContain(APP_AREA_ASK_CHIP_HINT);
+    expect(overlay.textContent).toContain("Cancel");
     expect(iframe.style.pointerEvents).toBe("none");
 
     // Drag selection -> capture + inspect run, outlined SnipFrame & shared PointAndAsk open.
