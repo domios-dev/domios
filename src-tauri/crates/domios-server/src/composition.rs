@@ -543,6 +543,7 @@ pub(crate) fn compose_observed(
                 .ext::<codeterm_service_core::agent_commands::AgentCommandRegistryHandle>(),
         );
         codeterm_service_core::service::workspace_apps::core_prompt::refresh();
+        codeterm_service_core::service::workspace_apps::mem_index::refresh(&service_state);
         codeterm_service_core::service::plugin_skills::spawn_sync(
             service_state.mem.clone(),
             agent_command_registry.clone(),

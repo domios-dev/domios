@@ -571,6 +571,7 @@ impl WorkspaceAppsRegistry {
         let saved_app = store::save_url_app(apps_paths.root(), fork_manifest)?;
         guard.disarm();
         emit_apps_changed(svc, &target.workspace_id);
+        super::mem_index::refresh(svc);
 
         let instance = if req.launch {
             Some(self.launch(

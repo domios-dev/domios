@@ -2,6 +2,23 @@
 
 Build Workspace Apps so agents do the heavy editing and the owner watches, steers, and approves. For technical mechanics — `domios app` CLI, scopes, managed backends, open handles, packaging, and `window.domios` bridge — read `domios docs WORKSPACE-APPS`.
 
+## Quick path: "make me an app"
+
+A request for an app, tracker, timer or dashboard means a Domios App, not a loose HTML file in a temp folder. This section is enough for a simple app; the rest is for larger ones.
+
+1. **Look first:** `domios app search <words>` (English). If one fits, `domios app open <slug>` and stop.
+2. **Create:** `domios app open --title "Water" --icon zap --description "Daily water intake tracker"` returns `app_id` and an empty managed `dir`.
+3. **Write `dir/index.html`** (plain HTML/CSS/JS, theme with `--ct-*` CSS variables, `localStorage` for small data). Saving the file reloads the app. Check it with `domios app inspect <app_id>`.
+4. **"Next to the chat":** `domios app dock <app_id> --zone right`.
+5. **Keep it:** `domios app save <app_id> --slug water --when "track water intake"`. An unsaved app is gone once closed.
+6. **Tell the user where it is,** in their words and language, not only a command or a file path:
+   - running, tab app: in the sidebar under your tab; Team app: in that Team's apps section; General app: sidebar › General › Apps;
+   - saved: **Store › Apps** (titlebar gear menu › Apps), where they reopen it, add it to a Team or General, and export it as a `.domapp` file to share (`domios app export <slug>`).
+
+"Where are my apps?" has the same answer: Store › Apps lists them all and running ones also sit in the sidebar; then name them from `domios app list --all`.
+
+External data: the page may call public APIs directly; show a clear message when the network fails. Keys or server logic need a managed backend (`--backend-cmd`, see `WORKSPACE-APPS`).
+
 ## 1. Agent-first model
 
 - **Agents edit; the owner watches.** Keep manual editing forms out of the inspector. Render agent-owned properties read-only (metadata, parameters, source attribution, task link, usage).
@@ -216,4 +233,4 @@ Agents inspect running apps through `domios app inspect <app>` (`domios docs WOR
 </ul>
 ```
 
-<!-- revision: 7 -->
+<!-- revision: 8 -->

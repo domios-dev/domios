@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::args::app::{AppAction, AppRootAction};
 
-use super::{domapp, format_controller, format_scope, str_field};
+use super::{domapp, format_controller, format_scope, guide, str_field};
 
 fn dir_from_instance(value: &Value) -> Option<&str> {
     if let Some(source) = value.get("source") {
@@ -154,6 +154,12 @@ pub(super) fn instance_summary_lines(value: &Value) -> Vec<String> {
         };
         lines.push(format!("backend: {detail}"));
     }
+    if let Some(place) = str_field(value, "user_location") {
+        lines.push(format!("user_location: {place}"));
+    }
+    if let Some(next) = str_field(value, "next") {
+        lines.push(format!("next: {next}"));
+    }
     lines
 }
 
@@ -297,6 +303,7 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
     match action {
         AppAction::Quit { .. } => unreachable!("app quit is handled pre-socket"),
         AppAction::List { .. } => list_lines(value),
+        AppAction::Search { .. } => guide::search_lines(value),
         AppAction::Open { .. } | AppAction::Launch { .. } | AppAction::Save { .. } => {
             instance_summary_lines(value)
         }

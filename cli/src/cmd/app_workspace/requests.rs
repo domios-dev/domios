@@ -129,6 +129,19 @@ fn attach_discovery_fields(
     Ok(())
 }
 
+const FILE_URL_REFUSAL: &str = "file:// URLs are not served. Show a local page as an app:      `domios app open --title T --icon box --description D --dir <FOLDER> --entry <FILE>`";
+
+fn refuse_file_url(url: Option<&str>) -> Result<(), CliError> {
+    let is_file = url.is_some_and(|raw| raw.trim().to_ascii_lowercase().starts_with("file:"));
+    if is_file {
+        return Err(CliError::typed(
+            ErrorCode::InvalidArgument,
+            FILE_URL_REFUSAL,
+        ));
+    }
+    Ok(())
+}
+
 fn build_launch_request(
     slug: &str,
     url: Option<&str>,
@@ -137,6 +150,7 @@ fn build_launch_request(
     tab: Option<&str>,
     workspace: Option<&str>,
 ) -> Result<AppRequest, CliError> {
+    refuse_file_url(url)?;
     let trimmed_slug = slug.trim();
     if trimmed_slug.is_empty() {
         return Err(CliError::typed(
@@ -172,6 +186,11 @@ fn build_launch_request(
 pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest, CliError> {
     match action {
         AppAction::Quit { .. } => unreachable!("app quit is handled pre-socket"),
+        AppAction::Search { .. } => Ok(AppRequest {
+            method: "GET",
+            path: "/api/apps".to_string(),
+            body: None,
+        }),
         AppAction::List {
             workspace,
             scope,
@@ -238,6 +257,7 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
             backend_mount,
             backend_health,
         } => {
+            refuse_file_url(url.as_deref())?;
             if let Some(app_slug) = app.as_deref() {
                 return build_launch_request(
                     app_slug,
