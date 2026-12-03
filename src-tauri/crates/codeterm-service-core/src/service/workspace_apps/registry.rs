@@ -19,7 +19,7 @@ use super::scope;
 use super::store;
 use super::surface_apps;
 use super::types::{
-    ActiveAppInstance, LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest,
+    ActiveAppInstance, AppScope, LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest,
     WorkspaceAppError, WorkspaceAppSource, WorkspaceAppsSnapshot,
 };
 use super::validation::{
@@ -50,6 +50,7 @@ pub(super) struct RegistryInner {
 #[derive(Default)]
 pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
+    ended_tab_scopes: Mutex<Vec<String>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
     watchers: Mutex<Option<watch::AppWatchManager>>,
@@ -787,6 +788,12 @@ impl WorkspaceAppsRegistry {
         let backend_for_watch = managed_backend.clone();
         {
             let mut guard = self.inner.lock();
+            if !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
+                drop(guard);
+                if let Some(backend) = &managed_backend { backend.stop(); }
+                if let Some(dir) = &created_temp_ephemeral { store::cleanup_ephemeral_dir(apps_root, dir); }
+                return Err(WorkspaceAppError::NotFound("App scope tab is no longer active".into()));
+            }
             guard.order.push(app_id.clone());
             guard.active.insert(
                 app_id.clone(),
@@ -1051,6 +1058,11 @@ impl WorkspaceAppsRegistry {
         let backend_for_watch = managed_backend.clone();
         {
             let mut guard = self.inner.lock();
+            if !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
+                drop(guard);
+                if let Some(backend) = &managed_backend { backend.stop(); }
+                return Err(WorkspaceAppError::NotFound("App scope tab is no longer active".into()));
+            }
             guard.order.push(app_id.clone());
             guard.active.insert(
                 app_id.clone(),
@@ -1074,11 +1086,18 @@ impl WorkspaceAppsRegistry {
         Ok(instance)
     }
 
-    pub(crate) fn close_tab_scoped_apps(&self, svc: &ServiceContext, tab_id: &str) {
+    pub(crate) fn mark_tab_scope_ended(&self, tab_id: &str) {
+        self.ended_tab_scopes.lock().push(tab_id.to_string());
+    }
+
+    pub(crate) fn close_ended_tab_scopes(&self, svc: &ServiceContext) {
+        let ended = std::mem::take(&mut *self.ended_tab_scopes.lock());
         let ids: Vec<String> = {
             let guard = self.inner.lock();
+            let mux = svc.mux.read();
             guard.active.iter().filter_map(|(id, entry)| {
-                scope_belongs_to_tab(&entry.instance.scope, tab_id).then(|| id.clone())
+                scope_should_close(&entry.instance.scope, &ended, |id| mux.get_tab(id).is_some())
+                    .then(|| id.clone())
             }).collect()
         };
         for id in ids {
@@ -1135,8 +1154,18 @@ impl WorkspaceAppsRegistry {
     }
 }
 
-fn scope_belongs_to_tab(scope: &super::types::AppScope, tab_id: &str) -> bool {
-    matches!(scope, super::types::AppScope::Tab { tab_id: owner } if owner == tab_id)
+fn scope_should_close(scope: &AppScope, ended: &[String], tab_exists: impl FnOnce(&str) -> bool) -> bool {
+    match scope {
+        AppScope::Tab { tab_id } => ended.contains(tab_id) || !tab_exists(tab_id),
+        _ => false,
+    }
+}
+
+pub(super) fn scope_can_register(scope: &AppScope, tab_exists: impl FnOnce(&str) -> bool) -> bool {
+    match scope {
+        AppScope::Tab { tab_id } => tab_exists(tab_id),
+        _ => true,
+    }
 }
 
 mod delete_saved;

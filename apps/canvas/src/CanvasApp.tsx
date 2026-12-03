@@ -245,7 +245,7 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
 
     const EventSourceClass = EventSourceCtor ?? (typeof EventSource === "function" ? EventSource : undefined);
     const listEvents = EventSourceClass ? new EventSourceClass("./api/board-list-events") : null;
-    listEvents?.addEventListener("boards", () => {
+    const refreshBoards = () => {
       void listCanvasBoards(controller.signal, fetchImpl).then((list) => {
         if (controller.signal.aborted) return;
         setBoards(list);
@@ -255,7 +255,9 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
           setLoading(false);
         }
       }).catch(() => undefined);
-    });
+    };
+    listEvents?.addEventListener("boards", refreshBoards);
+    listEvents?.addEventListener("open", refreshBoards);
 
     // A reused instance is asked for boards created after its list was loaded.
     const showBoard = (boardId: string) => {

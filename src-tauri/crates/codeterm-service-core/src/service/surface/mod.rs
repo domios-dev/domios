@@ -99,7 +99,8 @@ impl ServiceContext {
         let owner = mux
             .resolve_tab_id(owner)
             .unwrap_or_else(|| owner.to_string());
-        let mut removed = false;
+        self.workspace_apps().mark_tab_scope_ended(&owner);
+        let mut removed = true;
         for id in mux.get_children_ids(&owner) {
             if mux
                 .get_tab(&id)
