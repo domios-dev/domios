@@ -52,7 +52,7 @@ const testWindow = setupDom();
 
 const { RichMarkdown } = await import("./MarkdownBody");
 const { sanitizeStyleValue, containsHtmlMarkup, normalizeMultilineHtmlBlocks } = await import("./htmlSanitize");
-const { buildHtmlPreviewDocument, sanitizeLocalHtml } = await import("./HtmlPreviewBlock");
+const { buildHtmlPreviewDocument, clampHtmlPreviewHeight, HTML_PREVIEW_MAX_HEIGHT, HTML_PREVIEW_MIN_HEIGHT, sanitizeLocalHtml } = await import("./HtmlPreviewBlock");
 const { configureHtmlFileLoader } = await import("./htmlFileLoader");
 const { configureLocalArtifactLoader } = await import("./localArtifactLoader");
 const { parseLocalArtifactDirective } = await import("./LocalArtifactBlock");
@@ -561,6 +561,84 @@ test("local HTML sanitization removes active and external content", () => {
   assert(result.html.includes("Keep label") && result.html.includes("Safe text"), "safe content remains");
   assert(result.html.includes("data:image/png;base64,AA=="), "embedded raster image remains");
   assert(result.removed >= 8, "sanitizer reports removed active content");
+});
+
+test("local HTML sanitization preserves safe styles and document attrs while stripping external CSS and escapes", () => {
+  const result = sanitizeLocalHtml(`<!doctype html>
+  <html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap');
+      :root { --card: #161b22; }
+      body { background: #0d1117; color: #e6edf3; }
+      .card { background: var(--card); filter: url(#glow); border: 1px solid #30363d; }
+      .card::before { content: "\\2192"; }
+      .remote { background-image: url(https://cdn.example/bg.png); padding: 12px; }
+    </style>
+    <style>.obfuscated { background: \\75 rl(https://evil.test/x); }</style>
+  </head>
+  <body class="bg-slate-950 text-slate-100" style="background: url(https://evil.test/body.png); padding: 16px">
+    <section class="card">Local explainer content</section>
+  </body>
+  </html>`);
+  assert(!result.html.includes("fonts.googleapis.com") && !result.html.includes("display=swap"), "external font imports including semicolons in query strings are completely removed");
+  assert(!result.html.includes("cdn.example") && !result.html.includes("evil.test"), "external CSS URLs and escape bypasses are removed");
+  assert(result.html.includes("--card: #161b22"), "safe CSS rules in the same stylesheet survive @import removal");
+  assert(result.html.includes("filter: url(#glow)"), "local SVG fragment URLs survive");
+  assert(result.html.includes('content: "\\2192"'), "legitimate CSS character escapes in content survive");
+  assert(result.html.includes("padding: 12px"), "sibling declarations survive unsafe url() scrubbing");
+  assert(result.htmlClass === "dark", "html class is preserved");
+  assert(result.bodyClass === "bg-slate-950 text-slate-100", "body class is preserved");
+  assert(result.bodyStyle?.includes("padding: 16px") && !result.bodyStyle.includes("evil.test"), "safe body inline style survives external url() scrubbing");
+  assert(result.html.includes("Local explainer content"), "page body content survives");
+
+  const doc = buildHtmlPreviewDocument(result.html, {
+    bg: "#0d1117", fg: "#c9d1d9", accent: "#58a6ff", muted: "#8b949e", border: "#30363d",
+  }, "", result);
+  assert(doc.includes('<html class="dark">'), "preview document keeps sanitized html class");
+  assert(doc.includes('class="bg-slate-950 text-slate-100"'), "preview document keeps sanitized body class");
+  assert(doc.includes("padding: 16px"), "preview document keeps sanitized body style");
+  assert(doc.includes("connect-src 'none'"), "preview document retains strict CSP");
+});
+
+test("sanitizeLocalHtml remains self-contained when serialized into iframe runtime", () => {
+  const standalone = new Function("window", "document", `return (${sanitizeLocalHtml.toString()});`)(testWindow, document) as typeof sanitizeLocalHtml;
+  const result = standalone("<style>@import url(https://evil.test/f.css); .ok{color:#fff}</style><p>hi</p><script>bad()</script>");
+  assert(result.html.includes(".ok{color:#fff}") && result.html.includes("<p>hi</p>"), "serialized sanitizer preserves safe CSS and HTML");
+  assert(!result.html.includes("evil.test") && !result.html.includes("bad()"), "serialized sanitizer strips external CSS and scripts");
+});
+
+test("clampHtmlPreviewHeight fits measured heights within min and max bounds", () => {
+  assert(clampHtmlPreviewHeight(0) === HTML_PREVIEW_MIN_HEIGHT, "zero falls back to min height");
+  assert(clampHtmlPreviewHeight(-50) === HTML_PREVIEW_MIN_HEIGHT, "negative falls back to min height");
+  assert(clampHtmlPreviewHeight(Number.NaN) === HTML_PREVIEW_MIN_HEIGHT, "NaN falls back to min height");
+  assert(clampHtmlPreviewHeight(42) === HTML_PREVIEW_MIN_HEIGHT, "small content clamps to min height");
+  assert(clampHtmlPreviewHeight(318.2) === 319, "in-range height rounds up");
+  assert(clampHtmlPreviewHeight(1800) === HTML_PREVIEW_MAX_HEIGHT, "tall content clamps to max height");
+});
+
+test("ds-page Code view displays loaded HTML source rather than directive tag", async () => {
+  const path = "/private/tmp/demo/explainer.html";
+  const pageHtml = "<!doctype html><html><head><style>@import url('https://fonts.googleapis.com/css2?family=Inter'); .title{color:#fff}</style></head><body><h1 class='title'>Explainer</h1></body></html>";
+  configureHtmlFileLoader(async () => pageHtml);
+  const { host, root } = await render(<RichMarkdown text={`<ds-page src="${path}" />`} />);
+  try {
+    await act(async () => { await Promise.resolve(); });
+    const frame = host.querySelector("iframe[data-testid='chat-html-preview-frame']");
+    const srcdoc = frame?.getAttribute("srcdoc") ?? "";
+    assert(srcdoc.includes(".title{color:#fff}") && srcdoc.includes("Explainer"), "ds-page renders preserved CSS and content");
+    assert(!srcdoc.includes("fonts.googleapis.com"), "external font import is stripped");
+    const codeButton = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Code"));
+    assert(codeButton, "Code toggle button is rendered");
+    await act(async () => { codeButton.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true })); });
+    assert(host.textContent?.includes("<!doctype html>"), "Code view renders the loaded HTML file source");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    configureHtmlFileLoader(null);
+  }
 });
 
 test("non-html fences still render as code, not previews", async () => {
