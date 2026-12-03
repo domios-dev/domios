@@ -90,7 +90,7 @@ Declare discovery metadata in `domios-app.json` (or via `domios app open` / `dom
 - `skill`: a skill slug paired with a `SKILL.md` that teaches the end-to-end workflow (inspect, apply ops, lint/verify, handle comments, export).
 - `open_handles`: named handles other tabs in the same workspace may post to.
 - `opens`: up to 16 object kinds this app can open via deep links (`window.domios.openApp` / `domios app open-link`, e.g. `["board"]`, `["audio-project"]`), surfaced in `domios capabilities`.
-- `embeds`: up to 16 named interactive or live-status chat embed views (`{ id, title, route, params?, height?, live?, throttle_ms?, open_object? }`) discoverable via `domios app embeds <slug>` and rendered in chat with `<ds-app>` (see `domios docs WORKSPACE-APPS`).
+- `embeds`: up to 16 named interactive or live-status chat embed views (`{ id, title, route, params?, height?, live?, throttle_ms?, open_object? }`) discoverable via `domios app embeds <slug>` and rendered in chat with `<ds-app>` (see the WORKSPACE-APPS guide).
 - `audience` (preinstalled core apps only): `"managers"` (default — General, Orchestrator, Planner, Curator) or `"all"` (also injected into Worker launch prompts).
 
 Agents discover visible saved, bundled, and core apps through `domios capabilities` (one compact line per app showing `editable` / `bundled` / `core`, `when`, `opens`, scopes, running instances, `cli`, `skill`, and launch command).
@@ -202,7 +202,7 @@ Treat external engines, generators, importers, and delivery targets as **adapter
 
 - **Live reload and hot-upgrade:** Edits in a `--dir` app reload static assets automatically without restarting the managed backend (`domios app reload <ID>` restarts the backend and bumps `revision`). Re-saving or running `domios app open --dir <DIR> --save --slug <SLUG>` hot-upgrades the same slug in place and live-reloads every running instance across tabs, docks, floating windows, and detached windows.
 - **Team bundling and fork:** Bundled apps (Team, plugin, or core) are read-only — overwriting them returns `403`. Customize by running `domios app fork <SLUG> --launch`, which copies clean source files into an editable directory with `forked_from` provenance while leaving the bundled original untouched. Plugin-bundled apps declared in a plugin's `plugin.json` travel inside portable `.dompl` plugin packages and remain read-only until the plugin is removed.
-- **Keep packages small and self-contained:** Both `.domapp` app packages and `.dompl` plugin packages share the `domios.package/1` ZIP container (`manifest.json`, `files/`, optional root `SKILL.md`). Ship built frontend output, backend entry, manifest, CLI, and `SKILL.md` within the catalog copy limit (50 MiB, 500 files). Exclude `node_modules`, `.venv`, `.git`, local databases, `.env`/key files, and user media. See `domios docs WORKSPACE-APPS` for automatic stripping, secret scanning, and owner consent.
+- **Keep packages small and self-contained:** Both `.domapp` app packages and `.dompl` plugin packages share the `domios.package/1` ZIP container (`manifest.json`, `files/`, optional root `SKILL.md`). Ship built frontend output, backend entry, manifest, CLI, and `SKILL.md` within the catalog copy limit (50 MiB, 500 files). Exclude `node_modules`, `.venv`, `.git`, local databases, `.env`/key files, and user media. See the WORKSPACE-APPS guide for automatic stripping, secret scanning, and owner consent.
 
 ## 9. Tests
 
@@ -216,7 +216,7 @@ Maintain a fast, curated test suite with **zero network calls**, **zero arbitrar
 
 ## 10. Agent-readable UI
 
-Agents inspect running apps through `domios app inspect <app>` (`domios docs WORKSPACE-APPS`), which reads the live DOM + ARIA tree from inside the app frame through `/__domios/bridge.js` without breaking origin isolation. Write your UI so a screen reader and an agent both see clear structure:
+Agents inspect running apps through `domios app inspect <app>` (the WORKSPACE-APPS guide), which reads the live DOM + ARIA tree from inside the app frame through `/__domios/bridge.js` without breaking origin isolation. Write your UI so a screen reader and an agent both see clear structure:
 
 - **Semantic HTML first:** Use native `<button>`, `<a href>`, `<nav>`, `<main>`, `<section>`, `<h1>`–`<h6>`, `<ul>`/`<li>`, `<input>`, `<select>`, and `<label for="...">` instead of clickable `<div>` or `<span>` elements. Reflect live UI state with native attributes or ARIA (`disabled`, `aria-expanded`, `aria-selected`, `aria-checked`, `aria-pressed`, `aria-current`).
 - **Name every icon button and control:** Give icon-only buttons, sliders, search boxes, and panels an explicit `aria-label` (or `aria-labelledby`), and mark decorative icons `aria-hidden="true"`. `domios app inspect` flags every visible interactive control with no accessible name under `Warnings` so you can catch and fix gaps during development.
@@ -233,4 +233,4 @@ Agents inspect running apps through `domios app inspect <app>` (`domios docs WOR
 </ul>
 ```
 
-<!-- revision: 8 -->
+<!-- revision: 9 -->

@@ -213,20 +213,28 @@ fn format_http_error(action: &AppAction, status: u16, body: &str) -> CliError {
             let install_hint = data
                 .get("install_hint")
                 .and_then(Value::as_str)
-                .filter(|s| !s.is_empty());
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
             let message = data
                 .get("message")
                 .and_then(Value::as_str)
                 .map(str::to_owned)
-                .unwrap_or_else(|| match install_hint {
+                .unwrap_or_else(|| match install_hint.as_deref() {
                     Some(hint) => {
                         format!("App '{slug}' is not installed or visible in this scope ({hint})")
                     }
                     None => format!("App '{slug}' is not installed or visible in this scope"),
                 });
-            if let Some(hint) = install_hint {
+            let message = if let Some(hint) = install_hint {
                 data["hint"] = json!(hint);
-            }
+                if message.contains(&hint) {
+                    message
+                } else {
+                    format!("{message} ({hint})")
+                }
+            } else {
+                message
+            };
             data["http_status"] = json!(status);
             return CliError {
                 message,

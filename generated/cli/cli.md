@@ -748,6 +748,12 @@ Save a running ephemeral Workspace App into the persistent global Apps catalog
 - `--title` — Optional display title override
 - `--when` — Trigger phrases describing when agents should use this app (repeatable; omitted keeps existing)
 
+#### `domios app search`
+
+Search saved apps by title, triggers and description; run before building a new one
+
+- `<query>` — What the app should do, e.g. `drawing board`
+
 #### `domios app state`
 
 Read the latest JSON state snapshot published by a running Workspace App
@@ -1073,7 +1079,7 @@ Add an item to a Canvas board through the revisioned ops API
 - `--markdown` — Markdown body for note items
 - `--meta` — Optional metadata line for media or compare items
 - `--poster` — Optional absolute poster image path for video or model3d items
-- `--region` — Target region ID (agents default to their own region, auto-claiming if needed)
+- `--region` — Target region ID or name (agents default to their own first region, auto-claiming if needed)
 - `--revision` — Expected board revision (omit to fetch current revision first)
 - `--src` — Absolute file path for image, page, document, audio, video, or model3d items
 - `--title` — Optional display title shown on the item card
@@ -1093,11 +1099,17 @@ List Canvas boards visible in your scope
 
 Create a new collaborative Canvas board (domios.canvas/2)
 
-- `--open` — Launch or focus the Canvas app on the created board
+- `--open` — Show the created board in your existing Canvas app (launches one only if none runs in that scope)
 - `--scope` — Target board scope (tab, team, or general; defaults to caller's Team, General, or Tab)
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
 - `--title` — Optional board display title
+
+#### `domios canvas delete`
+
+Delete a board in your scope
+
+- `<board_id>` — Canvas board ID
 
 #### `domios canvas export`
 
@@ -1141,7 +1153,7 @@ Move or resize an item on a Canvas board
 
 #### `domios canvas open`
 
-Launch or focus the Canvas app, optionally opening a specific board
+Show a board in your existing Canvas app, launching one only if none runs in that scope
 
 - `<board_id>` — Optional board ID to focus in the Canvas app
 - `--scope` — Target app scope (tab, team, or general)
@@ -1150,10 +1162,11 @@ Launch or focus the Canvas app, optionally opening a specific board
 
 #### `domios canvas region`
 
-Claim or resize your named collaborative region on a Canvas board
+Claim or resize a named region you own; regions are how a board is grouped
 
 - `<board_id>` — Target Canvas board ID
 - `--h` — Region height in canvas pixels
+- `--id` — Existing region ID to resize or rename
 - `--name` — Display name for your region (defaults to your tab title)
 - `--revision` — Optional optimistic-concurrency board revision check
 - `--w` — Region width in canvas pixels

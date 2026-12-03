@@ -707,20 +707,47 @@ fn delete_board_requires_owner_scope_or_owner() {
     let bob = CanvasBoardsService::resolve_caller(svc, Some(&env.tab_a2)).unwrap();
     let mallory = CanvasBoardsService::resolve_caller(svc, Some(&env.tab_b1)).unwrap();
     let boards = svc.canvas_boards();
-    boards.create_board(svc, &alice, CreateBoardRequest {
-        id: Some("team-delete".into()),
-        scope: Some(AppScope::Team { team_id: env.team_a_id.clone() }),
-        ..Default::default()
-    }).unwrap();
-    assert!(matches!(boards.delete_board(svc, &mallory, "team-delete", None), Err(CanvasBoardError::Forbidden(_))));
+    boards
+        .create_board(
+            svc,
+            &alice,
+            CreateBoardRequest {
+                id: Some("team-delete".into()),
+                scope: Some(AppScope::Team {
+                    team_id: env.team_a_id.clone(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        boards.delete_board(svc, &mallory, "team-delete", None),
+        Err(CanvasBoardError::Forbidden(_))
+    ));
     assert!(boards.get_board(svc, &alice, "team-delete", None).is_ok());
     boards.delete_board(svc, &bob, "team-delete", None).unwrap();
-    assert!(matches!(boards.get_board(svc, &alice, "team-delete", None), Err(CanvasBoardError::NotFound(_))));
-    boards.create_board(svc, &alice, CreateBoardRequest {
-        id: Some("tab-delete".into()),
-        scope: Some(AppScope::Tab { tab_id: env.tab_a1.clone() }),
-        ..Default::default()
-    }).unwrap();
-    assert!(matches!(boards.delete_board(svc, &bob, "tab-delete", None), Err(CanvasBoardError::Forbidden(_))));
-    boards.delete_board(svc, &CanvasCaller::Owner, "tab-delete", None).unwrap();
+    assert!(matches!(
+        boards.get_board(svc, &alice, "team-delete", None),
+        Err(CanvasBoardError::NotFound(_))
+    ));
+    boards
+        .create_board(
+            svc,
+            &alice,
+            CreateBoardRequest {
+                id: Some("tab-delete".into()),
+                scope: Some(AppScope::Tab {
+                    tab_id: env.tab_a1.clone(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        boards.delete_board(svc, &bob, "tab-delete", None),
+        Err(CanvasBoardError::Forbidden(_))
+    ));
+    boards
+        .delete_board(svc, &CanvasCaller::Owner, "tab-delete", None)
+        .unwrap();
 }

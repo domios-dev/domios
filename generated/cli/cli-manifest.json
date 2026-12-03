@@ -3571,6 +3571,24 @@
           "subcommands": []
         },
         {
+          "name": "search",
+          "about": "Search saved apps by title, triggers and description; run before building a new one",
+          "aliases": [],
+          "args": [
+            {
+              "name": "query",
+              "positional": true,
+              "required": true,
+              "value_name": "WORDS",
+              "possible_values": [],
+              "default": null,
+              "help": "What the app should do, e.g. `drawing board`",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "state",
           "about": "Read the latest JSON state snapshot published by a running Workspace App",
           "aliases": [],
@@ -4998,7 +5016,7 @@
               "value_name": "ID",
               "possible_values": [],
               "default": null,
-              "help": "Target region ID (agents default to their own region, auto-claiming if needed)",
+              "help": "Target region ID or name (agents default to their own first region, auto-claiming if needed)",
               "aliases": []
             },
             {
@@ -5118,7 +5136,7 @@
               "value_name": "OPEN",
               "possible_values": [],
               "default": null,
-              "help": "Launch or focus the Canvas app on the created board",
+              "help": "Show the created board in your existing Canvas app (launches one only if none runs in that scope)",
               "aliases": []
             },
             {
@@ -5163,6 +5181,24 @@
               "possible_values": [],
               "default": null,
               "help": "Optional board display title",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "delete",
+          "about": "Delete a board in your scope",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Canvas board ID",
               "aliases": []
             }
           ],
@@ -5360,7 +5396,7 @@
         },
         {
           "name": "open",
-          "about": "Launch or focus the Canvas app, optionally opening a specific board",
+          "about": "Show a board in your existing Canvas app, launching one only if none runs in that scope",
           "aliases": [],
           "args": [
             {
@@ -5412,7 +5448,7 @@
         },
         {
           "name": "region",
-          "about": "Claim or resize your named collaborative region on a Canvas board",
+          "about": "Claim or resize a named region you own; regions are how a board is grouped",
           "aliases": [],
           "args": [
             {
@@ -5433,6 +5469,16 @@
               "possible_values": [],
               "default": null,
               "help": "Region height in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "id",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Existing region ID to resize or rename",
               "aliases": []
             },
             {

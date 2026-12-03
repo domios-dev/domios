@@ -105,11 +105,19 @@ impl CanvasBoardsService {
     pub fn subscribe_list(&self, scope: &AppScope) -> broadcast::Receiver<()> {
         let key = storage::scope_storage_key(scope);
         let mut channels = self.list_channels.lock();
-        channels.entry(key).or_insert_with(|| broadcast::channel(SSE_CHANNEL_CAPACITY).0).subscribe()
+        channels
+            .entry(key)
+            .or_insert_with(|| broadcast::channel(SSE_CHANNEL_CAPACITY).0)
+            .subscribe()
     }
 
     fn broadcast_list(&self, scope: &AppScope) {
-        if let Some(tx) = self.list_channels.lock().get(&storage::scope_storage_key(scope)).cloned() {
+        if let Some(tx) = self
+            .list_channels
+            .lock()
+            .get(&storage::scope_storage_key(scope))
+            .cloned()
+        {
             let _ = tx.send(());
         }
     }

@@ -362,7 +362,12 @@ fn registration_requires_live_tab_only_for_tab_scope() {
     let tab = AppScope::Tab { tab_id: "a".into() };
     assert!(super::scope_can_register(&tab, |id| id == "a"));
     assert!(!super::scope_can_register(&tab, |_| false));
-    assert!(super::scope_can_register(&AppScope::Team { team_id: "a".into() }, |_| false));
+    assert!(super::scope_can_register(
+        &AppScope::Team {
+            team_id: "a".into()
+        },
+        |_| false
+    ));
     assert!(super::scope_can_register(&AppScope::General, |_| false));
 }
 
@@ -375,6 +380,16 @@ fn cleanup_selects_ended_or_missing_tab_scopes_only() {
     assert!(super::scope_should_close(&a, &ended, |_| true));
     assert!(super::scope_should_close(&b, &ended, |_| false));
     assert!(!super::scope_should_close(&b, &ended, |_| true));
-    assert!(!super::scope_should_close(&AppScope::Team { team_id: "a".into() }, &ended, |_| false));
-    assert!(!super::scope_should_close(&AppScope::General, &ended, |_| false));
+    assert!(!super::scope_should_close(
+        &AppScope::Team {
+            team_id: "a".into()
+        },
+        &ended,
+        |_| false
+    ));
+    assert!(!super::scope_should_close(
+        &AppScope::General,
+        &ended,
+        |_| false
+    ));
 }

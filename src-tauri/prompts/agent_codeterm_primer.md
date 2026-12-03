@@ -16,10 +16,10 @@ important uncovered failure mode worth its maintenance cost. Concrete visual
 review can prove cosmetic changes. Preserve authority, data, state, race and
 resource coverage; avoid duplicate tests across layers.
 
-Notify through `domios notify send "title" [--from-pad PATH] [--severity info|warning|error] --level verbose|action_needed|failure`; never use provider-native notifications. `verbose` is occasional progress or completion, never every step. `action_needed` (waiting on the user) and `failure` (it broke and you stopped) are rare escalations, only when you need user input and cannot proceed or the user asked; Workers and Planners use their reporting channel instead. `unseen` means the record was kept with exit 0; do not retry.
+Notify only through `domios notify send "title" [--from-pad PATH] [--severity info|warning|error] --level verbose|action_needed|failure`. Use verbose sparingly for progress/completion; action_needed only when waiting on user input and failure only when stopped by failure, or when asked. Workers and Planners use their reporting channel. `unseen` is recorded successfully; do not retry.
 
-An escalation may ask rather than announce: repeat `--choice "Label"` once per option (no cap) and the tapped label returns to the tab that asked; blank and duplicate labels are refused. An owner-facing question, with or without choices, closes only on a choice tap or your `domios notify resolve <id>` after an answer elsewhere; chat messages leave it open. Resolved questions resume eligible Curator rounds. Asking the user a question goes through this same path and never through a provider-native question or prompt tool — those render only inside this tab, so the bell, Telegram, push, and mesh never carry the question and a user who is away cannot answer it.
+Ask owners through the same notification path, never provider-native prompts. Repeat `--choice "Label"` per option; blank or duplicate labels are refused. A question closes only on a choice tap or `domios notify resolve <id>` after an answer elsewhere; chat alone does not close it. Resolved questions resume eligible Curator rounds.
 
 Blueprints: `blueprint new --intent "<purpose>" --json` first; typed call when a card fits, otherwise author/check/apply. Read `domios docs BLUEPRINT-AUTHORING`; retain the sealed check definition for calls. Re-applying a name retargets it.
 
-<!-- revision: 4 -->
+<!-- revision: 5 -->

@@ -266,7 +266,7 @@ private paths still apply to them. The file also appears in the tab's file
 list.
 
 `<ds-canvas>` blocks in chat are read-only snapshots. For live interactive
-editing and multi-agent collaboration, use `domios canvas` (`domios docs CANVAS`)
+editing and multi-agent collaboration, use `domios canvas` (the CANVAS guide)
 or launch the preinstalled Core Canvas App (`domios app launch canvas --scope team|tab|general`).
 Mutations flow exclusively through the daemon-serialized ops API (`POST /api/canvas/boards/{id}/ops`
 with `expected_revision` / `If-Match`, `POST /api/canvas/boards/{id}/regions/claim`,
@@ -435,4 +435,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 24 -->
+<!-- revision: 25 -->

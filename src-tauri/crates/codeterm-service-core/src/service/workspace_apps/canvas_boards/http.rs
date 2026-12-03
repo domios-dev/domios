@@ -148,7 +148,9 @@ pub async fn handle_app_api_request(
                     }
                 }
             };
-            Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(25))).into_response()
+            Sse::new(stream)
+                .keep_alive(KeepAlive::new().interval(Duration::from_secs(25)))
+                .into_response()
         }
         (Method::POST, ["boards"]) => {
             let Ok(bytes) = to_bytes(body, MAX_API_BODY_BYTES).await else {
