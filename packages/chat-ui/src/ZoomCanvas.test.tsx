@@ -5,6 +5,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import { ZoomCanvas } from "./ZoomCanvas";
+import { snapFitTransform } from "./useZoomCanvas";
 import { ImageFullscreen } from "./ImageFullscreen";
 import { computeFitTransform, formatLayerTransform, useCanvasViewport, type UseCanvasViewportResult } from "@codeterm/canvas-camera";
 import { layoutGallery } from "./galleryModel";
@@ -416,4 +417,30 @@ test("ZoomCanvas stage fits, handles zoom keys and touch, and keeps the camera a
     const region = host.querySelector<HTMLElement>('[aria-label="Zoomable canvas"]')!;
     await checkStageGestures(region, region.firstElementChild as HTMLElement, measurement.resize);
   } finally { await act(async () => root.unmount()); host.remove(); measurement.restore(); }
+});
+
+test("fit within ±2% of 100% snaps to crisp 100% while wider scales remain untouched", async () => {
+  const box = { x: 20, y: 10, width: 744, height: 480 };
+  for (const scale of [0.98, 0.99, 1.0, 1.01, 1.02]) {
+    const snapped = snapFitTransform({ x: 0, y: 0, scale }, box, 800, 600);
+    assert.equal(snapped.scale, 1, `scale ${scale} snaps to 100%`);
+    assert.equal(snapped.x, 800 / 2 - (box.x + box.width / 2));
+    assert.equal(snapped.y, 600 / 2 - (box.y + box.height / 2));
+  }
+  for (const scale of [0.97, 1.03]) {
+    const kept = snapFitTransform({ x: 12, y: 34, scale }, box, 800, 600);
+    assert.equal(kept.scale, scale, `scale ${scale} stays outside ±2% snap band`);
+    assert.equal(kept.x, 12);
+    assert.equal(kept.y, 34);
+  }
+
+  // Live ZoomCanvas (800x600 viewport, 28px fit padding -> inner 744x544): width=755 -> raw scale 0.9854 (within -2%).
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ZoomCanvas bounds={{ x: 0, y: 0, width: 755, height: 400 }}><span>Near 100</span></ZoomCanvas>));
+    const layer = host.querySelector<HTMLElement>('[aria-label="Zoomable canvas"]')!.firstElementChild as HTMLElement;
+    assert.equal(host.querySelector('[aria-label="Zoom level"]')!.textContent, "100%");
+    assert.match(layer.style.transform, /scale\(1\)$/);
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });

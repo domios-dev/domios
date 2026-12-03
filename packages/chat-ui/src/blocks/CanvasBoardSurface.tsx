@@ -199,6 +199,8 @@ export interface CanvasBoardSurfaceProps {
   headerLeading?: ReactNode;
   /** Optional right-hand header actions slot (such as a help button in app mode). */
   headerActions?: ReactNode;
+  /** Shows the Canvas glyph inside the board header; defaults to true in standalone modal mode and false inside a host app frame. */
+  showHeaderIcon?: boolean;
   /** Modal close callback (rendered only in `"modal"` mode). */
   onClose?: () => void;
   /** Optional theme tokens override for live theme updates inside sandboxed HTML frames. */
@@ -222,6 +224,7 @@ export function CanvasBoardSurface({
   cameraKey,
   headerLeading,
   headerActions,
+  showHeaderIcon = mode === "modal",
   onClose,
   theme: providedTheme,
   mac,
@@ -481,7 +484,9 @@ export function CanvasBoardSurface({
             <CanvasHeader
               title={
                 <>
-                  <CanvasGlyph size={14} className="shrink-0 @max-[560px]:hidden" />
+                  {showHeaderIcon && (
+                    <CanvasGlyph size={14} data-canvas-header-icon="" className="shrink-0 @max-[560px]:hidden" />
+                  )}
                   {headerLeading ?? <span className="min-w-0 truncate font-medium text-[var(--ct-fg)]">{title}</span>}
                 </>
               }
