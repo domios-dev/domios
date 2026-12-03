@@ -22,7 +22,7 @@ import {
   type SurfaceKind,
   type ViewportSize,
 } from "./workspaceAppWindowModel";
-import { computeSplitDrop } from "./splitDropModel";
+import { computeSplitDrop, refusedSplitDrop, splitBlockLabel } from "./splitDropModel";
 import { MAIN_LEAF, type SplitDropRegion } from "./splitTreeModel";
 
 export {
@@ -58,7 +58,8 @@ export interface DockSnapContext {
 }
 
 export type EdgeSnapResult =
-  | { kind: "none" }
+  /** `refusal` explains a split the pointer asked for; releasing there still drops nothing. */
+  | { kind: "none"; refusal?: { label: string; rect: SnapPreviewRect } }
   | {
       kind: "dock";
       zone: DockZone;
@@ -203,7 +204,7 @@ function buildDockSnapResult(
   };
 }
 
-/** Undefined when the pointer is outside the centre cell; "none" when it is inside but cannot drop. */
+/** Undefined when the pointer is outside the centre cell; "none", with any refusal, when it cannot drop. */
 function resolveSplitSnap(
   pointer: SnapPointer,
   shellRect: ShellBounds,
@@ -213,15 +214,20 @@ function resolveSplitSnap(
   const { centerRect } = solveDockLayout({ shell: shellRect, ...dock });
   const area = { ...centerRect, left: shellRect.left + centerRect.left, top: shellRect.top + centerRect.top };
   if (!isPointInsideRect(pointer, area)) return undefined;
-  const drop = computeSplitDrop({
+  const input = {
     pointer,
     tree: dock.zones.split,
     area,
     movingKey: dock.movingKey,
     liveKeys: new Set([...dock.liveKeys, MAIN_LEAF]),
     previous: activeSnap?.kind === "split" ? activeSnap : null,
-  });
-  return drop ? { kind: "split", ...drop } : { kind: "none" };
+  };
+  const drop = computeSplitDrop(input);
+  if (drop) return { kind: "split", ...drop };
+  const refused = refusedSplitDrop(input);
+  return refused
+    ? { kind: "none", refusal: { label: splitBlockLabel(refused.reason), rect: refused.targetRect } }
+    : { kind: "none" };
 }
 
 export function resolveEdgeSnap(input: {
@@ -348,7 +354,15 @@ export function resolveEdgeSnap(input: {
 
 export function edgeSnapResultsEqual(a: EdgeSnapResult, b: EdgeSnapResult): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "none" && b.kind === "none") return true;
+  if (a.kind === "none" && b.kind === "none") {
+    return (
+      a.refusal?.label === b.refusal?.label &&
+      a.refusal?.rect.left === b.refusal?.rect.left &&
+      a.refusal?.rect.top === b.refusal?.rect.top &&
+      a.refusal?.rect.width === b.refusal?.rect.width &&
+      a.refusal?.rect.height === b.refusal?.rect.height
+    );
+  }
   if (a.kind === "dock" && b.kind === "dock") {
     return (
       a.zone === b.zone &&

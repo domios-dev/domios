@@ -15,6 +15,8 @@ export interface SplitLeaf {
   key: string;
   /** Insertion order: the newest pane is hidden first when space runs out. */
   seq: number;
+  /** Hidden by the user: the pane keeps its slot in the tree until revealed. */
+  hidden?: boolean;
 }
 
 export interface SplitBranch {
@@ -132,6 +134,15 @@ function nextSeq(tree: SplitNode): number {
   return Math.max(...splitLeaves(tree).map((leaf) => leaf.seq)) + 1;
 }
 
+export function isSplitLeafHidden(tree: SplitNode, key: string): boolean {
+  return splitLeaves(tree).some((leaf) => leaf.key === key && leaf.hidden === true);
+}
+
+export function setSplitLeafHidden(tree: SplitNode, key: string, hidden: boolean): SplitNode {
+  if (key === MAIN_LEAF || !hasSplitKey(tree, key) || isSplitLeafHidden(tree, key) === hidden) return tree;
+  return mapLeaf(tree, key, ({ hidden: _previous, ...leaf }) => (hidden ? { ...leaf, hidden } : leaf));
+}
+
 export function edgeDirection(edge: SplitEdge): SplitDirection {
   return edge === "left" || edge === "right" ? "row" : "column";
 }
@@ -244,8 +255,8 @@ function place(node: SplitNode, rect: SplitRect, out: SplitLayout): void {
 }
 
 /**
- * Solves pane rects inside `rect`. Dead keys are skipped for this view only, and the newest
- * panes are hidden until the rest fit. Divider paths refer to the solved (pruned) tree.
+ * Solves pane rects inside `rect`. Dead and hidden keys are skipped for this view only, and the
+ * newest panes are hidden until the rest fit. Divider paths refer to the solved (pruned) tree.
  */
 export function solveSplitLayout(
   tree: SplitNode,
@@ -253,6 +264,9 @@ export function solveSplitLayout(
   liveKeys?: ReadonlySet<string>,
 ): SplitLayout & { tree: SplitNode } {
   let visible = normalizeSplitTree(tree, liveKeys);
+  for (const leaf of splitLeaves(visible)) {
+    if (leaf.hidden) visible = removeSplitLeaf(visible, leaf.key);
+  }
   const autoHiddenKeys: string[] = [];
   while (!fitsInside(visible, rect)) {
     const candidates = splitLeaves(visible).filter((leaf) => leaf.key !== MAIN_LEAF);
@@ -316,7 +330,9 @@ export function parseSplitTree(raw: unknown): SplitNode | null {
     if (node.type === "leaf") {
       if (typeof node.key !== "string" || !node.key || leaves >= SPLIT_MAX_PANES * 2) return null;
       leaves += 1;
-      return { type: "leaf", key: node.key, seq: typeof node.seq === "number" && Number.isFinite(node.seq) ? node.seq : 0 };
+      const seq = typeof node.seq === "number" && Number.isFinite(node.seq) ? node.seq : 0;
+      const hidden = node.hidden === true && node.key !== MAIN_LEAF;
+      return { type: "leaf", key: node.key, seq, ...(hidden ? { hidden } : {}) };
     }
     if (node.type !== "split" || (node.dir !== "row" && node.dir !== "column") || !Array.isArray(node.children)) {
       return null;
