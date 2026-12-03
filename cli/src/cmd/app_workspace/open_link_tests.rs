@@ -53,7 +53,7 @@ fn open_link_request_builds_expected_payload_and_scope() {
 
     let transport = transport_for(&Commands::App { action });
     assert_eq!(transport.local, Local::Socket);
-    assert_eq!(transport.api_verdict, ApiVerdict::Unsupported);
+    assert!(matches!(transport.api_verdict, ApiVerdict::Unsupported(_)));
 }
 
 #[test]

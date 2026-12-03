@@ -344,7 +344,7 @@ fn missing_model_refuses_without_navigation_or_submit() {
     assert!(picker
         .respond(MODEL_SCREEN, |_| panic!("missing selection write"))
         .unwrap_err()
-        .contains("requested selection is absent"));
+        .contains("absent from the live picker"));
 }
 
 #[test]

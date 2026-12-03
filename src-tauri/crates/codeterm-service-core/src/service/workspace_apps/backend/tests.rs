@@ -1,4 +1,5 @@
 use super::*;
+use crate::service::workspace_apps::reveal::app_data_dirs_for;
 
 #[test]
 fn stderr_summary_retains_top_error_headline_above_long_stack_trace() {

@@ -4,6 +4,7 @@ use clap::Parser;
 use serde_json::json;
 
 use super::*;
+use crate::cmd::error_contract::{classify, ErrorCode};
 use crate::{Cli, Commands};
 
 fn parse_action(args: &[&str]) -> AppAction {
@@ -62,7 +63,10 @@ fn launch_supports_url_and_rejects_blank_url() {
 
     let blank = parse_action(&["domios", "app", "launch", "browser", "--url", "   "]);
     let err = build_request(&blank, Path::new(".")).unwrap_err();
-    assert_eq!(err.code, Some(ErrorCode::InvalidArgument));
+    assert_eq!(
+        classify(&err.message, err.code, err.data.as_ref()),
+        ErrorCode::InvalidArgument
+    );
 }
 
 #[test]
