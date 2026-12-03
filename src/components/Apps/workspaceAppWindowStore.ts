@@ -15,10 +15,10 @@ import {
   parsePersistedDockLayout,
   pruneClosedSurfaceWindows,
   removeSurfaceWindow,
-  reorderSurfaceInZone,
   resetZoneTrackSize,
   resizeCrossJunctionTracks,
   resizeZoneDivider,
+  revealDockedSurface,
   serializePersistedDockLayout,
   setActiveWorkspace,
   setDetachedSurfaceBounds,
@@ -223,14 +223,6 @@ export const workspaceAppWindowStore = {
   ): void {
     workspaceAppWindowStore.dockSurface(appSurface(appId), workspaceId, zone, options);
   },
-  reorderSurfaceInZone(
-    zone: DockZone,
-    surface: SurfaceRef,
-    targetIndex: number,
-    viewport = currentViewport(),
-  ): void {
-    commit(reorderSurfaceInZone(state, zone, surface, targetIndex, viewport), { persist: true });
-  },
   moveDockedSurfaceInZone(
     surface: SurfaceRef,
     direction: DockMoveDirection,
@@ -240,6 +232,9 @@ export const workspaceAppWindowStore = {
   },
   setSurfaceHidden(surface: SurfaceRef, hidden: boolean): void {
     commit(setSurfaceHiddenInDock(state, surface, hidden), { persist: true });
+  },
+  revealDockedSurface(surface: SurfaceRef): void {
+    commit(revealDockedSurface(state, surface), { persist: true });
   },
   toggleSurfaceHidden(surface: SurfaceRef): void {
     commit(toggleSurfaceHiddenInDock(state, surface), { persist: true });

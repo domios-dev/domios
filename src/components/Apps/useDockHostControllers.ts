@@ -41,11 +41,8 @@ export function useWorkspaceAppPlacementSync(params: {
   subscribedPeersKey: string;
   activeWorkspaceIdRef: MutableRefObject<string | null>;
   getViewport: () => ViewportSize;
-  onFocusApp: (appId: string) => void;
 }): void {
-  const { subscribedPeersKey, activeWorkspaceIdRef, getViewport, onFocusApp } = params;
-  const onFocusAppRef = { current: onFocusApp };
-  onFocusAppRef.current = onFocusApp;
+  const { subscribedPeersKey, activeWorkspaceIdRef, getViewport } = params;
 
   useEffect(() => {
     const handlePlacement = (event: WorkspaceAppPlacementEvent) => {
@@ -78,7 +75,6 @@ export function useWorkspaceAppPlacementSync(params: {
           workspaceAppsSelectionStore.closeApp(appId, event.peerId ?? undefined);
         }
       } else if (event.action === "focus") {
-        onFocusAppRef.current(appId);
         const entry = workspaceAppWindowStore.get().entries[appId];
         if (!entry || entry.mode === "full") {
           workspaceAppsSelectionStore.openApp(workspaceId, appId, event.peerId ?? null);

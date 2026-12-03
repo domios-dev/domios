@@ -1,5 +1,4 @@
 import {
-  ACTIVITY_BAR_WIDTH,
   clampFloatingRect,
   computeFlushFloatingRect,
   computeZoneDropPreview,
@@ -7,7 +6,6 @@ import {
   DEFAULT_FLOATING_HEIGHT,
   DEFAULT_FLOATING_WIDTH,
   DOCK_SNAP_BAND_PX,
-  DOCK_ZONES,
   FLOATING_HEADER_HEIGHT,
   isStickyEdgeAnchor,
   MIN_FLOATING_HEIGHT,
@@ -53,7 +51,6 @@ export interface DockSnapContext {
   sidebarWidth: number;
   viewport: ViewportSize;
   movingKey: string;
-  activityBarZone?: DockZone | null;
 }
 
 export type EdgeSnapResult =
@@ -168,7 +165,6 @@ function buildDockSnapResult(
   shellRect: ShellBounds,
   dock: DockSnapContext,
   zone: DockZone,
-  fromActivityBar = false,
 ): EdgeSnapResult {
   const currentSolution = solveDockLayout({
     shell: shellRect,
@@ -177,9 +173,7 @@ function buildDockSnapResult(
     liveKeys: dock.liveKeys,
     viewport: dock.viewport,
   });
-  const insertIndex = fromActivityBar
-    ? dock.zones[zone].order.filter((k) => k !== dock.movingKey).length
-    : resolveZoneInsertIndex(pointer, zone, currentSolution, dock.movingKey);
+  const insertIndex = resolveZoneInsertIndex(pointer, zone, currentSolution, dock.movingKey);
   const target = computeZoneDropPreview({
     shell: shellRect,
     sidebarWidth: dock.sidebarWidth,
@@ -221,16 +215,7 @@ export function resolveEdgeSnap(input: {
     return { kind: "none" };
   }
 
-  if (dock.activityBarZone) {
-    return buildDockSnapResult(pointer, shellRect, dock, dock.activityBarZone, true);
-  }
-
-  const anyDockedLive = DOCK_ZONES.some((z) =>
-    dock.zones[z].order.some((k) => dock.liveKeys.has(k)),
-  );
-  const activityBarW = anyDockedLive ? ACTIVITY_BAR_WIDTH : 0;
   const shellRight = shellRect.left + shellRect.width;
-  const contentRight = shellRight - activityBarW;
   const shellBottom = shellRect.top + shellRect.height;
 
   if (source === "detached") {
@@ -247,8 +232,8 @@ export function resolveEdgeSnap(input: {
 
   // 1. Bottom-right corner: 120x120 square wins overlap between Right and Bottom bands (Iris §5).
   const inCornerBand =
-    pointer.x >= contentRight - CORNER_SNAP_SIZE_PX &&
-    pointer.x <= contentRight + edgeSlack &&
+    pointer.x >= shellRight - CORNER_SNAP_SIZE_PX &&
+    pointer.x <= shellRight + edgeSlack &&
     pointer.y >= shellBottom - CORNER_SNAP_SIZE_PX &&
     pointer.y <= shellBottom + edgeSlack;
   if (inCornerBand) {
@@ -260,15 +245,15 @@ export function resolveEdgeSnap(input: {
     pointer.y >= shellRect.top - edgeSlack &&
     pointer.y <= shellRect.top + DOCK_SNAP_BAND_PX &&
     pointer.x >= shellRect.left - edgeSlack &&
-    pointer.x <= contentRight + edgeSlack;
+    pointer.x <= shellRight + edgeSlack;
   if (inTopBand) {
     return buildDockSnapResult(pointer, shellRect, dock, "top");
   }
 
-  // 3. Right: 72px band left of the activity bar.
+  // 3. Right: 72px band at the shell's right edge.
   const inRightBand =
-    pointer.x >= contentRight - DOCK_SNAP_BAND_PX &&
-    pointer.x <= contentRight + edgeSlack &&
+    pointer.x >= shellRight - DOCK_SNAP_BAND_PX &&
+    pointer.x <= shellRight + edgeSlack &&
     pointer.y >= shellRect.top - edgeSlack &&
     pointer.y <= shellBottom + edgeSlack;
   if (inRightBand) {
@@ -280,7 +265,7 @@ export function resolveEdgeSnap(input: {
     pointer.y >= shellBottom - DOCK_SNAP_BAND_PX &&
     pointer.y <= shellBottom + edgeSlack &&
     pointer.x >= shellRect.left + dock.sidebarWidth &&
-    pointer.x <= contentRight + edgeSlack;
+    pointer.x <= shellRight + edgeSlack;
   if (inBottomBand) {
     return buildDockSnapResult(pointer, shellRect, dock, "bottom");
   }
@@ -304,7 +289,7 @@ export function resolveEdgeSnap(input: {
     const contentShell: ShellBounds = {
       left: mainLeft,
       top: shellRect.top,
-      width: Math.max(1, contentRight - mainLeft),
+      width: Math.max(1, shellRight - mainLeft),
       height: shellRect.height,
     };
     const rect = computeFlushFloatingRect(windowRect, "left", contentShell);

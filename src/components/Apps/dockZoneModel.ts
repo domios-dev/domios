@@ -17,7 +17,6 @@ export type DockPlacementActor = "agent" | "owner";
 export type UndockTarget = "tab" | "floating";
 
 export const DOCK_ZONES: readonly DockZone[] = ["top", "right", "bottom", "bottom-right"];
-export const ACTIVITY_BAR_ZONE_ORDER: readonly DockZone[] = ["top", "right", "bottom-right", "bottom"];
 export const CLAMP_SHRINK_ORDER: readonly DockZone[] = ["bottom-right", "top", "bottom", "right"];
 
 export const ZONE_MAX_SURFACES: Readonly<Record<DockZone, number>> = {
@@ -41,7 +40,6 @@ export const ZONE_LABELS: Readonly<Record<DockZone, string>> = {
   "bottom-right": "Bottom-right",
 };
 
-export const ACTIVITY_BAR_WIDTH = 40;
 export const DOCK_DIVIDER_SIZE = SPLIT_DIVIDER_WIDTH;
 export const CROSS_JUNCTION_SIZE = 9;
 
@@ -366,9 +364,6 @@ export interface DockLayoutInput {
 }
 
 export interface DockLayoutSolution {
-  activityBarVisible: boolean;
-  activityBarWidth: number;
-  activityBarRect: LayoutRect | null;
   autoHiddenZones: Set<DockZone>;
   effectiveSizes: {
     topHeight: number;
@@ -433,14 +428,8 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
   const shellTop = Math.round(finiteOr(input.shell.top, 0));
   const sidebarW = Math.max(0, Math.min(shellW, Math.round(finiteOr(input.sidebarWidth, 0))));
 
-  const anyDockedLive = DOCK_ZONES.some((zone) =>
-    input.zones[zone].order.some((key) => input.liveKeys.has(key)),
-  );
-  const activityBarVisible = anyDockedLive;
-  const activityBarW = activityBarVisible ? ACTIVITY_BAR_WIDTH : 0;
-  const contentW = Math.max(1, shellW - activityBarW);
-  const areaLeft = Math.min(contentW, sidebarW);
-  const areaW = Math.max(1, contentW - areaLeft);
+  const areaLeft = sidebarW;
+  const areaW = Math.max(1, shellW - areaLeft);
 
   const baseVisible: Record<DockZone, { keys: string[]; ratios: number[] }> = {
     top: visibleKeysInZone(input.zones.top, input.liveKeys),
@@ -569,10 +558,6 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
     autoHiddenZones.add(toHide);
   }
 
-  const activityBarRect: LayoutRect | null = activityBarVisible
-    ? { left: contentW, top: 0, width: activityBarW, height: shellH }
-    : null;
-
   const zoneRects: Record<DockZone, LayoutRect | null> = {
     top: null,
     right: null,
@@ -586,12 +571,12 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
   const bodyH = Math.max(1, shellH - bodyTop);
 
   if (hasTop) {
-    zoneRects.top = { left: 0, top: 0, width: contentW, height: topH };
+    zoneRects.top = { left: 0, top: 0, width: shellW, height: topH };
     outerDividers.push({
       id: "outer-top",
       track: "top",
       orientation: "horizontal",
-      rect: { left: 0, top: topH, width: contentW, height: DOCK_DIVIDER_SIZE },
+      rect: { left: 0, top: topH, width: shellW, height: DOCK_DIVIDER_SIZE },
       value: topH,
       min: MIN_TOP_HEIGHT,
       max: maxTopHeight(shellH),
@@ -915,9 +900,6 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
   }
 
   return {
-    activityBarVisible,
-    activityBarWidth: activityBarW,
-    activityBarRect,
     autoHiddenZones,
     effectiveSizes: {
       topHeight: hasTop ? topH : clampTopHeight(input.zones.top.size ?? defaultTopHeight(shellH), shellH),
