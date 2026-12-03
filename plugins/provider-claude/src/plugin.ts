@@ -33,6 +33,7 @@ import { discoverAnthropicModels, manifestModels } from "./models";
 
 import { claudeFileDiffs } from "./fileDiffs";
 import { inspectUserContentArrayForInterruption, parseTurnInterruptedText, turnInterruptedBlock, type TurnInterruptedEvent } from "./turnInterrupted";
+import { isModelCommandEcho, modelCommandEchoBlock, modelSwitchBlock, parseModelCommandStdout } from "./modelCommand";
 import { isAgentActivityBlock, isSubAgentCall, subAgentCallBlock, subAgentLaunchBlock, subAgentNotificationBlock, subAgentUsageSources, xmlTagBody } from "./subagents";
 import { canonicalToolFields, toolDescription } from "./toolFields";
 import { classifyClaudeTabState, TabStateSnapshot, TabStateClassification } from "./classify";
@@ -897,10 +898,19 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
             ? v.content.filter((c) => c && c.type === "text")
                 .map((c) => c.text || "").join("\n")
             : "");
-      const sdata: Record<string, unknown> = { text: sysText };
-      if (typeof v.subtype === "string") sdata.subtype = v.subtype;
-      if (typeof v.level === "string") sdata.level = v.level;
-      blocks.push({ kind: "text", data: sdata });
+      const modelSwitch = parseModelCommandStdout(sysText);
+      if (modelSwitch) {
+        sourceSubtype = "model_switch";
+        blocks.push(modelSwitchBlock(modelSwitch));
+      } else if (isModelCommandEcho(sysText)) {
+        sourceSubtype = "model_switch_command";
+        blocks.push(modelCommandEchoBlock());
+      } else {
+        const sdata: Record<string, unknown> = { text: sysText };
+        if (typeof v.subtype === "string") sdata.subtype = v.subtype;
+        if (typeof v.level === "string") sdata.level = v.level;
+        blocks.push({ kind: "text", data: sdata });
+      }
     } else if (t === "user" || t === "assistant") {
       role = t;
       const msg = v.message;
@@ -910,6 +920,8 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
         const agentNotice = t === "user" ? (yield* subAgentNotificationBlock(content, v)) : null;
         const taskStatus = t === "user" && !agentNotice ? taskNotificationStatus(content) : null;
         const interrupted = t === "user" && !agentNotice && !taskStatus ? parseTurnInterruptedText(content) : null;
+        const modelSwitch = t === "user" && !agentNotice && !taskStatus && !interrupted ? parseModelCommandStdout(content) : null;
+        const modelEcho = t === "user" && !agentNotice && !taskStatus && !interrupted && !modelSwitch && isModelCommandEcho(content);
         if (agentNotice) {
           blocks.push(agentNotice);
         } else if (taskStatus) {
@@ -920,6 +932,14 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
           role = "system";
           sourceSubtype = "turn_interrupted";
           blocks.push(turnInterruptedBlock(interrupted));
+        } else if (modelSwitch) {
+          role = "system";
+          sourceSubtype = "model_switch";
+          blocks.push(modelSwitchBlock(modelSwitch));
+        } else if (modelEcho) {
+          role = "system";
+          sourceSubtype = "model_switch_command";
+          blocks.push(modelCommandEchoBlock());
         } else if (t === "user" && isCompactSummaryRow(v, content)) {
           role = "system";
           sourceSubtype = "compact_summary";
@@ -1107,7 +1127,7 @@ function parseSessionMessages(text: SessionRecordInput): unknown[] {
       continue;
     }
     if (!text2 || !text2.trim()) continue;
-    if (msgType === "user" && parseTurnInterruptedText(text2)) continue;
+    if (msgType === "user" && (parseTurnInterruptedText(text2) || isModelCommandEcho(text2) || parseModelCommandStdout(text2))) continue;
     let ts: number | null = null;
     if (typeof v.timestamp === "string") {
       const d = Date.parse(v.timestamp);

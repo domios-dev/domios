@@ -1935,6 +1935,74 @@ function inspectUserContentArrayForInterruption(content) {
   return { trailing: parsed, skipIndex: index };
 }
 
+// plugins/provider-claude/src/modelCommand.ts
+var MODEL_COMMAND_ECHO_RE = /^\s*<command-name>\s*\/model\s*<\/command-name>\s*<command-message>\s*model\s*<\/command-message>(?:\s*<command-args>[^<>]*<\/command-args>)?\s*$/i;
+var STDOUT_OPEN = "<local-command-stdout>";
+var STDOUT_CLOSE = "</local-command-stdout>";
+var ANSI_CSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
+function unwrapStdout(text2) {
+  const trimmed = text2.trim();
+  if (!trimmed.startsWith(STDOUT_OPEN) || !trimmed.endsWith(STDOUT_CLOSE)) return null;
+  const inner = trimmed.slice(STDOUT_OPEN.length, trimmed.length - STDOUT_CLOSE.length);
+  if (inner.includes(STDOUT_CLOSE)) return null;
+  return inner.replace(ANSI_CSI_RE, "").trim();
+}
+function cleanLabel(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return void 0;
+  return trimmed;
+}
+function extractTargetLabel(rest) {
+  const trimmed = rest.trim();
+  const backtick = /^(`+)([^`\r\n]+?)\1/.exec(trimmed);
+  if (backtick) return cleanLabel(backtick[2]);
+  const bare = trimmed.split(
+    /\s+(?:for this session only\b|and saved as your default\b|with\b|·)/i
+  )[0];
+  return cleanLabel(bare ?? "");
+}
+function isModelCommandEcho(text2) {
+  return MODEL_COMMAND_ECHO_RE.test(text2);
+}
+function parseModelCommandStdout(text2) {
+  const stdout = unwrapStdout(text2);
+  if (!stdout) return null;
+  const setMatch = /^Set model to\s+(.+)$/i.exec(stdout);
+  if (setMatch) {
+    const model = extractTargetLabel(setMatch[1]);
+    return model ? { action: "switched", model } : null;
+  }
+  const keptMatch = /^Kept model as\s+(.+)$/i.exec(stdout);
+  if (keptMatch) {
+    const model = extractTargetLabel(keptMatch[1]);
+    return model ? { action: "kept", model } : null;
+  }
+  if (/^Kept the workspace[’']s current model$/i.test(stdout) || /^Kept the model\b/i.test(stdout)) {
+    return { action: "kept" };
+  }
+  return null;
+}
+function modelSwitchBlock(event) {
+  return {
+    kind: "text",
+    data: {
+      text: "",
+      subtype: "model_switch",
+      action: event.action,
+      ...event.model ? { model: event.model } : {}
+    }
+  };
+}
+function modelCommandEchoBlock() {
+  return {
+    kind: "text",
+    data: {
+      text: "",
+      subtype: "model_switch_command"
+    }
+  };
+}
+
 // plugins/provider-claude/src/toolFields.ts
 function canonicalToolFields(name, input) {
   const tool = name.trim();
@@ -3850,10 +3918,19 @@ function* parseSessionDelta(chunk) {
     if (t === "system") {
       role = "system";
       const sysText = typeof v.content === "string" ? v.content : Array.isArray(v.content) ? v.content.filter((c) => c && c.type === "text").map((c) => c.text || "").join("\n") : "";
-      const sdata = { text: sysText };
-      if (typeof v.subtype === "string") sdata.subtype = v.subtype;
-      if (typeof v.level === "string") sdata.level = v.level;
-      blocks.push({ kind: "text", data: sdata });
+      const modelSwitch = parseModelCommandStdout(sysText);
+      if (modelSwitch) {
+        sourceSubtype = "model_switch";
+        blocks.push(modelSwitchBlock(modelSwitch));
+      } else if (isModelCommandEcho(sysText)) {
+        sourceSubtype = "model_switch_command";
+        blocks.push(modelCommandEchoBlock());
+      } else {
+        const sdata = { text: sysText };
+        if (typeof v.subtype === "string") sdata.subtype = v.subtype;
+        if (typeof v.level === "string") sdata.level = v.level;
+        blocks.push({ kind: "text", data: sdata });
+      }
     } else if (t === "user" || t === "assistant") {
       role = t;
       const msg = v.message;
@@ -3863,6 +3940,8 @@ function* parseSessionDelta(chunk) {
         const agentNotice = t === "user" ? yield* subAgentNotificationBlock(content, v) : null;
         const taskStatus = t === "user" && !agentNotice ? taskNotificationStatus(content) : null;
         const interrupted = t === "user" && !agentNotice && !taskStatus ? parseTurnInterruptedText(content) : null;
+        const modelSwitch = t === "user" && !agentNotice && !taskStatus && !interrupted ? parseModelCommandStdout(content) : null;
+        const modelEcho = t === "user" && !agentNotice && !taskStatus && !interrupted && !modelSwitch && isModelCommandEcho(content);
         if (agentNotice) {
           blocks.push(agentNotice);
         } else if (taskStatus) {
@@ -3873,6 +3952,14 @@ function* parseSessionDelta(chunk) {
           role = "system";
           sourceSubtype = "turn_interrupted";
           blocks.push(turnInterruptedBlock(interrupted));
+        } else if (modelSwitch) {
+          role = "system";
+          sourceSubtype = "model_switch";
+          blocks.push(modelSwitchBlock(modelSwitch));
+        } else if (modelEcho) {
+          role = "system";
+          sourceSubtype = "model_switch_command";
+          blocks.push(modelCommandEchoBlock());
         } else if (t === "user" && isCompactSummaryRow(v, content)) {
           role = "system";
           sourceSubtype = "compact_summary";
@@ -4056,7 +4143,7 @@ function parseSessionMessages(text2) {
       continue;
     }
     if (!text22 || !text22.trim()) continue;
-    if (msgType === "user" && parseTurnInterruptedText(text22)) continue;
+    if (msgType === "user" && (parseTurnInterruptedText(text22) || isModelCommandEcho(text22) || parseModelCommandStdout(text22))) continue;
     let ts = null;
     if (typeof v.timestamp === "string") {
       const d = Date.parse(v.timestamp);

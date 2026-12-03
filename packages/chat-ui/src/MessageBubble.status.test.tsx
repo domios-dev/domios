@@ -119,3 +119,32 @@ it("renders turn_interrupted as a muted inline separator accessible as Turn inte
     await act(async () => root.unmount());
   }
 });
+
+it("renders model_switch as a muted inline separator for switched and kept events", async () => {
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<MessageBubble
+      showTimestamp={false}
+      message={{ id: "ms:switched", type: "system", systemSubtype: "model_switch", content: "", toolInput: { action: "switched", model: "Opus 5.5" } }}
+    />));
+    const switched = host.querySelector('[data-testid="chat-model-switch-marker"]')!;
+    expect(switched.getAttribute("role")).toBe("separator");
+    expect(switched.getAttribute("aria-label")).toBe("Model → Opus 5.5");
+    expect(switched.getAttribute("data-model-switch-action")).toBe("switched");
+    expect(switched.textContent).toBe("Model → Opus 5.5");
+
+    await act(async () => root.render(<MessageBubble
+      showTimestamp={false}
+      message={{ id: "ms:kept", type: "system", systemSubtype: "model_switch", content: "", toolInput: { action: "kept", model: "Sonnet 5.5" } }}
+    />));
+    const kept = host.querySelector('[data-testid="chat-model-switch-marker"]')!;
+    expect(kept.getAttribute("role")).toBe("separator");
+    expect(kept.getAttribute("aria-label")).toBe("Model kept: Sonnet 5.5");
+    expect(kept.getAttribute("data-model-switch-action")).toBe("kept");
+    expect(kept.textContent).toBe("Model kept: Sonnet 5.5");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

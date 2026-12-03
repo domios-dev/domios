@@ -54,7 +54,7 @@ for (const file of fixtureFiles) {
   assert.equal(delta.new_offset, input.meta.newOffset);
   assert.deepEqual(plain(plugin.parseSessionMessageRecords(input.records,input.meta)), plain(plugin.parseSessionMessages(text)), file);
 }
-assert.equal(digest.digest("hex"), "056d28ca0072557d940bd2248f6d895507140c1694bb8f927529b6ec81f116c1");
+assert.equal(digest.digest("hex"), "d41c147c095f1675c7025da20752a9b46a68f5279d42657197977f115f032573");
 const cli332Input = recordInput(
   fs.readFileSync(path.join(root, "tests/fixtures/cli-2-1-332-session.jsonl"), "utf8"),
 );

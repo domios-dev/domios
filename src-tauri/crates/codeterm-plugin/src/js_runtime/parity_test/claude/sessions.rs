@@ -1001,20 +1001,23 @@ fn live_multi_tag_commands_reach_frontend_enrichment_unchanged() {
         .enumerate()
         .flat_map(|(index, rich)| crate::rich_to_chat::rich_to_chat_msgs(rich, index))
         .collect();
-    assert_eq!(messages.len(), records.len());
-    for index in [0, 2] {
-        assert_eq!(messages[index].kind, "user");
-        assert_eq!(
-            messages[index].content,
-            records[index]["message"]["content"].as_str().unwrap()
-        );
-        assert!(messages[index].content.contains("<command-name>"));
-        assert!(messages[index].content.contains("<command-args>"));
-    }
-    for index in [1, 3] {
-        assert_eq!(messages[index].kind, "local_command");
-        assert!(!messages[index].content.contains("<local-command-stdout>"));
-    }
+    // /model echo is hidden and its stdout becomes a typed system marker; non-model /effort rows stay unchanged.
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[0].kind, "system");
+    assert_eq!(messages[0].system_subtype.as_deref(), Some("model_switch"));
+    assert_eq!(
+        messages[0].tool_input,
+        Some(serde_json::json!({ "action": "switched", "model": "Opus 5.5" }))
+    );
+    assert_eq!(messages[1].kind, "user");
+    assert_eq!(
+        messages[1].content,
+        records[2]["message"]["content"].as_str().unwrap()
+    );
+    assert!(messages[1].content.contains("<command-name>"));
+    assert!(messages[1].content.contains("<command-args>"));
+    assert_eq!(messages[2].kind, "local_command");
+    assert!(!messages[2].content.contains("<local-command-stdout>"));
 }
 
 #[test]

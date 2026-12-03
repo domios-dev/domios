@@ -564,6 +564,58 @@ fn turn_interrupted_system_row_preserves_subtype_and_optional_reason() {
 }
 
 #[test]
+fn model_switch_system_row_preserves_action_and_model_while_command_echo_is_hidden() {
+    let switched = RichMessage {
+        role: "system".into(),
+        blocks: vec![MessageBlock {
+            kind: "text".into(),
+            data: json!({"text": "", "subtype": "model_switch", "action": "switched", "model": "Opus 5.5"}),
+        }],
+        uuid: Some("ms-switched".into()),
+        source_subtype: Some("model_switch".into()),
+        ..Default::default()
+    };
+    let msgs = rich_to_chat_msgs(&switched, 13);
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].kind, "system");
+    assert_eq!(msgs[0].content, "");
+    assert_eq!(msgs[0].system_subtype.as_deref(), Some("model_switch"));
+    assert_eq!(
+        msgs[0].tool_input,
+        Some(json!({"action": "switched", "model": "Opus 5.5"}))
+    );
+
+    let kept = RichMessage {
+        role: "system".into(),
+        blocks: vec![MessageBlock {
+            kind: "text".into(),
+            data: json!({"text": "", "subtype": "model_switch", "action": "kept", "model": "Sonnet 5.5"}),
+        }],
+        uuid: Some("ms-kept".into()),
+        source_subtype: Some("model_switch".into()),
+        ..Default::default()
+    };
+    let kept_msgs = rich_to_chat_msgs(&kept, 14);
+    assert_eq!(kept_msgs.len(), 1);
+    assert_eq!(
+        kept_msgs[0].tool_input,
+        Some(json!({"action": "kept", "model": "Sonnet 5.5"}))
+    );
+
+    let echo = RichMessage {
+        role: "system".into(),
+        blocks: vec![MessageBlock {
+            kind: "text".into(),
+            data: json!({"text": "", "subtype": "model_switch_command"}),
+        }],
+        uuid: Some("ms-echo".into()),
+        source_subtype: Some("model_switch_command".into()),
+        ..Default::default()
+    };
+    assert!(rich_to_chat_msgs(&echo, 15).is_empty());
+}
+
+#[test]
 fn provider_status_row_normalizes_to_status() {
     let rich = RichMessage {
         role: "status".into(),

@@ -309,6 +309,8 @@ pub struct ModelSwitchCommand {
     #[serde(default)]
     pub confirmation: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<ModelSwitchPrompt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picker: Option<ModelSwitchPicker>,
