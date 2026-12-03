@@ -328,7 +328,10 @@ pub fn format_inspect_outline(response: &Value) -> Vec<String> {
         return vec![msg.to_owned()];
     }
 
-    let app_id = response.get("app_id").and_then(Value::as_str).unwrap_or("-");
+    let app_id = response
+        .get("app_id")
+        .and_then(Value::as_str)
+        .unwrap_or("-");
     let title = response
         .get("title")
         .and_then(Value::as_str)
@@ -635,7 +638,8 @@ impl WorkspaceAppsRegistry {
             )),
             Ok(Err(_)) | Err(_) => {
                 self.inspect.cancel_request(&request_id);
-                self.inspect.remove_frame(&instance.app_id, &target.frame_id);
+                self.inspect
+                    .remove_frame(&instance.app_id, &target.frame_id);
                 Ok(no_live_frame_response(
                     &instance,
                     "timeout",

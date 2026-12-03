@@ -40,11 +40,13 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/local-origin", get(local_origin))
         .route("/api/apps/{app_id}/reveal-path", post(reveal_app_path))
         .route("/api/apps/{app_id}/drop-files", post(drop_app_files))
-        .route("/api/apps/{app_id}/inspect-frame", post(update_inspect_frame))
+        .route(
+            "/api/apps/{app_id}/inspect-frame",
+            post(update_inspect_frame),
+        )
         .route(
             "/api/apps/{app_id}/inspect-result",
-            post(submit_inspect_result)
-                .layer(DefaultBodyLimit::max(MAX_INSPECT_RESULT_BODY_BYTES)),
+            post(submit_inspect_result).layer(DefaultBodyLimit::max(MAX_INSPECT_RESULT_BODY_BYTES)),
         )
         .route_layer(middleware::from_fn(local_owner_only));
 

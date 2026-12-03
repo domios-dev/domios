@@ -438,7 +438,9 @@ pub enum AppAction {
         slug: String,
     },
     /// List declared chat embed views and parameter schemas for an installed Workspace App
-    #[command(after_help = "Examples:\n  domios app embeds canvas\n  domios app embeds video-studio --json")]
+    #[command(
+        after_help = "Examples:\n  domios app embeds canvas\n  domios app embeds video-studio --json"
+    )]
     Embeds {
         /// Installed Workspace App slug
         slug: String,

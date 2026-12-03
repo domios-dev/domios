@@ -216,7 +216,11 @@ async fn serve_asset(
         return text_status(StatusCode::NOT_FOUND, "Workspace app not found");
     };
     match target {
-        AppServerTarget::Dir { root, entry, backend } => {
+        AppServerTarget::Dir {
+            root,
+            entry,
+            backend,
+        } => {
             match backend {
                 Some(BackendProxyTarget::Running { port, mount })
                     if matches_backend_mount(&rel_path, &mount) =>
@@ -661,8 +665,9 @@ async fn serve_resolved_file_or_spa_entry(
     let fallback_base = spa_fallback_base_href(&rel_path);
     let root_for_probe = root.clone();
     let rel_for_probe = rel_path.clone();
-    let probe = tokio::task::spawn_blocking(move || resolve_safe_file(&root_for_probe, &rel_for_probe))
-        .await;
+    let probe =
+        tokio::task::spawn_blocking(move || resolve_safe_file(&root_for_probe, &rel_for_probe))
+            .await;
     match probe {
         Ok(Ok(_)) => serve_resolved_file(root, rel_path, method, headers).await,
         Ok(Err(PathResolveError::Forbidden)) => {
@@ -670,13 +675,16 @@ async fn serve_resolved_file_or_spa_entry(
         }
         Ok(Err(PathResolveError::NotFound)) => {
             if let Some(base_href) = fallback_base {
-                let entry_probe = tokio::task::spawn_blocking(move || {
-                    resolve_safe_file(&root, &entry)
-                })
-                .await;
+                let entry_probe =
+                    tokio::task::spawn_blocking(move || resolve_safe_file(&root, &entry)).await;
                 if let Ok(Ok(entry_path)) = entry_probe {
-                    return serve_html_file_with_base(entry_path, Some(&base_href), method, headers)
-                        .await;
+                    return serve_html_file_with_base(
+                        entry_path,
+                        Some(&base_href),
+                        method,
+                        headers,
+                    )
+                    .await;
                 }
             }
             text_status(StatusCode::NOT_FOUND, "File not found")

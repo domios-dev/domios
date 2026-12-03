@@ -285,7 +285,10 @@ impl WorkspaceAppsRegistry {
             }
         }
         let inherited_imported_from = existing.as_ref().and_then(|a| a.imported_from.clone());
-        let inherited_embeds = existing.as_ref().map(|a| a.embeds.clone()).unwrap_or_default();
+        let inherited_embeds = existing
+            .as_ref()
+            .map(|a| a.embeds.clone())
+            .unwrap_or_default();
         let (
             saved_id,
             created_at,
@@ -617,7 +620,10 @@ impl WorkspaceAppsRegistry {
             }
         }
         let inherited_imported_from = existing.as_ref().and_then(|a| a.imported_from.clone());
-        let inherited_embeds = existing.as_ref().map(|a| a.embeds.clone()).unwrap_or_default();
+        let inherited_embeds = existing
+            .as_ref()
+            .map(|a| a.embeds.clone())
+            .unwrap_or_default();
         let (
             saved_id,
             created_at,

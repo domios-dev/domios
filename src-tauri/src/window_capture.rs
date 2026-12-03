@@ -111,7 +111,9 @@ pub(crate) fn crop_png_region(
         _ => return Err("capture_window_region: unsupported PNG color type".into()),
     };
     let (cx, cy, cw, ch) = compute_pixel_crop(region, info.width, info.height, fallback_scale)
-        .ok_or_else(|| "capture_window_region: selection lies outside the captured webview".to_string())?;
+        .ok_or_else(|| {
+            "capture_window_region: selection lies outside the captured webview".to_string()
+        })?;
     let src_stride = (info.width as usize) * bpp;
     let dst_stride = (cw as usize) * bpp;
     let mut cropped = vec![0u8; dst_stride * (ch as usize)];
@@ -238,7 +240,9 @@ async fn capture_platform_region(
             let handler = CapturePreviewCompletedHandler::create(Box::new(
                 move |res: windows::core::Result<()>| {
                     let outcome = res
-                        .map_err(|err| format!("capture_window_region: CapturePreview failed: {err}"))
+                        .map_err(|err| {
+                            format!("capture_window_region: CapturePreview failed: {err}")
+                        })
                         .and_then(|()| read_istream_all(&read_stream));
                     if let Some(sender) = handler_slot.lock().take() {
                         let _ = sender.send(outcome);
@@ -306,7 +310,9 @@ async fn capture_platform_region(
             };
             let wk_ptr = wv.inner() as *const WKWebView;
             if wk_ptr.is_null() {
-                finish(Err("capture_window_region: WKWebView pointer is null".into()));
+                finish(Err(
+                    "capture_window_region: WKWebView pointer is null".into()
+                ));
                 return;
             }
             let wk: &WKWebView = unsafe { &*wk_ptr };
@@ -402,15 +408,18 @@ async fn capture_platform_region(
                 webkit2gtk::gio::Cancellable::NONE,
                 move |res| {
                     let outcome = res
-                        .map_err(|err| format!("capture_window_region: webkit snapshot failed: {err}"))
+                        .map_err(|err| {
+                            format!("capture_window_region: webkit snapshot failed: {err}")
+                        })
                         .and_then(|surface| {
                             let mut bytes = Vec::new();
-                            surface
-                                .write_to_png(&mut bytes)
-                                .map_err(|err| format!("capture_window_region: cairo PNG encode failed: {err}"))?;
+                            surface.write_to_png(&mut bytes).map_err(|err| {
+                                format!("capture_window_region: cairo PNG encode failed: {err}")
+                            })?;
                             if bytes.len() > MAX_CAPTURE_PNG_BYTES {
                                 return Err(
-                                    "capture_window_region: captured frame exceeds size limit".into(),
+                                    "capture_window_region: captured frame exceeds size limit"
+                                        .into(),
                                 );
                             }
                             Ok(bytes)

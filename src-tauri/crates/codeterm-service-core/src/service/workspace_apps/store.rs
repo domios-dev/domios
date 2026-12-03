@@ -169,8 +169,9 @@ pub fn read_embeds_from_dir(dir: &Path) -> Result<Option<Vec<AppEmbedSpec>>, Wor
         Ok(text) => text,
         Err(_) => return Ok(None),
     };
-    let parsed: DirManifestEmbeds = serde_json::from_str(&raw)
-        .map_err(|e| WorkspaceAppError::BadRequest(format!("Invalid domios-app.json embeds: {e}")))?;
+    let parsed: DirManifestEmbeds = serde_json::from_str(&raw).map_err(|e| {
+        WorkspaceAppError::BadRequest(format!("Invalid domios-app.json embeds: {e}"))
+    })?;
     match parsed.embeds {
         Some(embeds) => validate_embeds(&embeds).map(Some),
         None => Ok(None),
