@@ -350,11 +350,11 @@ const plugin = {
       if (!line) continue;
       let v: ClaudeEntry;
       try { v = JSON.parse(line); } catch (_) { continue; }
-      if (!v || !v.message) continue;
+      if (!v || typeof v !== "object") continue;
       const stdout = declarationJson ? host.commandTranscriptStdout(line, declarationJson) : null;
       const fam = stdout ? extractSetModelFamily(stdout) : null;
       if (fam) return fam;
-      const m = v.message.model;
+      const m = v.message?.model;
       if (typeof m === "string" && m && m !== "<synthetic>") {
         return familyFromModelId(m);
       }
