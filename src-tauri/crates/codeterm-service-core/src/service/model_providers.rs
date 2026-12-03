@@ -597,7 +597,11 @@ impl ServiceContext {
                 self.pty_ownership.release_pty(previous);
             }
         }
-        self.link_pty_with_claim(claim, tab_id, candidate, true)
+        let selection = self.link_pty_with_claim(claim, tab_id, candidate, true);
+        if selection.linked {
+            self.attach_visible_cron_pty(tab_id, &selection.pty_id);
+        }
+        selection
     }
     pub fn model_provider_requires_fresh_pty(&self, provider_id: &str) -> bool {
         self.agent_registry

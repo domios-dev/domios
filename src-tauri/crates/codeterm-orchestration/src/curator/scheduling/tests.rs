@@ -77,3 +77,23 @@ fn a_curator_round_runs_on_its_registered_pick_and_otherwise_mirrors_the_orchest
         "a registration without a model keeps the Orchestrator mirror"
     );
 }
+
+#[test]
+fn reconcile_idle_loop_recomputes_past_next_at_and_preserves_manual_run() {
+    use codeterm_types::plan::{CURATOR_MAX_DELAY_SECS, CURATOR_MIN_DELAY_SECS};
+
+    const NOW: u64 = 1_700_000_000_000;
+    let clock = codeterm_service_core::cron::clock::MockClock::starting_at(NOW);
+    let now = clock.advance_ms(3_600_000);
+    let mut state = ControlLoop::default();
+    state.next_at = Some(NOW);
+    reconcile_idle_loop(&mut state, None, None, now);
+    let next = state.next_at.expect("past-due next_at recomputed");
+    assert!(next >= now + CURATOR_MIN_DELAY_SECS * 1000);
+    assert!(next <= now + CURATOR_MAX_DELAY_SECS * 1000);
+
+    state.manual_run_requested = true;
+    state.next_at = Some(now);
+    reconcile_idle_loop(&mut state, None, None, now);
+    assert_eq!(state.next_at, Some(now));
+}

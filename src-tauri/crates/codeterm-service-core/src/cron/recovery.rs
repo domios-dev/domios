@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::multiplexer::state::MultiplexerState;
 
 use super::scheduler::CronState;
-use super::store::{finish_run_with_summary, CronRunStatus};
+use super::store::{commit, finish_run_with_summary, CronCancelReason, CronRunStatus};
 
 #[cfg(test)]
 #[path = "recovery/tests.rs"]
@@ -67,10 +67,30 @@ pub fn reconcile_restored_runs(
             &run.run_id,
             CronRunStatus::Cancelled,
             &reason,
-            Some(super::store::CronCancelReason::RestartReconcile),
+            Some(CronCancelReason::RestartReconcile),
         )
         .map_err(|error| error.to_string())?;
         terminalized += 1;
+    }
+
+    let past_due_jobs: Vec<String> = {
+        let store = cron.lock();
+        let now = store.now_ms();
+        store
+            .list_enabled()
+            .into_iter()
+            .filter(|job| {
+                !store.job_has_active_run(job)
+                    && (!job.oneshot || job.is_plan_control_loop())
+                    && (job.next_run.is_none_or(|next| next < now)
+                        || job.next_occurrence_at.is_none_or(|at| at < now))
+            })
+            .map(|job| job.id.clone())
+            .collect()
+    };
+    for job_id in past_due_jobs {
+        commit(cron, |store| store.prepare_refresh_past_due(&job_id))
+            .map_err(|error| error.to_string())?;
     }
 
     Ok((retained, terminalized))
