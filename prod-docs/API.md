@@ -267,7 +267,7 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | GET | `/api/canvas/boards` | `?scope=&team_id=&tab_id=` | List `domios.canvas/2` boards visible in caller's scope; see `CANVAS`. |
 | POST | `/api/canvas/boards` | `{id?, title?, scope?}` | Create an empty `domios.canvas/2` board in `tab`, `team`, or `general` scope. |
 | GET | `/api/canvas/boards/{id}` | — | Read a board envelope (`{id, scope, revision, board}`). |
-| POST | `/api/canvas/boards/{id}/regions/claim` | `{id?, name?, x?, y?, w?, h?, color?, expected_revision?}` | Claim or resize the caller's named collaborative region on a board. |
+| POST | `/api/canvas/boards/{id}/regions/claim` | `{id?, name?, x?, y?, w?, h?, color?, expected_revision?}` | Claim or resize a region the caller owns: `id` selects one, else a matching `name`; a new name adds a region. |
 | POST | `/api/canvas/boards/{id}/ops` | `{expected_revision, ops}` | Atomically apply revisioned board ops (`If-Match` or `expected_revision`; `409` on conflict, `403` on foreign region). |
 | GET | `/api/canvas/boards/{id}/export` | — | Export standalone `"domios.canvas/2"` JSON with `"format"` first (also live SSE via app-origin `/events`). |
 
@@ -299,4 +299,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 271 -->
+<!-- revision: 272 -->

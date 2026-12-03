@@ -488,10 +488,23 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
                 if let Some(params) = view.get("params").filter(|p| p.is_object()) {
                     lines.push(format!("    params schema: {params}"));
                 }
+                let required: serde_json::Map<String, Value> = view
+                    .pointer("/params/required")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|key| (key.to_string(), Value::String("…".into())))
+                    .collect();
                 lines.push(format!(
-                    "    tag: <ds-app app=\"{resolved_slug}\" view=\"{id}\" params='{{}}' />"
+                    "    tag: <ds-app app=\"{resolved_slug}\" view=\"{id}\" params='{}' />",
+                    Value::Object(required)
                 ));
             }
+            lines.push(
+                "To show a view in chat, fill the params and put the tag alone in your reply."
+                    .to_string(),
+            );
             lines
         }
         AppAction::Close { app_id } => {

@@ -123,9 +123,9 @@ pub enum CanvasAction {
         #[arg(long, value_name = "ID")]
         tab: Option<String>,
     },
-    /// Claim or resize your named collaborative region on a Canvas board
+    /// Claim or resize a named region you own; regions are how a board is grouped
     #[command(
-        after_help = "Examples:\n  domios canvas region brd_1a2b3c4d --name Backend --w 960 --h 640\n  domios canvas region brd_1a2b3c4d --name UI --x 0 --y 0 --w 1200 --h 700"
+        after_help = "A new --name adds another region (one per group); the same name resizes it.\nAdd items to a group with `canvas add --region <NAME>`.\n\nExamples:\n  domios canvas region brd_1a2b3c4d --name Backend --w 960 --h 640\n  domios canvas region brd_1a2b3c4d --name UI --x 0 --y 0 --w 1200 --h 700"
     )]
     Region {
         /// Target Canvas board ID
@@ -134,6 +134,9 @@ pub enum CanvasAction {
         /// Display name for your region (defaults to your tab title)
         #[arg(long, value_name = "NAME")]
         name: Option<String>,
+        /// Existing region ID to resize or rename
+        #[arg(long, value_name = "ID")]
+        id: Option<String>,
         /// Region X coordinate in canvas pixels (omit to auto-place)
         #[arg(long, value_name = "N", allow_hyphen_values = true)]
         x: Option<f64>,
@@ -167,7 +170,7 @@ pub enum CanvasAction {
         /// Optional display title shown on the item card
         #[arg(long, value_name = "T")]
         title: Option<String>,
-        /// Target region ID (agents default to their own region, auto-claiming if needed)
+        /// Target region ID or name (agents default to their own first region, auto-claiming if needed)
         #[arg(long, value_name = "ID")]
         region: Option<String>,
         /// Absolute file path for image, page, document, audio, video, or model3d items

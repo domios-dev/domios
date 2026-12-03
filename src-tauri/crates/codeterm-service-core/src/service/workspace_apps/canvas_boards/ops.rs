@@ -273,6 +273,25 @@ fn ensure_agent_region<'a>(
     Ok(doc.regions.last().expect("pushed region"))
 }
 
+fn same_region_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// Resolves a caller-supplied region by id, then by name (the caller's own region wins).
+fn find_region<'a>(
+    regions: &'a [CanvasRegion],
+    caller: &CanvasCaller,
+    key: &str,
+) -> Option<&'a CanvasRegion> {
+    regions.iter().find(|r| r.id == key).or_else(|| {
+        let mut named = regions.iter().filter(|r| same_region_name(&r.name, key));
+        let own = named
+            .clone()
+            .find(|r| r.owner_tab_id.as_deref() == caller.tab_id());
+        own.or_else(|| named.next())
+    })
+}
+
 fn next_item_id(items: &[Value], prefix: &str) -> String {
     let mut n = 1usize;
     loop {
@@ -363,10 +382,7 @@ fn apply_single_op(
                     Some(ensure_agent_region(doc, tab_id, label)?.clone())
                 }
                 (_, Some(region_id)) => {
-                    let found = doc
-                        .regions
-                        .iter()
-                        .find(|r| r.id == region_id)
+                    let found = find_region(&doc.regions, caller, &region_id)
                         .cloned()
                         .ok_or_else(|| {
                             CanvasBoardError::BadRequest(format!(
@@ -685,9 +701,12 @@ pub fn claim_region_on_document(
         }
         next.regions.iter().position(|r| r.id == *req_id)
     } else if let Some(tab_id) = caller.tab_id() {
-        next.regions
-            .iter()
-            .position(|r| r.owner_tab_id.as_deref() == Some(tab_id))
+        // A new name claims another region, so one agent can group items into several.
+        let wanted = req.name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        next.regions.iter().position(|r| {
+            r.owner_tab_id.as_deref() == Some(tab_id)
+                && wanted.map_or(true, |name| same_region_name(&r.name, name))
+        })
     } else {
         None
     };
