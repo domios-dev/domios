@@ -25,6 +25,7 @@ import { DockDividers } from "./DockDividers";
 import { SplitDividers } from "./SplitDividers";
 import { splitKeys } from "./splitTreeModel";
 import { useSplitRevealFallback } from "./useSplitRevealFallback";
+import { useLayoutMemory } from "./useLayoutMemory";
 import { ensureMainWindowMetricsSubscribed } from "./mainWindowMetrics";
 import { useWorkspaceAppDetachedBridge } from "./useWorkspaceAppDetachedBridge";
 import { useWorkspaceAppFocus } from "./useWorkspaceAppFocus";
@@ -797,6 +798,17 @@ export function WorkspaceAppHostLayer({
       },
       [activeAppsById, handleModeChange],
     ),
+  });
+
+  useLayoutMemory({
+    ready: navigationReady && mainView === "workspace",
+    windowState,
+    apps: activeAppsById,
+    layout: dockLayout,
+    liveKeys: liveDockedKeys,
+    shell: shellBounds,
+    sidebarWidth,
+    getViewport: currentViewport,
   });
 
   const handleDockToZone = useCallback(

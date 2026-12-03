@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { invoke, webCapability } from "../../lib/bridge";
-import { X, TerminalSquare, FolderOpen, Sparkles, SquarePlus, AlertTriangle, Pencil, Map as MapIcon, Workflow } from "lucide-react";
+import { X, TerminalSquare, FolderOpen, Sparkles, SquarePlus, AlertTriangle, Pencil, Map as MapIcon, Workflow, RotateCcw } from "lucide-react";
+import { workspaceAppWindowStore } from "../Apps/workspaceAppWindowStore";
 import { isMac } from "../../lib/keybindings";
 import { useAgentProviders } from "../../hooks/useAgentProviders";
 import { useWorkspaceAccounts } from "../../hooks/useAccountSelectors";
@@ -297,6 +298,13 @@ function WorkspaceItemInner({
         "data-testid": "workspace-menu-jobs",
       });
     }
+    items.push({
+      label: "Reset layout",
+      icon: <RotateCcw size={11} strokeWidth={1.6} />,
+      title: "Return split, docked and floating apps to the default placement. Nothing is stopped.",
+      onClick: () => workspaceAppWindowStore.resetLayout(workspace.id),
+      "data-testid": "workspace-menu-reset-layout",
+    });
     const accountMenu = workspaceAccountMenu(workspace.id,
       accounts.providers.filter(accountProvider => Boolean(providers.find(provider => provider.id === accountProvider.providerId)?.accounts)),
       (providerId, accountId) => { void accounts.choose(providerId, accountId).catch(error => {

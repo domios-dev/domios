@@ -1,6 +1,7 @@
 import { DOCK_ZONES, findSurfaceZone, type DockZonesMap } from "./dockZoneModel";
 import {
   hasSplitKey,
+  insertSplitBeside,
   insertSplitLeaf,
   MAIN_LEAF,
   prioritizeSplitLeaf,
@@ -73,6 +74,20 @@ export function placeSurfaceInSplit(
 ): SurfaceWindowState {
   return moveIntoSplit(state, surface, workspaceId, viewport, (tree, key) =>
     insertSplitLeaf(tree, targetKey, key, edge),
+  );
+}
+
+export function placeSurfaceBeside(
+  state: SurfaceWindowState,
+  surface: SurfaceRef,
+  workspaceId: string,
+  anchorKeys: readonly string[],
+  edge: SplitEdge,
+  share: number,
+  viewport: ViewportSize,
+): SurfaceWindowState {
+  return moveIntoSplit(state, surface, workspaceId, viewport, (tree, key) =>
+    insertSplitBeside(tree, anchorKeys, key, edge, share),
   );
 }
 

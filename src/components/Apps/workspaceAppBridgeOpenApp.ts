@@ -19,6 +19,7 @@ import {
 } from "./workspaceAppNativeWindows";
 import { appSurface, findSurfaceZone } from "./workspaceAppWindowModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+import { appIdentity } from "./placementMemoryModel";
 
 export type DomiosOpenAppResultMessage =
   | {
@@ -208,7 +209,11 @@ export function applyOpenAppPlacementAndFocus(
   const action = resolveOpenLinkAction({
     currentMode: entry?.mode,
     isDockHidden,
-    rememberedMode: readRememberedAppPlacement(instance.slug),
+    // A per-workspace placement record beats the per-app default; the host restores it on activation.
+    rememberedMode:
+      !peerId && workspaceAppWindowStore.hasLastPlacement(instance.workspace_id, appIdentity(instance))
+        ? null
+        : readRememberedAppPlacement(instance.slug),
   });
   switch (action.kind) {
     case "focus-detached":
