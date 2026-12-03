@@ -129,7 +129,10 @@ fn attach_discovery_fields(
     Ok(())
 }
 
-const FILE_URL_REFUSAL: &str = "file:// URLs are not served. Show a local page as an app:      `domios app open --title T --icon box --description D --dir <FOLDER> --entry <FILE>`";
+const FILE_URL_REFUSAL: &str = concat!(
+    "file:// URLs are not served. Show a local page as an app: ",
+    "`domios app open --title T --icon box --description D --dir <FOLDER> --entry <FILE>`",
+);
 
 fn refuse_file_url(url: Option<&str>) -> Result<(), CliError> {
     let is_file = url.is_some_and(|raw| raw.trim().to_ascii_lowercase().starts_with("file:"));
