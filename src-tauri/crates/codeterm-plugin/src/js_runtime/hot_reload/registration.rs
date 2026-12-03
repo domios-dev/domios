@@ -45,8 +45,14 @@ impl HotReloadRegistry {
         let had_agent_commands = self.caps.agent_command.contains(&id);
         let had_bundled_apps = self.caps.bundled_apps.contains(&id);
         let core = super::super::loader::is_core_plugin(provider.manifest(), provider.trust());
-        self.caps
-            .register_plugin_with_core(provider.manifest(), provider.vm(), core);
+        let input_trust =
+            super::super::loader::plugin_input_trust(provider.manifest(), provider.trust());
+        self.caps.register_plugin_with_trust(
+            provider.manifest(),
+            provider.vm(),
+            core,
+            input_trust,
+        );
         if self.caps.local_recording.contains(&id) {
             self.notify_local_recording_registered(&id);
         }

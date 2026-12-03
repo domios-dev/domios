@@ -21,7 +21,7 @@ use codeterm_service_core::{
         secure_input::{
             self, ConsumerParseOptions, SecureInputConsumer, SecureInputCreateParams,
             SecureInputDeliveryPayload, SecureInputDeliveryResult, SecureInputError,
-            SecureInputKind, SecureInputRequestView, SecureInputStatus,
+            SecureInputKind, SecureInputRequestView,
         },
     },
 };
@@ -233,7 +233,7 @@ fn validate_tab_requester(
         let target_tab = match consumer {
             SecureInputConsumer::ProviderLogin { tab_id, .. } => Some(tab_id.as_str()),
             SecureInputConsumer::ProviderKey { tab_id, .. } => tab_id.as_deref(),
-            SecureInputConsumer::VaultSlot { .. } => None,
+            SecureInputConsumer::VaultSlot { .. } | SecureInputConsumer::PluginInput { .. } => None,
         };
         if let Some(target_tab) = target_tab {
             let allowed_cross_tab = tab_id == target_tab
@@ -251,6 +251,29 @@ fn validate_tab_requester(
         }
     }
     Ok(())
+}
+
+fn map_plugin_input_refusal(
+    refusal: codeterm_service_core::plugin::plugin_input::PluginInputRefusal,
+) -> (StatusCode, String) {
+    use codeterm_service_core::plugin::plugin_input::PluginInputRefusalCode::*;
+    let status = match refusal.code {
+        PluginNotFound => StatusCode::NOT_FOUND,
+        PluginDisabled | PluginUntrusted | PluginSecretsGrantMissing => StatusCode::FORBIDDEN,
+        PluginInputHandlerMissing | PluginInputReplayRefused => StatusCode::CONFLICT,
+        PluginTargetInvalid
+        | PluginSlotNotDeclared
+        | PluginSlotKindMismatch
+        | PluginVaultNameInvalid
+        | PluginInputDeliveryFailed
+        | PluginInputDeliveryUncertain => StatusCode::BAD_REQUEST,
+    };
+    let body = serde_json::json!({
+        "code": refusal.code.as_str(),
+        "error": refusal.message,
+    })
+    .to_string();
+    (status, body)
 }
 
 async fn create_request(
@@ -283,12 +306,36 @@ async fn create_request(
             method_id: body.method_id,
         },
     )
-    .map_err(|reason| (StatusCode::BAD_REQUEST, reason))?;
+    .map_err(|reason| {
+        if body.target.trim().starts_with("plugin-input:") {
+            map_plugin_input_refusal(
+                codeterm_service_core::plugin::plugin_input::PluginInputRefusal::new(
+                    codeterm_service_core::plugin::plugin_input::PluginInputRefusalCode::PluginTargetInvalid,
+                    reason,
+                ),
+            )
+        } else {
+            (StatusCode::BAD_REQUEST, reason)
+        }
+    })?;
 
     let target_machine = resolve_target_machine(&state, body.machine.as_deref())?;
     if let Some(tab_id) = requester_tab_id.as_deref() {
         validate_tab_requester(&state, tab_id, target_machine.is_remote, &consumer)?;
     }
+
+    let plugin_input = if !target_machine.is_remote {
+        if let SecureInputConsumer::PluginInput { plugin_id, slot } = &consumer {
+            Some(
+                secure_input::resolve_local_plugin_input(&state.svc, plugin_id, slot, body.kind)
+                    .map_err(map_plugin_input_refusal)?,
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     let view = state
         .svc
@@ -303,6 +350,7 @@ async fn create_request(
                 reason: body.reason,
                 requester_tab_id,
                 ttl_secs: body.ttl_secs,
+                plugin_input,
             },
             secure_input::now_ms(),
         )
@@ -434,10 +482,18 @@ async fn submit_request(
     let updated = state
         .svc
         .secure_input()
-        .settle_submission(&id, delivery.status, delivery.reason.clone())
+        .settle_submission_with_code(
+            &id,
+            delivery.status,
+            delivery.reason.clone(),
+            delivery.refusal_code.clone(),
+        )
         .unwrap_or_else(|| {
             claimed.status = delivery.status;
             claimed.reason_detail = delivery.reason.map(|r| secure_input::sanitize_detail(&r));
+            claimed.refusal_code = delivery
+                .refusal_code
+                .map(|c| secure_input::sanitize_detail(&c));
             claimed
         });
     secure_input::emit_requests_changed(&state.svc);
@@ -460,12 +516,9 @@ async fn submit_remote_delivery(
             })
     };
     if !authorized {
-        return SecureInputDeliveryResult {
-            status: SecureInputStatus::Refused,
-            reason: Some(
-                "Target machine no longer has active Full access; nothing was sent".to_owned(),
-            ),
-        };
+        return SecureInputDeliveryResult::refused(
+            "Target machine no longer has active Full access; nothing was sent",
+        );
     }
 
     let mut payload_json = serde_json::json!({
@@ -500,37 +553,28 @@ pub(crate) fn classify_remote_delivery_result(
                     return parsed;
                 }
             }
-            SecureInputDeliveryResult {
-                status: SecureInputStatus::Delivered,
-                reason: None,
-            }
+            SecureInputDeliveryResult::delivered()
         }
         Ok(resp) => {
             let proven_unwritten = relay_response_bytes_written(&resp) == Some(false)
                 || matches!(resp.status, 400 | 401 | 403 | 404);
-            let status = if proven_unwritten {
-                SecureInputStatus::Refused
+            let reason = resp
+                .error
+                .unwrap_or_else(|| "Remote machine refused secure input delivery".to_owned());
+            if proven_unwritten {
+                SecureInputDeliveryResult::refused(reason)
             } else {
-                SecureInputStatus::Uncertain
-            };
-            SecureInputDeliveryResult {
-                status,
-                reason: resp
-                    .error
-                    .or_else(|| Some("Remote machine refused secure input delivery".to_owned())),
+                SecureInputDeliveryResult::uncertain(reason)
             }
         }
         Err(resp) => {
-            let status = if relay_response_bytes_written(&resp) == Some(false) {
-                SecureInputStatus::Refused
+            let reason = resp
+                .error
+                .unwrap_or_else(|| "Secure input delivery outcome was uncertain".to_owned());
+            if relay_response_bytes_written(&resp) == Some(false) {
+                SecureInputDeliveryResult::refused(reason)
             } else {
-                SecureInputStatus::Uncertain
-            };
-            SecureInputDeliveryResult {
-                status,
-                reason: resp
-                    .error
-                    .or_else(|| Some("Secure input delivery outcome was uncertain".to_owned())),
+                SecureInputDeliveryResult::uncertain(reason)
             }
         }
     }

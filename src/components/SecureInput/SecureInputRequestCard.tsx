@@ -10,6 +10,17 @@ export type SecureInputStatus =
   | "expired"
   | "uncertain";
 
+export type PluginInputMode = "one_shot" | "persistent";
+
+export interface SecureInputPluginMeta {
+  pluginId: string;
+  displayName: string;
+  slot: string;
+  mode: PluginInputMode;
+  reason: string;
+  vaultName?: string | null;
+}
+
 export type SecureInputConsumer =
   | {
       type: "provider_login";
@@ -31,6 +42,11 @@ export type SecureInputConsumer =
       provider_id: string;
       tab_id?: string | null;
       method_id?: string | null;
+    }
+  | {
+      type: "plugin_input";
+      plugin_id: string;
+      slot: string;
     };
 
 export interface SecureInputRequestView {
@@ -44,6 +60,8 @@ export interface SecureInputRequestView {
   reason: string;
   status: SecureInputStatus;
   reasonDetail?: string | null;
+  refusalCode?: string | null;
+  pluginInput?: SecureInputPluginMeta | null;
   requesterTabId?: string | null;
   createdAtMs: number;
   expiresAtMs: number;
@@ -84,7 +102,35 @@ function consumerSummary(request: SecureInputRequestView): string {
       if (request.consumer.method_id) parts.push(`method: ${request.consumer.method_id}`);
       return parts.join(" · ");
     }
+    case "plugin_input": {
+      const title = request.pluginInput?.displayName || request.consumer.plugin_id;
+      return `${title} · slot "${request.consumer.slot}"`;
+    }
   }
+}
+
+function pluginPrivacyCopy(request: SecureInputRequestView): {
+  assurance: string;
+  storage: string;
+} | null {
+  if (request.consumer.type !== "plugin_input") return null;
+  const title = request.pluginInput?.displayName || request.consumer.plugin_id;
+  const assurance = request.isRemote && !request.pluginInput
+    ? `Domios passes this directly to ${title} on ${request.targetMachineName}. The agent can't see it.`
+    : `Domios passes this directly to ${title}. The agent can't see it.`;
+  if (request.pluginInput?.mode === "one_shot") {
+    return { assurance, storage: "One-time: not saved" };
+  }
+  if (request.pluginInput?.mode === "persistent" && request.pluginInput.vaultName) {
+    return {
+      assurance,
+      storage: `Saved to Secrets as ${request.pluginInput.vaultName}`,
+    };
+  }
+  return {
+    assurance,
+    storage: `Storage follows the plugin's declared slot on ${request.targetMachineName}.`,
+  };
 }
 
 function kindLabel(kind: SecureInputKind): string {
@@ -134,6 +180,7 @@ export function SecureInputRequestCard({
 
   const status = settled.status;
   const locked = submitting || status !== "pending";
+  const pluginCopy = pluginPrivacyCopy(settled);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -214,12 +261,21 @@ export function SecureInputRequestCard({
       </div>
 
       <p className="mt-2 text-sm text-zinc-100">{settled.reason}</p>
+      {settled.pluginInput?.reason && settled.pluginInput.reason !== settled.reason && (
+        <p className="mt-1 text-xs text-zinc-400">{settled.pluginInput.reason}</p>
+      )}
 
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs text-zinc-400">
         <dt className="font-medium text-zinc-300">Destination:</dt>
         <dd className="truncate">{consumerSummary(settled)}</dd>
         <dt className="font-medium text-zinc-300">Kind:</dt>
         <dd>{kindLabel(settled.kind)}</dd>
+        {pluginCopy && (
+          <>
+            <dt className="font-medium text-zinc-300">Storage:</dt>
+            <dd>{pluginCopy.storage}</dd>
+          </>
+        )}
       </dl>
 
       {status === "pending" && (
@@ -238,7 +294,9 @@ export function SecureInputRequestCard({
           />
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] text-zinc-400">
-              Sent directly to the target consumer; never shown to agents or logged.
+              {pluginCopy
+                ? `${pluginCopy.assurance} ${pluginCopy.storage}.`
+                : "Sent directly to the target consumer; never shown to agents or logged."}
             </span>
             <div className="flex items-center gap-1.5">
               <button

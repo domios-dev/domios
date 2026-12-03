@@ -90,7 +90,7 @@ Local account routes refuse Mesh. POST `/api/account/mesh/session-revoke {instal
 | Method | Path | Body | Description |
 |--------|------|------|-------------|
 | GET | `/api/secure-input/requests` | — | Local Owner only. List pending and recent owner-submitted secure input requests (typed metadata only, never values). |
-| POST | `/api/secure-input/requests` | `{machine?, target, kind, reason}` | Local Owner or authorized local Tab. Create a flow-bound secure input request for owner submission. |
+| POST | `/api/secure-input/requests` | `{machine?, target, kind, reason}` | Local Owner or authorized local Tab. Create a flow-bound secure input request for `vault:<NAME>`, `provider-login:<tab>`, `provider-key:<provider>`, or `plugin-input:<plugin-id>:<slot>`. Local `plugin-input` requests validate plugin trust (core/official), enabled state, declared slot, kind, and grant/handler readiness up front and return typed refusal codes on error. |
 | GET | `/api/secure-input/requests/{id}` | — | Local Owner or creating Tab. Read typed request status without exposing submitted values. |
 | POST | `/api/secure-input/requests/{id}/submit` | `{value}` | Strictly Local Owner only. Submit a secret value once for direct delivery to its declared consumer. |
 | POST | `/api/secure-input/requests/{id}/cancel` | `{}` | Local Owner or creating Tab. Cancel a pending secure input request. |
@@ -295,4 +295,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 270 -->
+<!-- revision: 271 -->

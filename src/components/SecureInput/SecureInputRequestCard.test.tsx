@@ -202,4 +202,91 @@ describe("SecureInputRequestCard", () => {
       host.remove();
     }
   });
+
+  it("renders truthful one-shot and persistent plugin-input copy without claiming plugin logging guarantees", async () => {
+    const onSubmit = vi.fn(async () => sampleRequest({ status: "delivered" }));
+    const onRefuse = vi.fn(async () => {});
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      const oneShot = sampleRequest({
+        isRemote: false,
+        targetMachineName: "local",
+        consumer: {
+          type: "plugin_input",
+          plugin_id: "telegram-client",
+          slot: "login_password",
+        },
+        targetLabel: "plugin-input:telegram-client:login_password",
+        kind: "password",
+        reason: "Enter your Telegram 2FA password",
+        pluginInput: {
+          pluginId: "telegram-client",
+          displayName: "Telegram Client",
+          slot: "login_password",
+          mode: "one_shot",
+          reason: "Telegram 2FA cloud password for sign-in",
+        },
+      });
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={oneShot}
+            onSubmit={onSubmit}
+            onRefuse={onRefuse}
+          />,
+        );
+      });
+
+      expect(host.textContent).toContain(
+        "Domios passes this directly to Telegram Client. The agent can't see it.",
+      );
+      expect(host.textContent).toContain("One-time: not saved");
+      expect(host.textContent).not.toMatch(/or logged/i);
+
+      const persistent = sampleRequest({
+        requestId: "sir_ui_test_2",
+        isRemote: false,
+        targetMachineName: "local",
+        consumer: {
+          type: "plugin_input",
+          plugin_id: "telegram-client",
+          slot: "api_hash",
+        },
+        targetLabel: "plugin-input:telegram-client:api_hash",
+        kind: "key",
+        reason: "Configure Telegram API hash",
+        pluginInput: {
+          pluginId: "telegram-client",
+          displayName: "Telegram Client",
+          slot: "api_hash",
+          mode: "persistent",
+          reason: "Telegram API hash",
+          vaultName: "domios:plugin:telegram-client:api_hash",
+        },
+      });
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={persistent}
+            onSubmit={onSubmit}
+            onRefuse={onRefuse}
+          />,
+        );
+      });
+
+      expect(host.textContent).toContain(
+        "Domios passes this directly to Telegram Client. The agent can't see it.",
+      );
+      expect(host.textContent).toContain(
+        "Saved to Secrets as domios:plugin:telegram-client:api_hash",
+      );
+      expect(host.textContent).not.toMatch(/or logged/i);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
 });

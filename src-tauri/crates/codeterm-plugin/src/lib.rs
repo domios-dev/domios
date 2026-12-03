@@ -40,6 +40,7 @@ pub mod permission_prompt;
 pub mod plugin_connection;
 pub mod plugin_icon;
 pub mod plugin_index;
+pub mod plugin_input;
 pub mod plugin_lifecycle;
 pub mod plugin_manager;
 pub mod prompt;
