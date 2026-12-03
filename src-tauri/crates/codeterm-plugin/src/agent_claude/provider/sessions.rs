@@ -748,6 +748,36 @@ fn session_metadata(stem: &str, file_path: &Path, index: &SessionsIndex) -> Sess
     }
 }
 
+fn is_turn_interrupted_text(text: &str) -> bool {
+    let Some(inner) = text
+        .trim()
+        .strip_prefix("[Request interrupted by user")
+        .and_then(|rest| rest.strip_suffix(']'))
+    else {
+        return false;
+    };
+    if inner.is_empty() {
+        return true;
+    }
+    let Some(rest) = inner.strip_prefix(|c: char| matches!(c, ' ' | '\t')) else {
+        return false;
+    };
+    let Some(after_for) = rest.trim_start_matches([' ', '\t']).strip_prefix("for") else {
+        return false;
+    };
+    let Some(reason) = after_for.strip_prefix(|c: char| matches!(c, ' ' | '\t')) else {
+        return false;
+    };
+    let reason = reason.trim_start_matches([' ', '\t']);
+    !reason.is_empty()
+        && reason.len() <= 48
+        && reason.as_bytes()[0].is_ascii_alphanumeric()
+        && !reason.ends_with(' ')
+        && reason
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-'))
+}
+
 pub(super) fn parse_session_messages(file_path: &Path) -> Vec<SessionMessage> {
     use std::io::{BufRead, BufReader};
     let Ok(f) = crate::provider_account::open_read(file_path) else {
@@ -786,6 +816,9 @@ pub(super) fn parse_session_messages(file_path: &Path) -> Vec<SessionMessage> {
             _ => continue,
         };
         if text.trim().is_empty() {
+            continue;
+        }
+        if msg_type == "user" && is_turn_interrupted_text(&text) {
             continue;
         }
 

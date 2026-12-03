@@ -90,3 +90,32 @@ it("renders calm dot+word stopReason notices with a ghost Continue action for li
     await act(async () => root.unmount());
   }
 });
+
+it("renders turn_interrupted as a muted inline separator accessible as Turn interrupted, never a user bubble", async () => {
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<MessageBubble
+      showTimestamp={false}
+      message={{ id: "turn:int:bare", type: "system", systemSubtype: "turn_interrupted", content: "" }}
+    />));
+    const bare = host.querySelector('[data-testid="chat-turn-interrupted-marker"]')!;
+    expect(bare.getAttribute("role")).toBe("separator");
+    expect(bare.getAttribute("aria-label")).toBe("Turn interrupted");
+    expect(bare.textContent).toBe("Interrupted");
+    expect(bare.getAttribute("data-interrupt-reason")).toBeNull();
+
+    await act(async () => root.render(<MessageBubble
+      showTimestamp={false}
+      message={{ id: "turn:int:tool", type: "system", systemSubtype: "turn_interrupted", content: "", toolInput: { reason: "tool use" } }}
+    />));
+    const withReason = host.querySelector('[data-testid="chat-turn-interrupted-marker"]')!;
+    expect(withReason.getAttribute("role")).toBe("separator");
+    expect(withReason.getAttribute("aria-label")).toBe("Turn interrupted");
+    expect(withReason.textContent).toBe("Interrupted · tool use");
+    expect(withReason.getAttribute("data-interrupt-reason")).toBe("tool use");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

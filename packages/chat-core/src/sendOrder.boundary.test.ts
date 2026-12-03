@@ -335,3 +335,22 @@ test("ledger ordinals let several sends share one merged record without text rec
   assert.deepEqual([...result.echoes.keys()], ["local-1", "local-2"]);
   assert.deepEqual(result.rows.map(row => row.id), ["history", "merged"]);
 });
+
+test("turn_interrupted system rows never reconcile an owner send", () => {
+  const pendingSend: ChatSend = {
+    ...send("send-interrupted"),
+    content: "Interrupted",
+  };
+  const interrupted: NormalizedChatMessage = {
+    id: "sys-int",
+    type: "system",
+    systemSubtype: "turn_interrupted",
+    content: "Interrupted",
+    sourceSessionId: "own-session",
+    timestamp: String(serverAt + 30_000),
+    toolInput: { reason: "tool use" },
+  };
+  const result = projectTranscript(append(history, [interrupted]), [pendingSend]);
+  assert.deepEqual(result.pending.map((item) => item.id), ["send-interrupted"]);
+  assert.equal(result.echoes.size, 0);
+});
