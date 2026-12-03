@@ -429,7 +429,7 @@ pub fn list_core_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
         return Vec::new();
     }
     let general_ws_id = scope::resolve_general_workspace_id(&svc.mux.read());
-    let overrides = super::scope_visibility::load_overrides(&svc.agent_pad_data_dir);
+    let overrides = super::scope_visibility::load_service_overrides(svc);
     descriptors
         .iter()
         .map(|desc| {
@@ -443,7 +443,7 @@ pub fn list_core_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
 pub fn find_core_app_by_slug(svc: &ServiceContext, slug: &str) -> Option<SavedWorkspaceApp> {
     let desc = find_descriptor_by_slug(slug)?;
     let general_ws_id = scope::resolve_general_workspace_id(&svc.mux.read());
-    let overrides = super::scope_visibility::load_overrides(&svc.agent_pad_data_dir);
+    let overrides = super::scope_visibility::load_service_overrides(svc);
     let installed_scopes = super::scope_visibility::resolve_scopes_for_slug(&overrides, &desc.slug);
     Some(descriptor_to_saved_app(
         &desc,

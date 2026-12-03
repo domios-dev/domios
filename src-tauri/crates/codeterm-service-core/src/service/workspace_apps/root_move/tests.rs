@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     parse_and_validate_target_path, plan_apps_root_move, preflight_target_dir, verify_copied_tree,
-    AppsRootMoveError, AppsRootMovePlan, APPS_ROOT_MOVE_PROGRESS_EVENT,
+    AppsRootMoveError, AppsRootMovePlan, TargetState, APPS_ROOT_MOVE_PROGRESS_EVENT,
 };
 use crate::multiplexer::state::MultiplexerState;
 use crate::service::test_fixture::ServiceFixture;
@@ -148,10 +148,122 @@ fn preflight_refuses_non_empty_file_and_unwritable_targets() {
 
     let empty_target = tmp.path().join("empty-target");
     fs::create_dir_all(&empty_target).unwrap();
-    assert!(!preflight_target_dir(&source, &empty_target, false).unwrap());
+    assert_eq!(
+        preflight_target_dir(&source, &empty_target, false).unwrap(),
+        TargetState::Free
+    );
 
     let new_target = tmp.path().join("brand-new").join("apps-folder");
-    assert!(preflight_target_dir(&source, &new_target, false).unwrap());
+    assert_eq!(
+        preflight_target_dir(&source, &new_target, false).unwrap(),
+        TargetState::Missing
+    );
+}
+
+#[test]
+fn workspace_apps_and_running_instance_survive_move_and_move_back() {
+    let mut mux = MultiplexerState::empty();
+    let ws = mux.create_workspace("Main".into(), None);
+    let _tab = mux.create_tab(&ws.id).expect("tab");
+    let fixture = ServiceFixture::new(mux);
+    let default_root = fixture.service.agent_pad_data_dir.clone();
+    let config_path = default_root.join("config.toml");
+    fs::write(&config_path, "").unwrap();
+    let apps = fixture.service.workspace_apps();
+
+    let source_app = tempfile::tempdir().expect("source app dir");
+    fs::write(source_app.path().join("index.html"), "<h1>Office</h1>").unwrap();
+    apps.open(
+        &fixture.service,
+        None,
+        OpenWorkspaceAppRequest {
+            scope: Some(AppScope::General),
+            title: Some("global-app".into()),
+            dir: Some(source_app.path().to_string_lossy().into_owned()),
+            save: true,
+            slug: Some("global-app".into()),
+            ..Default::default()
+        },
+        0,
+    )
+    .expect("open and save");
+
+    // A workspace-scoped saved app, with a running instance on it.
+    let scoped_dir = AppsPaths::at(&default_root)
+        .workspace_apps_dir(&ws.id)
+        .unwrap()
+        .join("office");
+    fs::create_dir_all(&scoped_dir).unwrap();
+    fs::write(scoped_dir.join("index.html"), "<h1>Office</h1>").unwrap();
+    let mut manifest = store::load_saved_app_by_slug(&default_root, "global-app", None).unwrap();
+    manifest.id = "app_office01".into();
+    manifest.slug = "office".into();
+    manifest.workspace_id = ws.id.clone();
+    manifest.source = WorkspaceAppSource::Dir {
+        path: clean_display_path(&scoped_dir),
+        entry: "index.html".into(),
+    };
+    store::write_manifest(&scoped_dir, &manifest).unwrap();
+    let running = apps
+        .launch(
+            &fixture.service,
+            None,
+            LaunchWorkspaceAppRequest {
+                slug: "office".into(),
+                scope: Some(AppScope::General),
+                ..Default::default()
+            },
+            0,
+        )
+        .expect("launch workspace-scoped app");
+
+    let assert_intact = |root: &Path| {
+        let (dir, saved) = store::load_saved_app_with_dir(root, "office", None).unwrap();
+        let expected = AppsPaths::at(root)
+            .workspace_apps_dir(&ws.id)
+            .unwrap()
+            .join("office");
+        assert_eq!(dir, expected);
+        assert!(matches!(&saved.source, WorkspaceAppSource::Dir { path, .. }
+            if Path::new(path) == expected));
+        assert!(store::load_saved_app_by_slug(root, "global-app", None).is_ok());
+        let roots = apps
+            .app_reveal_roots(&fixture.service, &running.app_id)
+            .expect("running instance");
+        assert!(
+            roots.workspace_roots.contains(&expected),
+            "instance source must follow the root: {:?}",
+            roots.workspace_roots
+        );
+        assert!(expected.join("index.html").is_file());
+    };
+
+    let target_parent = tempfile::tempdir().expect("target parent");
+    let new_root = target_parent.path().join("moved-apps");
+    let move_to = |target: Option<&Path>| {
+        let raw = target.map(|p| p.to_string_lossy().into_owned());
+        apps.move_apps_root_at(&fixture.service, Some(&config_path), raw.as_deref())
+    };
+
+    move_to(Some(&new_root)).expect("move");
+    assert_intact(&new_root);
+    assert!(scoped_dir.join("index.html").is_file(), "original is kept");
+
+    // Data written after the move must come back; the kept original is unchanged.
+    let late = new_root.join("apps-data/office/late.json");
+    fs::create_dir_all(late.parent().unwrap()).unwrap();
+    fs::write(&late, "{}").unwrap();
+    assert!(move_to(None).expect("move back to default").is_default);
+    assert_intact(&default_root);
+    assert!(default_root.join("apps-data/office/late.json").is_file());
+
+    // A kept original edited since the move is never overwritten.
+    let edited = new_root.join("apps/global-app/index.html");
+    fs::write(&edited, "edited by hand").unwrap();
+    let err = move_to(Some(&new_root)).unwrap_err();
+    assert_eq!(err.code(), "target_not_empty");
+    assert_eq!(fs::read_to_string(&edited).unwrap(), "edited by hand");
+    assert_intact(&default_root);
 }
 
 #[test]

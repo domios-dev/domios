@@ -131,6 +131,37 @@ fn strict_containment_rejects_sibling_prefix_collision() {
 }
 
 #[test]
+fn managed_relative_covers_app_storage_and_leaves_other_files() {
+    let root = abs("home/owner/.domios");
+    let paths = AppsPaths::at(&root);
+    for managed in [
+        "apps/demo",
+        "apps-data/demo",
+        "runtime/apps/app_1",
+        "workspaces/ws_1/apps/demo",
+    ] {
+        assert_eq!(
+            paths.managed_relative(&root.join(managed)),
+            Some(PathBuf::from(managed)),
+            "{managed}"
+        );
+    }
+    for other in [
+        "runtime/agent-pads/tab",
+        "workspaces/ws_1/notes",
+        "projects",
+    ] {
+        assert_eq!(paths.managed_relative(&root.join(other)), None, "{other}");
+    }
+    assert_eq!(paths.managed_relative(&abs("elsewhere/apps/demo")), None);
+    assert_eq!(
+        paths.workspace_apps_dir("ws_1").unwrap(),
+        root.join("workspaces").join("ws_1").join("apps")
+    );
+    assert!(paths.workspace_apps_dir("../x").is_err());
+}
+
+#[test]
 fn rebase_path_remaps_descendants_and_ignores_external_paths() {
     let old = Path::new("/old/root");
     let new = Path::new("/new/root");

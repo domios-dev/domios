@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::paths::AppsPaths;
 use super::types::{AppEmbedSpec, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
-use super::validation::{validate_embeds, validate_path_segment, validate_slug};
+use super::validation::{validate_embeds, validate_slug};
 
 pub const MANIFEST_FILE: &str = "domios-app.json";
 pub const MAX_SAVE_FILES: usize = 500;
@@ -131,8 +131,7 @@ pub fn legacy_saved_apps_root(
     data_dir: &Path,
     workspace_id: &str,
 ) -> Result<PathBuf, WorkspaceAppError> {
-    validate_path_segment(workspace_id, "workspace_id")?;
-    Ok(data_dir.join("workspaces").join(workspace_id).join("apps"))
+    AppsPaths::at(data_dir).workspace_apps_dir(workspace_id)
 }
 
 pub fn legacy_saved_app_dir(
@@ -229,20 +228,15 @@ pub fn load_saved_app_with_dir(
         }
     }
 
-    let workspaces_dir = data_dir.join("workspaces");
-    if let Ok(entries) = fs::read_dir(&workspaces_dir) {
-        let mut ws_dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        ws_dirs.sort();
-        for ws_dir in ws_dirs {
-            let legacy_dir = ws_dir.join("apps").join(slug);
-            let manifest_path = legacy_dir.join(MANIFEST_FILE);
-            if !manifest_path.is_file() {
-                continue;
-            }
-            let manifest = read_manifest(&manifest_path)?;
-            if manifest.slug == slug {
-                return Ok((legacy_dir, manifest));
-            }
+    for (_, apps_dir) in AppsPaths::at(data_dir).existing_workspace_apps_dirs() {
+        let legacy_dir = apps_dir.join(slug);
+        let manifest_path = legacy_dir.join(MANIFEST_FILE);
+        if !manifest_path.is_file() {
+            continue;
+        }
+        let manifest = read_manifest(&manifest_path)?;
+        if manifest.slug == slug {
+            return Ok((legacy_dir, manifest));
         }
     }
 
@@ -293,16 +287,8 @@ pub fn list_all_saved_apps(data_dir: &Path) -> Vec<SavedWorkspaceApp> {
     let mut by_slug: HashMap<String, SavedWorkspaceApp> = HashMap::new();
     scan_apps_root(&global_saved_apps_root(data_dir), &mut by_slug);
 
-    let workspaces_dir = data_dir.join("workspaces");
-    if let Ok(entries) = fs::read_dir(workspaces_dir) {
-        let mut ws_dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        ws_dirs.sort();
-        for ws_dir in ws_dirs {
-            let apps_root = ws_dir.join("apps");
-            if apps_root.is_dir() {
-                scan_apps_root(&apps_root, &mut by_slug);
-            }
-        }
+    for (_, apps_dir) in AppsPaths::at(data_dir).existing_workspace_apps_dirs() {
+        scan_apps_root(&apps_dir, &mut by_slug);
     }
 
     let mut apps: Vec<SavedWorkspaceApp> = by_slug.into_values().collect();
@@ -636,14 +622,10 @@ pub fn delete_saved_app_by_slug(
         }
     }
 
-    let workspaces_dir = data_dir.join("workspaces");
-    if let Ok(entries) = fs::read_dir(&workspaces_dir) {
-        for entry in entries.flatten() {
-            let legacy_root = entry.path().join("apps");
-            let legacy_target = legacy_root.join(slug);
-            if legacy_target.exists() && remove_contained_app_dir(&legacy_root, &legacy_target)? {
-                removed = true;
-            }
+    for (_, legacy_root) in AppsPaths::at(data_dir).existing_workspace_apps_dirs() {
+        let legacy_target = legacy_root.join(slug);
+        if legacy_target.exists() && remove_contained_app_dir(&legacy_root, &legacy_target)? {
+            removed = true;
         }
     }
 

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::core_apps;
 use super::deep_link::{install_hint_for_scope, is_saved_app_visible_in_scope};
+use super::paths::AppsPaths;
 use super::plugin_apps;
 use super::registry::emit_apps_changed;
 use super::store;
@@ -195,6 +196,10 @@ pub fn load_overrides(data_dir: &Path) -> BTreeMap<String, Vec<AppScope>> {
     read_doc_unlocked(data_dir).scopes
 }
 
+pub fn load_service_overrides(svc: &ServiceContext) -> BTreeMap<String, Vec<AppScope>> {
+    load_overrides(AppsPaths::from_service(svc).root())
+}
+
 pub fn add_scope_for_slug(
     data_dir: &Path,
     slug: &str,
@@ -237,7 +242,8 @@ pub(super) fn try_install_catalog_app(
     let Some(mut saved) = find_catalog_saved_app(svc, slug) else {
         return Ok(None);
     };
-    saved.installed_scopes = add_scope_for_slug(&svc.agent_pad_data_dir, slug, resolved_scope)?;
+    let apps_paths = AppsPaths::from_service(svc);
+    saved.installed_scopes = add_scope_for_slug(apps_paths.root(), slug, resolved_scope)?;
     emit_apps_changed(svc, &saved.workspace_id);
     Ok(Some(saved))
 }
@@ -254,7 +260,8 @@ pub(super) fn try_remove_catalog_app_from_scope(
     if caller_tab_id.is_some() {
         core_apps::forbid_protected_mutation(svc, slug, "uninstall")?;
     }
-    saved.installed_scopes = remove_scope_for_slug(&svc.agent_pad_data_dir, slug, resolved_scope)?;
+    let apps_paths = AppsPaths::from_service(svc);
+    saved.installed_scopes = remove_scope_for_slug(apps_paths.root(), slug, resolved_scope)?;
     emit_apps_changed(svc, &saved.workspace_id);
     Ok(Some(saved))
 }
