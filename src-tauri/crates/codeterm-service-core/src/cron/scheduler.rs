@@ -467,6 +467,7 @@ fn fire_job_with_spawn(
                 }
             }
             crate::service::cron::emit_cron_fired(service, job_id, &run_id, &handle.tab_id);
+            service.emit_cron_changed();
         }
         Err(e) => {
             log::error!("Cron agent spawn failed: job={}, error={}", job_id, e);

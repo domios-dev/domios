@@ -17,6 +17,7 @@ export type PeerEvent =
   | { type: "chat-send-status"; data: { tab_id: string } }
   | { type: "plan-changed"; data: CommittedPlanChange }
   | { type: "plans-loaded" }
+  | { type: "cron-run-finished" }
   | { type: "mux-state-changed"; data: { generation?: number } }
   | { type: "config-changed" }
   | { type: "appearance-committed"; data: { event: string; machine: string; proposal: string | null; undo: boolean } }
@@ -160,6 +161,7 @@ function openPeerLink(
         }
       }
       if (frame.event_type === "plans-loaded") publish({ type: "plans-loaded" });
+      if (frame.event_type === "cron-run-finished") publish({ type: "cron-run-finished" });
       if (frame.event_type === "config-changed") publish({ type: "config-changed" });
       if (frame.event_type === "appearance-committed") {
         const data = frame.data as { event?: unknown; machine?: unknown; proposal?: unknown; undo?: unknown } | null;

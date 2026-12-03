@@ -3,6 +3,8 @@ import { useSyncExternalStore } from "react";
 interface CronSelection {
   cronId: string;
   workspaceId: string;
+  peerId?: string | null;
+  peerName?: string | null;
 }
 
 let selection: CronSelection | null = null;

@@ -386,7 +386,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   }, [remoteControllers, requestRemoteRefresh]);
 
   usePeerStatusRail(pairedRoster, useCallback((peerId: string, event: PeerEvent) => {
-    if (event.type === "chat-send-status" || event.type === "plan-changed" || event.type === "plans-loaded") return;
+    if (event.type === "chat-send-status" || event.type === "plan-changed" || event.type === "plans-loaded" || event.type === "cron-run-finished") return;
     if (event.type === "invalidate") { invalidatePeerInventory(peerId); markRemoteChannelsReconnecting(peerId); return; }
     if (event.type === "reconcile") { clearPeerRemoteChatFailures(peerId); resumeRemoteOutputStreams(); resumeRemoteTabEvents(peerId); }
     refreshPeerInventory(peerId);
@@ -1005,7 +1005,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       } else {
         const session = (general?.cached ? undefined : general?.sessions.find(item => item.viewerId === tabId))
           ?? (general?.availability === "online" ? peerWorkspaces?.filter(workspace => workspace.peerId === route.peerId)
-            .flatMap(workspace => workspace.tabs).find(item => !item.peerId && item.viewerId === tabId) : undefined);
+            .flatMap(workspace => [...workspace.tabs, ...(workspace.hiddenTabs ?? [])])
+            .find(item => !item.peerId && item.viewerId === tabId) : undefined);
         const viewerWorkspace = stateRef.current.workspaces.find(workspace => workspace.protected);
         if (!general || !session || !viewerWorkspace) return;
         attachRemoteTab(viewerWorkspace.id, { peer_id: route.peerId, peer_name: general.name, tabs: [] }, session.tab, session.status);

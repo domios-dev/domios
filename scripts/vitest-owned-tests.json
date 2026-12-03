@@ -1,4 +1,8 @@
 [
+  "src/lib/remoteCronModel.test.ts",
+  "src/lib/peerCrons.test.tsx",
+  "src/components/Sidebar/WorkspaceBrowseSection.crons.test.tsx",
+  "src/components/Cron/CronWorkspaceView.remote.test.tsx",
   "src/components/Apps/AppCardDrag.test.tsx",
   "src/components/SecureInput/SecureInputRequestCard.test.tsx",
   "src/components/Settings/SettingsPanel.remoteTarget.test.tsx",

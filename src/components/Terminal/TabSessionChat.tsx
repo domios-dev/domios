@@ -95,6 +95,7 @@ import { OriginProviderAvatar, OriginPluginAvatar } from "./ChatOriginAvatar";
 import { getPluginProviderMeta, pluginProviderMetaVersion, subscribePluginProviderMeta } from "../../lib/pluginProviderMeta";
 import { usePluginDisplayNameResolver } from "../../hooks/usePluginProviderMeta";
 import type { ChatOrigin } from "../../lib/chatPrefixes";
+import { openChatAutomationJob } from "../../lib/peerCrons";
 import { WatcherReadOnlyBar } from "./WatcherReadOnlyBar";
 import { ScrollToLatestButton } from "./ScrollToLatestButton";
 import { ChatSetupState, chatSetupView } from "./ChatSetupState";
@@ -552,9 +553,12 @@ function TabSessionChatBody({
     );
   }, [interruptTarget, showComposerError, composerErrorNotice, confirmStop]);
 
-  const openJobs = useLatestCallback(() => {
-    window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel: "settings:jobs" } }));
-  }, []);
+  const openJobs = useLatestCallback((origin?: Extract<ChatOrigin, { kind: "automation" }>) => {
+    void openChatAutomationJob({
+      origin, peerId: remoteChat.peerId, peerName: tab?.remote_peer_name ?? (remoteChat.peerId ? resolvePeerName(remoteChat.peerId) : null),
+      workspaceId: tab?.remote_workspace_id ?? workspaceId, teamId: tab?.remote_team_id ?? tab?.team_id ?? null, rawTabId: tab?.remote_tab_id ?? null,
+    });
+  }, [remoteChat.peerId, tab?.remote_peer_name, tab?.remote_workspace_id, tab?.remote_team_id, tab?.team_id, tab?.remote_tab_id, workspaceId, resolvePeerName]);
 
   const handleStopReminder = useLatestCallback(async (id: string) => {
     try {

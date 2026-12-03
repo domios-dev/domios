@@ -627,11 +627,28 @@ function AppInner() {
     const onOpenJob = (event: Event) => {
       if (lockedRef.current) return;
       const detail = (event as CustomEvent<OpenJobDetail>).detail;
+      if (detail?.peerId && detail.target.cronId) {
+        closePluginView();
+        setAutomationWorkspaceId(null);
+        setWorkspaceMapWorkspaceId(null);
+        canvasFocusStore.closeWorkspace();
+        canvasFocusStore.close();
+        workspaceAppsSelectionStore.close();
+        setMainView("workspace");
+        cronSelectionStore.open({
+          cronId: detail.target.cronId,
+          workspaceId: detail.workspaceId,
+          peerId: detail.peerId,
+          peerName: detail.peerName,
+        });
+        closeSidebarOnMobile();
+        return;
+      }
       if (detail?.workspaceId) openWorkspaceAutomation(detail.workspaceId, detail.target, "workspace", detail.returnTo);
     };
     window.addEventListener(OPEN_JOB_EVENT, onOpenJob);
     return () => window.removeEventListener(OPEN_JOB_EVENT, onOpenJob);
-  }, [openWorkspaceAutomation]);
+  }, [closePluginView, closeSidebarOnMobile, openWorkspaceAutomation, setMainView]);
   const openWorkspaceMap = useCallback((workspaceId: string) => {
     setAutomationWorkspaceId(null); closePluginView(); setActiveWorkspace(workspaceId);
     canvasFocusStore.closeWorkspace(); cronSelectionStore.close(); workspaceAppsSelectionStore.close();
@@ -1097,7 +1114,7 @@ function AppInner() {
           )}
           {cronSelection && mainView === "workspace" && (
             <div className="absolute inset-0" style={{ zIndex: 24 }}>
-              <CronWorkspaceView cronId={cronSelection.cronId} />
+              <CronWorkspaceView cronId={cronSelection.cronId} peerId={cronSelection.peerId} peerName={cronSelection.peerName} />
             </div>
           )}
           {state.storageUnavailable ? (
