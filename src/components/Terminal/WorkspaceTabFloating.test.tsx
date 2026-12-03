@@ -21,7 +21,8 @@ vi.mock("../../lib/bridge", () => ({
   IS_WEB: false,
 }));
 
-vi.mock("../../lib/workspaceApps", () => ({
+vi.mock("../../lib/workspaceApps", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/workspaceApps")>()),
   useAllApps: () => ({ active: [], loaded: true, loading: false }),
   useWorkspaceApps: () => ({ active: [], loaded: true, loading: false }),
   useWorkspaceAppsSelection: () => ({ activeAppId: null, activeAppWorkspaceId: null }),
@@ -135,8 +136,9 @@ function makeTab(id: string, overrides: Partial<Tab> = {}): Tab {
   } as Tab;
 }
 
-function pointerEvent(type: string, coords: { clientX: number; clientY: number }): PointerEvent {
+function pointerEvent(type: string, coords: { clientX: number; clientY: number; shiftKey?: boolean }): PointerEvent {
   return new PointerEvent(type, {
+    shiftKey: coords.shiftKey ?? false,
     bubbles: true,
     cancelable: true,
     button: 0,
@@ -595,8 +597,8 @@ describe("WorkspaceTabLayer floating and edge-snapping", () => {
 
     await act(async () => {
       headerB.dispatchEvent(pointerEvent("pointerdown", { clientX: 1000, clientY: 60 }));
-      window.dispatchEvent(pointerEvent("pointermove", { clientX: 900, clientY: 120 }));
-      window.dispatchEvent(pointerEvent("pointerup", { clientX: 900, clientY: 120 }));
+      window.dispatchEvent(pointerEvent("pointermove", { clientX: 900, clientY: 120, shiftKey: true }));
+      window.dispatchEvent(pointerEvent("pointerup", { clientX: 900, clientY: 120, shiftKey: true }));
     });
     expect(getSurfaceEntry(surfaceWindowStore.get(), tabSurface("tab-b"))?.mode).toBe("floating");
 

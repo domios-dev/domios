@@ -47,6 +47,8 @@ export const TAB_MENU_LABELS = {
   returnToFull: "Return to full tab",
   moveUpInDock: "Move up in dock",
   moveDownInDock: "Move down in dock",
+  splitRight: "Split right",
+  splitDown: "Split down",
   makeOrchestrator: "Make Orchestrator",
   makePlanner: "Make Planner",
   replaceOrchestrator: "Replace Orchestrator",
@@ -76,6 +78,7 @@ export type TabMenuAction =
   | { type: "dockRight" }
   | { type: "returnToFull" }
   | { type: "moveDocked"; direction: DockMoveDirection }
+  | { type: "split"; edge: "right" | "bottom" }
   | { type: "openDocuments" }
   | { type: "openChanges" }
   | { type: "makeOrchestrator" }
@@ -103,6 +106,8 @@ export type TabMenuGlyph =
   | "returnToFull"
   | "moveUp"
   | "moveDown"
+  | "splitRight"
+  | "splitDown"
   | "documents"
   | "changes"
   | "fork"
@@ -230,6 +235,8 @@ export interface TabMenuWindowState {
   mode: SurfaceWindowMode;
   dockedIndex?: number;
   dockedCount?: number;
+  /** Absent hides "Split right / Split down"; a string disables them and shows why. */
+  splitBlock?: string | null;
 }
 
 export interface TabMenuNarrowPanels {
@@ -451,8 +458,27 @@ export function unavailableTabMenu(
   });
 }
 
+function splitItems(block: string | null | undefined): TabMenuItemEntry[] {
+  if (block === undefined) return [];
+  return (["right", "bottom"] as const).map((edge) => ({
+    kind: "item",
+    id: `split-${edge}`,
+    testId: `tab-menu-split-${edge}`,
+    label: edge === "right" ? TAB_MENU_LABELS.splitRight : TAB_MENU_LABELS.splitDown,
+    icon: edge === "right" ? "splitRight" : "splitDown",
+    disabled: block !== null,
+    hint: block ?? undefined,
+    title: block ?? undefined,
+    action: block === null ? { type: "split", edge } : null,
+  }));
+}
+
 function windowItems(window?: TabMenuWindowState): TabMenuItemEntry[] {
   if (!window) return [];
+  return [...placementItems(window), ...splitItems(window.splitBlock)];
+}
+
+function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
   const { mode, dockedIndex, dockedCount = 0 } = window;
   if (mode === "floating") {
     return [

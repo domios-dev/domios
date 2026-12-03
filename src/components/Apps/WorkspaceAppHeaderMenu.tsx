@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Code2,
+  Columns2,
   Copy,
   ExternalLink,
   LayoutGrid,
@@ -13,6 +14,7 @@ import {
   PanelRight,
   PictureInPicture2,
   RotateCw,
+  Rows2,
   Square,
   X,
 } from "lucide-react";
@@ -26,6 +28,7 @@ import {
   type DockZone,
   type DockZonesMap,
 } from "./surfaceWindowModel";
+import type { SplitMenuState } from "./splitDropActions";
 import type { WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import type {
   FrameHealthIndicator,
@@ -35,8 +38,11 @@ import type {
 export interface BuildMoreMenuEntriesInput {
   model: WorkspaceAppMoreMenuModel;
   appId: string;
-  dockZone: DockZone;
+  /** Null for a split pane, which is in no dock zone. */
+  dockZone: DockZone | null;
   zones: DockZonesMap;
+  split?: SplitMenuState;
+  onSplit: (edge: "right" | "bottom") => void;
   agentTabs: readonly WorkspaceAppAgentTab[];
   controllerTabId: string | null;
   busyAction: string | null;
@@ -59,6 +65,8 @@ export function buildMoreMenuEntries({
   appId,
   dockZone,
   zones,
+  split,
+  onSplit,
   agentTabs,
   controllerTabId,
   busyAction,
@@ -143,6 +151,21 @@ export function buildMoreMenuEntries({
           onClick: onDockRightInDomios,
         });
         break;
+    }
+  }
+
+  if (split) {
+    for (const edge of ["right", "bottom"] as const) {
+      const reason = split[edge];
+      entries.push({
+        label: edge === "right" ? "Split right" : "Split down",
+        icon: edge === "right" ? <Columns2 size={14} aria-hidden="true" /> : <Rows2 size={14} aria-hidden="true" />,
+        disabled: reason !== null,
+        description: reason ?? undefined,
+        title: reason ?? undefined,
+        "data-testid": `app-menu-split-${edge}-${appId}`,
+        onClick: reason === null ? () => onSplit(edge) : undefined,
+      });
     }
   }
 

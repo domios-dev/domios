@@ -17,7 +17,6 @@ import {
   resetZoneTrackSize,
   resizeCrossJunctionTracks,
   resizeZoneDivider,
-  revealDockedSurface,
   serializePersistedDockLayout,
   setActiveWorkspace,
   setSurfaceHiddenInDock,
@@ -32,6 +31,7 @@ import {
   type ShellBounds,
   type SurfaceWindowState,
 } from "./surfaceWindowModel";
+import { revealDockedSurface } from "./splitWindowModel";
 import { resolveEdgeSnap } from "./workspaceAppEdgeSnapModel";
 
 function assertExactTiling(

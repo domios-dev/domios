@@ -77,9 +77,9 @@ function dockContextFromState(
 
 describe("workspaceAppEdgeSnapModel", () => {
   it("resolves dock zones using the host shell rect (not window width) and computes exact slot preview rects", () => {
-    // Shell right edge is 260 + 1020 = 1280, right zone starts at 1280 - 72 = 1208.
+    // Shell right edge is 260 + 1020 = 1280, right zone starts at 1280 - 32 = 1248.
     const justOutside = resolveEdgeSnap({
-      pointer: { x: 1207, y: 300 },
+      pointer: { x: 1247, y: 300 },
       windowRect: CENTER_WINDOW,
       shellRect: OFFSET_SHELL,
       dock: EMPTY_DOCK,
@@ -88,7 +88,7 @@ describe("workspaceAppEdgeSnapModel", () => {
 
     // Empty right dock -> full shell height at default rightColWidth (400 at 1280w).
     const emptySnap = resolveEdgeSnap({
-      pointer: { x: 1240, y: 200 },
+      pointer: { x: 1260, y: 200 },
       windowRect: CENTER_WINDOW,
       shellRect: OFFSET_SHELL,
       dock: EMPTY_DOCK,
@@ -113,7 +113,7 @@ describe("workspaceAppEdgeSnapModel", () => {
     const expectedSlotHeight = Math.round((762 - DOCK_DIVIDER_SIZE) * 0.5);
 
     const topSnap = resolveEdgeSnap({
-      pointer: { x: 1240, y: 160 },
+      pointer: { x: 1260, y: 160 },
       windowRect: CENTER_WINDOW,
       shellRect: OFFSET_SHELL,
       dock: oneDocked,
@@ -132,7 +132,7 @@ describe("workspaceAppEdgeSnapModel", () => {
     });
 
     const bottomSnap = resolveEdgeSnap({
-      pointer: { x: 1240, y: 620 },
+      pointer: { x: 1260, y: 620 },
       windowRect: CENTER_WINDOW,
       shellRect: OFFSET_SHELL,
       dock: oneDocked,
@@ -150,7 +150,7 @@ describe("workspaceAppEdgeSnapModel", () => {
     // Shell ends at x = 1000 even if window.innerWidth were 1400.
     const narrowShell: ShellBounds = { left: 200, top: 40, width: 800, height: 700 };
     const snap = resolveEdgeSnap({
-      pointer: { x: 960, y: 300 },
+      pointer: { x: 980, y: 300 },
       windowRect: { x: 400, y: 180, width: 420, height: 340 },
       shellRect: narrowShell,
       dock: EMPTY_DOCK,
@@ -191,7 +191,7 @@ describe("workspaceAppEdgeSnapModel", () => {
     }
 
     const bottomDock = resolveEdgeSnap({
-      pointer: { x: 640, y: 760 },
+      pointer: { x: 640, y: 780 },
       windowRect: { x: 520, y: 410, width: 460, height: 380 },
       shellRect: OFFSET_SHELL,
       dock: EMPTY_DOCK,
@@ -294,7 +294,7 @@ describe("workspaceAppEdgeSnapModel", () => {
 
   it("detects Chrome-style tear-off only past Domios window bounds when native desktop windows are supported", () => {
     const vp = { width: 1280, height: 800 };
-    expect(shouldTearOffToDetachedWindow({ pointer: { x: 1240, y: 200 }, viewport: vp, nativeWindowsSupported: true })).toBe(false);
+    expect(shouldTearOffToDetachedWindow({ pointer: { x: 1260, y: 200 }, viewport: vp, nativeWindowsSupported: true })).toBe(false);
     expect(shouldTearOffToDetachedWindow({ pointer: { x: 1320, y: 200 }, viewport: vp, nativeWindowsSupported: true })).toBe(true);
     expect(shouldTearOffToDetachedWindow({ pointer: { x: -40, y: 200 }, viewport: vp, nativeWindowsSupported: true })).toBe(true);
     expect(shouldTearOffToDetachedWindow({ pointer: { x: 400, y: -40 }, viewport: vp, nativeWindowsSupported: true })).toBe(true);
@@ -477,7 +477,7 @@ describe("workspaceAppEdgeSnapModel", () => {
 
     // Past sidebarRight + 8px enters content stage with snap preview.
     const inContent = resolveAppSidebarDragOut({
-      pointer: { x: 1240, y: 240 },
+      pointer: { x: 1260, y: 240 },
       prevPointer: { x: 900, y: 240 },
       sidebarRight,
       shellRect: OFFSET_SHELL,
@@ -497,7 +497,7 @@ describe("workspaceAppEdgeSnapModel", () => {
     // Maximized at right screen edge arms tear-off.
     const armed = resolveAppSidebarDragOut({
       pointer: { x: 1278, y: 240 },
-      prevPointer: { x: 1240, y: 240 },
+      prevPointer: { x: 1260, y: 240 },
       sidebarRight,
       shellRect: OFFSET_SHELL,
       viewport: vp,
@@ -967,7 +967,7 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
 
   it("retains an active snap ghost while the pointer stays inside its preview rect and clears once outside", () => {
     const armedDetached = resolveEdgeSnap({
-      pointer: { x: 1240, y: 300 },
+      pointer: { x: 1260, y: 300 },
       windowRect: { x: 960, y: 200, width: 500, height: 420 },
       shellRect: OFFSET_SHELL,
       dock: EMPTY_DOCK,

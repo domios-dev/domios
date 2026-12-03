@@ -70,7 +70,7 @@ describe("split tree operations", () => {
   it("resizes a divider and clamps at the minimum pane width", () => {
     const { dividers } = solveSplitLayout(rightOfMain(), AREA);
     const [divider] = dividers;
-    const squeezed = resizeSplit(rightOfMain(), divider.path, 0, 5000, divider.usableSpan);
+    const squeezed = resizeSplit(rightOfMain(), divider.beforeKey, divider.afterKey, 5000, divider.usableSpan);
     expect(solveSplitLayout(squeezed, AREA).leafRects.get("a")?.width).toBe(SPLIT_MIN_PANE_WIDTH);
   });
 

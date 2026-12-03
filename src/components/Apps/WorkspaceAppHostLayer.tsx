@@ -22,6 +22,9 @@ import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceA
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
 import { WorkspaceAppDragCardOverlay } from "./WorkspaceAppDragCardOverlay";
 import { DockDividers } from "./DockDividers";
+import { SplitDividers } from "./SplitDividers";
+import { splitKeys } from "./splitTreeModel";
+import { useSplitRevealFallback } from "./useSplitRevealFallback";
 import { ensureMainWindowMetricsSubscribed } from "./mainWindowMetrics";
 import { useWorkspaceAppDetachedBridge } from "./useWorkspaceAppDetachedBridge";
 import { useWorkspaceAppFocus } from "./useWorkspaceAppFocus";
@@ -637,6 +640,13 @@ export function WorkspaceAppHostLayer({
         }
       }
     }
+    for (const key of splitKeys(windowState.zones.split)) {
+      const entry = windowState.entries[key];
+      if (entry?.mode !== "docked") continue;
+      if (entry.surfaceKind === "app" ? activeAppsById.has(entry.surfaceId) : Boolean(tabs[entry.surfaceId])) {
+        set.add(key);
+      }
+    }
     return set;
   }, [activeAppsById, mainView, navigationReady, tabs, windowState.entries, windowState.zones]);
 
@@ -652,9 +662,12 @@ export function WorkspaceAppHostLayer({
       sidebarWidth: sidebarWidthRef.current,
       viewport: currentViewport(),
       movingKey,
+      splitEnabled: splitEnabledRef.current,
     }),
     [],
   );
+  const splitEnabledRef = useRef(false);
+  splitEnabledRef.current = navigationReady && mainView === "workspace";
 
   useEffect(() => {
     ensureMainWindowMetricsSubscribed();
@@ -771,6 +784,20 @@ export function WorkspaceAppHostLayer({
       workspaceAppsSelectionStore.closeApp(app.app_id, ownerPeer ?? undefined);
     }
   }, []);
+
+  useSplitRevealFallback({
+    ready: navigationReady && mainView === "workspace",
+    windowState,
+    layout: dockLayout,
+    liveKeys: liveDockedKeys,
+    openAsMain: useCallback(
+      (appId: string) => {
+        const app = activeAppsById.get(appId);
+        if (app) handleModeChange(app, "full");
+      },
+      [activeAppsById, handleModeChange],
+    ),
+  });
 
   const handleDockToZone = useCallback(
     (app: ActiveAppInstance, zone: DockZone, insertIndex?: number) => {
@@ -921,6 +948,14 @@ export function WorkspaceAppHostLayer({
     ? dockLayout.effectiveSizes.bottomRowHeight + DOCK_DIVIDER_SIZE
     : 0;
 
+  const { centerRect, mainRect } = dockLayout;
+  const mainMargins = {
+    left: mainRect.left - centerRect.left,
+    top: mainRect.top - centerRect.top,
+    right: reserveRightPx + (centerRect.left + centerRect.width) - (mainRect.left + mainRect.width),
+    bottom: reserveBottomPx + (centerRect.top + centerRect.height) - (mainRect.top + mainRect.height),
+  };
+
   return (
     <SurfaceHostShellContext.Provider value={hostShellContextValue}>
       <div
@@ -960,10 +995,12 @@ export function WorkspaceAppHostLayer({
               <div
                 className="workspace-app-host-main"
                 style={
-                  hasAnyVisibleDockZone
+                  hasAnyVisibleDockZone || dockLayout.splitDividers.length > 0
                     ? {
-                        marginRight: reserveRightPx > 0 ? `${reserveRightPx}px` : undefined,
-                        marginBottom: reserveBottomPx > 0 ? `${reserveBottomPx}px` : undefined,
+                        marginLeft: mainMargins.left > 0 ? `${mainMargins.left}px` : undefined,
+                        marginTop: mainMargins.top > 0 ? `${mainMargins.top}px` : undefined,
+                        marginRight: mainMargins.right > 0 ? `${mainMargins.right}px` : undefined,
+                        marginBottom: mainMargins.bottom > 0 ? `${mainMargins.bottom}px` : undefined,
                       }
                     : undefined
                 }
@@ -1001,6 +1038,7 @@ export function WorkspaceAppHostLayer({
           onCrossPointerDown={handleCrossPointerDown}
         />
 
+        <SplitDividers dividers={dockLayout.splitDividers} />
         <HostSnapPreviewOverlay />
         <WorkspaceAppDragCardOverlay />
 

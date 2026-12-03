@@ -16,6 +16,7 @@ import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { saveRememberedLiveTranscriptRect } from "../Terminal/liveTranscriptWindowModel";
 import { detachedAppDragStore } from "./detachedAppDragStore";
 import { pointerScreenPoint, readMainWindowScreenMetrics } from "./mainWindowMetrics";
+import { commitSplitDrop, dragSplits } from "./splitDropActions";
 import { markAppCardArrival } from "./useAppCardDropAnimation";
 import { inWindowAppDragCardStore } from "./WorkspaceAppDragCardOverlay";
 import {
@@ -34,6 +35,7 @@ import {
 } from "./workspaceAppEdgeSnapModel";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
 import {
+  appSurface,
   clampFloatingRectForAnchor,
   DEFAULT_VIEWPORT,
   FLOATING_VIEWPORT_MARGIN,
@@ -464,6 +466,7 @@ export function useWorkspaceAppHeaderDrag({
           dock: readLiveDockContext(),
           source: "floating",
           activeSnap,
+          split: dragSplits(startsFloating, moveEvent.shiftKey),
         });
         activeSnap = snap;
         onSnapPreviewChange(snap);
@@ -559,10 +562,13 @@ export function useWorkspaceAppHeaderDrag({
               dock: readLiveDockContext(),
               source: "floating",
               activeSnap: priorSnap,
+              split: dragSplits(startsFloating, endEvent.shiftKey),
             })
           : NO_SNAP;
 
-        if (snap.kind === "dock") {
+        if (snap.kind === "split") {
+          commitSplitDrop(appSurface(appRef.current.app_id), appRef.current.workspace_id, snap);
+        } else if (snap.kind === "dock") {
           if (!snap.full) {
             onDockToZone(appRef.current, snap.zone, snap.insertIndex);
           } else {

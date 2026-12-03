@@ -511,7 +511,7 @@ export function processDetachedWindowDragEvent(
         activeSnap: priorSnap,
       })
     : NO_SNAP;
-  if (snap.kind === "none") return;
+  if (snap.kind === "none" || snap.kind === "split") return;
   if (snap.kind === "dock" && snap.full) return;
 
   const wsId =

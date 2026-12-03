@@ -38,6 +38,7 @@ import {
   type OuterDividerTrack,
   type UndockTarget,
 } from "./dockZoneModel";
+import { MAIN_LEAF, removeSplitLeaf, splitKeys } from "./splitTreeModel";
 import {
   hasAnyZoneContent,
   resolvePersistedSurfaceRef,
@@ -240,6 +241,8 @@ function removeKeyFromZones(zones: DockZonesMap, key: string): {
       hidden: z.hidden.filter((id) => id !== key),
     };
   }
+  const split = removeSplitLeaf((next ?? zones).split, key);
+  if (split !== zones.split) next = { ...(next ?? zones), split };
   return { zones: next ?? zones, removedFrom };
 }
 
@@ -337,6 +340,23 @@ export function createInitialWindowState(
           openedAt: order.length > 0 ? openedSeed++ : 0,
         };
       }
+      let split = wsLayout.split ?? wsZones.split;
+      for (const key of splitKeys(split)) {
+        if (key === MAIN_LEAF) continue;
+        if (seenInWs.has(key)) {
+          split = removeSplitLeaf(split, key);
+        } else if (!entries[key]) {
+          entries[key] = buildSurfaceEntry({
+            surface: parseSurfaceKey(key),
+            workspaceId: wsId === DEFAULT_WORKSPACE_KEY ? "" : wsId,
+            mode: "docked",
+            floating: { ...defaultFloatingRect(viewport, 0), zIndex: FLOATING_BASE_Z_INDEX },
+            edgeAnchor: null,
+            updatedAt: 0,
+          });
+        }
+      }
+      wsZones.split = split;
       zonesByWorkspace[wsId] = wsZones;
     }
   }
@@ -441,6 +461,7 @@ export function dockSurface(
   });
 
   const nextZones = cloneDockZones(state.zones);
+  nextZones.split = removeSplitLeaf(nextZones.split, key);
   const prevVisibleCount =
     nextZones[zone].order.filter((k) => !nextZones[zone].hidden.includes(k)).length;
 
@@ -587,24 +608,6 @@ export function setSurfaceHiddenInDock(
     zones: nextZones,
     zonesByWorkspace: syncActiveZonesIntoMap(state, nextZones),
   };
-}
-
-export function revealDockedSurface(
-  state: SurfaceWindowState,
-  surface: SurfaceRef,
-  now?: number,
-): SurfaceWindowState {
-  const entry = state.entries[surfaceKey(surface)];
-  if (entry?.mode !== "docked") return state;
-  const next = setSurfaceHiddenInDock(state, surface, false, now);
-  // The owning workspace's saved zones load only after the host switches to it.
-  const wsKey = workspaceSlotKey(entry.workspaceId);
-  const saved = next.zonesByWorkspace[wsKey];
-  if (!saved || wsKey === workspaceSlotKey(next.activeWorkspaceId)) return next;
-  const view = { ...next, activeWorkspaceId: entry.workspaceId, zones: saved };
-  const revealed = setSurfaceHiddenInDock(view, surface, false, now);
-  if (revealed === view) return next;
-  return { ...next, zonesByWorkspace: { ...next.zonesByWorkspace, [wsKey]: revealed.zones } };
 }
 
 export function toggleSurfaceHiddenInDock(
@@ -1097,6 +1100,9 @@ function pruneKeysFromZonesMap(zones: DockZonesMap, removed: ReadonlySet<string>
       hidden: z.hidden.filter((k) => !removed.has(k)),
     };
   }
+  let split = zones.split;
+  for (const key of removed) split = removeSplitLeaf(split, key);
+  if (split !== zones.split) next = { ...(next ?? zones), split };
   return next ?? zones;
 }
 

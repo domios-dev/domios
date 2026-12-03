@@ -55,6 +55,7 @@ export function splitBlockReason(
   edge: SplitEdge,
   liveKeys?: ReadonlySet<string>,
 ): SplitDropBlock | null {
+  if (insertSplitLeaf(tree, targetKey, key, edge) === tree) return "max-panes";
   const visible = solveSplitLayout(tree, area, liveKeys).tree;
   const next = insertSplitLeaf(visible, targetKey, key, edge);
   if (next === visible) return "max-panes";
@@ -86,7 +87,7 @@ export function computeSplitDrop(input: {
   const targetRect = current.leafRects.get(drop.targetKey);
   if (!targetRect) return null;
   if (drop.region === "center") return { ...drop, previewRect: targetRect };
-  if (splitBlockReason(current.tree, area, drop.targetKey, movingKey, drop.region)) return null;
+  if (splitBlockReason(tree, area, drop.targetKey, movingKey, drop.region, liveKeys)) return null;
   const nextLive = liveKeys ? new Set([...liveKeys, movingKey, MAIN_LEAF]) : undefined;
   const next = solveSplitLayout(insertSplitLeaf(current.tree, drop.targetKey, movingKey, drop.region), area, nextLive);
   const previewRect = next.leafRects.get(movingKey);

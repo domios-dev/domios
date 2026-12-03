@@ -22,6 +22,8 @@ import {
   type SurfaceKind,
   type ViewportSize,
 } from "./workspaceAppWindowModel";
+import { computeSplitDrop } from "./splitDropModel";
+import { MAIN_LEAF, type SplitDropRegion } from "./splitTreeModel";
 
 export {
   computeFlushFloatingRect,
@@ -51,6 +53,8 @@ export interface DockSnapContext {
   sidebarWidth: number;
   viewport: ViewportSize;
   movingKey: string;
+  /** False when the main area is not on screen, so there is nothing to split. */
+  splitEnabled?: boolean;
 }
 
 export type EdgeSnapResult =
@@ -60,6 +64,12 @@ export type EdgeSnapResult =
       zone: DockZone;
       insertIndex: number;
       full: boolean;
+      previewRect: SnapPreviewRect;
+    }
+  | {
+      kind: "split";
+      targetKey: string;
+      region: SplitDropRegion;
       previewRect: SnapPreviewRect;
     }
   | {
@@ -193,6 +203,27 @@ function buildDockSnapResult(
   };
 }
 
+/** Undefined when the pointer is outside the centre cell; "none" when it is inside but cannot drop. */
+function resolveSplitSnap(
+  pointer: SnapPointer,
+  shellRect: ShellBounds,
+  dock: DockSnapContext,
+  activeSnap: EdgeSnapResult | null | undefined,
+): EdgeSnapResult | undefined {
+  const { centerRect } = solveDockLayout({ shell: shellRect, ...dock });
+  const area = { ...centerRect, left: shellRect.left + centerRect.left, top: shellRect.top + centerRect.top };
+  if (!isPointInsideRect(pointer, area)) return undefined;
+  const drop = computeSplitDrop({
+    pointer,
+    tree: dock.zones.split,
+    area,
+    movingKey: dock.movingKey,
+    liveKeys: new Set([...dock.liveKeys, MAIN_LEAF]),
+    previous: activeSnap?.kind === "split" ? activeSnap : null,
+  });
+  return drop ? { kind: "split", ...drop } : { kind: "none" };
+}
+
 export function resolveEdgeSnap(input: {
   pointer: SnapPointer;
   windowRect: FloatingAppRect;
@@ -200,6 +231,8 @@ export function resolveEdgeSnap(input: {
   dock: DockSnapContext;
   source?: EdgeSnapSource;
   activeSnap?: EdgeSnapResult | null;
+  /** This gesture may split the main area (see `dragSplits`). */
+  split?: boolean;
 }): EdgeSnapResult {
   const { pointer, windowRect, shellRect, dock, source = "floating", activeSnap } = input;
   if (
@@ -230,7 +263,7 @@ export function resolveEdgeSnap(input: {
 
   const edgeSlack = source === "detached" ? DETACHED_OUTER_MARGIN_PX : 24;
 
-  // 1. Bottom-right corner: 120x120 square wins overlap between Right and Bottom bands (Iris §5).
+  // 1. Bottom-right corner: the corner square wins overlap between Right and Bottom bands (Iris §5).
   const inCornerBand =
     pointer.x >= shellRight - CORNER_SNAP_SIZE_PX &&
     pointer.x <= shellRight + edgeSlack &&
@@ -240,7 +273,7 @@ export function resolveEdgeSnap(input: {
     return buildDockSnapResult(pointer, shellRect, dock, "bottom-right");
   }
 
-  // 2. Top: 72px band under Titlebar spanning sidebar + main + right column.
+  // 2. Top: edge band under Titlebar spanning sidebar + main + right column.
   const inTopBand =
     pointer.y >= shellRect.top - edgeSlack &&
     pointer.y <= shellRect.top + DOCK_SNAP_BAND_PX &&
@@ -250,7 +283,7 @@ export function resolveEdgeSnap(input: {
     return buildDockSnapResult(pointer, shellRect, dock, "top");
   }
 
-  // 3. Right: 72px band at the shell's right edge.
+  // 3. Right: edge band at the shell's right edge.
   const inRightBand =
     pointer.x >= shellRight - DOCK_SNAP_BAND_PX &&
     pointer.x <= shellRight + edgeSlack &&
@@ -260,7 +293,7 @@ export function resolveEdgeSnap(input: {
     return buildDockSnapResult(pointer, shellRect, dock, "right");
   }
 
-  // 4. Bottom: 72px band at the bottom under Main.
+  // 4. Bottom: edge band at the bottom under Main.
   const inBottomBand =
     pointer.y >= shellBottom - DOCK_SNAP_BAND_PX &&
     pointer.y <= shellBottom + edgeSlack &&
@@ -268,6 +301,11 @@ export function resolveEdgeSnap(input: {
     pointer.x <= shellRight + edgeSlack;
   if (inBottomBand) {
     return buildDockSnapResult(pointer, shellRect, dock, "bottom");
+  }
+
+  if (input.split && dock.splitEnabled && source === "floating") {
+    const split = resolveSplitSnap(pointer, shellRect, dock, activeSnap);
+    if (split) return split;
   }
 
   // Keep active dock snap while pointer stays inside its preview rect (hysteresis).
@@ -316,6 +354,16 @@ export function edgeSnapResultsEqual(a: EdgeSnapResult, b: EdgeSnapResult): bool
       a.zone === b.zone &&
       a.insertIndex === b.insertIndex &&
       a.full === b.full &&
+      a.previewRect.left === b.previewRect.left &&
+      a.previewRect.top === b.previewRect.top &&
+      a.previewRect.width === b.previewRect.width &&
+      a.previewRect.height === b.previewRect.height
+    );
+  }
+  if (a.kind === "split" && b.kind === "split") {
+    return (
+      a.targetKey === b.targetKey &&
+      a.region === b.region &&
       a.previewRect.left === b.previewRect.left &&
       a.previewRect.top === b.previewRect.top &&
       a.previewRect.width === b.previewRect.width &&
@@ -493,6 +541,7 @@ export function resolveAppSidebarDragOut(input: {
   activeSnap?: EdgeSnapResult | null;
   floatingSize?: { width: number; height: number };
   grabOffset?: { x: number; y: number };
+  split?: boolean;
 }): AppSidebarDragOutResolution {
   const { pointer, sidebarRight, shellRect, viewport, dock } = input;
   if (
@@ -563,6 +612,7 @@ export function resolveAppSidebarDragOut(input: {
     dock,
     source: "floating",
     activeSnap: input.activeSnap,
+    split: input.split,
   });
   return { stage: "content", snap, floatingRect };
 }

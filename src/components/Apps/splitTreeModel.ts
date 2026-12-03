@@ -35,9 +35,9 @@ export interface SplitRect {
 
 export interface SplitDividerSpec {
   id: string;
-  /** Child indexes from the root to the branch that owns this divider. */
-  path: number[];
-  dividerIndex: number;
+  /** A leaf on each side; they identify the divider in the saved tree even when panes are hidden. */
+  beforeKey: string;
+  afterKey: string;
   orientation: "horizontal" | "vertical";
   rect: SplitRect;
   /** Pixels shared by all children of the owning branch, dividers excluded. */
@@ -203,7 +203,7 @@ function distribute(ratios: readonly number[], mins: readonly number[], usable: 
   return spans;
 }
 
-function place(node: SplitNode, rect: SplitRect, path: number[], out: SplitLayout): void {
+function place(node: SplitNode, rect: SplitRect, out: SplitLayout): void {
   if (node.type === "leaf") {
     out.leafRects.set(node.key, rect);
     return;
@@ -222,13 +222,15 @@ function place(node: SplitNode, rect: SplitRect, path: number[], out: SplitLayou
     const childRect = row
       ? { left: cursor, top: rect.top, width: size, height: rect.height }
       : { left: rect.left, top: cursor, width: rect.width, height: size };
-    place(child, childRect, [...path, i], out);
+    place(child, childRect, out);
     cursor += size;
     if (i === count - 1) return;
+    const beforeKey = splitKeys(child)[0];
+    const afterKey = splitKeys(node.children[i + 1])[0];
     out.dividers.push({
-      id: `split-${[...path, i].join("-")}`,
-      path,
-      dividerIndex: i,
+      id: `split-${beforeKey}-${afterKey}`,
+      beforeKey,
+      afterKey,
       orientation: row ? "vertical" : "horizontal",
       rect: row
         ? { left: cursor, top: rect.top, width: SPLIT_DIVIDER_SIZE, height: rect.height }
@@ -260,40 +262,49 @@ export function solveSplitLayout(
     visible = removeSplitLeaf(visible, newest.key);
   }
   const out: SplitLayout = { leafRects: new Map(), dividers: [], autoHiddenKeys };
-  place(visible, rect, [], out);
+  place(visible, rect, out);
   return { ...out, tree: visible };
 }
 
-/** Moves the divider identified by the keys on both sides, so it works on the unpruned tree. */
+/** Moves the divider between the subtrees holding `beforeKey` and `afterKey`. */
 export function resizeSplit(
   tree: SplitNode,
-  path: readonly number[],
-  dividerIndex: number,
+  beforeKey: string,
+  afterKey: string,
   deltaPx: number,
   usableSpan: number,
 ): SplitNode {
   if (tree.type === "leaf") return tree;
-  if (path.length > 0) {
-    const [head, ...rest] = path;
-    if (!tree.children[head]) return tree;
-    const children = tree.children.map((child, i) =>
-      i === head ? resizeSplit(child, rest, dividerIndex, deltaPx, usableSpan) : child,
-    );
-    return children[head] === tree.children[head] ? tree : { ...tree, children };
+  const first = tree.children.findIndex((child) => hasSplitKey(child, beforeKey));
+  const second = tree.children.findIndex((child) => hasSplitKey(child, afterKey));
+  if (first < 0 || second < 0) return tree;
+  if (first === second) {
+    const child = resizeSplit(tree.children[first], beforeKey, afterKey, deltaPx, usableSpan);
+    if (child === tree.children[first]) return tree;
+    return { ...tree, children: tree.children.map((c, i) => (i === first ? child : c)) };
   }
-  if (dividerIndex < 0 || dividerIndex >= tree.children.length - 1) return tree;
   const usable = Math.max(1, finiteOr(usableSpan, 1));
   const axis = tree.dir === "row" ? "width" : "height";
   const ratios = normalizeRatios(tree.ratios, tree.children.length);
-  const pair = ratios[dividerIndex] + ratios[dividerIndex + 1];
-  const minFirst = Math.min(pair / 2, splitMinSize(tree.children[dividerIndex])[axis] / usable);
-  const minSecond = Math.min(pair / 2, splitMinSize(tree.children[dividerIndex + 1])[axis] / usable);
-  const first = Math.max(minFirst, Math.min(pair - minSecond, ratios[dividerIndex] + finiteOr(deltaPx, 0) / usable));
-  if (Math.abs(first - ratios[dividerIndex]) < 1e-9) return tree;
+  const pair = ratios[first] + ratios[second];
+  const minFirst = Math.min(pair / 2, splitMinSize(tree.children[first])[axis] / usable);
+  const minSecond = Math.min(pair / 2, splitMinSize(tree.children[second])[axis] / usable);
+  const size = Math.max(minFirst, Math.min(pair - minSecond, ratios[first] + finiteOr(deltaPx, 0) / usable));
+  if (Math.abs(size - ratios[first]) < 1e-9) return tree;
   const next = [...ratios];
-  next[dividerIndex] = first;
-  next[dividerIndex + 1] = pair - first;
+  next[first] = size;
+  next[second] = pair - size;
   return { ...tree, ratios: next };
+}
+
+/** Makes `key` the last pane to be hidden when space runs out: another pane gives way instead. */
+export function prioritizeSplitLeaf(tree: SplitNode, key: string): SplitNode {
+  if (key === MAIN_LEAF || !hasSplitKey(tree, key)) return tree;
+  const others = splitLeaves(tree).filter((leaf) => leaf.key !== key && leaf.key !== MAIN_LEAF);
+  if (others.length === 0) return tree;
+  const seq = Math.min(...others.map((leaf) => leaf.seq)) - 1;
+  const current = splitLeaves(tree).find((leaf) => leaf.key === key)!.seq;
+  return current <= seq ? tree : mapLeaf(tree, key, (leaf) => ({ ...leaf, seq }));
 }
 
 /** Parses untrusted persisted data; returns null for anything without at least one pinned pane. */

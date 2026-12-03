@@ -29,6 +29,7 @@ import {
   type EdgeSnapResult,
 } from "../Apps/workspaceAppEdgeSnapModel";
 import { surfaceWindowStore } from "../Apps/workspaceAppWindowStore";
+import { commitSplitDrop, dragSplits } from "../Apps/splitDropActions";
 
 const KEYBOARD_STEP_PX = 24;
 const NO_SNAP: EdgeSnapResult = { kind: "none" };
@@ -269,6 +270,7 @@ export function useTabWindowDrag({
           dock: readLiveDockContext(),
           source: "floating",
           activeSnap: hadExitedRightDockZone ? activeSnap : NO_SNAP,
+          split: dragSplits(startsFloating, moveEvent.shiftKey),
         });
         activeSnap = snap;
         onSnapPreviewChange(snap);
@@ -308,10 +310,13 @@ export function useTabWindowDrag({
               dock: readLiveDockContext(),
               source: "floating",
               activeSnap: hadExitedRightDockZone ? priorSnap : NO_SNAP,
+              split: dragSplits(startsFloating, endEvent.shiftKey),
             })
           : NO_SNAP;
 
-        if (snap.kind === "dock" && !snap.full) {
+        if (snap.kind === "split") {
+          commitSplitDrop(surface, workspaceId, snap);
+        } else if (snap.kind === "dock" && !snap.full) {
           onDockToZone(snap.zone, snap.insertIndex);
         } else if (snap.kind === "stick") {
           onStickFloating(snap.rect, snap.anchor);
