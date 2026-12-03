@@ -46,7 +46,7 @@ export type MoreMenuWindowAction =
   | { id: "move-to"; label: "Move to" }
   | { id: "open-as-tab"; label: "Open as tab" }
   | { id: "pop-out"; label: "Pop out" }
-  | { id: "close"; label: "Close"; title: "Close panel" }
+  | { id: "close"; label: "Close panel" | "Close"; title: "Close panel" }
   | { id: "dock-right-in-domios"; label: "Dock right in Domios" };
 
 export type MoreMenuAppAction =
@@ -96,7 +96,7 @@ export function buildWorkspaceAppMoreMenuModel(
     if (input.showPopOut) {
       windowGroup.push({ id: "pop-out", label: "Pop out" });
     }
-    windowGroup.push({ id: "close", label: "Close", title: "Close panel" });
+    windowGroup.push({ id: "close", label: "Close panel", title: "Close panel" });
   } else if (input.mode === "floating") {
     if (input.showPopOut) {
       windowGroup.push({ id: "pop-out", label: "Pop out" });

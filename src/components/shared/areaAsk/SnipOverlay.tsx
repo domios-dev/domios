@@ -17,6 +17,8 @@ export interface SnipOverlayProps {
   pageRect?(start: AreaPoint, end: AreaPoint): AreaRect | null;
   /** One-line guidance shown before the drag begins. */
   hint?: string;
+  /** Shorter guidance shown when the overlay frame width is narrow (< 480px). */
+  compactHint?: string;
   /** Optional inline cancel button label rendered inside the hint chip. */
   cancelLabel?: string;
   /** Minimum selection side in logical coordinates. */
@@ -32,11 +34,14 @@ interface Drag {
   end: AreaPoint;
 }
 
+const COMPACT_HINT_WIDTH_PX = 480;
+
 /** Client-side only: sits above the host surface or app frame without sending input into it. */
 export function SnipOverlay({
   drawRect,
   pageRect,
   hint = SNIP_HINT,
+  compactHint,
   cancelLabel,
   minSide = SNIP_MIN_SIDE,
   onFinish,
@@ -46,10 +51,30 @@ export function SnipOverlay({
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
   const [drag, setDrag] = useState<Drag | null>(null);
+  const [isCompact, setIsCompact] = useState(false);
 
   useEffect(() => {
     ref.current?.focus({ preventScroll: true });
   }, []);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !compactHint) {
+      setIsCompact(false);
+      return;
+    }
+    const update = (width: number) => setIsCompact(width > 0 && width < COMPACT_HINT_WIDTH_PX);
+    update(el.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      update(entry ? entry.contentRect.width : el.getBoundingClientRect().width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [compactHint]);
+
+  const activeHint = isCompact && compactHint ? compactHint : hint;
 
   useEffect(() => {
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -137,7 +162,7 @@ export function SnipOverlay({
       ref={ref}
       role="application"
       aria-roledescription="area selection"
-      aria-label={hint}
+      aria-label={activeHint}
       tabIndex={0}
       data-testid="surface-snip"
       data-dragging={selection ? "true" : undefined}
@@ -154,7 +179,7 @@ export function SnipOverlay({
         </div>
       ) : cancelLabel ? (
         <div className="ct-surface-snip__hint is-interactive" data-testid="surface-snip-hint">
-          <span>{hint}</span>
+          <span>{activeHint}</span>
           <span className="ct-surface-snip__hint-sep" aria-hidden="true">·</span>
           <button
             type="button"
@@ -170,7 +195,7 @@ export function SnipOverlay({
           </button>
         </div>
       ) : (
-        <p className="ct-surface-snip__hint" data-testid="surface-snip-hint">{hint}</p>
+        <p className="ct-surface-snip__hint" data-testid="surface-snip-hint">{activeHint}</p>
       )}
     </div>
   );

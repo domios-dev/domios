@@ -6,6 +6,7 @@ import type { WorkspaceAppAreaAskState } from "./useWorkspaceAppAreaAsk";
 import { appAskButtonLabel, appAskContextLine } from "./workspaceAppAskModel";
 
 export const APP_AREA_ASK_CHIP_HINT = "Drag to select an area";
+export const APP_AREA_ASK_CHIP_HINT_COMPACT = "Select an area";
 
 export interface WorkspaceAppAskButtonProps {
   ask: WorkspaceAppAreaAskState;
@@ -52,6 +53,7 @@ export function WorkspaceAppAreaAskLayer({ app, ask, onError }: WorkspaceAppArea
     return (
       <SnipOverlay
         hint={APP_AREA_ASK_CHIP_HINT}
+        compactHint={APP_AREA_ASK_CHIP_HINT_COMPACT}
         cancelLabel="Cancel"
         onFinish={ask.handleSnipFinish}
         onCancel={() => ask.cancelAsk({ restoreFocus: true })}

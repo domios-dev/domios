@@ -144,11 +144,11 @@ describe("workspaceAppChromeModel", () => {
         "Float",
         "Open as tab",
         "Pop out",
-        "Close",
+        "Close panel",
       ]);
       expect(dockedMenu.windowGroup.find((item) => item.id === "close")).toEqual({
         id: "close",
-        label: "Close",
+        label: "Close panel",
         title: "Close panel",
       });
 
