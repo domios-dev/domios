@@ -86,11 +86,11 @@ pub enum CanvasAction {
         /// Tab ID when --scope tab (defaults to the calling tab)
         #[arg(long, value_name = "ID")]
         tab: Option<String>,
-        /// Launch or focus the Canvas app on the created board
+        /// Show the created board in your existing Canvas app (launches one only if none runs in that scope)
         #[arg(long)]
         open: bool,
     },
-    /// Launch or focus the Canvas app, optionally opening a specific board
+    /// Show a board in your existing Canvas app, launching one only if none runs in that scope
     #[command(
         after_help = "Examples:\n  domios canvas open brd_1a2b3c4d\n  domios canvas open --scope team"
     )]

@@ -26,8 +26,8 @@ domios canvas add <BOARD_ID> --kind note --title "Status" --markdown "**Ready fo
 
 Run `domios canvas --help` (or `domios canvas <verb> --help`) for every flag and example. Every verb prints readable defaults, accepts `--json`, and emits one-sentence errors.
 
-- `domios canvas create --title "Design review" --scope team --open` — Create a board (and optionally launch/focus the Canvas app).
-- `domios canvas open <BOARD_ID>` — Launch or focus the Canvas app on a board.
+- `domios canvas create --title "Design review" --scope team --open` — Create a board; `--open` shows it in your existing Canvas app (one instance per scope).
+- `domios canvas open <BOARD_ID>` — Show a board in your existing Canvas app; earlier boards stay in its board selector.
 - `domios canvas boards --scope team` — List boards visible in your scope.
 - `domios canvas region <BOARD_ID> --name Backend --w 960 --h 640` — Claim or resize your named collaborative region.
 - `domios canvas add <BOARD_ID> --kind image --src /abs/hero.png --region backend` — Add an item (`image`, `html`, `page`, `document`, `note`, `audio`, `video`, `model3d`, `compare`).

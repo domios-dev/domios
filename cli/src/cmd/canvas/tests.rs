@@ -147,16 +147,18 @@ fn create_with_open_posts_board_then_launches_and_focuses_canvas_app() {
             200,
             json!({
                 "app_id": "app_11223344",
-                "scope": { "kind": "team", "team_id": "team_1" },
-                "serve_url": "http://127.0.0.1:49001/apps/app_11223344/index.html"
+                "reused": false,
+                "instance": {
+                    "scope": { "kind": "team", "team_id": "team_1" },
+                    "serve_url": "http://127.0.0.1:49001/apps/app_11223344/index.html"
+                }
             }),
         ),
-        (200, json!({ "ok": true })),
     ]);
 
     let result = execute_board_action(&api, &action).expect("create --open succeeds");
     let reqs = api.requests();
-    assert_eq!(reqs.len(), 3);
+    assert_eq!(reqs.len(), 2);
     assert_eq!(reqs[0].method, "POST");
     assert_eq!(reqs[0].path, "/api/canvas/boards");
     assert_eq!(
@@ -166,12 +168,14 @@ fn create_with_open_posts_board_then_launches_and_focuses_canvas_app() {
             "scope": { "kind": "team", "team_id": "team_1" }
         }))
     );
-    assert_eq!(reqs[1].path, "/api/apps/launch");
-    assert_eq!(reqs[1].body.as_ref().unwrap()["slug"], "canvas");
-    assert_eq!(reqs[2].path, "/api/apps/app_11223344/post");
+    assert_eq!(reqs[1].path, "/api/apps/open-link");
     assert_eq!(
-        reqs[2].body,
-        Some(json!({ "handle": "board", "payload": { "board_id": "brd_a1b2c3d4" } }))
+        reqs[1].body,
+        Some(json!({
+            "slug": "canvas",
+            "object": "brd_a1b2c3d4",
+            "scope": { "kind": "team", "team_id": "team_1" }
+        }))
     );
 
     let human = render_human(&action, &result).join("\n");
@@ -190,14 +194,7 @@ fn open_reuses_already_running_canvas_app_and_focuses_requested_board() {
     let action = parse_canvas(&["domios", "canvas", "open", "brd_a1b2c3d4"]);
     let api = MockApi::with_responses(vec![
         (200, sample_envelope(3, json!([]))),
-        (
-            409,
-            json!({
-                "error": "app_already_running",
-                "app_id": "app_existing1"
-            }),
-        ),
-        (200, json!({ "ok": true })),
+        (200, json!({ "app_id": "app_existing1", "reused": true })),
     ]);
 
     let result = execute_board_action(&api, &action).expect("open reuses existing app");
