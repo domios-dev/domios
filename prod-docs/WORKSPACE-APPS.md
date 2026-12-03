@@ -306,4 +306,4 @@ Any Workspace App may declare up to 16 named embed views in `domios-app.json` so
 - **Isolation & routing:** Embeds load on the app's isolated loopback origin (or Owner Mesh `/mesh-apps/<peer>/<id>/...` proxy) inside `sandbox="allow-scripts allow-same-origin allow-forms"` (no modals, popups, or `autoplay`). Static `dir` and `core` SPAs automatically fall back to `entry` on extensionless embed routes with a relative `<base>` tag.
 - **Live status & media rules:** Set `"live": true` for progress views and push bounded snapshots via `window.domios.embedState({ status, progress, summary, thumbnailUrl })` (host-throttled `500..=5000` ms, frozen offscreen with zero height shift). Video/clip embeds must render a static poster frame first and attach `<video>` only on an explicit play click.
 
-<!-- revision: 18 -->
+<!-- revision: 19 -->
