@@ -5,6 +5,7 @@
 
 mod protocol;
 use protocol::{ExecPollResult, ExecResult};
+pub(super) use protocol::ExecWriteResult;
 mod output;
 
 use std::cell::RefCell;
@@ -187,56 +188,7 @@ fn run_with_host_env_for_job(
     let resolved = resolve_bin_with_extra_dirs(&opts.bin, sandbox.extra_bin_dirs());
 
     if opts.detach {
-        if control::is_cancelled() {
-            return err("exec cancelled before spawn");
-        }
-        let log = |p: &str| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(p)
-                .ok()
-        };
-        let (out, errout) = match opts.log_file.as_deref().and_then(log) {
-            Some(f) => match f.try_clone() {
-                Ok(f2) => (Stdio::from(f), Stdio::from(f2)),
-                Err(_) => (Stdio::from(f), Stdio::null()),
-            },
-            None => (Stdio::null(), Stdio::null()),
-        };
-        let mut command = match crate::provider_command::command(&resolved) {
-            Ok(command) => command,
-            Err(error) => return err(&error),
-        };
-        apply_search_path(&mut command, &resolved, &opts.env, sandbox.extra_bin_dirs());
-        let detached = match child::Detached::spawn(
-            command
-                .args(&opts.args)
-                .envs(&opts.env)
-                .stdin(Stdio::null())
-                .stdout(out)
-                .stderr(errout),
-        ) {
-            Ok(child) => Arc::new(child),
-            Err(e) => return err(&format!("spawn {}: {e}", opts.bin)),
-        };
-        let pid = detached.pid();
-        let process = control::current();
-        if let Err(error) = lifecycle::register_detached(
-            plugin_id,
-            job_id,
-            sandbox.vm_instance(),
-            detached,
-            process.as_deref(),
-        ) {
-            return err(&error);
-        }
-        return serde_json::to_string(&ExecResult {
-            code: Some(0),
-            pid: Some(pid),
-            ..Default::default()
-        })
-        .unwrap_or_else(|_| "null".into());
+        return lifecycle::spawn_detached(plugin_id, job_id, &opts, &resolved, sandbox);
     }
 
     if control::is_cancelled() {
@@ -591,6 +543,11 @@ pub(super) fn start_with_host_env(
     if let Err(error) = validate_detached_log(&opts, &sandbox) {
         return err(&error);
     }
+    if opts.detach {
+        if let Err(error) = lifecycle::parse_detached_stdin(opts.stdin.as_deref()) {
+            return err(error);
+        }
+    }
 
     let job_id = match start_exec_job(plugin_id) {
         Ok(job_id) => job_id,
@@ -925,6 +882,17 @@ pub(super) fn close_owned(plugin_id: &str, job_id: &str) {
     {
         close(plugin_id, job_id);
     }
+}
+
+pub(super) fn write_owned(
+    plugin_id: &str,
+    job_id: &str,
+    data: &str,
+    close: bool,
+) -> ExecWriteResult {
+    let invocation = crate::surface_invocation::root_identity();
+    let foreground_owned = invocation_owned(plugin_id, job_id);
+    lifecycle::write_detached(plugin_id, job_id, &invocation, data, close, foreground_owned)
 }
 
 pub(super) fn allow_observation(plugin_id: &str, job_id: &str) {

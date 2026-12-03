@@ -292,3 +292,115 @@ fn plugin_unload_vm_drop_and_shutdown_close_owned_detached_execs() {
     assert_eq!(detached_count("plugin-a"), 0);
     assert_eq!(detached_count("plugin-b"), 0);
 }
+
+#[test]
+fn detached_stdin_parser_accepts_only_null_or_pipe_without_echoing_input() {
+    assert_eq!(parse_detached_stdin(None), Ok(DetachedStdinMode::Null));
+    assert_eq!(
+        parse_detached_stdin(Some("pipe")),
+        Ok(DetachedStdinMode::Pipe)
+    );
+    let opaque = "opaque-stdin-fragment-7c91e3";
+    let error = parse_detached_stdin(Some(opaque)).unwrap_err();
+    assert!(!error.contains(opaque));
+}
+
+#[test]
+fn exec_write_never_leaks_opaque_secret_to_logs_or_errors() {
+    struct CaptureLogs(Mutex<Vec<String>>);
+    impl log::Log for CaptureLogs {
+        fn enabled(&self, _metadata: &log::Metadata<'_>) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record<'_>) {
+            self.0.lock().push(format!("{}", record.args()));
+        }
+        fn flush(&self) {}
+    }
+    static CAPTURE_LOGS: LazyLock<CaptureLogs> =
+        LazyLock::new(|| CaptureLogs(Mutex::new(Vec::new())));
+
+    let _guard = TEST_LOCK.lock();
+    let _ = log::set_logger(&*CAPTURE_LOGS);
+    log::set_max_level(log::LevelFilter::Trace);
+    CAPTURE_LOGS.0.lock().clear();
+    super::super::EXEC_JOBS.lock().clear();
+    clear_detached();
+
+    let opaque = "opaque-2fa-secret-9e4b1c7a";
+    let plugin = "exec-write-secret-audit";
+
+    let assert_clean = |result: &ExecWriteResult| {
+        let json = serde_json::to_string(result).unwrap();
+        let debug = format!("{result:?}");
+        assert!(!json.contains(opaque), "secret leaked in JSON: {json}");
+        assert!(!debug.contains(opaque), "secret leaked in Debug: {debug}");
+        if let Some(error) = &result.error {
+            assert!(!error.contains(opaque), "secret leaked in error: {error}");
+        }
+    };
+
+    // 1. NotFound refusal
+    let not_found = super::super::write_owned(plugin, "missing-job", opaque, false);
+    assert_eq!(not_found.code, Some(ExecWriteErrorCode::NotFound));
+    assert_clean(&not_found);
+
+    // 2. DataTooLarge refusal with opaque fragment embedded
+    let oversized = format!("{opaque}{}", "x".repeat(MAX_EXEC_WRITE_BYTES));
+    let too_large = super::super::write_owned(plugin, "missing-job", &oversized, false);
+    assert_eq!(too_large.code, Some(ExecWriteErrorCode::DataTooLarge));
+    assert_clean(&too_large);
+
+    // 3. NotPiped refusal on default detached exec (stdin: null)
+    let sandbox = Arc::new(PluginSandbox::unrestricted().with_identity(plugin));
+    let default_started: serde_json::Value =
+        serde_json::from_str(&super::super::start_with_host_env(
+            plugin,
+            &detached_sleep_opts().to_string(),
+            &HashMap::new(),
+            sandbox.clone(),
+        ))
+        .unwrap();
+    let default_job = default_started["jobId"].as_str().unwrap();
+    let _ = wait_detached_started(plugin, default_job);
+    let not_piped = super::super::write_owned(plugin, default_job, opaque, false);
+    assert_eq!(not_piped.code, Some(ExecWriteErrorCode::NotPiped));
+    assert_clean(&not_piped);
+    super::super::close_owned(plugin, default_job);
+
+    // 4. Piped detached exec: success, StdinClosed, foreign NotFound, then ProcessExited/NotFound
+    let mut piped_opts = detached_sleep_opts();
+    piped_opts["stdin"] = serde_json::json!("pipe");
+    let piped_started: serde_json::Value =
+        serde_json::from_str(&super::super::start_with_host_env(
+            plugin,
+            &piped_opts.to_string(),
+            &HashMap::new(),
+            sandbox,
+        ))
+        .unwrap();
+    let piped_job = piped_started["jobId"].as_str().unwrap();
+    let _ = wait_detached_started(plugin, piped_job);
+
+    let foreign = super::super::write_owned("foreign-plugin", piped_job, opaque, false);
+    assert_eq!(foreign.code, Some(ExecWriteErrorCode::NotFound));
+    assert_clean(&foreign);
+
+    let written = super::super::write_owned(plugin, piped_job, &format!("{opaque}\n"), true);
+    assert!(written.ok, "{written:?}");
+    assert_eq!(written.bytes_written, Some(opaque.len() + 1));
+    assert_clean(&written);
+
+    let closed = super::super::write_owned(plugin, piped_job, opaque, false);
+    assert_eq!(closed.code, Some(ExecWriteErrorCode::StdinClosed));
+    assert_clean(&closed);
+
+    super::super::drop_plugin_jobs(plugin);
+    assert_eq!(detached_count(plugin), 0);
+
+    let captured = CAPTURE_LOGS.0.lock().join("\n");
+    assert!(
+        !captured.contains(opaque),
+        "opaque secret must never appear in any log record"
+    );
+}

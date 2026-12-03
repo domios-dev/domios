@@ -1,5 +1,6 @@
+use std::io::Write;
 use std::ops::{Deref, DerefMut};
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, ChildStdin, Command, ExitStatus};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -287,15 +288,18 @@ impl Drop for Owned {
 pub(super) struct Detached {
     pid: u32,
     target: Target,
+    piped_stdin: bool,
+    stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
     #[cfg(unix)]
     watcher: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Detached {
-    pub(super) fn spawn(command: &mut Command) -> std::io::Result<Self> {
-        let (child, target) = spawn_parts(command)?;
+    pub(super) fn spawn(command: &mut Command, pipe_stdin: bool) -> std::io::Result<Self> {
+        let (mut child, target) = spawn_parts(command)?;
         let pid = child.id();
+        let stdin = if pipe_stdin { child.stdin.take() } else { None };
         #[cfg(unix)]
         let watcher = {
             let group = target.group.clone();
@@ -310,6 +314,8 @@ impl Detached {
         Ok(Self {
             pid,
             target,
+            piped_stdin: pipe_stdin,
+            stdin: Mutex::new(stdin),
             child: Mutex::new(Some(child)),
             #[cfg(unix)]
             watcher: Mutex::new(watcher),
@@ -331,6 +337,51 @@ impl Detached {
             .lock()
             .as_mut()
             .and_then(|child| child.stdout.take())
+    }
+
+    pub(super) fn is_alive(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.child.lock().is_some() && !self.target.group.is_leader_exited()
+        }
+        #[cfg(windows)]
+        {
+            let mut guard = self.child.lock();
+            let Some(child) = guard.as_mut() else {
+                return false;
+            };
+            matches!(child.try_wait(), Ok(None))
+        }
+    }
+
+    pub(super) fn write_stdin(
+        &self,
+        data: &[u8],
+        close: bool,
+    ) -> Result<usize, super::protocol::ExecWriteErrorCode> {
+        use super::protocol::ExecWriteErrorCode;
+        if !self.piped_stdin {
+            return Err(ExecWriteErrorCode::NotPiped);
+        }
+        if !self.is_alive() {
+            drop(self.stdin.lock().take());
+            return Err(ExecWriteErrorCode::ProcessExited);
+        }
+        let mut guard = self.stdin.lock();
+        let Some(stdin) = guard.as_mut() else {
+            return Err(ExecWriteErrorCode::StdinClosed);
+        };
+        if !data.is_empty() && stdin.write_all(data).and_then(|_| stdin.flush()).is_err() {
+            if !self.is_alive() {
+                drop(guard.take());
+                return Err(ExecWriteErrorCode::ProcessExited);
+            }
+            return Err(ExecWriteErrorCode::WriteFailed);
+        }
+        if close {
+            drop(guard.take());
+        }
+        Ok(data.len())
     }
 
     pub(super) fn is_finished_naturally(&self) -> bool {
@@ -361,8 +412,13 @@ impl Detached {
     }
 
     pub(super) fn close_tree(&self, grace: Duration, force: Duration) {
+        if let Some(mut stdin) = self.stdin.try_lock() {
+            drop(stdin.take());
+        }
         let mut guard = self.child.lock();
         let Some(mut child) = guard.take() else {
+            drop(guard);
+            drop(self.stdin.lock().take());
             return;
         };
         drop(guard);
@@ -385,6 +441,7 @@ impl Detached {
         }
         self.target.mark_reaped();
         let reaped = matches!(child.wait_timeout(force), Ok(Some(_)));
+        drop(self.stdin.lock().take());
         #[cfg(unix)]
         if reaped {
             if let Some(watcher) = self.watcher.lock().take() {

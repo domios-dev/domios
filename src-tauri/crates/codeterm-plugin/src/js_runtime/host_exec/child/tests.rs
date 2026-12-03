@@ -122,7 +122,7 @@ fn detached_close_kills_leader_and_descendant_without_survivors() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let detached = Detached::spawn(&mut command).unwrap();
+    let detached = Detached::spawn(&mut command, false).unwrap();
     let stdout = detached.take_stdout().unwrap();
     let (ready_tx, ready_rx) = mpsc::channel();
     let (eof_tx, eof_rx) = mpsc::channel();
@@ -158,4 +158,59 @@ fn detached_close_kills_leader_and_descendant_without_survivors() {
     reader.join().unwrap();
     #[cfg(windows)]
     assert!(detached.target().job.process_ids().unwrap().is_empty());
+}
+
+#[test]
+fn detached_piped_stdin_delivers_data_and_closes_on_close_tree() {
+    let _guard = crate::js_runtime::PROCESS_TEST_LOCK.lock();
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = Command::new("powershell");
+        command.args([
+            "-NoProfile",
+            "-Command",
+            r#"$line = [Console]::In.ReadLine(); [Console]::Out.WriteLine("got:$line"); [Console]::Out.Flush(); $null = [Console]::In.ReadToEnd()"#,
+        ]);
+        command
+    };
+    #[cfg(unix)]
+    let mut command = {
+        let mut command = Command::new("sh");
+        command.args(["-c", "IFS= read -r line; printf 'got:%s\\n' \"$line\"; cat >/dev/null"]);
+        command
+    };
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let detached = Detached::spawn(&mut command, true).unwrap();
+    let stdout = detached.take_stdout().unwrap();
+    let (line_tx, line_rx) = mpsc::channel();
+    let (eof_tx, eof_rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let first = reader.read_line(&mut line).map(|_| line);
+        let _ = line_tx.send(first);
+        let mut rest = Vec::new();
+        let _ = eof_tx.send(reader.read_to_end(&mut rest));
+    });
+
+    assert_eq!(detached.write_stdin(b"hello-pipe\n", false), Ok(11));
+    let observed = line_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("child must echo stdin line")
+        .unwrap();
+    assert_eq!(observed.trim(), "got:hello-pipe");
+
+    detached.close_tree(GRACEFUL_TERMINATE_TIMEOUT, FORCED_TERMINATE_TIMEOUT);
+    assert!(eof_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("teardown must close stdin and exit child")
+        .is_ok());
+    reader.join().unwrap();
+    assert_eq!(
+        detached.write_stdin(b"after-close\n", false),
+        Err(super::super::protocol::ExecWriteErrorCode::ProcessExited)
+    );
 }

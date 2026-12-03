@@ -10,6 +10,18 @@ export type ExecStartResult = Partial<import("./gen/HostJobStart").HostJobStart 
 
 export type ExecPollResult = import("./gen/ExecPollResult").ExecPollResult;
 
+export type ExecWriteErrorCode =
+  | "not_found"
+  | "not_piped"
+  | "stdin_closed"
+  | "process_exited"
+  | "data_too_large"
+  | "write_failed";
+
+export type ExecWriteResult =
+  | { ok: true; bytesWritten: number }
+  | { ok: false; code: ExecWriteErrorCode; error: string };
+
 export type FetchOpts = Pick<import("./gen/FetchOpts").FetchOpts, "url"> & Partial<Omit<import("./gen/FetchOpts").FetchOpts, "url">> & {credential?: CredentialRequest; profileSecret?: ProfileSecretRequest};
 
 export interface ProfileSecretRequest {
