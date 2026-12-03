@@ -1,5 +1,5 @@
 import type { SyntheticEvent } from "react";
-import { ArrowDownLeft, Copy, ExternalLink, PanelRight, Play, RotateCw, Square, Trash2 } from "lucide-react";
+import { ArrowDownLeft, Copy, ExternalLink, EyeOff, PanelRight, Play, RotateCw, Square } from "lucide-react";
 import { publishNotice } from "../../lib/notices";
 import { relayTarget } from "../../lib/webApi";
 import {
@@ -12,12 +12,12 @@ import {
   reloadWorkspaceApp,
   resolveAppScope,
   sidebarScopeRemoveLabel,
-  sidebarScopeStopAndRemoveLabel,
   uninstallWorkspaceApp,
   workspaceAppsPendingStore,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type AppScope,
+  type WorkspaceAppSource,
 } from "../../lib/workspaceApps";
 import type { DropdownMenuEntry } from "../shared/DropdownMenu";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
@@ -217,15 +217,6 @@ export async function removeSidebarAppFromScope(
   }
 }
 
-export async function stopAndRemoveSidebarApp(
-  app: ActiveAppInstance,
-  scope: AppScope,
-): Promise<boolean> {
-  const stopped = await stopSidebarWorkspaceApp(app.app_id, app.title);
-  if (!stopped || !app.slug) return false;
-  return removeSidebarAppFromScope(app.slug, scope, app.title);
-}
-
 function showDetachedWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
   const targetWorkspaceId = app.workspace_id || workspaceId;
   void focusWorkspaceAppWindow(app.app_id)
@@ -260,7 +251,7 @@ export function buildRunningAppMenuItems({
   installedInScope = false,
   stopping = false,
   onStop,
-  onStopAndRemove,
+  onRemove,
 }: {
   app: ActiveAppInstance;
   workspaceId: string;
@@ -271,12 +262,40 @@ export function buildRunningAppMenuItems({
   stopping?: boolean;
   onOpen?: () => void;
   onStop?: (appId: string) => void;
-  onStopAndRemove?: () => void;
+  onRemove?: () => void;
 }): DropdownMenuEntry[] {
   const normalizedPeerId = normalizeAppPeerId(peerId);
   const targetWorkspaceId = app.workspace_id || workspaceId;
   const effectiveScope = scope ?? resolveAppScope(app);
   const isSurface = isSurfaceWorkspaceApp(app);
+  const removeLabel = sidebarScopeRemoveLabel(effectiveScope);
+  const canRemove = Boolean(
+    removeLabel &&
+      app.slug &&
+      canRemoveAppFromScope({
+        scope: effectiveScope,
+        peerId: normalizedPeerId,
+        slug: app.slug,
+        bundledByTeam: bundledByTeam ?? app.bundled_by_team,
+        bundledByPlugin: app.bundled_by_plugin,
+        isSurface,
+        sourceKind: app.source?.kind ?? null,
+        installedInScope,
+      }),
+  );
+  const removeItem: DropdownMenuEntry | null =
+    canRemove && removeLabel && app.slug
+      ? {
+          label: removeLabel,
+          icon: <EyeOff size={12} strokeWidth={1.8} aria-hidden="true" />,
+          "data-testid": "app-menu-remove",
+          onClick: () => {
+            if (onRemove) onRemove();
+            else void removeSidebarAppFromScope(app.slug!, effectiveScope, app.title);
+          },
+        }
+      : null;
+
   const isDetached = !normalizedPeerId && workspaceAppWindowStore.isDetached(app.app_id);
   const items: DropdownMenuEntry[] = [
     {
@@ -331,6 +350,13 @@ export function buildRunningAppMenuItems({
         void copyWorkspaceAppUrl(app, normalizedPeerId);
       },
     },
+  );
+
+  if (removeItem) {
+    items.push(removeItem);
+  }
+
+  items.push(
     { separator: true, key: "app-danger-sep" },
     {
       label: "Stop app",
@@ -345,32 +371,6 @@ export function buildRunningAppMenuItems({
     },
   );
 
-  const stopRemoveLabel = sidebarScopeStopAndRemoveLabel(effectiveScope);
-  if (
-    stopRemoveLabel &&
-    canRemoveAppFromScope({
-      scope: effectiveScope,
-      peerId: normalizedPeerId,
-      slug: app.slug ?? null,
-      bundledByTeam: bundledByTeam ?? app.bundled_by_team,
-      bundledByPlugin: app.bundled_by_plugin,
-      isSurface: isSurfaceWorkspaceApp(app),
-      installedInScope,
-    })
-  ) {
-    items.push({
-      label: stopRemoveLabel,
-      icon: <Trash2 size={12} strokeWidth={1.8} aria-hidden="true" />,
-      danger: true,
-      disabled: stopping,
-      "data-testid": "app-menu-stop-remove",
-      onClick: () => {
-        if (onStopAndRemove) onStopAndRemove();
-        else void stopAndRemoveSidebarApp(app, effectiveScope);
-      },
-    });
-  }
-
   return items;
 }
 
@@ -382,6 +382,7 @@ export function buildSavedAppMenuItems({
   bundledByTeam,
   bundledByPlugin,
   isSurface = false,
+  sourceKind = null,
   launching,
   onLaunch,
   onRemove,
@@ -393,6 +394,7 @@ export function buildSavedAppMenuItems({
   bundledByTeam?: string | null;
   bundledByPlugin?: string | null;
   isSurface?: boolean;
+  sourceKind?: WorkspaceAppSource["kind"] | null;
   launching: boolean;
   onLaunch: () => void;
   onRemove?: () => void;
@@ -420,22 +422,19 @@ export function buildSavedAppMenuItems({
       bundledByTeam,
       bundledByPlugin,
       isSurface,
+      sourceKind,
       installedInScope: true,
     })
   ) {
-    items.push(
-      { separator: true, key: "saved-app-danger-sep" },
-      {
-        label: removeLabel,
-        icon: <Trash2 size={12} strokeWidth={1.8} aria-hidden="true" />,
-        danger: true,
-        "data-testid": "app-menu-remove",
-        onClick: () => {
-          if (onRemove) onRemove();
-          else void removeSidebarAppFromScope(slug, scope, title);
-        },
+    items.push({
+      label: removeLabel,
+      icon: <EyeOff size={12} strokeWidth={1.8} aria-hidden="true" />,
+      "data-testid": "app-menu-remove",
+      onClick: () => {
+        if (onRemove) onRemove();
+        else void removeSidebarAppFromScope(slug, scope, title);
       },
-    );
+    });
   }
 
   return items;

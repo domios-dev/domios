@@ -367,6 +367,17 @@ impl WorkspaceAppsRegistry {
         Ok(WorkspaceAppsSnapshot { active, saved })
     }
 
+    pub fn list_for_caller(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        filter: &ListAppsFilter,
+    ) -> Result<WorkspaceAppsSnapshot, WorkspaceAppError> {
+        let mut snapshot = self.list(svc, filter)?;
+        super::scope_visibility::filter_saved_for_caller(svc, caller_tab_id, &mut snapshot.saved);
+        Ok(snapshot)
+    }
+
     pub fn open(
         &self,
         svc: &ServiceContext,
@@ -877,6 +888,12 @@ impl WorkspaceAppsRegistry {
             req.scope,
             req.workspace_id.as_deref(),
             &saved,
+        )?;
+        super::scope_visibility::check_launch_visibility_for_caller(
+            svc,
+            caller_tab_id,
+            &saved,
+            &target.scope,
         )?;
         if let Some(desc) = builtin_desc {
             if desc.tab_only && !matches!(target.scope, super::types::AppScope::Tab { .. }) {

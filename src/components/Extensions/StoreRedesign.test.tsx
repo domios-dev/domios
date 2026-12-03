@@ -752,7 +752,8 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
     const installCall = view.fetchCalls.find((call) => call.method === "POST" && call.url.endsWith("/api/apps/install"));
     assert(installCall, "selecting a target should POST /api/apps/install");
     assert(
-      (installCall.body as { target_team_id?: string; slug?: string })?.target_team_id === "team_media" &&
+      (installCall.body as { scope?: { kind?: string; team_id?: string }; slug?: string })?.scope?.kind === "team" &&
+        (installCall.body as { scope?: { kind?: string; team_id?: string }; slug?: string })?.scope?.team_id === "team_media" &&
         (installCall.body as { slug?: string })?.slug === "agent-office",
       `unexpected install payload: ${JSON.stringify(installCall.body)}`,
     );

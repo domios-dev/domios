@@ -343,7 +343,13 @@ fn collect_surface_catalog_entries(svc: &ServiceContext) -> Vec<SurfaceCatalogEn
         return Vec::new();
     }
     let general_ws_id = scope::resolve_general_workspace_id(&svc.mux.read());
-    build_surface_catalog(&inputs, &general_ws_id)
+    let mut entries = build_surface_catalog(&inputs, &general_ws_id);
+    let overrides = super::scope_visibility::load_overrides(&svc.agent_pad_data_dir);
+    for entry in &mut entries {
+        entry.saved.installed_scopes =
+            super::scope_visibility::resolve_scopes_for_slug(&overrides, &entry.saved.slug);
+    }
+    entries
 }
 
 pub fn list_surface_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
@@ -593,6 +599,28 @@ pub fn launch_surface_app(
             })?),
             None => None,
         };
+        if let Some(caller_id) = resolved_caller.as_deref() {
+            let caller_team = mux.get_tab(caller_id).and_then(|t| t.team_id.clone());
+            let caller_scope = match req.scope.clone() {
+                Some(explicit) => {
+                    scope::validate_and_resolve_scope(&mux, Some(caller_id), explicit, true)?
+                }
+                None if scope::is_general_tab(&mux, caller_id) => AppScope::General,
+                None => match caller_team.as_deref() {
+                    Some(team_id) => AppScope::Team {
+                        team_id: team_id.to_string(),
+                    },
+                    None => AppScope::Tab {
+                        tab_id: caller_id.to_string(),
+                    },
+                },
+            };
+            super::scope_visibility::check_catalog_launch_visibility(
+                &entry.saved,
+                &caller_scope,
+                caller_team.as_deref(),
+            )?;
+        }
         let effective_owner = resolved_caller
             .as_deref()
             .and_then(|id| mux.get_tab(id))

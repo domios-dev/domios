@@ -4,7 +4,6 @@ use std::sync::Arc;
 use super::backend::start_backend_for_app;
 use super::builtin_apps;
 use super::core_apps;
-use super::plugin_apps;
 use super::registry::{
     check_control, emit_app_updated, emit_apps_changed, now_epoch_ms, refresh_controller_title,
     ActiveEntry, WorkspaceAppsRegistry,
@@ -800,25 +799,12 @@ impl WorkspaceAppsRegistry {
         if let Some((saved, _)) = builtin_apps::find_builtin_app_by_slug(svc, &req.slug) {
             return Ok(saved);
         }
-        if let Some(saved) = core_apps::find_core_app_by_slug(svc, &req.slug) {
+        if let Some(saved) = super::scope_visibility::try_install_catalog_app(
+            svc,
+            &req.slug,
+            resolved_scope.clone(),
+        )? {
             return Ok(saved);
-        }
-        if let Some((_, saved, _)) = plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
-            if matches!(resolved_scope, super::types::AppScope::General) {
-                return Ok(saved);
-            }
-            return Err(WorkspaceAppError::BadRequest(
-                "Plugin-bundled apps are managed by their plugin and can be launched into any scope directly".into(),
-            ));
-        }
-        if let Some(entry) = surface_apps::find_surface_app_by_slug(svc, &req.slug) {
-            if matches!(resolved_scope, super::types::AppScope::General) {
-                return Ok(entry.saved);
-            }
-            return Err(surface_apps::unsupported_surface_verb_error(
-                &entry.plugin_id,
-                &entry.saved.slug,
-            ));
         }
         let (dir, mut saved) =
             store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;
@@ -845,6 +831,14 @@ impl WorkspaceAppsRegistry {
             let mux = svc.mux.read();
             scope::validate_and_resolve_scope(&mux, caller_tab_id, req.scope, true)?
         };
+        if let Some(saved) = super::scope_visibility::try_remove_catalog_app_from_scope(
+            svc,
+            caller_tab_id,
+            &req.slug,
+            &resolved_scope,
+        )? {
+            return Ok(saved);
+        }
         core_apps::forbid_protected_mutation(svc, &req.slug, "uninstall")?;
         let (dir, mut saved) =
             store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;

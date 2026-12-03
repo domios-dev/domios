@@ -230,7 +230,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     expect(document.querySelector('[data-testid="app-menu-delete"]')).toBeNull();
     const removeItem = document.querySelector<HTMLButtonElement>('[data-testid="app-menu-remove"]');
     expect(removeItem?.textContent?.trim()).toBe("Remove from Team");
-    expect(removeItem?.getAttribute("data-danger")).toBe("true");
+    expect(removeItem?.getAttribute("data-danger")).toBeNull();
     await act(async () => {
       removeItem?.click();
       await Promise.resolve();
@@ -391,7 +391,9 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     );
     await openMenuTrigger(savedTrigger);
     expect(document.querySelector('[data-testid="app-menu-launch"]')?.textContent).toContain("Open");
-    expect(document.querySelector('[data-testid="app-menu-remove"]')).toBeNull();
+    const savedBrowserRemove = document.querySelector<HTMLButtonElement>('[data-testid="app-menu-remove"]');
+    expect(savedBrowserRemove?.textContent?.trim()).toBe("Remove from General");
+    expect(savedBrowserRemove?.getAttribute("data-danger")).toBeNull();
     await act(async () => {
       document.querySelector<HTMLButtonElement>('[data-testid="app-menu-launch"]')?.click();
       await Promise.resolve();
@@ -401,7 +403,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     expect(selectTabByTab).not.toHaveBeenCalled();
     expect(workspaceAppsSelectionStore.get().activeAppId).toBe("surface:tab-browser-1");
 
-    // Re-render as running surface app: menu exposes full app window actions (split, pop out, copy URL, stop) without iframe-only reload/remove.
+    // Re-render as running surface app: menu exposes full app window actions (split, pop out, copy URL, stop) plus plain Remove from General, without iframe-only reload.
     workspaceAppsSelectionStore.close();
     await renderNode(
       <MultiplexerActionsContext.Provider value={muxActions}>
@@ -433,6 +435,9 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     expect(document.querySelector('[data-testid="app-menu-split"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="app-menu-popout"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="app-menu-copy-url"]')).not.toBeNull();
+    const runningBrowserRemove = document.querySelector<HTMLButtonElement>('[data-testid="app-menu-remove"]');
+    expect(runningBrowserRemove?.textContent?.trim()).toBe("Remove from General");
+    expect(runningBrowserRemove?.getAttribute("data-danger")).toBeNull();
     expect(document.querySelector('[data-testid="app-menu-stop"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="app-menu-reload"]')).toBeNull();
     expect(document.querySelector('[data-testid="app-menu-stop-remove"]')).toBeNull();

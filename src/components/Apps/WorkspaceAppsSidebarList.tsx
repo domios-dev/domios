@@ -9,6 +9,7 @@ import {
   filterAppsForSidebarScope,
   isSurfaceWorkspaceApp,
   launchWorkspaceApp,
+  matchesSavedScope,
   normalizeAppPeerId,
   parseAppAlreadyRunningError,
   refreshAllApps,
@@ -126,14 +127,20 @@ export function defaultAppsSectionExpanded(count: number, storedOverride: boolea
   return count <= AUTO_EXPAND_MAX_ITEMS;
 }
 
-function isInstalledInScope(item: ScopedAppRowItem, scope: AppScope): boolean {
+function isInstalledInScope(
+  item: ScopedAppRowItem,
+  scope: AppScope,
+  allSaved: readonly SavedWorkspaceApp[],
+): boolean {
   if (item.savedApp) return true;
   const inst = item.activeInstance;
   if (!inst || !inst.saved || !inst.slug) return false;
+  const savedEntry = allSaved.find((entry) => entry.slug === inst.slug);
+  if (savedEntry) return matchesSavedScope(savedEntry, scope);
   if (Array.isArray(inst.installed_scopes)) {
     return inst.installed_scopes.some((s) => sameAppScope(s, scope));
   }
-  return true;
+  return false;
 }
 
 function ScopedAppRow({
@@ -185,6 +192,7 @@ function ScopedAppRow({
         bundledByTeam,
         bundledByPlugin: item.savedApp?.bundled_by_plugin ?? null,
         isSurface: isSurfaceWorkspaceApp(item.savedApp),
+        sourceKind: item.savedApp?.source?.kind ?? null,
         launching: rowState === "starting",
         onLaunch: onActivate,
       });
@@ -619,7 +627,8 @@ export function ScopedAppsSidebarSection({
                 starting,
                 stopping,
               });
-              const installedInScope = isInstalledInScope(item, scope);
+              const rawSaved = controlled ? (savedProp ?? []) : allApps.saved;
+              const installedInScope = isInstalledInScope(item, scope, rawSaved);
               const bundledByTeam = item.savedApp?.bundled_by_team ?? item.activeInstance?.bundled_by_team ?? null;
               const rowContent = (
                 <ScopedAppRow

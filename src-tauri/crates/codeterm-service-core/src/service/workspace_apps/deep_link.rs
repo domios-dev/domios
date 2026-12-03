@@ -59,8 +59,8 @@ pub fn is_saved_app_visible_in_scope(
         }
     }
 
-    std::iter::once(&saved.scope)
-        .chain(saved.installed_scopes.iter())
+    scope::effective_installed_scopes(saved)
+        .into_iter()
         .any(matches_scope)
 }
 
@@ -109,8 +109,8 @@ fn saved_has_team_scope(saved: &SavedWorkspaceApp, team_id: &str) -> bool {
     if saved.bundled_by_team.as_deref() == Some(team_id) {
         return true;
     }
-    std::iter::once(&saved.scope)
-        .chain(saved.installed_scopes.iter())
+    scope::effective_installed_scopes(saved)
+        .into_iter()
         .any(|s| matches!(s, AppScope::Team { team_id: id } if id == team_id))
 }
 

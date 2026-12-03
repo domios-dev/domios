@@ -394,4 +394,63 @@ describe("StoreAppsTab .domapp export and import consent sheet", () => {
     expect(document.querySelector('[data-testid="store-import-incompatible"]')?.textContent).toContain("9.0.0");
     expect(document.querySelector<HTMLButtonElement>('[data-testid="store-import-confirm"]')!.disabled).toBe(true);
   });
+
+  it("offers Add to General on Store cards and Detail Sheet for removed Core (Canvas) and Surface (Browser) apps", async () => {
+    const installSpy = vi.fn(async (slug: string, scope: { kind: string }) => ({
+      ...coreSaved,
+      slug,
+      installed_scopes: [scope],
+    }));
+    __setWorkspaceAppsClientForTest({
+      exportDomapp,
+      previewDomappImport,
+      importDomapp,
+      install: installSpy as never,
+    });
+
+    const removedCanvas: SavedWorkspaceApp = { ...coreSaved, installed_scopes: [] };
+    const removedBrowser: SavedWorkspaceApp = {
+      id: "surface:browser:browser",
+      slug: "browser",
+      workspace_id: "ws-general",
+      title: "Browser",
+      description: "Live Chromium browser",
+      icon: "globe",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser" },
+      protocol_version: 1,
+      scope: { kind: "general" },
+      installed_scopes: [],
+      bundled_by_plugin: "browser",
+      bundled_by_plugin_name: "Browser",
+      created_at: 0,
+      updated_at: 0,
+    };
+
+    await renderApps([removedCanvas, removedBrowser], "core:canvas");
+
+    const canvasCard = host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="core:canvas"]')!;
+    const browserCard = host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="surface:browser:browser"]')!;
+    const canvasAddBtn = canvasCard.querySelector<HTMLButtonElement>('[data-testid="store-app-add-general-btn"]')!;
+    const browserAddBtn = browserCard.querySelector<HTMLButtonElement>('[data-testid="store-app-add-general-btn"]')!;
+    expect(canvasAddBtn.textContent?.trim()).toBe("Add to General");
+    expect(browserAddBtn.textContent?.trim()).toBe("Add to General");
+
+    // Detail Sheet also exposes Add to General while keeping permanent Remove hidden for core apps.
+    expect(document.querySelector('[data-testid="store-sheet-app-add-general"]')?.textContent?.trim()).toBe("Add to General");
+    expect(document.querySelector('[data-testid="store-app-remove"]')).toBeNull();
+
+    await act(async () => {
+      canvasAddBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(installSpy).toHaveBeenCalledWith("canvas", { kind: "general" });
+
+    await act(async () => {
+      browserAddBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(installSpy).toHaveBeenCalledWith("browser", { kind: "general" });
+  });
 });

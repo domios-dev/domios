@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type MutableRefObject } from "react";
-import { Bot, Download, Folder, Link2, Puzzle, Shield, Upload, Users } from "lucide-react";
+import { Bot, Download, Folder, Link2, Play, Plus, Puzzle, Shield, Upload, Users } from "lucide-react";
 import { listen } from "../../lib/bridge";
 import { peerEventRail } from "../../lib/peerEventRail";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
 import {
+  installWorkspaceApp,
   parseAppAlreadyRunningError,
   SURFACE_APP_ID_PREFIX,
   workspaceAppsSelectionStore,
@@ -18,12 +19,20 @@ import { AppIcon } from "../Apps/appIcons";
 import { useAppCardDrag } from "../Apps/AppDragCard";
 import { storeAppCardSource } from "../Apps/appCardDropModel";
 import { ProviderGlyph } from "../ProviderGlyph";
-import { DropdownSelect } from "../shared/DropdownMenu";
+import { DropdownSelect, type DropdownMenuEntry } from "../shared/DropdownMenu";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { HubCard, StopAppButton } from "./HubCard";
 import { HubDetailSheet, type SheetAction } from "./HubDetailSheet";
 import { StoreAppImportSheet, type ImportScopeOption } from "./StoreAppImportSheet";
+import {
+  canAddStoreAppToGeneral,
+  generalStoreInstallTarget,
+  isStoreAppHiddenFromAllScopes,
+  shouldShowAddToGeneralCardAction,
+  storeAppInstallTargets,
+  type StoreInstallTarget,
+} from "./storeAppScopeModel";
 import {
   appIconAccent,
   buildStoreAppItems,
@@ -534,29 +543,17 @@ export function StoreAppsTab({
   );
 
   const installInTarget = useCallback(
-    async (item: StoreAppItem, target: { kind: "general" | "team"; teamId?: string; workspaceId: string; label: string }) => {
+    async (item: StoreAppItem, target: StoreInstallTarget) => {
       setBusyKey(`install:${item.id}:${target.teamId ?? target.workspaceId}`);
       setActionError(null);
       setInstallNotice(null);
       try {
-        if (explicitPeerId) {
-          await resolveWorkspaceAppsClient(explicitPeerId).install(
-            item.slug ?? item.id,
-            target.kind === "team" && target.teamId
-              ? { kind: "team", team_id: target.teamId }
-              : { kind: "general" },
-          );
-        } else {
-          await webJson("POST", "/api/apps/install", {
-            source_workspace_id: item.workspaceId,
-            slug: item.slug,
-            app_id: item.activeInstance?.app_id ?? item.id,
-            target_workspace_id: target.workspaceId,
-            target_team_id: target.teamId ?? null,
-            target_scope: target.kind,
-          });
-        }
-        setInstallNotice(`Installed in ${target.label}.`);
+        const scope: AppScope =
+          target.kind === "team" && target.teamId
+            ? { kind: "team", team_id: target.teamId }
+            : { kind: "general" };
+        await installWorkspaceApp(item.slug ?? item.id, scope, explicitPeerId);
+        setInstallNotice(`Added to ${target.label}.`);
         await data.refresh();
       } catch (err) {
         setActionError(err instanceof Error ? err.message : String(err));
@@ -567,33 +564,8 @@ export function StoreAppsTab({
     [data, explicitPeerId],
   );
 
-  const installTargets = useMemo(() => {
-    if (selected?.source.kind === "surface") return [];
-    const generalWs = mux.workspaces.find((ws) => ws.protected);
-    const targets: Array<{ key: string; kind: "general" | "team"; teamId?: string; workspaceId: string; label: string }> = [
-      {
-        key: "general",
-        kind: "general",
-        workspaceId: generalWs?.id ?? "general",
-        label: "General",
-      },
-    ];
-    for (const team of mux.teams) {
-      targets.push({
-        key: `team:${team.id}`,
-        kind: "team",
-        teamId: team.id,
-        workspaceId: team.workspace_id,
-        label: team.name?.trim() || team.id,
-      });
-    }
-    return targets.filter((target) => {
-      if (!selected) return true;
-      if (target.kind === "general" && selected.ownerKind === "general") return false;
-      if (target.teamId && selected.teamId === target.teamId) return false;
-      return true;
-    });
-  }, [mux.teams, mux.workspaces, selected]);
+  const generalTarget = useMemo(() => generalStoreInstallTarget(mux), [mux]);
+  const installTargets = useMemo(() => storeAppInstallTargets(selected, mux), [mux, selected]);
 
   const error = actionError ?? data.error;
   const generalWorkspaceId = useMemo(
@@ -770,6 +742,14 @@ export function StoreAppsTab({
   const sheetSecondaryActions: SheetAction[] = useMemo(() => {
     if (!selected) return [];
     const actions: SheetAction[] = [];
+    if (canAddStoreAppToGeneral(selected) && isStoreAppHiddenFromAllScopes(selected)) {
+      actions.push({
+        label: "Add to General",
+        testId: "store-sheet-app-add-general",
+        disabled: busyKey !== null,
+        onClick: () => void installInTarget(selected, generalTarget),
+      });
+    }
     if (selected.instances.length === 1) {
       const only = selected.instances[0];
       actions.push({
@@ -788,7 +768,7 @@ export function StoreAppsTab({
       });
     }
     return actions;
-  }, [busyKey, exportApp, selected, stopInstance]);
+  }, [busyKey, exportApp, generalTarget, installInTarget, selected, stopInstance]);
 
   const selectedStatusLabel = selected
     ? selected.instances.length >= 2
@@ -895,6 +875,34 @@ export function StoreAppsTab({
             const runningCount = item.instances.length;
             const singleInstance = runningCount === 1 ? item.instances[0] : null;
             const canOpen = Boolean(runningCount > 0 || item.slug);
+            const showAddToGeneralOnCard = shouldShowAddToGeneralCardAction(item);
+            const cardMenuItems: DropdownMenuEntry[] = [];
+            if (showAddToGeneralOnCard && canOpen) {
+              cardMenuItems.push({
+                label: "Open",
+                icon: <Play size={14} strokeWidth={1.75} aria-hidden="true" />,
+                "data-testid": "store-app-open-item",
+                disabled: busyKey !== null,
+                onClick: () => void openApp(item, true),
+              });
+            } else if (canAddStoreAppToGeneral(item)) {
+              cardMenuItems.push({
+                label: "Add to General",
+                icon: <Plus size={14} strokeWidth={1.75} aria-hidden="true" />,
+                "data-testid": "store-app-add-general-item",
+                disabled: busyKey !== null,
+                onClick: () => void installInTarget(item, generalTarget),
+              });
+            }
+            if (canExportDomapp(item)) {
+              cardMenuItems.push({
+                label: "Export .domapp",
+                icon: <Download size={14} strokeWidth={1.75} aria-hidden="true" />,
+                "data-testid": "store-app-export-item",
+                disabled: busyKey !== null,
+                onClick: () => void exportApp(item),
+              });
+            }
             const statusLabel =
               runningCount >= 2
                 ? `${runningCount} running`
@@ -951,31 +959,26 @@ export function StoreAppsTab({
                       }
                     : null
                 }
-                menuItems={
-                  canExportDomapp(item)
-                    ? [
-                        {
-                          label: "Export .domapp",
-                          icon: <Download size={14} strokeWidth={1.75} aria-hidden="true" />,
-                          "data-testid": "store-app-export-item",
-                          disabled: busyKey !== null,
-                          onClick: () => void exportApp(item),
-                        },
-                      ]
-                    : undefined
-                }
+                menuItems={cardMenuItems.length > 0 ? cardMenuItems : undefined}
                 menuLabel={`More actions for ${item.title}`}
                 menuButtonTestId="store-app-menu-btn"
                 menuTestId="store-app-menu"
                 action={
-                  canOpen
+                  showAddToGeneralOnCard
                     ? {
-                        label: "Open",
-                        disabled: busyKey === `open:${item.id}` || (singleInstance ? busyKey === `stop:${singleInstance.appId}` : false),
-                        testId: "store-app-open-btn",
-                        onClick: () => void openApp(item, true),
+                        label: "Add to General",
+                        disabled: busyKey !== null,
+                        testId: "store-app-add-general-btn",
+                        onClick: () => void installInTarget(item, generalTarget),
                       }
-                    : null
+                    : canOpen
+                      ? {
+                          label: "Open",
+                          disabled: busyKey === `open:${item.id}` || (singleInstance ? busyKey === `stop:${singleInstance.appId}` : false),
+                          testId: "store-app-open-btn",
+                          onClick: () => void openApp(item, true),
+                        }
+                      : null
                 }
               />
             );

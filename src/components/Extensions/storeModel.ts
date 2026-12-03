@@ -745,14 +745,22 @@ function collectOwnerKinds(
   instances: readonly StoreAppInstance[],
   savedApp: StoreSavedApp | null,
 ): AppOwnerKind[] {
-  const kinds = new Set<AppOwnerKind>([primary]);
+  const kinds = new Set<AppOwnerKind>();
   for (const inst of instances) kinds.add(inst.ownerKind);
-  if (savedApp?.bundled_by_team) kinds.add("team");
-  if (savedApp?.bundled_by_plugin || savedApp?.core) kinds.add("general");
-  for (const scope of savedApp?.installed_scopes ?? []) {
-    if (scope.kind === "general") kinds.add("general");
-    else if (scope.kind === "team") kinds.add("team");
-    else if (scope.kind === "tab") kinds.add("agent");
+  if (savedApp) {
+    if (savedApp.bundled_by_team) kinds.add("team");
+    if (Array.isArray(savedApp.installed_scopes)) {
+      for (const scope of savedApp.installed_scopes) {
+        if (scope.kind === "general") kinds.add("general");
+        else if (scope.kind === "team") kinds.add("team");
+        else if (scope.kind === "tab") kinds.add("agent");
+      }
+    } else {
+      kinds.add(primary);
+      if (savedApp.bundled_by_plugin || savedApp.core) kinds.add("general");
+    }
+  } else {
+    kinds.add(primary);
   }
   return [...kinds];
 }

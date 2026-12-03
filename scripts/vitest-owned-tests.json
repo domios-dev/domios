@@ -554,6 +554,7 @@
   "src/components/Sidebar/WorkspaceBrowseSection.apps.test.tsx",
   "src/components/Extensions/StoreAppsTab.peer.test.tsx",
   "src/components/Extensions/StoreAppsTab.domapp.test.tsx",
+  "src/components/Extensions/storeAppScopeModel.test.ts",
   "src/components/Apps/SidebarAppsRows.test.tsx",
   "src/components/Apps/sidebarAppDropModel.test.ts",
   "src/lib/workspaceAppsSidebarModel.test.ts",
