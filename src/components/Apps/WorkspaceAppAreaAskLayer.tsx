@@ -3,7 +3,7 @@ import type { ActiveAppInstance } from "../../lib/workspaceApps";
 import { PointAndAsk } from "../shared/areaAsk/PointAndAsk";
 import { SnipFrame, SnipOverlay } from "../shared/areaAsk/SnipOverlay";
 import type { WorkspaceAppAreaAskState } from "./useWorkspaceAppAreaAsk";
-import { APP_ASK_HINT, appAskContextLine } from "./workspaceAppAskModel";
+import { APP_ASK_HINT, appAskButtonLabel, appAskContextLine } from "./workspaceAppAskModel";
 
 export interface WorkspaceAppAskButtonProps {
   ask: WorkspaceAppAreaAskState;
@@ -12,6 +12,7 @@ export interface WorkspaceAppAskButtonProps {
 }
 
 export function WorkspaceAppAskButton({ ask, compact, onBeforeToggle }: WorkspaceAppAskButtonProps) {
+  const label = appAskButtonLabel();
   return (
     <button
       ref={ask.askButtonRef}
@@ -22,9 +23,9 @@ export function WorkspaceAppAskButton({ ask, compact, onBeforeToggle }: Workspac
           ? `workspace-app-ico-btn is-sm workspace-app-ask-btn${ask.active ? " is-active" : ""}`
           : `workspace-app-ask-btn${ask.active ? " is-active" : ""}`
       }
-      aria-label="Ask about an area"
+      aria-label={label}
       aria-pressed={ask.active}
-      title="Ask about an area of this app"
+      title={label}
       disabled={ask.phase === "capturing" || ask.sending}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={() => {

@@ -149,6 +149,7 @@ impl WorkspaceAppsRegistry {
                     Some(&saved_app.slug),
                     base_dir.as_deref(),
                     fallback_base.as_deref(),
+                    &svc.agent_pad_data_dir,
                 ) {
                     Ok((new_backend, resolved_base)) => {
                         let runtime = new_backend.runtime_info();
@@ -445,6 +446,7 @@ impl WorkspaceAppsRegistry {
                 Some(&saved_app.slug),
                 app_dir_opt.as_deref(),
                 backend_fallback_dir.as_deref(),
+                data_dir,
             )?;
             (Some(b), Some(base))
         } else {
@@ -1129,6 +1131,7 @@ impl WorkspaceAppsRegistry {
                 current.slug.as_deref(),
                 base_dir.as_deref(),
                 None,
+                &svc.agent_pad_data_dir,
             ) {
                 Ok((backend, resolved_base)) => Some((backend, resolved_base)),
                 Err(err) => {

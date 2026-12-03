@@ -102,7 +102,7 @@ When an app needs local server logic (telemetry, SQLite, local scripts, SSE stre
 - **Static UI + API mode (`--dir` + `--backend-cmd`):** Domios serves static files from `--dir` (injecting `bridge.js` into HTML) and reverse-proxies requests under `--backend-mount` (default `/api`) to `127.0.0.1:<PORT>` — including `POST`/`PUT`/`DELETE` bodies and streaming SSE.
 - **Backend-only mode (`--backend-cmd` without `--dir` or `--url`):** The managed backend serves both HTML and API routes; Domios proxies all routes and injects `bridge.js` into `text/html` responses automatically.
 - **Mesh-safe relative URLs:** Always call **`fetch("./api/...")`** (or `new EventSource("./api/stream")`) from the app UI — never hardcode `http://127.0.0.1:<port>` or absolute `/api/...`. Relative `./api/...` paths work identically on the local machine (`/apps/<id>/api/...`) and over Mesh (`/mesh-apps/<peer>/<id>/api/...`).
-- **Environment provided to the backend:** `PORT`, `DOMIOS_APP_PORT`, `DOMIOS_APP_HOST=127.0.0.1`, `DOMIOS_APP_ID`, `DOMIOS_APP_DIR`, and `DOMIOS_APP_SLUG` (when saved). Always bind strictly to `127.0.0.1`.
+- **Environment provided to the backend:** `PORT`, `DOMIOS_APP_PORT`, `DOMIOS_APP_HOST=127.0.0.1`, `DOMIOS_APP_ID`, `DOMIOS_APP_DIR`, `DOMIOS_APP_DATA_DIR` (created if missing; `<host_data_dir>/apps-data/<slug>` when saved, otherwise `<host_data_dir>/apps-data/<app_id>` — an allowed `revealPath` root), and `DOMIOS_APP_SLUG` (when saved). Always bind strictly to `127.0.0.1`.
 - **Inspecting logs:** Run `domios app logs <APP_ID> --tail 100` to view bounded captured stdout/stderr (200 lines / 64 KiB).
 
 ### Node.js backend example (`server.mjs`)
@@ -171,7 +171,8 @@ For static `--dir` apps, Domios injects `<script src="/__domios/bridge.js"></scr
 
 All `postMessage` frames carry `protocol: "domios.app/1"`:
 - **Host to App:** `theme` (`theme`: `"light" | "dark"`, `vars` containing all active `--ct-*` CSS tokens — synced onto `:root`, `data-ct-theme`, and `colorScheme` with a `domios-theme-change` CustomEvent and `window.domiosApp.getTheme()`), `domios:init` (`appId`, `title`, `controllerTabId`, `openHandles`, `isRemoteMesh`, `theme`), `domios:theme` (`theme`), `domios:message` (`handle`, `sender_tab_id`, `sender_tab_title`, `payload` from `domios app post` and deep links), `domios:inspect` (`requestId`, `within?`, `depth?`, `maxLines?`), `domios:reveal-result` (`id`, `ok`, `error?`, `message?`), `domios:open-app-result` (`id`, `ok`, `appId?`, `slug?`, `reused?`, `handle?`, `error?`, `message?`, `installHint?`), `domios:drag` (`phase`: `"enter" | "over" | "leave"`, frame-relative `x`/`y`, `count`, `kinds` extensions only — no paths), `domios:files` (`ok`, `source`: `"host-inbox" | "html5"`, `dropId?`, `files`, `error?`, `message?`, `totalBytes?`, `maxBytes?`), `domios:files-progress` (`dropId`, `phase`, `fileIndex`, `fileCount`, `fileName`, `bytesCopied`, `totalBytes`, `fileBytesCopied`, `fileTotalBytes`).
-- **App to Host** (host verifies `event.source === iframe.contentWindow`): `domios:ready`, `domios:state` (`state`), `domios:action` (`action`, `payload`), `domios:send` (`text`), `domios:reveal` (`id`, `path`), `domios:open-app` (`id`, `slug`, `object`, `handle?`, `payload?`), `domios:inspect-result` (`requestId`, `ok`, `snapshot?`, `error?`).
+- **App to Host** (host verifies `event.source === iframe.contentWindow`): `domios:ready`, `domios:state` (`state`), `domios:action` (`action`, `payload`), `domios:send` (`text`), `domios:reveal` (`id`, `path`), `domios:open-app` (`id`, `slug`, `object`, `handle?`, `payload?`), `domios:inspect-result` (`requestId`, `ok`, `snapshot?`, `error?`), `domios:ask-shortcut`.
+- **Reserved host Ask shortcut (`Ctrl+Shift+A` / `Cmd+Shift+A` on macOS):** Domios reserves `Ctrl+Shift+A` (`Cmd+Shift+A` on macOS, matched by `e.code === "KeyA"`) to toggle **Ask about an area** on the focused app frame from either host chrome or inside the app iframe (`bridge.js` calls `preventDefault()` and forwards `domios:ask-shortcut`). Apps must not bind `Ctrl/Cmd+Shift+A`.
 
 | API | Purpose |
 | --- | --- |
@@ -274,4 +275,4 @@ Warnings (1):
 - **Hard size caps:** In-frame traversal enforces hard ceilings on node count (`500`), depth (`20`), string length (`200` chars), warnings (`50`), and serialized payload (`128 KiB` in-frame; `256 KiB` server-side).
 - **Unnamed-control warnings:** Every visible interactive control (`button`, `link`, `textbox`, `searchbox`, `checkbox`, `radio`, `combobox`, `switch`, `slider`, `spinbutton`, `tab`, `menuitem`, etc.) with an empty accessible name is reported in `warnings` with its role and frame-relative bounds so app authors can add proper labels.
 
-<!-- revision: 17 -->
+<!-- revision: 18 -->

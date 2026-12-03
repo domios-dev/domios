@@ -81,6 +81,7 @@ export interface WorkspaceAppBridgeOptions {
   pendingIframeRef?: RefObject<HTMLIFrameElement | null>;
   onPendingReady?: () => void;
   onActiveReady?: () => void;
+  onAskShortcut?: () => void;
 }
 
 export function useWorkspaceAppBridge(
@@ -109,6 +110,8 @@ export function useWorkspaceAppBridge(
   onPendingReadyRef.current = options?.onPendingReady;
   const onActiveReadyRef = useRef(options?.onActiveReady);
   onActiveReadyRef.current = options?.onActiveReady;
+  const onAskShortcutRef = useRef(options?.onAskShortcut);
+  onAskShortcutRef.current = options?.onAskShortcut;
   const readySeenRef = useRef(false);
   const frameReadyForMessagesRef = useRef(false);
   const messageListenerReadyRef = useRef(false);
@@ -365,6 +368,11 @@ export function useWorkspaceAppBridge(
       const frameEl = iframeRef.current;
       const frameWindow = frameEl?.contentWindow;
       if (!frameWindow || event.source !== frameWindow) return;
+
+      if (type === "domios:ask-shortcut") {
+        onAskShortcutRef.current?.();
+        return;
+      }
 
       if (type === "domios:inspect-result") {
         const requestId = typeof data.requestId === "string" ? data.requestId : "";

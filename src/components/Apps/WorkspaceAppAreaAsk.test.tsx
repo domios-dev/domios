@@ -134,7 +134,8 @@ describe("WorkspaceAppView area Ask", () => {
       });
       const btn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-ask-btn"]');
       expect(btn, `Ask button must render in mode=${mode}`).not.toBeNull();
-      expect(btn?.getAttribute("aria-label")).toBe("Ask about an area");
+      expect(btn?.getAttribute("aria-label")).toBe("Ask about an area (Ctrl+Shift+A)");
+      expect(btn?.getAttribute("title")).toBe("Ask about an area (Ctrl+Shift+A)");
     }
 
     await act(async () => {
@@ -356,5 +357,96 @@ describe("WorkspaceAppView area Ask", () => {
     expect(sentText).not.toContain('type="attachment"');
     expect(sentText).toContain("**Region:** 200×150 at (40, 30) in frame px");
     expect(sentText).toContain("**Question:**\nWhy is this panel empty?");
+  });
+
+  it("toggles Ask via Ctrl+Shift+A only on the focused app chrome and via verified domios:ask-shortcut from its iframe", async () => {
+    const tabs: WorkspaceAppAgentTab[] = [{ id: "tab-studio", title: "Studio" }];
+    const appA = makeApp({ app_id: "app-a", title: "App A" });
+    const appB = makeApp({ app_id: "app-b", title: "App B" });
+
+    await act(async () => {
+      root.render(
+        <>
+          <WorkspaceAppView app={appA} agentTabs={tabs} mode="full" />
+          <WorkspaceAppView app={appB} agentTabs={tabs} mode="docked" />
+        </>,
+      );
+    });
+
+    const views = host.querySelectorAll<HTMLElement>('[data-testid="workspace-app-view"]');
+    expect(views).toHaveLength(2);
+    const viewA = views[0];
+    const viewB = views[1];
+
+    // Focus host chrome in docked App B -> Ctrl+Shift+A (non-Latin key) toggles Ask only on App B.
+    const hideBtnB = viewB.querySelector<HTMLButtonElement>('[data-testid="workspace-app-hide-btn"]')!;
+    hideBtnB.focus();
+    await act(async () => {
+      hideBtnB.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          code: "KeyA",
+          key: "Ф",
+          ctrlKey: true,
+          shiftKey: true,
+        }),
+      );
+    });
+    expect(viewA.querySelector('[data-testid="surface-snip"]')).toBeNull();
+    expect(viewB.querySelector('[data-testid="surface-snip"]')).not.toBeNull();
+
+    // Pressing Ctrl+Shift+A again toggles Ask back off on App B.
+    await act(async () => {
+      viewB.querySelector<HTMLElement>('[data-testid="surface-snip"]')!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          code: "KeyA",
+          key: "A",
+          ctrlKey: true,
+          shiftKey: true,
+        }),
+      );
+    });
+    expect(viewB.querySelector('[data-testid="surface-snip"]')).toBeNull();
+
+    // Iframe-forwarded domios:ask-shortcut verifies event.source and toggles Ask for App A only.
+    const iframeA = viewA.querySelector<HTMLIFrameElement>("iframe")!;
+    const fakeFrameA = { postMessage: vi.fn() };
+    Object.defineProperty(iframeA, "contentWindow", { configurable: true, value: fakeFrameA });
+
+    // Spoofed source is ignored.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: { postMessage: vi.fn() } as unknown as MessageEventSource,
+          data: { protocol: "domios.app/1", type: "domios:ask-shortcut" },
+        }),
+      );
+    });
+    expect(viewA.querySelector('[data-testid="surface-snip"]')).toBeNull();
+
+    // Authentic source toggles Ask on and then off.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: fakeFrameA as unknown as MessageEventSource,
+          data: { protocol: "domios.app/1", type: "domios:ask-shortcut" },
+        }),
+      );
+    });
+    expect(viewA.querySelector('[data-testid="surface-snip"]')).not.toBeNull();
+    expect(viewB.querySelector('[data-testid="surface-snip"]')).toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: fakeFrameA as unknown as MessageEventSource,
+          data: { protocol: "domios.app/1", type: "domios:ask-shortcut" },
+        }),
+      );
+    });
+    expect(viewA.querySelector('[data-testid="surface-snip"]')).toBeNull();
   });
 });

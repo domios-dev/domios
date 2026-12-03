@@ -709,7 +709,8 @@ impl WorkspaceAppsRegistry {
         }
 
         let (managed_backend, backend_base_dir) = if let Some(spec) = backend_spec.as_ref() {
-            match start_backend_for_app(spec, &app_id, None, app_dir_opt.as_deref(), None) {
+            match start_backend_for_app(spec, &app_id, None, app_dir_opt.as_deref(), None, data_dir)
+            {
                 Ok((b, base)) => (Some(b), Some(base)),
                 Err(err) => {
                     if let Some(dir) = &created_temp_ephemeral {
@@ -965,6 +966,7 @@ impl WorkspaceAppsRegistry {
                 Some(&saved.slug),
                 app_dir_opt.as_deref(),
                 None,
+                &svc.agent_pad_data_dir,
             )?;
             (Some(b), Some(base))
         } else {
