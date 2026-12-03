@@ -39,6 +39,7 @@ import {
   type UndockTarget,
 } from "./dockZoneModel";
 import { isSplitLeafHidden, MAIN_LEAF, removeSplitLeaf, setSplitLeafHidden, splitKeys } from "./splitTreeModel";
+import type { PlacementMemory } from "./placementMemoryData";
 import {
   hasAnyZoneContent,
   resolvePersistedSurfaceRef,
@@ -95,6 +96,7 @@ export interface SurfaceWindowState {
   detachedBounds: Record<string, DetachedSurfaceBounds>;
   nextZIndex: number;
   lastPlacementEvent: DockPlacementEventRecord | null;
+  memory?: PlacementMemory;
 }
 
 export type WorkspaceAppWindowState = SurfaceWindowState;
@@ -382,6 +384,7 @@ export function createInitialWindowState(
     detachedBounds: {},
     nextZIndex: compacted.nextZIndex,
     lastPlacementEvent: null,
+    memory: persisted?.memory,
   };
 }
 

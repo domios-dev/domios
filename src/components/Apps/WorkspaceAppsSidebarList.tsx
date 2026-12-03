@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDndContext, useDroppable } from "@dnd-kit/core";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, EyeOff } from "lucide-react";
+import { usePaneHiddenState } from "./noRoomPanesStore";
 import { reducedMotion } from "../../lib/appearanceMotion";
 import { publishNotice } from "../../lib/notices";
 import {
@@ -170,6 +171,8 @@ function ScopedAppRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const windowMode = useWorkspaceAppWindowMode(item.activeInstance?.app_id ?? "");
   const isDetached = Boolean(!peerId && item.activeInstance && windowMode === "detached");
+  const paneHidden = usePaneHiddenState(item.activeInstance?.app_id ?? "");
+  const paneHint = paneHidden === "hidden" ? "Pane hidden" : paneHidden ? "Pane hidden: no room" : undefined;
   const inlineGlyph = touchMode || isSelected;
   const breathing = shouldBreatheDot(rowState, reducedMotion());
 
@@ -207,6 +210,7 @@ function ScopedAppRow({
       data-state={rowState}
       data-detached={isDetached ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined}
+      data-pane-hidden={paneHidden ?? undefined}
       aria-description={isDetached ? "Open in its own window" : undefined}
       className={`scoped-app-row${isSelected ? " is-active" : ""}${menuOpen ? " is-menu-open" : ""}${touchMode ? " is-touch" : ""}`}
     >
@@ -216,14 +220,15 @@ function ScopedAppRow({
         aria-current={isSelected ? "page" : undefined}
         aria-label={sidebarAppRowAriaLabel(item.title, rowState)}
         aria-busy={rowState === "starting" || rowState === "stopping" ? "true" : undefined}
-        aria-description={isDetached ? "Open in its own window" : undefined}
-        title={isDetached ? undefined : item.title}
+        aria-description={isDetached ? "Open in its own window" : paneHint}
+        title={isDetached ? undefined : paneHint ? `${item.title} (${paneHint})` : item.title}
         onClick={onActivate}
       >
         <span className="scoped-app-icon-tile" aria-hidden="true">
           <AppIcon icon={item.icon} size={touchMode ? 13 : 11} />
         </span>
         <span className="scoped-app-title">{item.title}</span>
+        {paneHint && <EyeOff size={11} strokeWidth={1.8} className="scoped-app-pane-hidden" aria-hidden="true" />}
         {rowState !== "stopped" && (
           <span className="scoped-app-running" data-testid="scoped-app-running" data-state={rowState}>
             <span

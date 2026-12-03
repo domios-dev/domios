@@ -100,6 +100,15 @@
   transition: opacity 160ms var(--ct-ease-decel, cubic-bezier(0, 0, 0.2, 1));
 }
 
+.scoped-app-row[data-pane-hidden] .scoped-app-icon-tile {
+  opacity: 0.45;
+}
+
+.scoped-app-pane-hidden {
+  flex: none;
+  color: var(--ct-muted-fg);
+}
+
 .scoped-app-title {
   flex: 1;
   min-width: 0;

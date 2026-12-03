@@ -164,6 +164,44 @@ export function insertSplitLeaf(tree: SplitNode, targetKey: string, key: string,
   return normalizeSplitTree(next);
 }
 
+/** Smallest subtree holding all of `keys`, or the first of them when they no longer sit together. */
+function anchorNode(tree: SplitNode, keys: readonly string[]): SplitNode {
+  if (tree.type === "leaf") return tree;
+  const holder = tree.children.find((child) => keys.every((key) => hasSplitKey(child, key)));
+  if (holder) return anchorNode(holder, keys);
+  if (splitKeys(tree).every((key) => keys.includes(key))) return tree;
+  return splitLeaves(tree).find((leaf) => keys.includes(leaf.key))!;
+}
+
+/** Adds `key` on the `edge` side of the subtree formed by `anchorKeys`, taking `share` of its space. */
+export function insertSplitBeside(
+  tree: SplitNode,
+  anchorKeys: readonly string[],
+  key: string,
+  edge: SplitEdge,
+  share: number,
+): SplitNode {
+  const present = anchorKeys.filter((anchor) => anchor !== key && hasSplitKey(tree, anchor));
+  if (key === MAIN_LEAF || hasSplitKey(tree, key) || present.length === 0) return tree;
+  if (splitKeys(tree).length >= SPLIT_MAX_PANES) return tree;
+  const target = anchorNode(tree, present);
+  const added: SplitLeaf = { type: "leaf", key, seq: nextSeq(tree) };
+  const part = Math.max(0.1, Math.min(0.9, finiteOr(share, 0.5)));
+  const before = edge === "left" || edge === "top";
+  const wrap = (node: SplitNode): SplitNode => {
+    if (node === target) {
+      return {
+        type: "split",
+        dir: edgeDirection(edge),
+        ratios: before ? [part, 1 - part] : [1 - part, part],
+        children: before ? [added, node] : [node, added],
+      };
+    }
+    return node.type === "leaf" ? node : { ...node, children: node.children.map(wrap) };
+  };
+  return normalizeSplitTree(wrap(tree));
+}
+
 /** Centre drop on a pinned pane: `key` takes the slot and the previous surface leaves the layout. */
 export function replaceSplitLeaf(tree: SplitNode, targetKey: string, key: string): SplitNode {
   if (targetKey === MAIN_LEAF || key === MAIN_LEAF || key === targetKey || !hasSplitKey(tree, targetKey)) {
