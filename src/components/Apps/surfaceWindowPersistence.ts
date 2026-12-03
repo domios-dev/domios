@@ -10,6 +10,7 @@ import {
   type DockZone,
   type DockZonesMap,
 } from "./dockZoneModel";
+import { parseSplitTree, type SplitNode } from "./splitTreeModel";
 import type {
   SurfaceKind,
   SurfaceRef,
@@ -41,6 +42,7 @@ export interface PersistedDockZone {
 
 export interface PersistedWorkspaceDockLayout {
   zones: Record<DockZone, PersistedDockZone>;
+  split?: SplitNode;
 }
 
 export interface PersistedSurfaceWindowEntry {
@@ -147,7 +149,8 @@ export function parsePersistedDockLayout(raw: unknown): PersistedDockLayout | nu
         }
         parsedZones[zone] = { zone, order, ratios, size, hidden };
       }
-      byWorkspace[wsId] = { zones: parsedZones };
+      const split = parseSplitTree((wsRaw as Record<string, unknown>).split);
+      byWorkspace[wsId] = { zones: parsedZones, ...(split ? { split } : {}) };
     }
   }
 
@@ -238,11 +241,14 @@ function serializeZonesMap(
       hidden: [...z.hidden],
     };
   }
-  return { zones: out };
+  return { zones: out, ...(zones.split.type === "split" ? { split: zones.split } : {}) };
 }
 
 export function hasAnyZoneContent(zones: DockZonesMap): boolean {
-  return DOCK_ZONES.some((zone) => zones[zone].order.length > 0 || zones[zone].size !== null);
+  return (
+    zones.split.type === "split" ||
+    DOCK_ZONES.some((zone) => zones[zone].order.length > 0 || zones[zone].size !== null)
+  );
 }
 
 export function serializePersistedDockLayout(state: SurfaceWindowState): PersistedDockLayout {

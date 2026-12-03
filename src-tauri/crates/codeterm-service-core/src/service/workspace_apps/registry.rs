@@ -921,6 +921,12 @@ impl WorkspaceAppsRegistry {
                 }
             }
         }
+        if saved.core {
+            if let Some(mut running) = self.running_instance(&saved.slug, &target.scope) {
+                refresh_controller_title(svc, &mut running);
+                return Ok(running);
+            }
+        }
         let backend_spec = saved
             .backend
             .as_ref()

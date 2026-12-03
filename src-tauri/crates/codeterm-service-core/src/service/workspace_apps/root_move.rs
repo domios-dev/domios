@@ -19,7 +19,8 @@ use crate::config::{self, ConfigState};
 use crate::service::ServiceContext;
 
 mod fs_ops;
-pub use fs_ops::{preflight_target_dir, verify_copied_tree};
+mod kept;
+pub use fs_ops::{preflight_target_dir, verify_copied_tree, TargetState};
 
 const MAX_ROOT_PATH_LEN: usize = 4096;
 
@@ -303,6 +304,58 @@ impl WorkspaceAppsRegistry {
         stopped_backend_ids
     }
 
+    /// Fails when a running instance uses an existing path that the new root lacks.
+    fn check_active_instance_paths(
+        &self,
+        old_root: &Path,
+        new_root: &Path,
+    ) -> Result<(), AppsRootMoveError> {
+        let old_canonical = old_root.canonicalize().ok();
+        let used: Vec<(String, PathBuf)> = {
+            let guard = self.inner.lock();
+            let mut used = Vec::new();
+            for (id, entry) in guard.active.iter() {
+                let source = match &entry.instance.source {
+                    WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
+                    WorkspaceAppSource::Url { watch_path, .. } => {
+                        watch_path.as_deref().map(PathBuf::from)
+                    }
+                    _ => None,
+                };
+                let cwd = entry
+                    .instance
+                    .backend
+                    .as_ref()
+                    .and_then(|spec| spec.cwd.as_deref())
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute());
+                let paths = [
+                    source,
+                    cwd,
+                    entry.ephemeral_dir.clone(),
+                    entry.backend_base_dir.clone(),
+                ];
+                used.extend(paths.into_iter().flatten().map(|path| (id.clone(), path)));
+            }
+            used
+        };
+        for (id, path) in used {
+            let Some(next) =
+                fs_ops::planned_rebase(&path, old_root, old_canonical.as_deref(), new_root)
+            else {
+                continue;
+            };
+            if path.exists() && !next.exists() {
+                return Err(AppsRootMoveError::VerificationFailed(format!(
+                    "Running app '{id}' would lose '{}': '{}' does not exist after the move",
+                    clean_display_path(&path),
+                    clean_display_path(&next)
+                )));
+            }
+        }
+        Ok(())
+    }
+
     fn rebase_active_instances(&self, svc: &ServiceContext, old_root: &Path, new_root: &Path) {
         let old_canonical = old_root.canonicalize().ok();
         let updated_ids: Vec<(String, WorkspaceAppSource)> = {
@@ -544,7 +597,8 @@ impl WorkspaceAppsRegistry {
             },
         );
 
-        let created_target_root = preflight_target_dir(&from, &to, to_is_default)?;
+        let target_state = preflight_target_dir(&from, &to, to_is_default)?;
+        let created_target_root = target_state == TargetState::Missing;
 
         emit_progress(
             svc,
@@ -585,6 +639,24 @@ impl WorkspaceAppsRegistry {
             },
         );
 
+        let aside = if target_state == TargetState::KeptOriginal {
+            match kept::SetAside::take(&to) {
+                Ok(aside) => aside,
+                Err(err) => {
+                    let _ = self.restart_backends_after_root_move(svc, &stopped_ids);
+                    return Err(err);
+                }
+            }
+        } else {
+            kept::SetAside::default()
+        };
+        let abort = |aside: kept::SetAside, err: AppsRootMoveError| {
+            fs_ops::rollback_target(&to, to_is_default, created_target_root);
+            aside.restore();
+            let _ = self.restart_backends_after_root_move(svc, &stopped_ids);
+            err
+        };
+
         let copied =
             match fs_ops::copy_and_hash_all(&files, &dirs, &to, total_bytes, |done, bytes| {
                 emit_progress(
@@ -602,11 +674,7 @@ impl WorkspaceAppsRegistry {
                 );
             }) {
                 Ok(copied) => copied,
-                Err(err) => {
-                    fs_ops::rollback_target(&to, to_is_default, created_target_root);
-                    let _ = self.restart_backends_after_root_move(svc, &stopped_ids);
-                    return Err(err);
-                }
+                Err(err) => return Err(abort(aside, err)),
             };
 
         emit_progress(
@@ -625,17 +693,13 @@ impl WorkspaceAppsRegistry {
 
         let verified_sha256 = match verify_copied_tree(&to, &copied) {
             Ok(hash) => hash,
-            Err(err) => {
-                fs_ops::rollback_target(&to, to_is_default, created_target_root);
-                let _ = self.restart_backends_after_root_move(svc, &stopped_ids);
-                return Err(err);
-            }
+            Err(err) => return Err(abort(aside, err)),
         };
 
-        if let Err(err) = fs_ops::rewrite_copied_manifests(&from, &to) {
-            fs_ops::rollback_target(&to, to_is_default, created_target_root);
-            let _ = self.restart_backends_after_root_move(svc, &stopped_ids);
-            return Err(err);
+        if let Err(err) = fs_ops::rewrite_copied_manifests(&from, &to)
+            .and_then(|()| self.check_active_instance_paths(&from, &to))
+        {
+            return Err(abort(aside, err));
         }
 
         emit_progress(
@@ -667,12 +731,14 @@ impl WorkspaceAppsRegistry {
             Ok(())
         }) {
             Ok(cfg) => cfg,
-            Err(err) => {
-                fs_ops::rollback_target(&to, to_is_default, created_target_root);
-                let _ = self.restart_backends_after_root_move(svc, &stopped_ids);
-                return Err(err);
-            }
+            Err(err) => return Err(abort(aside, err)),
         };
+
+        aside.discard();
+        kept::forget_original(&to);
+        if any_managed_exists {
+            kept::record_original(&from, &verified_sha256);
+        }
 
         self.rebase_active_instances(svc, &from, &to);
 
@@ -786,6 +852,7 @@ impl WorkspaceAppsRegistry {
         }
 
         let is_default_data_dir = paths_equal(&prev_path, current_paths.default_root());
+        kept::forget_original(&prev_path);
         let removed_entries = fs_ops::remove_managed_subdirs(&prev_path, !is_default_data_dir)?;
 
         let updated_cfg = persist_apps_config(svc, config_path, |cfg| {

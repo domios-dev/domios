@@ -21,8 +21,10 @@ import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
 import { WorkspaceAppSnapPreview } from "./WorkspaceAppSnapPreview";
 import { WorkspaceAppDragCardOverlay } from "./WorkspaceAppDragCardOverlay";
-import { DockActivityBar } from "./DockActivityBar";
 import { DockDividers } from "./DockDividers";
+import { SplitDividers } from "./SplitDividers";
+import { splitKeys } from "./splitTreeModel";
+import { useSplitRevealFallback } from "./useSplitRevealFallback";
 import { ensureMainWindowMetricsSubscribed } from "./mainWindowMetrics";
 import { useWorkspaceAppDetachedBridge } from "./useWorkspaceAppDetachedBridge";
 import { useWorkspaceAppFocus } from "./useWorkspaceAppFocus";
@@ -51,7 +53,6 @@ import {
   appSurface,
   canPruneWorkspaceApps,
   canPruneWorkspaceSurfaces,
-  computeZoneDropPreview,
   DEFAULT_VIEWPORT,
   DOCK_DIVIDER_SIZE,
   DOCK_ZONES,
@@ -140,7 +141,6 @@ export function WorkspaceAppHostLayer({
     shellBoundsFromViewport(currentViewport()),
   );
   const [sidebarWidth, setSidebarWidth] = useState(0);
-  const [focusedAppId, setFocusedAppId] = useState<string | null>(null);
   const [extraFeeds, setExtraFeeds] = useState<Record<string, ExtraWorkspaceSnapshot>>({});
   const [extraPeerFeeds, setExtraPeerFeeds] = useState<Record<string, ExtraWorkspaceSnapshot>>({});
   const dndPointerShieldActive = useDndPointerShieldActive();
@@ -376,7 +376,6 @@ export function WorkspaceAppHostLayer({
     subscribedPeersKey,
     activeWorkspaceIdRef,
     getViewport: currentViewport,
-    onFocusApp: setFocusedAppId,
   });
 
   const targetWorkspaceId = selection.activeAppWorkspaceId;
@@ -641,6 +640,13 @@ export function WorkspaceAppHostLayer({
         }
       }
     }
+    for (const key of splitKeys(windowState.zones.split)) {
+      const entry = windowState.entries[key];
+      if (entry?.mode !== "docked") continue;
+      if (entry.surfaceKind === "app" ? activeAppsById.has(entry.surfaceId) : Boolean(tabs[entry.surfaceId])) {
+        set.add(key);
+      }
+    }
     return set;
   }, [activeAppsById, mainView, navigationReady, tabs, windowState.entries, windowState.zones]);
 
@@ -656,9 +662,12 @@ export function WorkspaceAppHostLayer({
       sidebarWidth: sidebarWidthRef.current,
       viewport: currentViewport(),
       movingKey,
+      splitEnabled: splitEnabledRef.current,
     }),
     [],
   );
+  const splitEnabledRef = useRef(false);
+  splitEnabledRef.current = navigationReady && mainView === "workspace";
 
   useEffect(() => {
     ensureMainWindowMetricsSubscribed();
@@ -776,6 +785,20 @@ export function WorkspaceAppHostLayer({
     }
   }, []);
 
+  useSplitRevealFallback({
+    ready: navigationReady && mainView === "workspace",
+    windowState,
+    layout: dockLayout,
+    liveKeys: liveDockedKeys,
+    openAsMain: useCallback(
+      (appId: string) => {
+        const app = activeAppsById.get(appId);
+        if (app) handleModeChange(app, "full");
+      },
+      [activeAppsById, handleModeChange],
+    ),
+  });
+
   const handleDockToZone = useCallback(
     (app: ActiveAppInstance, zone: DockZone, insertIndex?: number) => {
       const ownerPeer = appPeerByIdRef.current.get(app.app_id) ?? workspaceAppsSelectionStore.getAppPeer(app.app_id);
@@ -793,38 +816,6 @@ export function WorkspaceAppHostLayer({
   const handleToggleHidden = useCallback((appId: string) => {
     workspaceAppWindowStore.toggleAppHidden(appId);
   }, []);
-
-  const handleReorderInZone = useCallback((zone: DockZone, appId: string, targetIndex: number) => {
-    workspaceAppWindowStore.reorderSurfaceInZone(zone, appSurface(appId), targetIndex, currentViewport());
-  }, []);
-
-  const handleTileDragPreview = useCallback(
-    (info: { appId: string; zone: DockZone } | null) => {
-      if (!info) {
-        surfaceDragOverlayStore.setHostDragActive(false);
-        surfaceDragOverlayStore.setHostSnap({ kind: "none" });
-        return;
-      }
-      const target = computeZoneDropPreview({
-        shell: getShellBounds(),
-        sidebarWidth: sidebarWidthRef.current,
-        zones: workspaceAppWindowStore.get().zones,
-        liveKeys: liveDockedKeysRef.current,
-        viewport: currentViewport(),
-        zone: info.zone,
-        movingKey: info.appId,
-      });
-      surfaceDragOverlayStore.setHostDragActive(true);
-      surfaceDragOverlayStore.setHostSnap({
-        kind: "dock",
-        zone: target.zone,
-        insertIndex: target.insertIndex,
-        full: target.full,
-        previewRect: target.previewRect,
-      });
-    },
-    [getShellBounds],
-  );
 
   const handleStickFloating = useCallback(
     (app: ActiveAppInstance, rect: FloatingAppRect, anchor: StickyEdgeAnchor) => {
@@ -957,6 +948,14 @@ export function WorkspaceAppHostLayer({
     ? dockLayout.effectiveSizes.bottomRowHeight + DOCK_DIVIDER_SIZE
     : 0;
 
+  const { centerRect, mainRect } = dockLayout;
+  const mainMargins = {
+    left: mainRect.left - centerRect.left,
+    top: mainRect.top - centerRect.top,
+    right: reserveRightPx + (centerRect.left + centerRect.width) - (mainRect.left + mainRect.width),
+    bottom: reserveBottomPx + (centerRect.top + centerRect.height) - (mainRect.top + mainRect.height),
+  };
+
   return (
     <SurfaceHostShellContext.Provider value={hostShellContextValue}>
       <div
@@ -996,10 +995,12 @@ export function WorkspaceAppHostLayer({
               <div
                 className="workspace-app-host-main"
                 style={
-                  hasAnyVisibleDockZone
+                  hasAnyVisibleDockZone || dockLayout.splitDividers.length > 0
                     ? {
-                        marginRight: reserveRightPx > 0 ? `${reserveRightPx}px` : undefined,
-                        marginBottom: reserveBottomPx > 0 ? `${reserveBottomPx}px` : undefined,
+                        marginLeft: mainMargins.left > 0 ? `${mainMargins.left}px` : undefined,
+                        marginTop: mainMargins.top > 0 ? `${mainMargins.top}px` : undefined,
+                        marginRight: mainMargins.right > 0 ? `${mainMargins.right}px` : undefined,
+                        marginBottom: mainMargins.bottom > 0 ? `${mainMargins.bottom}px` : undefined,
                       }
                     : undefined
                 }
@@ -1023,22 +1024,6 @@ export function WorkspaceAppHostLayer({
           </div>
         </div>
 
-        {dockLayout.activityBarVisible && (
-          <DockActivityBar
-            zones={windowState.zones}
-            activeAppsById={activeAppsById}
-            autoHiddenZones={dockLayout.autoHiddenZones}
-            focusedAppId={focusedAppId}
-            onToggleHidden={handleToggleHidden}
-            onMoveToZone={handleDockToZone}
-            onReorderInZone={handleReorderInZone}
-            onFloat={(app) => handleModeChange(app, "floating")}
-            onOpenAsTab={(app) => handleModeChange(app, "full")}
-            onClose={handleDismissAppView}
-            onTileDragPreview={handleTileDragPreview}
-          />
-        )}
-
         <DockDividers
           outerDividers={dockLayout.outerDividers}
           innerDividers={dockLayout.innerDividers}
@@ -1053,6 +1038,7 @@ export function WorkspaceAppHostLayer({
           onCrossPointerDown={handleCrossPointerDown}
         />
 
+        <SplitDividers dividers={dockLayout.splitDividers} />
         <HostSnapPreviewOverlay />
         <WorkspaceAppDragCardOverlay />
 
@@ -1091,7 +1077,6 @@ export function WorkspaceAppHostLayer({
                 onMoveDocked={handleMoveDocked}
                 onPopOut={handlePopOut}
                 onBringToFront={handleBringToFront}
-                onFocusSurface={setFocusedAppId}
                 onSnapPreviewChange={handleSnapPreviewChange}
                 onInteractionChange={handleFloatingInteractionChange}
                 onSurfaceRef={registerSurfaceElement}

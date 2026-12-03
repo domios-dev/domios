@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use super::AppsRootMoveError;
+use super::{kept, AppsRootMoveError};
 use crate::service::workspace_apps::paths::{
-    clean_display_path, is_strictly_inside, paths_equal, rebase_path, AppsPaths, RUNTIME_DIR_NAME,
+    clean_display_path, is_strictly_inside, paths_equal, AppsPaths, RUNTIME_DIR_NAME,
     SAVED_APPS_DIR_NAME,
 };
 use crate::service::workspace_apps::store;
@@ -63,11 +63,19 @@ fn probe_dir_writable(dir: &Path) -> Result<(), AppsRootMoveError> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetState {
+    Missing,
+    Free,
+    /// Holds the untouched original kept by an earlier move; it gets replaced.
+    KeptOriginal,
+}
+
 pub fn preflight_target_dir(
     from: &Path,
     to: &Path,
     to_is_default: bool,
-) -> Result<bool, AppsRootMoveError> {
+) -> Result<TargetState, AppsRootMoveError> {
     if let (Ok(canon_from), Ok(canon_to)) = (from.canonicalize(), to.canonicalize()) {
         if paths_equal(&canon_from, &canon_to) {
             return Err(AppsRootMoveError::InvalidPath(
@@ -97,27 +105,34 @@ pub fn preflight_target_dir(
                 clean_display_path(to)
             )));
         }
+        let mut occupied = None;
         if to_is_default {
             for (_, subdir) in AppsPaths::at(to).managed_subdirs() {
                 if !subdir.exists() {
                     continue;
                 }
                 if !subdir.is_dir() || dir_has_any_entry(&subdir)? {
-                    return Err(AppsRootMoveError::TargetNotEmpty(format!(
-                        "Default apps folder '{}' already has files at '{}'; delete or clear it first",
+                    occupied = Some(format!(
+                        "Default apps folder '{}' has files at '{}' that are not an unchanged kept original; delete or clear it first",
                         clean_display_path(to),
                         clean_display_path(&subdir)
-                    )));
+                    ));
+                    break;
                 }
             }
         } else if dir_has_any_entry(to)? {
-            return Err(AppsRootMoveError::TargetNotEmpty(format!(
+            occupied = Some(format!(
                 "Target folder '{}' is not empty; choose an empty or new folder",
                 clean_display_path(to)
-            )));
+            ));
         }
+        let state = match occupied {
+            None => TargetState::Free,
+            Some(_) if kept::is_untouched_original(to) => TargetState::KeptOriginal,
+            Some(message) => return Err(AppsRootMoveError::TargetNotEmpty(message)),
+        };
         probe_dir_writable(to)?;
-        return Ok(false);
+        return Ok(state);
     }
 
     let mut nearest_existing = None;
@@ -150,7 +165,7 @@ pub fn preflight_target_dir(
         }
     }
     probe_dir_writable(&parent)?;
-    Ok(true)
+    Ok(TargetState::Missing)
 }
 
 fn is_transient_staging_dir(rel_root: &str, name: &str) -> bool {
@@ -251,9 +266,9 @@ pub(super) fn collect_source_snapshot(
         let canonical_root = subdir.canonicalize().unwrap_or_else(|_| subdir.clone());
         collect_tree_entries(
             &canonical_root,
-            label,
+            &label,
             &subdir,
-            Path::new(label),
+            Path::new(&label),
             true,
             &mut files,
             &mut dirs,
@@ -364,7 +379,7 @@ fn count_regular_files_under(dir: &Path) -> Result<usize, AppsRootMoveError> {
     Ok(count)
 }
 
-fn hash_file_on_disk(path: &Path) -> Result<(u64, [u8; 32]), AppsRootMoveError> {
+pub(super) fn hash_file_on_disk(path: &Path) -> Result<(u64, [u8; 32]), AppsRootMoveError> {
     let mut file = File::open(path).map_err(|e| {
         AppsRootMoveError::VerificationFailed(format!("open '{}': {e}", path.display()))
     })?;
@@ -393,6 +408,16 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+pub(super) fn tree_digest<'a>(files: impl Iterator<Item = (&'a Path, [u8; 32])>) -> String {
+    let mut outer = Sha256::new();
+    for (rel_path, hash) in files {
+        outer.update(rel_path.to_string_lossy().replace('\\', "/").as_bytes());
+        outer.update([0u8]);
+        outer.update(hash);
+    }
+    hex_encode(&outer.finalize())
+}
+
 pub fn verify_copied_tree(
     to_root: &Path,
     expected: &[(PathBuf, u64, [u8; 32])],
@@ -410,7 +435,6 @@ pub fn verify_copied_tree(
         )));
     }
 
-    let mut outer = Sha256::new();
     for (rel_path, expected_size, expected_hash) in expected {
         let dest = to_root.join(rel_path);
         let (actual_size, actual_hash) = hash_file_on_disk(&dest)?;
@@ -428,22 +452,35 @@ pub fn verify_copied_tree(
                 rel_path.display()
             )));
         }
-        let rel_norm = rel_path.to_string_lossy().replace('\\', "/");
-        outer.update(rel_norm.as_bytes());
-        outer.update([0u8]);
-        outer.update(actual_hash);
     }
-    Ok(hex_encode(&outer.finalize()))
+    Ok(tree_digest(
+        expected
+            .iter()
+            .map(|(rel_path, _, hash)| (rel_path.as_path(), *hash)),
+    ))
 }
 
+/// Where `path` belongs after the move, if it lies in app storage under the old root.
+pub(super) fn planned_rebase(
+    path: &Path,
+    old_root: &Path,
+    old_canonical: Option<&Path>,
+    new_root: &Path,
+) -> Option<PathBuf> {
+    AppsPaths::at(old_root)
+        .managed_relative(path)
+        .or_else(|| old_canonical.and_then(|canon| AppsPaths::at(canon).managed_relative(path)))
+        .map(|relative| new_root.join(relative))
+}
+
+/// A reference is only repointed at a destination that exists.
 pub(super) fn rebase_under_root(
     path: &Path,
     old_root: &Path,
     old_canonical: Option<&Path>,
     new_root: &Path,
 ) -> Option<PathBuf> {
-    rebase_path(path, old_root, new_root)
-        .or_else(|| old_canonical.and_then(|canon| rebase_path(path, canon, new_root)))
+    planned_rebase(path, old_root, old_canonical, new_root).filter(|rebased| rebased.exists())
 }
 
 pub(super) fn rewrite_source_paths(
@@ -486,11 +523,26 @@ pub(super) fn rewrite_copied_manifests(
     new_root: &Path,
 ) -> Result<(), AppsRootMoveError> {
     let old_canonical = old_root.canonicalize().ok();
-    let saved_root = AppsPaths::at(new_root).saved_apps_dir();
+    let paths = AppsPaths::at(new_root);
+    let workspace_dirs = paths.existing_workspace_apps_dirs();
+    for saved_root in
+        std::iter::once(paths.saved_apps_dir()).chain(workspace_dirs.into_iter().map(|(_, d)| d))
+    {
+        rewrite_catalog_manifests(&saved_root, old_root, old_canonical.as_deref(), new_root)?;
+    }
+    Ok(())
+}
+
+fn rewrite_catalog_manifests(
+    saved_root: &Path,
+    old_root: &Path,
+    old_canonical: Option<&Path>,
+    new_root: &Path,
+) -> Result<(), AppsRootMoveError> {
     if !saved_root.is_dir() {
         return Ok(());
     }
-    let entries = fs::read_dir(&saved_root).map_err(|e| {
+    let entries = fs::read_dir(saved_root).map_err(|e| {
         AppsRootMoveError::Io(format!(
             "read copied apps catalog '{}': {e}",
             saved_root.display()
@@ -511,18 +563,14 @@ pub(super) fn rewrite_copied_manifests(
         let mut manifest: SavedWorkspaceApp = serde_json::from_str(&raw).map_err(|e| {
             AppsRootMoveError::Io(format!("parse manifest '{}': {e}", manifest_path.display()))
         })?;
-        let mut changed = rewrite_source_paths(
-            &mut manifest.source,
-            old_root,
-            old_canonical.as_deref(),
-            new_root,
-        );
+        let mut changed =
+            rewrite_source_paths(&mut manifest.source, old_root, old_canonical, new_root);
         if let Some(backend) = manifest.backend.as_mut() {
             if let Some(cwd) = backend.cwd.as_deref() {
                 let cwd_path = Path::new(cwd);
                 if cwd_path.is_absolute() {
                     if let Some(rebased) =
-                        rebase_under_root(cwd_path, old_root, old_canonical.as_deref(), new_root)
+                        rebase_under_root(cwd_path, old_root, old_canonical, new_root)
                     {
                         backend.cwd = Some(clean_display_path(&rebased));
                         changed = true;
@@ -559,6 +607,15 @@ pub(super) fn remove_managed_subdirs(
     let runtime_dir = root.join(RUNTIME_DIR_NAME);
     if runtime_dir.is_dir() {
         let _ = fs::remove_dir(&runtime_dir);
+    }
+    if remove_empty_root {
+        // remove_dir only succeeds on empty folders.
+        if let Ok(entries) = fs::read_dir(paths.workspaces_root()) {
+            for entry in entries.flatten() {
+                let _ = fs::remove_dir(entry.path());
+            }
+        }
+        let _ = fs::remove_dir(paths.workspaces_root());
     }
     if remove_empty_root && root.is_dir() {
         match fs::remove_dir(root) {

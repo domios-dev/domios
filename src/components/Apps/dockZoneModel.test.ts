@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  ACTIVITY_BAR_WIDTH,
   applyPlacementRequest,
   appSurface,
   computeZoneDropPreview,
@@ -32,6 +31,7 @@ import {
   type ShellBounds,
   type SurfaceWindowState,
 } from "./surfaceWindowModel";
+import { revealDockedSurface } from "./splitWindowModel";
 import { resolveEdgeSnap } from "./workspaceAppEdgeSnapModel";
 
 function assertExactTiling(
@@ -44,9 +44,6 @@ function assertExactTiling(
     pieces.push({ name: "sidebar", rect: solution.sidebarRect });
   }
   pieces.push({ name: "main", rect: solution.mainRect });
-  if (solution.activityBarRect) {
-    pieces.push({ name: "activity-bar", rect: solution.activityBarRect });
-  }
   for (const zone of DOCK_ZONES) {
     const r = solution.zoneRects[zone];
     if (r) pieces.push({ name: `zone:${zone}`, rect: r });
@@ -123,14 +120,6 @@ describe("dockZoneModel — geometry solver (Iris §1, §2, §6, §7)", () => {
 
       assertExactTiling(sol, SHELL_1440, sc.name);
 
-      if (sc.zones.length === 0) {
-        expect(sol.activityBarVisible).toBe(false);
-        expect(sol.activityBarWidth).toBe(0);
-      } else {
-        expect(sol.activityBarVisible).toBe(true);
-        expect(sol.activityBarWidth).toBe(ACTIVITY_BAR_WIDTH);
-      }
-
       if (sc.expectCornerFallback) {
         expect(sol.cornerFallbackAsRight).toBe(true);
         expect(sol.zoneRects["bottom-right"]?.height).toBe(SHELL_1440.height);
@@ -156,9 +145,9 @@ describe("dockZoneModel — geometry solver (Iris §1, §2, §6, §7)", () => {
       viewport: VP_1440,
     });
 
-    // Top pushes BOTH sidebar and main down and stops at activity bar.
+    // Top pushes BOTH sidebar and main down and spans the shell.
     expect(sol.zoneRects.top?.left).toBe(0);
-    expect(sol.zoneRects.top?.width).toBe(SHELL_1440.width - ACTIVITY_BAR_WIDTH);
+    expect(sol.zoneRects.top?.width).toBe(SHELL_1440.width);
     expect(sol.sidebarRect.top).toBe(sol.zoneRects.top!.height + DOCK_DIVIDER_SIZE);
     expect(sol.mainRect.top).toBe(sol.sidebarRect.top);
 
@@ -349,13 +338,13 @@ describe("surfaceWindowModel — reducer, persistence & authority", () => {
     state = resizeZoneDivider(state, "bottom-right", ["a2", "a1"], 0, 40, 400);
     expect(state.zones["bottom-right"].ratios[0]).toBeGreaterThan(0.5);
 
-    // Hide a2: remains in order so Activity Bar still lists it, but hidden.
+    // Hide a2: remains in order, but hidden.
     state = toggleSurfaceHiddenInDock(state, appSurface("a2"));
     expect(state.zones["bottom-right"].hidden).toEqual(["a2"]);
     state = toggleSurfaceHiddenInDock(state, appSurface("a1"));
     expect(state.zones["bottom-right"].hidden).toEqual(["a2", "a1"]);
 
-    // When all apps in zone are hidden, zone collapses to null rect while Activity Bar stays visible.
+    // When all apps in zone are hidden, zone collapses to null rect.
     const collapsedSol = solveDockLayout({
       shell: { left: 0, top: 38, width: 1440, height: 862 },
       sidebarWidth: 280,
@@ -364,13 +353,25 @@ describe("surfaceWindowModel — reducer, persistence & authority", () => {
       viewport: VP,
     });
     expect(collapsedSol.zoneRects["bottom-right"]).toBeNull();
-    expect(collapsedSol.activityBarVisible).toBe(true);
 
     // Reset track restores null (viewport default).
     state = setZoneTrackSize(state, "right", 520, VP, 862);
     expect(state.zones.right.size).toBe(520);
     state = resetZoneTrackSize(state, "right");
     expect(state.zones.right.size).toBeNull();
+  });
+
+  it("reveals a hidden docked app, including in a workspace that is not active yet", () => {
+    let state = createInitialWindowState(null, VP, undefined, "ws-1");
+    state = dockSurface(state, appSurface("a1"), "ws-1", "right", { viewport: VP });
+    state = setSurfaceHiddenInDock(state, appSurface("a1"), true);
+    expect(revealDockedSurface(state, appSurface("a1")).zones.right.hidden).toEqual([]);
+
+    const away = setActiveWorkspace(state, "ws-2");
+    const revealed = revealDockedSurface(away, appSurface("a1"));
+    expect(revealed.activeWorkspaceId).toBe("ws-2");
+    expect(setActiveWorkspace(revealed, "ws-1").zones.right.hidden).toEqual([]);
+    expect(revealDockedSurface(revealed, appSurface("a1"))).toBe(revealed);
   });
 
   it("persists zone sizes and order per workspace and round-trips cleanly", () => {
@@ -462,9 +463,9 @@ describe("surfaceWindowModel — reducer, persistence & authority", () => {
     state = dockSurface(state, appSurface("c1"), "ws-1", "bottom-right", { viewport: VP });
     const live = new Set(["c1", "moving"]);
 
-    // Pointer inside 120x120 bottom-right square (left of 40px activity bar) snaps to bottom-right.
+    // Pointer inside 120x120 bottom-right square snaps to bottom-right.
     const snap = resolveEdgeSnap({
-      pointer: { x: 1440 - ACTIVITY_BAR_WIDTH - 40, y: 38 + 862 - 40 },
+      pointer: { x: 1440 - 40, y: 38 + 862 - 40 },
       windowRect: { x: 900, y: 500, width: 420, height: 320 },
       shellRect: shell,
       dock: {

@@ -44,6 +44,7 @@ import {
   type ViewportSize,
 } from "../Apps/surfaceWindowModel";
 import { useSurfaceWindowFocus } from "../Apps/useWorkspaceAppFocus";
+import { registerMainTabActivator } from "../Apps/splitDropActions";
 import {
   surfaceWindowStore,
   useSurfaceWindowState,
@@ -494,6 +495,17 @@ export function WorkspaceTabLayer({
 
   const onFocusTabRef = useRef(onFocusTab);
   onFocusTabRef.current = onFocusTab;
+
+  const onReturnTabToFullRef = useRef(onReturnTabToFull);
+  onReturnTabToFullRef.current = onReturnTabToFull;
+  useEffect(
+    () =>
+      registerMainTabActivator((workspaceId, tabId) => {
+        if (onReturnTabToFullRef.current) onReturnTabToFullRef.current(workspaceId, tabId);
+        else onFocusTabRef.current(tabId);
+      }),
+    [],
+  );
 
   useEffect(() => {
     return tabSurfaceFocusStore.subscribe(({ tabId, seq }) => {

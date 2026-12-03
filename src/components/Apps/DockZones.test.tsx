@@ -108,27 +108,6 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
   const byTestId = (id: string) =>
     document.body.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
-  it("hides the activity bar at 0 docked apps and shows it when apps dock", () => {
-    const appA = makeApp("app-a", "Alpha");
-    renderHost([appA]);
-
-    expect(byTestId("dock-activity-bar")).toBeNull();
-
-    act(() => {
-      workspaceAppWindowStore.dockApp("app-a", "ws-1", "top");
-    });
-
-    expect(byTestId("dock-activity-bar")).not.toBeNull();
-    expect(byTestId("dock-activity-tile-app-a")).not.toBeNull();
-    expect(byTestId("dock-zone-slot-top")).not.toBeNull();
-
-    // Undocking removes the activity bar cleanly.
-    act(() => {
-      workspaceAppWindowStore.undockToTab("app-a", "ws-1");
-    });
-    expect(byTestId("dock-activity-bar")).toBeNull();
-  });
-
   it("keeps the exact iframe DOM node identity when hiding, unhiding, and moving across all 4 zones", () => {
     const appA = makeApp("app-a", "Alpha");
     renderHost([appA]);
@@ -141,20 +120,19 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     const iframeBefore = surface.querySelector("iframe");
     expect(iframeBefore).not.toBeNull();
 
-    // Hide via activity bar click: zone collapses, iframe stays the exact same DOM node (visibility hidden).
+    // Hide via header: zone collapses, iframe stays the exact same DOM node (visibility hidden).
     act(() => {
-      byTestId("dock-activity-tile-app-a")!.click();
+      byTestId("workspace-app-hide-btn")!.click();
     });
     expect(byTestId("workspace-app-docked-slot")).toBeNull();
-    expect(byTestId("dock-activity-bar")).not.toBeNull();
-    expect(byTestId("dock-activity-tile-app-a")!.getAttribute("data-visible")).toBe("false");
     expect(byTestId("workspace-app-surface-app-a")!.querySelector("iframe")).toBe(iframeBefore);
 
-    // Show again via activity bar click: exact same iframe node.
+    // A sidebar open unhides and focuses it: exact same iframe node.
     act(() => {
-      byTestId("dock-activity-tile-app-a")!.click();
+      workspaceAppsSelectionStore.openApp("ws-1", "app-a");
     });
-    expect(byTestId("dock-activity-tile-app-a")!.getAttribute("data-visible")).toBe("true");
+    expect(byTestId("workspace-app-docked-slot")).not.toBeNull();
+    expect(byTestId("workspace-app-surface-app-a")!.dataset.appFocusHighlight).toBe("true");
     expect(byTestId("workspace-app-surface-app-a")!.querySelector("iframe")).toBe(iframeBefore);
 
     // Move across Top -> Bottom -> Bottom-right -> Right via live agent placement events:
@@ -189,10 +167,11 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
       workspaceAppWindowStore.dockApp("app-3", "ws-1", "bottom-right");
     });
 
-    // Open activity bar context menu for app-1 (currently in Right; Bottom-right is full at 2/2).
-    const tile = byTestId("dock-activity-tile-app-1")!;
+    // Open the header menu for app-1 (currently in Right; Bottom-right is full at 2/2).
     act(() => {
-      tile.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 1410, clientY: 80 }));
+      byTestId("workspace-app-surface-app-1")!
+        .querySelector<HTMLElement>('[data-testid="workspace-app-more-trigger"]')!
+        .dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
     });
 
     const moveTrigger = byTestId("dock-menu-move-trigger-app-1")!;
@@ -209,11 +188,11 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     expect(moveCorner.textContent).toContain("Holds 2 apps");
     expect(moveTop.disabled).toBe(false);
 
-    // Moving to Top succeeds and updates activity bar group.
+    // Moving to Top succeeds.
     act(() => {
       moveTop.click();
     });
-    expect(byTestId("dock-activity-tile-app-1")!.getAttribute("data-dock-zone")).toBe("top");
+    expect(byTestId("workspace-app-surface-app-1")!.getAttribute("data-dock-zone")).toBe("top");
   });
 
   it("reopens an owner-collapsed zone on agent dock event and records reopenedCollapsed", () => {

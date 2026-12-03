@@ -3,6 +3,7 @@ import {
   surfaceDragOverlayStore,
   tabSurfaceFocusStore,
 } from "../Apps/surfaceHostContext";
+import { commitSplitDrop } from "../Apps/splitDropActions";
 import {
   DEFAULT_VIEWPORT,
   type FloatingSurfaceRect,
@@ -117,6 +118,7 @@ export function startTabSidebarDragOut(input: {
 
   let active = true;
   let sawPointerMove = false;
+  let shiftHeld = false;
 
   updateState({
     active: true,
@@ -147,6 +149,7 @@ export function startTabSidebarDragOut(input: {
       dock: surfaceDragOverlayStore.getDockContext(`tab:${tabId}`),
       activeSnap: currentState.snap,
       floatingSize,
+      split: !shiftHeld,
     });
 
     if (resolved.stage === "sidebar") {
@@ -193,10 +196,12 @@ export function startTabSidebarDragOut(input: {
 
   const onMouseMove = (event: MouseEvent) => {
     if (sawPointerMove) return;
+    shiftHeld = event.shiftKey;
     evaluate({ x: event.clientX, y: event.clientY });
   };
   const onPointerMove = (event: PointerEvent) => {
     sawPointerMove = true;
+    shiftHeld = event.shiftKey;
     evaluate({ x: event.clientX, y: event.clientY });
   };
   const onTouchMove = (event: TouchEvent) => {
@@ -230,6 +235,10 @@ export function startTabSidebarDragOut(input: {
       const surface = tabSurface(tabId);
       const vp = cachedVp;
       const shellRect = cachedShellRect;
+      if (snapshot.snap.kind === "split") {
+        commitSplitDrop(surface, workspaceId, snapshot.snap);
+        return true;
+      }
       if (snapshot.snap.kind === "dock" && !snapshot.snap.full) {
         surfaceWindowStore.dockSurface(surface, workspaceId, snapshot.snap.zone, {
           index: snapshot.snap.insertIndex,

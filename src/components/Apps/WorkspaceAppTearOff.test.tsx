@@ -33,6 +33,7 @@ import {
   type OpenWorkspaceAppWindowParams,
 } from "./workspaceAppNativeWindows";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+import { MAIN_LEAF, splitKeys } from "./splitTreeModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -92,11 +93,12 @@ async function unmountNode() {
 function dispatchPointer(
   target: EventTarget,
   type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
-  init: { clientX: number; clientY: number; screenX?: number; screenY?: number; button?: number },
+  init: { clientX: number; clientY: number; screenX?: number; screenY?: number; button?: number; shiftKey?: boolean },
 ) {
   const EventCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
   target.dispatchEvent(
     new EventCtor(type, {
+      shiftKey: init.shiftKey ?? false,
       bubbles: true,
       cancelable: true,
       clientX: init.clientX,
@@ -255,7 +257,7 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
     // Drag into right dock zone first -> dock ghost shows, not armed.
     await act(async () => {
       dispatchPointer(header, "pointerdown", { clientX: 820, clientY: 70 });
-      dispatchPointer(window, "pointermove", { clientX: 1240, clientY: 220 });
+      dispatchPointer(window, "pointermove", { clientX: 1260, clientY: 220 });
     });
     expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')?.getAttribute("data-snap-kind")).toBe(
       "dock",
@@ -278,7 +280,7 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
 
     // Back off out of 4px zone -> disarms and dock ghost returns.
     await act(async () => {
-      dispatchPointer(window, "pointermove", { clientX: 1245, clientY: 220 });
+      dispatchPointer(window, "pointermove", { clientX: 1262, clientY: 220 });
     });
     expect(surface.getAttribute("data-tear-off-armed")).toBeNull();
     expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')?.getAttribute("data-state")).toBe(
@@ -702,6 +704,45 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
     expect(document.documentElement.dataset.surfacePointerShield).toBeUndefined();
   });
 
+  it("previews a split while an app is dragged over the main area and splits it on drop", async () => {
+    const app = makeApp({ app_id: "app-split", title: "Split Me" });
+    __seedAllAppsForTest({ active: [app], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
+    workspaceAppWindowStore.dockApp(app.app_id, "ws-1", "right", { viewport: { width: 1280, height: 800 } });
+
+    const host = await renderNode(
+      <WorkspaceAppHostLayer
+        mainView="workspace"
+        navigationReady
+        workspaces={[makeWorkspace()]}
+        activeWorkspaceId="ws-1"
+        tabs={{ "tab-1": makeTab() }}
+        onActivateWorkspace={vi.fn()}
+        onClearOverlays={vi.fn()}
+      >
+        <div>Chat</div>
+      </WorkspaceAppHostLayer>,
+    );
+    mockElementRect(host.querySelector<HTMLElement>('[data-testid="workspace-app-host-shell"]')!, {
+      left: 260, top: 38, width: 1020, height: 762,
+    });
+    const title = host.querySelector<HTMLElement>(".workspace-app-header-title")!;
+
+    await act(async () => {
+      dispatchPointer(title, "pointerdown", { clientX: 890, clientY: 54 });
+      dispatchPointer(window, "pointermove", { clientX: 700, clientY: 220 });
+      dispatchPointer(window, "pointermove", { clientX: 400, clientY: 420 });
+    });
+    const preview = host.querySelector('[data-testid="workspace-app-snap-preview"]');
+    expect(preview?.getAttribute("data-snap-kind")).toBe("split");
+
+    await act(async () => {
+      dispatchPointer(window, "pointerup", { clientX: 400, clientY: 420 });
+    });
+    expect(splitKeys(workspaceAppWindowStore.get().zones.split)).toEqual([app.app_id, MAIN_LEAF]);
+    expect(host.querySelector('[role="separator"][aria-label="Resize split panes 1"]')).not.toBeNull();
+  });
+
   it("shields iframes on docked header press and reliably unsnaps docked apps to floating even when grabbed near the right edge", async () => {
     const app = makeApp({ app_id: "app-dock-unsnap", title: "Float R3" });
     __seedAllAppsForTest({ active: [app], saved: [] });
@@ -729,31 +770,31 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
     const title = host.querySelector<HTMLElement>(".workspace-app-header-title")!;
     const iframe = host.querySelector<HTMLIFrameElement>("iframe.workspace-app-iframe")!;
 
-    // 1. Grab title and drag diagonally down-left over iframe -> unsnaps to floating and clears shield on release.
+    // 1. Grab title and Shift-drag diagonally down-left over iframe -> unsnaps to floating and clears shield on release.
     await act(async () => {
       dispatchPointer(title, "pointerdown", { clientX: 890, clientY: 54 });
       expect(document.documentElement.dataset.surfacePointerShield).toBe("true");
-      dispatchPointer(window, "pointermove", { clientX: 870, clientY: 94 });
-      dispatchPointer(window, "pointermove", { clientX: 700, clientY: 220 });
+      dispatchPointer(window, "pointermove", { clientX: 870, clientY: 94, shiftKey: true });
+      dispatchPointer(window, "pointermove", { clientX: 700, clientY: 220, shiftKey: true });
     });
     expect(iframe.classList.contains("is-pointer-shielded")).toBe(true);
     expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("floating");
     await act(async () => {
-      dispatchPointer(window, "pointerup", { clientX: 700, clientY: 220 });
+      dispatchPointer(window, "pointerup", { clientX: 700, clientY: 220, shiftKey: true });
     });
     expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("floating");
     expect(document.documentElement.dataset.surfacePointerShield).toBeUndefined();
 
-    // 2. Re-dock, grab inside the 72px right dock zone, drag left outside the 72px zone (still inside 440px column) -> stays floating on release.
+    // 2. Re-dock, grab near the right edge, Shift-drag left out of the dock band (still inside the column) -> stays floating.
     await act(async () => {
       workspaceAppWindowStore.dockApp(app.app_id, "ws-1", "right", { viewport: { width: 1280, height: 800 } });
     });
     expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("docked");
     await act(async () => {
       dispatchPointer(header, "pointerdown", { clientX: 1240, clientY: 54 });
-      dispatchPointer(window, "pointermove", { clientX: 1226, clientY: 60 });
-      dispatchPointer(window, "pointermove", { clientX: 1020, clientY: 200 });
-      dispatchPointer(window, "pointerup", { clientX: 1020, clientY: 200 });
+      dispatchPointer(window, "pointermove", { clientX: 1226, clientY: 60, shiftKey: true });
+      dispatchPointer(window, "pointermove", { clientX: 1020, clientY: 200, shiftKey: true });
+      dispatchPointer(window, "pointerup", { clientX: 1020, clientY: 200, shiftKey: true });
     });
     expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("floating");
     expect(document.documentElement.dataset.surfacePointerShield).toBeUndefined();

@@ -43,6 +43,8 @@ import { usePluginTabMenu } from "../../lib/pluginTabMenu";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
 import { reconnectTabSession, restartTabSession, tabSessionActionView } from "./tabSessionActions";
 import { buildTabMenu, type TabMenuAction, type TabMenuContext } from "./tabMenuModel";
+import { splitBesideMainIfRoom, splitCapBlock } from "../Apps/splitDropActions";
+import { tabSurface } from "../Apps/surfaceWindowModel";
 import { performTabMenuAction } from "./tabMenuActions";
 import { useProviderSwitchDialog } from "../Sidebar/ProviderSwitchDialog";
 import { useTelegramThreadMenu } from "./useTelegramThreadMenu";
@@ -260,6 +262,7 @@ export function TabTopBar({
             mode: tabWindow.mode,
             dockedIndex: tabWindow.dockedIndex,
             dockedCount: tabWindow.dockedCount,
+            splitBlock: splitCapBlock(tabSurface(tabId)),
           }
         : undefined,
       narrowPanels,
@@ -309,6 +312,7 @@ export function TabTopBar({
       dockRight: () => (tabWindow ? tabWindow.onDockRight() : dockWorkspaceTabRight(tabId, workspaceId ?? "")),
       returnToFull: () => (tabWindow ? tabWindow.onReturnToFull() : returnWorkspaceTabToFull(tabId, workspaceId ?? undefined)),
       moveDocked: (direction) => (tabWindow ? tabWindow.onMoveDocked(direction) : moveDockedWorkspaceTab(tabId, direction)),
+      split: (edge) => splitBesideMainIfRoom(tabSurface(tabId), workspaceId ?? "", edge),
       openDocuments: () => {
         const entry = planSidePanelStore.get();
         const open = entry?.target.documentsTabId === tabId && entry.target.tabView !== "changes";

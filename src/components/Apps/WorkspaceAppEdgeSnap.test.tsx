@@ -339,7 +339,8 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
     expect(workspaceAppWindowStore.get().entries[appFloat.app_id].floating.zIndex).toBeGreaterThan(
       workspaceAppWindowStore.get().entries[appFront.app_id].floating.zIndex,
     );
-    expect(rowBtn.getAttribute("aria-current")).toBe("page");
+    // Focusing a floating app leaves the main page selection alone, so the row is not "current".
+    expect(rowBtn.getAttribute("aria-current")).toBeNull();
     expect(floatSurface.getAttribute("data-app-focus-highlight")).toBe("true");
 
     // Plain re-render MUST NOT clear the highlight.

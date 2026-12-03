@@ -118,11 +118,12 @@ async function unmountNode() {
 function dispatchPointer(
   target: EventTarget,
   type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
-  init: { clientX: number; clientY: number; button?: number },
+  init: { clientX: number; clientY: number; button?: number; shiftKey?: boolean },
 ) {
   const EventCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
   target.dispatchEvent(
     new EventCtor(type, {
+      shiftKey: init.shiftKey ?? false,
       bubbles: true,
       cancelable: true,
       clientX: init.clientX,
@@ -430,9 +431,9 @@ describe("WorkspaceAppHostLayer 3-mode windowing", () => {
     expect(iframeBefore?.style.pointerEvents).toBe("none");
     expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')).toBeNull();
 
-    // Drag into right 72px strip (1280 - 72 = 1208) -> snap preview appears!
+    // Drag into the right dock band at the shell edge -> snap preview appears!
     await act(async () => {
-      dispatchPointer(window, "pointermove", { clientX: 1240, clientY: 140 });
+      dispatchPointer(window, "pointermove", { clientX: 1260, clientY: 140 });
     });
     const snapPreview = host.querySelector('[data-testid="workspace-app-snap-preview"]');
     expect(snapPreview).not.toBeNull();
@@ -442,7 +443,7 @@ describe("WorkspaceAppHostLayer 3-mode windowing", () => {
 
     // Release inside snap zone -> immediately transitions to docked with same iframe & clears shield!
     await act(async () => {
-      dispatchPointer(window, "pointerup", { clientX: 1240, clientY: 140 });
+      dispatchPointer(window, "pointerup", { clientX: 1260, clientY: 140 });
     });
     expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')).toBeNull();
     expect(
@@ -1121,7 +1122,7 @@ describe("Native detached OS windows, sidebar focus-to-raise, bounds persistence
     const dockedHeader = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${dockedApp.app_id}"] [data-testid="workspace-app-header"]`)!;
     await act(async () => { dispatchPointer(dockedHeader, "pointerdown", { clientX: 1000, clientY: 20 }); dispatchPointer(window, "pointermove", { clientX: 1003, clientY: 22 }); dispatchPointer(window, "pointerup", { clientX: 1003, clientY: 22 }); });
     expect(workspaceAppWindowStore.get().entries[dockedApp.app_id]?.mode).toBe("docked");
-    await act(async () => { dispatchPointer(dockedHeader, "pointerdown", { clientX: 1000, clientY: 20 }); dispatchPointer(window, "pointermove", { clientX: 900, clientY: 160 }); dispatchPointer(window, "pointerup", { clientX: 900, clientY: 160 }); });
+    await act(async () => { dispatchPointer(dockedHeader, "pointerdown", { clientX: 1000, clientY: 20 }); dispatchPointer(window, "pointermove", { clientX: 900, clientY: 160, shiftKey: true }); dispatchPointer(window, "pointerup", { clientX: 900, clientY: 160, shiftKey: true }); });
     expect(workspaceAppWindowStore.get().entries[dockedApp.app_id]?.mode).toBe("floating");
   });
 });

@@ -539,103 +539,10 @@
   user-select: none;
 }
 
-/* Far-right 40px Activity Bar (Iris §3). */
-.dock-activity-bar {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 40px;
-  flex-shrink: 0;
-  padding-top: 8px;
-  background: var(--ct-sidebar-bg, var(--ct-surface, var(--ct-bg)));
-  border-left: 1px solid var(--ct-border);
-  user-select: none;
-  z-index: 27;
-}
-
-.dock-activity-bar-group {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-}
-
-.dock-activity-bar-divider {
-  width: 16px;
-  height: 1px;
-  margin: 6px 0;
-  background: var(--ct-border-subtle, var(--ct-border));
-  flex-shrink: 0;
-}
-
-.dock-activity-bar-tile-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 32px;
-}
-
-.dock-activity-bar-edge-bar {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 2px;
-  height: 16px;
-  border-radius: 0 2px 2px 0;
-  background: transparent;
-  pointer-events: none;
-}
-
-.dock-activity-bar-edge-bar.is-visible {
-  background: var(--ct-accent);
-}
-
-.dock-activity-bar-tile {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ct-radius-sm, 6px);
-  background: transparent;
-  color: var(--ct-fg);
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.dock-activity-bar-tile.is-hidden {
-  color: var(--ct-muted-fg);
-}
-
-.dock-activity-bar-tile:hover,
-.dock-activity-bar-tile.is-focused {
-  background: var(--ct-hover);
-}
-
-.dock-activity-bar-tile:focus-visible {
-  outline: 2px solid var(--ct-border-focus, var(--ct-accent));
-  outline-offset: -2px;
-}
-
-.dock-activity-menu-anchor {
-  position: absolute;
-  width: 0;
-  height: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .workspace-app-host-main,
   .dock-zone-slot.is-top,
-  .dock-zone-divider::before,
-  .dock-activity-bar-tile {
+  .dock-zone-divider::before {
     transition: none;
   }
 }

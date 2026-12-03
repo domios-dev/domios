@@ -26,6 +26,7 @@ export interface TabMenuSurfaceHandlers {
   dockRight?: () => void;
   returnToFull?: () => void;
   moveDocked?: (direction: DockMoveDirection) => void;
+  split?: (edge: "right" | "bottom") => void;
   openDocuments?: () => void;
   openChanges?: () => void;
 }
@@ -50,6 +51,9 @@ export async function performTabMenuAction(
       return;
     case "moveDocked":
       handlers.moveDocked?.(action.direction);
+      return;
+    case "split":
+      handlers.split?.(action.edge);
       return;
     case "openDocuments":
       handlers.openDocuments?.();

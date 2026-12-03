@@ -42,6 +42,7 @@ import { useWorkspaceAppAreaAsk } from "./useWorkspaceAppAreaAsk";
 import { WorkspaceAppAreaAskLayer, WorkspaceAppAskButton } from "./WorkspaceAppAreaAskLayer";
 import { WorkspaceAppHandlesPopover, WorkspaceAppSavePopover } from "./WorkspaceAppPopovers";
 import { buildMoreMenuEntries, WorkspaceAppHealthControl } from "./WorkspaceAppHeaderMenu";
+import { splitBesideMain, splitMenuState } from "./splitDropActions";
 import type { AppAskCaptureDeps } from "./workspaceAppAskCapture";
 import type { AppAskTabCandidate } from "./workspaceAppAskModel";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
@@ -63,6 +64,7 @@ import {
 import type { SurfaceState } from "../Surface/surfaceChromeModel";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
 import {
+  appSurface,
   createEmptyDockZones,
   type DockMoveDirection,
   type DockRightPosition,
@@ -149,6 +151,7 @@ export function WorkspaceAppView({
   const [liveSurfaceState, setLiveSurfaceState] = useState<SurfaceState | null>(null);
   const [bindMenuOpen, setBindMenuOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [handlesOpen, setHandlesOpen] = useState(false);
   const [healthPopoverOpen, setHealthPopoverOpen] = useState(false);
   const [saveTitle, setSaveTitle] = useState(app.title);
@@ -477,8 +480,10 @@ export function WorkspaceAppView({
   const moreMenuItems = buildMoreMenuEntries({
     model: moreMenuModel,
     appId: app.app_id,
-    dockZone: dockZone ?? "right",
+    dockZone: mode === "docked" ? (dockZone ?? null) : "right",
     zones: zones ?? createEmptyDockZones(),
+    split: moreMenuOpen ? splitMenuState(appSurface(app.app_id)) : undefined,
+    onSplit: (edge) => splitBesideMain(appSurface(app.app_id), app.workspace_id, edge),
     agentTabs,
     controllerTabId: app.controller_tab_id ?? null,
     busyAction,
@@ -765,6 +770,7 @@ export function WorkspaceAppView({
               menuTestId={isDocked ? `dock-header-menu-${app.app_id}` : "workspace-app-more-menu"}
               onOpenChange={(open) => {
                 if (open) closeAllMenus();
+                setMoreMenuOpen(open);
               }}
               trigger={
                 <button

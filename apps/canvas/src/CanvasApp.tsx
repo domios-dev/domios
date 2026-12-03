@@ -243,18 +243,28 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
         setErrorMessage(error instanceof Error ? error.message : "Unable to load canvas boards.");
       });
 
+    // A reused instance is asked for boards created after its list was loaded.
+    const showBoard = (boardId: string) => {
+      setActiveBoardId(boardId);
+      void listCanvasBoards(controller.signal, fetchImpl)
+        .then((list) => {
+          if (!controller.signal.aborted) setBoards(list);
+        })
+        .catch(() => undefined);
+    };
+
     const unhandle = window.domios?.onHandle?.("board", (payload) => {
       if (payload && typeof payload === "object" && "boardId" in payload && typeof (payload as { boardId?: unknown }).boardId === "string") {
-        setActiveBoardId((payload as { boardId: string }).boardId);
+        showBoard((payload as { boardId: string }).boardId);
       } else if (payload && typeof payload === "object" && "board_id" in payload && typeof (payload as { board_id?: unknown }).board_id === "string") {
-        setActiveBoardId((payload as { board_id: string }).board_id);
+        showBoard((payload as { board_id: string }).board_id);
       }
     });
 
     const unopen = window.domios?.onHandle?.("open", (payload) => {
       if (payload && typeof payload === "object" && "object" in payload && typeof (payload as { object?: unknown }).object === "string") {
         const target = (payload as { object: string }).object.trim();
-        if (target) setActiveBoardId(target);
+        if (target) showBoard(target);
       }
     });
 

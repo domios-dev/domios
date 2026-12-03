@@ -344,7 +344,7 @@ fn collect_surface_catalog_entries(svc: &ServiceContext) -> Vec<SurfaceCatalogEn
     }
     let general_ws_id = scope::resolve_general_workspace_id(&svc.mux.read());
     let mut entries = build_surface_catalog(&inputs, &general_ws_id);
-    let overrides = super::scope_visibility::load_overrides(&svc.agent_pad_data_dir);
+    let overrides = super::scope_visibility::load_service_overrides(svc);
     for entry in &mut entries {
         entry.saved.installed_scopes =
             super::scope_visibility::resolve_scopes_for_slug(&overrides, &entry.saved.slug);

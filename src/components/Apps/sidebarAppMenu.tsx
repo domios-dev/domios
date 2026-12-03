@@ -1,7 +1,8 @@
 import type { SyntheticEvent } from "react";
-import { ArrowDownLeft, Copy, ExternalLink, EyeOff, PanelRight, Play, RotateCw, Square } from "lucide-react";
+import { ArrowDownLeft, Copy, ExternalLink, EyeOff, Maximize2, PanelRight, Play, RotateCw, Square } from "lucide-react";
 import { publishNotice } from "../../lib/notices";
 import { relayTarget } from "../../lib/webApi";
+import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import {
   canRemoveAppFromScope,
   closeWorkspaceApp,
@@ -47,6 +48,14 @@ function dockWorkspaceAppRight(app: ActiveAppInstance, workspaceId: string, peer
   }
   workspaceAppWindowStore.dockApp(app.app_id, targetWorkspaceId, "right");
   workspaceAppsSelectionStore.closeApp(app.app_id, normalizedPeerId ?? undefined);
+}
+
+// A zone that does not fit shows no header, so the row menu must still reach its apps.
+function openDockedAppAsTab(app: ActiveAppInstance, workspaceId: string, peerId?: string | null): void {
+  const targetWorkspaceId = app.workspace_id || workspaceId;
+  workspaceAppWindowStore.setMode(app.app_id, targetWorkspaceId, "full");
+  rememberAppPlacement(app.slug, "full");
+  workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id, peerId);
 }
 
 function popOutWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
@@ -305,6 +314,15 @@ export function buildRunningAppMenuItems({
       onClick: () => dockWorkspaceAppRight(app, targetWorkspaceId, normalizedPeerId),
     },
   ];
+
+  if (workspaceAppWindowStore.get().entries[app.app_id]?.mode === "docked") {
+    items.push({
+      label: "Open as tab",
+      icon: <Maximize2 size={12} strokeWidth={1.8} aria-hidden="true" />,
+      "data-testid": "app-menu-open-tab",
+      onClick: () => openDockedAppAsTab(app, targetWorkspaceId, normalizedPeerId),
+    });
+  }
 
   if (isDetached) {
     items.push(

@@ -165,4 +165,46 @@ describe("CanvasApp", () => {
       window.domios = prevDomios;
     }
   });
+
+  it("switches a running app to a board created after load and lists it in the selector", async () => {
+    const boards = [{ id: "b1", title: "First", revision: 0 }];
+    const fakeFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "./api/boards") return new Response(JSON.stringify({ boards }), { status: 200 });
+      const id = url.split("/").pop()!;
+      return new Response(
+        JSON.stringify({ id, revision: 0, board: { format: "domios.canvas/2", title: id, revision: 0, regions: [], items: [], views: [] } }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+    const handlers = new Map<string, (payload: unknown) => void>();
+    const prevDomios = window.domios;
+    window.domios = {
+      onHandle: (name, cb) => {
+        handlers.set(name, cb);
+        return () => handlers.delete(name);
+      },
+    };
+    try {
+      await act(async () => {
+        root.render(<CanvasApp fetchImpl={fakeFetch} EventSourceCtor={undefined} />);
+      });
+      await settle();
+
+      boards.push({ id: "b2", title: "Second", revision: 0 });
+      await act(async () => {
+        handlers.get("open")?.({ object: "b2" });
+      });
+      await settle();
+
+      const select = host.querySelector<HTMLSelectElement>('select[aria-label="Select canvas board"]');
+      expect(select?.value).toBe("b2");
+      expect([...(select?.options ?? [])].map((option) => option.value)).toEqual(["b1", "b2"]);
+    } finally {
+      await act(async () => {
+        root.render(<div />);
+      });
+      window.domios = prevDomios;
+    }
+  });
 });
