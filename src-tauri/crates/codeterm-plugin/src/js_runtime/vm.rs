@@ -34,6 +34,7 @@ const INVOKE_HELPERS: &str = r#"
 globalThis.__ct_call_args__ = function () {
     if (Array.isArray(globalThis.__ct_object_args__)) return globalThis.__ct_object_args__;
     var args = JSON.parse(globalThis.__ct_args__);
+    delete globalThis.__ct_args__;
     if (typeof globalThis.__ct_raw_arg__ === 'string') args.push(globalThis.__ct_raw_arg__);
     return args;
 };
