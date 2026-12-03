@@ -75,10 +75,11 @@ pub struct LaunchSpec<'a> {
     pub width: u32,
     pub height: u32,
     pub initial_url: &'a str,
+    pub user_agent: Option<&'a str>,
 }
 
 pub fn launch_args(spec: &LaunchSpec<'_>) -> Vec<String> {
-    vec![
+    let mut args = vec![
         OWNERSHIP_FLAG.into(),
         "--headless=new".into(),
         "--remote-debugging-port=0".into(),
@@ -96,12 +97,17 @@ pub fn launch_args(spec: &LaunchSpec<'_>) -> Vec<String> {
         format!("--window-size={},{}", spec.width.max(1), spec.height.max(1)),
         // Screencast frames cap at the native density; emulated viewer DPRs up to the max render crisply.
         format!("--force-device-scale-factor={}", crate::viewport::MAX_DPR),
-        if spec.initial_url.is_empty() {
-            "about:blank".into()
-        } else {
-            spec.initial_url.to_string()
-        },
-    ]
+    ];
+    if let Some(user_agent) = spec.user_agent.filter(|ua| !ua.is_empty()) {
+        // Page-level overrides never reach service workers, so the browser itself must name Chrome.
+        args.push(format!("--user-agent={user_agent}"));
+    }
+    args.push(if spec.initial_url.is_empty() {
+        "about:blank".into()
+    } else {
+        spec.initial_url.to_string()
+    });
+    args
 }
 
 /// Incremental stderr scanner: chunks may split lines anywhere, lines may end in CRLF.
