@@ -137,6 +137,19 @@ pub async fn handle_app_api_request(
                 Err(err) => error_to_response(CanvasBoardError::Internal(err.to_string())),
             }
         }
+        (Method::GET, ["board-list-events"]) => {
+            let mut rx = svc.canvas_boards().subscribe_list(&scope);
+            let stream = async_stream::stream! {
+                loop {
+                    match rx.recv().await {
+                        Ok(()) => yield Ok::<_, Infallible>(Event::default().event("boards").data("changed")),
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            };
+            Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(25))).into_response()
+        }
         (Method::POST, ["boards"]) => {
             let Ok(bytes) = to_bytes(body, MAX_API_BODY_BYTES).await else {
                 return error_to_response(CanvasBoardError::BadRequest("Body too large".into()));

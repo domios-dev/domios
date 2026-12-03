@@ -243,6 +243,22 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
         setErrorMessage(error instanceof Error ? error.message : "Unable to load canvas boards.");
       });
 
+    const EventSourceClass = EventSourceCtor ?? (typeof EventSource === "function" ? EventSource : undefined);
+    const listEvents = EventSourceClass ? new EventSourceClass("./api/board-list-events") : null;
+    const refreshBoards = () => {
+      void listCanvasBoards(controller.signal, fetchImpl).then((list) => {
+        if (controller.signal.aborted) return;
+        setBoards(list);
+        setActiveBoardId((current) => current && list.some((entry) => entry.id === current) ? current : list[0]?.id ?? null);
+        if (list.length === 0) {
+          setBoard(null);
+          setLoading(false);
+        }
+      }).catch(() => undefined);
+    };
+    listEvents?.addEventListener("boards", refreshBoards);
+    listEvents?.addEventListener("open", refreshBoards);
+
     // A reused instance is asked for boards created after its list was loaded.
     const showBoard = (boardId: string) => {
       setActiveBoardId(boardId);
@@ -288,11 +304,12 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
 
     return () => {
       controller.abort();
+      listEvents?.close();
       unhandle?.();
       unopen?.();
       unembed?.();
     };
-  }, [fetchImpl]);
+  }, [fetchImpl, EventSourceCtor]);
 
   // Persist active board id and subscribe to live SSE updates when active board changes.
   useEffect(() => {

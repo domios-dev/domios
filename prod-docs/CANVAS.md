@@ -9,6 +9,7 @@ Prefer `domios canvas` over raw HTTP requests. Every board verb prints readable 
 ```bash
 domios canvas create --title "Design review" --scope team --open
 domios canvas boards
+domios canvas delete <BOARD_ID>
 domios canvas boards --scope team --json
 domios canvas open <BOARD_ID>
 domios canvas region <BOARD_ID> --name Backend --w 960 --h 640
@@ -171,9 +172,10 @@ All routes require direct local authentication or a paired full-access Owner Mes
 | --- | --- | --- |
 | GET | `/api/canvas/boards` | List boards visible to caller (`scope`, `team_id`, `tab_id` query filters). |
 | POST | `/api/canvas/boards` | Create an empty `domios.canvas/2` board (`{ id?, title?, scope? }`). |
+| DELETE | `/api/canvas/boards/{id}` | Delete a board in the caller’s scope; the owner may delete any board. |
 | GET | `/api/canvas/boards/{id}` | Read one board envelope (`{ id, scope, revision, board }`). |
 | POST | `/api/canvas/boards/{id}/regions/claim` | Claim or resize the caller's named region (`{ id?, name?, x?, y?, w?, h?, color?, expected_revision? }`). |
 | POST | `/api/canvas/boards/{id}/ops` | Atomically apply revisioned ops (`expected_revision` or `If-Match`, `ops: [...]`: `add_item`, `update_item`, `move_item`, `remove_item`, `upsert_region`, `remove_region`, `set_title`, `set_views`). |
 | GET | `/api/canvas/boards/{id}/export` | Export standalone `"domios.canvas/2"` JSON with `"format"` first. |
 
-<!-- revision: 4 -->
+<!-- revision: 5 -->

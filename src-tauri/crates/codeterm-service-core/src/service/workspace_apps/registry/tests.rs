@@ -355,3 +355,26 @@ fn crashed_backend_emits_updated_event_serves_502_and_recovers_after_stop() {
     fixture.ui.unlisten(listener_id);
     let _ = registry.close(&fixture.service, None, &inst.app_id);
 }
+
+#[test]
+fn registration_requires_live_tab_only_for_tab_scope() {
+    use super::super::types::AppScope;
+    let tab = AppScope::Tab { tab_id: "a".into() };
+    assert!(super::scope_can_register(&tab, |id| id == "a"));
+    assert!(!super::scope_can_register(&tab, |_| false));
+    assert!(super::scope_can_register(&AppScope::Team { team_id: "a".into() }, |_| false));
+    assert!(super::scope_can_register(&AppScope::General, |_| false));
+}
+
+#[test]
+fn cleanup_selects_ended_or_missing_tab_scopes_only() {
+    use super::super::types::AppScope;
+    let ended = vec!["a".to_string()];
+    let a = AppScope::Tab { tab_id: "a".into() };
+    let b = AppScope::Tab { tab_id: "b".into() };
+    assert!(super::scope_should_close(&a, &ended, |_| true));
+    assert!(super::scope_should_close(&b, &ended, |_| false));
+    assert!(!super::scope_should_close(&b, &ended, |_| true));
+    assert!(!super::scope_should_close(&AppScope::Team { team_id: "a".into() }, &ended, |_| false));
+    assert!(!super::scope_should_close(&AppScope::General, &ended, |_| false));
+}

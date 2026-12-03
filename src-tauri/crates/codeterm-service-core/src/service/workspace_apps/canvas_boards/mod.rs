@@ -71,6 +71,7 @@ pub struct ClaimRegionResponse {
 pub struct CanvasBoardsService {
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     channels: Mutex<HashMap<String, broadcast::Sender<CanvasBoardSseEvent>>>,
+    list_channels: Mutex<HashMap<String, broadcast::Sender<()>>>,
 }
 
 impl CanvasBoardsService {
@@ -99,6 +100,18 @@ impl CanvasBoardsService {
             .entry(key)
             .or_insert_with(|| broadcast::channel(SSE_CHANNEL_CAPACITY).0);
         tx.subscribe()
+    }
+
+    pub fn subscribe_list(&self, scope: &AppScope) -> broadcast::Receiver<()> {
+        let key = storage::scope_storage_key(scope);
+        let mut channels = self.list_channels.lock();
+        channels.entry(key).or_insert_with(|| broadcast::channel(SSE_CHANNEL_CAPACITY).0).subscribe()
+    }
+
+    fn broadcast_list(&self, scope: &AppScope) {
+        if let Some(tx) = self.list_channels.lock().get(&storage::scope_storage_key(scope)).cloned() {
+            let _ = tx.send(());
+        }
     }
 
     fn broadcast_update(&self, scope: &AppScope, board_id: &str, doc: &CanvasBoardDocument) {
@@ -216,6 +229,7 @@ impl CanvasBoardsService {
         let doc = CanvasBoardDocument::empty(title);
         let path = storage::board_file_path(apps_root, &resolved_scope, &board_id)?;
         storage::write_board_atomic(&path, &doc)?;
+        self.broadcast_list(&resolved_scope);
         Ok(CanvasBoardEnvelope {
             id: board_id,
             scope: resolved_scope,
@@ -388,6 +402,27 @@ impl CanvasBoardsService {
             revision: doc.revision,
             board: doc,
         })
+    }
+
+    pub fn delete_board(
+        &self,
+        svc: &ServiceContext,
+        caller: &CanvasCaller,
+        board_id: &str,
+        expected_scope: Option<&AppScope>,
+    ) -> Result<(), CanvasBoardError> {
+        let (scope, path) = self.locate_authorized_board(svc, caller, board_id, expected_scope)?;
+        let lock = self.board_lock(&scope, board_id);
+        let _guard = lock.lock();
+        std::fs::remove_file(&path).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                CanvasBoardError::NotFound(format!("Canvas board '{board_id}' not found"))
+            } else {
+                CanvasBoardError::Internal(format!("Could not delete canvas board: {err}"))
+            }
+        })?;
+        self.broadcast_list(&scope);
+        Ok(())
     }
 
     pub fn export_board(

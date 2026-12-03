@@ -123,6 +123,12 @@ pub enum CanvasAction {
         #[arg(long, value_name = "ID")]
         tab: Option<String>,
     },
+    /// Delete a board in your scope
+    Delete {
+        /// Canvas board ID
+        #[arg(value_name = "BOARD_ID")]
+        board_id: String,
+    },
     /// Claim or resize a named region you own; regions are how a board is grouped
     #[command(
         after_help = "A new --name adds another region (one per group); the same name resizes it.\nAdd items to a group with `canvas add --region <NAME>`.\n\nExamples:\n  domios canvas region brd_1a2b3c4d --name Backend --w 960 --h 640\n  domios canvas region brd_1a2b3c4d --name UI --x 0 --y 0 --w 1200 --h 700"

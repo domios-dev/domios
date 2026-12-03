@@ -706,6 +706,11 @@ pub(crate) fn execute_board_action(
             let resp = api.send("GET", &path, None).map_err(transport_err)?;
             parse_json_response(resp, None, None)
         }
+        CanvasAction::Delete { board_id } => {
+            let path = format!("/api/canvas/boards/{}", urlencoding::encode(board_id));
+            let resp = api.send("DELETE", &path, None).map_err(transport_err)?;
+            parse_json_response(resp, Some(board_id), None)
+        }
         CanvasAction::Region {
             board_id,
             name,

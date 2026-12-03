@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::{
     emit_apps_changed, forbidden_ports, refresh_controller_title, ActiveEntry,
-    WorkspaceAppsRegistry,
+    scope_can_register, WorkspaceAppsRegistry,
 };
 use crate::service::workspace_apps::backend::start_backend_for_app;
 use crate::service::workspace_apps::builtin_apps;
@@ -694,7 +694,8 @@ impl WorkspaceAppsRegistry {
             let source_for_watch = instance.source.clone();
             let inserted = {
                 let mut guard = self.inner.lock();
-                if guard.active.contains_key(&instance.app_id) {
+                if guard.active.contains_key(&instance.app_id)
+                    || !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
                     false
                 } else {
                     let ws_id = instance.workspace_id.clone();
