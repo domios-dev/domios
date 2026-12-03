@@ -65,6 +65,7 @@ import { EmbedActionChip } from "./blocks/EmbedActionChip";
 import { ChatBlockMessageProvider } from "./blocks/ChatBlockHost";
 import { normalizedTimelineMarker, TimelineMarkerRow } from "./timelineMarkers";
 import { resolveTurnInterruptedMarker } from "./turnInterruptedModel";
+import { resolveModelSwitchMarker } from "./modelSwitchModel";
 import {
   hasMeaningfulToolResult,
   isRenderableMessage,
@@ -630,6 +631,23 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         >
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
           <span className="max-w-[70%] truncate text-center text-[11px]">{interruptedMarker.label}</span>
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+        </div>
+      );
+    }
+    const modelSwitchMarker = resolveModelSwitchMarker(message);
+    if (modelSwitchMarker) {
+      return (
+        <div
+          role="separator"
+          aria-label={modelSwitchMarker.accessibleName}
+          data-testid="chat-model-switch-marker"
+          data-model-switch-action={modelSwitchMarker.action}
+          className="mb-3 flex w-full min-w-0 items-center gap-3"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+          <span className="max-w-[70%] truncate text-center text-[11px]">{modelSwitchMarker.label}</span>
           <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
         </div>
       );

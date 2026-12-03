@@ -778,6 +778,41 @@ fn is_turn_interrupted_text(text: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-'))
 }
 
+fn is_model_command_record(text: &str) -> bool {
+    static ECHO: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let echo = ECHO.get_or_init(|| {
+        regex::Regex::new(
+            r"(?is)^\s*<command-name>\s*/model\s*</command-name>\s*<command-message>\s*model\s*</command-message>(?:\s*<command-args>[^<>]*</command-args>)?\s*$",
+        )
+        .expect("valid model echo regex")
+    });
+    if echo.is_match(text) {
+        return true;
+    }
+    let trimmed = text.trim();
+    let Some(inner) = trimmed
+        .strip_prefix("<local-command-stdout>")
+        .and_then(|rest| rest.strip_suffix("</local-command-stdout>"))
+        .filter(|body| !body.contains("</local-command-stdout>"))
+    else {
+        return false;
+    };
+    let clean = strip_ansi(inner);
+    let stdout = clean.trim();
+    let lower = stdout.to_ascii_lowercase();
+    let has_label = |prefix: &str| {
+        lower
+            .strip_prefix(prefix)
+            .map(|rest| rest.trim().trim_matches('`').trim())
+            .is_some_and(|label| !label.is_empty())
+    };
+    has_label("set model to ")
+        || has_label("kept model as ")
+        || lower == "kept the workspace's current model"
+        || lower == "kept the workspace’s current model"
+        || lower.starts_with("kept the model")
+}
+
 pub(super) fn parse_session_messages(file_path: &Path) -> Vec<SessionMessage> {
     use std::io::{BufRead, BufReader};
     let Ok(f) = crate::provider_account::open_read(file_path) else {
@@ -818,7 +853,8 @@ pub(super) fn parse_session_messages(file_path: &Path) -> Vec<SessionMessage> {
         if text.trim().is_empty() {
             continue;
         }
-        if msg_type == "user" && is_turn_interrupted_text(&text) {
+        if msg_type == "user" && (is_turn_interrupted_text(&text) || is_model_command_record(&text))
+        {
             continue;
         }
 

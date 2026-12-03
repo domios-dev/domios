@@ -7,12 +7,12 @@ pub struct CommandPicker {
     target: Regex,
     declaration: ModelSwitchPicker,
     last_position: Option<usize>,
-    navigation_target: Option<(usize, usize)>,
     submitted: bool,
     steps: usize,
     injected: bool,
     started: Instant,
     target_label: String,
+    target_model: String,
     tab_id: String,
 }
 
@@ -54,12 +54,12 @@ impl CommandPicker {
             target: target_pattern,
             declaration: declaration.clone(),
             last_position: None,
-            navigation_target: None,
             submitted: false,
             steps: 0,
             injected: false,
             started: Instant::now(),
             target_label: effort.unwrap_or(&target.display_name).to_owned(),
+            target_model: effort.unwrap_or(&target.model).to_owned(),
             tab_id: target.tab_id.clone(),
         })
     }
@@ -98,6 +98,59 @@ impl CommandPicker {
         }
     }
 
+    fn has_label_group(&self) -> bool {
+        self.target
+            .capture_names()
+            .flatten()
+            .any(|name| name == "label")
+    }
+
+    fn matches_exact_label(&self, captures: &regex::Captures<'_>) -> bool {
+        if !self.has_label_group() {
+            return true;
+        }
+        captures.name("label").is_some_and(|label| {
+            let value = label.as_str().trim();
+            value.eq_ignore_ascii_case(&self.target_label)
+                || value.eq_ignore_ascii_case(&self.target_model)
+        })
+    }
+
+    fn unique_target<'a>(&self, screen: &'a str) -> Result<regex::Captures<'a>, String> {
+        let mut matches = if self.has_label_group() {
+            let mut exact_display = Vec::new();
+            let mut exact_model = Vec::new();
+            for capture in self.target.captures_iter(screen) {
+                let Some(label) = capture.name("label").map(|value| value.as_str().trim()) else {
+                    continue;
+                };
+                if label.eq_ignore_ascii_case(&self.target_label) {
+                    exact_display.push(capture);
+                } else if label.eq_ignore_ascii_case(&self.target_model) {
+                    exact_model.push(capture);
+                }
+            }
+            if !exact_display.is_empty() {
+                exact_display
+            } else {
+                exact_model
+            }
+        } else {
+            self.target.captures_iter(screen).collect()
+        };
+        match matches.len() {
+            0 => Err(format!(
+                "the requested selection ({}) is absent from the live picker; restart and resume is available as an explicit fallback",
+                self.target_label
+            )),
+            1 => Ok(matches.remove(0)),
+            _ => Err(format!(
+                "the requested selection ({}) matched multiple rows in the live picker; restart and resume is available as an explicit fallback",
+                self.target_label
+            )),
+        }
+    }
+
     pub(super) fn respond(
         &mut self,
         screen: &str,
@@ -112,18 +165,7 @@ impl CommandPicker {
         let Some(selected) = self.selected.captures_iter(screen).last() else {
             return Ok(());
         };
-        let target = self
-            .target
-            .captures_iter(screen)
-            .find(|capture| {
-                capture
-                    .name("label")
-                    .is_some_and(|label| label.as_str().eq_ignore_ascii_case(&self.target_label))
-            })
-            .or_else(|| self.target.captures(screen));
-        let Some(target) = target else {
-            return Err("the requested selection is absent from the live picker; restart and resume is available as an explicit fallback".into());
-        };
+        let target = self.unique_target(screen)?;
         let current = self
             .position(&selected)
             .ok_or("invalid picker cursor position")?;
@@ -143,52 +185,44 @@ impl CommandPicker {
                         .saturating_sub(1)
             }
         };
-        if let Some(destination) = self.navigation_target {
-            if destination != (desired, end) {
-                return Err("the live picker target changed during navigation".into());
-            }
-            if current < desired || current > end {
-                return Ok(());
-            }
-            self.navigation_target = None;
-        }
         if self.last_position == Some(current) {
             return Ok(());
         }
         if self.steps >= 32 {
             return Err("the live picker did not reach the requested selection".into());
         }
+        let key = if current < desired {
+            &self.declaration.next_key
+        } else if current > end {
+            &self.declaration.previous_key
+        } else {
+            if self.declaration.position == ModelSwitchPickerPosition::Number {
+                let highlighted = selected.get(0).map(|m| m.as_str()).unwrap_or_default();
+                let confirmed = self.target.captures(highlighted).is_some_and(|capture| {
+                    self.position(&capture) == Some(desired) && self.matches_exact_label(&capture)
+                });
+                if !confirmed {
+                    return Err(format!(
+                        "the highlighted picker row did not match the requested selection ({}); restart and resume is available as an explicit fallback",
+                        self.target_label
+                    ));
+                }
+            }
+            self.submitted = true;
+            &self.declaration.response_key
+        };
         self.last_position = Some(current);
         self.steps += 1;
-        let (key, moves) = if current < desired {
-            (&self.declaration.next_key, desired - current)
-        } else if current > end {
-            (&self.declaration.previous_key, current - end)
-        } else {
-            self.submitted = true;
-            (&self.declaration.response_key, 1)
-        };
-        let moves =
-            if !self.submitted && self.declaration.position == ModelSwitchPickerPosition::Number {
-                if moves > 32 {
-                    return Err("the live picker target is beyond the navigation limit".into());
-                }
-                self.navigation_target = Some((desired, end));
-                moves
-            } else {
-                1
-            };
         log::info!(
-            "[agent-model/timing] tab={} phase=picker_step current={} desired={} moves={} submit={} elapsed_ms={} at_ms={}",
+            "[agent-model/timing] tab={} phase=picker_step current={} desired={} moves=1 submit={} elapsed_ms={} at_ms={}",
             self.tab_id,
             current,
             desired,
-            moves,
             self.submitted,
             self.started.elapsed().as_millis(),
             crate::service::pty_frame_timing::unix_ms()
         );
-        write(&key.as_bytes().repeat(moves))
+        write(key.as_bytes())
     }
 
     pub(super) fn cancel_key(&self) -> &[u8] {
