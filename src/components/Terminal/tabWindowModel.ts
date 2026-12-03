@@ -186,6 +186,7 @@ export function resolveTabSidebarDragOut(input: {
   activeSnap?: EdgeSnapResult | null;
   floatingSize?: { width: number; height: number };
   grabOffset?: { x: number; y: number };
+  split?: boolean;
 }): TabSidebarDragOutResolution {
   const { pointer, sidebarRight, shellRect, viewport, overComposer, dock } = input;
   if (
@@ -227,6 +228,7 @@ export function resolveTabSidebarDragOut(input: {
     dock,
     source: "floating",
     activeSnap: input.activeSnap,
+    split: input.split,
   });
   return { stage: "content", snap, floatingRect };
 }

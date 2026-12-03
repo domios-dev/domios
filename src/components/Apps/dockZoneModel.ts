@@ -9,6 +9,14 @@ import {
   type ShellBounds,
   type ViewportSize,
 } from "./surfaceWindowGeometry";
+import {
+  createMainSplit,
+  MAIN_LEAF,
+  removeSplitLeaf,
+  solveSplitLayout,
+  type SplitDividerSpec,
+  type SplitNode,
+} from "./splitTreeModel";
 
 export type DockZone = "top" | "right" | "bottom" | "bottom-right";
 export type DockZoneAxis = "horizontal" | "vertical";
@@ -17,7 +25,6 @@ export type DockPlacementActor = "agent" | "owner";
 export type UndockTarget = "tab" | "floating";
 
 export const DOCK_ZONES: readonly DockZone[] = ["top", "right", "bottom", "bottom-right"];
-export const ACTIVITY_BAR_ZONE_ORDER: readonly DockZone[] = ["top", "right", "bottom-right", "bottom"];
 export const CLAMP_SHRINK_ORDER: readonly DockZone[] = ["bottom-right", "top", "bottom", "right"];
 
 export const ZONE_MAX_SURFACES: Readonly<Record<DockZone, number>> = {
@@ -41,7 +48,6 @@ export const ZONE_LABELS: Readonly<Record<DockZone, string>> = {
   "bottom-right": "Bottom-right",
 };
 
-export const ACTIVITY_BAR_WIDTH = 40;
 export const DOCK_DIVIDER_SIZE = SPLIT_DIVIDER_WIDTH;
 export const CROSS_JUNCTION_SIZE = 9;
 
@@ -70,8 +76,8 @@ export const DEFAULT_CORNER_ONLY_HEIGHT = 260;
 export const MIN_HORIZONTAL_PANE_WIDTH = 320;
 export const MIN_VERTICAL_PANE_HEIGHT = MIN_DOCKED_PANE_HEIGHT;
 
-export const DOCK_SNAP_BAND_PX = 72;
-export const CORNER_SNAP_SIZE_PX = 120;
+export const DOCK_SNAP_BAND_PX = 32;
+export const CORNER_SNAP_SIZE_PX = 64;
 
 const VALID_DOCK_ZONES = new Set<string>(DOCK_ZONES);
 
@@ -93,7 +99,8 @@ export interface DockZoneState {
   openedAt: number;
 }
 
-export type DockZonesMap = Record<DockZone, DockZoneState>;
+/** One workspace's layout: the edge docks plus the split tree of the centre cell. */
+export type DockZonesMap = Record<DockZone, DockZoneState> & { split: SplitNode };
 
 export function createEmptyDockZone(zone: DockZone): DockZoneState {
   return {
@@ -112,6 +119,7 @@ export function createEmptyDockZones(): DockZonesMap {
     right: createEmptyDockZone("right"),
     bottom: createEmptyDockZone("bottom"),
     "bottom-right": createEmptyDockZone("bottom-right"),
+    split: createMainSplit(),
   };
 }
 
@@ -141,6 +149,7 @@ export function cloneDockZones(zones: DockZonesMap): DockZonesMap {
       ratios: [...zones["bottom-right"].ratios],
       hidden: [...zones["bottom-right"].hidden],
     },
+    split: zones.split,
   };
 }
 
@@ -313,7 +322,7 @@ export interface LayoutRect {
 
 export interface DockedZoneSlot {
   key: string;
-  zone: DockZone;
+  zone: DockZone | "split";
   axis: DockZoneAxis;
   index: number;
   count: number;
@@ -366,9 +375,6 @@ export interface DockLayoutInput {
 }
 
 export interface DockLayoutSolution {
-  activityBarVisible: boolean;
-  activityBarWidth: number;
-  activityBarRect: LayoutRect | null;
   autoHiddenZones: Set<DockZone>;
   effectiveSizes: {
     topHeight: number;
@@ -378,7 +384,11 @@ export interface DockLayoutSolution {
   visibleKeysByZone: Record<DockZone, string[]>;
   visibleRatiosByZone: Record<DockZone, number[]>;
   zoneRects: Record<DockZone, LayoutRect | null>;
+  /** The whole centre cell; `mainRect` is the main pane inside it. */
+  centerRect: LayoutRect;
   mainRect: LayoutRect;
+  splitDividers: SplitDividerSpec[];
+  autoHiddenSplitKeys: string[];
   sidebarRect: LayoutRect;
   slotsByKey: Map<string, DockedZoneSlot>;
   outerDividers: OuterDividerSpec[];
@@ -433,14 +443,8 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
   const shellTop = Math.round(finiteOr(input.shell.top, 0));
   const sidebarW = Math.max(0, Math.min(shellW, Math.round(finiteOr(input.sidebarWidth, 0))));
 
-  const anyDockedLive = DOCK_ZONES.some((zone) =>
-    input.zones[zone].order.some((key) => input.liveKeys.has(key)),
-  );
-  const activityBarVisible = anyDockedLive;
-  const activityBarW = activityBarVisible ? ACTIVITY_BAR_WIDTH : 0;
-  const contentW = Math.max(1, shellW - activityBarW);
-  const areaLeft = Math.min(contentW, sidebarW);
-  const areaW = Math.max(1, contentW - areaLeft);
+  const areaLeft = sidebarW;
+  const areaW = Math.max(1, shellW - areaLeft);
 
   const baseVisible: Record<DockZone, { keys: string[]; ratios: number[] }> = {
     top: visibleKeysInZone(input.zones.top, input.liveKeys),
@@ -569,10 +573,6 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
     autoHiddenZones.add(toHide);
   }
 
-  const activityBarRect: LayoutRect | null = activityBarVisible
-    ? { left: contentW, top: 0, width: activityBarW, height: shellH }
-    : null;
-
   const zoneRects: Record<DockZone, LayoutRect | null> = {
     top: null,
     right: null,
@@ -586,12 +586,12 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
   const bodyH = Math.max(1, shellH - bodyTop);
 
   if (hasTop) {
-    zoneRects.top = { left: 0, top: 0, width: contentW, height: topH };
+    zoneRects.top = { left: 0, top: 0, width: shellW, height: topH };
     outerDividers.push({
       id: "outer-top",
       track: "top",
       orientation: "horizontal",
-      rect: { left: 0, top: topH, width: contentW, height: DOCK_DIVIDER_SIZE },
+      rect: { left: 0, top: topH, width: shellW, height: DOCK_DIVIDER_SIZE },
       value: topH,
       min: MIN_TOP_HEIGHT,
       max: maxTopHeight(shellH),
@@ -914,10 +914,31 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
     }
   }
 
+  const split = solveSplitLayout(input.zones.split, mainRect, input.liveKeys.size > 0
+    ? new Set([...input.liveKeys, MAIN_LEAF])
+    : new Set([MAIN_LEAF]));
+  for (const [key, paneRect] of split.leafRects) {
+    if (key === MAIN_LEAF) continue;
+    slotsByKey.set(key, {
+      key,
+      zone: "split",
+      axis: "horizontal",
+      index: 0,
+      count: 1,
+      rect: paneRect,
+      leftPx: shellLeft + paneRect.left,
+      topPx: shellTop + paneRect.top,
+      widthPx: paneRect.width,
+      heightPx: paneRect.height,
+      topCss: `${paneRect.top}px`,
+      heightCss: `${paneRect.height}px`,
+    });
+  }
+
   return {
-    activityBarVisible,
-    activityBarWidth: activityBarW,
-    activityBarRect,
+    centerRect: mainRect,
+    splitDividers: split.dividers,
+    autoHiddenSplitKeys: split.autoHiddenKeys,
     autoHiddenZones,
     effectiveSizes: {
       topHeight: hasTop ? topH : clampTopHeight(input.zones.top.size ?? defaultTopHeight(shellH), shellH),
@@ -939,7 +960,7 @@ export function solveDockLayout(input: DockLayoutInput): DockLayoutSolution {
     visibleKeysByZone,
     visibleRatiosByZone,
     zoneRects,
-    mainRect,
+    mainRect: split.leafRects.get(MAIN_LEAF) ?? mainRect,
     sidebarRect,
     slotsByKey,
     outerDividers,
@@ -997,6 +1018,7 @@ export function computeZoneDropPreview(input: {
   }
 
   const simulated = cloneDockZones(zones);
+  simulated.split = removeSplitLeaf(simulated.split, movingKey);
   for (const z of DOCK_ZONES) {
     const idx = simulated[z].order.indexOf(movingKey);
     if (idx >= 0) {

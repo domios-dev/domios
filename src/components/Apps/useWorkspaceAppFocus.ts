@@ -140,6 +140,7 @@ export function useWorkspaceAppFocus(options: {
 
   useEffect(() => {
     return workspaceAppsSelectionStore.subscribeActivation(({ workspaceId, appId, seq }) => {
+      surfaceWindowStore.revealDockedSurface(appSurface(appId));
       requestSurfaceFocus(appSurface(appId), seq, () => {
         onFocusRef.current(workspaceId, appId);
       });

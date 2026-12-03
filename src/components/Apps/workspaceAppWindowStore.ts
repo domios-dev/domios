@@ -15,7 +15,6 @@ import {
   parsePersistedDockLayout,
   pruneClosedSurfaceWindows,
   removeSurfaceWindow,
-  reorderSurfaceInZone,
   resetZoneTrackSize,
   resizeCrossJunctionTracks,
   resizeZoneDivider,
@@ -54,6 +53,13 @@ import {
   type WorkspaceAppWindowMode,
   type WorkspaceAppWindowState,
 } from "./surfaceWindowModel";
+import { MAIN_LEAF, type SplitEdge } from "./splitTreeModel";
+import {
+  placeSurfaceInSplit,
+  replaceSplitSurface,
+  resizeSplitDivider,
+  revealDockedSurface,
+} from "./splitWindowModel";
 
 export const DOCK_LAYOUT_STORAGE_KEY = "codeterm.dockLayout.v3";
 
@@ -223,14 +229,6 @@ export const workspaceAppWindowStore = {
   ): void {
     workspaceAppWindowStore.dockSurface(appSurface(appId), workspaceId, zone, options);
   },
-  reorderSurfaceInZone(
-    zone: DockZone,
-    surface: SurfaceRef,
-    targetIndex: number,
-    viewport = currentViewport(),
-  ): void {
-    commit(reorderSurfaceInZone(state, zone, surface, targetIndex, viewport), { persist: true });
-  },
   moveDockedSurfaceInZone(
     surface: SurfaceRef,
     direction: DockMoveDirection,
@@ -240,6 +238,37 @@ export const workspaceAppWindowStore = {
   },
   setSurfaceHidden(surface: SurfaceRef, hidden: boolean): void {
     commit(setSurfaceHiddenInDock(state, surface, hidden), { persist: true });
+  },
+  splitSurface(
+    surface: SurfaceRef,
+    workspaceId: string,
+    edge: SplitEdge,
+    targetKey: string = MAIN_LEAF,
+    viewport = currentViewport(),
+  ): void {
+    commit(placeSurfaceInSplit(state, surface, workspaceId, targetKey, edge, viewport), { persist: true });
+  },
+  replaceSplitPane(
+    surface: SurfaceRef,
+    workspaceId: string,
+    targetKey: string,
+    viewport = currentViewport(),
+  ): void {
+    commit(replaceSplitSurface(state, surface, workspaceId, targetKey, viewport), { persist: true });
+  },
+  resizeSplit(
+    beforeKey: string,
+    afterKey: string,
+    deltaPx: number,
+    usableSpan: number,
+    options?: { persist?: boolean },
+  ): void {
+    commit(resizeSplitDivider(state, beforeKey, afterKey, deltaPx, usableSpan), {
+      persist: options?.persist ?? true,
+    });
+  },
+  revealDockedSurface(surface: SurfaceRef): void {
+    commit(revealDockedSurface(state, surface), { persist: true });
   },
   toggleSurfaceHidden(surface: SurfaceRef): void {
     commit(toggleSurfaceHiddenInDock(state, surface), { persist: true });

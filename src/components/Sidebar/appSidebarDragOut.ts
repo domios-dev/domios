@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { workspaceAppsSelectionStore } from "../../lib/workspaceApps";
 import { pointerScreenPoint, readMainWindowScreenMetrics } from "../Apps/mainWindowMetrics";
+import { commitSplitDrop } from "../Apps/splitDropActions";
 import { surfaceDragOverlayStore } from "../Apps/surfaceHostContext";
 import {
   appSurface,
@@ -134,6 +135,7 @@ export function startAppSidebarDragOut(input: {
   let active = true;
   let tornOff = false;
   let sawPointerMove = false;
+  let shiftHeld = false;
 
   updateState({
     active: true,
@@ -203,6 +205,7 @@ export function startAppSidebarDragOut(input: {
       wasTearOffArmed: currentState.tearOffArmed,
       activeSnap: currentState.snap,
       floatingSize,
+      split: !shiftHeld,
     });
 
     if (resolved.stage === "sidebar") {
@@ -257,10 +260,12 @@ export function startAppSidebarDragOut(input: {
 
   const onMouseMove = (event: MouseEvent) => {
     if (sawPointerMove) return;
+    shiftHeld = event.shiftKey;
     evaluate({ x: event.clientX, y: event.clientY }, pointerScreenPoint(event));
   };
   const onPointerMove = (event: PointerEvent) => {
     sawPointerMove = true;
+    shiftHeld = event.shiftKey;
     evaluate({ x: event.clientX, y: event.clientY }, pointerScreenPoint(event));
   };
   const onTouchMove = (event: TouchEvent) => {
@@ -317,6 +322,10 @@ export function startAppSidebarDragOut(input: {
 
       const vp = cachedVp;
       const shellRect = cachedShellRect;
+      if (snapshot.snap.kind === "split") {
+        commitSplitDrop(appSurface(appId), workspaceId, snapshot.snap);
+        return true;
+      }
       if (snapshot.snap.kind === "dock" && !snapshot.snap.full) {
         workspaceAppWindowStore.dockApp(appId, workspaceId, snapshot.snap.zone, {
           index: snapshot.snap.insertIndex,

@@ -15,6 +15,8 @@ import { AccountAvatar } from "../shared/AccountAvatar";
 import { accountIdentity, tabAccountIndicator } from "../shared/accountChoices";
 import { TabMenu } from "../Terminal/TabMenu";
 import { buildTabMenu, unavailableTabMenu, type TabMenuAction } from "../Terminal/tabMenuModel";
+import { splitBesideMainIfRoom, splitCapBlock } from "../Apps/splitDropActions";
+import { tabSurface } from "../Apps/surfaceWindowModel";
 import { performTabMenuAction } from "../Terminal/tabMenuActions";
 import { totalLocalSessionCount } from "../Terminal/generalExistingSessionsModel";
 import { useLocalExistingSessions } from "../Terminal/localExistingSessionsStore";
@@ -437,6 +439,7 @@ function TabItemInner({
           mode: tabWindowMode,
           dockedIndex: tabDockedIndex >= 0 ? tabDockedIndex : undefined,
           dockedCount: tabDockedCount,
+          splitBlock: splitCapBlock(tabSurface(tab.id)),
         },
   }), [activity, canBringInSessions, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabDockedCount, tabDockedIndex, tabState.status, tab, tabWindowMode, telegramThread.state]);
 
@@ -472,6 +475,7 @@ function TabItemInner({
         onClick();
       },
       moveDocked: (direction) => moveDockedWorkspaceTab(tab.id, direction),
+      split: (edge) => splitBesideMainIfRoom(tabSurface(tab.id), workspaceId, edge),
     }).catch((error) => console.warn("Tab action failed:", error));
   };
 

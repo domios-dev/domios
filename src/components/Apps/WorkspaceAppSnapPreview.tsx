@@ -3,7 +3,7 @@ import type { EdgeSnapResult, SnapPreviewRect, StickyEdgeAnchor } from "./worksp
 import "./appWindowMotion.css";
 
 interface DisplayedGhost {
-  kind: "dock" | "stick";
+  kind: "dock" | "stick" | "split";
   edge: string;
   full: boolean;
   rect: SnapPreviewRect;
@@ -32,6 +32,9 @@ function toDisplayedGhost(snap: EdgeSnapResult): DisplayedGhost | null {
       rect: snap.previewRect,
     };
   }
+  if (snap.kind === "split") {
+    return { kind: "split", edge: `split-${snap.region}`, full: false, rect: snap.previewRect };
+  }
   if (snap.kind === "stick") {
     return {
       kind: "stick",
@@ -43,8 +46,8 @@ function toDisplayedGhost(snap: EdgeSnapResult): DisplayedGhost | null {
   return null;
 }
 
-export function borderRadiusForSnap(kind: "dock" | "stick", edge: string): string {
-  if (kind === "dock") return "var(--ct-radius-md, 8px)";
+export function borderRadiusForSnap(kind: DisplayedGhost["kind"], edge: string): string {
+  if (kind !== "stick") return "var(--ct-radius-md, 8px)";
   switch (edge as StickyEdgeAnchor) {
     case "left":
       return "0px 12px 12px 0px";
@@ -77,7 +80,9 @@ export function WorkspaceAppSnapPreview({ snap, dragActive }: WorkspaceAppSnapPr
       ? `dock-${snap.zone}`
       : snap.kind === "stick"
         ? snap.anchor
-        : "";
+        : snap.kind === "split"
+          ? `split-${snap.region}`
+          : "";
   const snapFull = snap.kind === "dock" ? snap.full : false;
   const snapLeft = snap.kind === "none" ? 0 : snap.previewRect.left;
   const snapTop = snap.kind === "none" ? 0 : snap.previewRect.top;

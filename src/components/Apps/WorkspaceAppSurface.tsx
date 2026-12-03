@@ -76,7 +76,6 @@ export interface WorkspaceAppSurfaceProps {
   onMoveDocked: (appId: string, direction: DockMoveDirection) => void;
   onPopOut: (app: ActiveAppInstance) => void;
   onBringToFront: (appId: string) => void;
-  onFocusSurface?: (appId: string) => void;
   onSnapPreviewChange: (snap: EdgeSnapResult) => void;
   onInteractionChange: (active: boolean) => void;
   onSurfaceRef?: (appId: string, node: HTMLElement | null) => void;
@@ -111,7 +110,6 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
   onMoveDocked,
   onPopOut,
   onBringToFront,
-  onFocusSurface,
   onSnapPreviewChange,
   onInteractionChange,
   onSurfaceRef,
@@ -394,10 +392,8 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
       className={`workspace-app-surface is-${mode}${mode === "docked" && !visible ? " is-dock-hidden" : ""}`}
       style={surfaceStyle}
       onPointerDown={() => {
-        onFocusSurface?.(app.app_id);
         if (mode === "floating") onBringToFront(app.app_id);
       }}
-      onFocus={() => onFocusSurface?.(app.app_id)}
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && event.animationName === "app-surface-morph-restore") {
           clearMorphRestoring();

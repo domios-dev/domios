@@ -53,6 +53,7 @@ export function activateSidebarTab(
     deps.cancelPendingSwitch?.();
     deps.setFocusedTab(tabId);
     if (mode === "docked") {
+      surfaceWindowStore.revealDockedSurface(tabSurface(tabId));
       deps.onNavigateToTab?.();
     }
     tabSurfaceFocusStore.requestFocus(tabId);
