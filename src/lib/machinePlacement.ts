@@ -35,6 +35,13 @@ function peerChoice(peer: MachinePlacementPeer): MachinePlacementChoice {
   return { ...peer, local: false, status: "online", unavailableReason: null };
 }
 
+/** A selected non-local machine keeps the choice offered, so there is always a way back to this one. */
+export function offersMachineChoice(choices: readonly MachinePlacementChoice[] | null, value: string): boolean {
+  if (!choices) return false;
+  if (value && value !== LOCAL_MACHINE_ID) return true;
+  return choices.some((choice) => !choice.local && choice.unavailableReason === null);
+}
+
 export function machinePlacementChoices(
   response: MeshPeersResponse & MeshIdentityProjection,
 ): MachinePlacementChoice[] {
