@@ -308,7 +308,7 @@ export function buildRunningAppMenuItems({
   const isDetached = !normalizedPeerId && workspaceAppWindowStore.isDetached(app.app_id);
   const items: DropdownMenuEntry[] = [
     {
-      label: "Open in split",
+      label: "Dock right",
       icon: <PanelRight size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-split",
       onClick: () => dockWorkspaceAppRight(app, targetWorkspaceId, normalizedPeerId),
@@ -361,7 +361,7 @@ export function buildRunningAppMenuItems({
 
   items.push(
     {
-      label: "Copy URL",
+      label: "Copy link",
       icon: <Copy size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-copy-url",
       onClick: () => {

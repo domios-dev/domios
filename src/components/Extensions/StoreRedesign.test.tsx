@@ -828,7 +828,7 @@ test("Teams tab renders Your teams with member stack, Templates, and flat detail
     assert(liveSheet?.querySelector('[data-testid="store-sheet-team-open"]')?.textContent === "Open team", "live team sheet primary action is Open team");
 
     const mediaCard = view.host.querySelector<HTMLElement>('[data-testid="store-team-card"][data-team-id="team_media"]');
-    assert(mediaCard?.textContent?.includes("idle"), "idle team should show idle status");
+    assert(mediaCard?.textContent?.includes("not running"), "a team with no active work reads as not running");
     assert(mediaCard?.textContent?.includes("Lead"), "lowercase lead role_profile must capitalize to Lead");
     assert(
       mediaCard?.querySelector('[data-testid="store-team-member-stack"]') === null,

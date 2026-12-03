@@ -216,6 +216,7 @@ export function StoreTeamsTab({
                       icon={<Users size={22} strokeWidth={1.75} aria-hidden="true" />}
                       iconAccent="#60a5fa"
                       status={team.status}
+                      statusLabel={team.status === "idle" ? "not running" : undefined}
                       selected={selectedId === key}
                       onSelect={() => onSelectId(selectedId === key ? null : key)}
                       dataAttributes={{
@@ -311,6 +312,7 @@ export function StoreTeamsTab({
           ) : null
         }
         status={selection?.kind === "live" ? selection.team.status : null}
+        statusLabel={selection?.kind === "live" && selection.team.status === "idle" ? "not running" : undefined}
         onClose={() => onSelectId(null)}
         primaryAction={
           selection?.kind === "live"

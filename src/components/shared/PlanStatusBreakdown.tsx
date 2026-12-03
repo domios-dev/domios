@@ -27,13 +27,15 @@ export function PlanStatusBreakdown({
 }: PlanStatusBreakdownProps) {
   const summary = STATUS_ORDER.map((status) => `${counts[status]} ${status}`).join(", ");
 
+  const empty = STATUS_ORDER.every((status) => counts[status] === 0) && counts.paused === 0;
+
   return (
     <span
       className={`ct-plan-status-breakdown ${className}`.trim()}
-      aria-label={ariaLabel ?? summary}
+      aria-label={ariaLabel ?? (empty ? "No tasks yet" : summary)}
       {...props}
     >
-      {STATUS_ORDER.map((status, index) => (
+      {empty ? "No tasks yet" : STATUS_ORDER.map((status, index) => (
         <span key={status} className="ct-plan-status-breakdown-segment">
           {index > 0 && (
             <span
