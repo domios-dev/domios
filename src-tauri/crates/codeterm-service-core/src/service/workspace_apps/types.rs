@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const WORKSPACE_APP_PROTOCOL_VERSION: u32 = 1;
+pub const DEFAULT_OPEN_LINK_HANDLE: &str = "open";
 pub const DEFAULT_BACKEND_MOUNT: &str = "/api";
 pub const DEFAULT_BACKEND_STARTUP_TIMEOUT_MS: u64 = 10_000;
 pub const MAX_BACKEND_STARTUP_TIMEOUT_MS: u64 = 30_000;
@@ -100,6 +101,8 @@ pub struct CapabilityAppEntry {
     pub audience: Option<CoreAppAudience>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
     pub installed_scopes: Vec<String>,
     pub running: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -143,6 +146,12 @@ pub enum WorkspaceAppSource {
         slug: String,
         #[serde(default = "default_entry")]
         entry: String,
+    },
+    Surface {
+        plugin_id: String,
+        surface_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab_id: Option<String>,
     },
 }
 
@@ -217,6 +226,8 @@ pub struct SavedWorkspaceApp {
     #[serde(default)]
     pub open_handles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
@@ -266,6 +277,8 @@ pub struct ActiveAppInstance {
     pub icon: String,
     #[serde(default)]
     pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,6 +332,8 @@ pub struct OpenWorkspaceAppRequest {
     #[serde(default)]
     pub open_handles: Option<Vec<String>>,
     #[serde(default)]
+    pub opens: Option<Vec<String>>,
+    #[serde(default)]
     pub when: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
@@ -344,13 +359,42 @@ pub struct OpenWorkspaceAppRequest {
     pub backend: Option<AppBackendSpec>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct LaunchWorkspaceAppRequest {
     #[serde(default)]
     pub workspace_id: Option<String>,
     #[serde(default)]
     pub scope: Option<AppScope>,
     pub slug: String,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct OpenAppLinkRequest {
+    pub slug: String,
+    pub object: String,
+    #[serde(default)]
+    pub handle: Option<String>,
+    #[serde(default)]
+    pub payload: Option<Value>,
+    #[serde(default)]
+    pub caller_app_id: Option<String>,
+    #[serde(default)]
+    pub scope: Option<AppScope>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OpenAppLinkResponse {
+    pub instance: ActiveAppInstance,
+    pub app_id: String,
+    pub slug: String,
+    pub reused: bool,
+    pub handle: String,
+    pub object: String,
+    pub delivery_id: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -390,6 +434,8 @@ pub struct SaveWorkspaceAppRequest {
     pub icon: Option<String>,
     #[serde(default)]
     pub open_handles: Option<Vec<String>>,
+    #[serde(default)]
+    pub opens: Option<Vec<String>>,
     #[serde(default)]
     pub when: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -498,6 +544,76 @@ pub struct WorkspaceAppBackendLogsResponse {
     pub lines: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppDockZone {
+    Top,
+    #[default]
+    Right,
+    Bottom,
+    #[serde(alias = "corner")]
+    BottomRight,
+}
+
+impl AppDockZone {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+            Self::BottomRight => "bottom-right",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppUndockTarget {
+    #[default]
+    Tab,
+    Floating,
+}
+
+impl AppUndockTarget {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tab => "tab",
+            Self::Floating => "floating",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockWorkspaceAppRequest {
+    #[serde(default)]
+    pub zone: AppDockZone,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UndockWorkspaceAppRequest {
+    #[serde(default)]
+    pub target: AppUndockTarget,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkspaceAppPlacementResponse {
+    pub ok: bool,
+    pub action: String,
+    pub app_id: String,
+    pub workspace_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<AppDockZone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<AppUndockTarget>,
+    pub actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_tab_id: Option<String>,
+    pub reopen_collapsed: bool,
+    pub ts: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceAppError {
     AppAlreadyRunning {
@@ -519,6 +635,11 @@ pub enum WorkspaceAppError {
     },
     AppIsCore {
         slug: String,
+        message: String,
+    },
+    AppNotAvailable {
+        slug: String,
+        install_hint: String,
         message: String,
     },
     ConsentRequired {
@@ -547,6 +668,7 @@ impl fmt::Display for WorkspaceAppError {
             Self::AppBundledWithTeam { message, .. }
             | Self::AppBundledWithPlugin { message, .. }
             | Self::AppIsCore { message, .. }
+            | Self::AppNotAvailable { message, .. }
             | Self::ConsentRequired { message, .. } => f.write_str(message),
             Self::InvalidPackage(msg)
             | Self::PayloadTooLarge(msg)

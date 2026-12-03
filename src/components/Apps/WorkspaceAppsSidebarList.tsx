@@ -7,6 +7,7 @@ import {
   appScopeKey,
   buildScopedAppItems,
   filterAppsForSidebarScope,
+  isSurfaceWorkspaceApp,
   launchWorkspaceApp,
   normalizeAppPeerId,
   parseAppAlreadyRunningError,
@@ -18,6 +19,7 @@ import {
   sidebarAppRowAriaLabel,
   sidebarAppsGroupSummary,
   startingAppKey,
+  surfaceTabIdOfApp,
   useAllApps,
   useWorkspaceAppsOrder,
   useWorkspaceAppsPending,
@@ -30,6 +32,7 @@ import {
   type ScopedAppRowItem,
   type SidebarAppRowState,
 } from "../../lib/workspaceApps";
+import { useOptionalMuxActions } from "../Extensions/useOptionalMux";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
 import { SidebarSectionHeader } from "../Sidebar/SidebarSectionHeader";
@@ -167,6 +170,7 @@ function ScopedAppRow({
         bundledByTeam,
         installedInScope,
         stopping: rowState === "stopping",
+        onOpen: onActivate,
       })
     : buildSavedAppMenuItems({
         slug: item.savedApp?.slug ?? item.slug,
@@ -174,6 +178,8 @@ function ScopedAppRow({
         scope,
         peerId,
         bundledByTeam,
+        bundledByPlugin: item.savedApp?.bundled_by_plugin ?? null,
+        isSurface: isSurfaceWorkspaceApp(item.savedApp),
         launching: rowState === "starting",
         onLaunch: onActivate,
       });
@@ -289,6 +295,7 @@ export function ScopedAppsSidebarSection({
   const appOrder = useWorkspaceAppsOrder(storageScopeKey);
   const pending = useWorkspaceAppsPending();
   const selection = useWorkspaceAppsSelection();
+  const muxActions = useOptionalMuxActions();
   const listId = useId();
   const [userExpanded, setUserExpanded] = useState<boolean | null>(() => loadScopedAppsDisclosure(storageScopeKey));
 
@@ -420,7 +427,10 @@ export function ScopedAppsSidebarSection({
   if (!group.visible) return null;
 
   const expanded = group.expanded;
-  const openTargetApp = (targetWorkspaceId: string, appId: string) => {
+  const openTargetApp = (targetWorkspaceId: string, appId: string, surfaceTabId?: string | null) => {
+    if (surfaceTabId && !explicitPeerId) {
+      void muxActions?.selectTabByTab(targetWorkspaceId, surfaceTabId);
+    }
     if (onOpenApp) onOpenApp(targetWorkspaceId, appId);
     else workspaceAppsSelectionStore.openApp(targetWorkspaceId, appId, explicitPeerId);
   };
@@ -428,7 +438,11 @@ export function ScopedAppsSidebarSection({
   const handleRowClick = async (item: ScopedAppRowItem, rowState: SidebarAppRowState) => {
     if (rowState === "starting" || rowState === "stopping") return;
     if (item.activeInstance) {
-      openTargetApp(item.activeInstance.workspace_id || workspaceId, item.activeInstance.app_id);
+      openTargetApp(
+        item.activeInstance.workspace_id || workspaceId,
+        item.activeInstance.app_id,
+        surfaceTabIdOfApp(item.activeInstance),
+      );
       return;
     }
     if (explicitPeerId) return;
@@ -437,7 +451,11 @@ export function ScopedAppsSidebarSection({
     workspaceAppsPendingStore.markStarting(storageScopeKey, slug);
     try {
       const launched = await launchWorkspaceApp(slug, scope, workspaceId, null);
-      openTargetApp(launched.workspace_id || workspaceId, launched.app_id);
+      openTargetApp(
+        launched.workspace_id || workspaceId,
+        launched.app_id,
+        surfaceTabIdOfApp(launched),
+      );
     } catch (error) {
       const conflict = parseAppAlreadyRunningError(error);
       if (conflict) {

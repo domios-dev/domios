@@ -142,6 +142,12 @@ module.exports = {
             return reply && reply.error === "effect job unavailable during observation";
         })());
     },
+    write(id, data) {
+        return host.io.run((function* () {
+            var reply = yield* attempt({op:"execWrite",id:id,data:data});
+            return reply && reply.error === "effect job unavailable during observation";
+        })());
+    },
     poll(job) {
         return host.io.run((function* () { return (yield* attempt({ op: "execPoll", job: job })); }).call(this));
     },
@@ -159,6 +165,15 @@ module.exports = {
                 "{op} must refuse observation before mutating a receipt"
             );
         }
+        assert!(
+            call_json::<bool>(
+                &vm,
+                "write",
+                &[json!(job), json!("opaque-observation-secret")]
+            )
+            .unwrap(),
+            "execWrite must refuse observation before mutating a receipt"
+        );
         let refused: serde_json::Value = call_json(&vm, "poll", &[json!(job)]).unwrap();
         assert_eq!(
             refused["error"],

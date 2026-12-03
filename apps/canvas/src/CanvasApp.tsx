@@ -193,9 +193,17 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
       }
     });
 
+    const unopen = window.domios?.onHandle?.("open", (payload) => {
+      if (payload && typeof payload === "object" && "object" in payload && typeof (payload as { object?: unknown }).object === "string") {
+        const target = (payload as { object: string }).object.trim();
+        if (target) setActiveBoardId(target);
+      }
+    });
+
     return () => {
       controller.abort();
       unhandle?.();
+      unopen?.();
     };
   }, [fetchImpl]);
 

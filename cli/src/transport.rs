@@ -204,7 +204,10 @@ pub(crate) fn transport_for(command: &Commands) -> Transport {
         Commands::Radar { .. } => socket_rpc_relayed(
             "radar management is local-only — run it on the target machine",
         ),
-        // Canvas is not in the relayed group, so its verdict is reachable.
+        // Read-only spatial view relays over Owner Mesh REST; mutating/UI canvas verbs stay local.
+        Commands::Canvas {
+            action: crate::CanvasAction::View { .. },
+        } => socket_rest(),
         Commands::Canvas { .. } => {
             socket_unsupported("canvas control is local-only — run it on the target machine")
         }
@@ -235,6 +238,7 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         AppAction::List { .. }
         | AppAction::Open { .. }
         | AppAction::Launch { .. }
+        | AppAction::OpenLink { .. }
         | AppAction::Fork { .. }
         | AppAction::Export { .. }
         | AppAction::Import { .. }
@@ -244,6 +248,9 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Post { .. }
         | AppAction::State { .. }
         | AppAction::Reload { .. }
+        | AppAction::Dock { .. }
+        | AppAction::Undock { .. }
+        | AppAction::Focus { .. }
         | AppAction::Logs { .. }
         | AppAction::Docs { .. }
         | AppAction::Close { .. } => {

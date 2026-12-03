@@ -1,32 +1,70 @@
 import {
-  useEffect, useMemo, useRef, useState,
-  type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import {
-  ArrowDown, ArrowDownLeft, ArrowUp, BookmarkPlus, Check, ChevronDown, ChevronRight,
-  Copy, ExternalLink, Link2, Maximize2, MoreVertical, PanelRight, PictureInPicture2,
-  RotateCw, Square, X,
+  ArrowDown,
+  ArrowDownLeft,
+  ArrowUp,
+  BookmarkPlus,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Link2,
+  Maximize2,
+  Minus,
+  MoreHorizontal,
+  MoreVertical,
+  PanelRight,
+  PictureInPicture2,
+  RotateCw,
+  Square,
+  X,
 } from "lucide-react";
 import {
-  bindWorkspaceApp, closeWorkspaceApp, getLocalWorkspaceAppOrigin, normalizeAppPeerId,
-  peekLocalWorkspaceAppOrigin, reloadWorkspaceApp, saveWorkspaceApp, setWorkspaceAppHandles,
-  slugifyAppTitle, type ActiveAppInstance,
+  bindWorkspaceApp,
+  closeWorkspaceApp,
+  getLocalWorkspaceAppOrigin,
+  normalizeAppPeerId,
+  peekLocalWorkspaceAppOrigin,
+  reloadWorkspaceApp,
+  saveWorkspaceApp,
+  setWorkspaceAppHandles,
+  slugifyAppTitle,
+  type ActiveAppInstance,
 } from "../../lib/workspaceApps";
 import { relayTarget } from "../../lib/webApi";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { Button } from "../shared/Button";
+import { DropdownMenu } from "../shared/DropdownMenu";
 import { isLiveTranscriptApp } from "../Terminal/liveTranscriptBridge";
 import { AppIcon, controllerTabLabel } from "./appIcons";
+import { buildDockAppMenuItems } from "./dockZoneMenu";
 import { formatStopAppError } from "./sidebarAppMenu";
 import { useSeamlessAppFrame } from "./useSeamlessAppFrame";
 import { useWorkspaceAppAreaAsk } from "./useWorkspaceAppAreaAsk";
 import { WorkspaceAppAreaAskLayer, WorkspaceAppAskButton } from "./WorkspaceAppAreaAskLayer";
+import { WorkspaceAppHandlesPopover, WorkspaceAppSavePopover } from "./WorkspaceAppPopovers";
 import type { AppAskCaptureDeps } from "./workspaceAppAskCapture";
 import type { AppAskTabCandidate } from "./workspaceAppAskModel";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
-import type { DockMoveDirection, DockRightPosition, WorkspaceAppWindowMode } from "./workspaceAppWindowModel";
+import {
+  createEmptyDockZones,
+  type DockMoveDirection,
+  type DockRightPosition,
+  type DockZone,
+  type DockZonesMap,
+  type WorkspaceAppWindowMode,
+} from "./workspaceAppWindowModel";
 import "./workspaceApps.css";
 import "./appFrameSwap.css";
 
@@ -40,6 +78,9 @@ export interface WorkspaceAppViewProps {
   askCaptureDeps?: AppAskCaptureDeps;
   workspaceName?: string;
   mode?: WorkspaceAppWindowMode;
+  dockZone?: DockZone | null;
+  zones?: DockZonesMap;
+  dockHidden?: boolean;
   dockedIndex?: number;
   dockedCount?: number;
   isDragging?: boolean;
@@ -47,6 +88,8 @@ export interface WorkspaceAppViewProps {
   canPopOut?: boolean;
   onModeChange?: (mode: WorkspaceAppWindowMode) => void;
   onDockRight?: (position?: DockRightPosition) => void;
+  onDockToZone?: (zone: DockZone) => void;
+  onToggleDockHidden?: () => void;
   onMoveDocked?: (direction: DockMoveDirection) => void;
   onPopOut?: () => void;
   onRedockInDomios?: () => void;
@@ -72,6 +115,9 @@ export function WorkspaceAppView({
   askCaptureDeps,
   workspaceName,
   mode = "full",
+  dockZone = null,
+  zones,
+  dockHidden = false,
   dockedIndex,
   dockedCount = 0,
   isDragging = false,
@@ -79,6 +125,8 @@ export function WorkspaceAppView({
   canPopOut,
   onModeChange,
   onDockRight,
+  onDockToZone,
+  onToggleDockHidden,
   onMoveDocked,
   onPopOut,
   onRedockInDomios,
@@ -364,7 +412,6 @@ export function WorkspaceAppView({
   const canMoveUp = isStackedDock && typeof dockedIndex === "number" && dockedIndex > 0;
   const canMoveDown =
     isStackedDock && typeof dockedIndex === "number" && dockedIndex < dockedCount - 1;
-  const dockedBtnClass = `workspace-app-ico-btn${isStackedDock ? " is-sm" : ""}`;
   const showPopOutButton = (canPopOut ?? isNativeDesktopAppWindowsSupported()) && !isDetached;
   const activeNotice = notice ?? (localNotice ? { kind: "info" as const, text: localNotice } : null);
   const backendRuntime = app.backend_runtime;
@@ -380,12 +427,39 @@ export function WorkspaceAppView({
 
   const triggerDockRight = (position?: DockRightPosition) => {
     closeAllMenus();
-    if (onDockRight) {
+    if (onDockToZone) {
+      onDockToZone("right");
+    } else if (onDockRight) {
       onDockRight(position);
     } else {
       onModeChange?.("docked");
     }
   };
+
+  const dockMenuItems = useMemo(() => {
+    if (mode !== "docked") return [];
+    return buildDockAppMenuItems({
+      appId: app.app_id,
+      currentZone: dockZone ?? "right",
+      hidden: dockHidden,
+      zones: zones ?? createEmptyDockZones(),
+      onToggleHidden: () => onToggleDockHidden?.(),
+      onMoveToZone: (targetZone) => onDockToZone?.(targetZone),
+      onFloat: () => onModeChange?.("floating"),
+      onOpenAsTab: () => onModeChange?.("full"),
+      onClose: () => onClose?.(),
+    });
+  }, [
+    app.app_id,
+    dockHidden,
+    dockZone,
+    mode,
+    onClose,
+    onDockToZone,
+    onModeChange,
+    onToggleDockHidden,
+    zones,
+  ]);
 
   const renderReloadBtn = (className: string) => (
     <button
@@ -412,18 +486,20 @@ export function WorkspaceAppView({
         data-testid="workspace-app-header"
         data-dragging={isDragging ? "true" : undefined}
         data-window-focused={isDetached ? (windowFocused === false ? "false" : "true") : undefined}
-        className={`workspace-app-header${isDetached ? " is-detached" : ""}${isDetached && windowChromeStart ? " has-chrome-start" : ""}${isFloating ? " is-compact" : ""}${mode === "docked" ? " is-docked" : ""}${isStackedDock ? " is-compact-dock" : ""}`}
+        className={`workspace-app-header${isDetached ? " is-detached" : ""}${isDetached && windowChromeStart ? " has-chrome-start" : ""}${isFloating ? " is-compact" : ""}${mode === "docked" ? " is-docked is-compact-dock" : ""}`}
         onPointerDown={!isDetached ? onHeaderPointerDown : undefined}
         {...dragRegionProps}
       >
         {windowChromeStart}
         <div className="workspace-app-header-left" {...dragRegionProps}>
           <span className="workspace-app-icon-tile" {...dragRegionProps}>
-            <AppIcon icon={app.icon} size={isFloating ? 13 : 14} />
+            <AppIcon icon={app.icon} size={mode === "docked" ? 16 : isFloating ? 13 : 14} />
           </span>
           <span className="workspace-app-header-title" title={app.title} {...dragRegionProps}>
             {app.title}
           </span>
+          {mode !== "docked" && (
+          <>
           <span className="workspace-app-header-sep" aria-hidden="true" {...dragRegionProps}>
             ·
           </span>
@@ -491,6 +567,8 @@ export function WorkspaceAppView({
               </div>
             </AnchoredPopover>
           </div>
+          </>
+          )}
 
           {failedReload && (
             <div ref={staleAnchorRef} className="workspace-app-popover-anchor">
@@ -594,10 +672,10 @@ export function WorkspaceAppView({
               <>
                 <WorkspaceAppAskButton
                   ask={areaAsk}
-                  compact={isFloating || isStackedDock}
+                  compact={isFloating || mode === "docked"}
                   onBeforeToggle={closeAllMenus}
                 />
-                {!isFloating && !isStackedDock && (
+                {!isFloating && mode !== "docked" && (
                   <span className="workspace-app-sep-v" aria-hidden="true" />
                 )}
               </>
@@ -654,81 +732,33 @@ export function WorkspaceAppView({
 
             {mode === "docked" && (
               <>
-                {isStackedDock && (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="workspace-app-move-up-btn"
-                      className={dockedBtnClass}
-                      aria-label="Move app up in dock"
-                      title="Move up in right dock"
-                      disabled={!canMoveUp}
-                      onClick={() => {
-                        closeAllMenus();
-                        onMoveDocked?.("up");
-                      }}
-                    >
-                      <ArrowUp size={13} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="workspace-app-move-down-btn"
-                      className={dockedBtnClass}
-                      aria-label="Move app down in dock"
-                      title="Move down in right dock"
-                      disabled={!canMoveDown}
-                      onClick={() => {
-                        closeAllMenus();
-                        onMoveDocked?.("down");
-                      }}
-                    >
-                      <ArrowDown size={13} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
-                  </>
-                )}
                 <button
                   type="button"
-                  data-testid="workspace-app-full-btn"
-                  className={`${dockedBtnClass} is-active`}
-                  aria-label="Return to full tab"
-                  title="Return to full tab"
-                  onClick={() => {
-                    closeAllMenus();
-                    onModeChange?.("full");
-                  }}
+                  data-testid="workspace-app-hide-btn"
+                  className="workspace-app-ico-btn is-sm"
+                  aria-label="Hide"
+                  title="Hide"
+                  onClick={() => onToggleDockHidden?.()}
                 >
-                  <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                  <Minus size={14} strokeWidth={1.8} aria-hidden="true" />
                 </button>
-                {showPopOutButton ? (
-                  <button
-                    type="button"
-                    data-testid="workspace-app-popout-btn"
-                    className={dockedBtnClass}
-                    aria-label="Pop out to separate window"
-                    title="Pop out to separate window"
-                    onClick={() => {
-                      closeAllMenus();
-                      onPopOut?.();
-                    }}
-                  >
-                    <ExternalLink size={14} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    data-testid="workspace-app-float-btn"
-                    className={dockedBtnClass}
-                    aria-label="Float window"
-                    title="Float as overlay window"
-                    onClick={() => {
-                      closeAllMenus();
-                      onModeChange?.("floating");
-                    }}
-                  >
-                    <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                )}
-                {renderReloadBtn(dockedBtnClass)}
+                <DropdownMenu
+                  items={dockMenuItems}
+                  placement="bottom-end"
+                  menuLabel={`${app.title} dock actions`}
+                  menuTestId={`dock-header-menu-${app.app_id}`}
+                  trigger={
+                    <button
+                      type="button"
+                      data-testid="workspace-app-more-trigger"
+                      className="workspace-app-ico-btn is-sm"
+                      aria-label="More actions"
+                      title="More actions"
+                    >
+                      <MoreHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
+                  }
+                />
               </>
             )}
 
@@ -807,7 +837,7 @@ export function WorkspaceAppView({
               </>
             )}
 
-            {!isFloating && !app.saved && (
+            {mode !== "docked" && !isFloating && !app.saved && (
               <div ref={saveAnchorRef} className="workspace-app-popover-anchor">
                 <button
                   type="button"
@@ -829,55 +859,20 @@ export function WorkspaceAppView({
             )}
 
             {!app.saved && (
-              <AnchoredPopover
+              <WorkspaceAppSavePopover
                 open={saveOpen}
                 anchor={saveFromMore || isFloating ? moreAnchorRef : saveAnchorRef}
-                placement="bottom-end"
-                gap={6}
+                title={saveTitle}
+                slug={saveSlug}
+                busy={busyAction === "save"}
+                onTitleChange={setSaveTitle}
+                onSlugChange={setSaveSlug}
+                onSubmit={() => void handleSave()}
                 onClose={() => setSaveOpen(false)}
-              >
-                <form
-                  className="workspace-app-popover"
-                  aria-label="Save app to workspace"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void handleSave();
-                  }}
-                >
-                  <input
-                    type="text"
-                    className="workspace-app-input"
-                    aria-label="Save app title"
-                    value={saveTitle}
-                    onChange={(event) => setSaveTitle(event.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="workspace-app-input"
-                    aria-label="Save app slug"
-                    value={saveSlug}
-                    onChange={(event) => setSaveSlug(event.target.value)}
-                  />
-                  <div className="workspace-app-card-actions">
-                    <button
-                      type="submit"
-                      className="workspace-app-btn is-primary"
-                      disabled={busyAction === "save"}
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      className="workspace-app-btn"
-                      onClick={() => setSaveOpen(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              </AnchoredPopover>
+              />
             )}
 
+            {mode !== "docked" && (
             <div ref={moreAnchorRef} className="workspace-app-popover-anchor">
               <button
                 type="button"
@@ -1050,54 +1045,20 @@ export function WorkspaceAppView({
                   </button>
                 </div>
               </AnchoredPopover>
-              <AnchoredPopover
+              <WorkspaceAppHandlesPopover
+                appId={app.app_id}
                 open={handlesOpen}
                 anchor={moreAnchorRef}
-                placement="bottom-end"
-                gap={6}
+                value={handlesDraft}
+                busy={busyAction === "handles"}
+                onChange={setHandlesDraft}
+                onSubmit={() => void handleSaveHandles()}
                 onClose={() => setHandlesOpen(false)}
-              >
-                <form
-                  className="workspace-app-popover"
-                  aria-label="Edit app open handles"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void handleSaveHandles();
-                  }}
-                >
-                  <label className="workspace-app-popover-label" htmlFor={`handles-${app.app_id}`}>
-                    Open handles (comma-separated)
-                  </label>
-                  <input
-                    id={`handles-${app.app_id}`}
-                    type="text"
-                    className="workspace-app-input"
-                    aria-label="Open handles"
-                    placeholder="e.g. alert, checkin"
-                    value={handlesDraft}
-                    onChange={(event) => setHandlesDraft(event.target.value)}
-                  />
-                  <div className="workspace-app-card-actions">
-                    <button
-                      type="submit"
-                      className="workspace-app-btn is-primary"
-                      disabled={busyAction === "handles"}
-                    >
-                      Apply
-                    </button>
-                    <button
-                      type="button"
-                      className="workspace-app-btn"
-                      onClick={() => setHandlesOpen(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              </AnchoredPopover>
+              />
             </div>
+            )}
 
-            {!isDetached && mode !== "full" && (
+            {!isDetached && mode === "floating" && (
               <button
                 type="button"
                 data-testid="workspace-app-close-btn"

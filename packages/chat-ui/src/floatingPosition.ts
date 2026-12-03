@@ -1,4 +1,4 @@
-export type FloatingPlacement = `${"top" | "bottom"}-${"start" | "center" | "end"}`;
+export type FloatingPlacement = `${"top" | "bottom" | "left" | "right"}-${"start" | "center" | "end"}`;
 
 export interface AnchorRect {
   left: number;
@@ -19,7 +19,7 @@ export interface FloatingPosition {
   left: number;
   maxHeight: number;
   maxWidth: number;
-  side: "top" | "bottom";
+  side: "top" | "bottom" | "left" | "right";
   align: "start" | "center" | "end";
 }
 
@@ -50,6 +50,36 @@ export function anchoredPopoverPosition(
   const maxWidth = Math.max(0, rightEdge - leftEdge);
   const screenHeight = Math.max(0, bottomEdge - topEdge);
 
+  const align = placement.endsWith("end") ? "end" : placement.endsWith("center") ? "center" : "start";
+
+  if (placement.startsWith("left") || placement.startsWith("right")) {
+    const leftRoom = anchor.left - gap - leftEdge;
+    const rightRoom = rightEdge - (anchor.right + gap);
+    const preferred = placement.startsWith("left") ? "left" : "right";
+    const preferredRoom = preferred === "left" ? leftRoom : rightRoom;
+    const otherRoom = preferred === "left" ? rightRoom : leftRoom;
+    const side: "left" | "right" =
+      keepSide || preferredRoom >= size.width || preferredRoom >= otherRoom
+        ? preferred
+        : preferred === "left"
+          ? "right"
+          : "left";
+    const sideRoom = Math.max(0, side === preferred ? preferredRoom : otherRoom);
+    const clampedMaxWidth = Math.max(0, Math.min(maxWidth, sideRoom || maxWidth));
+    const width = Math.min(size.width, clampedMaxWidth);
+    const height = Math.min(size.height, screenHeight);
+    const anchoredLeft = side === "left" ? anchor.left - gap - width : anchor.right + gap;
+    const left = Math.max(leftEdge, Math.min(anchoredLeft, rightEdge - width));
+    const anchoredTop =
+      align === "start"
+        ? anchor.top
+        : align === "end"
+          ? anchor.bottom - height
+          : (anchor.top + anchor.bottom - height) / 2;
+    const top = Math.max(topEdge, Math.min(anchoredTop, bottomEdge - height));
+    return { top, left, maxHeight: screenHeight, maxWidth: clampedMaxWidth, side, align };
+  }
+
   const belowRoom = bottomEdge - (anchor.bottom + gap);
   const aboveRoom = anchor.top - gap - topEdge;
   const preferred = placement.startsWith("top") ? "top" : "bottom";
@@ -65,7 +95,6 @@ export function anchoredPopoverPosition(
   const top = Math.max(topEdge, Math.min(anchoredTop, bottomEdge - maxHeight));
 
   const width = Math.min(size.width, maxWidth);
-  const align = placement.endsWith("end") ? "end" : placement.endsWith("center") ? "center" : "start";
   const anchoredLeft = align === "start" ? anchor.left
     : align === "end" ? anchor.right - width
     : (anchor.left + anchor.right - width) / 2;

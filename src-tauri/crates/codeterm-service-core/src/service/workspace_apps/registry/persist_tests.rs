@@ -266,6 +266,7 @@ fn restored_team_app_plus_auto_open_keeps_single_instance_without_error() {
         entry: "index.html".into(),
         auto_open: true,
         open_handles: vec![],
+        opens: vec![],
         when: vec![],
         cli: None,
         skill: None,
@@ -334,6 +335,7 @@ fn restored_plugin_app_reconciles_idempotently_and_deletes_on_uninstall() {
             dir: plugin_app_dir.canonicalize().unwrap(),
             entry: "index.html".into(),
             open_handles: vec![],
+            opens: vec![],
             backend: None,
         };
         fixture
@@ -357,6 +359,7 @@ fn restored_plugin_app_reconciles_idempotently_and_deletes_on_uninstall() {
                 workspace_id: None,
                 scope: Some(AppScope::General),
                 slug: "vault".into(),
+                url: None,
             },
             7686,
         )

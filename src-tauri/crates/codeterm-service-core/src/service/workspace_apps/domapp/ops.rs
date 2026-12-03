@@ -233,6 +233,17 @@ impl WorkspaceAppsRegistry {
             )));
         }
 
+        if let Some(entry) =
+            crate::service::workspace_apps::surface_apps::find_surface_app_by_slug(svc, slug)
+        {
+            return Err(
+                crate::service::workspace_apps::surface_apps::unsupported_surface_verb_error(
+                    &entry.plugin_id,
+                    &entry.saved.slug,
+                ),
+            );
+        }
+
         let source_saved = match core_apps::find_core_app_by_slug(svc, slug) {
             Some(saved) => saved,
             None => match plugin_apps::find_plugin_app_by_slug(svc, slug) {
@@ -324,6 +335,7 @@ impl WorkspaceAppsRegistry {
             protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,
             entry,
             open_handles: source_saved.open_handles.clone(),
+            opens: source_saved.opens.clone(),
             backend,
             setup,
             secrets,
@@ -452,6 +464,7 @@ impl WorkspaceAppsRegistry {
             protocol_version: pkg.manifest.protocol_version,
             entry: pkg.manifest.entry,
             open_handles: pkg.manifest.open_handles,
+            opens: pkg.manifest.opens,
             when: pkg.manifest.when,
             cli: pkg.manifest.cli,
             skill: pkg.manifest.skill,
@@ -623,6 +636,7 @@ impl WorkspaceAppsRegistry {
             description: pkg.manifest.description,
             icon: pkg.manifest.icon,
             open_handles: pkg.manifest.open_handles,
+            opens: pkg.manifest.opens,
             when: pkg.manifest.when,
             cli: pkg.manifest.cli,
             skill: pkg.manifest.skill,
@@ -665,6 +679,7 @@ impl WorkspaceAppsRegistry {
                         (!target.workspace_id.is_empty()).then_some(target.workspace_id.clone()),
                     scope: Some(target.scope),
                     slug: effective_slug.clone(),
+                    url: None,
                 },
                 api_port,
             )?)

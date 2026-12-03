@@ -59,12 +59,18 @@ pub struct CapabilityRegistries {
     pub tab_menu: crate::tab_menu::TabMenuRegistryHandle,
     pub surfaces: crate::surfaces::SurfaceRegistryHandle,
     pub bundled_apps: crate::bundled_apps::BundledAppRegistryHandle,
+    pub plugin_input: crate::plugin_input::PluginInputRegistryHandle,
     pub secret: Option<Arc<dyn SecretBackendRegistrar>>,
 }
 
 impl CapabilityRegistries {
     pub fn register_plugin(&self, manifest: &PluginManifest, vm: &Arc<super::PluginVm>) {
-        self.register_plugin_with_core(manifest, vm, false);
+        self.register_plugin_with_trust(
+            manifest,
+            vm,
+            false,
+            crate::plugin_input::PluginInputTrust::Untrusted,
+        );
     }
 
     pub fn register_plugin_with_core(
@@ -72,6 +78,21 @@ impl CapabilityRegistries {
         manifest: &PluginManifest,
         vm: &Arc<super::PluginVm>,
         core: bool,
+    ) {
+        let input_trust = if core {
+            crate::plugin_input::PluginInputTrust::Core
+        } else {
+            crate::plugin_input::PluginInputTrust::Untrusted
+        };
+        self.register_plugin_with_trust(manifest, vm, core, input_trust);
+    }
+
+    pub fn register_plugin_with_trust(
+        &self,
+        manifest: &PluginManifest,
+        vm: &Arc<super::PluginVm>,
+        core: bool,
+        input_trust: crate::plugin_input::PluginInputTrust,
     ) {
         let id = &manifest.id;
         if crate::plugin_id::validate(id).is_err() || id != vm.plugin_id() {
@@ -244,6 +265,17 @@ impl CapabilityRegistries {
             self.bundled_apps
                 .register(id.clone(), Arc::new(manifest.resolved_apps.clone()));
         }
+        self.plugin_input.register(
+            id.clone(),
+            Arc::new(super::JsPluginInputHandler::new(
+                vm.clone(),
+                id.clone(),
+                manifest.display_name.clone(),
+                input_trust,
+                vm.declared_secrets_granted(),
+                caps.input_slots.clone(),
+            )),
+        );
         if vm.agent_commands_allowed() {
             self.agent_command.register(
                 id.clone(),
@@ -274,6 +306,7 @@ impl CapabilityRegistries {
 
     fn deregister_common(&self, id: &str) {
         super::host_transfer::deactivate(id);
+        super::host_exec::drop_plugin_jobs(id);
         crate::media_delivery::revoke_plugin(id);
         self.decision_model.unregister(id);
         self.transcribe.unregister(id);
@@ -293,6 +326,7 @@ impl CapabilityRegistries {
         self.tab_menu.unregister(id);
         self.surfaces.unregister(id);
         self.bundled_apps.unregister(id);
+        self.plugin_input.unregister(id);
     }
 }
 

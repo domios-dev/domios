@@ -369,6 +369,7 @@ fn url_source_watches_only_when_watch_path_is_declared_and_persists_on_save() {
                     tab_id: tab_id.clone(),
                 }),
                 slug: "vite-watched".into(),
+                url: None,
             },
             7686,
         )

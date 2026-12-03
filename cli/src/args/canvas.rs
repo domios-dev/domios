@@ -3,6 +3,23 @@ use clap::{Subcommand, ValueEnum};
 use super::app::AppScopeArg;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum CanvasViewDetailArg {
+    Overview,
+    Layout,
+    Full,
+}
+
+impl CanvasViewDetailArg {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Overview => "overview",
+            Self::Layout => "layout",
+            Self::Full => "full",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum CanvasItemKindArg {
     Image,
     Html,
@@ -310,6 +327,49 @@ pub enum CanvasAction {
         /// Filter items by region ID
         #[arg(long, value_name = "ID")]
         region: Option<String>,
+    },
+    /// Render a spatial text map of a Canvas board with detail levels and windowing
+    #[command(
+        after_help = "Examples:\n  domios canvas view brd_1a2b3c4d\n  domios canvas view brd_1a2b3c4d --detail overview\n  domios canvas view brd_1a2b3c4d --detail layout --region backend\n  domios canvas view brd_1a2b3c4d --detail full --around note-1 --radius 600\n  domios canvas view brd_1a2b3c4d --rect 0,0,1200,800 --max-lines 40\n  domios canvas view brd_1a2b3c4d --page 2 --detail layout\n  domios canvas view brd_1a2b3c4d --expand c1"
+    )]
+    View {
+        /// Target Canvas board ID
+        #[arg(value_name = "BOARD_ID")]
+        board_id: String,
+        /// Detail level: overview (regions), layout (grid + legend), or full (content + owner + revision)
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = CanvasViewDetailArg::Layout,
+            value_name = "LEVEL"
+        )]
+        detail: CanvasViewDetailArg,
+        /// Frame a named region (matches region ID or case-insensitive name)
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["around", "rect"])]
+        region: Option<String>,
+        /// Frame a square window centered on an item ID
+        #[arg(long, value_name = "ITEM_ID", conflicts_with_all = ["region", "rect"])]
+        around: Option<String>,
+        /// Radius in canvas pixels around --around item (default: 800)
+        #[arg(long, value_name = "PX", requires = "around")]
+        radius: Option<f64>,
+        /// Explicit world rectangle window as X,Y,W,H (negative X/Y allowed)
+        #[arg(
+            long,
+            value_name = "X,Y,W,H",
+            allow_hyphen_values = true,
+            conflicts_with_all = ["region", "around"]
+        )]
+        rect: Option<String>,
+        /// Expand a merged cluster ID (for example c1) into its bounding window
+        #[arg(long, value_name = "CLUSTER_ID")]
+        expand: Option<String>,
+        /// 1-based spatial page index for exact disjoint pagination across items
+        #[arg(long, value_name = "N")]
+        page: Option<usize>,
+        /// Strict maximum output lines (default: 60, minimum: 12); degrades detail instead of silent truncation
+        #[arg(long = "max-lines", value_name = "N", default_value_t = 60)]
+        max_lines: usize,
     },
     /// Export a Canvas board as a standalone domios.canvas/2 JSON file
     #[command(

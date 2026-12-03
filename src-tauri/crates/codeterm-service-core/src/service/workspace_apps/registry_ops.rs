@@ -13,16 +13,17 @@ use super::registry::{
 };
 use super::scope;
 use super::store;
+use super::surface_apps;
 use super::types::{
     ActiveAppInstance, AppBackendRuntimeInfo, AppBackendSpec, AppBackendStatus, AppCliSpec,
     BindWorkspaceAppRequest, InstallWorkspaceAppRequest, SaveWorkspaceAppRequest,
     SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
-    UninstallWorkspaceAppRequest, WorkspaceAppBackendLogsResponse, WorkspaceAppError,
-    WorkspaceAppSource, WorkspaceAppStateResponse, WORKSPACE_APP_PROTOCOL_VERSION,
+    UninstallWorkspaceAppRequest, WorkspaceAppError, WorkspaceAppSource, WorkspaceAppStateResponse,
+    WORKSPACE_APP_PROTOCOL_VERSION,
 };
 use super::validation::{
     normalize_bundled_by_team, normalize_title, validate_backend_spec, validate_cli_spec,
-    validate_open_handles, validate_optional_skill, validate_post_handle,
+    validate_open_handles, validate_opens, validate_optional_skill, validate_post_handle,
     validate_required_description, validate_required_icon, validate_slug, validate_when,
 };
 use crate::service::ServiceContext;
@@ -37,6 +38,7 @@ pub(super) struct OpenSaveUpgradeParams {
     pub(super) icon: String,
     pub(super) bundled_by_team: Option<String>,
     pub(super) open_handles: Vec<String>,
+    pub(super) opens: Option<Vec<String>>,
     pub(super) when: Option<Vec<String>>,
     pub(super) cli: Option<AppCliSpec>,
     pub(super) skill: Option<String>,
@@ -71,6 +73,7 @@ impl WorkspaceAppsRegistry {
                 Ok(format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}"))
             }
             WorkspaceAppSource::Url { url, .. } => Ok(url.clone()),
+            WorkspaceAppSource::Surface { .. } => Ok(String::new()),
         }
     }
 
@@ -93,7 +96,8 @@ impl WorkspaceAppsRegistry {
                 WorkspaceAppSource::Backend => Some(saved_dir.to_path_buf()),
                 WorkspaceAppSource::Url { .. }
                 | WorkspaceAppSource::Builtin { .. }
-                | WorkspaceAppSource::Core { .. } => None,
+                | WorkspaceAppSource::Core { .. }
+                | WorkspaceAppSource::Surface { .. } => None,
             };
 
             let (old_backend, old_ephemeral, fallback_base) = {
@@ -107,6 +111,7 @@ impl WorkspaceAppsRegistry {
                 entry.instance.description = saved_app.description.clone();
                 entry.instance.icon = saved_app.icon.clone();
                 entry.instance.open_handles = saved_app.open_handles.clone();
+                entry.instance.opens = saved_app.opens.clone();
                 entry.instance.when = saved_app.when.clone();
                 entry.instance.cli = saved_app.cli.clone();
                 entry.instance.skill = saved_app.skill.clone();
@@ -222,6 +227,7 @@ impl WorkspaceAppsRegistry {
             icon,
             bundled_by_team,
             open_handles,
+            opens,
             when,
             cli,
             skill,
@@ -280,6 +286,7 @@ impl WorkspaceAppsRegistry {
             saved_scope,
             mut installed_scopes,
             inherited_bundle,
+            inherited_opens,
             inherited_when,
             inherited_cli,
             inherited_skill,
@@ -297,6 +304,7 @@ impl WorkspaceAppsRegistry {
                     app.scope,
                     scopes,
                     app.bundled_by_team,
+                    app.opens,
                     app.when,
                     app.cli,
                     app.skill,
@@ -311,6 +319,7 @@ impl WorkspaceAppsRegistry {
                 Vec::new(),
                 None,
                 Vec::new(),
+                Vec::new(),
                 None,
                 None,
                 None,
@@ -321,6 +330,7 @@ impl WorkspaceAppsRegistry {
             installed_scopes.push(target.scope.clone());
         }
         let final_bundled = bundled_by_team.or(inherited_bundle);
+        let final_opens = opens.unwrap_or(inherited_opens);
         let final_when = when.unwrap_or(inherited_when);
         let final_cli = cli.or(inherited_cli);
         let final_skill = skill.or(inherited_skill);
@@ -340,6 +350,7 @@ impl WorkspaceAppsRegistry {
             description: description.clone(),
             icon: icon.clone(),
             open_handles: open_handles.clone(),
+            opens: final_opens,
             when: final_when,
             cli: final_cli,
             skill: final_skill,
@@ -367,7 +378,8 @@ impl WorkspaceAppsRegistry {
             WorkspaceAppSource::Url { .. }
             | WorkspaceAppSource::Backend
             | WorkspaceAppSource::Builtin { .. }
-            | WorkspaceAppSource::Core { .. } => {
+            | WorkspaceAppSource::Core { .. }
+            | WorkspaceAppSource::Surface { .. } => {
                 self.stop_backends_for_saved_dir(&slug, &saved_dir, None);
                 store::save_url_app(data_dir, base_manifest)
             }
@@ -423,7 +435,8 @@ impl WorkspaceAppsRegistry {
             WorkspaceAppSource::Backend => Some(saved_dir),
             WorkspaceAppSource::Url { .. }
             | WorkspaceAppSource::Builtin { .. }
-            | WorkspaceAppSource::Core { .. } => None,
+            | WorkspaceAppSource::Core { .. }
+            | WorkspaceAppSource::Surface { .. } => None,
         };
         let (managed_backend, backend_base_dir) = if let Some(spec) = saved_app.backend.as_ref() {
             let (b, base) = start_backend_for_app(
@@ -453,6 +466,7 @@ impl WorkspaceAppsRegistry {
             description: saved_app.description,
             icon: saved_app.icon,
             open_handles: saved_app.open_handles,
+            opens: saved_app.opens,
             when: saved_app.when,
             cli: saved_app.cli,
             skill: saved_app.skill,
@@ -502,6 +516,7 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         req: SaveWorkspaceAppRequest,
     ) -> Result<SaveWorkspaceAppResponse, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let current = {
             let guard = self.inner.lock();
             guard
@@ -537,6 +552,7 @@ impl WorkspaceAppsRegistry {
             Some(handles) => validate_open_handles(&handles)?,
             None => current.open_handles.clone(),
         };
+        let requested_opens = req.opens.as_deref().map(validate_opens).transpose()?;
         let requested_when = req.when.as_deref().map(validate_when).transpose()?;
         let requested_cli = req.cli.as_ref().map(validate_cli_spec).transpose()?;
         let requested_skill = validate_optional_skill(req.skill)?;
@@ -596,6 +612,7 @@ impl WorkspaceAppsRegistry {
             saved_scope,
             mut installed_scopes,
             inherited_bundle,
+            inherited_opens,
             inherited_when,
             inherited_cli,
             inherited_skill,
@@ -613,6 +630,7 @@ impl WorkspaceAppsRegistry {
                     app.scope,
                     scopes,
                     app.bundled_by_team,
+                    app.opens,
                     app.when,
                     app.cli,
                     app.skill,
@@ -627,6 +645,7 @@ impl WorkspaceAppsRegistry {
                 Vec::new(),
                 None,
                 Vec::new(),
+                Vec::new(),
                 None,
                 None,
                 current.forked_from.clone(),
@@ -637,6 +656,11 @@ impl WorkspaceAppsRegistry {
             installed_scopes.push(current.scope.clone());
         }
         let final_bundled = bundled_by_team.or(inherited_bundle);
+        let opens = match requested_opens {
+            Some(o) => o,
+            None if !current.opens.is_empty() => current.opens.clone(),
+            None => inherited_opens,
+        };
         let when = match requested_when {
             Some(w) => w,
             None if !current.when.is_empty() => current.when.clone(),
@@ -672,6 +696,7 @@ impl WorkspaceAppsRegistry {
             description,
             icon,
             open_handles,
+            opens,
             when,
             cli,
             skill,
@@ -707,7 +732,8 @@ impl WorkspaceAppsRegistry {
             WorkspaceAppSource::Url { .. }
             | WorkspaceAppSource::Backend
             | WorkspaceAppSource::Builtin { .. }
-            | WorkspaceAppSource::Core { .. } => {
+            | WorkspaceAppSource::Core { .. }
+            | WorkspaceAppSource::Surface { .. } => {
                 self.stop_backends_for_saved_dir(&slug, &saved_dir, Some(app_id));
                 store::save_url_app(&svc.agent_pad_data_dir, base_manifest)?
             }
@@ -767,6 +793,15 @@ impl WorkspaceAppsRegistry {
                 "Plugin-bundled apps are managed by their plugin and can be launched into any scope directly".into(),
             ));
         }
+        if let Some(entry) = surface_apps::find_surface_app_by_slug(svc, &req.slug) {
+            if matches!(resolved_scope, super::types::AppScope::General) {
+                return Ok(entry.saved);
+            }
+            return Err(surface_apps::unsupported_surface_verb_error(
+                &entry.plugin_id,
+                &entry.saved.slug,
+            ));
+        }
         let (dir, mut saved) =
             store::load_saved_app_with_dir(&svc.agent_pad_data_dir, &req.slug, None)?;
         if !saved.installed_scopes.contains(&saved.scope) {
@@ -816,6 +851,7 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         req: BindWorkspaceAppRequest,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         if caller_tab_id.is_some() {
             return Err(WorkspaceAppError::OwnerOnly(
                 "Only the owner UI may bind or unbind workspace app control".into(),
@@ -874,6 +910,7 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         req: SetWorkspaceAppOpenHandlesRequest,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let current = {
             let guard = self.inner.lock();
             guard
@@ -909,6 +946,7 @@ impl WorkspaceAppsRegistry {
         handle: Option<&str>,
         payload: Value,
     ) -> Result<String, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let instance = {
             let guard = self.inner.lock();
             guard
@@ -979,6 +1017,7 @@ impl WorkspaceAppsRegistry {
         app_id: &str,
         state: Option<Value>,
     ) -> Result<WorkspaceAppStateResponse, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let current = {
             let guard = self.inner.lock();
             guard
@@ -1018,6 +1057,9 @@ impl WorkspaceAppsRegistry {
         caller_tab_id: Option<&str>,
         app_id: &str,
     ) -> Result<WorkspaceAppStateResponse, WorkspaceAppError> {
+        if surface_apps::parse_surface_app_id(app_id).is_some() {
+            return surface_apps::get_surface_app_state(svc, caller_tab_id, app_id);
+        }
         let instance = {
             let guard = self.inner.lock();
             guard
@@ -1051,6 +1093,7 @@ impl WorkspaceAppsRegistry {
         caller_tab_id: Option<&str>,
         app_id: &str,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        surface_apps::reject_if_surface_app(svc, app_id)?;
         let current = {
             let guard = self.inner.lock();
             guard
@@ -1135,60 +1178,5 @@ impl WorkspaceAppsRegistry {
         self.persist_app(svc, app_id);
         emit_apps_changed(svc, &updated.workspace_id);
         Ok(updated)
-    }
-
-    pub fn backend_logs(
-        &self,
-        app_id: &str,
-        tail: usize,
-    ) -> Result<Vec<String>, WorkspaceAppError> {
-        let backend = {
-            let guard = self.inner.lock();
-            let entry = guard
-                .active
-                .get(app_id)
-                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
-            entry.backend.clone()
-        };
-        Ok(backend.map(|b| b.tail_logs(tail)).unwrap_or_default())
-    }
-
-    pub fn backend_logs_for_caller(
-        &self,
-        svc: &ServiceContext,
-        caller_tab_id: Option<&str>,
-        app_id: &str,
-        tail: usize,
-    ) -> Result<WorkspaceAppBackendLogsResponse, WorkspaceAppError> {
-        let (instance, backend) = {
-            let guard = self.inner.lock();
-            let entry = guard
-                .active
-                .get(app_id)
-                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
-            (entry.instance.clone(), entry.backend.clone())
-        };
-        if !scope::has_full_control(svc, caller_tab_id, &instance) {
-            if let Some(tab_id) = caller_tab_id {
-                let tab_ws = svc.mux.read().find_workspace_for_tab(tab_id);
-                if instance.workspace_id.is_empty()
-                    || tab_ws.as_deref() != Some(instance.workspace_id.as_str())
-                {
-                    return Err(WorkspaceAppError::Forbidden(
-                        "Agent tabs cannot inspect apps in another workspace".into(),
-                    ));
-                }
-            }
-        }
-        let status = backend
-            .as_ref()
-            .map(|b| b.runtime_info())
-            .or(instance.backend_runtime);
-        let lines = backend.map(|b| b.tail_logs(tail)).unwrap_or_default();
-        Ok(WorkspaceAppBackendLogsResponse {
-            app_id: instance.app_id,
-            status,
-            lines,
-        })
     }
 }

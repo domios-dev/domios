@@ -159,6 +159,8 @@ pub(super) struct PluginSandbox {
     token_mode: TokenMode,
     /// Whether `host.secret*` is permitted.
     secrets_allowed: bool,
+    /// Manifest + persisted `secrets` grant without the `unrestricted` dev bypass.
+    declared_secrets_allowed: bool,
     /// `agent_commands` grant — gates routing a spawned agent's `domios plugin <id> <verb>` to `onAgentCommand`.
     agent_commands_allowed: bool,
     /// `surfaces` grant — gates `host.surface.call` driving the calling agent's authorized surface.
@@ -177,6 +179,7 @@ pub(super) struct PluginSandbox {
     settings_json: parking_lot::Mutex<String>,
     /// Late-bound handle to the host `ServiceContext` (the VM is built before it exists).
     svc: LateRef<dyn PluginHostCtx>,
+    vm_instance: OnceLock<String>,
 }
 
 impl PluginSandbox {
@@ -200,6 +203,7 @@ impl PluginSandbox {
             transfer: super::host_transfer::TransferRuntime::default(),
             token_mode: TokenMode::None,
             secrets_allowed: true,
+            declared_secrets_allowed: false,
             agent_commands_allowed: true,
             surfaces_allowed: true,
             manage_workspaces_allowed: true,
@@ -210,6 +214,7 @@ impl PluginSandbox {
             receiver_status_query: None,
             settings_json: parking_lot::Mutex::new("null".to_string()),
             svc: LateRef::new(),
+            vm_instance: OnceLock::new(),
         }
     }
 
@@ -232,6 +237,7 @@ impl PluginSandbox {
             transfer: super::host_transfer::TransferRuntime::default(),
             token_mode: TokenMode::None,
             secrets_allowed: false,
+            declared_secrets_allowed: false,
             agent_commands_allowed: false,
             surfaces_allowed: false,
             manage_workspaces_allowed: false,
@@ -242,6 +248,7 @@ impl PluginSandbox {
             receiver_status_query: None,
             settings_json: parking_lot::Mutex::new("null".to_string()),
             svc: LateRef::new(),
+            vm_instance: OnceLock::new(),
         }
     }
 
@@ -265,6 +272,7 @@ impl PluginSandbox {
         self.exec_allow = perms.subprocess.allow.clone();
         self.net_allow = perms.network.allow.clone();
         self.secrets_allowed = self.unrestricted || perms.secrets;
+        self.declared_secrets_allowed = perms.secrets;
         self.agent_commands_allowed = self.unrestricted || perms.agent_commands;
         self.surfaces_allowed = self.unrestricted || perms.surfaces;
         self.manage_workspaces_allowed = self.unrestricted || perms.manage_workspaces;
@@ -298,6 +306,14 @@ impl PluginSandbox {
 
     pub(super) fn plugin_id(&self) -> &str {
         &self.plugin_id
+    }
+
+    pub(super) fn set_vm_instance(&self, instance: &str) {
+        let _ = self.vm_instance.set(instance.to_owned());
+    }
+
+    pub(super) fn vm_instance(&self) -> Option<&str> {
+        self.vm_instance.get().map(String::as_str)
     }
 
     /// How many sandbox capabilities this plugin has been denied so far. Read
@@ -351,6 +367,10 @@ impl PluginSandbox {
 
     pub(super) fn secrets_allowed(&self) -> bool {
         self.secrets_allowed
+    }
+
+    pub(super) fn declared_secrets_allowed(&self) -> bool {
+        self.declared_secrets_allowed
     }
 
     /// Whether the plugin holds the `agent_commands` grant (inverse-seam routing).

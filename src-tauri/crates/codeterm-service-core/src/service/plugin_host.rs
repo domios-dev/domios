@@ -616,14 +616,62 @@ impl codeterm_plugin::PluginHostCtx for ServiceContext {
     }
 
     fn secret_get(&self, plugin_id: &str, name: &str) -> Option<String> {
+        if name.starts_with(codeterm_plugin::plugin_input::PLUGIN_VAULT_PREFIX) {
+            let config_disabled = self
+                .try_ext::<crate::config::ConfigState>()
+                .map(|cfg| {
+                    cfg.lock()
+                        .plugins
+                        .get(plugin_id)
+                        .and_then(|entry| entry.get("enabled"))
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(false)
+                })
+                .unwrap_or(false);
+            let owns_slot = self
+                .try_ext::<codeterm_plugin::plugin_input::PluginInputRegistryHandle>()
+                .is_some_and(|reg| {
+                    reg.owns_persistent_vault_slot(plugin_id, name, config_disabled)
+                });
+            if !owns_slot {
+                return None;
+            }
+            let secrets = self.secrets.clone();
+            let slot_name = name.to_owned();
+            return std::thread::scope(|scope| {
+                scope
+                    .spawn(move || {
+                        crate::async_runtime::block_on(async {
+                            let store = secrets.read().await.clone();
+                            tokio::time::timeout(
+                                std::time::Duration::from_secs(10),
+                                store.get(&slot_name),
+                            )
+                            .await
+                            .ok()?
+                            .ok()
+                            .map(|secret| secret.value.into_inner())
+                        })
+                    })
+                    .join()
+                    .ok()
+                    .flatten()
+            });
+        }
         secret_bucket(plugin_id).get(name).ok()
     }
 
     fn secret_set(&self, plugin_id: &str, name: &str, value: &str) -> bool {
+        if name.starts_with(codeterm_plugin::plugin_input::PLUGIN_VAULT_PREFIX) {
+            return false;
+        }
         secret_bucket(plugin_id).set(name, value).is_ok()
     }
 
     fn secret_delete(&self, plugin_id: &str, name: &str) -> bool {
+        if name.starts_with(codeterm_plugin::plugin_input::PLUGIN_VAULT_PREFIX) {
+            return false;
+        }
         secret_bucket(plugin_id).delete(name).is_ok()
     }
 

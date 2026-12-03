@@ -35,6 +35,7 @@ Run `domios canvas --help` (or `domios canvas <verb> --help`) for every flag and
 - `domios canvas update <BOARD_ID> <ITEM_ID> --title "Revised" --markdown "Updated"` — Update an item's title, markdown, HTML, or `src`.
 - `domios canvas remove <BOARD_ID> <ITEM_ID>` — Remove an item.
 - `domios canvas list <BOARD_ID> --region backend` — List regions and items on a board.
+- `domios canvas view <BOARD_ID> --detail overview` — See a spatial text map of regions, items, overlaps, and bounds within a bounded line budget (`--detail overview|layout|full`, `--region`, `--around`, `--rect`, `--page`, `--expand`, `--max-lines`, `--mesh`, `--json`).
 - `domios canvas export <BOARD_ID> --out /abs/design-review.canvas.json` — Export a standalone read-only `domios.canvas/2` snapshot for `<ds-canvas>`.
 
 Plan-canvas viewport helpers live under the same command group:
@@ -55,11 +56,15 @@ domios canvas region brd_1a2b3c4d --name Backend --w 960 --h 640
 domios canvas add brd_1a2b3c4d --kind compare --before /abs/v1.png --after /abs/v2.png --label "V1 vs V2" --region backend
 domios canvas add brd_1a2b3c4d --kind note --id summary --title "Notes" --markdown "Spacing tightened on mobile." --region backend
 
-# 4. Inspect revision and items, refine, then export a chat snapshot
-domios canvas list brd_1a2b3c4d --region backend
+# 4. Read the spatial map, fix layout/content by stable id, re-read, then export
+domios canvas view brd_1a2b3c4d --detail overview
+domios canvas view brd_1a2b3c4d --detail layout --region backend
 domios canvas update brd_1a2b3c4d summary --markdown "Approved for release." --revision 3
+domios canvas view brd_1a2b3c4d --detail full --around summary --radius 600
 domios canvas export brd_1a2b3c4d --out /abs/landing-review.canvas.json
 ```
+
+Use the **read → act-by-id → read** loop when coordinating multi-agent boards: start with `domios canvas view <BOARD_ID> --detail overview`, zoom in with `--region <NAME>`, `--around <ITEM_ID>`, `--rect X,Y,W,H`, `--page N`, or `--expand c1`, act on your own items directly by their printed `ITEM_ID` (or ask the region owner shown in `OWNER` to move/update theirs — foreign regions still return `403`), and re-run `domios canvas view` to verify `PROBLEMS: none`.
 
 Embed the exported snapshot in chat with `<ds-canvas src="/abs/landing-review.canvas.json" />`.
 

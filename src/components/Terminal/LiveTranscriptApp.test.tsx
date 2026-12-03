@@ -612,7 +612,7 @@ describe("Live Transcript built-in Workspace App", () => {
 
     // Transition floating -> docked right -> detached OS window: capture stays alive!
     await act(async () => {
-      workspaceAppWindowStore.dockRight(appId, "ws-1");
+      workspaceAppWindowStore.dockApp(appId, "ws-1", "right");
     });
     expect(workspaceAppWindowStore.get().entries[appId]?.mode).toBe("docked");
     expect(captureControls.byTab.get("tab-a")?.phase).toBe("recording");

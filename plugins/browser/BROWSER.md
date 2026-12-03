@@ -1,6 +1,6 @@
 # BROWSER: how agents use the Domios browser
 
-Commands: `domios plugin browser <verb> [args]`. `help`/`--help` works before open and lists plugin version, host build and verbs. Guide: `domios docs BROWSER`.
+Open in one step: `domios app open browser --url <url>` (or `domios app open browser`). Inspect/drive with `domios plugin browser <verb> [args]`; list/state/close via `domios app list`, `domios app state surface:<tab_id>`, and `domios app close surface:<tab_id>`. `domios plugin browser help` works before open and lists plugin version, host build and verbs. Guide: `domios docs BROWSER`.
 
 ## When to use it
 
@@ -150,4 +150,4 @@ Each step uses standalone validation, authority and redaction; put `--of` in its
 - `network [--limit N]`: request/response URL, method and status. Credentials, queries, fragments, headers and bodies are omitted. Both histories retain at most 200 bounded entries per browser session, starting at page open; output defaults to 100, maximum 200.
 - `snapshot --ref @ref [--depth N]`: current-ref subtree; cannot combine with `--scope`. Depth 0–64 also applies to full/scoped trees; zero includes only roots. Omitted descendants set truncation and receive no refs.
 
-<!-- revision: 29 -->
+<!-- revision: 30 -->

@@ -133,6 +133,7 @@ fn sample_manifest(slug: &str) -> DomappManifest {
         protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,
         entry: "index.html".to_string(),
         open_handles: vec!["ping".to_string()],
+        opens: Vec::new(),
         backend: None,
         setup: None,
         secrets: Vec::new(),
@@ -238,6 +239,7 @@ fn round_trip_export_and_import_preserves_files_byte_equal_with_provenance_and_s
             description: "Interactive demo".into(),
             icon: "sparkles".into(),
             open_handles: vec!["checkin".into()],
+            opens: Vec::new(),
             when: vec!["run demo tool".into()],
             cli: Some(AppCliSpec {
                 command: "demo".into(),
@@ -683,6 +685,7 @@ fn core_and_bundled_export_produces_editable_copy_with_forked_from_provenance() 
         entry: "index.html".into(),
         auto_open: false,
         open_handles: Vec::new(),
+        opens: Vec::new(),
         when: Vec::new(),
         cli: None,
         skill: None,
@@ -736,6 +739,7 @@ fn core_and_bundled_export_produces_editable_copy_with_forked_from_provenance() 
             dir: plugin_dir.path().to_path_buf(),
             entry: "index.html".into(),
             open_handles: Vec::new(),
+            opens: Vec::new(),
             backend: None,
         }]),
     );

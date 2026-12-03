@@ -122,6 +122,11 @@ fn render_apps(value: &Value) -> String {
             .and_then(Value::as_array)
             .map(|items| items.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
+        let opens: Vec<&str> = app
+            .get("opens")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
         let scopes: Vec<&str> = app
             .get("installed_scopes")
             .and_then(Value::as_array)
@@ -188,6 +193,9 @@ fn render_apps(value: &Value) -> String {
         }
         if !when.is_empty() {
             line.push_str(&format!("  when: {}", when.join(" | ")));
+        }
+        if !opens.is_empty() {
+            line.push_str(&format!("  opens: {}", opens.join(", ")));
         }
         if !scopes.is_empty() {
             line.push_str(&format!("  scopes: {}", scopes.join(", ")));
@@ -299,6 +307,7 @@ mod tests {
                     "title": "Media Bench",
                     "description": "Timeline editor and exporter",
                     "when": ["edit video", "make a short video"],
+                    "opens": ["video-project", "clip"],
                     "installed_scopes": ["general", "team:team_1"],
                     "running": ["app_11111111"],
                     "cli": {"command": "mb", "help": "mb --help"},
@@ -340,6 +349,7 @@ mod tests {
         assert!(full_line.contains("editable"));
         assert!(full_line.contains("forked_from: base-media@r3"));
         assert!(full_line.contains("when: edit video | make a short video"));
+        assert!(full_line.contains("opens: video-project, clip"));
         assert!(full_line.contains("scopes: general, team:team_1"));
         assert!(full_line.contains("running: app_11111111"));
         assert!(full_line.contains("cli: `mb` (help: `mb --help`)"));

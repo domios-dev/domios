@@ -81,6 +81,12 @@ fn validates_closed_target_syntax_and_renders_status_without_secrets() {
     assert!(validate_target_syntax("vault:deploy-key").is_ok());
     assert!(validate_target_syntax("provider-login:tab-1").is_ok());
     assert!(validate_target_syntax("provider-key:anthropic").is_ok());
+    assert!(validate_target_syntax("plugin-input:telegram-client:login_password").is_ok());
+    assert!(validate_target_syntax("plugin-input:").is_err());
+    assert!(validate_target_syntax("plugin-input:telegram-client").is_err());
+    assert!(validate_target_syntax("plugin-input:telegram-client:").is_err());
+    assert!(validate_target_syntax("plugin-input::login_password").is_err());
+    assert!(validate_target_syntax("plugin-input:telegram-client:a:b").is_err());
     assert!(validate_target_syntax("shell:tab-1").is_err());
     assert!(validate_target_syntax("vault:").is_err());
 
@@ -88,10 +94,11 @@ fn validates_closed_target_syntax_and_renders_status_without_secrets() {
         "requestId": "sir_123",
         "status": "pending",
         "targetMachineName": "rollacodebot",
-        "targetLabel": "vault:deploy-key",
-        "kind": "token",
+        "targetLabel": "plugin-input:telegram-client:login_password",
+        "kind": "password",
     }));
     assert!(rendered.contains("sir_123"));
     assert!(rendered.contains("pending"));
     assert!(rendered.contains("rollacodebot"));
+    assert!(rendered.contains("plugin-input:telegram-client:login_password"));
 }

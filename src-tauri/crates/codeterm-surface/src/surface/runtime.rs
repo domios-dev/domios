@@ -116,7 +116,6 @@ pub trait SurfaceRuntime: Send + Sync {
     }
 
     fn set_owner_name(&self, name: &str);
-    #[cfg(test)]
     fn state(&self) -> SurfaceState;
     /// Registers the viewer and applies its viewport only when it owns the shared page.
     async fn connect(
@@ -289,6 +288,13 @@ impl SurfaceRuntimeRegistry {
             .get(tab_id)
             .map(|instance| instance.runtime.browser_status())
             .unwrap_or(BrowserStatus::Closed)
+    }
+
+    pub fn surface_state(&self, tab_id: &str) -> Option<SurfaceState> {
+        self.instances
+            .lock()
+            .get(tab_id)
+            .map(|instance| instance.runtime.state())
     }
 
     pub fn runtime_names(&self) -> Vec<String> {

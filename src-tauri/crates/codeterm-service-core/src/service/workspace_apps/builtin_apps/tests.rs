@@ -55,6 +55,7 @@ fn live_transcript_builtin_singleton_moves_across_tabs_and_protects_system_slug(
                 workspace_id: None,
                 scope: Some(AppScope::General),
                 slug: LIVE_TRANSCRIPT_SLUG.to_string(),
+                url: None,
             },
             0,
         )
@@ -71,6 +72,7 @@ fn live_transcript_builtin_singleton_moves_across_tabs_and_protects_system_slug(
                     tab_id: tab_a.clone(),
                 }),
                 slug: LIVE_TRANSCRIPT_SLUG.to_string(),
+                url: None,
             },
             0,
         )
@@ -93,6 +95,7 @@ fn live_transcript_builtin_singleton_moves_across_tabs_and_protects_system_slug(
                     tab_id: tab_a.clone(),
                 }),
                 slug: LIVE_TRANSCRIPT_SLUG.to_string(),
+                url: None,
             },
             0,
         )
@@ -110,6 +113,7 @@ fn live_transcript_builtin_singleton_moves_across_tabs_and_protects_system_slug(
                     tab_id: tab_b.clone(),
                 }),
                 slug: LIVE_TRANSCRIPT_SLUG.to_string(),
+                url: None,
             },
             0,
         )
@@ -189,6 +193,7 @@ fn live_transcript_builtin_singleton_moves_across_tabs_and_protects_system_slug(
                     tab_id: tab_b.clone(),
                 }),
                 slug: LIVE_TRANSCRIPT_SLUG.to_string(),
+                url: None,
             },
             0,
         )

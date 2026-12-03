@@ -258,7 +258,10 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
       dispatchPointer(window, "pointermove", { clientX: 1240, clientY: 220 });
     });
     expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')?.getAttribute("data-snap-kind")).toBe(
-      "dock-right",
+      "dock",
+    );
+    expect(host.querySelector('[data-testid="workspace-app-snap-preview"]')?.getAttribute("data-dock-zone")).toBe(
+      "right",
     );
     expect(surface.getAttribute("data-tear-off-armed")).toBeNull();
     expect(mockNative.adapter.openWindow).not.toHaveBeenCalled();
@@ -703,7 +706,7 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
     const app = makeApp({ app_id: "app-dock-unsnap", title: "Float R3" });
     __seedAllAppsForTest({ active: [app], saved: [] });
     __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
-    workspaceAppWindowStore.dockRight(app.app_id, "ws-1", undefined, { width: 1280, height: 800 });
+    workspaceAppWindowStore.dockApp(app.app_id, "ws-1", "right", { viewport: { width: 1280, height: 800 } });
 
     const host = await renderNode(
       <WorkspaceAppHostLayer
@@ -743,7 +746,7 @@ describe("Chrome-style tear-off (maximized, full header, sidebar rows) and in-wi
 
     // 2. Re-dock, grab inside the 72px right dock zone, drag left outside the 72px zone (still inside 440px column) -> stays floating on release.
     await act(async () => {
-      workspaceAppWindowStore.dockRight(app.app_id, "ws-1", undefined, { width: 1280, height: 800 });
+      workspaceAppWindowStore.dockApp(app.app_id, "ws-1", "right", { viewport: { width: 1280, height: 800 } });
     });
     expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("docked");
     await act(async () => {

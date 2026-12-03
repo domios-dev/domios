@@ -555,6 +555,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
                 workspace_id: Some(ws_id.clone()),
                 scope: None,
                 slug: "board".into(),
+                url: None,
             },
             7686,
         )
@@ -572,6 +573,7 @@ fn exclusive_control_singleton_launch_bind_and_events() {
                 workspace_id: Some(ws_id.clone()),
                 scope: None,
                 slug: "board".into(),
+                url: None,
             },
             7686,
         )
@@ -1106,6 +1108,7 @@ fn open_handles_authorize_same_workspace_non_controllers_block_foreign_workspace
                 workspace_id: Some(ws_a.id),
                 scope: None,
                 slug: "standup-board".into(),
+                url: None,
             },
             7686,
         )

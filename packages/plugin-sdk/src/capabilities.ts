@@ -632,6 +632,35 @@ export interface AgentCommandHandler {
   onAgentCommand(ctx: AgentCommandCtx): ({result: NonNullable<import("./gen/AgentCommandOut").AgentCommandOut["result"]>; catalogueChanged?: import("./gen/AgentCommandOut").AgentCommandOut["catalogueChanged"]}) | ({error: NonNullable<import("./gen/AgentCommandOut").AgentCommandOut["error"]>});
 }
 
+// ── onPluginInput (closed plugin-input secure input consumer) ──
+
+export type PluginInputKind = "password" | "code" | "token" | "key";
+export type PluginInputMode = "one_shot" | "persistent";
+
+export interface PluginInputSlotDecl {
+  id: string;
+  kind: PluginInputKind;
+  mode: PluginInputMode;
+  reason: string;
+  /** Required for persistent slots (`domios:plugin:<plugin-id>:<key>`); must be omitted for one_shot slots. */
+  vaultName?: string;
+}
+
+export interface PluginInputContext {
+  slot: string;
+  kind: PluginInputKind;
+  requestId: string;
+  value: string;
+}
+
+export type PluginInputResult =
+  | { ok: true }
+  | { ok: false; error?: string; uncertain?: boolean };
+
+export interface PluginInputHandler {
+  onPluginInput(ctx: PluginInputContext): PluginInputResult;
+}
+
 // ── The default-export shape: every capability method optional ──
 
 export interface PluginModule
@@ -646,6 +675,7 @@ export interface PluginModule
     Partial<ChatPreprocessor>,
     Partial<WebhookReceiver>,
     Partial<AgentCommandHandler>,
+    Partial<PluginInputHandler>,
     Partial<SurfaceAgentHandler>,
     Partial<ModelProviderConfig> {
   onPermissionChanged?(event: PermissionChangedEvent): void | import("./gen/HostError").HostError;

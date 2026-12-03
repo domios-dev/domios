@@ -304,6 +304,7 @@ impl PluginManager {
             entry.state = PluginState::Discovered;
             entry.error = None;
         }
+        crate::js_runtime::close_plugin_execs(id);
         if removed_providers {
             self.emit_contributions_changed("agent_provider");
         }

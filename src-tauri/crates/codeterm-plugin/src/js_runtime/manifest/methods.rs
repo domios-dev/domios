@@ -92,6 +92,10 @@ impl PluginManifest {
         manifest.capabilities.validate_tab_menu()?;
         manifest.capabilities.validate_surfaces()?;
         manifest.capabilities.validate_view_host_actions()?;
+        crate::plugin_input::validate_manifest_slots(
+            &manifest.id,
+            &mut manifest.capabilities.input_slots,
+        )?;
         super::bundled_apps::validate_manifest_apps(&mut manifest.apps)?;
         for source in manifest.capabilities.record_sources.values() {
             source.validate()?;

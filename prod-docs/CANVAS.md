@@ -22,6 +22,13 @@ domios canvas update <BOARD_ID> <ITEM_ID> --src /abs/hero-v2.png --revision 4
 domios canvas remove <BOARD_ID> <ITEM_ID> --revision 5
 domios canvas list <BOARD_ID>
 domios canvas list <BOARD_ID> --region backend --json
+domios canvas view <BOARD_ID>
+domios canvas view <BOARD_ID> --detail overview
+domios canvas view <BOARD_ID> --detail layout --region backend
+domios canvas view <BOARD_ID> --detail full --around note-1 --radius 600
+domios canvas view <BOARD_ID> --rect 0,0,1200,800 --max-lines 40
+domios canvas view <BOARD_ID> --page 2 --detail layout
+domios canvas view <BOARD_ID> --expand c1
 domios canvas export <BOARD_ID> --out /abs/design-review.canvas.json
 ```
 
@@ -70,6 +77,85 @@ Every item accepts optional `--id`, `--title`, `--region`, `--x`/`--y` (provided
 
 Limits per board: up to 64 items, 32 regions, 16 named views, and 200,000 bytes serialized JSON.
 
+## Reading a board
+
+Use `domios canvas view <BOARD_ID>` to inspect a board spatially as bounded, deterministic text (or the identical structured window under `--json`). It is **read-only**, performs no writes or migrations, and works over mesh (`--mesh <PEER>`).
+
+The core inspection loop is **read → act by id → read**:
+
+```bash
+domios canvas view <BOARD_ID> --detail overview
+domios canvas view <BOARD_ID> --detail layout --region backend
+domios canvas move <BOARD_ID> item-2 --x 420 --y 64 --revision 4
+domios canvas view <BOARD_ID> --detail layout --region backend
+```
+
+### Element catalogue
+
+Every element in `domios.canvas/2` has a deterministic text and JSON representation:
+
+- **Board header** (always lines 1–3):
+  - Line 1 — identity & totals: `BOARD <id> "<title>" | rev <N> | scope <scope> | regions <R> | items <I> | views <V>`.
+  - Line 2 — active window, detail level & budget: `WINDOW <mode> <x>,<y> <w>x<h> | showing <shown>/<total> items | detail <actual> [(degraded from <requested> to fit <max>-line budget)] | budget <used>/<max> lines` (plus `| clusters <C> merged` when clusters are active).
+  - Line 3 — copy-pasteable shift/zoom hints (`--region`, `--page`, `--rect`, `--expand`).
+- **Regions (`regions[]`):**
+  - Carry `id`, `name`, owner (`owner_label` and `owner_tab_id`, or `Owner`), bounds (`x,y wxh`), and contained item count.
+  - `overview`: rendered as ASCII boxes (`+---+`, `|...|`) labeled `<id> (<count>)` on the coarse grid, plus a region table (`REGION`, `NAME`, `OWNER`, `BOUNDS`, `ITEMS`).
+  - `layout` / `full`: drawn as light frames tagged `[<id>]` on the grid with a compact `REGIONS:` summary and per-item `region` reference.
+- **Item kinds (all 9 `domios.canvas/2` kinds):**
+
+| Kind | Grid/legend tag | `overview` | `layout` (legend row) | `full` (content summary) |
+| --- | --- | --- | --- | --- |
+| `note` | `note` | Counted in region/cluster | `id`, `note`, title or first line, `x,y wxh`, `z`, `region`, `owner` | First non-empty Markdown line (syntax stripped, ≤80 chars) + line count |
+| `image` | `img` | Counted in region/cluster | `id`, `img`, title or basename, `x,y wxh`, `z`, `region`, `owner` | Basename of `src`, frame dimensions `wxh`, `title`/alt, `src` path |
+| `html` | `html` | Counted in region/cluster | `id`, `html`, title or HTML title, `x,y wxh`, `z`, `region`, `owner` | Extracted `<title>` or first heading/text snippet (≤80 chars) + byte size |
+| `page` | `page` | Counted in region/cluster | `id`, `page`, title or basename, `x,y wxh`, `z`, `region`, `owner` | Basename of `src`, `title`, `src` path |
+| `document` | `doc` | Counted in region/cluster | `id`, `doc`, title or basename, `x,y wxh`, `z`, `region`, `owner` | Basename of `src`, file extension, `title`, `src` path |
+| `audio` | `audio` | Counted in region/cluster | `id`, `audio`, title/label or basename, `x,y wxh`, `z`, `region`, `owner` | Basename of `src`, declared `meta` (e.g. duration), `label`, `caption`, `pick` |
+| `video` | `video` | Counted in region/cluster | `id`, `video`, title/label or basename, `x,y wxh`, `z`, `region`, `owner` | Basename of `src`, declared `meta` (e.g. duration/resolution), `poster` basename, `label`, `caption`, `pick` |
+| `model3d` | `3d` | Counted in region/cluster | `id`, `3d`, title/label or basename, `x,y wxh`, `z`, `region`, `owner` | Basename of `src`, `clip`, `poster` basename, `meta`, `label`, `caption` |
+| `compare` | `cmp` | Counted in region/cluster | `id`, `cmp`, title/label or before/after, `x,y wxh`, `z`, `region`, `owner` | `before` basename vs `after` basename, `label`, `meta`, `caption`, `pick` |
+
+  `domios.canvas/2` has no separate `link` kind (web/local HTML pages use `page`, and URLs live inside `note` or `html`). Any unknown kind from a future `domios.canvas/2.x` minor revision renders using its raw kind string and `title`/`label`/`src` fallback without failing.
+- **Named views, groups & connectors:**
+  - Named camera bookmarks (`views[]`) print as a compact `VIEWS:` line with bounds jumpable via `--rect x,y,w,h`.
+  - `domios.canvas/2` has no separate `groups` or `connectors`/`arrows` primitives; spatial grouping is represented by `regions[]`. If future `2.x` revisions add groups or connectors, they render in dedicated summary sections without breaking existing output.
+- **Z-order:** Item array index (`z=0` backmost .. `z=N-1` frontmost). On the grid, higher `z` paints over lower `z` and colliding cells mark overlap with `*`. Both `layout` and `full` report `z=<N>`, and overlap problems state which item sits on top.
+- **Locks & ownership:** Write authority in `domios.canvas/2` is enforced by ownership (no separate lock toggle). Each region records `owner_label` / `owner_tab_id` (or `Owner`). An item's write owner is its region's owner when assigned to an existing region, otherwise its `author`. When invoked from an agent tab, `view` marks each item's ownership (`mine` vs `ro:<owner>`); for Owner callers it shows `owner:<label>`.
+- **Calm old-format notice:** Legacy `domios.canvas/1`, unknown major versions, files without `"format"` first, and malformed JSON return the calm notice `This board uses an old format and cannot be shown.` (and a typed error envelope under `--json`), never raw JSON dumps or automatic migration.
+
+### Detail levels (`--detail`)
+
+- **`overview`:** Coarse character grid (default 64 columns) showing regions as labeled boxes with item counts (plus synthetic cluster markers for any unregioned items), region table (`REGION`, `NAME`, `OWNER`, `BOUNDS`, `ITEMS`), named views, problem totals, and shift commands.
+- **`layout` (default):** Character grid with region frames and items placed at their laid-out coordinates labeled by short id (or cluster id `[c1:N]`), followed by a compact legend (`ID`, `KIND`, `TITLE`, `X,Y WxH`, `Z`, `REGION`, `OWNER`) and the problems list.
+- **`full`:** Same spatial frame plus per-item content summary (per the element catalogue above), write owner, board/item revision (`rev`), and author of the last recorded change (`author`).
+
+### Windowing, budget & clusters
+
+- **Spatial window flags** (mutually exclusive):
+  - `--region <ID_OR_NAME>` — frame a named region (matches region `id` or case-insensitive `name`), showing its items and flagging any foreign item intruding into its bounds.
+  - `--around <ITEM_ID> [--radius <PX>]` — frame a square window `[cx-r, cy-r, 2r, 2r]` centered on `<ITEM_ID>` (default `--radius 800`).
+  - `--rect <X,Y,W,H>` — frame an explicit world rectangle (negative `X`/`Y` supported).
+- **Exact disjoint pagination (`--page <N>`):** Partitions items in the active window using deterministic spatial bisection (splitting along the longer axis at the median of item centers, tie-broken by `y, x, id`) sized to the line budget. Walking `--page 1` through `--page <total>` covers **every item in the window exactly once** with zero duplicates and zero omissions.
+- **Strict line budget (`--max-lines <N>`, default `60`, min `12`):** Output never exceeds `--max-lines` and never silently truncates. When unpaged output exceeds the budget, the renderer automatically:
+  1. Shrinks the grid height within bounds while keeping spatial readability.
+  2. Merges dense spatial pockets into deterministic clusters (`c1`, `c2`, …) showing count and kind breakdown (`c1  cluster  12 items (7 note, 5 img)  x,y wxh`). Expand any cluster with `--expand <CLUSTER_ID>` (or its printed `--rect`).
+  3. Degrades detail (`full` → `layout` → `overview`), stating the degradation explicitly in line 2 of the header (`detail layout (degraded from full to fit 60-line budget)`) alongside exact zoom/page commands.
+  4. If even `overview` exceeds `--max-lines`, paginates the region table explicitly (`shown X/Y regions; next: --page 2`).
+
+### Problems list
+
+Every view ends with `PROBLEMS: none` or `PROBLEMS (<N>): <counts>` followed by concrete findings (bounded to fit `--max-lines`, with an explicit `+M more` summary if capped):
+
+- **`overlap`:** Any two items whose resolved bounding boxes strictly intersect (reporting both ids, z-order, overlap `WxH`, and intersection origin), plus any overlapping regions (`region_overlap`).
+- **`outside_region`:** Unregioned items lying outside every region, assigned items extending outside their own region's bounds, or items referencing a non-existent region id.
+- **`foreign_region`:** Items whose geometry intrudes into a region owned by a different tab, or whose `author.tab_id` differs from their assigned region's `owner_tab_id`.
+- **`off_board`:** Unplaced items missing `x`/`y`, invalid/out-of-range coordinates (`|x|,|y| > 1,000,000` or `w,h <= 0`), or far outliers more than `2000 px` beyond the union bounds of all regions (or negative coordinates on a board with no regions).
+
+### Stable IDs
+
+Every item in the grid, legend, `full` view, problems list, and `--json` uses its exact stable `domios.canvas/2` `item.id` (e.g. `note-1`, `item-2`, `summary`), which `domios canvas move`, `update`, and `remove` accept directly. If an item has a long id that cannot fit inside its grid cell, the grid displays a deterministic abbreviated tag (e.g. `land~`) and the legend maps `[land~]` directly to the exact `item.id`.
+
 ## Format (`domios.canvas/2`) & chat snapshots
 
 - Every board file uses `"format": "domios.canvas/2"` as its **first** JSON field.
@@ -89,4 +175,4 @@ All routes require direct local authentication or a paired full-access Owner Mes
 | POST | `/api/canvas/boards/{id}/ops` | Atomically apply revisioned ops (`expected_revision` or `If-Match`, `ops: [...]`: `add_item`, `update_item`, `move_item`, `remove_item`, `upsert_region`, `remove_region`, `set_title`, `set_views`). |
 | GET | `/api/canvas/boards/{id}/export` | Export standalone `"domios.canvas/2"` JSON with `"format"` first. |
 
-<!-- revision: 1 -->
+<!-- revision: 2 -->
