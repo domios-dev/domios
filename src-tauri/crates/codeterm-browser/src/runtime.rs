@@ -117,21 +117,18 @@ async fn launch_shared(
         }
     }
     let host_os = HostOs::current();
+    let family = family_for_binary(located.family, &located.binary);
     let launch_ua = probe_binary_version(host_os, &located.binary)
         .await
-        .and_then(|version| {
-            launch_user_agent(
-                &version,
-                host_os,
-                family_for_binary(located.family, &located.binary),
-            )
-        });
+        .and_then(|version| launch_user_agent(&version, host_os, family));
     let args = launch_args(&LaunchSpec {
         profile_dir: &profile_dir,
         width: viewport.width,
         height: viewport.height,
         initial_url: "about:blank",
         user_agent: launch_ua.as_deref(),
+        os: host_os,
+        family,
     });
     let process = match BrowserProcess::spawn(&located.binary, &args, READY_DEADLINE).await {
         Ok(process) => Arc::new(process),
