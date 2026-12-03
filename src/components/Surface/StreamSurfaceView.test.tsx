@@ -2,8 +2,10 @@
 
 import { FakeResizeObserver } from "./surfaceDomGlobals.testdata";
 import { resetCaptureOwnershipForTest } from "../Terminal/voice/localRecordingCaptureModel";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { connectNoticeToasts, type ToastInput } from "../../lib/notices";
+import { copyFromTab } from "../../lib/tabClipboardRegistry";
 import { act } from "react";
 import { BROWSER_SURFACE_CHROME, BROWSER_SURFACE_TITLE } from "./browserChrome";
 import { surfaceControlStore } from "../../lib/surfaceControlStore";
@@ -127,6 +129,147 @@ suite.test("copy reads remote selection and paste sends local clipboard text onc
   await flushAsync();
   assert.deepEqual(fake.callsTo("input").map((call) => call.args), [{ kind: "text", text: "local paste" }]);
   await unmount();
+});
+
+suite.test("toolbar Copy, Cyrillic Ctrl+C, chrome-focused Ctrl+C and tab copy shortcut all write the selection", async () => {
+  const copied: string[] = [];
+  const { fake, region, unmount } = await mount({
+    surfaceTabId: SURFACE_TAB,
+    clipboard: { readText: async () => "", writeText: async (text) => { copied.push(text); } },
+  });
+  await resizeStages(640, 480);
+  await act(async () => fake.emitState(state));
+  fake.respond("selection.copy", () => ({ text: "selected text" }));
+  await act(async () => getByRole(region(), "button", "Take control").click());
+
+  await act(async () => getByRole(region(), "button", "Copy selected text").click());
+  await flushAsync();
+  const canvas = getByRole(region(), "application");
+  await act(async () => canvas.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "с", code: "KeyC", ctrlKey: true })));
+  await flushAsync();
+  const back = getByRole(region(), "button", "Back");
+  await act(async () => back.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "c", code: "KeyC", ctrlKey: true })));
+  await flushAsync();
+  assert.equal(copyFromTab(SURFACE_TAB), true);
+  await flushAsync();
+
+  assert.deepEqual(copied, ["selected text", "selected text", "selected text", "selected text"]);
+  assert.equal(raisedNotices.length, 0);
+  await unmount();
+  surfaceControlStore.set(SURFACE_TAB, false);
+});
+
+suite.test("copy starts ClipboardItem write synchronously before selection.copy resolves and falls back on NotAllowedError", async () => {
+  let finishCopy: ((value: { text: string }) => void) | null = null;
+  const writtenItems: unknown[][] = [];
+  const previousClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const previousClipboardItem = (globalThis as Record<string, unknown>).ClipboardItem;
+  const previousExecCommand = document.execCommand;
+  class FakeClipboardItem {
+    constructor(public readonly items: Record<string, Promise<Blob> | Blob>) {}
+  }
+  Object.defineProperty(globalThis, "ClipboardItem", { value: FakeClipboardItem, configurable: true });
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      write: async (items: FakeClipboardItem[]) => {
+        writtenItems.push(items);
+        await items[0]!.items["text/plain"];
+      },
+      writeText: async () => { throw new DOMException("NotAllowedError"); },
+    },
+  });
+  try {
+    const { fake, region, unmount } = await mount();
+    await resizeStages(640, 480);
+    await act(async () => fake.emitState(state));
+    fake.respond("selection.copy", () => new Promise<{ text: string }>((resolve) => { finishCopy = resolve; }));
+    await act(async () => getByRole(region(), "button", "Take control").click());
+    await act(async () => getByRole(region(), "button", "Copy selected text").click());
+    assert.equal(writtenItems.length, 1, "ClipboardItem write starts synchronously inside the user gesture");
+    const blobPromise = (writtenItems[0]![0] as FakeClipboardItem).items["text/plain"] as Promise<Blob>;
+    finishCopy!({ text: "async selection" });
+    await flushAsync();
+    assert.equal(await (await blobPromise).text(), "async selection");
+    assert.equal(raisedNotices.length, 0);
+
+    // When async clipboard APIs reject (NotAllowedError), execCommand('copy') succeeds without raising a toast.
+    const execWritten: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        write: async () => { throw new DOMException("User activation expired", "NotAllowedError"); },
+        writeText: async () => { throw new DOMException("User activation expired", "NotAllowedError"); },
+      },
+    });
+    document.execCommand = (command: string) => {
+      if (command !== "copy") return false;
+      const event = new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(event, "clipboardData", {
+        value: { setData: (_type: string, data: string) => { execWritten.push(data); } },
+      });
+      document.dispatchEvent(event);
+      return true;
+    };
+    fake.respond("selection.copy", () => ({ text: "fallback selection" }));
+    await act(async () => getByRole(region(), "button", "Copy selected text").click());
+    await flushAsync();
+    assert.deepEqual(execWritten, ["fallback selection"]);
+    assert.equal(raisedNotices.length, 0, "fallback copy raises no error toast");
+
+    // Empty selection leaves the clipboard untouched and raises no toast.
+    fake.respond("selection.copy", () => ({ text: "" }));
+    await act(async () => getByRole(region(), "button", "Copy selected text").click());
+    await flushAsync();
+    assert.deepEqual(execWritten, ["fallback selection"]);
+    assert.equal(raisedNotices.length, 0);
+    await unmount();
+  } finally {
+    document.execCommand = previousExecCommand;
+    if (previousClipboard) Object.defineProperty(navigator, "clipboard", previousClipboard);
+    else delete (navigator as unknown as Record<string, unknown>).clipboard;
+    if (previousClipboardItem === undefined) delete (globalThis as Record<string, unknown>).ClipboardItem;
+    else Object.defineProperty(globalThis, "ClipboardItem", { value: previousClipboardItem, configurable: true });
+  }
+});
+
+suite.test("selection.js reads page text, inputs, textareas, same-origin iframes and skips passwords", () => {
+  const script = readFileSync(new URL("../../../src-tauri/crates/codeterm-surface/src/surface/browser/selection.js", import.meta.url), "utf8");
+  const evalSelection = (doc: unknown) => new Function("document", "window", `return ${script}`)(doc, (doc as { defaultView?: unknown }).defaultView);
+
+  const makeDoc = (opts: { activeElement?: unknown; selection?: string; frames?: unknown[] }) => ({
+    activeElement: opts.activeElement ?? null,
+    defaultView: { getSelection: () => opts.selection ?? "" },
+    querySelectorAll: () => opts.frames ?? [],
+  });
+
+  assert.equal(evalSelection(makeDoc({ selection: "page text" })), "page text");
+  assert.equal(evalSelection(makeDoc({
+    activeElement: { tagName: "INPUT", type: "text", value: "hello world", selectionStart: 6, selectionEnd: 11 },
+  })), "world");
+  assert.equal(evalSelection(makeDoc({
+    activeElement: { tagName: "TEXTAREA", value: "line1\nline2", selectionStart: 0, selectionEnd: 5 },
+  })), "line1");
+  assert.equal(evalSelection(makeDoc({
+    activeElement: { tagName: "INPUT", type: "password", value: "secret", selectionStart: 0, selectionEnd: 6 },
+    selection: "should not leak",
+  })), "");
+  assert.equal(evalSelection(makeDoc({
+    activeElement: { tagName: "INPUT", type: "text", value: "focused", selectionStart: 2, selectionEnd: 2 },
+    selection: "page selection survives collapsed input",
+  })), "page selection survives collapsed input");
+  assert.equal(evalSelection(makeDoc({
+    activeElement: {
+      tagName: "IFRAME",
+      contentDocument: makeDoc({ activeElement: { tagName: "INPUT", type: "text", value: "in frame", selectionStart: 3, selectionEnd: 8 } }),
+    },
+  })), "frame");
+  assert.equal(evalSelection(makeDoc({
+    frames: [
+      { get contentDocument() { throw new Error("SecurityError"); } },
+      { contentDocument: makeDoc({ selection: "same-origin iframe text" }) },
+    ],
+  })), "same-origin iframe text");
 });
 
 suite.test("failed input releases Take control and keeps the reason until an explicit new attempt", async () => {
