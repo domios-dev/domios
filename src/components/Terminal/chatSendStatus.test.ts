@@ -594,3 +594,37 @@ test("remote 422 source_attachment_path fails the bubble without marking the cha
     resetRemoteChatStatus();
   }
 });
+
+test("remote composite tab normalizes raw-tab receipts and reconciles delivered status even when dismissals read fails", async () => {
+  const tabId = "mesh:peer-eight/orch-1";
+  const remoteTabId = "orch-1";
+  addChatSend(tabId, { id: "bubble-remote", correlationId: "token-remote", content: "opaque", sentAtMs: 1 });
+  const rawHeld: ChatSendStatus = { ...heldStatus(), tab_id: remoteTabId, correlationId: "token-remote", state: "held", sequence: 1 };
+  const rawDelivered: ChatSendStatus = {
+    ...rawHeld,
+    state: "delivered",
+    sequence: 2,
+    matched_row: { source: { source_session_id: "sess-eight", record: { kind: "jsonl", incarnation: "f1", record_start: 10, record_row: 0 } }, ordinal: 1 },
+  };
+  const foreignStatus: ChatSendStatus = { ...rawHeld, tab_id: "other-tab", send_id: "foreign", correlationId: "token-remote", state: "failed" };
+  __setInvokeForTest(async <T>(command: string) => {
+    if (command === "chat_send_text") return rawHeld as T;
+    if (command === "chat_send_status") return [foreignStatus, rawDelivered] as T;
+    if (command === "chat_send_dismissals") throw new Error("HTTP 404: route unavailable");
+    if (command === "chat_send_queue") return { items: [], claimed: [], edits: [] } as T;
+    throw new Error(command);
+  });
+  try {
+    const accepted = await sendTrackedChatMessage(tabId, "token-remote", "opaque");
+    assert.equal(accepted.tab_id, tabId);
+    assert.equal(deliveryState(readChatSends(tabId)[0]!), "queued");
+
+    const reconciled = await reconcileTrackedChatMessages(tabId);
+    assert.deepEqual(reconciled.map(item => [item.tab_id, item.state]), [[tabId, "delivered"]]);
+    const [send] = readChatSends(tabId);
+    assert.equal(deliveryState(send!), "delivered");
+    assert.equal(send!.matchedRow?.source.source_session_id, "sess-eight");
+  } finally {
+    __setInvokeForTest(null);
+  }
+});

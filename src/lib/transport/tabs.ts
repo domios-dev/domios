@@ -330,8 +330,10 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             }
             if (suffix === "/chat-send" && relay.data != null) {
                 const project = (receipt: ChatSendStatus): ChatSendStatus => {
-                    if (receipt?.tab_id !== remoteTab) throw new Error("Remote Chat send receipt tab mismatch");
-                    return { ...receipt, tab_id: ordinary };
+                    if (receipt?.tab_id !== remoteTab && receipt?.tab_id !== ordinary) {
+                        throw new Error("Remote Chat send receipt tab mismatch");
+                    }
+                    return receipt.tab_id === ordinary ? receipt : { ...receipt, tab_id: ordinary };
                 };
                 return Array.isArray(relay.data) ? relay.data.map(project) : project(relay.data as ChatSendStatus);
             }
