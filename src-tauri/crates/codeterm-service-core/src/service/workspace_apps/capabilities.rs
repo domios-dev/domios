@@ -106,6 +106,7 @@ pub fn project_capability_apps(
             core: is_core,
             audience: app.audience,
             when: app.when.clone(),
+            opens: app.opens.clone(),
             installed_scopes,
             running,
             cli: app.cli.clone(),

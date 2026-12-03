@@ -129,6 +129,9 @@ pub enum AppAction {
         /// Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
         #[arg(long = "open-handle", value_name = "NAME")]
         open_handles: Vec<String>,
+        /// Object kind this app can open via deep links (e.g. audio-project, board; repeatable)
+        #[arg(long = "opens", value_name = "KIND")]
+        opens: Vec<String>,
         /// Trigger phrase describing when agents should use this app (repeatable)
         #[arg(long = "when", value_name = "PHRASE")]
         when: Vec<String>,
@@ -163,6 +166,36 @@ pub enum AppAction {
     Launch {
         /// Saved Workspace App slug
         slug: String,
+        /// Target app scope (tab, team, or general)
+        #[arg(long, value_enum, value_name = "SCOPE")]
+        scope: Option<AppScopeArg>,
+        /// Team ID when --scope team (defaults to the calling tab's team)
+        #[arg(long, value_name = "TEAM_ID")]
+        team: Option<String>,
+        /// Tab ID when --scope tab (defaults to the calling tab)
+        #[arg(long, value_name = "TAB_ID")]
+        tab: Option<String>,
+        /// Optional workspace ID
+        #[arg(long, value_name = "ID")]
+        workspace: Option<String>,
+    },
+    /// Open or focus an installed Workspace App in scope on a specific object (delivers { object, payload } on the 'open' handle)
+    #[command(
+        name = "open-link",
+        after_help = "Examples:\n  domios app open-link audio-studio --object proj_123\n  domios app open-link canvas --object brd_1a2b3c4d --scope team\n  domios app open-link audio-studio --object proj_123 --payload '{\"clip\":\"intro\"}'"
+    )]
+    OpenLink {
+        /// Installed Workspace App slug to open or focus
+        slug: String,
+        /// Target object identifier delivered to the app
+        #[arg(long, value_name = "ID")]
+        object: String,
+        /// Optional JSON payload delivered alongside the object
+        #[arg(long, allow_hyphen_values = true, value_name = "JSON")]
+        payload: Option<String>,
+        /// Optional target handle name (defaults to 'open')
+        #[arg(long, value_name = "NAME")]
+        handle: Option<String>,
         /// Target app scope (tab, team, or general)
         #[arg(long, value_enum, value_name = "SCOPE")]
         scope: Option<AppScopeArg>,
@@ -275,6 +308,9 @@ pub enum AppAction {
         /// Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)
         #[arg(long = "open-handle", value_name = "NAME")]
         open_handles: Vec<String>,
+        /// Object kinds this app can open via deep links (repeatable; omitted keeps existing)
+        #[arg(long = "opens", value_name = "KIND")]
+        opens: Vec<String>,
         /// Trigger phrases describing when agents should use this app (repeatable; omitted keeps existing)
         #[arg(long = "when", value_name = "PHRASE")]
         when: Vec<String>,

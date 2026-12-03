@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const WORKSPACE_APP_PROTOCOL_VERSION: u32 = 1;
+pub const DEFAULT_OPEN_LINK_HANDLE: &str = "open";
 pub const DEFAULT_BACKEND_MOUNT: &str = "/api";
 pub const DEFAULT_BACKEND_STARTUP_TIMEOUT_MS: u64 = 10_000;
 pub const MAX_BACKEND_STARTUP_TIMEOUT_MS: u64 = 30_000;
@@ -100,6 +101,8 @@ pub struct CapabilityAppEntry {
     pub audience: Option<CoreAppAudience>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
     pub installed_scopes: Vec<String>,
     pub running: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,6 +220,8 @@ pub struct SavedWorkspaceApp {
     #[serde(default)]
     pub open_handles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
@@ -266,6 +271,8 @@ pub struct ActiveAppInstance {
     pub icon: String,
     #[serde(default)]
     pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,6 +326,8 @@ pub struct OpenWorkspaceAppRequest {
     #[serde(default)]
     pub open_handles: Option<Vec<String>>,
     #[serde(default)]
+    pub opens: Option<Vec<String>>,
+    #[serde(default)]
     pub when: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<AppCliSpec>,
@@ -351,6 +360,33 @@ pub struct LaunchWorkspaceAppRequest {
     #[serde(default)]
     pub scope: Option<AppScope>,
     pub slug: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct OpenAppLinkRequest {
+    pub slug: String,
+    pub object: String,
+    #[serde(default)]
+    pub handle: Option<String>,
+    #[serde(default)]
+    pub payload: Option<Value>,
+    #[serde(default)]
+    pub caller_app_id: Option<String>,
+    #[serde(default)]
+    pub scope: Option<AppScope>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OpenAppLinkResponse {
+    pub instance: ActiveAppInstance,
+    pub app_id: String,
+    pub slug: String,
+    pub reused: bool,
+    pub handle: String,
+    pub object: String,
+    pub delivery_id: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -390,6 +426,8 @@ pub struct SaveWorkspaceAppRequest {
     pub icon: Option<String>,
     #[serde(default)]
     pub open_handles: Option<Vec<String>>,
+    #[serde(default)]
+    pub opens: Option<Vec<String>>,
     #[serde(default)]
     pub when: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -591,6 +629,11 @@ pub enum WorkspaceAppError {
         slug: String,
         message: String,
     },
+    AppNotAvailable {
+        slug: String,
+        install_hint: String,
+        message: String,
+    },
     ConsentRequired {
         reasons: Vec<String>,
         message: String,
@@ -617,6 +660,7 @@ impl fmt::Display for WorkspaceAppError {
             Self::AppBundledWithTeam { message, .. }
             | Self::AppBundledWithPlugin { message, .. }
             | Self::AppIsCore { message, .. }
+            | Self::AppNotAvailable { message, .. }
             | Self::ConsentRequired { message, .. } => f.write_str(message),
             Self::InvalidPackage(msg)
             | Self::PayloadTooLarge(msg)

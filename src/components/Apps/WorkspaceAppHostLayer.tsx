@@ -16,6 +16,7 @@ import {
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
+import { rememberAppPlacement } from "../../lib/workspaceAppsDeepLink";
 import { Loader } from "../shared/Loader";
 import type { WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import { WorkspaceAppSurface, type WorkspaceAppSurfaceProps } from "./WorkspaceAppSurface";
@@ -26,6 +27,7 @@ import { DockDividers } from "./DockDividers";
 import { ensureMainWindowMetricsSubscribed } from "./mainWindowMetrics";
 import { useWorkspaceAppDetachedBridge } from "./useWorkspaceAppDetachedBridge";
 import { useWorkspaceAppFocus } from "./useWorkspaceAppFocus";
+import { useWorkspaceAppOpenLinkEvents } from "./useWorkspaceAppOpenLinkEvents";
 import {
   useDockDividerControllers,
   useWorkspaceAppPlacementSync,
@@ -198,6 +200,7 @@ export function WorkspaceAppHostLayer({
   });
 
   const selectedPeerId = selection.activeAppPeerId ?? null;
+  useWorkspaceAppOpenLinkEvents(selectedPeerId);
   const primaryWorkspaceId = selection.activeAppWorkspaceId ?? activeWorkspaceId ?? null;
   const primaryPeerId = selection.activeAppWorkspaceId ? selectedPeerId : null;
   const primaryFeed = useWorkspaceApps(primaryWorkspaceId, Boolean(primaryWorkspaceId), primaryPeerId);
@@ -803,6 +806,9 @@ export function WorkspaceAppHostLayer({
     const ownerPeer = appPeerByIdRef.current.get(app.app_id) ?? workspaceAppsSelectionStore.getAppPeer(app.app_id);
     workspaceAppsSelectionStore.rememberAppPeer(app.app_id, ownerPeer);
     workspaceAppWindowStore.setMode(app.app_id, app.workspace_id, nextMode, currentViewport());
+    if (nextMode === "full" || nextMode === "docked" || nextMode === "floating") {
+      rememberAppPlacement(app.slug, nextMode);
+    }
     if (nextMode === "full") {
       workspaceAppsSelectionStore.openApp(app.workspace_id, app.app_id, ownerPeer);
     } else {
@@ -818,6 +824,7 @@ export function WorkspaceAppHostLayer({
         ...(insertIndex !== undefined ? { index: insertIndex } : {}),
         viewport: currentViewport(),
       });
+      rememberAppPlacement(app.slug, "docked");
       workspaceAppsSelectionStore.closeApp(app.app_id, ownerPeer ?? undefined);
     },
     [],
@@ -871,6 +878,7 @@ export function WorkspaceAppHostLayer({
         currentViewport(),
         getShellBounds(),
       );
+      rememberAppPlacement(app.slug, "floating");
       workspaceAppsSelectionStore.closeApp(app.app_id, ownerPeer ?? undefined);
     },
     [getShellBounds],

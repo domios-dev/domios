@@ -41,6 +41,7 @@ fn setup_plugin_app_fixture() -> (ServiceFixture, tempfile::TempDir, String, Str
         dir: app_dir.canonicalize().unwrap(),
         entry: "index.html".into(),
         open_handles: vec![],
+        opens: vec![],
         backend: None,
     };
     fixture

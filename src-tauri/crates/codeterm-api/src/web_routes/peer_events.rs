@@ -173,6 +173,7 @@ fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
                     | "workspace-app-updated"
                     | "workspace-app-message"
                     | "workspace-app-placement"
+                    | "workspace-app-open-link"
             ) =>
         {
             Some(PeerScope::new(

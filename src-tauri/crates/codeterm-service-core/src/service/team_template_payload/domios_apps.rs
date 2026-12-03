@@ -8,8 +8,8 @@ use codeterm_team_package::{
 use crate::service::workspace_apps::types::{AppBackendSpec, AppCliSpec, DEFAULT_BACKEND_MOUNT};
 use crate::service::workspace_apps::validation::{
     is_windows_reserved_name, normalize_title, validate_backend_spec, validate_cli_spec,
-    validate_entry, validate_open_handles, validate_optional_skill, validate_required_description,
-    validate_required_icon, validate_slug, validate_when,
+    validate_entry, validate_open_handles, validate_opens, validate_optional_skill,
+    validate_required_description, validate_required_icon, validate_slug, validate_when,
 };
 
 pub const X_DOMIOS_KEY: &str = "x-domios";
@@ -38,6 +38,7 @@ pub struct TeamBundledAppSpec {
     pub entry: String,
     pub auto_open: bool,
     pub open_handles: Vec<String>,
+    pub opens: Vec<String>,
     pub when: Vec<String>,
     pub cli: Option<AppCliSpec>,
     pub skill: Option<String>,
@@ -286,6 +287,7 @@ fn parse_app_entry(value: &ExtensionValue, index: usize) -> Result<TeamBundledAp
     let mut entry = None;
     let mut auto_open = false;
     let mut open_handles = Vec::new();
+    let mut opens = Vec::new();
     let mut when = Vec::new();
     let mut cli = None;
     let mut skill = None;
@@ -303,6 +305,7 @@ fn parse_app_entry(value: &ExtensionValue, index: usize) -> Result<TeamBundledAp
             "entry" => entry = Some(expect_string(val, &field)?),
             "auto_open" => auto_open = expect_bool(val, &field)?,
             "open_handles" => open_handles = expect_string_list(val, &field)?,
+            "opens" => opens = expect_string_list(val, &field)?,
             "when" => when = expect_string_list(val, &field)?,
             "cli" => cli = Some(parse_cli(val, &field)?),
             "skill" => skill = Some(expect_string(val, &field)?),
@@ -332,6 +335,7 @@ fn parse_app_entry(value: &ExtensionValue, index: usize) -> Result<TeamBundledAp
 
     let open_handles = validate_open_handles(&open_handles)
         .map_err(|error| format!("{path}.open_handles: {error}"))?;
+    let opens = validate_opens(&opens).map_err(|error| format!("{path}.opens: {error}"))?;
 
     let when = validate_when(&when).map_err(|error| format!("{path}.when: {error}"))?;
     let skill = validate_optional_skill(skill).map_err(|error| format!("{path}.skill: {error}"))?;
@@ -345,6 +349,7 @@ fn parse_app_entry(value: &ExtensionValue, index: usize) -> Result<TeamBundledAp
         entry,
         auto_open,
         open_handles,
+        opens,
         when,
         cli,
         skill,
@@ -482,6 +487,12 @@ fn encode_app(spec: &TeamBundledAppSpec) -> ExtensionValue {
         map.insert(
             "open_handles".into(),
             ExtensionValue::Seq(spec.open_handles.iter().map(text_scalar).collect()),
+        );
+    }
+    if !spec.opens.is_empty() {
+        map.insert(
+            "opens".into(),
+            ExtensionValue::Seq(spec.opens.iter().map(text_scalar).collect()),
         );
     }
     if !spec.when.is_empty() {

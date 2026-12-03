@@ -79,6 +79,8 @@ pub struct PluginBundledAppManifest {
     pub entry: String,
     #[serde(default, alias = "open_handles", skip_serializing_if = "Vec::is_empty")]
     pub open_handles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<PluginBundledAppBackendSpec>,
 }
@@ -95,6 +97,7 @@ pub struct PluginBundledAppDescriptor {
     pub dir: PathBuf,
     pub entry: String,
     pub open_handles: Vec<String>,
+    pub opens: Vec<String>,
     pub backend: Option<PluginBundledAppBackendSpec>,
 }
 
@@ -242,6 +245,27 @@ fn validate_open_handles(handles: &[String]) -> Result<Vec<String>, String> {
             if out.len() >= MAX_OPEN_HANDLES {
                 return Err(format!(
                     "bundled app may declare at most {MAX_OPEN_HANDLES} open handles"
+                ));
+            }
+            out.push(normalized);
+        }
+    }
+    Ok(out)
+}
+
+fn validate_opens(kinds: &[String]) -> Result<Vec<String>, String> {
+    let mut out = Vec::with_capacity(kinds.len().min(MAX_OPEN_HANDLES));
+    for raw in kinds {
+        let normalized = raw.trim().to_ascii_lowercase();
+        if !is_valid_concrete_handle(&normalized) {
+            return Err(format!(
+                "invalid bundled app opens kind '{raw}': must match ^[a-z0-9][a-z0-9_.-]{{0,63}}$"
+            ));
+        }
+        if !out.contains(&normalized) {
+            if out.len() >= MAX_OPEN_HANDLES {
+                return Err(format!(
+                    "bundled app may declare at most {MAX_OPEN_HANDLES} opens object kinds"
                 ));
             }
             out.push(normalized);
@@ -405,6 +429,7 @@ pub(super) fn validate_manifest_apps(apps: &mut [PluginBundledAppManifest]) -> R
         app.dir = validate_confined_rel_path(&app.dir, "dir")?;
         app.entry = validate_confined_rel_path(&app.entry, "entry")?;
         app.open_handles = validate_open_handles(&app.open_handles)?;
+        app.opens = validate_opens(&app.opens)?;
         if let Some(backend) = app.backend.as_ref() {
             app.backend = Some(validate_backend(backend)?);
         }
@@ -478,6 +503,7 @@ pub(super) fn resolve_manifest_apps(
             dir: canonical_dir,
             entry: app.entry.clone(),
             open_handles: app.open_handles.clone(),
+            opens: app.opens.clone(),
             backend: app.backend.clone(),
         });
     }

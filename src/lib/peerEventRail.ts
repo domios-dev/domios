@@ -7,6 +7,7 @@ import type { CommittedPlanChange } from "../../gen/CommittedPlanChange";
 import type {
   WorkspaceAppMessageEvent,
   WorkspaceAppPlacementEvent,
+  WorkspaceAppOpenLinkEvent,
   WorkspaceAppUpdatedEvent,
   WorkspaceAppsChangedEvent,
 } from "./workspaceAppsTypes";
@@ -25,6 +26,7 @@ export type PeerEvent =
   | { type: "workspace-app-updated"; data: WorkspaceAppUpdatedEvent }
   | { type: "workspace-app-message"; data: WorkspaceAppMessageEvent }
   | { type: "workspace-app-placement"; data: WorkspaceAppPlacementEvent }
+  | { type: "workspace-app-open-link"; data: WorkspaceAppOpenLinkEvent }
   | {
       type: "provider-cli-started" | "provider-cli-completed" | "provider-cli-update-available";
       data: { provider: string; tab_id?: string; operation?: string; summary?: string; success?: boolean };
@@ -196,6 +198,7 @@ function openPeerLink(
           publish({
             type: "workspace-app-message",
             data: {
+              ...(typeof data.delivery_id === "string" ? { delivery_id: data.delivery_id } : {}),
               app_id: data.app_id,
               workspace_id: typeof data.workspace_id === "string" ? data.workspace_id : "",
               handle: typeof data.handle === "string" ? data.handle : null,
@@ -225,6 +228,32 @@ function openPeerLink(
               reopen_collapsed: data.reopen_collapsed === true,
               ts: typeof data.ts === "number" ? data.ts : undefined,
               peerId,
+            },
+          });
+        }
+      }
+      if (frame.event_type === "workspace-app-open-link") {
+        const data = frame.data as Partial<WorkspaceAppOpenLinkEvent> | null;
+        if (
+          typeof data?.app_id === "string"
+          && typeof data.delivery_id === "string"
+          && data.instance
+          && typeof data.instance === "object"
+        ) {
+          publish({
+            type: "workspace-app-open-link",
+            data: {
+              delivery_id: data.delivery_id,
+              app_id: data.app_id,
+              workspace_id: typeof data.workspace_id === "string" ? data.workspace_id : "",
+              slug: typeof data.slug === "string" ? data.slug : "",
+              reused: data.reused === true,
+              handle: typeof data.handle === "string" ? data.handle : "open",
+              object: typeof data.object === "string" ? data.object : "",
+              sender_tab_id: typeof data.sender_tab_id === "string" ? data.sender_tab_id : null,
+              sender_tab_title: typeof data.sender_tab_title === "string" ? data.sender_tab_title : null,
+              payload: data.payload,
+              instance: data.instance,
             },
           });
         }

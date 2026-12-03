@@ -49,6 +49,7 @@ export interface DomappImportPreview {
   protocol_version: number;
   entry: string;
   open_handles?: string[];
+  opens?: string[];
   when?: string[];
   cli?: AppCliSpec | null;
   skill?: string | null;
@@ -203,6 +204,7 @@ export interface SavedWorkspaceApp {
   description?: string | null;
   icon?: string | null;
   open_handles?: string[];
+  opens?: string[];
   source: WorkspaceAppSource;
   backend?: AppBackendSpec | null;
   protocol_version: number;
@@ -230,6 +232,7 @@ export interface ActiveAppInstance {
   description?: string | null;
   icon?: string | null;
   open_handles?: string[];
+  opens?: string[];
   saved: boolean;
   source: WorkspaceAppSource;
   backend?: AppBackendSpec | null;
@@ -272,6 +275,7 @@ export interface OpenWorkspaceAppRequest {
   description?: string;
   icon?: string;
   open_handles?: string[];
+  opens?: string[];
   dir?: string;
   url?: string;
   watch_path?: string;
@@ -287,6 +291,7 @@ export interface SaveWorkspaceAppRequest {
   title?: string;
   description?: string;
   open_handles?: string[];
+  opens?: string[];
   backend?: AppBackendSpec | null;
   watch_path?: string;
 }
@@ -319,6 +324,7 @@ export interface WorkspaceAppUpdatedEvent {
 }
 
 export interface WorkspaceAppMessageEvent {
+  delivery_id?: string | null;
   app_id: string;
   workspace_id: string;
   handle?: string | null;
@@ -342,6 +348,50 @@ export interface WorkspaceAppPlacementEvent {
   ts?: number;
   peerId?: string | null;
 }
+
+export interface WorkspaceAppOpenLinkEvent {
+  delivery_id: string;
+  app_id: string;
+  workspace_id: string;
+  slug: string;
+  reused: boolean;
+  handle: string;
+  object: string;
+  sender_tab_id?: string | null;
+  sender_tab_title?: string | null;
+  payload: unknown;
+  instance: ActiveAppInstance;
+}
+
+export interface OpenAppLinkRequest {
+  slug: string;
+  object: string;
+  handle?: string;
+  payload?: unknown;
+  caller_app_id?: string;
+  scope?: AppScope;
+  workspace_id?: string;
+}
+
+export interface OpenAppLinkSuccess {
+  ok: true;
+  instance: ActiveAppInstance;
+  app_id: string;
+  slug: string;
+  reused: boolean;
+  handle: string;
+  object: string;
+  delivery_id: string;
+}
+
+export interface OpenAppLinkRefusal {
+  ok: false;
+  error: string;
+  message: string;
+  install_hint?: string;
+}
+
+export type OpenAppLinkResult = OpenAppLinkSuccess | OpenAppLinkRefusal;
 
 export interface WorkspaceAppDropProgressEvent {
   app_id: string;
@@ -410,6 +460,7 @@ export interface WorkspaceAppsClient {
     options?: { slug?: string; scope?: AppScope; workspaceId?: string; launch?: boolean; decisionId?: string },
   ): Promise<DomappImportResponse>;
   revealPath?(appId: string, path: string): Promise<RevealWorkspaceAppPathResult>;
+  openLink?(req: OpenAppLinkRequest): Promise<OpenAppLinkResult>;
   dropFiles?(
     appId: string,
     paths: string[],

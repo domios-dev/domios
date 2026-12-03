@@ -14,7 +14,7 @@ use codeterm_service_core::{
     service::workspace_apps::{
         app_server, BindWorkspaceAppRequest, DockWorkspaceAppRequest, DropError,
         ForkWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest,
-        ListAppsFilter, OpenWorkspaceAppRequest, PostWorkspaceAppBody, RevealPathError,
+        ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest, PostWorkspaceAppBody, RevealPathError,
         SaveWorkspaceAppRequest, SetWorkspaceAppOpenHandlesRequest, UndockWorkspaceAppRequest,
         UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody, WorkspaceAppError,
         WorkspaceAppSource, DOMAPP_MAX_UPLOAD_BODY_BYTES,
@@ -66,6 +66,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/saved/{slug}/docs", get(get_saved_app_docs))
         .route("/api/apps/open", post(open_app))
         .route("/api/apps/launch", post(launch_app))
+        .route("/api/apps/open-link", post(open_app_link))
         .route("/api/apps/fork", post(fork_app))
         .route("/api/apps/export", post(domapp::export_app))
         .route(
@@ -265,6 +266,20 @@ fn map_error(error: WorkspaceAppError) -> Refusal {
                 "message": message,
             })),
         ),
+        WorkspaceAppError::AppNotAvailable {
+            slug,
+            install_hint,
+            message,
+        } => (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "ok": false,
+                "error": "app_not_available",
+                "slug": slug,
+                "install_hint": install_hint,
+                "message": message,
+            })),
+        ),
         WorkspaceAppError::ConsentRequired { reasons, message } => (
             StatusCode::FORBIDDEN,
             Json(json!({
@@ -373,6 +388,22 @@ async fn launch_app(
     run_blocking(move || {
         svc.workspace_apps()
             .launch(&svc, tab_id.as_deref(), req, api_port)
+    })
+    .await
+}
+
+async fn open_app_link(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Json(req): Json<OpenAppLinkRequest>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    let api_port = state.api_port;
+    run_blocking(move || {
+        svc.workspace_apps()
+            .open_link(&svc, tab_id.as_deref(), req, api_port)
     })
     .await
 }

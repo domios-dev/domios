@@ -45,6 +45,7 @@ pub(super) fn descriptor_to_saved_app(
         description: desc.description.clone(),
         icon: desc.icon.clone(),
         open_handles: desc.open_handles.clone(),
+        opens: desc.opens.clone(),
         when: Vec::new(),
         cli: None,
         skill: None,

@@ -7,6 +7,7 @@ Build Workspace Apps so agents do the heavy editing and the owner watches, steer
 - **Agents edit; the owner watches.** Keep manual editing forms out of the inspector. Render agent-owned properties read-only (metadata, parameters, source attribution, task link, usage).
 - **Small owner surface.** Give the owner navigation, playback or zoom, selection, commenting, and a few explicit direct actions (export, approve, drag-to-place, "Show in folder", settings). Everything else flows through agents.
 - **Reveal files safely (`window.domios.revealPath`).** Wire item context / `⋯` menus to `await window.domios.revealPath(path)` directly inside the owner's click handler — the host verifies transient user activation, confines paths strictly inside the app's own roots (workspace/`--dir`, app data dir, or granted library roots), and reveals without executing. In remote Mesh views (`window.domios.isRemoteMesh` is `true`, and `revealPath` returns `{ ok: false, error: "reveal_local_only" }`), show **"Copy path"** instead.
+- **Open linked objects in another app (`window.domios.openApp` / `onHandle("open", ...)`).** To jump from a linked item to another installed app in the same scope (for example opening an audio project in Audio Studio from a clip in Video Studio), call `await window.domios.openApp(slug, { object, payload? })` directly inside the owner's click or double-click handler. Handle `{ ok: false, error: "app_not_available", installHint }` gracefully by surfacing the install hint — never assume the target app is installed. On the receiving side, register `window.domios.onHandle("open", ({ object, payload }) => { ... })` during startup (the bridge buffers early link messages arriving before registration) and declare the object kinds your app accepts in manifest `opens` (e.g. `"opens": ["audio-project"]`).
 - **Accept OS file drops (`window.domios.onDrag` / `onFiles` / `onFilesProgress`).** Subscribe to `onDrag` for hover feedback (`phase`, frame-relative `x`/`y`, `count`, extension-only `kinds`), `onFilesProgress` for large-file copy progress, and `onFiles` for dropped files. Handle both desktop (`source === "host-inbox"`, where each entry carries relative `path` inside `.domios-inbox/` alongside `name`, `size`, `mime`) and browser web client over Tailnet (`source === "html5"`, where each entry carries the browser `file` object with no host copy). Folders and over-cap drops return `{ ok: false, error, message }` clearly.
 - **Comments route to the controller agent.** Pin comments to an item, timestamp, or normalized region `{ x, y, w, h }` with optional captured stills, and deliver them over an open handle (`--open-handle review_note`) or `window.domios.action(...)`. Agents reply and resolve through the CLI or ops API.
 
@@ -70,9 +71,10 @@ Declare discovery metadata in `domios-app.json` (or via `domios app open` / `dom
 - `cli`: `{ "command": "myapp", "help": "myapp --help" }`.
 - `skill`: a skill slug paired with a `SKILL.md` that teaches the end-to-end workflow (inspect, apply ops, lint/verify, handle comments, export).
 - `open_handles`: named handles other tabs in the same workspace may post to.
+- `opens`: up to 16 object kinds this app can open via deep links (`window.domios.openApp` / `domios app open-link`, e.g. `["board"]`, `["audio-project"]`), surfaced in `domios capabilities`.
 - `audience` (preinstalled core apps only): `"managers"` (default — General, Orchestrator, Planner, Curator) or `"all"` (also injected into Worker launch prompts).
 
-Agents discover visible saved, bundled, and core apps through `domios capabilities` (one compact line per app showing `editable` / `bundled` / `core`, `when`, scopes, running instances, `cli`, `skill`, and launch command).
+Agents discover visible saved, bundled, and core apps through `domios capabilities` (one compact line per app showing `editable` / `bundled` / `core`, `when`, `opens`, scopes, running instances, `cli`, `skill`, and launch command).
 
 ```json
 {
@@ -83,6 +85,7 @@ Agents discover visible saved, bundled, and core apps through `domios capabiliti
   "description": "Agent-driven workspace board with revisioned ops and review notes.",
   "entry": "index.html",
   "open_handles": ["review_note"],
+  "opens": ["review-board"],
   "when": ["organize visual review", "collect owner feedback on assets"],
   "cli": { "command": "rboard", "help": "rboard --help" },
   "skill": "review-board",

@@ -222,6 +222,7 @@ async fn rest_export_download_multipart_preview_and_consent_gated_import_round_t
             protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,
             entry: "index.html".into(),
             open_handles: Vec::new(),
+            opens: Vec::new(),
             backend: Some(AppBackendSpec {
                 command: "node".into(),
                 args: vec!["server.mjs".into()],

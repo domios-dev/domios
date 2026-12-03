@@ -19,6 +19,10 @@ pub const BRIDGE_JS: &str = r#"(function () {
   var fileProgressListeners = [];
   var pendingReveals = Object.create(null);
   var nextRevealId = 1;
+  var pendingOpenApps = Object.create(null);
+  var nextOpenAppId = 1;
+  var pendingHandleMessages = Object.create(null);
+  var MAX_PENDING_HANDLE_MESSAGES = 16;
   var html5DropAttached = false;
   var html5DragDepth = 0;
   var appliedVarKeys = [];
@@ -298,6 +302,31 @@ pub const BRIDGE_JS: &str = r#"(function () {
           });
         }
       }
+    } else if (data.type === "domios:open-app-result") {
+      var oid = data.id;
+      var openResolver = oid != null ? pendingOpenApps[oid] : null;
+      if (openResolver) {
+        delete pendingOpenApps[oid];
+        if (data.ok === true) {
+          openResolver({
+            ok: true,
+            appId: typeof data.appId === "string" ? data.appId : undefined,
+            slug: typeof data.slug === "string" ? data.slug : undefined,
+            reused: data.reused === true,
+            handle: typeof data.handle === "string" ? data.handle : "open"
+          });
+        } else {
+          var refusal = {
+            ok: false,
+            error: typeof data.error === "string" ? data.error : "open_app_failed",
+            message: typeof data.message === "string" ? data.message : "Unable to open app"
+          };
+          if (typeof data.installHint === "string" && data.installHint) {
+            refusal.installHint = data.installHint;
+          }
+          openResolver(refusal);
+        }
+      }
     } else if (data.type === "domios:drag") {
       emitDrag({
         phase: data.phase === "enter" || data.phase === "over" ? data.phase : "leave",
@@ -343,17 +372,31 @@ pub const BRIDGE_JS: &str = r#"(function () {
         try { cb(data.payload, meta); } catch (_) {}
       });
       if (handleName) {
+        var deliveredToHandle = false;
         var exact = handleListeners[handleName];
-        if (exact) {
+        if (exact && exact.length > 0) {
+          deliveredToHandle = true;
           exact.slice().forEach(function (cb) {
             try { cb(data.payload, meta); } catch (_) {}
           });
         }
         var wild = handleListeners["*"];
-        if (wild) {
+        if (wild && wild.length > 0) {
+          deliveredToHandle = true;
           wild.slice().forEach(function (cb) {
             try { cb(data.payload, meta); } catch (_) {}
           });
+        }
+        if (!deliveredToHandle) {
+          var queue = pendingHandleMessages[handleName];
+          if (!queue) {
+            queue = [];
+            pendingHandleMessages[handleName] = queue;
+          }
+          if (queue.length >= MAX_PENDING_HANDLE_MESSAGES) {
+            queue.shift();
+          }
+          queue.push({ payload: data.payload, meta: meta });
         }
       }
     }
@@ -392,6 +435,39 @@ pub const BRIDGE_JS: &str = r#"(function () {
         if (!post({ protocol: PROTOCOL, type: "domios:reveal", id: id, path: path })) {
           delete pendingReveals[id];
           resolve({ ok: false, error: "reveal_unavailable", message: "Domios host bridge is unavailable" });
+        }
+      });
+    },
+    openApp: function (slug, options) {
+      return new Promise(function (resolve) {
+        if (typeof slug !== "string" || !slug.trim()) {
+          resolve({ ok: false, error: "invalid_request", message: "A non-empty target app slug is required" });
+          return;
+        }
+        var opts = options && typeof options === "object" ? options : null;
+        var objectId = opts && typeof opts.object === "string" ? opts.object.trim() : "";
+        if (!objectId) {
+          resolve({ ok: false, error: "invalid_request", message: "A non-empty object identifier is required" });
+          return;
+        }
+        var id = nextOpenAppId++;
+        pendingOpenApps[id] = resolve;
+        var frame = {
+          protocol: PROTOCOL,
+          type: "domios:open-app",
+          id: id,
+          slug: slug.trim(),
+          object: objectId
+        };
+        if (opts && typeof opts.handle === "string" && opts.handle.trim()) {
+          frame.handle = opts.handle.trim();
+        }
+        if (opts && opts.payload !== undefined) {
+          frame.payload = opts.payload;
+        }
+        if (!post(frame)) {
+          delete pendingOpenApps[id];
+          resolve({ ok: false, error: "open_app_unavailable", message: "Domios host bridge is unavailable" });
         }
       });
     },
@@ -438,6 +514,23 @@ pub const BRIDGE_JS: &str = r#"(function () {
       if (!key || typeof cb !== "function") return function () {};
       if (!handleListeners[key]) handleListeners[key] = [];
       handleListeners[key].push(cb);
+      if (key === "*") {
+        Object.keys(pendingHandleMessages).forEach(function (queuedKey) {
+          var queued = pendingHandleMessages[queuedKey];
+          delete pendingHandleMessages[queuedKey];
+          if (queued && queued.length) {
+            queued.forEach(function (item) {
+              try { cb(item.payload, item.meta); } catch (_) {}
+            });
+          }
+        });
+      } else if (pendingHandleMessages[key]) {
+        var pending = pendingHandleMessages[key];
+        delete pendingHandleMessages[key];
+        pending.forEach(function (item) {
+          try { cb(item.payload, item.meta); } catch (_) {}
+        });
+      }
       return function () {
         var list = handleListeners[key];
         if (!list) return;

@@ -14,7 +14,9 @@ const MAX_DESC_LEN: usize = 240;
 const MAX_ICON_LEN: usize = 32;
 const MAX_BUNDLED_TEAM_LEN: usize = 128;
 const MAX_OPEN_HANDLES: usize = 32;
+const MAX_OPENS: usize = 32;
 const MAX_HANDLE_LEN: usize = 64;
+const MAX_OPEN_LINK_OBJECT_LEN: usize = 512;
 const MAX_WHEN_ENTRIES: usize = 16;
 const MAX_WHEN_LEN: usize = 120;
 const MAX_CLI_CMD_LEN: usize = 128;
@@ -320,6 +322,40 @@ pub fn validate_open_handles(handles: &[String]) -> Result<Vec<String>, Workspac
         }
     }
     Ok(out)
+}
+
+pub fn validate_opens(kinds: &[String]) -> Result<Vec<String>, WorkspaceAppError> {
+    let mut out = Vec::with_capacity(kinds.len().min(MAX_OPENS));
+    for raw in kinds {
+        let normalized = raw.trim().to_ascii_lowercase();
+        if !is_valid_concrete_handle(&normalized) {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Invalid app 'opens' object kind '{raw}': must match ^[a-z0-9][a-z0-9_.-]{{0,63}}$"
+            )));
+        }
+        if !out.contains(&normalized) {
+            if out.len() >= MAX_OPENS {
+                return Err(WorkspaceAppError::BadRequest(format!(
+                    "Workspace app may declare at most {MAX_OPENS} 'opens' object kinds"
+                )));
+            }
+            out.push(normalized);
+        }
+    }
+    Ok(out)
+}
+
+pub fn validate_open_link_object(raw: &str) -> Result<String, WorkspaceAppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > MAX_OPEN_LINK_OBJECT_LEN
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(WorkspaceAppError::BadRequest(format!(
+            "Target object identifier must be 1..={MAX_OPEN_LINK_OBJECT_LEN} non-control characters"
+        )));
+    }
+    Ok(trimmed.to_string())
 }
 
 pub fn validate_when(phrases: &[String]) -> Result<Vec<String>, WorkspaceAppError> {

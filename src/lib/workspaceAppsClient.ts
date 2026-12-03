@@ -9,6 +9,9 @@ import type {
   ActiveAppInstance,
   DropWorkspaceAppFilesResult,
   ListAppsFilter,
+  OpenAppLinkRequest,
+  OpenAppLinkResult,
+  OpenAppLinkSuccess,
   RevealWorkspaceAppPathResult,
   SavedWorkspaceApp,
   WorkspaceAppStateResponse,
@@ -139,6 +142,40 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
     },
     importDomapp(file, options) {
       return importDomappForTarget(file, options, targetPeer);
+    },
+    async openLink(req: OpenAppLinkRequest): Promise<OpenAppLinkResult> {
+      try {
+        const res = await requestJson<Omit<OpenAppLinkSuccess, "ok">>(
+          "POST",
+          "/api/apps/open-link",
+          req,
+          targetPeer,
+        );
+        return { ok: true, ...res };
+      } catch (err) {
+        if (err instanceof WebApiError && typeof err.body === "string") {
+          try {
+            const parsed = JSON.parse(err.body) as Record<string, unknown>;
+            if (typeof parsed.error === "string") {
+              return {
+                ok: false,
+                error: parsed.error,
+                message: typeof parsed.message === "string" ? parsed.message : "Unable to open app",
+                ...(typeof parsed.install_hint === "string" && parsed.install_hint
+                  ? { install_hint: parsed.install_hint }
+                  : {}),
+              };
+            }
+          } catch {
+            // Fall through to generic refusal.
+          }
+        }
+        return {
+          ok: false,
+          error: "open_app_failed",
+          message: err instanceof Error ? err.message : "Unable to open app",
+        };
+      }
     },
     async revealPath(appId, path) {
       if (targetPeer) {
