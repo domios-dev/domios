@@ -357,6 +357,7 @@ fn restored_plugin_app_reconciles_idempotently_and_deletes_on_uninstall() {
                 workspace_id: None,
                 scope: Some(AppScope::General),
                 slug: "vault".into(),
+                url: None,
             },
             7686,
         )

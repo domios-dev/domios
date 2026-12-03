@@ -877,6 +877,14 @@ async fn serve_app_content(
             }
             app_server::serve_core_content(&slug, &entry, rel_path.as_deref(), method)
         }
+        WorkspaceAppSource::Surface { .. } => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "invalid_request",
+                "message": "Native surface apps do not serve iframe content"
+            })),
+        )
+            .into_response(),
     }
 }
 

@@ -42,15 +42,40 @@ pub enum AppAction {
         #[arg(long)]
         all: bool,
     },
-    /// Open an ephemeral or saved Workspace App from a directory or local URL
+    /// Open a registered Workspace App by slug (e.g. `browser`), or open a new app from a directory or local URL
     Open {
+        /// Optional registered Workspace App slug to open directly (e.g. browser)
+        #[arg(
+            value_name = "APP_SLUG",
+            conflicts_with_all = [
+                "title",
+                "dir",
+                "watch_path",
+                "entry",
+                "description",
+                "icon",
+                "bundled_by_team",
+                "save",
+                "slug",
+                "open_handles",
+                "when",
+                "cli",
+                "cli_help",
+                "skill",
+                "backend_cmd",
+                "backend_args",
+                "backend_mount",
+                "backend_health",
+            ]
+        )]
+        app: Option<String>,
         /// Display title shown in the sidebar and app header
-        #[arg(long, value_name = "TITLE")]
-        title: String,
+        #[arg(long, value_name = "TITLE", required_unless_present = "app")]
+        title: Option<String>,
         /// Directory containing static web assets (resolved to an absolute path; omitted allocates a managed ephemeral directory)
         #[arg(long, value_name = "DIR", conflicts_with = "url")]
         dir: Option<String>,
-        /// Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>)
+        /// Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>), or page URL when opening a native surface app
         #[arg(long, value_name = "LOCAL_URL", conflicts_with = "dir")]
         url: Option<String>,
         /// Local directory to watch for live refresh of a --url app (resolved to an absolute path; requires --url)
@@ -65,11 +90,11 @@ pub enum AppAction {
         #[arg(long, value_name = "FILE", conflicts_with = "url")]
         entry: Option<String>,
         /// Required short description of the app (1..=240 chars)
-        #[arg(long, value_name = "DESC")]
-        description: String,
+        #[arg(long, value_name = "DESC", required_unless_present = "app")]
+        description: Option<String>,
         /// Required icon key (e.g. box, gamepad, monitor, sparkles, layout)
-        #[arg(long, value_name = "ICON")]
-        icon: String,
+        #[arg(long, value_name = "ICON", required_unless_present = "app")]
+        icon: Option<String>,
         /// Owning app scope (tab, team, or general; defaults to caller's tab for agents)
         #[arg(long, value_enum, value_name = "SCOPE")]
         scope: Option<AppScopeArg>,
@@ -128,6 +153,9 @@ pub enum AppAction {
     Launch {
         /// Saved Workspace App slug
         slug: String,
+        /// Optional page URL to open when launching a native surface app (e.g. browser)
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
         /// Target app scope (tab, team, or general)
         #[arg(long, value_enum, value_name = "SCOPE")]
         scope: Option<AppScopeArg>,

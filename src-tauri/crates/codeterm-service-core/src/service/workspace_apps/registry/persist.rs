@@ -569,6 +569,15 @@ impl WorkspaceAppsRegistry {
                         None,
                     )
                 }
+                WorkspaceAppSource::Surface { .. } => {
+                    drop_unrestorable_row(
+                        svc,
+                        &storage,
+                        &row.app_id,
+                        "native surface apps are restored via their surface tab",
+                    );
+                    continue;
+                }
             };
 
             let (source, serve_url, ephemeral_dir, app_dir_opt, fallback_base) = resolved_source;

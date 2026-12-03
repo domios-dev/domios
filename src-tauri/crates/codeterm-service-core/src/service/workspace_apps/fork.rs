@@ -11,6 +11,7 @@ use super::registry::{
 };
 use super::scope;
 use super::store;
+use super::surface_apps;
 use super::types::{
     AppBackendSpec, AppForkProvenance, AppScope, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse,
     LaunchWorkspaceAppRequest, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
@@ -57,6 +58,7 @@ fn slug_exists(svc: &ServiceContext, slug: &str) -> bool {
     builtin_apps::is_builtin_slug(slug)
         || core_apps::is_core_slug(slug)
         || plugin_apps::find_plugin_app_by_slug(svc, slug).is_some()
+        || surface_apps::find_surface_app_by_slug(svc, slug).is_some()
         || store::load_saved_app_by_slug(&svc.agent_pad_data_dir, slug, None).is_ok()
 }
 
@@ -368,6 +370,12 @@ impl WorkspaceAppsRegistry {
                 req.slug
             )));
         }
+        if let Some(entry) = surface_apps::find_surface_app_by_slug(svc, &req.slug) {
+            return Err(surface_apps::unsupported_surface_verb_error(
+                &entry.plugin_id,
+                &entry.saved.slug,
+            ));
+        }
 
         let source_saved = match core_apps::find_core_app_by_slug(svc, &req.slug) {
             Some(saved) => saved,
@@ -565,10 +573,11 @@ impl WorkspaceAppsRegistry {
                 svc,
                 caller_tab_id,
                 LaunchWorkspaceAppRequest {
-                    workspace_id:
-                        (!target.workspace_id.is_empty()).then_some(target.workspace_id.clone()),
+                    workspace_id: (!target.workspace_id.is_empty())
+                        .then_some(target.workspace_id.clone()),
                     scope: Some(target.scope),
                     slug: new_slug,
+                    url: None,
                 },
                 api_port,
             )?)

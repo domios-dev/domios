@@ -5,6 +5,7 @@ import { peerEventRail } from "../../lib/peerEventRail";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
 import {
   parseAppAlreadyRunningError,
+  surfaceTabIdFromAppId,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
@@ -348,6 +349,14 @@ export function StoreAppsTab({
 
   const openInstance = useCallback(
     (workspaceId: string, appId: string) => {
+      const surfaceTabId = surfaceTabIdFromAppId(appId);
+      if (surfaceTabId) {
+        if (!explicitPeerId) {
+          void muxActions?.selectTabByTab(workspaceId, surfaceTabId);
+        }
+        workspaceAppsSelectionStore.openApp(workspaceId, appId, explicitPeerId);
+        return;
+      }
       if (!explicitPeerId && workspaceId) muxActions?.setActiveWorkspace(workspaceId);
       workspaceAppsSelectionStore.openApp(workspaceId, appId, explicitPeerId);
     },
@@ -544,6 +553,7 @@ export function StoreAppsTab({
   );
 
   const installTargets = useMemo(() => {
+    if (selected?.source.kind === "surface") return [];
     const generalWs = mux.workspaces.find((ws) => ws.protected);
     const targets: Array<{ key: string; kind: "general" | "team"; teamId?: string; workspaceId: string; label: string }> = [
       {

@@ -412,6 +412,7 @@ fn manifest_when_cli_skill_round_trip_through_save_hot_upgrade_launch_and_capabi
                     tab_id: tab_a.clone(),
                 }),
                 slug: "video-studio".into(),
+                url: None,
             },
             7686,
         )
@@ -432,4 +433,29 @@ fn manifest_when_cli_skill_round_trip_through_save_hot_upgrade_launch_and_capabi
         },
     );
     assert!(matches!(bad, Err(WorkspaceAppError::BadRequest(_))));
+}
+
+#[test]
+fn surface_app_projects_open_command_and_no_fork_hint() {
+    let mut browser = saved_fixture("browser", AppScope::General, vec![AppScope::General]);
+    browser.bundled_by_plugin = Some("browser".into());
+    browser.source = WorkspaceAppSource::Surface {
+        plugin_id: "browser".into(),
+        surface_id: "browser".into(),
+        tab_id: None,
+    };
+    let entries = project_capability_apps(
+        &[browser],
+        &[ActiveAppRef {
+            app_id: "surface:tab-9".into(),
+            slug: "browser".into(),
+            scope: AppScope::General,
+        }],
+        &CallerScopeVisibility::Owner,
+    );
+    assert_eq!(entries.len(), 1);
+    assert!(!entries[0].editable);
+    assert_eq!(entries[0].fork_hint, None);
+    assert_eq!(entries[0].launch, "domios app open browser [--url <url>]");
+    assert_eq!(entries[0].running, vec!["surface:tab-9"]);
 }

@@ -17,6 +17,7 @@ use super::core_prompt::CoreAppPromptEntry;
 use super::plugin_apps;
 use super::scope;
 use super::store;
+use super::surface_apps;
 use super::types::{
     AppCliSpec, AppScope, CoreAppAudience, SavedWorkspaceApp, WorkspaceAppError,
     WorkspaceAppSource, WORKSPACE_APP_PROTOCOL_VERSION,
@@ -353,6 +354,23 @@ pub fn forbid_protected_mutation(
             message,
         });
     }
+    if let Some(entry) = surface_apps::find_surface_app_by_slug(svc, slug) {
+        let message = if verb == "overwrite" {
+            format!(
+                "App '{slug}' is a native surface provided by plugin '{}' and is read-only.",
+                entry.plugin_display_name
+            )
+        } else {
+            format!(
+                "Cannot {verb} a native surface app provided by installed plugin '{}'",
+                entry.plugin_display_name
+            )
+        };
+        return Err(WorkspaceAppError::AppBundledWithPlugin {
+            bundled_by_plugin: entry.plugin_id,
+            message,
+        });
+    }
     Ok(())
 }
 
@@ -414,16 +432,19 @@ pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
     let builtin_saved = builtin_apps::list_builtin_saved_apps(svc);
     let core_saved = list_core_saved_apps(svc);
     let plugin_saved = plugin_apps::list_plugin_saved_apps(svc);
+    let surface_saved = surface_apps::list_surface_saved_apps(svc);
     let reserved_slugs: HashSet<&str> = builtin_saved
         .iter()
         .chain(core_saved.iter())
         .chain(plugin_saved.iter())
+        .chain(surface_saved.iter())
         .map(|app| app.slug.as_str())
         .collect();
     let mut combined: Vec<SavedWorkspaceApp> = store::list_all_saved_apps(&svc.agent_pad_data_dir)
         .into_iter()
         .filter(|app| !reserved_slugs.contains(app.slug.as_str()))
         .collect();
+    combined.extend(surface_saved);
     combined.extend(plugin_saved);
     combined.extend(core_saved);
     combined.extend(builtin_saved);

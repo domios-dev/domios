@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use super::core_apps;
 use super::registry::WorkspaceAppsRegistry;
+use super::surface_apps;
 use super::types::{
     AppScope, CapabilityAppEntry, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
 };
@@ -97,8 +98,15 @@ pub fn project_capability_apps(
         let is_bundled = app.bundled_by_team.is_some() || app.bundled_by_plugin.is_some();
         let is_builtin = matches!(app.source, WorkspaceAppSource::Builtin { .. });
         let is_core = app.core || matches!(app.source, WorkspaceAppSource::Core { .. });
-        let editable = !is_bundled && !is_builtin && !is_core;
-        let fork_hint = (is_bundled || is_core).then(|| format!("domios app fork {}", app.slug));
+        let is_surface = matches!(app.source, WorkspaceAppSource::Surface { .. });
+        let editable = !is_bundled && !is_builtin && !is_core && !is_surface;
+        let fork_hint =
+            ((is_bundled || is_core) && !is_surface).then(|| format!("domios app fork {}", app.slug));
+        let launch = if is_surface {
+            format!("domios app open {} [--url <url>]", app.slug)
+        } else {
+            format!("domios app launch {} --scope team|general|tab", app.slug)
+        };
         entries.push(CapabilityAppEntry {
             slug: app.slug.clone(),
             title: app.title.clone(),
@@ -113,7 +121,7 @@ pub fn project_capability_apps(
             editable,
             fork_hint,
             forked_from: app.forked_from.clone(),
-            launch: format!("domios app launch {} --scope team|general|tab", app.slug),
+            launch,
         });
     }
     entries.sort_by(|a, b| a.slug.cmp(&b.slug));
@@ -142,7 +150,7 @@ impl WorkspaceAppsRegistry {
             }
         };
 
-        let active_refs: Vec<ActiveAppRef> = {
+        let mut active_refs: Vec<ActiveAppRef> = {
             let guard = self.inner.lock();
             guard
                 .order
@@ -158,6 +166,15 @@ impl WorkspaceAppsRegistry {
                 })
                 .collect()
         };
+        for inst in surface_apps::list_active_surface_apps(svc) {
+            if let Some(slug) = inst.slug {
+                active_refs.push(ActiveAppRef {
+                    app_id: inst.app_id,
+                    slug,
+                    scope: inst.scope,
+                });
+            }
+        }
 
         let combined_saved = core_apps::collect_all_saved_apps(svc);
 

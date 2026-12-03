@@ -174,7 +174,33 @@ export type WorkspaceAppSource =
   | { kind: "url"; url: string; watch_path?: string }
   | { kind: "backend" }
   | { kind: "builtin"; id: string }
-  | { kind: "core"; slug: string; entry?: string };
+  | { kind: "core"; slug: string; entry?: string }
+  | { kind: "surface"; plugin_id: string; surface_id: string; tab_id?: string | null };
+
+export const SURFACE_APP_ID_PREFIX = "surface:";
+
+export function isSurfaceWorkspaceApp(
+  app: { source?: WorkspaceAppSource | null } | null | undefined,
+): boolean {
+  return app?.source?.kind === "surface";
+}
+
+export function surfaceTabIdFromAppId(appId: string | null | undefined): string | null {
+  if (!appId || !appId.startsWith(SURFACE_APP_ID_PREFIX)) return null;
+  const tabId = appId.slice(SURFACE_APP_ID_PREFIX.length).trim();
+  return tabId.length > 0 ? tabId : null;
+}
+
+export function surfaceTabIdOfApp(
+  app: { app_id?: string; source?: WorkspaceAppSource | null } | null | undefined,
+): string | null {
+  if (!app) return null;
+  if (app.source?.kind === "surface") {
+    const explicit = app.source.tab_id?.trim();
+    if (explicit) return explicit;
+  }
+  return surfaceTabIdFromAppId(app.app_id);
+}
 
 export interface AppBackendSpec {
   command: string;

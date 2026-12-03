@@ -186,6 +186,7 @@ fn core_apps_catalog_launch_all_scopes_and_live_transcript_preserved() {
                     tab_id: team_tab.clone(),
                 }),
                 slug: "canvas".into(),
+                url: None,
             },
             0,
         )
@@ -208,6 +209,7 @@ fn core_apps_catalog_launch_all_scopes_and_live_transcript_preserved() {
                     team_id: team_id.clone(),
                 }),
                 slug: "canvas".into(),
+                url: None,
             },
             0,
         )
@@ -223,6 +225,7 @@ fn core_apps_catalog_launch_all_scopes_and_live_transcript_preserved() {
                 workspace_id: None,
                 scope: Some(AppScope::General),
                 slug: "canvas".into(),
+                url: None,
             },
             0,
         )
@@ -245,6 +248,7 @@ fn core_apps_catalog_launch_all_scopes_and_live_transcript_preserved() {
                 workspace_id: None,
                 scope: Some(AppScope::General),
                 slug: LIVE_TRANSCRIPT_SLUG.into(),
+                url: None,
             },
             0,
         )

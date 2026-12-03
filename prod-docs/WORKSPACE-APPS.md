@@ -17,6 +17,7 @@ domios app list
 domios app list --all --json
 domios app list --scope team --team <TEAM_ID> --json
 domios app list --scope general
+domios app open browser --url https://example.com
 domios app open --title "3D Viewer" --icon box --description "Interactive glTF inspector"
 domios app open --title "Standup Board" --icon users --description "Live team standup tracker" --scope team --open-handle checkin --open-handle todo_done
 domios app open --title "Editor" --icon code --description "Project file editor" --dir ./app --entry index.html --save --slug editor
@@ -71,6 +72,7 @@ Quick zero-boilerplate flow when building a fresh app:
   - When `node_modules` is stripped from a managed-backend Node app, Domios infers `npm ci --omit=dev --ignore-scripts` (or `npm install --omit=dev --ignore-scripts` without a lockfile) so postinstall hooks never run silently; when `.venv`/`venv` is stripped alongside `requirements.txt`, Domios infers cross-platform `.venv` creation and `pip install -r requirements.txt` inside `.venv`. Binary assets require `--format team` or `--format folder`; plugin-bundled and `--url` apps are excluded.
   - At Team Start, preview collapses all `apps/<dir>/*` files into one `app:<slug>` row showing exact `setup` and/or `backend` commands and requires owner consent (`new_grants`) before running any host command. Each opted-in app stages its files, runs any `setup` inside staging (with `CODETERM_*` env vars stripped, bounded pipe draining, and full process-tree termination on timeout) before swapping into the catalog so a failed `setup` never harms a previous working install, and disambiguates its slug to `<slug>-<team_short>` if `<slug>` is already owned by another user or Team. Closing the Team cleans up unshared Team-bundled apps.
   - Apps bundled by an installed plugin (`plugin.json` `"apps": [...]`) register automatically in the catalog with default `general` scope (`GENERAL > APPS`), can be launched by slug into `general`, `team`, or `tab` scope, cannot be deleted separately (`403 app_bundled_with_plugin`), and close automatically when their plugin is uninstalled.
+  - Native surfaces declared by installed plugins (such as `browser` in `plugins/browser/plugin.json` `capabilities.surfaces[]`) also project automatically into the catalog (`source.kind = "surface"`) and appear in `domios app list`, `domios capabilities`, `GENERAL > APPS`, and `Store > Apps`. Open or navigate one in a single step with `domios app open <SLUG> [--url <URL>]` (or `domios app launch <SLUG> [--url <URL>]`), inspect live state with `domios app state surface:<TAB_ID>`, and close it with `domios app close surface:<TAB_ID>`. Calling `domios app open <SLUG>` without custom-app creation flags launches any registered catalog app directly.
 - **Loopback URLs (`--url`):** Only `http://127.0.0.1:<port>` or `http://localhost:<port>` are accepted. Domios's own API ports are strictly refused.
 
 ## Shareable `.domapp` and `.dompl` packages (`domios.package/1`)
@@ -210,4 +212,4 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 </html>
 ```
 
-<!-- revision: 15 -->
+<!-- revision: 16 -->
