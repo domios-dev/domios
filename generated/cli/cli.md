@@ -553,6 +553,12 @@ Print the bundled SKILL.md documentation for an installed Workspace App (core, b
 
 - `<slug>` — Installed Workspace App slug
 
+#### `domios app embeds`
+
+List declared chat embed views and parameter schemas for an installed Workspace App
+
+- `<slug>` — Installed Workspace App slug
+
 #### `domios app export`
 
 Export a saved, core, or bundled Workspace App to a portable .domapp archive
@@ -602,6 +608,15 @@ Preview or import a portable .domapp Workspace App package
 - `--workspace` — Optional workspace ID
 - `--yes` — Confirm and install the package (agents cannot use --yes when host commands require owner consent)
 
+#### `domios app inspect`
+
+Inspect a running Workspace App's live UI as a bounded accessibility outline (read-only)
+
+- `<app>` — Running app ID (e.g. app_1a2b3c4d) or unambiguous running app slug (e.g. canvas)
+- `--depth` — Maximum expanded tree depth (1..=20, default: 6)
+- `--max-lines` — Maximum outline lines / node budget (1..=500, default: 120)
+- `--within` — Scope snapshot to a subtree matching data-agent-id (e.g. slot-S03) or role:name (e.g. region:Timeline)
+
 #### `domios app install`
 
 Install a saved Workspace App from the global catalog into a tab, team, or general scope
@@ -619,6 +634,7 @@ Launch a saved Workspace App by slug into a tab, team, or general scope
 - `<slug>` — Saved Workspace App slug
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--url` — Optional page URL to open when launching a native surface app (e.g. browser)
 - `--workspace` — Optional workspace ID
 
 #### `domios app list`
@@ -640,8 +656,9 @@ Show recent stdout/stderr logs captured from a running Workspace App's managed b
 
 #### `domios app open`
 
-Open an ephemeral or saved Workspace App from a directory or local URL
+Open a registered Workspace App by slug (e.g. `browser`), or open a new app from a directory or local URL
 
+- `<app>` — Optional registered Workspace App slug to open directly (e.g. browser)
 - `--backend-arg` — Argument passed to the managed backend command (repeatable; requires --backend-cmd)
 - `--backend-cmd` — Command executable for a managed local app backend supervised by Domios (conflicts with --url)
 - `--backend-health` — Optional HTTP readiness probe path on the managed backend (e.g. /api/health; requires --backend-cmd)
@@ -654,6 +671,7 @@ Open an ephemeral or saved Workspace App from a directory or local URL
 - `--entry` — HTML entry file inside the app directory (default: index.html)
 - `--icon` — Required icon key (e.g. box, gamepad, monitor, sparkles, layout)
 - `--open-handle` — Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)
+- `--opens` — Object kind this app can open via deep links (e.g. audio-project, board; repeatable)
 - `--save` — Persist the app into the global saved Apps catalog immediately
 - `--scope` — Owning app scope (tab, team, or general; defaults to caller's tab for agents)
 - `--skill` — Optional mem skill slug teaching agents how to drive this app (e.g. video-studio)
@@ -661,10 +679,23 @@ Open an ephemeral or saved Workspace App from a directory or local URL
 - `--tab` — Tab ID when --scope tab (defaults to the calling tab)
 - `--team` — Team ID when --scope team (defaults to the calling tab's team)
 - `--title` — Display title shown in the sidebar and app header
-- `--url` — Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>)
+- `--url` — Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>), or page URL when opening a native surface app
 - `--watch-path` — Local directory to watch for live refresh of a --url app (resolved to an absolute path; requires --url)
 - `--when` — Trigger phrase describing when agents should use this app (repeatable)
 - `--workspace` — Optional owning workspace ID (defaults to the resolved scope's workspace)
+
+#### `domios app open-link`
+
+Open or focus an installed Workspace App in scope on a specific object (delivers { object, payload } on the 'open' handle)
+
+- `--handle` — Optional target handle name (defaults to 'open')
+- `--object` — Target object identifier delivered to the app
+- `--payload` — Optional JSON payload delivered alongside the object
+- `--scope` — Target app scope (tab, team, or general)
+- `<slug>` — Installed Workspace App slug to open or focus
+- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
+- `--team` — Team ID when --scope team (defaults to the calling tab's team)
+- `--workspace` — Optional workspace ID
 
 #### `domios app post`
 
@@ -696,6 +727,7 @@ Save a running ephemeral Workspace App into the persistent global Apps catalog
 - `--description` — Optional description override
 - `--icon` — Optional icon override
 - `--open-handle` — Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)
+- `--opens` — Object kinds this app can open via deep links (repeatable; omitted keeps existing)
 - `--skill` — Mem skill slug teaching agents how to drive this app (omitted keeps existing)
 - `--slug` — Optional slug override ([a-z0-9-])
 - `--title` — Optional display title override
@@ -1132,6 +1164,20 @@ Update an item's title or content on a Canvas board
 - `--revision` — Expected board revision (omit to fetch current revision first)
 - `--src` — Updated absolute file path for src-backed items
 - `--title` — Updated item title
+
+#### `domios canvas view`
+
+Render a spatial text map of a Canvas board with detail levels and windowing
+
+- `--around` — Frame a square window centered on an item ID
+- `<board_id>` — Target Canvas board ID
+- `--detail` — Detail level: overview (regions), layout (grid + legend), or full (content + owner + revision)
+- `--expand` — Expand a merged cluster ID (for example c1) into its bounding window
+- `--max-lines` — Strict maximum output lines (default: 60, minimum: 12); degrades detail instead of silent truncation
+- `--page` — 1-based spatial page index for exact disjoint pagination across items
+- `--radius` — Radius in canvas pixels around --around item (default: 800)
+- `--rect` — Explicit world rectangle window as X,Y,W,H (negative X/Y allowed)
+- `--region` — Frame a named region (matches region ID or case-insensitive name)
 
 #### `domios capabilities`
 
@@ -4059,7 +4105,7 @@ Create a masked owner input request for a closed consumer (never accepts a value
 - `--reason` — Short human-readable reason shown on the owner's masked card
 - `--session-id` — Optional agent session id binding (provider-login:<tab>)
 - `--tab` — Optional target tab id (provider-key:<provider>)
-- `--target` — Explicit consumer: vault:<NAME>, provider-login:<tab>, or provider-key:<provider>
+- `--target` — Explicit consumer: vault:<NAME>, provider-login:<tab>, provider-key:<provider>, or plugin-input:<plugin-id>:<slot>
 - `--ttl-secs` — Request lifetime in seconds (30..=900, default 300)
 
 #### `domios secret status`

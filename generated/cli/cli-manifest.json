@@ -2414,6 +2414,24 @@
           "subcommands": []
         },
         {
+          "name": "embeds",
+          "about": "List declared chat embed views and parameter schemas for an installed Workspace App",
+          "aliases": [],
+          "args": [
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Installed Workspace App slug",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "export",
           "about": "Export a saved, core, or bundled Workspace App to a portable .domapp archive",
           "aliases": [],
@@ -2702,6 +2720,54 @@
           "subcommands": []
         },
         {
+          "name": "inspect",
+          "about": "Inspect a running Workspace App's live UI as a bounded accessibility outline (read-only)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "app",
+              "positional": true,
+              "required": true,
+              "value_name": "APP",
+              "possible_values": [],
+              "default": null,
+              "help": "Running app ID (e.g. app_1a2b3c4d) or unambiguous running app slug (e.g. canvas)",
+              "aliases": []
+            },
+            {
+              "name": "depth",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Maximum expanded tree depth (1..=20, default: 6)",
+              "aliases": []
+            },
+            {
+              "name": "max-lines",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Maximum outline lines / node budget (1..=500, default: 120)",
+              "aliases": []
+            },
+            {
+              "name": "within",
+              "positional": false,
+              "required": false,
+              "value_name": "SELECTOR",
+              "possible_values": [],
+              "default": null,
+              "help": "Scope snapshot to a subtree matching data-agent-id (e.g. slot-S03) or role:name (e.g. region:Timeline)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "install",
           "about": "Install a saved Workspace App from the global catalog into a tab, team, or general scope",
           "aliases": [],
@@ -2800,6 +2866,16 @@
               "possible_values": [],
               "default": null,
               "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "url",
+              "positional": false,
+              "required": false,
+              "value_name": "URL",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional page URL to open when launching a native surface app (e.g. browser)",
               "aliases": []
             },
             {
@@ -2907,9 +2983,19 @@
         },
         {
           "name": "open",
-          "about": "Open an ephemeral or saved Workspace App from a directory or local URL",
+          "about": "Open a registered Workspace App by slug (e.g. `browser`), or open a new app from a directory or local URL",
           "aliases": [],
           "args": [
+            {
+              "name": "app",
+              "positional": true,
+              "required": false,
+              "value_name": "APP_SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional registered Workspace App slug to open directly (e.g. browser)",
+              "aliases": []
+            },
             {
               "name": "backend-arg",
               "positional": false,
@@ -2983,7 +3069,7 @@
             {
               "name": "description",
               "positional": false,
-              "required": true,
+              "required": false,
               "value_name": "DESC",
               "possible_values": [],
               "default": null,
@@ -3013,7 +3099,7 @@
             {
               "name": "icon",
               "positional": false,
-              "required": true,
+              "required": false,
               "value_name": "ICON",
               "possible_values": [],
               "default": null,
@@ -3028,6 +3114,16 @@
               "possible_values": [],
               "default": null,
               "help": "Declare an open handle name (or '*') that other tabs in the same workspace may post to (repeatable)",
+              "aliases": []
+            },
+            {
+              "name": "opens",
+              "positional": false,
+              "required": false,
+              "value_name": "KIND",
+              "possible_values": [],
+              "default": null,
+              "help": "Object kind this app can open via deep links (e.g. audio-project, board; repeatable)",
               "aliases": []
             },
             {
@@ -3097,7 +3193,7 @@
             {
               "name": "title",
               "positional": false,
-              "required": true,
+              "required": false,
               "value_name": "TITLE",
               "possible_values": [],
               "default": null,
@@ -3111,7 +3207,7 @@
               "value_name": "LOCAL_URL",
               "possible_values": [],
               "default": null,
-              "help": "Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>)",
+              "help": "Local loopback dev server URL (http://127.0.0.1:<port> or http://localhost:<port>), or page URL when opening a native surface app",
               "aliases": []
             },
             {
@@ -3142,6 +3238,98 @@
               "possible_values": [],
               "default": null,
               "help": "Optional owning workspace ID (defaults to the resolved scope's workspace)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "open-link",
+          "about": "Open or focus an installed Workspace App in scope on a specific object (delivers { object, payload } on the 'open' handle)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "handle",
+              "positional": false,
+              "required": false,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional target handle name (defaults to 'open')",
+              "aliases": []
+            },
+            {
+              "name": "object",
+              "positional": false,
+              "required": true,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target object identifier delivered to the app",
+              "aliases": []
+            },
+            {
+              "name": "payload",
+              "positional": false,
+              "required": false,
+              "value_name": "JSON",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional JSON payload delivered alongside the object",
+              "aliases": []
+            },
+            {
+              "name": "scope",
+              "positional": false,
+              "required": false,
+              "value_name": "SCOPE",
+              "possible_values": [
+                "tab",
+                "team",
+                "general"
+              ],
+              "default": null,
+              "help": "Target app scope (tab, team, or general)",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Installed Workspace App slug to open or focus",
+              "aliases": []
+            },
+            {
+              "name": "tab",
+              "positional": false,
+              "required": false,
+              "value_name": "TAB_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Tab ID when --scope tab (defaults to the calling tab)",
+              "aliases": []
+            },
+            {
+              "name": "team",
+              "positional": false,
+              "required": false,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID when --scope team (defaults to the calling tab's team)",
+              "aliases": []
+            },
+            {
+              "name": "workspace",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Optional workspace ID",
               "aliases": []
             }
           ],
@@ -3284,6 +3472,16 @@
               "possible_values": [],
               "default": null,
               "help": "Optional open handle names (or '*') to persist (repeatable; omitted keeps current open handles)",
+              "aliases": []
+            },
+            {
+              "name": "opens",
+              "positional": false,
+              "required": false,
+              "value_name": "KIND",
+              "possible_values": [],
+              "default": null,
+              "help": "Object kinds this app can open via deep links (repeatable; omitted keeps existing)",
               "aliases": []
             },
             {
@@ -5358,6 +5556,108 @@
               "possible_values": [],
               "default": null,
               "help": "Updated item title",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "view",
+          "about": "Render a spatial text map of a Canvas board with detail levels and windowing",
+          "aliases": [],
+          "args": [
+            {
+              "name": "around",
+              "positional": false,
+              "required": false,
+              "value_name": "ITEM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Frame a square window centered on an item ID",
+              "aliases": []
+            },
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "detail",
+              "positional": false,
+              "required": false,
+              "value_name": "LEVEL",
+              "possible_values": [
+                "overview",
+                "layout",
+                "full"
+              ],
+              "default": "layout",
+              "help": "Detail level: overview (regions), layout (grid + legend), or full (content + owner + revision)",
+              "aliases": []
+            },
+            {
+              "name": "expand",
+              "positional": false,
+              "required": false,
+              "value_name": "CLUSTER_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Expand a merged cluster ID (for example c1) into its bounding window",
+              "aliases": []
+            },
+            {
+              "name": "max-lines",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": "60",
+              "help": "Strict maximum output lines (default: 60, minimum: 12); degrades detail instead of silent truncation",
+              "aliases": []
+            },
+            {
+              "name": "page",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "1-based spatial page index for exact disjoint pagination across items",
+              "aliases": []
+            },
+            {
+              "name": "radius",
+              "positional": false,
+              "required": false,
+              "value_name": "PX",
+              "possible_values": [],
+              "default": null,
+              "help": "Radius in canvas pixels around --around item (default: 800)",
+              "aliases": []
+            },
+            {
+              "name": "rect",
+              "positional": false,
+              "required": false,
+              "value_name": "X,Y,W,H",
+              "possible_values": [],
+              "default": null,
+              "help": "Explicit world rectangle window as X,Y,W,H (negative X/Y allowed)",
+              "aliases": []
+            },
+            {
+              "name": "region",
+              "positional": false,
+              "required": false,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Frame a named region (matches region ID or case-insensitive name)",
               "aliases": []
             }
           ],
@@ -19156,7 +19456,7 @@
               "value_name": "TARGET",
               "possible_values": [],
               "default": null,
-              "help": "Explicit consumer: vault:<NAME>, provider-login:<tab>, or provider-key:<provider>",
+              "help": "Explicit consumer: vault:<NAME>, provider-login:<tab>, provider-key:<provider>, or plugin-input:<plugin-id>:<slot>",
               "aliases": []
             },
             {
