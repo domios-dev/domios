@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use crate::locator::HostOs;
+use crate::locator::{BrowserFamily, HostOs};
 
 pub const OWNERSHIP_FLAG: &str = "--codeterm-owned-browser";
 
@@ -76,6 +76,17 @@ pub struct LaunchSpec<'a> {
     pub height: u32,
     pub initial_url: &'a str,
     pub user_agent: Option<&'a str>,
+    pub os: HostOs,
+    pub family: BrowserFamily,
+}
+
+/// Flags only one browser on one host needs.
+pub fn host_flags(os: HostOs, family: BrowserFamily) -> &'static [&'static str] {
+    match (os, family) {
+        // Edge under a compatibility layer relaunches itself and the launched process exits 0.
+        (HostOs::Windows, BrowserFamily::Edge) => &["--edge-skip-compat-layer-relaunch"],
+        _ => &[],
+    }
 }
 
 pub fn launch_args(spec: &LaunchSpec<'_>) -> Vec<String> {
@@ -98,6 +109,11 @@ pub fn launch_args(spec: &LaunchSpec<'_>) -> Vec<String> {
         // Screencast frames cap at the native density; emulated viewer DPRs up to the max render crisply.
         format!("--force-device-scale-factor={}", crate::viewport::MAX_DPR),
     ];
+    args.extend(
+        host_flags(spec.os, spec.family)
+            .iter()
+            .map(|flag| flag.to_string()),
+    );
     if let Some(user_agent) = spec.user_agent.filter(|ua| !ua.is_empty()) {
         // Page-level overrides never reach service workers, so the browser itself must name Chrome.
         args.push(format!("--user-agent={user_agent}"));

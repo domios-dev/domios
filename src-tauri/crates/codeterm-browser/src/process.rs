@@ -2,11 +2,15 @@ use super::launch::{validate_loopback_endpoint, DevToolsListener};
 use std::future::Future;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 
+pub mod readiness;
+mod startup;
 pub mod termination;
 
 #[cfg(target_os = "macos")]
@@ -183,6 +187,8 @@ impl BrowserProcess {
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0);
+        // Watching starts before launch so the port file cannot be published unseen.
+        let port = startup::watch_port_file(args, deadline);
         let started = Instant::now();
         let mut child = command.spawn().map_err(|error| {
             SpawnError::before_launch(format!(
@@ -221,7 +227,11 @@ impl BrowserProcess {
         tokio::spawn(drain_output(stderr, stdout, ready_tx));
         let (exit_tx, exit_rx) = watch::channel(None);
         let (kill_tx, kill_rx) = watch::channel(false);
-        tokio::spawn(supervise(child, tree, kill_rx, exit_tx));
+        let startup = Arc::new(Startup {
+            port_watched: port.is_some(),
+            ..Startup::default()
+        });
+        tokio::spawn(supervise(child, tree, kill_rx, exit_tx, startup.clone()));
         let mut process = Self {
             pid,
             endpoint: String::new(),
@@ -230,15 +240,26 @@ impl BrowserProcess {
             kill: kill_tx,
         };
         match process
-            .await_devtools(ready_rx, started + deadline, deadline)
+            .await_devtools(ready_rx, port, started + deadline, deadline)
             .await
         {
-            Ok(endpoint) => process.endpoint = endpoint,
-            Err(cause) => {
+            Ok(endpoint) => {
+                startup.ready.store(true, Ordering::Release);
+                process.endpoint = endpoint;
+            }
+            Err(mut cause) => {
                 process.kill();
                 let exited = process
                     .wait_exit_until(Instant::now() + KILL_DEADLINE)
                     .await;
+                if let (SpawnFailure::ExitedBeforeDevTools { output, .. }, Some(report)) =
+                    (&mut cause, startup.relaunch.get())
+                {
+                    if !output.is_empty() {
+                        output.push_str(" | ");
+                    }
+                    output.push_str(report);
+                }
                 return Err(SpawnError {
                     cause,
                     process_may_be_running: exited.is_none(),
@@ -252,10 +273,12 @@ impl BrowserProcess {
     async fn await_devtools(
         &self,
         ready: oneshot::Receiver<Result<String, String>>,
+        port: Option<startup::PortWatch>,
         until: Instant,
         deadline: Duration,
     ) -> Result<String, SpawnFailure> {
-        let (failure, exit) = match tokio::time::timeout_at(until, ready).await {
+        let signal = startup::startup_signal(ready, port, self.exit_watch(), until);
+        let (failure, exit) = match tokio::time::timeout_at(until, signal).await {
             Ok(Ok(Ok(endpoint))) => {
                 validate_loopback_endpoint(&endpoint, &["ws"])
                     .map_err(SpawnFailure::InvalidEndpoint)?;
@@ -342,6 +365,13 @@ impl Drop for BrowserProcess {
     }
 }
 
+#[derive(Default)]
+struct Startup {
+    port_watched: bool,
+    ready: AtomicBool,
+    relaunch: OnceLock<String>,
+}
+
 #[cfg(windows)]
 type ProcessTree = codeterm_util::windows_job::Job;
 #[cfg(unix)]
@@ -397,17 +427,43 @@ async fn supervise(
     tree: ProcessTree,
     mut kill: watch::Receiver<bool>,
     exit: watch::Sender<Option<ProcessExit>>,
+    startup: Arc<Startup>,
 ) {
     let kill_requested = async move {
         let _ = kill.wait_for(|kill| *kill).await;
     };
     // Child::wait closes its stdin; the supervisor keeps the pipe alive until exit.
     let _stdin = child.stdin.take();
+    #[cfg(not(windows))]
+    let _ = startup;
     #[cfg(windows)]
     let status = {
-        tokio::select! {
-            _ = kill_requested => {}
-            _ = child.wait() => {}
+        let tree = Arc::new(tree);
+        tokio::pin!(kill_requested);
+        let root = tokio::select! {
+            _ = &mut kill_requested => None,
+            status = child.wait() => status.ok(),
+        };
+        if let Some(root) = root {
+            let awaiting_port = startup.port_watched && !startup.ready.load(Ordering::Acquire);
+            let live = tree.active_processes().unwrap_or(0);
+            if readiness::root_exit(root.code(), awaiting_port, live)
+                == readiness::RootExit::Handoff
+            {
+                // The relaunched browser is a Job member: the tree emptying is its exit.
+                let members = tree.clone();
+                let emptied = tokio::task::spawn_blocking(move || members.wait_until_empty());
+                tokio::select! {
+                    _ = &mut kill_requested => {}
+                    exits = emptied => match exits {
+                        Ok(Ok(exits)) => {
+                            let _ = startup.relaunch.set(readiness::relaunch_report(&exits));
+                        }
+                        Ok(Err(error)) => log::warn!("[browser-process] relaunch wait failed: {error}"),
+                        Err(error) => log::warn!("[browser-process] relaunch wait failed: {error}"),
+                    },
+                }
+            }
         }
         let reaped =
             tokio::task::spawn_blocking(move || tree.terminate_and_wait(KILL_DEADLINE)).await;
