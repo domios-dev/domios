@@ -66,7 +66,7 @@ domios canvas export brd_1a2b3c4d --out /abs/landing-review.canvas.json
 
 Use the **read → act-by-id → read** loop when coordinating multi-agent boards: start with `domios canvas view <BOARD_ID> --detail overview`, zoom in with `--region <NAME>`, `--around <ITEM_ID>`, `--rect X,Y,W,H`, `--page N`, or `--expand c1`, act on your own items directly by their printed `ITEM_ID` (or ask the region owner shown in `OWNER` to move/update theirs — foreign regions still return `403`), and re-run `domios canvas view` to verify `PROBLEMS: none`.
 
-Embed the exported snapshot in chat with `<ds-canvas src="/abs/landing-review.canvas.json" />`.
+To show a board in chat, embed it live with `<ds-app app="canvas" view="board" params='{"boardId":"brd_1a2b3c4d"}' />` (optional `"region"`), or embed the exported read-only snapshot with `<ds-canvas src="/abs/landing-review.canvas.json" />`.
 
 ## 6. Data model essentials
 

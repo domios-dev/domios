@@ -20,9 +20,10 @@ If `domios --version` differs from this marker, trust `domios docs`.
 
 ## Apps (`domios capabilities` lists them)
 
-- Canvas boards: `domios canvas` (`--help`, `domios docs CANVAS`); `--open` / `canvas open` reuses one app per scope.
+- Canvas boards: `domios canvas` (`domios app docs canvas`); `--open` / `canvas open` reuses one app per scope.
 - Web pages: `domios app open browser --url URL`, then `domios plugin browser` (`domios docs BROWSER`).
 - Other apps: `domios app docs <slug>`. An app `cli` not on PATH is a script in its folder: run `node <dir>/bin/<cli>.mjs` (`dir` from `domios app open <slug>`).
+
 ## On-demand documentation
 
 Run `domios <cmd> --help` for flags, or read embedded guides:
