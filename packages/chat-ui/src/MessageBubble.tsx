@@ -4,7 +4,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
+import { isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   ChevronsRight,   // slash-command chip
@@ -428,7 +428,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     const appearanceContext = !effectiveOrigin && message.content.startsWith("Make me a new look for ")
       ? /\n\n<context>\nAppearance Lab · for ([^\n]+)\nInstallation: [^\n]+\nCurrent look: [^\n]*\nSee domios docs APPEARANCE[^\n]*\n<\/context>\s*$/.exec(message.content) : null;
     const rawUserContent = appearanceContext ? message.content.slice(0, appearanceContext.index) : message.content;
+    const segmentedEmbedAction = !effectiveOrigin && message.segments ? parseEmbedActionSegments(message.segments) : null;
     const embedAction = !effectiveOrigin && !message.segments ? parseEmbedActionMessage(rawUserContent) : null;
+    const embedActionMeta = segmentedEmbedAction?.meta ?? embedAction?.meta ?? null;
+    const userSegments = segmentedEmbedAction ? segmentedEmbedAction.segments : message.segments;
     const userContent = embedAction ? embedAction.visibleText : rawUserContent;
     const userAttachments = message.segments ? { text: userContent, images: attachments ?? [], files: [], inline: null, reply: null } : userMessageAttachments(userContent, attachments);
     const renderUserText = (content: string) => {
@@ -470,10 +473,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             onOpen={onJumpToMessage && quotedId ? () => onJumpToMessage(quotedId) : undefined}
           />
         )}
-        {userProgress ?? (message.segments
-        ? <EnvelopeContent segments={message.segments} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} onJumpToMessage={onJumpToMessage} attachmentNames={message.attachmentNames} />
+        {userProgress ?? (userSegments
+        ? <EnvelopeContent segments={userSegments} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} onJumpToMessage={onJumpToMessage} attachmentNames={message.attachmentNames} />
           : <OrderedAttachmentContent content={userContent} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} attachmentNames={message.attachmentNames} />)}
-        {embedAction && <EmbedActionChip meta={embedAction.meta} />}
+        {embedActionMeta && <EmbedActionChip meta={embedActionMeta} />}
       </>
     );
 

@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Tab, Team, Workspace } from "../../lib/types";
 import { Circle, Clock3 } from "lucide-react";
@@ -94,6 +94,7 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
       icon={row.schedule ? <Clock3 size={11} aria-hidden="true" /> : <Circle size={7} fill="currentColor" aria-hidden="true" />}
       onOpen={() => setDrawer({ kind: "service", id: row.resource.id, sourcePeerId: row.resource.source_peer_id ?? row.resource.source_peer })} />
   </li>);
+  const liveTabIds = useMemo(() => new Set(Object.keys(tabs)), [tabs]);
   const generalAgentTabIds = scopeAgentTabIds({ kind: "general" }, tabs);
   return <div className="min-w-0">
     <ScopedAppsSidebarSection
@@ -104,6 +105,7 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
       saved={apps?.saved ?? EMPTY_SAVED_APPS}
       allActive={apps?.allActive ?? apps?.active ?? EMPTY_ACTIVE_APPS}
       scopeTabIds={generalAgentTabIds}
+      liveTabIds={liveTabIds}
       touchMode={touchMode}
       testId="general-apps-section"
     />

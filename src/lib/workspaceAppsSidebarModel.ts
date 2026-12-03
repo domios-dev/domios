@@ -1,5 +1,6 @@
 import {
   isSurfaceWorkspaceApp,
+  surfaceTabIdOfApp,
   type ActiveAppInstance,
   type AppScope,
   type SavedWorkspaceApp,
@@ -108,6 +109,45 @@ export function borrowedSlugsForScope(
   return borrowed;
 }
 
+export function dropClosedSurfaceInstances(
+  active: readonly ActiveAppInstance[],
+  liveTabIds: ReadonlySet<string> | null | undefined,
+): ActiveAppInstance[] {
+  if (!liveTabIds) return [...active];
+  return active.filter((app) => {
+    const surfaceTabId = surfaceTabIdOfApp(app);
+    return !surfaceTabId || liveTabIds.has(surfaceTabId);
+  });
+}
+
+export function findStaleSurfaceAppIds(
+  active: readonly ActiveAppInstance[],
+  liveTabIds: ReadonlySet<string>,
+): string[] {
+  const stale: string[] = [];
+  for (const app of active) {
+    const surfaceTabId = surfaceTabIdOfApp(app);
+    if (surfaceTabId && !liveTabIds.has(surfaceTabId)) stale.push(app.app_id);
+  }
+  return stale;
+}
+
+export function hasUnlistedSurfaceTab(
+  active: readonly ActiveAppInstance[],
+  liveSurfaceTabIds: ReadonlySet<string>,
+): boolean {
+  if (liveSurfaceTabIds.size === 0) return false;
+  const activeSurfaceTabIds = new Set<string>();
+  for (const app of active) {
+    const surfaceTabId = surfaceTabIdOfApp(app);
+    if (surfaceTabId) activeSurfaceTabIds.add(surfaceTabId);
+  }
+  for (const tabId of liveSurfaceTabIds) {
+    if (!activeSurfaceTabIds.has(tabId)) return true;
+  }
+  return false;
+}
+
 export function filterAppsForSidebarScope({
   active,
   saved,
@@ -116,6 +156,7 @@ export function filterAppsForSidebarScope({
   allActive,
   scopeTabIds,
   borrowedSlugs,
+  liveTabIds,
 }: {
   active: readonly ActiveAppInstance[];
   saved: readonly SavedWorkspaceApp[];
@@ -124,12 +165,16 @@ export function filterAppsForSidebarScope({
   allActive?: readonly ActiveAppInstance[];
   scopeTabIds?: ReadonlySet<string> | readonly string[];
   borrowedSlugs?: ReadonlySet<string>;
+  liveTabIds?: ReadonlySet<string>;
 }): { active: ActiveAppInstance[]; saved: SavedWorkspaceApp[] } {
-  const scopedActive = active.filter((app) => sameScope(resolveInstanceScope(app), scope));
+  const effectiveActive = !remote && liveTabIds ? dropClosedSurfaceInstances(active, liveTabIds) : active;
+  const effectiveAllActive =
+    !remote && liveTabIds ? dropClosedSurfaceInstances(allActive ?? active, liveTabIds) : (allActive ?? active);
+  const scopedActive = effectiveActive.filter((app) => sameScope(resolveInstanceScope(app), scope));
   if (remote || !isHomeAppScope(scope)) {
     return { active: scopedActive, saved: [] };
   }
-  const borrowed = borrowedSlugs ?? borrowedSlugsForScope(allActive ?? active, scope, scopeTabIds);
+  const borrowed = borrowedSlugs ?? borrowedSlugsForScope(effectiveAllActive, scope, scopeTabIds);
   const scopedSaved = saved.filter(
     (app) => matchesSavedScope(app, scope) && !borrowed.has(app.slug),
   );

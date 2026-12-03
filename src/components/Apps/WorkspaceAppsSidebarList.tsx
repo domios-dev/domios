@@ -268,6 +268,7 @@ export interface ScopedAppsSidebarSectionProps {
   allActive?: readonly ActiveAppInstance[];
   scopeTabIds?: ReadonlySet<string> | readonly string[];
   borrowedSlugs?: ReadonlySet<string>;
+  liveTabIds?: ReadonlySet<string>;
   touchMode?: boolean;
   testId?: string;
   onOpenApp?: (workspaceId: string, appId: string) => void;
@@ -283,6 +284,7 @@ export function ScopedAppsSidebarSection({
   allActive: allActiveProp,
   scopeTabIds,
   borrowedSlugs,
+  liveTabIds,
   touchMode = false,
   testId = "scoped-apps-section",
   onOpenApp,
@@ -310,6 +312,7 @@ export function ScopedAppsSidebarSection({
       allActive: allActiveProp ?? (controlled ? rawActive : allApps.active),
       scopeTabIds,
       borrowedSlugs,
+      liveTabIds,
     });
   }, [
     controlled,
@@ -322,6 +325,7 @@ export function ScopedAppsSidebarSection({
     allActiveProp,
     scopeTabIds,
     borrowedSlugs,
+    liveTabIds,
   ]);
 
   const items = useMemo(

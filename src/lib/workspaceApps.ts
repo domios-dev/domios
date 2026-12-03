@@ -72,6 +72,7 @@ export {
 } from "./workspaceAppsPending";
 import { workspaceAppsOrderStore } from "./workspaceAppsOrder";
 import { workspaceAppsPendingStore } from "./workspaceAppsPending";
+import { findStaleSurfaceAppIds, hasUnlistedSurfaceTab } from "./workspaceAppsSidebarModel";
 
 const GLOBAL_ENTRY_ID = "__all__";
 
@@ -675,6 +676,15 @@ function removeActiveFromCache(appId: string, peerId?: string | null): string[] 
     }
   }
   return touched;
+}
+
+export function reconcileSurfaceAppsWithTabs(liveTabIds: ReadonlySet<string>, liveSurfaceTabIds?: ReadonlySet<string>): void {
+  const peerKey = currentPeerKey();
+  const staleIds = new Set<string>();
+  for (const entry of entries.values()) if (entry.peerKey === peerKey) for (const id of findStaleSurfaceAppIds(entry.snapshot.active, liveTabIds)) staleIds.add(id);
+  for (const id of staleIds) { removeActiveFromCache(id); workspaceAppsSelectionStore.closeApp(id, null); }
+  const globalEntry = entries.get(entryKey(GLOBAL_ENTRY_ID, peerKey));
+  if (staleIds.size > 0 || (liveSurfaceTabIds && globalEntry?.snapshot.loaded && hasUnlistedSurfaceTab(globalEntry.snapshot.active, liveSurfaceTabIds))) refreshSubscribedEntriesForPeer(peerKey, null);
 }
 
 function refreshTouchedEntries(workspaceId?: string | null, peerId?: string | null): void {

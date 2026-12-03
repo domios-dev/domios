@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { TransportClient } from "./transportClient";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
@@ -222,5 +224,47 @@ describe("nativeBridge", () => {
     unsubscribe();
     expect(unlistenResize).toHaveBeenCalledOnce();
     expect(unlistenFocus).toHaveBeenCalledOnce();
+  });
+
+  it("allows every registered native-shell command in main and detached window capabilities", () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../..");
+    const registrationSrc = readFileSync(
+      path.join(repoRoot, "src-tauri/src/command_registration.rs"),
+      "utf8",
+    );
+    const handlerMatch = /tauri::generate_handler!\[([\s\S]*?)\]/.exec(registrationSrc);
+    expect(handlerMatch).not.toBeNull();
+    const registered = handlerMatch![1]
+      .split(",")
+      .map((entry) => entry.replace(/\/\/[^\n]*/g, "").trim())
+      .filter(Boolean)
+      .map((entry) => entry.split("::").pop()!)
+      .sort();
+
+    const permissionSrc = readFileSync(
+      path.join(repoRoot, "src-tauri/permissions/native-shell.toml"),
+      "utf8",
+    );
+    const allowMatch = /commands\.allow\s*=\s*\[([\s\S]*?)\]/.exec(permissionSrc);
+    expect(allowMatch).not.toBeNull();
+    const allowed = Array.from(allowMatch![1].matchAll(/"([^"]+)"/g), (m) => m[1]).sort();
+
+    expect(registered).toContain("capture_window_region");
+    expect(allowed).toEqual(registered);
+
+    const defaultCap = JSON.parse(
+      readFileSync(path.join(repoRoot, "src-tauri/capabilities/default.json"), "utf8"),
+    ) as { windows?: string[]; permissions?: string[] };
+    expect(defaultCap.windows).toContain("main");
+    expect(defaultCap.permissions).toContain("allow-native-shell");
+
+    const appWindowsSrc = readFileSync(
+      path.join(repoRoot, "src-tauri/src/app_windows.rs"),
+      "utf8",
+    );
+    const detachedCapMatch = /fn detached_window_capability_json[\s\S]*?\n\}/.exec(appWindowsSrc);
+    expect(detachedCapMatch).not.toBeNull();
+    expect(detachedCapMatch![0]).toContain('"allow-native-shell"');
+    expect(detachedCapMatch![0]).toContain('"appwin-*"');
   });
 });

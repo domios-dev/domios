@@ -5,6 +5,7 @@ import {
   formatEmbedActionMessage,
   parseDsBlocks,
   parseEmbedActionMessage,
+  parseEmbedActionSegments,
   serializeDsBlock,
 } from "./index";
 
@@ -139,4 +140,28 @@ test("embed action message format & parse keeps clean human label and structured
   assert.equal(fallbackParsed?.visibleText, "Metrics · sparkline: zoom");
   assert.deepEqual(fallbackParsed?.meta.payload, { window: "24h" });
   assert.equal(parseEmbedActionMessage("Just a normal owner chat message"), null);
+
+  // Segmented messages (as returned by committed Claude threads) strip the footer cleanly.
+  const singleSeg = parseEmbedActionSegments([{ type: "text", text: formatted }]);
+  assert.deepEqual(singleSeg, {
+    segments: [{ type: "text", text: "Approve S03" }],
+    meta: parsed!.meta,
+  });
+
+  const splitSeg = parseEmbedActionSegments([
+    { type: "text", text: "Approve S03" },
+    { type: "text", text: formatted.slice("Approve S03".length) },
+  ]);
+  assert.deepEqual(splitSeg, {
+    segments: [{ type: "text", text: "Approve S03" }],
+    meta: parsed!.meta,
+  });
+
+  const pasteSeg = parseEmbedActionSegments([{ type: "paste", id: "p1", body: formatted }]);
+  assert.deepEqual(pasteSeg, {
+    segments: [{ type: "paste", id: "p1", body: "Approve S03" }],
+    meta: parsed!.meta,
+  });
+
+  assert.equal(parseEmbedActionSegments([{ type: "text", text: "Just a normal owner chat message" }]), null);
 });

@@ -7,6 +7,7 @@ import {
   __resetWorkspaceAppsStoreForTest,
   __seedAllAppsForTest,
   __setWorkspaceAppsClientForTest,
+  reconcileSurfaceAppsWithTabs,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type AppScope,
@@ -418,6 +419,93 @@ describe("Sidebar APPS rows spec behavior", () => {
     expect(host.querySelector('[data-testid="apps-collapse-toggle"]')?.getAttribute("aria-label")).toBe("APPS 1");
     const restoredRow = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"][data-app-slug="office"]');
     expect(restoredRow?.getAttribute("data-state")).toBe("stopped");
+  });
+
+  it("drops a running surface Browser row on tab close so clicking Browser launches a new tab", async () => {
+    const savedBrowser = makeSaved({
+      id: "surface:browser:browser",
+      slug: "browser",
+      title: "Browser",
+      icon: "globe",
+      scope: generalScope,
+      installed_scopes: [generalScope],
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser" },
+    });
+    const runningBrowser = makeActive({
+      app_id: "surface:37f54881",
+      slug: "browser",
+      workspace_id: "ws-gen",
+      title: "Browser",
+      icon: "globe",
+      scope: generalScope,
+      installed_scopes: [generalScope],
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "37f54881" },
+      serve_url: "",
+    });
+    const relaunchedBrowser = makeActive({
+      app_id: "surface:99aabbcc",
+      slug: "browser",
+      workspace_id: "ws-gen",
+      title: "Browser",
+      icon: "globe",
+      scope: generalScope,
+      installed_scopes: [generalScope],
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "99aabbcc" },
+      serve_url: "",
+    });
+
+    let serverActive: ActiveAppInstance[] = [runningBrowser];
+    const listSpy = vi.fn(async () => ({ active: serverActive, saved: [savedBrowser] }));
+    const launchSpy = vi.fn(async () => {
+      serverActive = [relaunchedBrowser];
+      return relaunchedBrowser;
+    });
+    __setWorkspaceAppsClientForTest({ list: listSpy, launch: launchSpy });
+    __seedAllAppsForTest({ active: [runningBrowser], saved: [savedBrowser] });
+    workspaceAppsSelectionStore.openApp("ws-gen", "surface:37f54881");
+
+    const host = await renderNode(
+      <ScopedAppsSidebarSection
+        scope={generalScope}
+        workspaceId="ws-gen"
+        sectionLabel="Apps"
+        testId="general-apps-section"
+      />,
+    );
+
+    let row = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"]');
+    expect(row?.getAttribute("data-app-id")).toBe("surface:37f54881");
+    expect(row?.getAttribute("data-state")).toBe("running");
+
+    // Closing the browser tab removes 37f54881 from live mux tabs without a workspace-apps-changed event.
+    serverActive = [];
+    await act(async () => {
+      reconcileSurfaceAppsWithTabs(new Set(["tab-main"]), new Set());
+      await Promise.resolve();
+    });
+
+    row = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"]');
+    expect(row?.getAttribute("data-app-id")).toBeNull();
+    expect(row?.getAttribute("data-app-slug")).toBe("browser");
+    expect(row?.getAttribute("data-running")).toBe("false");
+    expect(row?.getAttribute("data-state")).toBe("stopped");
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+    expect(listSpy).toHaveBeenCalled();
+
+    // Clicking the saved Browser row launches a fresh browser tab instead of no-oping on the dead ID.
+    const button = row!.querySelector<HTMLButtonElement>("button.scoped-app-row-main")!;
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
+
+    expect(launchSpy).toHaveBeenCalledWith("browser", generalScope, "ws-gen");
+    row = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"]');
+    expect(row?.getAttribute("data-app-id")).toBe("surface:99aabbcc");
+    expect(row?.getAttribute("data-state")).toBe("running");
   });
 
   it("renders a dimmed app-card-drag-preview for a dragged stopped row and cancels without tear-off past the sidebar edge", async () => {

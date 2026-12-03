@@ -247,6 +247,7 @@ export function SidebarWorkspaceTabs({
   const filter = useContext(SidebarWholeWorkspace) ? "all" : configuredFilter;
   const { jobs: workspaceCrons, refresh: refreshCrons } = useWorkspaceCrons(ws.id);
   const { active: activeApps, saved: savedApps } = useAllApps();
+  const liveTabIds = useMemo(() => new Set(Object.keys(tabs)), [tabs]);
   const appOrder = useWorkspaceAppsOrder(ws.id);
   const appSelection = useWorkspaceAppsSelection();
   const activeAppId = appSelection.activeAppId;
@@ -533,6 +534,7 @@ export function SidebarWorkspaceTabs({
             saved={teamApps.saved}
             allActive={activeApps}
             scopeTabIds={teamAgentTabIds}
+            liveTabIds={liveTabIds}
             touchMode={touchMode}
             testId="team-apps-section"
           />

@@ -3,8 +3,11 @@ import {
   borrowedSlugsForScope,
   buildScopedAppItems,
   canRemoveAppFromScope,
+  dropClosedSurfaceInstances,
   filterAppsForSidebarScope,
   findRunningInstanceInScope,
+  findStaleSurfaceAppIds,
+  hasUnlistedSurfaceTab,
   resolveSidebarAppRowState,
   scopeAgentTabIds,
   shouldBreatheDot,
@@ -308,5 +311,71 @@ describe("workspaceAppsSidebarModel", () => {
     const partitioned = partitionWorkspaceAppsByController([agentBrowser], new Set(["tab-gen"]));
     expect(partitioned.boundByTab.size).toBe(0);
     expect(partitioned.ownerApps).toHaveLength(0);
+  });
+
+  it("drops closed surface instances from sidebar projection and restores the saved Browser entry", () => {
+    const savedBrowser = makeSaved({
+      id: "surface:browser:browser",
+      slug: "browser",
+      title: "Browser",
+      icon: "globe",
+      scope: general,
+      installed_scopes: [general],
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser" },
+    });
+    const runningBrowser = makeActive({
+      app_id: "surface:37f54881",
+      slug: "browser",
+      title: "Browser",
+      icon: "globe",
+      scope: general,
+      controller_tab_id: null,
+      bundled_by_plugin: "browser",
+      source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "37f54881" },
+      serve_url: "",
+    });
+    const regularApp = makeActive({
+      app_id: "app-canvas-1",
+      slug: "canvas",
+      title: "Canvas",
+      scope: general,
+    });
+
+    // While tab 37f54881 is live, Browser shows as running with its surface instance.
+    const live = new Set(["tab-main", "37f54881"]);
+    expect(findStaleSurfaceAppIds([runningBrowser, regularApp], live)).toEqual([]);
+    expect(hasUnlistedSurfaceTab([runningBrowser], new Set(["37f54881"]))).toBe(false);
+    const liveScoped = filterAppsForSidebarScope({
+      active: [runningBrowser, regularApp],
+      saved: [savedBrowser],
+      scope: general,
+      liveTabIds: live,
+    });
+    const liveRows = buildScopedAppItems(liveScoped.active, liveScoped.saved);
+    const liveBrowser = liveRows.find((r) => r.slug === "browser");
+    expect(liveBrowser?.running).toBe(true);
+    expect(liveBrowser?.activeInstance?.app_id).toBe("surface:37f54881");
+
+    // Once tab 37f54881 closes, only non-surface apps remain active and Browser falls back to saved.
+    const afterClose = new Set(["tab-main"]);
+    expect(findStaleSurfaceAppIds([runningBrowser, regularApp], afterClose)).toEqual(["surface:37f54881"]);
+    expect(dropClosedSurfaceInstances([runningBrowser, regularApp], afterClose).map((a) => a.app_id)).toEqual([
+      "app-canvas-1",
+    ]);
+    const closedScoped = filterAppsForSidebarScope({
+      active: [runningBrowser, regularApp],
+      saved: [savedBrowser],
+      scope: general,
+      liveTabIds: afterClose,
+    });
+    const closedRows = buildScopedAppItems(closedScoped.active, closedScoped.saved);
+    const closedBrowser = closedRows.find((r) => r.slug === "browser");
+    expect(closedBrowser?.running).toBe(false);
+    expect(closedBrowser?.activeInstance).toBeNull();
+    expect(closedBrowser?.savedApp?.slug).toBe("browser");
+
+    // A newly opened surface tab not yet listed in active triggers refresh detection.
+    expect(hasUnlistedSurfaceTab([regularApp], new Set(["tab-new-browser"]))).toBe(true);
   });
 });
