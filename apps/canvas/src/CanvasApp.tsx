@@ -440,6 +440,7 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
       canvas={board}
       title={title}
       mode="app"
+      showHeaderIcon={embedConfig.isEmbed}
       cameraKey={activeBoardId ?? undefined}
       editor={embedConfig.readOnly ? undefined : editor}
       headerLeading={boardSelector}

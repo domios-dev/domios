@@ -133,6 +133,7 @@ describe("CanvasApp", () => {
     expect(host.querySelector("[data-canvas-region='r-api']")?.textContent).toContain("API");
     expect(host.querySelector("[data-canvas-region='r-api']")?.textContent).toContain("Milo");
     expect(host.querySelector("[data-canvas-item-author='Milo']")?.textContent).toBe("Milo");
+    expect(host.querySelector("header [data-canvas-header-icon]")).toBeNull();
 
     const helpBtn = host.querySelector<HTMLButtonElement>("button[aria-label='Canvas help']");
     expect(helpBtn).not.toBeNull();
@@ -147,5 +148,21 @@ describe("CanvasApp", () => {
       helpBtn?.click();
     });
     expect(host.querySelector("[data-canvas-help-popover]")).toBeNull();
+
+    // Inline embed view shows the Canvas glyph in the board header.
+    const prevDomios = window.domios;
+    window.domios = { isEmbed: true };
+    try {
+      await act(async () => {
+        root.render(<div />);
+      });
+      await act(async () => {
+        root.render(<CanvasApp fetchImpl={fakeFetch} EventSourceCtor={undefined} />);
+      });
+      await settle();
+      expect(host.querySelector("header [data-canvas-header-icon]")).not.toBeNull();
+    } finally {
+      window.domios = prevDomios;
+    }
   });
 });

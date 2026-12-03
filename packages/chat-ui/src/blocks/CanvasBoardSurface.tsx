@@ -199,6 +199,8 @@ export interface CanvasBoardSurfaceProps {
   headerLeading?: ReactNode;
   /** Optional right-hand header actions slot (such as a help button in app mode). */
   headerActions?: ReactNode;
+  /** Shows the Canvas glyph inside the board header; defaults to true in standalone modal mode and false inside a host app frame. */
+  showHeaderIcon?: boolean;
   /** Modal close callback (rendered only in `"modal"` mode). */
   onClose?: () => void;
   /** Optional theme tokens override for live theme updates inside sandboxed HTML frames. */
@@ -222,6 +224,7 @@ export function CanvasBoardSurface({
   cameraKey,
   headerLeading,
   headerActions,
+  showHeaderIcon = mode === "modal",
   onClose,
   theme: providedTheme,
   mac,
@@ -249,6 +252,8 @@ export function CanvasBoardSurface({
   const [rawSelectedIds, setRawSelectedIds] = useState<string[]>([]);
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const stopMarqueeRef = useRef<(() => void) | null>(null);
+  // A finished marquee drag is followed by the browser's trailing click on the stage; that click must not clear it.
+  const swallowStageClickRef = useRef(false);
 
   const chooseTool = useCallback((next: CanvasTool) => {
     setTool(next);
@@ -332,6 +337,7 @@ export function CanvasBoardSurface({
       transform: ViewportTransform,
     ) => {
       stopMarqueeRef.current?.();
+      swallowStageClickRef.current = false;
       const box = container.getBoundingClientRect();
       const originX = startClientX - box.left;
       const originY = startClientY - box.top;
@@ -377,6 +383,7 @@ export function CanvasBoardSurface({
         if (last && !dragged && !additive) {
           setRawSelectedIds([]);
         }
+        if (last && dragged) swallowStageClickRef.current = true;
         setMarquee(null);
       };
       const onUp = (last: PointerEvent) => {
@@ -421,6 +428,10 @@ export function CanvasBoardSurface({
   };
 
   const release = () => {
+    if (swallowStageClickRef.current) {
+      swallowStageClickRef.current = false;
+      return;
+    }
     if (editing.escape()) return;
     setRawSelectedIds([]);
     surfaceRef.current?.querySelector<HTMLElement>('[aria-label="Zoomable canvas"]')?.focus({ preventScroll: true });
@@ -481,7 +492,9 @@ export function CanvasBoardSurface({
             <CanvasHeader
               title={
                 <>
-                  <CanvasGlyph size={14} className="shrink-0 @max-[560px]:hidden" />
+                  {showHeaderIcon && (
+                    <CanvasGlyph size={14} data-canvas-header-icon="" className="shrink-0 @max-[560px]:hidden" />
+                  )}
                   {headerLeading ?? <span className="min-w-0 truncate font-medium text-[var(--ct-fg)]">{title}</span>}
                 </>
               }

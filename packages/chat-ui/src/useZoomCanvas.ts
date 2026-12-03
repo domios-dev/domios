@@ -13,6 +13,26 @@ type ViewMode = "fit" | "focus" | "custom" | "natural";
 const TOUCH_LONG_PRESS_MS = 320;
 const TOUCH_LONG_PRESS_SLOP = 8;
 
+export const CANVAS_FIT_SNAP_TOLERANCE = 0.02;
+
+/** Snaps a computed fit transform to crisp 100% (1:1) when its scale lands within ±2% of 1. */
+export function snapFitTransform(
+  transform: ViewportTransform,
+  bounds: ViewportBox,
+  viewportWidth: number,
+  viewportHeight: number,
+  tolerance = CANVAS_FIT_SNAP_TOLERANCE,
+): ViewportTransform {
+  if (Math.abs(transform.scale - 1) > tolerance + 1e-9) return transform;
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  return {
+    x: viewportWidth / 2 - cx,
+    y: viewportHeight / 2 - cy,
+    scale: 1,
+  };
+}
+
 export function useZoomCanvas({
   bounds,
   focus,
@@ -74,10 +94,16 @@ export function useZoomCanvas({
     fit: (camera, viewportSize, initial) => {
       const target = initial ? focus?.bounds ?? bounds : bounds;
       const bottomPad = fitBottomPaddingRef.current;
-      if (bottomPad > 0 && viewportSize.width > 0 && viewportSize.height > bottomPad) {
-        const computed = computeFitTransform(target, viewportSize.width, viewportSize.height - bottomPad, { minScale: 0.0001, maxScale: 8 });
-        if (computed) camera.setTransform(computed);
-        else camera.fitToView(target);
+      const usableHeight =
+        bottomPad > 0 && viewportSize.height > bottomPad
+          ? viewportSize.height - bottomPad
+          : viewportSize.height;
+      const computed =
+        viewportSize.width > 0 && usableHeight > 0
+          ? computeFitTransform(target, viewportSize.width, usableHeight, { minScale: 0.0001, maxScale: 8 })
+          : null;
+      if (computed) {
+        camera.setTransform(snapFitTransform(computed, target, viewportSize.width, usableHeight));
       } else {
         camera.fitToView(target);
       }
@@ -242,7 +268,14 @@ export function useZoomCanvas({
     if (imageCamera || size.width <= 0 || size.height <= 0 || !focus || focus.request === focusRequest.current) return;
     focusRequest.current = focus.request;
     changeMode("focus");
-    animateToView(focus.bounds);
+    const bottomPad = fitBottomPaddingRef.current;
+    const usableHeight = bottomPad > 0 && size.height > bottomPad ? size.height - bottomPad : size.height;
+    const computed = computeFitTransform(focus.bounds, size.width, usableHeight, { minScale: 0.0001, maxScale: 8 });
+    if (computed) {
+      camera.animateTo(snapFitTransform(computed, focus.bounds, size.width, usableHeight));
+    } else {
+      animateToView(focus.bounds);
+    }
   });
   const interactions: HTMLAttributes<HTMLDivElement> = {
     onPointerDownCapture: onPanPointerDown,

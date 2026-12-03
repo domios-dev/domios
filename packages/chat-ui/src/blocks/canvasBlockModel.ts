@@ -82,13 +82,30 @@ export function sentenceCase(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** True when a region's display label already names its owning agent as a standalone token. */
+export function regionLabelNamesOwner(name: string, ownerLabel?: string): boolean {
+  const owner = ownerLabel?.trim();
+  const label = name.trim();
+  if (!owner || !label) return false;
+  if (label.toLowerCase() === owner.toLowerCase()) return true;
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(owner)}(?![\\p{L}\\p{N}])`, "iu");
+  return pattern.test(label);
+}
+
 /** The pager steps through named views (plus regions), or regions, or items when none are named. */
 export function canvasPagerTargets(canvas: DsCanvas, layout: CanvasLayout): CanvasPagerTarget[] {
-  const regionTargets: CanvasPagerTarget[] = (canvas.regions ?? []).map((region) => ({
-    key: `region:${region.id}`,
-    label: region.owner_label && region.owner_label !== region.name ? `${region.name} · ${region.owner_label}` : region.name,
-    bounds: { x: region.x, y: region.y, width: region.w, height: region.h },
-  }));
+  const regionTargets: CanvasPagerTarget[] = (canvas.regions ?? []).map((region) => {
+    const owner = region.owner_label?.trim();
+    return {
+      key: `region:${region.id}`,
+      label: owner && !regionLabelNamesOwner(region.name, owner) ? `${region.name} · ${owner}` : region.name,
+      bounds: { x: region.x, y: region.y, width: region.w, height: region.h },
+    };
+  });
   if (canvas.views.length) {
     const viewTargets = canvas.views.map((view) => ({
       key: `view:${view.name}`,

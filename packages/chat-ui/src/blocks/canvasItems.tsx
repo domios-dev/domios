@@ -205,11 +205,17 @@ function ImageContent({ src, label }: { src: string; label: string }) {
   return <img src={src} alt={label} draggable={false} onError={() => setFailed(true)} className="block h-full w-full object-contain" />;
 }
 
-const ITEM_RING = "outline-offset-[3px]";
+export const CANVAS_SELECTION_RING_OFFSET = 2;
+const ITEM_RING = "outline-offset-[2px]";
 /** Items with their own hairline recolour it on hover instead of drawing a second line around it. */
 const HOVER_OUTSIDE = "hover:outline hover:outline-1 hover:outline-[var(--ct-border)]";
 const HOVER_ON_BORDER = "hover:outline hover:outline-1 hover:-outline-offset-1 hover:outline-[var(--ct-muted-fg)]";
 const hasOwnBorder = (item: DsCanvasItem) => item.kind === "html" || item.kind === "page" || item.kind === "document";
+
+/** Corner radius of a canvas card; filled note cards use `--radius-md` so CSS outline hugs them at radius + 2px offset. */
+export function canvasItemBorderRadius(kind: DsCanvasItem["kind"]): string | undefined {
+  return kind === "note" ? "var(--radius-md, 6px)" : undefined;
+}
 
 /** A note in edit mode: its Markdown source on the same soft surface, with no extra border. */
 function NoteEditor({ text, edit }: { text: string; edit: CanvasItemEdit }) {
@@ -229,8 +235,8 @@ function NoteEditor({ text, edit }: { text: string; edit: CanvasItemEdit }) {
   );
 }
 
-/** World distance from the item edge to the centre line of its selection ring (3px offset + half of 2px). */
-const RING_CENTRE = 4;
+/** World distance from the item edge to the centre line of its selection ring (2px offset + half of 2px). */
+const RING_CENTRE = CANVAS_SELECTION_RING_OFFSET + 1;
 const coarsePointer = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 /**
@@ -283,7 +289,10 @@ export function CanvasItemView({
   const handMode = tool === "hand";
   const directMediaInput = interactive && !handMode && !edit && isMediaCanvasItem(item.kind);
   const takesInput = !handMode && (directMediaInput || (interactive && selected && !(edit && isLiveFrameItem(item))));
-  const outline = selected ? { outline: "2px solid var(--ct-accent)" } : {};
+  const itemRadius = canvasItemBorderRadius(item.kind);
+  const outline: CSSProperties = selected
+    ? { outline: "2px solid var(--ct-accent)", outlineOffset: `${CANVAS_SELECTION_RING_OFFSET}px` }
+    : {};
   // The selected or moving item draws above its neighbours, so its ring and handle stay in sight; file order is unchanged.
   const raised = selected || Boolean(edit?.dragging);
   const editing = edit?.draft !== null && edit?.draft !== undefined;
@@ -292,6 +301,12 @@ export function CanvasItemView({
     : edit
       ? { cursor: editing ? "text" : "move", userSelect: "none", touchAction: "none" }
       : {};
+  const hoverClass =
+    interactive && !handMode && !selected
+      ? hasOwnBorder(item)
+        ? HOVER_ON_BORDER
+        : `${ITEM_RING} ${HOVER_OUTSIDE}`
+      : ITEM_RING;
   return (
     <div
       ref={itemRef}
@@ -301,8 +316,18 @@ export function CanvasItemView({
       data-selected={selected || undefined}
       role={interactive ? "group" : undefined}
       aria-label={interactive ? label : undefined}
-      className={`${ITEM_RING} ${interactive && !handMode && !selected ? (hasOwnBorder(item) ? HOVER_ON_BORDER : HOVER_OUTSIDE) : ""}`}
-      style={{ position: "absolute", left: placed.x, top: placed.y, width: placed.w, height: placed.h, zIndex: raised ? 1 : undefined, ...outline, ...editStyle }}
+      className={hoverClass}
+      style={{
+        position: "absolute",
+        left: placed.x,
+        top: placed.y,
+        width: placed.w,
+        height: placed.h,
+        borderRadius: itemRadius,
+        zIndex: raised ? 1 : undefined,
+        ...outline,
+        ...editStyle,
+      }}
       onPointerDown={edit && !editing && !handMode ? edit.onBodyPointerDown : undefined}
       onMouseDown={edit && !handMode ? (event) => event.stopPropagation() : undefined}
       onDoubleClick={edit && !handMode && item.kind === "note" ? (event) => { event.stopPropagation(); edit.onOpenNote(); } : undefined}
@@ -334,8 +359,8 @@ export function CanvasItemView({
           type="button"
           aria-label={`Select ${label}`}
           data-canvas-select=""
-          className="absolute inset-0 border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]"
-          style={{ cursor: "inherit" }}
+          className="absolute inset-0 border-0 bg-transparent p-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[2px] focus-visible:outline-[var(--ct-accent)]"
+          style={{ cursor: "inherit", borderRadius: itemRadius }}
         />
       )}
       {edit && selected && showResizeHandle && !editing && !handMode && <ResizeHandle edit={edit} />}
