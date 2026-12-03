@@ -113,8 +113,8 @@ test("converts physical coordinates using devicePixelRatio cleanly", () => {
 
 test("extracts deduplicated lowercase extensions only without leaking paths or basenames", () => {
   const paths = [
-    "C:\\Users\\Andrey\\Videos\\secret-project\\Clip 01.MP4",
-    "/Users/andrey/Pictures/poster.PNG",
+    "C:\\Users\\Example\\Videos\\secret-project\\Clip 01.MP4",
+    "/Users/example/Pictures/poster.PNG",
     "/tmp/another.mp4",
     "/tmp/README",
     "/tmp/.hidden",
@@ -138,7 +138,7 @@ test("extracts deduplicated lowercase extensions only without leaking paths or b
   });
   const serialized = JSON.stringify(enterMsg);
   assert.equal(serialized.includes("secret-project"), false);
-  assert.equal(serialized.includes("Andrey"), false);
+  assert.equal(serialized.includes("Example"), false);
   assert.equal(serialized.includes("Clip 01"), false);
 
   const leaveMsg = buildDomiosDragMessage("leave", meta);

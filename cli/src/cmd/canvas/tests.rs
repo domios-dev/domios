@@ -686,8 +686,8 @@ fn canvas_help_contains_concrete_examples_for_every_board_verb() {
 
 #[test]
 fn canvas_core_app_manifest_declares_registry_metadata_and_projects_in_capabilities() {
-    let manifest_path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/canvas/domios-app.json");
+    let manifest_path = std::path::PathBuf::from(crate::test_support::fixture_manifest_dir())
+        .join("../apps/canvas/domios-app.json");
     let raw = std::fs::read_to_string(&manifest_path).expect("read apps/canvas/domios-app.json");
     let manifest: Value = serde_json::from_str(&raw).expect("valid JSON manifest");
 
@@ -745,7 +745,7 @@ fn canvas_core_app_manifest_declares_registry_metadata_and_projects_in_capabilit
 
 #[test]
 fn canvas_skill_md_follows_eight_section_shape_and_every_named_verb_exists() {
-    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest_dir = std::path::PathBuf::from(crate::test_support::fixture_manifest_dir());
     let skill_text = std::fs::read_to_string(manifest_dir.join("../apps/canvas/SKILL.md"))
         .expect("read apps/canvas/SKILL.md");
     let manifest_raw = std::fs::read_to_string(manifest_dir.join("../apps/canvas/domios-app.json"))

@@ -644,7 +644,7 @@ export function TeamUnit({
           data-testid="team-name-input"
           aria-label="Team name"
           value={name}
-          onChange={(event) => setName(event.target.value)}
+          onInput={(event) => setName(event.currentTarget.value)}
           disabled={renaming}
           onBlur={() => { void commitRename(); }}
           onKeyDown={(event) => {

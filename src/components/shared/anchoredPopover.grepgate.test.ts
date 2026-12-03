@@ -14,11 +14,11 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
   "src/components/Notifications/NotificationToast.tsx": { count: 1, reason: "toast stack whose width useToastHostWidth clamps" },
   "src/components/Terminal/ComposerActionButton.tsx": { count: 1, reason: "voice-lock gesture pill above the mic" },
   "src/components/Terminal/ComposerCapsuleField.tsx": { count: 1, reason: "focus-revealed inline field" },
-  "src/components/Surface/surface.css": { count: 1, reason: "snip size label inside the snip box" },
+  "src/components/shared/areaAsk/areaAsk.css": { count: 1, reason: "selection size label attached to its selection box" },
+  "packages/chat-ui/src/blocks/CanvasBoardSurface.tsx": { count: 1, reason: "full-width status strip under the canvas stage header" },
   "src/components/Terminal/composerContext.css": { count: 1, reason: "context pill riding on the composer" },
   "src/components/Terminal/tabTopBar.css": { count: 1, reason: "scroll shadow under a header" },
   "src/components/Usage/styles.css": { count: 1, reason: "tip arrow drawn on the tip's own edge" },
-  "packages/chat-ui/src/blocks/CanvasViewer.tsx": { count: 1, reason: "full-width status strip under the canvas viewer header" },
   "src/styles/agent-state.css": { count: 1, reason: "phone Stop button riding above the composer bar" },
 };
 

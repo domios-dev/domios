@@ -185,12 +185,17 @@ pub async fn patch_config_api(
     headers: HeaderMap,
     Json(body): Json<PatchConfigBody>,
 ) -> Response {
-    if body
-        .key
-        .iter()
-        .chain(body.partial.keys())
-        .any(|key| key.split('.').next() == Some("chat_wallpaper"))
-    {
+    if body.key.iter().chain(body.partial.keys()).any(|key| {
+        if key == "chat_wallpaper" {
+            return body.partial.get("chat_wallpaper").is_none_or(|wallpaper| {
+                serde_json::to_value(&state.config.lock().chat_wallpaper)
+                    .ok()
+                    .as_ref()
+                    != Some(wallpaper)
+            });
+        }
+        key.starts_with("chat_wallpaper.")
+    }) {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({
@@ -214,12 +219,17 @@ pub async fn patch_config_api(
         .await
         .into_response();
     }
-    if body
-        .key
-        .iter()
-        .chain(body.partial.keys())
-        .any(|key| key == "apps" || key.starts_with("apps."))
-    {
+    if body.key.iter().chain(body.partial.keys()).any(|key| {
+        if key == "apps" {
+            return body.partial.get("apps").is_none_or(|apps| {
+                serde_json::to_value(&state.config.lock().apps)
+                    .ok()
+                    .as_ref()
+                    != Some(apps)
+            });
+        }
+        key.starts_with("apps.")
+    }) {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({

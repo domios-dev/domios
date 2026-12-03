@@ -369,7 +369,10 @@ export function DropdownMenu({
         ref={triggerRef}
         onPointerDown={disabled ? undefined : (event) => toggle(event, focusOnPointerOpen)}
         onPointerUp={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (!disabled && event.detail === 0) toggle(event, true);
+        }}
         onKeyDown={(event) => {
           if (disabled) return;
           if ((event.key === "Enter" || event.key === " ") && !event.repeat) {

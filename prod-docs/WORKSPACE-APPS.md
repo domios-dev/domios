@@ -287,7 +287,7 @@ Warnings (1):
 
 ## Chat embeds (`embeds[]` in `domios-app.json`)
 
-Any Workspace App may declare up to 16 named embed views in `domios-app.json` so agents can render interactive slices or live status cards directly inside chat with `<ds-app app="<slug>" view="<id>" params='{...}' />` (`domios docs CHAT-BLOCKS`):
+Any Workspace App may declare up to 16 named embed views in `domios-app.json` so agents can render interactive slices or live status cards directly inside chat with `<ds-app app="<slug>" view="<id>" params='{...}' />` (the CHAT-BLOCKS guide):
 
 ```json
 {
@@ -326,4 +326,4 @@ domios app root set /path/to/domios-apps
 domios app root set --default
 ```
 
-<!-- revision: 23 -->
+<!-- revision: 24 -->

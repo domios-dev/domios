@@ -272,10 +272,9 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
         .get_envs()
         .find(|(k, _)| k.to_string_lossy() == "DOMIOS_APP_DATA_DIR")
         .and_then(|(_, v)| v.map(|val| val.to_string_lossy().into_owned()));
-    assert_eq!(
-        verbatim_val.as_deref(),
-        Some(r"C:\custom-domios\apps-data\demo-app")
-    );
+    let expected = verbatim_data_dir.join("apps-data").join("demo-app");
+    let expected = codeterm_paths::strip_verbatim_prefix(&expected.to_string_lossy());
+    assert_eq!(verbatim_val.as_deref(), Some(expected.as_str()));
 }
 
 #[test]

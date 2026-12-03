@@ -257,6 +257,14 @@ Local callers and paired Full-access Owner Mesh sessions only; full CLI, bridge,
 | POST | `/api/apps/{app_id}/reveal-path` | `{path}` | Local owner only (refuses agents and Mesh). Validate and canonicalize a file path strictly inside the app instance's own roots for host-side OS reveal. |
 | POST | `/api/apps/{app_id}/drop-files` | `{paths, drop_id?, max_bytes?}` | Local owner only (refuses agents and Mesh). Copy dropped OS files off the async runtime into the app's import inbox with unique names, size-cap enforcement, and progress events. |
 | DELETE | `/api/apps/{app_id}` | — | Close a running app instance and stop its managed backend. |
+| GET | `/api/apps/root` | — | Read the configured apps folder. |
+| POST | `/api/apps/root` | — | Move managed apps to a new folder. |
+| DELETE | `/api/apps/root/previous` | — | Delete the previous apps folder after a move. |
+| GET | `/api/apps/saved/{slug}/embeds` | — | List an installed app's chat embed views. |
+| GET | `/api/apps/{app_id}/inspect` | — | Inspect a running app's accessible interface. |
+| POST | `/api/apps/{app_id}/ask` | — | Ask about a selected app area. |
+| POST | `/api/apps/{app_id}/inspect-frame` | — | Register or update a local app frame. |
+| POST | `/api/apps/{app_id}/inspect-result` | — | Submit an app frame inspection result. |
 | GET | `/api/apps/saved/{slug}/docs` | — | Read the bundled `SKILL.md` documentation for a visible installed Workspace App (core, bundled, imported, or fork). |
 | DELETE | `/api/apps/saved/{slug}` | — | Owner UI only. Delete a standalone saved app from the global catalog. |
 | DELETE | `/api/apps/saved/{workspace_id}/{slug}` | — | Owner UI only. Delete a standalone saved app scoped to a workspace. |
@@ -299,4 +307,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 272 -->
+<!-- revision: 273 -->

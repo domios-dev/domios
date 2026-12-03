@@ -537,7 +537,7 @@ function TabItemInner({
             autoFocus
             aria-label={`Rename tab ${canonicalTitle}`}
             value={editName}
-            onChange={(e) => setEditName(e.target.value)}
+            onInput={(e) => setEditName(e.currentTarget.value)}
             onClick={(e) => e.stopPropagation()}
             onBlur={() => {
               const trimmed = editName.trim();
