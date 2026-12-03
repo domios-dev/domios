@@ -546,6 +546,7 @@ impl WorkspaceAppsRegistry {
             icon: source_saved.icon.clone(),
             open_handles: source_saved.open_handles.clone(),
             opens: source_saved.opens.clone(),
+            embeds: source_saved.embeds.clone(),
             when: source_saved.when.clone(),
             cli: source_saved.cli.clone(),
             skill: source_saved.skill.clone(),

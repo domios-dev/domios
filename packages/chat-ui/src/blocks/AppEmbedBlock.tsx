@@ -1,0 +1,778 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { AppWindow, ExternalLink, Play, RefreshCw } from "lucide-react";
+import { useChatBlockHost, observeBlockInteraction } from "./ChatBlockHost";
+import { useLiveBinding } from "./liveBinding";
+import {
+  chatEmbedManager,
+  DEFAULT_EMBED_READY_TIMEOUT_MS,
+  type ChatEmbedManager,
+  type EmbedSlotState,
+} from "./chatEmbedManager";
+import {
+  collectEmbedTheme,
+  EMBED_APP_PROTOCOL,
+  embedBridgeRouter,
+  type EmbedThemeSnapshot,
+} from "./chatEmbedBridgeRouter";
+import {
+  createEmbedActionController,
+  type EmbedOpenAppOutcome,
+  type EmbedOpenAppRequest,
+} from "./chatEmbedActionModel";
+import {
+  computeReservedEmbedHeight,
+  type AppEmbedSnapshot,
+} from "./chatEmbedParams";
+import {
+  resolveChatEmbed,
+  type EmbedAppScope,
+  type EmbedAppsCatalogSnapshot,
+  type EmbedTabScope,
+  type ResolvedChatEmbed,
+} from "./chatEmbedResolver";
+
+const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-forms";
+
+export interface AppEmbedBlockHost {
+  tabScope: EmbedTabScope;
+  catalog: {
+    subscribe(listener: () => void): () => void;
+    read(): EmbedAppsCatalogSnapshot;
+  };
+  getScrollRoot?: () => Element | null;
+  manager?: ChatEmbedManager;
+  /** Failure bound for a mounted embed to call window.domios.ready(). Defaults to 10s. */
+  readyTimeoutMs?: number;
+  sendTrackedAction: (text: string) => Promise<void>;
+  openAppLink?: (req: EmbedOpenAppRequest) => Promise<EmbedOpenAppOutcome>;
+  launchApp?: (slug: string, scope: EmbedAppScope) => Promise<void>;
+  focusApp?: (appId: string) => void;
+  openAppsCatalog?: () => void;
+}
+
+export interface AppEmbedBlockProps {
+  embedId: string;
+  app: string;
+  view: string;
+  params: Record<string, unknown>;
+  title?: string;
+  height?: number;
+  source: string;
+}
+
+function StatusDot({ tone, label }: { tone: "ok" | "warn" | "muted" | "accent"; label: string }) {
+  const color =
+    tone === "ok"
+      ? "var(--ct-ok)"
+      : tone === "warn"
+        ? "var(--ct-warn)"
+        : tone === "accent"
+          ? "var(--ct-accent)"
+          : "var(--ct-muted-fg)";
+  return (
+    <span
+      data-testid="ds-app-status"
+      data-tone={tone}
+      className="inline-flex shrink-0 items-center gap-1.5 text-[11px]"
+      style={{ color }}
+    >
+      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ background: "currentColor" }} />
+      {label}
+    </span>
+  );
+}
+
+function FrozenSnapshotPreview({
+  snapshot,
+  paramSummary,
+  capped,
+  onLoadNow,
+}: {
+  snapshot: AppEmbedSnapshot | null;
+  paramSummary: string;
+  capped: boolean;
+  onLoadNow?: () => void;
+}) {
+  return (
+    <div
+      data-testid="ds-app-placeholder"
+      data-frozen={snapshot ? "true" : "false"}
+      className="flex h-full w-full flex-col justify-between gap-2 p-3 text-xs text-[var(--ct-muted-fg)]"
+      style={{ background: "var(--ct-bg)" }}
+    >
+      <div className="flex min-h-0 flex-1 items-center gap-3 overflow-hidden">
+        {snapshot?.thumbnailUrl && (
+          <img
+            src={snapshot.thumbnailUrl}
+            alt={snapshot.status ?? "Latest frame"}
+            className="h-full max-h-24 w-32 shrink-0 rounded border border-[var(--ct-border)] object-cover"
+          />
+        )}
+        <div className="min-w-0 flex-1 space-y-1.5">
+          {snapshot?.status && (
+            <p data-testid="ds-app-snapshot-status" className="m-0 truncate font-medium text-[var(--ct-fg)]">
+              {snapshot.status}
+            </p>
+          )}
+          {typeof snapshot?.progress === "number" && (
+            <div
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={snapshot.progress}
+              className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ct-border)]"
+            >
+              <div
+                className="h-full rounded-full"
+                style={{ width: `${snapshot.progress}%`, background: "var(--ct-accent)" }}
+              />
+            </div>
+          )}
+          {(snapshot?.summary || paramSummary) && (
+            <p className="m-0 truncate text-[11px] text-[var(--ct-muted-fg)]">
+              {snapshot?.summary ?? paramSummary}
+            </p>
+          )}
+          {!snapshot && !paramSummary && (
+            <p className="m-0 text-[11px]">
+              {capped ? "Paused to keep chat fast." : "Loads automatically when in view."}
+            </p>
+          )}
+        </div>
+      </div>
+      {capped && onLoadNow && (
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            data-testid="ds-app-load-btn"
+            onClick={onLoadNow}
+            className="ct-bar-pill inline-flex items-center gap-1.5 text-xs"
+          >
+            <Play size={11} aria-hidden="true" />
+            <span>Load view</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function buildEmbedInitPayload(
+  resolved: Extract<ResolvedChatEmbed, { status: "ready" }>,
+  embedId: string,
+  sourceTabId: string,
+  params: Record<string, unknown>,
+  reservedHeight: number,
+  theme: EmbedThemeSnapshot,
+) {
+  return {
+    protocol: EMBED_APP_PROTOCOL,
+    type: "domios:init",
+    appId: resolved.instance.app_id,
+    title: resolved.appTitle,
+    controllerTabId: resolved.instance.controller_tab_id ?? null,
+    openHandles: Array.isArray(resolved.instance.open_handles) ? [...resolved.instance.open_handles] : [],
+    state: resolved.instance.state ?? null,
+    isRemoteMesh: resolved.isRemoteMesh,
+    theme,
+    embed: {
+      mode: "embed",
+      embedId,
+      view: resolved.view.id,
+      params,
+      readOnly: resolved.readOnly,
+      sourceTabId,
+      live: Boolean(resolved.view.live),
+      throttleMs: resolved.throttleMs,
+      height: {
+        min: resolved.bounds.min,
+        max: resolved.bounds.max,
+        current: reservedHeight,
+      },
+    },
+  };
+}
+
+export const AppEmbedBlock = React.memo(function AppEmbedBlock({
+  embedId,
+  app,
+  view,
+  params,
+  title,
+  height,
+  source,
+}: AppEmbedBlockProps) {
+  const blockHost = useChatBlockHost();
+  const embedHost = blockHost.appEmbed;
+  const manager = embedHost?.manager ?? chatEmbedManager;
+  const tabId = embedHost?.tabScope.tabId ?? "standalone";
+  const slotKey = `${tabId}:${embedId}`;
+
+  const catalog = useLiveBinding<EmbedAppsCatalogSnapshot>(
+    embedHost
+      ? {
+          subscribe: embedHost.catalog.subscribe,
+          read: () => embedHost.catalog.read(),
+          refresh: () => {},
+        }
+      : undefined,
+    slotKey,
+    { active: [], saved: [], localAppOrigin: null, loaded: !embedHost },
+  );
+
+  const resolved = useMemo<ResolvedChatEmbed>(
+    () =>
+      resolveChatEmbed({
+        appSlug: app,
+        viewId: view,
+        params,
+        titleOverride: title,
+        cacheKey: `${embedId}\0${source}`,
+        tabScope: embedHost?.tabScope ?? { tabId: "standalone", readOnly: true },
+        catalog,
+      }),
+    [app, view, params, title, embedId, source, embedHost?.tabScope, catalog],
+  );
+
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ kind: "info" | "warn"; text: string } | null>(null);
+  const [frameLoaded, setFrameLoaded] = useState(false);
+  const [bridgeReady, setBridgeReady] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  const isReady = resolved.status === "ready";
+  const readyRef = useRef<Extract<ResolvedChatEmbed, { status: "ready" }> | null>(null);
+  readyRef.current = isReady ? resolved : null;
+
+  // Register slot with the global cross-tab embed manager only while resolved as ready.
+  useEffect(() => {
+    if (!isReady) return;
+    manager.register({
+      slotKey,
+      tabId,
+      bounds: resolved.bounds,
+      requestedHeight: height ?? null,
+      live: Boolean(resolved.view.live),
+      throttleMs: resolved.throttleMs,
+    });
+    return () => {
+      manager.unregister(slotKey);
+    };
+  }, [
+    isReady,
+    manager,
+    slotKey,
+    tabId,
+    resolved.bounds.min,
+    resolved.bounds.max,
+    resolved.bounds.defaultHeight,
+    height,
+    isReady ? resolved.view.live : false,
+    isReady ? resolved.throttleMs : 500,
+  ]);
+
+  const slotState = useSyncExternalStore<EmbedSlotState | null>(
+    useCallback((listener) => manager.subscribeSlot(slotKey, listener), [manager, slotKey]),
+    () => manager.getSlot(slotKey),
+    () => manager.getSlot(slotKey),
+  );
+
+  // Observe visibility via the shared per-scroller IntersectionObserver pool.
+  useEffect(() => {
+    if (!isReady) return;
+    const node = containerRef.current;
+    if (!node) return;
+    const root = embedHost?.getScrollRoot?.() ?? null;
+    return embedBridgeRouter.observeVisibility(node, root, (visible) => {
+      manager.setVisible(slotKey, visible);
+    });
+  }, [isReady, embedHost, manager, slotKey]);
+
+  const reservedHeight = slotState?.reservedHeightPx
+    ?? computeReservedEmbedHeight(resolved.bounds, height ?? null, manager.getRememberedHeight(slotKey));
+
+  const actionController = useMemo(
+    () =>
+      createEmbedActionController({
+        sendTrackedMessage: (text) =>
+          embedHost ? embedHost.sendTrackedAction(text) : Promise.reject(new Error("Chat send unavailable")),
+        openAppLink: embedHost?.openAppLink,
+      }),
+    [embedHost],
+  );
+
+  const isLive = isReady && slotState?.lifecycle === "live";
+
+  // Reset load/ready flags whenever iframe unmounts.
+  useEffect(() => {
+    if (!isLive) {
+      setFrameLoaded(false);
+      setBridgeReady(false);
+    }
+  }, [isLive]);
+
+  // Failure bound only: tear down a misbehaving embed that fails to call window.domios.ready() in time.
+  const readyTimeoutMs = embedHost?.readyTimeoutMs ?? DEFAULT_EMBED_READY_TIMEOUT_MS;
+  useEffect(() => {
+    if (!isLive || bridgeReady || readyTimeoutMs <= 0) return;
+    const handle = window.setTimeout(() => {
+      manager.markReadyTimeout(slotKey);
+    }, readyTimeoutMs);
+    return () => {
+      window.clearTimeout(handle);
+    };
+  }, [bridgeReady, isLive, manager, readyTimeoutMs, slotKey]);
+
+  const postInitAndTheme = useCallback((frame: HTMLIFrameElement, current: Extract<ResolvedChatEmbed, { status: "ready" }>) => {
+    const win = frame.contentWindow;
+    if (!win) return;
+    const theme = collectEmbedTheme();
+    win.postMessage(
+      { protocol: EMBED_APP_PROTOCOL, type: "theme", theme: theme.mode, vars: theme.vars },
+      current.targetOrigin,
+    );
+    win.postMessage(
+      buildEmbedInitPayload(current, embedId, tabId, params, reservedHeight, theme),
+      current.targetOrigin,
+    );
+  }, [embedId, params, reservedHeight, tabId]);
+
+  // Bind mounted iframe to the SINGLE global bridge message router + theme observer.
+  useEffect(() => {
+    if (!isLive || !isReady) return;
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+    const targetOrigin = resolved.targetOrigin;
+    const unregister = embedBridgeRouter.registerFrame({
+      iframe,
+      targetOrigin,
+      onTheme: (theme) => {
+        const win = iframe.contentWindow;
+        if (!win) return;
+        win.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "theme", theme: theme.mode, vars: theme.vars }, targetOrigin);
+        win.postMessage({ protocol: EMBED_APP_PROTOCOL, type: "domios:theme", theme }, targetOrigin);
+      },
+      onMessage: (data) => {
+        const current = readyRef.current;
+        if (!current) return;
+        const type = data.type;
+        if (type === "domios:ready") {
+          setBridgeReady(true);
+          setFrameLoaded(true);
+          manager.markReady(slotKey);
+          postInitAndTheme(iframe, current);
+          return;
+        }
+        if (type === "domios:resize") {
+          if (typeof data.height === "number" && Number.isFinite(data.height)) {
+            manager.acceptResize(slotKey, data.height);
+          }
+          return;
+        }
+        if (type === "domios:embed-state" || type === "domios:state") {
+          const payload = type === "domios:embed-state" ? data.snapshot : data.state;
+          manager.publishSnapshot(slotKey, payload, current.targetOrigin);
+          return;
+        }
+        if (type === "domios:action" || type === "domios:send") {
+          manager.touch(slotKey);
+          const intent = {
+            shown: Boolean(iframe.isConnected && slotState?.visible !== false),
+            frameFocused: document.activeElement === iframe,
+            activated: globalThis.navigator?.userActivation?.isActive === true,
+          };
+          void actionController
+            .handleBridgeAction(
+              {
+                appSlug: current.appSlug,
+                appTitle: current.appTitle,
+                viewId: current.view.id,
+                readOnly: current.readOnly,
+              },
+              data,
+              intent,
+            )
+            .then((outcome) => {
+              if (outcome.ok) {
+                observeBlockInteraction(blockHost, "app", "submit");
+                setNotice({ kind: "info", text: "Sent to agent" });
+              } else {
+                setNotice({ kind: "warn", text: outcome.message });
+              }
+              iframe.contentWindow?.postMessage(
+                {
+                  protocol: EMBED_APP_PROTOCOL,
+                  type: "domios:action-result",
+                  ok: outcome.ok,
+                  ...(outcome.ok ? {} : { error: outcome.error, message: outcome.message }),
+                },
+                current.targetOrigin,
+              );
+            });
+          return;
+        }
+        if (type === "domios:open-app") {
+          const requestId = typeof data.id === "number" && Number.isSafeInteger(data.id) ? data.id : null;
+          if (requestId === null) return;
+          manager.touch(slotKey);
+          const intent = {
+            shown: Boolean(iframe.isConnected && slotState?.visible !== false),
+            frameFocused: document.activeElement === iframe,
+            activated: globalThis.navigator?.userActivation?.isActive === true,
+          };
+          void actionController
+            .handleBridgeOpenApp({ readOnly: current.readOnly }, data, intent)
+            .then((outcome) => {
+              if (outcome.ok) {
+                observeBlockInteraction(blockHost, "app", "open");
+              } else {
+                setNotice({ kind: "warn", text: outcome.message });
+              }
+              iframe.contentWindow?.postMessage(
+                outcome.ok
+                  ? {
+                      protocol: EMBED_APP_PROTOCOL,
+                      type: "domios:open-app-result",
+                      id: requestId,
+                      ok: true,
+                      appId: outcome.appId,
+                      slug: outcome.slug,
+                      reused: outcome.reused === true,
+                      handle: outcome.handle ?? "open",
+                    }
+                  : {
+                      protocol: EMBED_APP_PROTOCOL,
+                      type: "domios:open-app-result",
+                      id: requestId,
+                      ok: false,
+                      error: outcome.error,
+                      message: outcome.message,
+                      ...(outcome.installHint ? { installHint: outcome.installHint } : {}),
+                    },
+                current.targetOrigin,
+              );
+            });
+          return;
+        }
+        if (type === "domios:reveal") {
+          const requestId = typeof data.id === "number" && Number.isSafeInteger(data.id) ? data.id : null;
+          if (requestId !== null) {
+            iframe.contentWindow?.postMessage(
+              {
+                protocol: EMBED_APP_PROTOCOL,
+                type: "domios:reveal-result",
+                id: requestId,
+                ok: false,
+                error: "reveal_unavailable",
+                message: "Open the full app to reveal files",
+              },
+              current.targetOrigin,
+            );
+          }
+        }
+      },
+    });
+    return unregister;
+  }, [actionController, blockHost, isLive, isReady, manager, postInitAndTheme, resolved, slotKey, slotState?.visible]);
+
+  const handleOpenInApp = useCallback(async () => {
+    if (!embedHost || busy) return;
+    if (resolved.status === "ready") {
+      if (resolved.openObject && embedHost.openAppLink && !resolved.readOnly) {
+        setBusy(true);
+        setNotice(null);
+        try {
+          const outcome = await embedHost.openAppLink({
+            slug: resolved.appSlug,
+            object: resolved.openObject,
+            payload: { view: resolved.view.id, params },
+          });
+          if (outcome.ok) observeBlockInteraction(blockHost, "app", "open");
+          else setNotice({ kind: "warn", text: outcome.message });
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
+      embedHost.focusApp?.(resolved.instance.app_id);
+      observeBlockInteraction(blockHost, "app", "open");
+      return;
+    }
+    if (resolved.status === "stopped" && embedHost.launchApp && !resolved.readOnly) {
+      setBusy(true);
+      setNotice(null);
+      try {
+        await embedHost.launchApp(resolved.appSlug, resolved.launchScope);
+        observeBlockInteraction(blockHost, "app", "open");
+      } catch (err) {
+        setNotice({ kind: "warn", text: err instanceof Error ? err.message : "Could not launch app" });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if ((resolved.status === "unknown_view" || resolved.status === "invalid_params" || resolved.status === "backend_unavailable") && resolved.instance) {
+      embedHost.focusApp?.(resolved.instance.app_id);
+      observeBlockInteraction(blockHost, "app", "open");
+      return;
+    }
+    if (resolved.status === "not_installed" && !resolved.readOnly) {
+      embedHost.openAppsCatalog?.();
+    }
+  }, [blockHost, busy, embedHost, params, resolved]);
+
+  const statusBadge = (() => {
+    if (!embedHost) return { tone: "muted" as const, label: "Preview" };
+    switch (resolved.status) {
+      case "loading": return { tone: "muted" as const, label: "Loading" };
+      case "ready":
+        if (slotState?.evictionReason === "ready_timeout") return { tone: "warn" as const, label: "Timed out" };
+        if (resolved.readOnly) return { tone: "muted" as const, label: "Read-only" };
+        if (isLive) return { tone: "ok" as const, label: resolved.view.live ? "Live" : "Active" };
+        if (slotState?.frozen) return { tone: "accent" as const, label: "Snapshot" };
+        return { tone: "muted" as const, label: "Idle" };
+      case "stopped": return { tone: "muted" as const, label: "Stopped" };
+      case "backend_unavailable": return { tone: "warn" as const, label: "Backend offline" };
+      case "not_installed": return { tone: "muted" as const, label: "Not installed" };
+      case "unknown_view": return { tone: "warn" as const, label: "View unavailable" };
+      case "invalid_params": return { tone: "warn" as const, label: "Invalid params" };
+    }
+  })();
+
+  const canOpenHeader =
+    Boolean(embedHost)
+    && (resolved.status === "ready"
+      || (resolved.status === "unknown_view" && Boolean(resolved.instance))
+      || (resolved.status === "invalid_params" && Boolean(resolved.instance))
+      || (resolved.status === "backend_unavailable"));
+
+  return (
+    <section
+      data-testid="chat-block"
+      data-chat-block="app"
+      data-ds-app={app}
+      data-ds-app-view={view}
+      data-ds-app-status={resolved.status}
+      data-ds-app-lifecycle={isLive ? "live" : "placeholder"}
+      aria-label={resolved.title}
+      className="ct-card my-2 w-full max-w-[42rem] min-w-0 overflow-hidden"
+    >
+      <header className="ct-card__head flex items-center justify-between gap-2 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span aria-hidden="true" className="ct-card__icon shrink-0">
+            <AppWindow size={14} />
+          </span>
+          <h4 className="ct-card__title m-0 min-w-0 truncate text-xs font-medium" title={resolved.title}>
+            {resolved.title}
+          </h4>
+          <StatusDot tone={statusBadge.tone} label={statusBadge.label} />
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {notice && (
+            <span
+              role="status"
+              data-testid="ds-app-notice"
+              className="max-w-[14rem] truncate text-[11px]"
+              style={{ color: notice.kind === "warn" ? "var(--ct-warn)" : "var(--ct-muted-fg)" }}
+            >
+              {notice.text}
+            </span>
+          )}
+          {canOpenHeader && (
+            <button
+              type="button"
+              data-testid="ds-app-open-btn"
+              disabled={busy}
+              onClick={() => void handleOpenInApp()}
+              className="ct-bar-pill inline-flex items-center gap-1 text-[11px]"
+              aria-label={`Open ${resolved.title} in app`}
+            >
+              <ExternalLink size={11} aria-hidden="true" />
+              <span>Open in app</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div
+        ref={containerRef}
+        data-testid="ds-app-viewport"
+        data-reserved-height={String(reservedHeight)}
+        className="relative w-full border-t border-[var(--ct-border)]"
+        style={{ height: `${reservedHeight}px`, contain: "strict", overflow: "hidden" }}
+      >
+        {!embedHost ? (
+          <div
+            data-testid="ds-app-fallback"
+            className="flex h-full flex-col justify-center gap-1 p-3 text-xs text-[var(--ct-muted-fg)]"
+          >
+            <p className="m-0 font-medium text-[var(--ct-fg)]">{resolved.title}</p>
+            {resolved.paramSummary && <p className="m-0 truncate">{resolved.paramSummary}</p>}
+            <p className="m-0 text-[11px]">App embeds run inside an active tab chat.</p>
+          </div>
+        ) : resolved.status === "ready" ? (
+          isLive ? (
+            <iframe
+              key={resolved.iframeUrl}
+              ref={iframeRef}
+              src={resolved.iframeUrl}
+              title={resolved.title}
+              data-ds-app-embed="true"
+              data-embed-slot={slotKey}
+              data-embed-loaded={frameLoaded ? "true" : "false"}
+              data-embed-ready={bridgeReady ? "true" : "false"}
+              sandbox={EMBED_SANDBOX}
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              className="block h-full w-full border-0"
+              onLoad={() => {
+                setFrameLoaded(true);
+                if (iframeRef.current && readyRef.current) {
+                  postInitAndTheme(iframeRef.current, readyRef.current);
+                }
+              }}
+            />
+          ) : slotState?.evictionReason === "ready_timeout" ? (
+            <div
+              data-testid="ds-app-timeout-fallback"
+              className="flex h-full flex-col justify-between p-3 text-xs text-[var(--ct-muted-fg)]"
+            >
+              <div className="space-y-1">
+                <p className="m-0 font-medium text-[var(--ct-fg)]">{resolved.title}</p>
+                {resolved.paramSummary && <p className="m-0 truncate">{resolved.paramSummary}</p>}
+                <p className="m-0 text-[11px]">
+                  This view did not finish loading in time and was unloaded to keep chat responsive.
+                </p>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  data-testid="ds-app-retry-btn"
+                  onClick={() => manager.retryLoad(slotKey)}
+                  className="ct-bar-pill inline-flex items-center gap-1.5 text-xs"
+                >
+                  <RefreshCw size={11} aria-hidden="true" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <FrozenSnapshotPreview
+              snapshot={slotState?.snapshot ?? null}
+              paramSummary={resolved.paramSummary}
+              capped={slotState?.evictionReason === "cap_lru"}
+              onLoadNow={() => manager.requestLoad(slotKey)}
+            />
+          )
+        ) : resolved.status === "stopped" ? (
+          <div
+            data-testid="ds-app-fallback"
+            className="flex h-full flex-col justify-between p-3 text-xs text-[var(--ct-muted-fg)]"
+          >
+            <div className="space-y-1">
+              <p className="m-0 font-medium text-[var(--ct-fg)]">{resolved.title}</p>
+              {resolved.paramSummary && <p className="m-0 truncate">{resolved.paramSummary}</p>}
+              <p className="m-0 text-[11px]">
+                {resolved.readOnly
+                  ? "Read-only view — app is not running."
+                  : "App is stopped. Launch it to interact with this view."}
+              </p>
+            </div>
+            {!resolved.readOnly && embedHost.launchApp && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  data-testid="ds-app-launch-btn"
+                  disabled={busy}
+                  onClick={() => void handleOpenInApp()}
+                  className="ct-bar-pill ct-bar-pill--primary inline-flex items-center gap-1.5 text-xs"
+                >
+                  <Play size={11} aria-hidden="true" />
+                  <span>{busy ? "Launching…" : "Launch & load"}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        ) : resolved.status === "not_installed" ? (
+          <div
+            data-testid="ds-app-fallback"
+            className="flex h-full flex-col justify-between p-3 text-xs text-[var(--ct-muted-fg)]"
+          >
+            <div className="space-y-1">
+              <p className="m-0 font-medium text-[var(--ct-fg)]">{resolved.title}</p>
+              {resolved.paramSummary && <p className="m-0 truncate">{resolved.paramSummary}</p>}
+              <p className="m-0 text-[11px]">
+                App “{resolved.appSlug}” is not installed or visible in this scope.
+              </p>
+            </div>
+            {!resolved.readOnly && embedHost.openAppsCatalog && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  data-testid="ds-app-catalog-btn"
+                  onClick={() => void handleOpenInApp()}
+                  className="ct-bar-pill inline-flex items-center gap-1.5 text-xs"
+                >
+                  <AppWindow size={11} aria-hidden="true" />
+                  <span>Open Apps</span>
+                </button>
+              </div>
+            )}
+          </div>
+        ) : resolved.status === "invalid_params" ? (
+          <div
+            data-testid="ds-app-fallback"
+            className="flex h-full flex-col gap-1.5 overflow-auto p-3 text-xs text-[var(--ct-muted-fg)]"
+          >
+            <p className="m-0 font-medium text-[var(--ct-fg)]">{resolved.title}</p>
+            <p className="m-0 text-[11px]">Embed parameters did not match the declared schema.</p>
+            <details className="text-[11px]">
+              <summary className="cursor-pointer">Details</summary>
+              <ul className="m-0 mt-1 list-disc space-y-0.5 pl-4 font-mono text-[10px]">
+                {resolved.errors.map((err) => (
+                  <li key={err}>{err}</li>
+                ))}
+              </ul>
+            </details>
+          </div>
+        ) : resolved.status === "backend_unavailable" ? (
+          <div
+            data-testid="ds-app-fallback"
+            className="flex h-full flex-col justify-between p-3 text-xs text-[var(--ct-muted-fg)]"
+          >
+            <div className="space-y-1">
+              <p className="m-0 font-medium text-[var(--ct-fg)]">{resolved.title}</p>
+              <p className="m-0 text-[11px]">{resolved.reason}</p>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                data-testid="ds-app-open-fallback-btn"
+                onClick={() => void handleOpenInApp()}
+                className="ct-bar-pill inline-flex items-center gap-1.5 text-xs"
+              >
+                <RefreshCw size={11} aria-hidden="true" />
+                <span>Open in app</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div
+            data-testid="ds-app-fallback"
+            className="flex h-full flex-col justify-center gap-1 p-3 text-xs text-[var(--ct-muted-fg)]"
+          >
+            <p className="m-0 font-medium text-[var(--ct-fg)]">{resolved.title}</p>
+            {resolved.paramSummary && <p className="m-0 truncate">{resolved.paramSummary}</p>}
+            <p className="m-0 text-[11px]">
+              {resolved.status === "loading"
+                ? "Checking app availability…"
+                : `View “${resolved.viewId}” is not declared by ${resolved.appTitle}.`}
+            </p>
+          </div>
+        )}
+      </div>
+      <span className="sr-only">{source}</span>
+    </section>
+  );
+});

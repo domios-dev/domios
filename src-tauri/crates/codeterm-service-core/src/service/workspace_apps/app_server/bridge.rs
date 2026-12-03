@@ -24,20 +24,39 @@ pub(super) async fn serve_bridge_js() -> Response {
 }
 
 pub fn inject_bridge_script(html: &str) -> String {
-    if html.contains(BRIDGE_SCRIPT_PATH) {
-        return html.to_string();
+    inject_bridge_and_base(html, None)
+}
+
+pub fn inject_bridge_and_base(html: &str, base_href: Option<&str>) -> String {
+    let mut out = html.to_string();
+    if let Some(href) = base_href.filter(|h| !h.is_empty()) {
+        let lower = out.to_ascii_lowercase();
+        if !lower.contains("<base ") && !lower.contains("<base>") {
+            let base_tag = format!("<base href=\"{href}\" />");
+            if let Some(head_pos) = lower.find("<head>") {
+                let insert_at = head_pos + "<head>".len();
+                out.insert_str(insert_at, &base_tag);
+            } else if let Some(head_close) = lower.find("</head>") {
+                out.insert_str(head_close, &base_tag);
+            } else {
+                out.insert_str(0, &base_tag);
+            }
+        }
     }
-    let lower = html.to_ascii_lowercase();
+    if out.contains(BRIDGE_SCRIPT_PATH) {
+        return out;
+    }
+    let lower = out.to_ascii_lowercase();
     if let Some(pos) = lower.find("</head>") {
-        let mut out = String::with_capacity(html.len() + BRIDGE_SCRIPT_TAG.len());
-        out.push_str(&html[..pos]);
-        out.push_str(BRIDGE_SCRIPT_TAG);
-        out.push_str(&html[pos..]);
-        out
+        let mut injected = String::with_capacity(out.len() + BRIDGE_SCRIPT_TAG.len());
+        injected.push_str(&out[..pos]);
+        injected.push_str(BRIDGE_SCRIPT_TAG);
+        injected.push_str(&out[pos..]);
+        injected
     } else {
-        let mut out = String::with_capacity(html.len() + BRIDGE_SCRIPT_TAG.len());
-        out.push_str(BRIDGE_SCRIPT_TAG);
-        out.push_str(html);
-        out
+        let mut injected = String::with_capacity(out.len() + BRIDGE_SCRIPT_TAG.len());
+        injected.push_str(BRIDGE_SCRIPT_TAG);
+        injected.push_str(&out);
+        injected
     }
 }

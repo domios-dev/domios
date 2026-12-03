@@ -223,6 +223,7 @@ async fn rest_export_download_multipart_preview_and_consent_gated_import_round_t
             entry: "index.html".into(),
             open_handles: Vec::new(),
             opens: Vec::new(),
+            embeds: Vec::new(),
             backend: Some(AppBackendSpec {
                 command: "node".into(),
                 args: vec!["server.mjs".into()],

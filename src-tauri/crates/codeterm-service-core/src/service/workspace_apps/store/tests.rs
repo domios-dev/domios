@@ -24,6 +24,7 @@ fn sample_manifest(slug: &str) -> SavedWorkspaceApp {
         icon: "box".into(),
         open_handles: vec![],
         opens: vec![],
+        embeds: vec![],
         when: vec![],
         cli: None,
         skill: None,

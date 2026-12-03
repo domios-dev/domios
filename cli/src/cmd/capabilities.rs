@@ -127,6 +127,11 @@ fn render_apps(value: &Value) -> String {
             .and_then(Value::as_array)
             .map(|items| items.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
+        let embeds: Vec<&str> = app
+            .get("embeds")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
         let scopes: Vec<&str> = app
             .get("installed_scopes")
             .and_then(Value::as_array)
@@ -196,6 +201,9 @@ fn render_apps(value: &Value) -> String {
         }
         if !opens.is_empty() {
             line.push_str(&format!("  opens: {}", opens.join(", ")));
+        }
+        if !embeds.is_empty() {
+            line.push_str(&format!("  embeds: {}", embeds.join(", ")));
         }
         if !scopes.is_empty() {
             line.push_str(&format!("  scopes: {}", scopes.join(", ")));

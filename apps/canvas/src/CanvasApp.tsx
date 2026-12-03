@@ -26,10 +26,23 @@ export interface DomiosThemeSnapshot {
   vars: Record<string, string>;
 }
 
+export interface DomiosEmbedContext {
+  mode: "embed";
+  embedId?: string | null;
+  view: string;
+  params: Record<string, unknown>;
+  readOnly?: boolean;
+}
+
 export interface DomiosAppBridge {
   state?: unknown;
+  isEmbed?: boolean;
+  embed?: DomiosEmbedContext | null;
   ready?: () => void;
   setState?: (state: unknown) => void;
+  embedState?: (snapshot: { status?: string; progress?: number | null; summary?: string; thumbnailUrl?: string }) => void;
+  openApp?: (slug: string, options: { object: string; handle?: string; payload?: unknown }) => Promise<{ ok: boolean }>;
+  onEmbedInit?: (cb: (embed: DomiosEmbedContext) => void) => () => void;
   getTheme?: () => DomiosThemeSnapshot;
   onTheme?: (cb: (theme: DomiosThemeSnapshot) => void) => () => void;
   onHandle?: (name: string, cb: (payload: unknown) => void) => () => void;
@@ -41,7 +54,51 @@ declare global {
   }
 }
 
-function initialBoardPreference(): string | null {
+interface CanvasEmbedConfig {
+  isEmbed: boolean;
+  boardId: string | null;
+  view: string | null;
+  readOnly: boolean;
+}
+
+function readCanvasEmbedConfig(): CanvasEmbedConfig {
+  if (typeof window === "undefined") {
+    return { isEmbed: false, boardId: null, view: null, readOnly: false };
+  }
+  const bridgeEmbed = window.domios?.embed;
+  const qp = new URLSearchParams(window.location.search);
+  const pathEmbed = /\/embed\/board\/?$/.test(window.location.pathname || "");
+  const isEmbed = Boolean(window.domios?.isEmbed || bridgeEmbed || qp.get("embed") === "board" || pathEmbed);
+  let params: Record<string, unknown> = bridgeEmbed?.params ?? {};
+  if (Object.keys(params).length === 0) {
+    const rawParams = qp.get("params");
+    if (rawParams) {
+      try {
+        const parsed: unknown = JSON.parse(rawParams);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          params = parsed as Record<string, unknown>;
+        }
+      } catch {
+        params = {};
+      }
+    }
+  }
+  const boardId = typeof params.boardId === "string" && params.boardId.trim() ? params.boardId.trim() : null;
+  const view = typeof params.view === "string" && params.view.trim()
+    ? params.view.trim()
+    : typeof params.region === "string" && params.region.trim()
+      ? params.region.trim()
+      : null;
+  return {
+    isEmbed,
+    boardId,
+    view,
+    readOnly: bridgeEmbed?.readOnly === true,
+  };
+}
+
+function initialBoardPreference(embed: CanvasEmbedConfig): string | null {
+  if (embed.boardId) return embed.boardId;
   if (typeof window === "undefined") return null;
   const fromQuery = new URLSearchParams(window.location.search).get("board");
   if (fromQuery) return fromQuery;
@@ -132,8 +189,9 @@ export interface CanvasAppProps {
 
 export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps) {
   const theme = useLiveDomiosTheme();
+  const [embedConfig, setEmbedConfig] = useState<CanvasEmbedConfig>(() => readCanvasEmbedConfig());
   const [boards, setBoards] = useState<CanvasBoardSummary[]>([]);
-  const [activeBoardId, setActiveBoardId] = useState<string | null>(() => initialBoardPreference());
+  const [activeBoardId, setActiveBoardId] = useState<string | null>(() => initialBoardPreference(embedConfig));
   const [board, setBoard] = useState<DsCanvas | null>(null);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -200,10 +258,29 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
       }
     });
 
+    const unembed = window.domios?.onEmbedInit?.((nextEmbed) => {
+      const nextBoardId = typeof nextEmbed.params?.boardId === "string" && nextEmbed.params.boardId.trim()
+        ? nextEmbed.params.boardId.trim()
+        : null;
+      const nextView = typeof nextEmbed.params?.view === "string" && nextEmbed.params.view.trim()
+        ? nextEmbed.params.view.trim()
+        : typeof nextEmbed.params?.region === "string" && nextEmbed.params.region.trim()
+          ? nextEmbed.params.region.trim()
+          : null;
+      setEmbedConfig({
+        isEmbed: true,
+        boardId: nextBoardId,
+        view: nextView,
+        readOnly: nextEmbed.readOnly === true,
+      });
+      if (nextBoardId) setActiveBoardId(nextBoardId);
+    });
+
     return () => {
       controller.abort();
       unhandle?.();
       unopen?.();
+      unembed?.();
     };
   }, [fetchImpl]);
 
@@ -306,8 +383,16 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
   const activeSummary = boards.find((entry) => entry.id === activeBoardId);
   const title = board?.title ?? activeSummary?.title ?? "Canvas";
 
+  useEffect(() => {
+    if (!embedConfig.isEmbed || !board) return;
+    window.domios?.embedState?.({
+      status: `${title} · ${board.items.length} item${board.items.length === 1 ? "" : "s"}`,
+      summary: embedConfig.view ? `View: ${embedConfig.view}` : `Revision ${revision}`,
+    });
+  }, [board, embedConfig.isEmbed, embedConfig.view, revision, title]);
+
   const boardSelector =
-    boards.length > 1 ? (
+    !embedConfig.isEmbed && boards.length > 1 ? (
       <select
         aria-label="Select canvas board"
         value={activeBoardId ?? ""}
@@ -353,9 +438,21 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
       title={title}
       mode="app"
       cameraKey={activeBoardId ?? undefined}
-      editor={editor}
+      editor={embedConfig.readOnly ? undefined : editor}
       headerLeading={boardSelector}
-      headerActions={<CanvasHelpButton />}
+      headerActions={
+        embedConfig.isEmbed && activeBoardId && !embedConfig.readOnly ? (
+          <button
+            type="button"
+            className={CANVAS_GHOST_BUTTON}
+            onClick={() => void window.domios?.openApp?.("canvas", { object: activeBoardId })}
+          >
+            Open in Canvas
+          </button>
+        ) : (
+          <CanvasHelpButton />
+        )
+      }
       theme={theme}
     />
   );

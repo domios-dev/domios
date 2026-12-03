@@ -46,6 +46,7 @@ domios app install scene-viewer --scope team --team <TEAM_ID>
 domios app launch scene-viewer --scope team --team <TEAM_ID>
 domios app open-link scene-viewer --object hero-scene --payload '{"focus":"camera"}'
 domios app docs canvas
+domios app embeds canvas
 domios app fork scene-viewer --slug my-scene-viewer --dir ./apps/my-scene-viewer --scope team --launch
 domios app export scene-viewer --out ./scene-viewer.domapp
 domios app import ./scene-viewer.domapp --scope team
@@ -70,7 +71,7 @@ Quick zero-boilerplate flow when building a fresh app:
   - Bare workspace-scoped apps without a tab, team, or general scope are refused (`400`).
 - **Ephemeral (`saved: false`):** Created on demand for immediate work. Closing an unsaved app deletes **only** its managed directory under `<data_dir>/runtime/apps/<app_id>/`; user or workspace directories passed via `--dir` are never deleted.
 - **Global saved catalog (`saved: true`):** Persisted to `<data_dir>/apps/<slug>/` with a `domios-app.json` manifest (`protocol_version: 1`, bounded copy up to 50 MiB and 500 files; slug matches `[a-z0-9][a-z0-9-]{0,63}`, excluding Windows reserved names). Any Team, General, or Tab can install an existing saved app into its own scope with `domios app install <SLUG> --scope <tab|team|general>` and launch instances with `domios app launch <SLUG> --scope <tab|team|general>`.
-- **Discovery metadata & capabilities registry:** Saved apps may declare optional agent-discovery fields on `domios app open` or `domios app save`: repeatable `--when <PHRASE>` triggers (up to 16 phrases, 1..=120 chars each), repeatable `--opens <KIND>` object kinds the app can open via deep link (up to 16 identifiers, e.g. `audio-project`, `board`), `--cli <CMD>` with optional `--cli-help <CMD>` (`{ "command", "help" }`), and `--skill <SLUG>` (a mem skill slug). Omitting them on hot-upgrade or re-save preserves existing values, and Team distill/export/import carries them in ATP `x-domios.apps[]`. `domios capabilities` (and `--json`) projects one compact line per visible saved app — General catalog, caller's Team, and caller's Tab — showing `editable`, `core (fork to modify: domios app fork <slug>)`, or `bundled (fork to modify: domios app fork <slug>)`, `forked_from`, description, `when`, `opens`, installed scopes, running instance IDs, `cli`, `skill`, and `domios app launch <slug> --scope team|general|tab`.
+- **Discovery metadata & capabilities registry:** Saved apps may declare optional agent-discovery fields on `domios app open` or `domios app save`: repeatable `--when <PHRASE>` triggers (up to 16 phrases, 1..=120 chars each), repeatable `--opens <KIND>` object kinds the app can open via deep link (up to 16 identifiers, e.g. `audio-project`, `board`), `--cli <CMD>` with optional `--cli-help <CMD>` (`{ "command", "help" }`), `--skill <SLUG>` (a mem skill slug), and manifest `"embeds": [...]` views (up to 16 interactive or live-status chat embed views, inspectable via `domios app embeds <slug>`). Omitting them on hot-upgrade or re-save preserves existing values, and Team distill/export/import carries them in ATP `x-domios.apps[]`. `domios capabilities` (and `--json`) projects one compact line per visible saved app — General catalog, caller's Team, and caller's Tab — showing `editable`, `core (fork to modify: domios app fork <slug>)`, or `bundled (fork to modify: domios app fork <slug>)`, `forked_from`, description, `when`, `opens`, `embeds`, installed scopes, running instance IDs, `cli`, `skill`, and `domios app launch <slug> --scope team|general|tab`.
 - **App deep links (`window.domios.openApp` and `domios app open-link`):** One Workspace App can open another installed app in the same scope on a specific object via `await window.domios.openApp(slug, { object, handle?, payload? })` right after an owner gesture (same host-verified activation gate as `revealPath`). Target apps must be installed and visible in the caller app's scope; missing or out-of-scope targets refuse with `{ ok: false, error: "app_not_available", installHint }` (never auto-installed or opened across scopes). Domios reuses an existing running instance of `slug` in the same scope or launches one, restores its last-shown dock/floating placement (or opens it as a tab), and delivers `{ object, payload? }` over the `onHandle` / `domios app post` channel on the reserved `open` handle (or explicit `handle`). In a remote Owner Mesh view, `openApp` opens the target inside the same remote peer view when installed on that peer. Agents invoke the same path without a gesture via `domios app open-link <SLUG> --object <ID> [--payload JSON] [--handle NAME]` under the same scope authority as `domios app launch`.
 - **Core preinstalled apps (`audience`, read-only & fork):** Domios ships embedded Core Apps (such as `canvas` — see `domios docs CANVAS`) directly in the General catalog on every installation. Each Core App manifest declares `audience` (`"managers"` by default, or `"all"`): manager launch prompts (General, Orchestrator, Planner, Cartographer, Curator, custom managers, and roleless agents) include bounded one-line `Core apps:` pointers with `launch`, `cli`, and `help`, while Worker prompts stay clutter-free unless a core app declares `audience: "all"`. Core apps are read-only and refuse deletion, uninstallation, or in-place overwrite (`403 app_is_core`); run `domios app fork <SLUG>` to create an editable local copy.
 - **Bundled `SKILL.md` & `domios app docs <SLUG>`:** Every installed app bundle (core, bundled, imported, or forked) should carry `SKILL.md` at its root following the 8-section shape: (1) what the app is for (2–3 lines), (2) when to use it (mirroring manifest `when`), (3) quick start (launch + first 3 commands), (4) CLI reference (verbs with one example each or `<cli> --help`), (5) end-to-end core workflow with copy-paste commands, (6) data model essentials (IDs, revisions, conflicts), (7) owner surface (what the owner does and how edits/comments reach agents), and (8) limits and troubleshooting (one-sentence errors and recovery). Agents read it without opening the app via `domios app docs <SLUG>` (`GET /api/apps/saved/{slug}/docs`).
@@ -189,6 +190,10 @@ All `postMessage` frames carry `protocol: "domios.app/1"`:
 | `window.domios.onDrag(fn)` | Subscribe to OS file drag hover events over the app frame: `fn({ phase, x, y, count, kinds })` (`kinds` carries lowercase extensions only, never OS paths). Returns unsubscribe function. |
 | `window.domios.onFiles(fn)` | Subscribe to OS files dropped onto the app frame. On desktop (`source: "host-inbox"`), the host copies files (never moves or links) into the app's `.domios-inbox/` root with unique names, refuses folders (`directory_not_allowed`) and over-cap drops (`drop_size_cap_exceeded`, configurable via `DOMIOS_APP_DROP_MAX_BYTES`, default 2 GiB), and delivers `{ ok, source, dropId, files: [{ path, name, size, mime }] }`. On the web client (browser over Tailnet), ordinary HTML5 drop delivers `{ ok: true, source: "html5", files: [{ file, name, size, mime }] }` with browser `File` objects and no host copy. Returns unsubscribe function. |
 | `window.domios.onFilesProgress(fn)` | Subscribe to streaming copy progress while desktop host copies dropped files into the app inbox: `fn({ dropId, phase, fileIndex, fileCount, fileName, bytesCopied, totalBytes, fileBytesCopied, fileTotalBytes })`. Returns unsubscribe function. |
+| `window.domios.isEmbed` / `window.domios.embed` | `true` and `{ mode: "embed", embedId, view, params, readOnly, sourceTabId, live, throttleMs, height }` when rendered inside a `<ds-app>` chat block (`false`/`null` in full app windows). |
+| `window.domios.appBasePath` / `window.domios.apiUrl(rel)` | Mesh-safe app base path (`"/apps/<id>/"` or `"/mesh-apps/<peer>/<id>/"`) and helper building API URLs from any embed sub-route (`/embed/*`). |
+| `window.domios.embedState(snapshot)` | Publish a bounded live-status snapshot (`{ status?, progress?, summary?, thumbnailUrl? }`) throttled by the host to max 1–2 Hz while visible and frozen onto the placeholder when scrolled offscreen. |
+| `window.domios.resize(heightPx)` | Optional one-time initial height fit for a `<ds-app>` embed, clamped to declared `[min, max]` (`80..=640` px) while scroll-idle and locked across unload/reload. |
 | `window.domios.ready()` | Signal readiness and request a fresh `domios:init` + theme payload |
 
 ### Starter template
@@ -274,4 +279,30 @@ Warnings (1):
 - **Hard size caps:** In-frame traversal enforces hard ceilings on node count (`500`), depth (`20`), string length (`200` chars), warnings (`50`), and serialized payload (`128 KiB` in-frame; `256 KiB` server-side).
 - **Unnamed-control warnings:** Every visible interactive control (`button`, `link`, `textbox`, `searchbox`, `checkbox`, `radio`, `combobox`, `switch`, `slider`, `spinbutton`, `tab`, `menuitem`, etc.) with an empty accessible name is reported in `warnings` with its role and frame-relative bounds so app authors can add proper labels.
 
-<!-- revision: 17 -->
+## Chat embeds (`embeds[]` in `domios-app.json`)
+
+Any Workspace App may declare up to 16 named embed views in `domios-app.json` so agents can render interactive slices or live status cards directly inside chat with `<ds-app app="<slug>" view="<id>" params='{...}' />` (`domios docs CHAT-BLOCKS`):
+
+```json
+{
+  "embeds": [
+    {
+      "id": "board",
+      "title": "Board preview",
+      "description": "Live slice of a board.",
+      "route": "/embed/board",
+      "params": { "type": "object", "required": ["boardId"], "properties": { "boardId": { "type": "string" } }, "additionalProperties": false },
+      "height": { "min": 180, "max": 480, "default": 320 },
+      "live": false,
+      "throttle_ms": 500,
+      "open_object": "boardId"
+    }
+  ]
+}
+```
+
+- **Discovery:** `domios app embeds <slug>` (`GET /api/apps/saved/{slug}/embeds`) prints every declared view and its `params` JSON Schema; `domios capabilities` lists declared view IDs inline.
+- **Isolation & routing:** Embeds load on the app's isolated loopback origin (or Owner Mesh `/mesh-apps/<peer>/<id>/...` proxy) inside `sandbox="allow-scripts allow-same-origin allow-forms"` (no modals, popups, or `autoplay`). Static `dir` and `core` SPAs automatically fall back to `entry` on extensionless embed routes with a relative `<base>` tag.
+- **Live status & media rules:** Set `"live": true` for progress views and push bounded snapshots via `window.domios.embedState({ status, progress, summary, thumbnailUrl })` (host-throttled `500..=5000` ms, frozen offscreen with zero height shift). Video/clip embeds must render a static poster frame first and attach `<video>` only on an explicit play click.
+
+<!-- revision: 18 -->
