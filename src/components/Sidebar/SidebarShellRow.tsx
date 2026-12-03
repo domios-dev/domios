@@ -9,9 +9,10 @@ import {
 } from "../../lib/workspaceApps";
 import type { PlanIndexEntry } from "../Canvas/plansApi";
 import { resolveTabTabActivity } from "../Canvas/tabTabActivity";
-import { surfaceOwnerTitle } from "../../lib/surfaceTab";
+import { isSurfaceTab, surfaceOwnerTitle } from "../../lib/surfaceTab";
 import { WorkspaceAppAttachmentRow } from "../Apps/WorkspaceAppAttachmentRow";
 import { stopSidebarWorkspaceApp } from "../Apps/sidebarAppMenu";
+import { surfaceAppIdForTab } from "../Apps/workspaceAppHostModel";
 import { sameIds, sameTabItemRow, SidebarSingleTabRow, type SidebarSingleTabRowProps, type SidebarTabItemRowProps } from "./SidebarPlanPeerPair";
 import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachments";
 import { attachmentInset, ownerRowInset, type OwnerRowContext } from "./surfaceAttachmentModel";
@@ -95,6 +96,7 @@ function sameOwnerRows(prev: OwnerRowsProps, next: OwnerRowsProps): boolean {
     || prev.toWorkspaceOrder !== next.toWorkspaceOrder || !sameIds(prev.pinnedIds, next.pinnedIds)
     || prev.attachments.length !== next.attachments.length
     || prev.onOpenApp !== next.onOpenApp || prev.onCloseApp !== next.onCloseApp
+    || (prev.attachments.length > 0 && prev.activeAppId !== next.activeAppId)
     || !sameBoundApps(prev.boundApps, next.boundApps, prev.activeAppId, next.activeAppId)) return false;
   const prevTabs = [prev.tab, ...prev.attachments];
   const nextTabs = [next.tab, ...next.attachments];
@@ -165,6 +167,10 @@ export const SidebarOwnerTabRow = memo(function SidebarOwnerTabRow({
       group: "child", groupKey: row.tab.id, pinnedIds: [], variant: "attachment",
       insetPx, ownerBadgeTab: compact ? row.tab : null,
       startedBy: null, checklistToggle: null,
+      ...(isSurfaceTab(tab) ? {
+        activeTabId: activeAppId === surfaceAppIdForTab(tab.id) ? tab.id : null,
+        onActivateTab: () => openBoundApp(row.workspaceId, surfaceAppIdForTab(tab.id)),
+      } : {}),
     })} />;
 }, (prev, next) => prev.context === next.context && sameOwnerRows(prev, next));
 

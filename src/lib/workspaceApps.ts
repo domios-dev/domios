@@ -1,18 +1,14 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { listen, type UnlistenFn } from "./bridge";
 import { peerEventRail } from "./peerEventRail";
-import { relayTarget } from "./webApi";
 import {
   normalizeAppPeerId,
   resolveWorkspaceAppsClient,
   setWorkspaceAppsClientOverride,
 } from "./workspaceAppsClient";
 import {
-  isSurfaceWorkspaceApp,
   type ActiveAppInstance,
-  type AppAlreadyRunningConflict,
   type AppScope,
-  type AppsIndicator,
   type DropWorkspaceAppFilesResult,
   type ListAppsFilter,
   type OpenWorkspaceAppRequest,
@@ -26,7 +22,6 @@ import {
   type WorkspaceAppsChangedEvent,
   type WorkspaceAppsClientOverride,
   type WorkspaceAppsListResponse,
-  type WorkspaceAppsSelection,
   type WorkspaceAppsSnapshot,
 } from "./workspaceAppsTypes";
 
@@ -70,8 +65,33 @@ export {
   useWorkspaceAppsPending,
   workspaceAppsPendingStore,
 } from "./workspaceAppsPending";
+export {
+  activeAppMatchesScope,
+  appScopeKey,
+  appsIndicator,
+  filterAppsByScope,
+  parseAppAlreadyRunningError,
+  partitionWorkspaceAppsByController,
+  resolveAppScope,
+  sameAppScope,
+  savedAppMatchesScope,
+  slugifyAppTitle,
+  type PartitionedWorkspaceApps,
+} from "./workspaceAppsScope";
+export {
+  resolveAppPeerKey,
+  useWorkspaceAppsSelection,
+  workspaceAppsSelectionStore,
+  type WorkspaceAppActivationEvent,
+} from "./workspaceAppsSelection";
 import { workspaceAppsOrderStore } from "./workspaceAppsOrder";
 import { workspaceAppsPendingStore } from "./workspaceAppsPending";
+import { filterAppsByScope, sameAppScope } from "./workspaceAppsScope";
+import {
+  currentAppPeerKey,
+  resolveAppPeerKey,
+  workspaceAppsSelectionStore,
+} from "./workspaceAppsSelection";
 import { findStaleSurfaceAppIds, hasUnlistedSurfaceTab } from "./workspaceAppsSidebarModel";
 
 const GLOBAL_ENTRY_ID = "__all__";
@@ -83,61 +103,6 @@ const EMPTY_SNAPSHOT: WorkspaceAppsSnapshot = {
   loaded: false,
   error: null,
 };
-
-const EMPTY_SELECTION: WorkspaceAppsSelection = {
-  activeAppId: null,
-  activeAppWorkspaceId: null,
-};
-
-export function sameAppScope(
-  a: AppScope | null | undefined,
-  b: AppScope | null | undefined,
-): boolean {
-  if (!a || !b || a.kind !== b.kind) return false;
-  if (a.kind === "general" && b.kind === "general") return true;
-  if (a.kind === "team" && b.kind === "team") return a.team_id === b.team_id;
-  if (a.kind === "tab" && b.kind === "tab") return a.tab_id === b.tab_id;
-  return false;
-}
-
-export function appScopeKey(scope: AppScope): string {
-  if (scope.kind === "team") return `team:${scope.team_id}`;
-  if (scope.kind === "tab") return `tab:${scope.tab_id}`;
-  return "general";
-}
-
-export function resolveAppScope(app: {
-  scope?: AppScope | null;
-  controller_tab_id?: string | null;
-}): AppScope {
-  if (app.scope) return app.scope;
-  if (app.controller_tab_id) return { kind: "tab", tab_id: app.controller_tab_id };
-  return { kind: "general" };
-}
-
-export function activeAppMatchesScope(app: ActiveAppInstance, target: AppScope): boolean {
-  return sameAppScope(resolveAppScope(app), target);
-}
-
-export function savedAppMatchesScope(app: SavedWorkspaceApp, target: AppScope): boolean {
-  if (target.kind === "team" && app.bundled_by_team === target.team_id) return true;
-  if (Array.isArray(app.installed_scopes)) {
-    return app.installed_scopes.some((scope) => sameAppScope(scope, target));
-  }
-  if (app.scope) return sameAppScope(app.scope, target);
-  return false;
-}
-
-export function filterAppsByScope(
-  active: readonly ActiveAppInstance[],
-  saved: readonly SavedWorkspaceApp[],
-  scope: AppScope,
-): { active: ActiveAppInstance[]; saved: SavedWorkspaceApp[] } {
-  return {
-    active: active.filter((app) => activeAppMatchesScope(app, scope)),
-    saved: saved.filter((app) => savedAppMatchesScope(app, scope)),
-  };
-}
 
 let cachedLocalOrigin: string | null = null;
 let localOriginInFlight: Promise<string> | null = null;
@@ -170,189 +135,9 @@ export function getLocalWorkspaceAppOrigin(): Promise<string> {
   return pending;
 }
 
-export function parseAppAlreadyRunningError(error: unknown): AppAlreadyRunningConflict | null {
-  if (!error || typeof error !== "object") return null;
-  const candidate = error as { status?: unknown; body?: unknown };
-  if (candidate.status !== 409 || typeof candidate.body !== "string") return null;
-  try {
-    const parsed = JSON.parse(candidate.body) as Record<string, unknown>;
-    if (parsed.error === "app_already_running" && typeof parsed.app_id === "string") {
-      return {
-        error: "app_already_running",
-        app_id: parsed.app_id,
-        controller_tab_id: typeof parsed.controller_tab_id === "string" ? parsed.controller_tab_id : null,
-        controller_tab_title: typeof parsed.controller_tab_title === "string" ? parsed.controller_tab_title : null,
-      };
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-export function appsIndicator(
-  active: readonly ActiveAppInstance[],
-  saved: readonly SavedWorkspaceApp[],
-): AppsIndicator {
-  const savedSlugs = new Set(saved.map((app) => app.slug));
-  const unsavedActive = active.filter((app) => !(app.saved && app.slug && savedSlugs.has(app.slug))).length;
-  return {
-    count: saved.length + unsavedActive,
-    running: active.length,
-  };
-}
-
-export function slugifyAppTitle(title: string): string {
-  const normalized = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  return normalized || "workspace-app";
-}
-
-export interface PartitionedWorkspaceApps {
-  ownerApps: ActiveAppInstance[];
-  boundByTab: Map<string, ActiveAppInstance[]>;
-}
-
-export function partitionWorkspaceAppsByController(
-  apps: readonly ActiveAppInstance[],
-  workspaceTabIds?: ReadonlySet<string> | readonly string[],
-): PartitionedWorkspaceApps {
-  const tabSet = workspaceTabIds
-    ? workspaceTabIds instanceof Set
-      ? workspaceTabIds
-      : new Set(workspaceTabIds)
-    : null;
-  const ownerApps: ActiveAppInstance[] = [];
-  const boundByTab = new Map<string, ActiveAppInstance[]>();
-  for (const app of apps) {
-    if (isSurfaceWorkspaceApp(app)) continue;
-    const scope = resolveAppScope(app);
-    const controllerId = scope.kind === "tab" ? scope.tab_id : null;
-    if (controllerId && (!tabSet || tabSet.has(controllerId))) {
-      const existing = boundByTab.get(controllerId);
-      if (existing) existing.push(app);
-      else boundByTab.set(controllerId, [app]);
-    } else {
-      ownerApps.push(app);
-    }
-  }
-  return { ownerApps, boundByTab };
-}
-
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
-}
-
-export interface WorkspaceAppActivationEvent {
-  workspaceId: string;
-  appId: string;
-  peerId?: string | null;
-  seq: number;
-}
-
-let selection: WorkspaceAppsSelection = EMPTY_SELECTION;
-let activationSeq = 0;
-const remoteAppOwners = new Map<string, string>();
-const selectionListeners = new Set<() => void>();
-const activationListeners = new Set<(event: WorkspaceAppActivationEvent) => void>();
-
-function emitSelection(): void {
-  for (const listener of selectionListeners) listener();
-}
-
-function emitActivation(workspaceId: string, appId: string, peerId: string | null): void {
-  activationSeq += 1;
-  const event: WorkspaceAppActivationEvent = peerId
-    ? { workspaceId, appId, peerId, seq: activationSeq }
-    : { workspaceId, appId, seq: activationSeq };
-  for (const listener of activationListeners) listener(event);
-}
-
-export const workspaceAppsSelectionStore = {
-  openApp(workspaceId: string, appId: string, peerId?: string | null) {
-    const normalizedPeerId = normalizeAppPeerId(peerId);
-    if (normalizedPeerId) {
-      remoteAppOwners.set(appId, normalizedPeerId);
-    } else {
-      remoteAppOwners.delete(appId);
-    }
-    const changed =
-      selection.activeAppId !== appId ||
-      selection.activeAppWorkspaceId !== workspaceId ||
-      (selection.activeAppPeerId ?? null) !== normalizedPeerId;
-    if (changed) {
-      selection = normalizedPeerId
-        ? { activeAppId: appId, activeAppWorkspaceId: workspaceId, activeAppPeerId: normalizedPeerId }
-        : { activeAppId: appId, activeAppWorkspaceId: workspaceId };
-      emitSelection();
-    }
-    emitActivation(workspaceId, appId, normalizedPeerId);
-  },
-  focusApp(workspaceId: string, appId: string, peerId?: string | null) {
-    const normalizedPeerId = normalizeAppPeerId(peerId);
-    if (normalizedPeerId) {
-      remoteAppOwners.set(appId, normalizedPeerId);
-    } else {
-      remoteAppOwners.delete(appId);
-    }
-    emitActivation(workspaceId, appId, normalizedPeerId);
-  },
-  close() {
-    if (selection.activeAppId === null) return;
-    selection = EMPTY_SELECTION;
-    emitSelection();
-  },
-  closeApp(appId: string, peerId?: string | null) {
-    if (selection.activeAppId !== appId) return;
-    if (peerId !== undefined && resolveAppPeerKey(selection.activeAppPeerId) !== resolveAppPeerKey(peerId)) return;
-    selection = EMPTY_SELECTION;
-    emitSelection();
-  },
-  rememberAppPeer(appId: string, peerId?: string | null) {
-    const normalizedPeerId = normalizeAppPeerId(peerId);
-    if (normalizedPeerId) remoteAppOwners.set(appId, normalizedPeerId);
-    else remoteAppOwners.delete(appId);
-  },
-  getAppPeer(appId: string): string | null {
-    return remoteAppOwners.get(appId) ?? null;
-  },
-  forgetAppPeer(appId: string, peerId?: string | null) {
-    if (peerId !== undefined) {
-      const normalizedPeerId = normalizeAppPeerId(peerId);
-      if ((remoteAppOwners.get(appId) ?? null) !== normalizedPeerId) return;
-    }
-    remoteAppOwners.delete(appId);
-  },
-  get(): WorkspaceAppsSelection {
-    return selection;
-  },
-  getActivationSeq(): number {
-    return activationSeq;
-  },
-  subscribe(listener: () => void): () => void {
-    selectionListeners.add(listener);
-    return () => {
-      selectionListeners.delete(listener);
-    };
-  },
-  subscribeActivation(listener: (event: WorkspaceAppActivationEvent) => void): () => void {
-    activationListeners.add(listener);
-    return () => {
-      activationListeners.delete(listener);
-    };
-  },
-};
-
-export function useWorkspaceAppsSelection(): WorkspaceAppsSelection {
-  return useSyncExternalStore(
-    workspaceAppsSelectionStore.subscribe,
-    workspaceAppsSelectionStore.get,
-    () => EMPTY_SELECTION,
-  );
 }
 
 interface WorkspaceStoreEntry {
@@ -377,11 +162,7 @@ let updatedEventListenPending = false;
 let storeEpoch = 0;
 
 function currentPeerKey(): string {
-  return relayTarget()?.id ?? "self";
-}
-
-export function resolveAppPeerKey(peerId?: string | null): string {
-  return normalizeAppPeerId(peerId) ?? currentPeerKey();
+  return currentAppPeerKey();
 }
 
 function entryKey(entryId: string, peerKey = currentPeerKey()): string {
@@ -427,11 +208,12 @@ function reconcileSelectionAfterList(
   active: readonly ActiveAppInstance[],
   peerKey: string,
 ): void {
-  if (!selection.activeAppId) return;
-  if (resolveAppPeerKey(selection.activeAppPeerId) !== peerKey) return;
-  if (entryId === GLOBAL_ENTRY_ID || selection.activeAppWorkspaceId === entryId) {
-    if (!active.some((app) => app.app_id === selection.activeAppId)) {
-      workspaceAppsSelectionStore.closeApp(selection.activeAppId, selection.activeAppPeerId);
+  const current = workspaceAppsSelectionStore.get();
+  if (!current.activeAppId) return;
+  if (resolveAppPeerKey(current.activeAppPeerId) !== peerKey) return;
+  if (entryId === GLOBAL_ENTRY_ID || current.activeAppWorkspaceId === entryId) {
+    if (!active.some((app) => app.app_id === current.activeAppId)) {
+      workspaceAppsSelectionStore.closeApp(current.activeAppId, current.activeAppPeerId);
     }
   }
 }
@@ -965,7 +747,6 @@ export function __resetWorkspaceAppsStoreForTest(): void {
   cachedLocalOrigin = null;
   localOriginInFlight = null;
   entries.clear();
-  remoteAppOwners.clear();
   for (const sub of peerRailSubscriptions.values()) sub.stop();
   peerRailSubscriptions.clear();
   localSubscribers = 0;
@@ -983,7 +764,7 @@ export function __resetWorkspaceAppsStoreForTest(): void {
     resyncUnlisten();
     resyncUnlisten = null;
   }
-  workspaceAppsSelectionStore.close();
+  workspaceAppsSelectionStore.resetForTest();
   workspaceAppsOrderStore.reset();
   workspaceAppsPendingStore.reset();
 }

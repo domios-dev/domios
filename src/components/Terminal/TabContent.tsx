@@ -11,7 +11,7 @@ import { runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
 import { useWakeOnOpen } from "./useWakeOnOpen";
 import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { TerminalTab } from "./TerminalTab";
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useBodyPainted } from "./useBodyPainted";
 import { consumePendingCommand, consumePendingCwd } from "../../lib/pendingCommands";
 import { RestoredShell } from "./RestoredShell";
@@ -31,7 +31,8 @@ import type {
 import { usageTrackingEnabled, tabUsageSource } from "./usageTracking";
 import { configureRemoteTabTransport } from "../../lib/remoteTabTransport";
 import { useHeaderTabMenu } from "./useHeaderTabMenu";
-import { SurfaceTabHost } from "./SurfaceTabHost";
+import { workspaceAppsSelectionStore } from "../../lib/workspaceApps";
+import { surfaceAppIdForTab } from "../Apps/workspaceAppHostModel";
 import { SurfaceIcon } from "../Surface/surfaceIcon";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
 import { FloatingTabCompactHeader, useTabWindowContext } from "./TabWindowChrome";
@@ -58,6 +59,27 @@ interface TabContentProps {
   workspaceId?: string | null;
   uiFontScale?: number;
   isVisible: boolean;
+}
+
+function SurfaceAppTabHandoff({
+  tab,
+  workspaceId,
+  isVisible,
+}: {
+  tab: Tab;
+  workspaceId?: string | null;
+  isVisible: boolean;
+}) {
+  const targetWorkspaceId = workspaceId ?? tab.workspace_id ?? "";
+  const appId = surfaceAppIdForTab(tab.id);
+  const peerId = tab.remote_peer_id ?? null;
+  useEffect(() => {
+    if (!isVisible) return;
+    if (workspaceAppsSelectionStore.get().activeAppId !== appId) {
+      workspaceAppsSelectionStore.openApp(targetWorkspaceId, appId, peerId);
+    }
+  }, [isVisible, targetWorkspaceId, appId, peerId]);
+  return null;
 }
 
 export function TabContent({
@@ -166,16 +188,7 @@ export function TabContent({
   if (surface) {
     return (
       <TabWrapper tabId={tab.id} isVisible={isVisible}>
-        <div className="flex h-full flex-col">
-          {showCompactWindowHeader && (
-            <FloatingTabCompactHeader
-              title={displayTitleForTab(tab)}
-              icon={<SurfaceIcon backing={surface} size={16} />}
-              chrome={tabWindow}
-            />
-          )}
-          <div className="min-h-0 flex-1"><SurfaceTabHost tab={tab} backing={surface} api={api} isVisible={isVisible} /></div>
-        </div>
+        <SurfaceAppTabHandoff tab={tab} workspaceId={workspaceId} isVisible={isVisible} />
       </TabWrapper>
     );
   }

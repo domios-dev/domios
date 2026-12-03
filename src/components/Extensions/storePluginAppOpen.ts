@@ -1,7 +1,6 @@
 import { webJson } from "../../lib/webApi";
 import {
   SURFACE_APP_ID_PREFIX,
-  surfaceTabIdOfApp,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
@@ -16,7 +15,6 @@ export async function openBundledPluginApp({
   bundledActive,
   allActiveApps,
   mux,
-  selectTabByTab,
   setActiveWorkspace,
   refreshApps,
 }: {
@@ -41,7 +39,7 @@ export async function openBundledPluginApp({
     });
     if (decision.action === "focus") {
       const focusWsId = decision.workspaceId || targetWsId;
-      void selectTabByTab?.(focusWsId, decision.tabId);
+      if (focusWsId) setActiveWorkspace?.(focusWsId);
       workspaceAppsSelectionStore.openApp(focusWsId, `${SURFACE_APP_ID_PREFIX}${decision.tabId}`);
       return;
     }
@@ -58,9 +56,7 @@ export async function openBundledPluginApp({
     ...(surfaceTarget && targetWsId ? { workspace_id: targetWsId } : {}),
   });
   const wsId = launched.workspace_id || targetWsId;
-  const launchedTabId = surfaceTabIdOfApp(launched);
-  if (launchedTabId) void selectTabByTab?.(wsId, launchedTabId);
-  else if (wsId) setActiveWorkspace?.(wsId);
+  if (wsId) setActiveWorkspace?.(wsId);
   workspaceAppsSelectionStore.openApp(wsId, launched.app_id);
   await refreshApps?.();
 }

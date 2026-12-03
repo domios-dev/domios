@@ -6,11 +6,10 @@ import { webFetch, webJson, WebApiError } from "../../lib/webApi";
 import {
   parseAppAlreadyRunningError,
   SURFACE_APP_ID_PREFIX,
-  surfaceTabIdFromAppId,
   workspaceAppsSelectionStore,
   type ActiveAppInstance,
 } from "../../lib/workspaceApps";
-import { decideSurfaceAppClickFromSnapshot, surfaceAppTargetOf, surfaceFocusTabId } from "../../lib/surfaceAppOpenDecision";
+import { decideSurfaceAppClickFromSnapshot, surfaceAppTargetOf } from "../../lib/surfaceAppOpenDecision";
 import { normalizeAppPeerId, resolveWorkspaceAppsClient } from "../../lib/workspaceAppsClient";
 import { triggerBlobDownload } from "../../lib/workspaceAppsDomapp";
 import type { AppScope, DomappImportPreview } from "../../lib/workspaceAppsTypes";
@@ -351,12 +350,6 @@ export function StoreAppsTab({
 
   const openInstance = useCallback(
     (workspaceId: string, appId: string) => {
-      const surfaceTabId = surfaceTabIdFromAppId(appId);
-      if (surfaceTabId) {
-        void muxActions?.selectTabByTab(workspaceId, surfaceFocusTabId(surfaceTabId, explicitPeerId));
-        workspaceAppsSelectionStore.openApp(workspaceId, appId, explicitPeerId);
-        return;
-      }
       if (!explicitPeerId && workspaceId) muxActions?.setActiveWorkspace(workspaceId);
       workspaceAppsSelectionStore.openApp(workspaceId, appId, explicitPeerId);
     },

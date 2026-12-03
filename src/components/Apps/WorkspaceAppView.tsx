@@ -52,6 +52,15 @@ import {
   resolveHeaderAgentPart,
 } from "./workspaceAppChromeModel";
 import { useWorkspaceAppBridge } from "./useWorkspaceAppBridge";
+import {
+  WorkspaceAppNativeSurfaceBody,
+  type SurfaceHostTestHooks,
+} from "./WorkspaceAppNativeSurfaceBody";
+import {
+  isNativeSurfaceApp,
+  resolveSurfaceAppCopyUrl,
+} from "./workspaceAppHostModel";
+import type { SurfaceState } from "../Surface/surfaceChromeModel";
 import { isNativeDesktopAppWindowsSupported } from "./workspaceAppNativeWindows";
 import {
   createEmptyDockZones,
@@ -101,6 +110,7 @@ export interface WorkspaceAppViewProps {
   windowFocused?: boolean;
   surfaceVisible?: boolean;
   surfaceZIndex?: number;
+  surfaceTestHooks?: SurfaceHostTestHooks;
 }
 
 export function WorkspaceAppView({
@@ -133,7 +143,10 @@ export function WorkspaceAppView({
   windowFocused,
   surfaceVisible,
   surfaceZIndex,
+  surfaceTestHooks,
 }: WorkspaceAppViewProps) {
+  const isSurface = isNativeSurfaceApp(app);
+  const [liveSurfaceState, setLiveSurfaceState] = useState<SurfaceState | null>(null);
   const [bindMenuOpen, setBindMenuOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [handlesOpen, setHandlesOpen] = useState(false);
@@ -153,6 +166,7 @@ export function WorkspaceAppView({
   const [originError, setOriginError] = useState<string | null>(null);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const bodyWrapRef = useRef<HTMLDivElement | null>(null);
   const bindAnchorRef = useRef<HTMLDivElement | null>(null);
   const moreAnchorRef = useRef<HTMLDivElement | null>(null);
   const healthAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -163,7 +177,11 @@ export function WorkspaceAppView({
   const localNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (!remotePeerId) {
+    setLiveSurfaceState(null);
+  }, [app.app_id]);
+
+  useEffect(() => {
+    if (isSurface || !remotePeerId) {
       setOriginError(null);
       return;
     }
@@ -185,7 +203,7 @@ export function WorkspaceAppView({
     return () => {
       cancelled = true;
     };
-  }, [remotePeerId]);
+  }, [isSurface, remotePeerId]);
 
   useEffect(() => {
     return () => {
@@ -210,8 +228,8 @@ export function WorkspaceAppView({
   const headerAgentPart = resolveHeaderAgentPart({ controllerLabel, mode });
   const askChrome = resolveAskButtonChrome(mode);
   const resolvedUrls = useMemo(
-    () => resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin, reloadNonce),
-    [app, remotePeerId, localAppOrigin, reloadNonce],
+    () => (isSurface ? null : resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin, reloadNonce)),
+    [isSurface, app, remotePeerId, localAppOrigin, reloadNonce],
   );
   const bridgeApp = useMemo(
     () => (resolvedUrls ? { ...app, serve_url: resolvedUrls.serveUrl } : app),
@@ -221,6 +239,7 @@ export function WorkspaceAppView({
     bridgeApp,
     controllerLabel,
     {
+      enabled: !isSurface,
       peerId: explicitPeerId,
       mode,
       surfaceVisible,
@@ -232,6 +251,19 @@ export function WorkspaceAppView({
       onAskShortcut: () => onAskShortcutRef.current(),
     },
   );
+  const askStateOverride = useMemo(() => {
+    if (!isSurface || !liveSurfaceState) return undefined;
+    const base =
+      app.state && typeof app.state === "object" && !Array.isArray(app.state)
+        ? (app.state as Record<string, unknown>)
+        : {};
+    return {
+      ...base,
+      ...(liveSurfaceState.url ? { url: liveSurfaceState.url } : {}),
+      ...(liveSurfaceState.title ? { title: liveSurfaceState.title } : {}),
+      ...(liveSurfaceState.profile ? { profile: liveSurfaceState.profile } : {}),
+    };
+  }, [isSurface, liveSurfaceState, app.state]);
   const canAreaAsk = !isLiveTranscriptApp(app);
   const areaAsk = useWorkspaceAppAreaAsk({
     app,
@@ -239,7 +271,9 @@ export function WorkspaceAppView({
     agentTabs,
     generalTab,
     iframeRef,
+    captureTargetRef: isSurface ? bodyWrapRef : undefined,
     containerRef: rootRef,
+    stateOverride: askStateOverride,
     enabled: canAreaAsk && surfaceVisible !== false,
     allowUnfocusedDocumentShortcut: mode === "detached",
     onBeforeToggle: () => closeAllMenus(),
@@ -344,7 +378,13 @@ export function WorkspaceAppView({
   };
 
   const handleCopyLink = async () => {
-    const urlToCopy = resolvedUrls?.iframeUrl ?? app.serve_url;
+    const urlToCopy = isSurface
+      ? resolveSurfaceAppCopyUrl(app, liveSurfaceState?.url)
+      : (resolvedUrls?.iframeUrl ?? app.serve_url);
+    if (!urlToCopy) {
+      showLocalNotice("No page URL yet");
+      return;
+    }
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(urlToCopy);
@@ -431,6 +471,7 @@ export function WorkspaceAppView({
     isSaved: Boolean(app.saved),
     canDisconnect: !isLiveTranscriptApp(app),
     openHandlesCount: (app.open_handles ?? []).length,
+    isSurface,
   });
 
   const moreMenuItems = buildMoreMenuEntries({
@@ -490,68 +531,80 @@ export function WorkspaceAppView({
               <span className="workspace-app-header-sep" aria-hidden="true" {...dragRegionProps}>
                 ·
               </span>
-              <div ref={bindAnchorRef} className="workspace-app-popover-anchor">
-                <button
-                  type="button"
-                  data-testid="workspace-app-bind-trigger"
+              {isSurface ? (
+                <span
+                  data-testid="workspace-app-connected-agent"
                   className="workspace-app-owner-btn"
-                  aria-haspopup="menu"
-                  aria-expanded={bindMenuOpen}
-                  aria-label="Change agent"
-                  title="Change agent"
-                  disabled={busyAction === "bind"}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={() => {
-                    const next = !bindMenuOpen;
-                    closeAllMenus();
-                    setBindMenuOpen(next);
-                  }}
+                  title={`Owned by ${headerAgentPart.label}`}
+                  {...dragRegionProps}
                 >
                   <span className="workspace-app-live-dot is-bound" aria-hidden="true" />
                   <span className="workspace-app-owner-label">{headerAgentPart.label}</span>
-                  <ChevronDown size={12} aria-hidden="true" />
-                </button>
-                <AnchoredPopover
-                  open={bindMenuOpen}
-                  anchor={bindAnchorRef}
-                  placement="bottom-start"
-                  gap={6}
-                  shift
-                  onClose={() => setBindMenuOpen(false)}
-                >
-                  <div
-                    role="menu"
-                    aria-label="Connected agent"
-                    className="workspace-app-popover"
+                </span>
+              ) : (
+                <div ref={bindAnchorRef} className="workspace-app-popover-anchor">
+                  <button
+                    type="button"
+                    data-testid="workspace-app-bind-trigger"
+                    className="workspace-app-owner-btn"
+                    aria-haspopup="menu"
+                    aria-expanded={bindMenuOpen}
+                    aria-label="Change agent"
+                    title="Change agent"
+                    disabled={busyAction === "bind"}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={() => {
+                      const next = !bindMenuOpen;
+                      closeAllMenus();
+                      setBindMenuOpen(next);
+                    }}
                   >
-                    {agentTabs.map((tab) => {
-                      const selected = app.controller_tab_id === tab.id;
-                      return (
+                    <span className="workspace-app-live-dot is-bound" aria-hidden="true" />
+                    <span className="workspace-app-owner-label">{headerAgentPart.label}</span>
+                    <ChevronDown size={12} aria-hidden="true" />
+                  </button>
+                  <AnchoredPopover
+                    open={bindMenuOpen}
+                    anchor={bindAnchorRef}
+                    placement="bottom-start"
+                    gap={6}
+                    shift
+                    onClose={() => setBindMenuOpen(false)}
+                  >
+                    <div
+                      role="menu"
+                      aria-label="Connected agent"
+                      className="workspace-app-popover"
+                    >
+                      {agentTabs.map((tab) => {
+                        const selected = app.controller_tab_id === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="menuitem"
+                            className={`workspace-app-menu-item${selected ? " is-selected" : ""}`}
+                            onClick={() => void handleBind(tab.id)}
+                          >
+                            <span>{tab.title}</span>
+                            {selected && <Check size={12} aria-hidden="true" />}
+                          </button>
+                        );
+                      })}
+                      {!isLiveTranscriptApp(app) && (
                         <button
-                          key={tab.id}
                           type="button"
                           role="menuitem"
-                          className={`workspace-app-menu-item${selected ? " is-selected" : ""}`}
-                          onClick={() => void handleBind(tab.id)}
+                          className="workspace-app-menu-item"
+                          onClick={() => void handleBind(null)}
                         >
-                          <span>{tab.title}</span>
-                          {selected && <Check size={12} aria-hidden="true" />}
+                          <span>Disconnect agent</span>
                         </button>
-                      );
-                    })}
-                    {!isLiveTranscriptApp(app) && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="workspace-app-menu-item"
-                        onClick={() => void handleBind(null)}
-                      >
-                        <span>Disconnect agent</span>
-                      </button>
-                    )}
-                  </div>
-                </AnchoredPopover>
-              </div>
+                      )}
+                    </div>
+                  </AnchoredPopover>
+                </div>
+              )}
             </div>
           )}
 
@@ -780,8 +833,18 @@ export function WorkspaceAppView({
         </div>
       )}
 
-      <div className="workspace-app-iframe-wrap">
-        {resolvedUrls ? (
+      <div ref={bodyWrapRef} className="workspace-app-iframe-wrap">
+        {isSurface ? (
+          <WorkspaceAppNativeSurfaceBody
+            app={app}
+            peerId={remotePeerId}
+            controllerLabel={controllerLabel}
+            visible={surfaceVisible !== false}
+            pointerShieldActive={pointerShieldActive || areaAsk.active}
+            testHooks={surfaceTestHooks}
+            onLiveStateChange={setLiveSurfaceState}
+          />
+        ) : resolvedUrls ? (
           frames.map((frame) => {
             const isPending = frame.role === "pending";
             const isExiting = frame.role === "exiting";

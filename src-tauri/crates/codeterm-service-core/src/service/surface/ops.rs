@@ -61,6 +61,10 @@ impl ServiceContext {
             place_surface_tab(&mut mux, &request, &target, &surface.title, backing)?
         };
         self.emit_state_changed(MuxEmitCause::Surface);
+        self.ui.emit(
+            "workspace-apps-changed",
+            serde_json::json!({ "workspace_id": row.workspace_id.as_deref().unwrap_or_default() }),
+        );
         Ok(row)
     }
 
@@ -106,7 +110,7 @@ impl ServiceContext {
         caller_tab_id: Option<&str>,
         tab_id: &str,
     ) -> Result<SurfaceClosed, SurfaceError> {
-        let resolved = {
+        let (resolved, workspace_id) = {
             let mux = self.mux.read();
             let resolved = mux
                 .resolve_tab_id(tab_id)
@@ -117,11 +121,16 @@ impl ServiceContext {
             if tab.surface().is_none() {
                 return Err(SurfaceError::NotASurface(resolved));
             }
-            resolved
+            let workspace_id = mux.find_workspace_for_tab(&resolved).unwrap_or_default();
+            (resolved, workspace_id)
         };
         let warnings = self
             .close_tab_guarded(caller_tab_id, &resolved, false)
             .map_err(SurfaceError::Placement)?;
+        self.ui.emit(
+            "workspace-apps-changed",
+            serde_json::json!({ "workspace_id": workspace_id }),
+        );
         Ok(SurfaceClosed {
             tab_id: resolved,
             warnings,

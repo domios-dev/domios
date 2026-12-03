@@ -21,6 +21,7 @@ import {
 } from "../../lib/workspaceApps";
 import type { DropdownMenuEntry } from "../shared/DropdownMenu";
 import { resolveWorkspaceAppIframeUrl } from "./workspaceAppBridgeModel";
+import { resolveSurfaceAppCopyUrl } from "./workspaceAppHostModel";
 import {
   closeWorkspaceAppWindow,
   focusWorkspaceAppWindow,
@@ -110,6 +111,13 @@ function popOutWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
 }
 
 async function copyWorkspaceAppUrl(app: ActiveAppInstance, peerId?: string | null): Promise<void> {
+  if (isSurfaceWorkspaceApp(app)) {
+    const surfaceUrl = resolveSurfaceAppCopyUrl(app);
+    if (surfaceUrl && typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(surfaceUrl).catch(() => undefined);
+    }
+    return;
+  }
   const remotePeerId = normalizeAppPeerId(peerId) ?? relayTarget()?.id ?? null;
   let localAppOrigin = remotePeerId ? peekLocalWorkspaceAppOrigin() : null;
   if (remotePeerId && !localAppOrigin) {
@@ -251,7 +259,6 @@ export function buildRunningAppMenuItems({
   bundledByTeam,
   installedInScope = false,
   stopping = false,
-  onOpen,
   onStop,
   onStopAndRemove,
 }: {
@@ -269,29 +276,7 @@ export function buildRunningAppMenuItems({
   const normalizedPeerId = normalizeAppPeerId(peerId);
   const targetWorkspaceId = app.workspace_id || workspaceId;
   const effectiveScope = scope ?? resolveAppScope(app);
-  if (isSurfaceWorkspaceApp(app)) {
-    const surfaceItems: DropdownMenuEntry[] = [];
-    if (onOpen) {
-      surfaceItems.push({
-        label: "Open",
-        icon: <Play size={12} strokeWidth={1.8} aria-hidden="true" />,
-        "data-testid": "app-menu-open",
-        onClick: onOpen,
-      });
-    }
-    surfaceItems.push({
-      label: "Stop app",
-      icon: <Square size={12} strokeWidth={1.8} aria-hidden="true" />,
-      danger: true,
-      disabled: stopping,
-      "data-testid": "app-menu-stop",
-      onClick: () => {
-        if (onStop) onStop(app.app_id);
-        else void stopSidebarWorkspaceApp(app.app_id, app.title, normalizedPeerId);
-      },
-    });
-    return surfaceItems;
-  }
+  const isSurface = isSurfaceWorkspaceApp(app);
   const isDetached = !normalizedPeerId && workspaceAppWindowStore.isDetached(app.app_id);
   const items: DropdownMenuEntry[] = [
     {
@@ -326,15 +311,18 @@ export function buildRunningAppMenuItems({
     });
   }
 
-  items.push(
-    {
+  if (!isSurface) {
+    items.push({
       label: "Reload app",
       icon: <RotateCw size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-reload",
       onClick: () => {
         void reloadWorkspaceApp(app.app_id, normalizedPeerId).catch(() => undefined);
       },
-    },
+    });
+  }
+
+  items.push(
     {
       label: "Copy URL",
       icon: <Copy size={12} strokeWidth={1.8} aria-hidden="true" />,

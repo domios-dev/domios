@@ -49,6 +49,8 @@ import {
 } from "../../lib/workspaceApps";
 import { ScopedAppsSidebarSection } from "../Apps/WorkspaceAppsSidebarList";
 import { stopSidebarWorkspaceApp } from "../Apps/sidebarAppMenu";
+import { applyOpenAppPlacementAndFocus } from "../Apps/workspaceAppBridgeOpenApp";
+import { shouldShowTabInSidebarStrip } from "../Apps/workspaceAppHostModel";
 
 import {
   addableTeamRoles,
@@ -253,8 +255,12 @@ export function SidebarWorkspaceTabs({
   const activeAppId = appSelection.activeAppId;
   const conciergeIds = useNeighborGatewayIds();
   // A tab bound to a Neighbor lives under that Neighbor, wherever it was created.
+  // Owner-opened (unowned) surfaces live in the Apps host rather than as loose tabs in the strip.
   const sortedTabs = useMemo(
-    () => visibleWorkspaceTabs(allSortedTabs, tabs).filter((tab) => !isConciergeTab(tab) && !conciergeIds.has(tab.id)),
+    () =>
+      visibleWorkspaceTabs(allSortedTabs, tabs).filter(
+        (tab) => !isConciergeTab(tab) && !conciergeIds.has(tab.id) && shouldShowTabInSidebarStrip(tab),
+      ),
     [allSortedTabs, tabs, conciergeIds],
   );
   const membersByTeam = useMemo(() => groupWorkspaceTeamMembers(sortedTabs), [sortedTabs]);
@@ -329,8 +335,13 @@ export function SidebarWorkspaceTabs({
   const closeRowTab = useLatestCallback(onCloseTab, []);
   const renameRowTab = useLatestCallback(onRenameTab, []);
   const openBoundApp = useLatestCallback((workspaceId: string, appId: string) => {
+    const matched = activeApps.find((item) => item.app_id === appId);
+    if (matched) {
+      applyOpenAppPlacementAndFocus({ ...matched, workspace_id: matched.workspace_id || workspaceId });
+      return;
+    }
     workspaceAppsSelectionStore.openApp(workspaceId, appId);
-  }, []);
+  }, [activeApps]);
   const closeBoundApp = useLatestCallback((appId: string) => {
     const title = activeApps.find((item) => item.app_id === appId)?.title;
     void stopSidebarWorkspaceApp(appId, title);

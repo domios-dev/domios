@@ -663,7 +663,12 @@ describe("Store Apps tab and card drag for an observed remote peer", () => {
     await act(async () => {
       openBtn!.click();
     });
-    expect(selectTabByTab).toHaveBeenCalledExactlyOnceWith(REMOTE_WS_ID, `mesh:${PEER_ID}/tab-remote-browser-2`);
+    expect(selectTabByTab).not.toHaveBeenCalled();
+    expect(workspaceAppsSelectionStore.get()).toEqual({
+      activeAppId: "surface:tab-remote-browser-2",
+      activeAppWorkspaceId: REMOTE_WS_ID,
+      activeAppPeerId: PEER_ID,
+    });
     expect(onSelectId).not.toHaveBeenCalled();
     expect(peerLaunch).not.toHaveBeenCalled();
   });

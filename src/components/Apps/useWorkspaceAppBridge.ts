@@ -73,6 +73,7 @@ export interface BridgeNotice {
 }
 
 export interface WorkspaceAppBridgeOptions {
+  enabled?: boolean;
   peerId?: string | null;
   mode?: WorkspaceAppWindowMode;
   surfaceVisible?: boolean;
@@ -89,6 +90,7 @@ export function useWorkspaceAppBridge(
   controllerLabel: string | null,
   options?: WorkspaceAppBridgeOptions,
 ) {
+  const enabled = options?.enabled !== false;
   const explicitPeerId = normalizeAppPeerId(options?.peerId);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const appRef = useRef(app);
@@ -239,11 +241,12 @@ export function useWorkspaceAppBridge(
   const openHandlesKey = Array.isArray(app.open_handles) ? app.open_handles.join(",") : "";
 
   useEffect(() => {
+    if (!enabled) return;
     sendInit();
-  }, [app.app_id, app.title, app.controller_tab_id, openHandlesKey, sendInit]);
+  }, [enabled, app.app_id, app.title, app.controller_tab_id, openHandlesKey, sendInit]);
 
   useEffect(() => {
-    if (typeof MutationObserver === "undefined") return;
+    if (!enabled || typeof MutationObserver === "undefined") return;
     const observer = new MutationObserver(() => {
       sendTheme();
     });
@@ -252,9 +255,10 @@ export function useWorkspaceAppBridge(
       attributeFilter: ["style", "data-ct-theme", "class"],
     });
     return () => observer.disconnect();
-  }, [sendTheme]);
+  }, [enabled, sendTheme]);
 
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     let unlisten: UnlistenFn | undefined;
     const appId = app.app_id;
@@ -339,9 +343,10 @@ export function useWorkspaceAppBridge(
       unlisten?.();
       unlistenDropProgress?.();
     };
-  }, [app.app_id, explicitPeerId, postToIframe]);
+  }, [enabled, app.app_id, explicitPeerId, postToIframe]);
 
   useEffect(() => {
+    if (!enabled) return;
     const onMessage = (event: MessageEvent) => {
       if (!event.data || typeof event.data !== "object") return;
       const data = event.data as Record<string, unknown>;
@@ -532,9 +537,10 @@ export function useWorkspaceAppBridge(
     return () => {
       window.removeEventListener("message", onMessage);
     };
-  }, [flushPendingLinkMessages, isRemoteMeshNow, pendingIframeRef, sendInit, showNotice]);
+  }, [enabled, flushPendingLinkMessages, isRemoteMeshNow, pendingIframeRef, sendInit, showNotice]);
 
   useEffect(() => {
+    if (!enabled) return;
     const expectedPeerKey = resolveAppPeerKey(explicitPeerId);
     const appId = app.app_id;
     flushPendingLinkMessages();
@@ -543,9 +549,10 @@ export function useWorkspaceAppBridge(
         flushPendingLinkMessages();
       }
     });
-  }, [app.app_id, explicitPeerId, flushPendingLinkMessages]);
+  }, [enabled, app.app_id, explicitPeerId, flushPendingLinkMessages]);
 
   useEffect(() => {
+    if (!enabled) return;
     const appId = app.app_id;
     return registerAppDropTarget({
       appId,
@@ -586,9 +593,14 @@ export function useWorkspaceAppBridge(
         });
       },
     });
-  }, [app.app_id, postToIframe]);
+  }, [enabled, app.app_id, postToIframe]);
 
   useEffect(() => {
+    if (!enabled) {
+      inspectRelayRef.current?.clear();
+      inspectRelayRef.current = null;
+      return;
+    }
     const appId = app.app_id;
     const isRemote = Boolean(explicitPeerId ?? relayTarget()?.id);
     if (isRemote) {
@@ -679,7 +691,7 @@ export function useWorkspaceAppBridge(
         action: "remove",
       }).catch(() => undefined);
     };
-  }, [app.app_id, explicitPeerId, postToIframe]);
+  }, [enabled, app.app_id, explicitPeerId, postToIframe]);
 
   const inspectPrevVisibilityRef = useRef<{
     appId: string;
@@ -692,6 +704,7 @@ export function useWorkspaceAppBridge(
   });
 
   useEffect(() => {
+    if (!enabled) return;
     const prev = inspectPrevVisibilityRef.current;
     const changed =
       prev.appId === app.app_id &&
@@ -723,7 +736,7 @@ export function useWorkspaceAppBridge(
       focused,
       last_active_at: inspectLastActiveRef.current,
     }).catch(() => undefined);
-  }, [app.app_id, explicitPeerId, options?.surfaceVisible, options?.windowFocused]);
+  }, [enabled, app.app_id, explicitPeerId, options?.surfaceVisible, options?.windowFocused]);
 
   useEffect(() => {
     frameGenerationRef.current += 1;

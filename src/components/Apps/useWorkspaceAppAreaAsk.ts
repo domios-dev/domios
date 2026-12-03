@@ -41,7 +41,9 @@ export interface UseWorkspaceAppAreaAskParams {
   agentTabs: readonly AppAskTabCandidate[];
   generalTab?: AppAskTabCandidate | null;
   iframeRef: RefObject<HTMLIFrameElement | null>;
+  captureTargetRef?: RefObject<HTMLElement | null>;
   containerRef?: RefObject<HTMLElement | null>;
+  stateOverride?: unknown;
   enabled?: boolean;
   allowUnfocusedDocumentShortcut?: boolean;
   onBeforeToggle?: () => void;
@@ -84,7 +86,9 @@ export function useWorkspaceAppAreaAsk({
   agentTabs,
   generalTab = null,
   iframeRef,
+  captureTargetRef,
   containerRef,
+  stateOverride,
   enabled = true,
   allowUnfocusedDocumentShortcut = false,
   onBeforeToggle,
@@ -209,8 +213,9 @@ export function useWorkspaceAppAreaAsk({
         await nextPaint();
         if (!mountedRef.current || run !== askRunRef.current) return;
 
+        const captureEl = captureTargetRef?.current ?? iframeRef.current;
         const [captureOutcome, inspectSnapshot] = await Promise.all([
-          captureWorkspaceAppRegion(iframeRef.current, region, captureDepsRef.current),
+          captureWorkspaceAppRegion(captureEl, region, captureDepsRef.current),
           requestInspectSnapshot(APP_ASK_INSPECT_TIMEOUT_MS).catch(() => null),
         ]);
         if (!mountedRef.current || run !== askRunRef.current) return;
@@ -230,7 +235,7 @@ export function useWorkspaceAppAreaAsk({
         setPhase("composing");
       })();
     },
-    [iframeRef, requestInspectSnapshot],
+    [captureTargetRef, iframeRef, requestInspectSnapshot],
   );
 
   const handleRemoveImage = useCallback(() => {
@@ -283,7 +288,7 @@ export function useWorkspaceAppAreaAsk({
                 agent_id: el.agentId,
               })),
               elements_truncated: currentDraft.elementsTruncated,
-              state: app.state ?? null,
+              state: stateOverride !== undefined ? stateOverride : (app.state ?? null),
               screenshot_path: imagePath,
               target_tab_id: recipient.tabId,
               use_general: currentDraft.useGeneral,
@@ -306,7 +311,7 @@ export function useWorkspaceAppAreaAsk({
         }
       })();
     },
-    [app, peerId, draft, activeTarget, onNotice, onError],
+    [app, stateOverride, peerId, draft, activeTarget, onNotice, onError],
   );
 
   return {

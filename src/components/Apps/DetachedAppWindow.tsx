@@ -16,6 +16,7 @@ import {
   type WindowFrameState,
 } from "../Titlebar/WindowControls";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
+import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import { findLocalGeneralAgentTab, toWorkspaceAppAgentTab } from "./workspaceAppAskModel";
 import {
   closeWorkspaceAppWindow,
@@ -27,6 +28,7 @@ export interface DetachedAppWindowProps {
   workspaceId?: string;
   frameStateOverride?: Partial<WindowFrameState>;
   loadTimeoutMs?: number;
+  surfaceTestHooks?: SurfaceHostTestHooks;
 }
 
 interface MuxStateSnapshot {
@@ -61,6 +63,7 @@ export function DetachedAppWindow({
   workspaceId,
   frameStateOverride,
   loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS,
+  surfaceTestHooks,
 }: DetachedAppWindowProps) {
   const { config } = useConfig(true);
   const allAppsFeed = useAllApps(true);
@@ -298,6 +301,7 @@ export function DetachedAppWindow({
           onRedockRightInDomios={() => void handleRedockRightInDomios()}
           onStop={handleStop}
           onAppUpdated={(next) => setAppOverride(next)}
+          surfaceTestHooks={surfaceTestHooks}
         />
       ) : (
         <>
