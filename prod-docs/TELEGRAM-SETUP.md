@@ -7,13 +7,13 @@ When helping the owner wire up the Telegram bridge, walk them through these step
 1. **Create the bot in Telegram**:
    Tell the owner to open **@BotFather** in Telegram, send `/newbot`, pick a display name and username ending in `bot`, and copy the HTTP API token (`123456789:AA…`).
 
-2. **Collect the token with a masked card** (saves directly to the secret store under `telegram_bot_token` — no token file on disk):
+2. **Collect the token with a masked card** (saves to the reserved host-local slot in `<data_dir>/.secrets` under `domios.bridge:telegram_bot_token`, never to Bitwarden or a standalone token file):
    - **In chat (recommended):** send a standalone `<ds-connect id="telegram" />` card, or request the secret via a masked secure input card:
      ```bash
      domios secret request --target vault:telegram_bot_token --kind token --reason "Telegram bot bridge token"
      ```
      Wait until `domios secret status <REQUEST_ID>` reports `delivered`. Pass `--overwrite` when rotating an existing token.
-   - **In Settings:** **Settings → General → Messengers** → paste the token into the masked Bot token field and click **Connect Telegram** (saves the token to the secret store and enables the bridge in one step).
+   - **In Settings:** **Settings → General → Messengers** → paste the token into the masked Bot token field and click **Connect Telegram** (saves the token to the host-local slot and enables the bridge in one step).
 
 3. **Find the owner's Telegram user ID and set `allowed users`**:
    Tell the owner to message **@userinfobot** (or **@raw_data_bot**) in Telegram to get their numeric user ID (for example `123456789`), then add it to `integrations.telegram_allowed_users` (an empty list blocks all inbound senders):
@@ -26,8 +26,10 @@ When helping the owner wire up the Telegram bridge, walk them through these step
    ```bash
    domios config set integrations.telegram_enabled true
    ```
-   Connecting via `<ds-connect id="telegram" />` or Settings, enabling `integrations.telegram_enabled`, submitting `vault:telegram_bot_token` while already enabled, starting the app, and running `domios bridge restart` all resolve `telegram_bot_token` directly from the secret store — both sending and receiving start automatically without restarting Domios or creating a token file. If the token is missing, bridge start/restart reports:
+   Connecting via `<ds-connect id="telegram" />` or Settings, enabling `integrations.telegram_enabled`, submitting `vault:telegram_bot_token` while already enabled, starting the app, and running `domios bridge restart` all resolve `telegram_bot_token` directly from the host-local slot — both sending and receiving start automatically without restarting Domios or unlocking Bitwarden. If the token is missing, bridge start/restart reports:
    `No Telegram bot token. Add it with \`domios secret request --target vault:telegram_bot_token --kind token\`.`
+
+   **Where the token lives and why:** `telegram_bot_token` is a reserved host-local credential stored in `<data_dir>/.secrets` (`~/.domios/.secrets`, entry `domios.bridge:telegram_bot_token`, the same file as `domios.instance:api_token`), regardless of which secret backend (Bitwarden or otherwise) is configured. Keeping it host-local makes bridge startup instant and offline — Telegram never waits for Bitwarden to be reachable or unlocked. The file is plaintext JSON protected only by OS user-only permissions (`0600` on Unix, owner-only ACL on Windows); any process running as the same OS user can read it. On first start after upgrade, if the host-local slot is empty, Domios migrates once in order: first importing and verifying a non-empty legacy `<data_dir>/secrets/telegram.token` (removing the legacy file only after readback succeeds), otherwise copying `telegram_bot_token` once from the configured secret backend.
 
 5. **Have the owner send a test message** to their bot in Telegram. Confirm receipt in `~/.domios/logs/domios.log`:
    Look for `[bridge] inbound from <name>`. If you see `[telegram] rejected user <id>`, add that numeric ID to `integrations.telegram_allowed_users` (step 3).
@@ -124,4 +126,4 @@ domios bridge migrate --to PEER [--announce] [--no-rollback] [--force] [--claim-
 
 Run on the **source** machine. `--mesh PEER` is rejected (exit 6) because each daemon resolves its own vault and secrets never cross the mesh.
 
-<!-- revision: 19 -->
+<!-- revision: 20 -->

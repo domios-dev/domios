@@ -14,7 +14,7 @@ Ingress requires `application/json`, caps reads at 1 MiB, and refuses JSON deepe
 | Method | Path | Body / Query | Description |
 |--------|------|------|-------------|
 | GET | `/api/bridge/state` | `?service=telegram` | Bridge runtime + config snapshot for live migration / health |
-| POST | `/api/bridge/start` | `{service?, wait_for_lock_ms?}` | Start the messaging supervisor using `telegram_bot_token` from the local secret store and wait for the upstream lock |
+| POST | `/api/bridge/start` | `{service?, wait_for_lock_ms?}` | Start the messaging supervisor using `telegram_bot_token` from the host-local `<data_dir>/.secrets` slot and wait for the upstream lock |
 | POST | `/api/bridge/stop` | `{service?, timeout_ms?}` | Stop the messaging supervisor and persist `telegram_enabled=false` |
 | POST | `/api/bridge/announce` | `{service?, chat_id, text}` | One-shot outbound text via the running bridge (used by `bridge migrate --announce`) |
 | POST | `/api/bridge/send` | `{text, chat_id?, service?, append?, type?, file?, caption?, filename?}` | Send message or media to external service (Telegram) |
@@ -29,17 +29,17 @@ Ingress requires `application/json`, caps reads at 1 MiB, and refuses JSON deepe
 | `service` | `string` | Service identifier (`"telegram"` today). |
 | `active` | `bool` | Supervisor is running and the poller task is alive. |
 | `config_enabled` | `bool` | `integrations.telegram_enabled` from `config.toml`. |
-| `token_present` | `bool` | Same as `has_secret_in_vault` (`telegram_bot_token` is present in the local secret store). |
-| `bot_id` | `int?` | The active bot's public user id, read from the token prefix when the bridge is attached; `null` otherwise. Never the secret half. |
-| `has_secret_in_vault` | `bool` | The local secret store reports an entry named `secret_name`. Metadata only — value never decrypted. |
-| `secret_name` | `string` | Vault key the bridge would resolve to (`"telegram_bot_token"`). |
+| `token_present` | `bool` | Same as `has_secret_in_vault` (`telegram_bot_token` is present in the host-local `<data_dir>/.secrets` slot). |
+| `bot_id` | `int?` | The bot's public user id, read from the attached bridge or host-local `<data_dir>/.secrets` token prefix; `null` when no token is present. Never the secret half. |
+| `has_secret_in_vault` | `bool` | The host-local `<data_dir>/.secrets` slot (`domios.bridge:telegram_bot_token`) is populated. Read offline without touching Bitwarden. |
+| `secret_name` | `string` | Reserved host-local credential name (`"telegram_bot_token"`). |
 | `started_at` | `string?` | RFC3339 timestamp of the last successful start. |
 | `last_poll_ok` | `string?` | RFC3339 timestamp of the most recent successful Telegram `getUpdates`. |
 | `last_poll_error` | `string?` | Last polling error message; `null` while healthy. |
 | `error_count` | `int` | Lifetime polling-error counter (resets on supervisor restart). |
 | `instance_name` | `string` | Local mesh `instance_name` for cross-host disambiguation. |
 
-**POST /api/bridge/start** — start the supervisor. The daemon always resolves `telegram_bot_token` directly from the local secret store (no plaintext token file); returns `412` with `No Telegram bot token. Add it with \`domios secret request --target vault:telegram_bot_token --kind token\`.` when missing, or `503` if the store is locked/unavailable. Body:
+**POST /api/bridge/start** — start the supervisor. The daemon always resolves `telegram_bot_token` from the host-local `<data_dir>/.secrets` slot (migrating once on startup from a legacy `<data_dir>/secrets/telegram.token` file or the configured secret backend if the host slot is empty); returns `412` with `No Telegram bot token. Add it with \`domios secret request --target vault:telegram_bot_token --kind token\`.` when missing, or `503` if `<data_dir>/.secrets` itself is unreadable. Body:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -206,4 +206,4 @@ Recurring schedules must contain exactly five fields and have a fire time within
 
 Service registration, health, usage, logs, and activity: `domios docs API-SERVICES`. Notifications and webhooks: `domios docs API-TABS`. Secret storage and updates: `domios docs API-STATE`.
 
-<!-- revision: 41 -->
+<!-- revision: 42 -->

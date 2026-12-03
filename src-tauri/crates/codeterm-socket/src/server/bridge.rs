@@ -143,9 +143,9 @@ pub(super) fn dispatch(
                 })?;
             let emoji = get_string_param(params, "emoji")?;
 
-            let secrets = svc.secrets.clone();
+            let svc = svc.clone();
             let token = codeterm_service_core::async_runtime::block_on(async move {
-                codeterm_service_core::startup::resolve_telegram_token(&secrets).await
+                codeterm_service_core::startup::resolve_telegram_token(&svc).await
             })
             .map_err(|error| JsonRpcError {
                 code: -32603,

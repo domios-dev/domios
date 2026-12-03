@@ -18,10 +18,16 @@ pub mod rest_api;
 mod storage;
 
 pub use bridge::{
-    resolve_telegram_token, resolve_telegram_token_from_store, restart_telegram_bridge,
-    spawn_stop_telegram_bridge, spawn_telegram_bridge, start_telegram_bridge, stop_telegram_bridge,
-    unmark_tab_connected_service, BridgeStartError, TelegramTokenError,
-    TELEGRAM_MISSING_TOKEN_ERROR, TELEGRAM_SECRET_NAME,
+    delete_telegram_host_token_at, get_telegram_host_secret_ref_at,
+    get_telegram_host_secret_value_at, has_telegram_host_token, has_telegram_host_token_at,
+    is_telegram_host_secret_slot, legacy_telegram_token_path,
+    migrate_telegram_token_after_backend_init, read_telegram_host_token_at,
+    resolve_or_migrate_telegram_token_at, resolve_telegram_token, restart_telegram_bridge,
+    save_telegram_host_token_at, spawn_stop_telegram_bridge, spawn_telegram_bridge,
+    spawn_telegram_token_migration, start_telegram_bridge, stop_telegram_bridge,
+    unmark_tab_connected_service, BridgeStartError, ResolvedTelegramToken, TelegramTokenError,
+    TelegramTokenSource, TELEGRAM_HOST_SECRET_ACCOUNT, TELEGRAM_HOST_SECRET_ITEM_ID,
+    TELEGRAM_HOST_SECRET_SERVICE, TELEGRAM_MISSING_TOKEN_ERROR, TELEGRAM_SECRET_NAME,
 };
 pub use cli_install::install_bundled_cli;
 pub use cli_install::refresh_bundled_cli;

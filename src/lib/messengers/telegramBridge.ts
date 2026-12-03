@@ -50,12 +50,12 @@ export function telegramConnectInfo(raw: TelegramBridgeRaw): BridgeConnectInfo {
       kind: "token",
       label: "Bot token",
       placeholder: "123456789:AA…",
-      help: "Create a bot with @BotFather in Telegram and paste its token. It is saved to your secret store, never to a config file.",
+      help: "Create a bot with @BotFather in Telegram and paste its token. It is saved in this machine's local user-only .secrets file so Telegram works offline.",
     },
   };
 }
 
-/** A given token is checked and saved to the secret store first; the daemon then reads it directly from the secret store on start. */
+/** A given token is checked and saved to the host-local .secrets slot first; the daemon then reads it offline on start. */
 export async function connectTelegram(api: TelegramBridgeApi, token?: string): Promise<void> {
   if (token !== undefined) {
     const problem = telegramTokenProblem(token);

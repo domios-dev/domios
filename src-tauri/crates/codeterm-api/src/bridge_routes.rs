@@ -39,12 +39,23 @@ pub async fn bridge_state(
         .svc
         .ext::<std::sync::Arc<codeterm_service_core::bridge::supervisor::BridgeSupervisor>>()
         .snapshot();
-    let store = state.svc.secrets.read().await.clone();
-    let has_secret_in_vault = store.has(TELEGRAM_SECRET_NAME).await.unwrap_or(false);
+    let data_dir = state.svc.data_dir().to_path_buf();
+    let (token_present, host_bot_id) = tokio::task::spawn_blocking(move || {
+        match codeterm_service_core::startup::read_telegram_host_token_at(&data_dir) {
+            Ok(Some(token)) => {
+                let bot_id = codeterm_bridge::bridge::threads::transport::bot_id_from_token(&token);
+                (true, (bot_id != 0).then_some(bot_id))
+            }
+            _ => (false, None),
+        }
+    })
+    .await
+    .unwrap_or((false, None));
     let bot_id = state
         .svc
         .ext::<std::sync::Arc<codeterm_bridge::bridge::threads::ThreadService>>()
-        .attached_bot_id();
+        .attached_bot_id()
+        .or(host_bot_id);
 
     let (config_enabled, instance_name) = {
         let cfg = state.config.lock();
@@ -58,9 +69,9 @@ pub async fn bridge_state(
         "service": snap.service,
         "active": snap.active,
         "config_enabled": config_enabled,
-        "token_present": has_secret_in_vault,
+        "token_present": token_present,
         "bot_id": bot_id,
-        "has_secret_in_vault": has_secret_in_vault,
+        "has_secret_in_vault": token_present,
         "secret_name": TELEGRAM_SECRET_NAME,
         "started_at": snap.started_at.map(|t| t.to_rfc3339()),
         "last_poll_ok": snap.last_poll_ok.map(|t| t.to_rfc3339()),

@@ -249,6 +249,8 @@ pub fn is_reserved_vault_slot(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     lower.starts_with("domios.instance:")
         || lower.starts_with("domios:instance:")
+        || lower.starts_with("domios.bridge:")
+        || lower.starts_with("domios:bridge:")
         || lower.starts_with("codeterm.plugin.")
         || lower.starts_with("domios:plugin:")
 }
@@ -256,6 +258,7 @@ pub fn is_reserved_vault_slot(name: &str) -> bool {
 pub fn is_always_owner_only_vault_slot(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     is_reserved_vault_slot(&lower)
+        || crate::startup::is_telegram_host_secret_slot(&lower)
         || lower.starts_with("domios:provider:")
         || lower.starts_with("domios:git:")
 }
@@ -984,6 +987,32 @@ async fn deliver_vault_slot(
     // Persist protection in host-owned state before saving so even an uncertain write
     // can never be revealed, overwritten, or deleted by agents.
     svc.secure_input().mark_protected_vault_slot(name);
+    if crate::startup::is_telegram_host_secret_slot(name) {
+        let data_dir = svc.data_dir().to_path_buf();
+        let outcome = tokio::task::spawn_blocking(move || {
+            crate::startup::save_telegram_host_token_at(&data_dir, value.as_str(), overwrite)
+        })
+        .await;
+        return match outcome {
+            Err(_) => SecureInputDeliveryResult::refused("Host secret save task failed"),
+            Ok(Ok(_)) => {
+                if svc.configuration().integrations.telegram_enabled {
+                    crate::startup::spawn_telegram_bridge(std::sync::Arc::new(svc.clone()));
+                }
+                SecureInputDeliveryResult::delivered()
+            }
+            Ok(Err(SecretError::AlreadyExists)) => SecureInputDeliveryResult::refused(format!(
+                "Vault slot '{name}' already exists; request with --overwrite to replace it"
+            )),
+            Ok(Err(SecretError::BadRequest { message })) => {
+                SecureInputDeliveryResult::refused(message)
+            }
+            Ok(Err(other)) => SecureInputDeliveryResult::refused(format!(
+                "Host secret save failed ({})",
+                other.redacted().kind()
+            )),
+        };
+    }
     let store = svc.secrets.read().await.clone();
     let save_req = SaveRequest {
         name: name.to_owned(),
@@ -1003,14 +1032,7 @@ async fn deliver_vault_slot(
         Err(_) => SecureInputDeliveryResult::uncertain(
             "Vault write timed out; outcome is uncertain — verify the slot before retrying",
         ),
-        Ok(Ok(_)) => {
-            if name == crate::startup::TELEGRAM_SECRET_NAME
-                && svc.configuration().integrations.telegram_enabled
-            {
-                crate::startup::spawn_telegram_bridge(std::sync::Arc::new(svc.clone()));
-            }
-            SecureInputDeliveryResult::delivered()
-        }
+        Ok(Ok(_)) => SecureInputDeliveryResult::delivered(),
         Ok(Err(SecretError::WriteUncertain { .. })) => SecureInputDeliveryResult::uncertain(
             "Vault write outcome was uncertain; verify the slot before retrying",
         ),

@@ -50,6 +50,8 @@ fn parses_closed_consumers_and_refuses_unknown_reserved_or_malformed_ids() {
         "vault:..",
         "vault:domios.instance:api_token",
         "vault:domios:instance:key",
+        "vault:domios.bridge:telegram_bot_token",
+        "vault:domios:bridge:telegram_bot_token",
         "vault:codeterm.plugin.bitwarden",
         "vault:domios:plugin:telegram-client:api_hash",
         "provider-login:../other",
@@ -629,5 +631,116 @@ async fn plugin_input_persistent_stores_protected_vault_slot_and_enforces_secret
     assert_eq!(
         fixture.service.secret_get("telegram-client", vault_name),
         None
+    );
+}
+
+#[tokio::test]
+async fn vault_telegram_bot_token_delivers_to_host_slot_without_touching_backend() {
+    use crate::secrets::SecretStore;
+
+    let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+
+    // Agents must be able to request vault:telegram_bot_token via masked card.
+    assert!(matches!(
+        SecureInputConsumer::parse_target(
+            "vault:telegram_bot_token",
+            ConsumerParseOptions::default()
+        ),
+        Ok(SecureInputConsumer::VaultSlot { name, overwrite: false })
+            if name == crate::startup::TELEGRAM_SECRET_NAME
+    ));
+
+    // Lock the configured secret backend to prove delivery writes the host-local
+    // .secrets slot offline and never touches or writes into the backend (e.g. Bitwarden).
+    let backend = Arc::new(crate::secrets::mock::MockStore::new());
+    backend.lock().await.expect("lock backend");
+    *fixture.service.secrets.write().await = backend.clone();
+
+    let delivered = deliver_to_consumer(
+        &fixture.service,
+        "inst-local",
+        false,
+        SecureInputDeliveryPayload {
+            request_id: "sir_tg_first".into(),
+            target_installation_id: "inst-local".into(),
+            consumer: SecureInputConsumer::VaultSlot {
+                name: crate::startup::TELEGRAM_SECRET_NAME.into(),
+                overwrite: false,
+            },
+            kind: SecureInputKind::Token,
+            expires_at_ms: 9_999_999,
+            value: SecretString::from("  555555555:secure-card-token  "),
+        },
+        1_000,
+    )
+    .await;
+    assert_eq!(delivered.status, SecureInputStatus::Delivered);
+    assert_eq!(
+        crate::startup::read_telegram_host_token_at(fixture.service.data_dir())
+            .expect("read host slot"),
+        Some("555555555:secure-card-token".to_string())
+    );
+    assert!(fixture
+        .service
+        .secure_input()
+        .is_protected_vault_slot(crate::startup::TELEGRAM_SECRET_NAME));
+
+    // Unlock the backend and verify the token never landed there.
+    backend
+        .unlock(crate::secrets::UnlockCredentials::with_password(
+            crate::secrets::SecretString::from("ignored"),
+        ))
+        .await
+        .expect("unlock mock backend");
+    assert!(matches!(
+        backend.get(crate::startup::TELEGRAM_SECRET_NAME).await,
+        Err(SecretError::NotFound)
+    ));
+
+    // Duplicate delivery without --overwrite is refused; with --overwrite replaces the host slot.
+    let duplicate = deliver_to_consumer(
+        &fixture.service,
+        "inst-local",
+        false,
+        SecureInputDeliveryPayload {
+            request_id: "sir_tg_dup".into(),
+            target_installation_id: "inst-local".into(),
+            consumer: SecureInputConsumer::VaultSlot {
+                name: crate::startup::TELEGRAM_SECRET_NAME.into(),
+                overwrite: false,
+            },
+            kind: SecureInputKind::Token,
+            expires_at_ms: 9_999_999,
+            value: SecretString::from("555555555:second-token"),
+        },
+        1_000,
+    )
+    .await;
+    assert_eq!(duplicate.status, SecureInputStatus::Refused);
+
+    let rotated = deliver_to_consumer(
+        &fixture.service,
+        "inst-local",
+        false,
+        SecureInputDeliveryPayload {
+            request_id: "sir_tg_rotate".into(),
+            target_installation_id: "inst-local".into(),
+            consumer: SecureInputConsumer::VaultSlot {
+                name: crate::startup::TELEGRAM_SECRET_NAME.into(),
+                overwrite: true,
+            },
+            kind: SecureInputKind::Token,
+            expires_at_ms: 9_999_999,
+            value: SecretString::from("555555555:rotated-token"),
+        },
+        1_000,
+    )
+    .await;
+    assert_eq!(rotated.status, SecureInputStatus::Delivered);
+    assert_eq!(
+        crate::startup::read_telegram_host_token_at(fixture.service.data_dir())
+            .expect("read rotated host slot"),
+        Some("555555555:rotated-token".to_string())
     );
 }

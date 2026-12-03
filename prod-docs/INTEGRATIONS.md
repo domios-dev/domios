@@ -20,9 +20,9 @@ telegram_allowed_users = []     # Numeric Telegram user IDs as strings, empty = 
 
 **Setup:**
 1. Create a bot via @BotFather (`/newbot`) on Telegram and copy its token
-2. Store the token in the secret store via the masked card (`domios secret request --target vault:telegram_bot_token --kind token`) or Settings → General → Messengers
+2. Store the token via the masked card (`domios secret request --target vault:telegram_bot_token --kind token`) or Settings → General → Messengers — it always saves to the reserved host-local slot in `<data_dir>/.secrets` (fast, offline, user-only permissions, never sent to Bitwarden)
 3. Allow your numeric Telegram user ID (from @userinfobot): `domios config set integrations.telegram_allowed_users '["123456789"]'`
-4. Enable: `domios config set integrations.telegram_enabled true` — sending and receiving start automatically from the secret store (no plaintext token file or daemon restart needed; `domios bridge restart` also reads the secret store)
+4. Enable: `domios config set integrations.telegram_enabled true` — sending and receiving start automatically from the host-local slot (no daemon restart or Bitwarden unlock needed; `domios bridge restart` reads the same slot)
 
 Connected services are shown as icons next to the tab title in the sidebar (`connected_services` field on the tab object).
 
@@ -210,4 +210,4 @@ This node fragment consumes a preceding `read` node's page text. Use the authori
   routes: {done: "@next", failed: "@stop"}
 ```
 
-<!-- revision: 19 -->
+<!-- revision: 20 -->

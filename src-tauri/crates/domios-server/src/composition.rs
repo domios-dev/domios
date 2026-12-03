@@ -812,6 +812,11 @@ fn bind_secret_backend_fallback(
                         log::warn!(
                             "[secrets] live activation init for '{plugin_id}' failed: {error}"
                         );
+                    } else {
+                        codeterm_service_core::startup::migrate_telegram_token_after_backend_init(
+                            &service,
+                        )
+                        .await;
                     }
                     let previous_notice = notice_slot.lock().take();
                     if let Some(id) = previous_notice {
