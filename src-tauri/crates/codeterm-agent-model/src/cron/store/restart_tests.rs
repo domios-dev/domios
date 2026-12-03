@@ -11,7 +11,7 @@ fn make_params(name: &str, ws: &str, schedule: &str) -> CronCreateParams {
         schedule: schedule.to_string(),
         task: "test task".to_string(),
         description: None,
-        agent: Some("claude".to_string()),
+        agent: Some("fixture-agent".to_string()),
         model: None,
         reasoning_effort: None,
         cwd: None,

@@ -490,9 +490,9 @@ fn confirmation_requires_the_declared_record_and_exact_wrapped_output() {
 
 #[test]
 fn formatted_command_stdout_confirms_without_waiting_for_an_assistant_turn() {
-    let declaration = codeterm_plugin::agent_claude::ClaudeProvider::new();
-    let commands =
-        crate::agent::provider::AgentProvider::model_switch_commands(&declaration).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&provider_file("plugin.json")).unwrap();
+    let commands: crate::agent::provider::ModelSwitchCommands =
+        serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
     let pattern = confirmation_pattern(
         &commands.model.confirmation,
         "sonnet",
@@ -529,9 +529,9 @@ fn formatted_command_stdout_confirms_without_waiting_for_an_assistant_turn() {
 
 #[test]
 fn kept_model_and_mismatched_switch_fail_immediately_instead_of_waiting() {
-    let declaration = codeterm_plugin::agent_claude::ClaudeProvider::new();
-    let commands =
-        crate::agent::provider::AgentProvider::model_switch_commands(&declaration).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&provider_file("plugin.json")).unwrap();
+    let commands: crate::agent::provider::ModelSwitchCommands =
+        serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
     let confirm =
         confirmation_pattern(&commands.model.confirmation, "opus", "Opus 5.5", None).unwrap();
     let failure = confirmation_pattern(

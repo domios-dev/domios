@@ -173,9 +173,9 @@ mod tests {
             preset_args: vec![],
         };
         let explicit = preserved_launch_selection(
-            "claude",
+            "provider-a",
             TabModelChoice {
-                tab_provider: Some("claude"),
+                tab_provider: Some("provider-a"),
                 requested_model: Some("opus"),
                 restorable_requested_model: Some("haiku"),
                 restorable_model: Some("sonnet"),
@@ -193,9 +193,9 @@ mod tests {
         assert_eq!(explicit.reasoning_effort.as_deref(), Some("high"));
 
         let from_restorable = preserved_launch_selection(
-            "claude",
+            "provider-a",
             TabModelChoice {
-                tab_provider: Some("claude"),
+                tab_provider: Some("provider-a"),
                 requested_model: None,
                 restorable_requested_model: None,
                 restorable_model: Some("opus"),
@@ -209,9 +209,9 @@ mod tests {
         assert_eq!(from_restorable.reasoning_effort.as_deref(), Some("max"));
 
         let switched_provider = preserved_launch_selection(
-            "codex",
+            "provider-b",
             TabModelChoice {
-                tab_provider: Some("claude"),
+                tab_provider: Some("provider-a"),
                 requested_model: Some("opus"),
                 restorable_requested_model: Some("opus"),
                 restorable_model: Some("opus"),

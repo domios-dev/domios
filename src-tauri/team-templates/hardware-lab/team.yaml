@@ -1,0 +1,104 @@
+# hardware-lab — Agentic Team Protocol (ATP) package
+name: dev.domios/hardware-lab
+version: 1.0.1
+title: Hardware lab
+description: >-
+  Ships firmware, schematics, bench evidence and signal math on real boards:
+  MCU, Raspberry Pi or other SBC, radio, sensor hat or mixed. Specialists own
+  firmware, datasheets, live instruments and DSP; the owner stays the architect
+  for pins, rails and power.
+icon: icon.svg
+authors:
+  - name: Vova
+    url: https://github.com/zuev93
+    role: author
+  - name: Domios
+    url: https://domios.dev
+    role: maintainer
+license: Apache-2.0
+when:
+  - ship firmware for an MCU, Raspberry Pi or other embedded board
+  - check schematics and datasheets before changing pins, rails or parts
+  - run bench tests with serial, USB, VNA, scope or GPIO without burning hardware
+  - design filters, sampling, FFT, AGC or control-loop math
+  - bring up a HAT, radio, sensor or power stage on a Raspberry Pi
+  - flash and debug a target from the project's own scripts
+derived_from:
+  name: dev.domios/default
+  version: 1.0.3
+
+project: required
+
+permissions:
+  network: true
+  repo_write: true
+  shell: true
+  browser: true
+
+files:
+  - path: docs/hardware-lab.md
+    description: Role routing, bench safety, evidence rules and stack defaults for any board
+
+roles:
+  orchestrator:
+    kind: manager
+    start: with_team
+    files: [docs/hardware-lab.md]
+    instructions_file: managers/orchestrator.md
+
+  planner:
+    kind: manager
+    start: with_team
+    files: [docs/hardware-lab.md]
+    instructions_file: managers/planner.md
+
+  cartographer:
+    kind: manager
+    start: on_demand
+    instructions_file: managers/cartographer.md
+
+  curator:
+    kind: manager
+    start:
+      schedule: 45m..2h
+    model:
+      same_as: orchestrator
+    instructions_file: managers/curator.md
+
+  qa:
+    kind: worker
+    description: Host-side tests and simulators that never touch the live board.
+    instructions_file: workers/qa.md
+
+  reviewer:
+    kind: worker
+    description: Read-only code review of a lane diff.
+    instructions_file: workers/reviewer.md
+
+  firmware:
+    kind: worker
+    name: Firmware
+    description: Target software — MCU firmware, Pi overlay/userspace, or coprocessor image.
+    files: [docs/hardware-lab.md]
+    instructions_file: workers/firmware.md
+
+  laborant:
+    kind: worker
+    name: Laborant
+    description: Live bench QA. Serial, USB, VNA, scope, GPIO. Does not burn boards.
+    files: [docs/hardware-lab.md]
+    instructions_file: workers/laborant.md
+
+  hardware:
+    kind: worker
+    name: Hardware
+    description: Schematics and datasheets. Checks parts. Does not invent pinouts or values.
+    files: [docs/hardware-lab.md]
+    instructions_file: workers/hardware.md
+
+  dsp:
+    kind: worker
+    name: DSP
+    description: Sampling, filters, FFT, AGC and control-loop math for the signal path.
+    files: [docs/hardware-lab.md]
+    instructions_file: workers/dsp.md
