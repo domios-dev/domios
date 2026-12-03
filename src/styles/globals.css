@@ -3261,8 +3261,37 @@ button {
   white-space: nowrap;
 }
 
+.sidebar-team-cron-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+}
+
+.sidebar-team-cron-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-team-cron-meta {
+  overflow: hidden;
+  color: var(--ct-muted);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-team-cron-run-tab {
+  margin-left: 24px;
+}
+
 .sidebar-team-cron-state {
   margin-left: auto;
+  flex-shrink: 0;
   color: var(--ct-muted);
   font-size: 9px;
 }

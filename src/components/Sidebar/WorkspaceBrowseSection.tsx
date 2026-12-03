@@ -1,11 +1,15 @@
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { Plus } from "lucide-react";
 import { usePeerPlanSummaries } from "../Canvas/PlansProvider";
+import { usePeerCrons } from "../../lib/peerCrons";
+import { projectRemoteWorkspaceCrons, type RemoteProjectedCron } from "../../lib/remoteCronModel";
 import { remoteViewerIdentity } from "../../lib/remoteTabPortal";
 import { surfaceOwnerTitle } from "../../lib/surfaceTab";
 import type { Tab } from "../../lib/types";
 import type { BrowsedWorkspace } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { usePairedWorkspaceInventory } from "../../store/multiplexer/context";
+import { SidebarCronRow } from "./SidebarResourceRow";
+import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { TabItem } from "./TabItem";
 import { TeamUnit } from "./TeamUnit";
 import { remoteTeamIdentity, remoteTeamName } from "./remoteOwnership";
@@ -56,7 +60,7 @@ interface WorkspaceBrowseSectionProps {
 }
 
 export function WorkspaceBrowseSection({
-  workspace: { workspace, peerId, teams, tabs, planTitles },
+  workspace: { workspace, peerId, teams, tabs, hiddenTabs, planTitles },
   selectedViewerId, attachedTabs, touchMode, closingTeamKeys, onSelectViewer, onRenameViewer, onCloseViewer, onRenameTeam, onCloseTeam, onOpenCanvas, onNewSession, newSessionDisabledReason = null, sidebarActionText = "text-[11px]",
 }: WorkspaceBrowseSectionProps) {
   const { generals, peerWorkspaces } = usePairedWorkspaceInventory();
@@ -66,6 +70,8 @@ export function WorkspaceBrowseSection({
   const remotePlans = usePeerPlanSummaries(peerId, {
     enabled: remoteOnline,
   });
+  const peerCrons = usePeerCrons(peerId, remoteOnline);
+  const [workspaceCronsExpanded, setWorkspaceCronsExpanded] = useState(true);
   const { active: activeApps } = useAllApps(remoteOnline, peerId);
   const appOrder = useWorkspaceAppsOrder(`${peerId}:${workspace.id}`);
   const appSelection = useWorkspaceAppsSelection();
@@ -75,6 +81,41 @@ export function WorkspaceBrowseSection({
     ...(peerWorkspaces ?? []).flatMap(source => source.tabs.filter(session => !session.peerId).map(session => session.viewerId)),
   ]);
   const { byViewer, rowsById, drag, attachmentsByOwner, membersByTeam } = browsedWorkspaceRows(tabs);
+  const ownedTeamIds = new Set(teams.map(team => team.id));
+  const remoteCronProjection = projectRemoteWorkspaceCrons({
+    peerId,
+    peerName: viewedMachine?.name,
+    workspaceId: workspace.id,
+    crons: peerCrons.crons,
+    inventoryResources: peerCrons.resources,
+    visibleTabs: tabs,
+    hiddenTabs: hiddenTabs ?? [],
+    teamIds: ownedTeamIds,
+    peerOnline: remoteOnline,
+  });
+  const rawTabsById: Record<string, Tab> = Object.fromEntries(
+    [...tabs, ...(hiddenTabs ?? [])].filter(session => !session.peerId).map(session => [session.tab.id, session.tab]),
+  );
+  const renderRemoteCronRow = (entry: RemoteProjectedCron) => (
+    <SidebarCronRow
+      key={entry.job.id}
+      job={entry.job}
+      tabs={rawTabsById}
+      peerId={peerId}
+      peerName={viewedMachine?.name}
+      meta={entry.meta}
+      canToggle={entry.authority.canToggle}
+      canDelete={entry.authority.canDelete}
+      runningTab={entry.runningTab && !entry.runningTabVisible ? {
+        viewerId: entry.runningTab.viewerId,
+        title: entry.runningTab.tab.title || entry.job.name,
+        status: entry.runningTab.status,
+        onOpen: () => onSelectViewer(entry.runningTab!.viewerId),
+      } : null}
+      onBeforeOpen={onOpenCanvas}
+      onDeleted={() => { void peerCrons.refresh(); }}
+    />
+  );
   const boundAppsByViewer = new Map<string, ActiveAppInstance[]>();
   if (activeApps.length > 0) {
     const rawToViewerId = new Map<string, string>();
@@ -212,6 +253,7 @@ export function WorkspaceBrowseSection({
       const teamApps = team && !foreign
         ? filterAppsByScope(activeApps, EMPTY_SAVED_APPS, { kind: "team", team_id: team.id })
         : null;
+      const teamCrons = team && !foreign ? remoteCronProjection.byTeam.get(team.id) ?? [] : [];
       const teamAppsLabel = `${name ?? team?.name?.trim() ?? "Team"} apps`;
       return <Fragment key={key}>
         <TeamUnit team={{
@@ -269,9 +311,35 @@ export function WorkspaceBrowseSection({
           workers={section(workers)} workerCount={workers.length} workingWorkerCount={working(workers)}
           agents={section(agents)} agentCount={agents.length} workingAgentCount={working(agents)}
           terminals={section(terminals)} terminalCount={terminals.length}
-          workingTerminalCount={working(terminals)} providers={[]} />
+          workingTerminalCount={working(terminals)}
+          cronCount={teamCrons.length}
+          workingCronCount={teamCrons.filter(entry => entry.running).length}
+          crons={teamCrons.map(renderRemoteCronRow)}
+          providers={[]} />
       </Fragment>;
     })}
+    {remoteCronProjection.workspaceCrons.length > 0 && (
+      <div
+        role="group"
+        aria-label={`${workspace.name} jobs`}
+        data-testid="remote-workspace-crons-section"
+        className="sidebar-team-section"
+      >
+        <SidebarSectionHeader
+          kind="jobs"
+          count={remoteCronProjection.workspaceCrons.length}
+          working={remoteCronProjection.workspaceCrons.filter(entry => entry.running).length}
+          expanded={workspaceCronsExpanded}
+          data-testid="remote-workspace-crons-toggle"
+          onClick={() => setWorkspaceCronsExpanded(open => !open)}
+        />
+        {workspaceCronsExpanded && (
+          <div className="sidebar-team-member-list">
+            {remoteCronProjection.workspaceCrons.map(renderRemoteCronRow)}
+          </div>
+        )}
+      </div>
+    )}
     {onNewSession && !workspace.cwd_missing && (
       <div className="mx-2 mt-1 mb-0.5 flex min-w-0 items-center gap-1">
         <button

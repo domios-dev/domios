@@ -52,6 +52,7 @@ export interface BrowsedWorkspace {
   workspace: Workspace;
   teams: Team[];
   tabs: ObservedPeerTab[];
+  hiddenTabs?: ObservedPeerTab[];
   planTitles?: ReadonlyMap<string, string>;
   selected?: boolean;
   tabIds?: readonly string[];
@@ -163,6 +164,7 @@ export function projectBrowsedWorkspaces(
       teams: teams.filter(team => team.workspace_id === workspace.id).map(team => ({ ...team, remote_peer_id: peerId })),
       tabIds: sessions.map(session => session.viewerId),
       tabs: sessions.filter(({ tab }) => !tab.hidden && tab.show_in_tabbar !== false),
+      hiddenTabs: sessions.filter(({ tab }) => tab.hidden === true || tab.show_in_tabbar === false),
     };
   });
 }

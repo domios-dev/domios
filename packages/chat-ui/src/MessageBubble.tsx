@@ -106,7 +106,7 @@ interface MessageBubbleProps {
   onJumpToShellCommand?: (message: ChatMessage) => void;
   onStopReminder?: (id: string) => void;
   /** Opens the Jobs view for a cron or blueprint delivery card. */
-  onOpenJobs?: () => void;
+  onOpenJobs?: (origin?: Extract<ChatOrigin, { kind: "automation" }>) => void;
   /** Scroll to a quoted message; a user bubble's reply block calls it with the quoted id. */
   onJumpToMessage?: (messageId: string) => void;
   /** Continue a turn that stopped at an output or turn limit. */
@@ -308,7 +308,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       return (
         <AutomationCard
           origin={effectiveOrigin}
-          onOpen={tabSender ? onOriginClick : onOpenJobs}
+          onOpen={tabSender ? onOriginClick : onOpenJobs ? () => onOpenJobs(effectiveOrigin) : undefined}
           openLabel={tabSender ? "Open tab" : "Open job"}
         >
           <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />

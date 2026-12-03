@@ -396,3 +396,56 @@ fn secure_input_changed_event_is_visible_only_to_local_owner() {
         &event,
     ));
 }
+
+#[tokio::test]
+async fn peer_cron_topic_follows_read_cron_grant_and_strips_body() {
+    use codeterm_service_core::mesh::types::Permission;
+    let cron = SystemEvent::Generic {
+        event_type: "cron-run-finished".into(),
+        data: serde_json::json!({ "extra": "x".repeat(10_000) }),
+    };
+    assert!(topic_allowed(&AccessLevel::Full, &cron, |_| false));
+    assert!(topic_allowed(&AccessLevel::ReadOnly, &cron, |_| false));
+    assert!(topic_allowed(
+        &AccessLevel::Custom(vec![Permission::ManageCrons]),
+        &cron,
+        |_| false,
+    ));
+    assert!(!topic_allowed(&AccessLevel::AgentIsolated, &cron, |_| true));
+    assert!(!topic_allowed(
+        &AccessLevel::Custom(vec![Permission::ReadTabs]),
+        &cron,
+        |_| true,
+    ));
+
+    let events = Arc::new(crate::events::EventBroadcaster::new());
+    let census = crate::stream_census::StreamCensus::default();
+    let stream = super::super::events_sse_filtered(
+        events.clone(),
+        EventsStreamQuery {
+            since: Some(format!("{}:0", events.boot_id())),
+            tab_id: None,
+            scope: Some(PeerEventScope::Peer),
+        },
+        &census,
+        |event| topic_allowed(&AccessLevel::ReadOnly, event, |_| false),
+    );
+    let mut body = stream.into_response().into_body().into_data_stream();
+    events.publish(cron);
+
+    let mut frames = Vec::new();
+    for _ in 0..2 {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(2), body.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let text = std::str::from_utf8(&next).unwrap().trim();
+        let frame: serde_json::Value =
+            serde_json::from_str(text.strip_prefix("data: ").unwrap()).unwrap();
+        frames.push(frame);
+    }
+    assert_eq!(frames[0]["event_type"], "peer-replay-complete");
+    assert_eq!(frames[1]["event_type"], "cron-run-finished");
+    assert_eq!(frames[1]["data"], serde_json::json!({}));
+}
