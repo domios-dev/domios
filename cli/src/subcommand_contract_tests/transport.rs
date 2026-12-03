@@ -344,6 +344,13 @@ const FROZEN: &[(&str, &[&str], Local, MeshRelay, ApiVerdict)] = &[
         ApiVerdict::Unsupported("canvas control is local-only — run it on the target machine"),
     ),
     (
+        "canvas view",
+        &["codeterm", "canvas", "view", "brd_1"],
+        Local::Socket,
+        MeshRelay::Fallthrough,
+        ApiVerdict::Rest,
+    ),
+    (
         "sessions",
         &["codeterm", "sessions", "search", "q"],
         Local::Socket,

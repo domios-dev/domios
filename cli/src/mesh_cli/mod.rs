@@ -315,6 +315,33 @@ pub fn run_via_mesh(cli: super::Cli, target: &str) {
         return;
     }
 
+    if let Commands::Canvas {
+        action: action @ crate::CanvasAction::View { .. },
+    } = &cli.command
+    {
+        if let Err(error) = crate::cmd::canvas::validate_view_action(action) {
+            crate::cmd::print::exit_with_cli_error(cli.json, &error);
+        }
+        let (method, path, _) = api_map::cli_command_to_api(&cli.command);
+        let answer = relay::mesh_relay_invoke_with_peer(target, &method, &path, None, cli.json);
+        if !cli.json {
+            relay::announce_answering_peer(target, answer.peer.as_ref());
+        }
+        match crate::cmd::canvas::render_view_envelope(action, &answer.data, None) {
+            Ok(rendered) if cli.json => {
+                let data = relay::with_answering_peer(rendered.json, answer.peer.as_ref());
+                crate::cmd::print::print_json(&data);
+            }
+            Ok(rendered) => {
+                for line in rendered.lines {
+                    println!("{line}");
+                }
+            }
+            Err(error) => crate::cmd::print::exit_with_cli_error(cli.json, &error),
+        }
+        return;
+    }
+
     let (method, path, body) = api_map::cli_command_to_api(&cli.command);
     if method == api_map::UNSUPPORTED_OVER_MESH {
         let hint = (path != crate::transport::MESH_PAD_ATTACHMENT_REFUSAL)
