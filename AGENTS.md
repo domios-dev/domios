@@ -29,6 +29,12 @@
 - Move inline test bodies to `<name>/tests.rs`, retaining `mod tests;` in source.
 - Run `bash scripts/check-file-sizes.sh --fail`; its exclusions cover generated/vendor/build artifacts.
 
+## Working loop (owner rule)
+
+- Workers write code; nobody compiles while lanes are still open. When the wave is written, merge it and build once.
+- Live DEV is the oracle: build the candidate, restart DEV with a warning to its users, test every feature live with screenshots. Do not run extra local test batches; long suites run on CI and once on the release SHA.
+- Close each Worker as soon as its lane is merged; never keep idle Workers waiting for a build.
+
 ## Build, run, test
 
 - Read the owning skill (`build`, `dev-run`, `testing`, `gates`, `github-release`) and use named `build.sh` operations; `build.ps1` only forwards. Keep recipes and recovery procedures in those skills.
