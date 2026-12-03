@@ -5,9 +5,12 @@ import {
   APP_ASK_QUESTION_MAX,
   APP_ASK_STATE_MAX,
   APP_ASK_TITLE_MAX,
+  appAskButtonLabel,
   appAskContextLine,
+  appAskShortcutLabel,
   buildWorkspaceAppAskMessage,
   filterInspectElementsInRegion,
+  isAppAskShortcut,
   normalizeAppAskRegion,
   resolveWorkspaceAppAskTarget,
   summarizeWorkspaceAppState,
@@ -366,5 +369,57 @@ describe("summarizeWorkspaceAppState and buildWorkspaceAppAskMessage", () => {
     expect(appAskContextLine(makeApp(), region, 0)).toBe(
       "Area 320×140 at (80, 40) · Video Studio",
     );
+  });
+});
+
+describe("isAppAskShortcut", () => {
+  const keyEvent = (
+    overrides: Partial<{
+      code: string;
+      key: string;
+      ctrlKey: boolean;
+      metaKey: boolean;
+      shiftKey: boolean;
+      altKey: boolean;
+      repeat: boolean;
+    }> = {},
+  ) => ({
+    code: "KeyA",
+    key: "A",
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: true,
+    altKey: false,
+    repeat: false,
+    ...overrides,
+  });
+
+  it("matches Ctrl+Shift+A off macOS and Cmd+Shift+A on macOS strictly by e.code", () => {
+    expect(isAppAskShortcut(keyEvent({ ctrlKey: true }), false)).toBe(true);
+    expect(isAppAskShortcut(keyEvent({ metaKey: true }), true)).toBe(true);
+
+    // Non-Latin keyboard layouts keep physical code="KeyA" while e.key differs.
+    expect(isAppAskShortcut(keyEvent({ ctrlKey: true, key: "Ф" }), false)).toBe(true);
+    expect(isAppAskShortcut(keyEvent({ ctrlKey: true, key: "Α" }), false)).toBe(true);
+    expect(isAppAskShortcut(keyEvent({ metaKey: true, key: "ش" }), true)).toBe(true);
+  });
+
+  it("rejects wrong modifiers, wrong code, repeats, and e.key-only matches", () => {
+    expect(isAppAskShortcut(keyEvent({ metaKey: true }), false)).toBe(false);
+    expect(isAppAskShortcut(keyEvent({ ctrlKey: true }), true)).toBe(false);
+    expect(isAppAskShortcut(keyEvent({ ctrlKey: true, metaKey: true }), false)).toBe(false);
+    expect(isAppAskShortcut(keyEvent({ ctrlKey: true, metaKey: true }), true)).toBe(false);
+    expect(isAppAskShortcut(keyEvent({ ctrlKey: true, shiftKey: false }), false)).toBe(false);
+    expect(isAppAskShortcut(keyEvent({ ctrlKey: true, altKey: true }), false)).toBe(false);
+    expect(isAppAskShortcut(keyEvent({ ctrlKey: true, repeat: true }), false)).toBe(false);
+    // Physical key Q mapped to 'A' on AZERTY must not match because code !== "KeyA".
+    expect(isAppAskShortcut(keyEvent({ code: "KeyQ", key: "A", ctrlKey: true }), false)).toBe(false);
+  });
+
+  it("formats platform-specific shortcut and Ask button labels", () => {
+    expect(appAskShortcutLabel(false)).toBe("Ctrl+Shift+A");
+    expect(appAskShortcutLabel(true)).toBe("Cmd+Shift+A");
+    expect(appAskButtonLabel(false)).toBe("Ask about an area (Ctrl+Shift+A)");
+    expect(appAskButtonLabel(true)).toBe("Ask about an area (Cmd+Shift+A)");
   });
 });

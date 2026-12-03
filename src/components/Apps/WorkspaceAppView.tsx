@@ -163,6 +163,7 @@ export function WorkspaceAppView({
   );
   const [originError, setOriginError] = useState<string | null>(null);
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const bindAnchorRef = useRef<HTMLDivElement | null>(null);
   const moreAnchorRef = useRef<HTMLDivElement | null>(null);
   const saveAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -170,6 +171,7 @@ export function WorkspaceAppView({
   const pendingIframeRef = useRef<HTMLIFrameElement | null>(null);
   const pendingReadyRef = useRef<() => void>(() => {});
   const activeReadyRef = useRef<() => void>(() => {});
+  const onAskShortcutRef = useRef<() => void>(() => {});
   const localNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -238,6 +240,7 @@ export function WorkspaceAppView({
       pendingIframeRef,
       onPendingReady: () => pendingReadyRef.current(),
       onActiveReady: () => activeReadyRef.current(),
+      onAskShortcut: () => onAskShortcutRef.current(),
     },
   );
   const canAreaAsk = !isLiveTranscriptApp(app);
@@ -247,11 +250,20 @@ export function WorkspaceAppView({
     agentTabs,
     generalTab,
     iframeRef,
+    containerRef: rootRef,
+    enabled: canAreaAsk && surfaceVisible !== false,
+    allowUnfocusedDocumentShortcut: mode === "detached",
+    onBeforeToggle: () => closeAllMenus(),
     requestInspectSnapshot,
     onNotice: showLocalNotice,
     onError: setActionError,
     captureDeps: askCaptureDeps,
   });
+  onAskShortcutRef.current = () => {
+    if (!canAreaAsk || surfaceVisible === false) return;
+    closeAllMenus();
+    areaAsk.toggleAsk();
+  };
   const iframeUrl = resolvedUrls?.iframeUrl ?? null;
   const frameTarget = useMemo(() => {
     if (!iframeUrl) return null;
@@ -478,6 +490,7 @@ export function WorkspaceAppView({
 
   return (
     <div
+      ref={rootRef}
       data-testid="workspace-app-view"
       data-app-id={app.app_id}
       data-window-mode={mode}

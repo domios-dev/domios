@@ -15,6 +15,7 @@ import {
   createAppAskClientToken,
   createAppAskSendId,
   filterInspectElementsInRegion,
+  isAppAskShortcut,
   normalizeAppAskRegion,
   resolveWorkspaceAppAskTarget,
   type AppAskElement,
@@ -45,6 +46,10 @@ export interface UseWorkspaceAppAreaAskParams {
   agentTabs: readonly AppAskTabCandidate[];
   generalTab?: AppAskTabCandidate | null;
   iframeRef: RefObject<HTMLIFrameElement | null>;
+  containerRef?: RefObject<HTMLElement | null>;
+  enabled?: boolean;
+  allowUnfocusedDocumentShortcut?: boolean;
+  onBeforeToggle?: () => void;
   requestInspectSnapshot: (timeoutMs?: number) => Promise<AppInspectSnapshot | null>;
   onNotice: (text: string) => void;
   onError: (text: string) => void;
@@ -84,6 +89,10 @@ export function useWorkspaceAppAreaAsk({
   agentTabs,
   generalTab = null,
   iframeRef,
+  containerRef,
+  enabled = true,
+  allowUnfocusedDocumentShortcut = false,
+  onBeforeToggle,
   requestInspectSnapshot,
   onNotice,
   onError,
@@ -99,6 +108,8 @@ export function useWorkspaceAppAreaAsk({
   const mountedRef = useRef(true);
   const captureDepsRef = useRef(captureDeps);
   captureDepsRef.current = captureDeps;
+  const onBeforeToggleRef = useRef(onBeforeToggle);
+  onBeforeToggleRef.current = onBeforeToggle;
 
   const targetResolution = useMemo(
     () => resolveWorkspaceAppAskTarget(app, agentTabs, { peerId, generalTab }),
@@ -149,6 +160,7 @@ export function useWorkspaceAppAreaAsk({
   }, [phase, cancelAsk]);
 
   const toggleAsk = useCallback(() => {
+    if (phase === "capturing" || sendingRef.current) return;
     if (phase !== "idle") {
       cancelAsk({ restoreFocus: true });
       return;
@@ -157,6 +169,32 @@ export function useWorkspaceAppAreaAsk({
     setDraft(null);
     setPhase("selecting");
   }, [phase, cancelAsk]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isAppAskShortcut(event)) return;
+      const container = containerRef?.current;
+      if (!container) return;
+      const target = event.target instanceof Node ? event.target : null;
+      const active = document.activeElement;
+      const focusedInside =
+        (target !== null && container.contains(target)) ||
+        (active !== null && container.contains(active));
+      const detachedFallback =
+        allowUnfocusedDocumentShortcut &&
+        (active === null || active === document.body || active === document.documentElement) &&
+        (target === null || target === document.body || target === document.documentElement);
+      if (!focusedInside && !detachedFallback) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (phase === "capturing" || sendingRef.current) return;
+      onBeforeToggleRef.current?.();
+      toggleAsk();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [enabled, containerRef, allowUnfocusedDocumentShortcut, phase, toggleAsk]);
 
   const handleSnipFinish = useCallback(
     (_rect: AreaRect, anchor: PopoverAnchor, frame: AreaRect) => {

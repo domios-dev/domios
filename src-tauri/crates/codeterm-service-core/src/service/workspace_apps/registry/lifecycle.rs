@@ -200,6 +200,7 @@ impl WorkspaceAppsRegistry {
                 inst_slug.as_deref(),
                 app_dir.as_deref(),
                 fallback_base.as_deref(),
+                &svc.agent_pad_data_dir,
             ) {
                 Ok((new_backend, resolved_base)) => {
                     let runtime = new_backend.runtime_info();

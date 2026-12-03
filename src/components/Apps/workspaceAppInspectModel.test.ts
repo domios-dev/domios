@@ -552,3 +552,110 @@ describe("workspaceAppInspectModel pure selection, outline, and host relay", () 
     });
   });
 });
+
+describe("embedded bridge.js domios:ask-shortcut forward", () => {
+  it("prevents default and forwards Ctrl+Shift+A (including non-Latin layouts) off macOS", () => {
+    const harness = createBridgeHarness("<!doctype html><html><body><button>Play</button></body></html>");
+    try {
+      Object.defineProperty(harness.win.navigator, "platform", {
+        value: "Win32",
+        configurable: true,
+      });
+
+      const matchEv = new harness.win.KeyboardEvent("keydown", {
+        code: "KeyA",
+        key: "Ф",
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      harness.win.document.body.dispatchEvent(matchEv);
+
+      expect(matchEv.defaultPrevented).toBe(true);
+      expect(harness.parentWin.postMessage).toHaveBeenCalledWith(
+        { protocol: DOMIOS_APP_PROTOCOL, type: "domios:ask-shortcut" },
+        "*",
+      );
+
+      harness.parentWin.postMessage.mockClear();
+      const nonMatchEv = new harness.win.KeyboardEvent("keydown", {
+        code: "KeyA",
+        key: "a",
+        ctrlKey: true,
+        shiftKey: false,
+        bubbles: true,
+        cancelable: true,
+      });
+      harness.win.document.body.dispatchEvent(nonMatchEv);
+      expect(nonMatchEv.defaultPrevented).toBe(false);
+      expect(harness.parentWin.postMessage).not.toHaveBeenCalled();
+
+      const metaEv = new harness.win.KeyboardEvent("keydown", {
+        code: "KeyA",
+        key: "A",
+        metaKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      harness.win.document.body.dispatchEvent(metaEv);
+      expect(metaEv.defaultPrevented).toBe(false);
+      expect(harness.parentWin.postMessage).not.toHaveBeenCalled();
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it("uses Cmd+Shift+A on macOS and ignores Ctrl+Shift+A and repeats", () => {
+    const harness = createBridgeHarness("<!doctype html><html><body><input /></body></html>");
+    try {
+      Object.defineProperty(harness.win.navigator, "platform", {
+        value: "MacIntel",
+        configurable: true,
+      });
+
+      const ctrlEv = new harness.win.KeyboardEvent("keydown", {
+        code: "KeyA",
+        key: "A",
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      harness.win.document.body.dispatchEvent(ctrlEv);
+      expect(ctrlEv.defaultPrevented).toBe(false);
+      expect(harness.parentWin.postMessage).not.toHaveBeenCalled();
+
+      const repeatEv = new harness.win.KeyboardEvent("keydown", {
+        code: "KeyA",
+        key: "A",
+        metaKey: true,
+        shiftKey: true,
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      harness.win.document.body.dispatchEvent(repeatEv);
+      expect(repeatEv.defaultPrevented).toBe(false);
+      expect(harness.parentWin.postMessage).not.toHaveBeenCalled();
+
+      const cmdEv = new harness.win.KeyboardEvent("keydown", {
+        code: "KeyA",
+        key: "Ф",
+        metaKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      harness.win.document.body.dispatchEvent(cmdEv);
+      expect(cmdEv.defaultPrevented).toBe(true);
+      expect(harness.parentWin.postMessage).toHaveBeenCalledWith(
+        { protocol: DOMIOS_APP_PROTOCOL, type: "domios:ask-shortcut" },
+        "*",
+      );
+    } finally {
+      harness.dispose();
+    }
+  });
+});

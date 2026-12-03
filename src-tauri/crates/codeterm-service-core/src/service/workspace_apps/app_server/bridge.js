@@ -1024,6 +1024,16 @@
     return snapshot;
   }
 
+  window.addEventListener("keydown", function (e) {
+    if (!e || e.repeat || e.code !== "KeyA" || !e.shiftKey || e.altKey) return;
+    var nav = window.navigator;
+    var isMac = Boolean(nav && /Mac|iPhone|iPad/.test(nav.platform || ""));
+    var matches = isMac ? (e.metaKey && !e.ctrlKey) : (e.ctrlKey && !e.metaKey);
+    if (!matches) return;
+    e.preventDefault();
+    post({ protocol: PROTOCOL, type: "domios:ask-shortcut" });
+  }, true);
+
   window.addEventListener("message", function (event) {
     if (event.source !== window.parent) return;
     var data = event.data;

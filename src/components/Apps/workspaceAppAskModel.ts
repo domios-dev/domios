@@ -1,4 +1,5 @@
 import { formatAttachmentMarker } from "@codeterm/chat-core";
+import { isMac } from "../../lib/keybindings";
 import { isGeneralAgent, ORCHESTRATOR_KIND, roleKind } from "../../lib/roleKind";
 import type { AgentRole, Tab } from "../../lib/types";
 import { resolveAppScope, type ActiveAppInstance } from "../../lib/workspaceApps";
@@ -18,6 +19,30 @@ export const APP_ASK_MAX_ELEMENTS = 20;
 export const APP_ASK_QUESTION_MAX = 8000;
 export const APP_ASK_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const APP_ASK_NO_SCREENSHOT_NOTE = "Screenshot unavailable — sending region bounds";
+
+export type AppAskShortcutEvent = Pick<
+  KeyboardEvent,
+  "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"
+> & {
+  repeat?: boolean;
+};
+
+export function isAppAskShortcut(
+  event: AppAskShortcutEvent,
+  mac: boolean = isMac,
+): boolean {
+  if (event.repeat) return false;
+  if (event.code !== "KeyA" || !event.shiftKey || event.altKey) return false;
+  return mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
+export function appAskShortcutLabel(mac: boolean = isMac): string {
+  return mac ? "Cmd+Shift+A" : "Ctrl+Shift+A";
+}
+
+export function appAskButtonLabel(mac: boolean = isMac): string {
+  return `Ask about an area (${appAskShortcutLabel(mac)})`;
+}
 
 export interface AppAskFrameSize {
   width: number;

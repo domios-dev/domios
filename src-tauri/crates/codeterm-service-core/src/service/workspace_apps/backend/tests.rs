@@ -144,6 +144,7 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
     use std::collections::BTreeMap;
 
     let tmp = tempfile::tempdir().unwrap();
+    let host_data_dir = tmp.path().join("host-data");
     let mut env = BTreeMap::new();
     env.insert("APP_MODE".into(), "demo".into());
     let spec = AppBackendSpec {
@@ -160,6 +161,7 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
         slug: Some("demo-app"),
         app_dir: tmp.path(),
         cwd: tmp.path(),
+        data_dir: &host_data_dir,
     };
 
     let cmd = build_backend_command(&spec, &ctx, 45678);
@@ -185,7 +187,18 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
             "control env var '{key}' must not be set on spawned backend"
         );
     }
+    assert!(
+        removed.iter().any(|k| k == "CODETERM_DATA_DIR")
+            && !set_vars.contains_key("CODETERM_DATA_DIR"),
+        "CODETERM_DATA_DIR must remain scrubbed"
+    );
 
+    let expected_slug_root = app_data_dirs_for(&host_data_dir, "app_12345678", Some("demo-app"))
+        .into_iter()
+        .next()
+        .expect("primary reveal app data dir");
+    let expected_slug_dir =
+        codeterm_paths::strip_verbatim_prefix(&expected_slug_root.to_string_lossy());
     assert_eq!(set_vars.get("PORT").map(String::as_str), Some("45678"));
     assert_eq!(
         set_vars.get("DOMIOS_APP_PORT").map(String::as_str),
@@ -203,7 +216,65 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
         set_vars.get("DOMIOS_APP_SLUG").map(String::as_str),
         Some("demo-app")
     );
+    assert_eq!(
+        set_vars.get("DOMIOS_APP_DATA_DIR").map(String::as_str),
+        Some(expected_slug_dir.as_str())
+    );
     assert_eq!(set_vars.get("APP_MODE").map(String::as_str), Some("demo"));
+
+    assert!(!expected_slug_root.exists());
+    let created = ensure_app_data_dir(&host_data_dir, "app_12345678", Some("demo-app"))
+        .unwrap()
+        .expect("created app data dir");
+    assert_eq!(created, expected_slug_root);
+    assert!(expected_slug_root.is_dir());
+
+    let unsaved_ctx = BackendLaunchContext {
+        app_id: "app_12345678",
+        slug: None,
+        app_dir: tmp.path(),
+        cwd: tmp.path(),
+        data_dir: &host_data_dir,
+    };
+    let unsaved_cmd = build_backend_command(&spec, &unsaved_ctx, 45678);
+    let mut unsaved_set = BTreeMap::new();
+    for (key, value) in unsaved_cmd.get_envs() {
+        if let Some(val) = value {
+            unsaved_set.insert(
+                key.to_string_lossy().into_owned(),
+                val.to_string_lossy().into_owned(),
+            );
+        }
+    }
+    let expected_id_root = app_data_dirs_for(&host_data_dir, "app_12345678", None)
+        .into_iter()
+        .next()
+        .expect("fallback reveal app data dir by app_id");
+    let expected_id_dir =
+        codeterm_paths::strip_verbatim_prefix(&expected_id_root.to_string_lossy());
+    assert_eq!(
+        unsaved_set.get("DOMIOS_APP_DATA_DIR").map(String::as_str),
+        Some(expected_id_dir.as_str())
+    );
+    assert!(!unsaved_set.contains_key("CODETERM_DATA_DIR"));
+
+    let verbatim_data_dir = Path::new(r"\\?\C:\custom-domios");
+    let verbatim_ctx = BackendLaunchContext {
+        app_id: "app_12345678",
+        slug: Some("demo-app"),
+        app_dir: tmp.path(),
+        cwd: tmp.path(),
+        data_dir: verbatim_data_dir,
+    };
+    let verbatim_cmd = build_backend_command(&spec, &verbatim_ctx, 45678);
+    let verbatim_val = verbatim_cmd
+        .get_envs()
+        .find(|(k, _)| k.to_string_lossy() == "DOMIOS_APP_DATA_DIR")
+        .and_then(|(_, v)| v.map(|val| val.to_string_lossy().into_owned()));
+    assert_eq!(
+        verbatim_val.as_deref(),
+        Some(r"C:\custom-domios\apps-data\demo-app")
+    );
 }
 
 #[test]
