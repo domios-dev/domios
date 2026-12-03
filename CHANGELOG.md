@@ -19,6 +19,9 @@ lives in `git log` with no aggregated narrative.
 
 ### Changed
 
+- Open the built-in Browser in an app frame and sign in to Google from it. Remove apps from General and choose a custom apps folder.
+- Embed apps in chat, ask about an area of an app, and use the Canvas floating toolbar.
+- Telegram bot tokens use local secrets, with existing tokens migrated automatically. Interrupted turns and model switches appear as markers in chat.
 - Long assistant messages auto-collapse cleanly above 1100px, Mermaid diagrams adapt to the active light or dark theme, and single file edits render inline alongside other tool cards.
 - Live dictation over the Mesh transcribes on the local host, releasing a hold-to-dictate gesture auto-sends the message, and LARK receiver status updates live from HID telemetry with compact battery badges and 1-click Grant & Connect.
 - Closing an empty workspace skips the confirmation dialog, close dialogs use a unified confirmation layout, and the titlebar uses updated coffee (keep awake) and app grid (Store) icons.
@@ -26,6 +29,7 @@ lives in `git log` with no aggregated narrative.
 
 ### Fixed
 
+- Remote sends retain one message bubble, and chat rows avoid unnecessary re-renders during streaming.
 - Arriving chat messages render immediately without needing the jump-to-latest arrow, and opening a remote Team board or task status navigates to that peer's Plan canvas.
 - ACP stream reduction runs in linear time for faster stream accounting, and launch credential files clean up deterministically on daemon shutdown.
 - Oversized images and large audio attachments fall back cleanly to Agent Pad paths instead of failing inline size limits; PTY image attachment admission uses fast header-only checks with deferred atomic preparation, and chat-backend tabs skip lossy JPEG prep.
