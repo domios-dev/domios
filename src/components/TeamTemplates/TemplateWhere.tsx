@@ -6,7 +6,7 @@ import { DropdownSelect } from "../shared/DropdownMenu";
 import { MachinePlacement } from "../shared/MachinePlacement";
 import type { TeamTemplateChoice } from "./useTeamTemplateChoice";
 import { NEW_PEER_WORKSPACE, type PeerPlacement } from "./usePeerPlacement";
-import { LOCAL_MACHINE_ID } from "../../lib/machinePlacement";
+import { LOCAL_MACHINE_ID, offersMachineChoice } from "../../lib/machinePlacement";
 
 type TemplatePreview = import("../../lib/transport/teamTemplates").TemplatePreview;
 
@@ -56,7 +56,7 @@ export function TemplateWhere({ choice, preview, open, onOpen, showLink = true }
       {!open && showLink && <Button type="button" variant="outline" className="self-start text-xs" onClick={onOpen}>Run on another machine</Button>}
       {open && (
         <div role="group" aria-label="Placement" className="flex flex-col gap-1.5">
-          {peers !== null && peers.length === 0 && !remotePeer && (machines?.length ?? 1) <= 1
+          {peers !== null && !offersMachineChoice(machines, remotePeer?.id ?? LOCAL_MACHINE_ID)
             ? <p role="status" className={muted} data-testid="template-where-reason">{placement.peersReason ?? NO_HOST_PEER}</p>
             : (
               <div className="flex flex-col gap-1.5" data-testid="template-where-grid">

@@ -1,7 +1,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { machinePlacementChoices, LOCAL_MACHINE_ID } from "../../lib/machinePlacement";
+import { machinePlacementChoices, offersMachineChoice, LOCAL_MACHINE_ID } from "../../lib/machinePlacement";
 import { RELAY_PROTOCOL_VERSION, type MeshPeersResponse } from "../../lib/types";
 import { MachinePlacement } from "./MachinePlacement";
 
@@ -44,6 +44,18 @@ it("keeps the local machine first and exposes offline and incompatible peers as 
   expect(choices[1].unavailableReason).toBeTruthy();
   expect(choices[2].status).toBe("needs update");
   expect(choices[2].unavailableReason).toBeTruthy();
+});
+
+it("offers a machine choice only when a second machine can run the session or is already selected", () => {
+  const withPeers = (...online: boolean[]) => machinePlacementChoices({
+    paired: online.map((isOnline, index) => ({ instance_id: `peer-${index}`, instance_name: "Peer", online: isOnline, access_level: "full", relay_protocol_version: RELAY_PROTOCOL_VERSION })),
+  } as unknown as MeshPeersResponse);
+
+  expect(offersMachineChoice(null, LOCAL_MACHINE_ID)).toBe(false);
+  expect(offersMachineChoice(withPeers(), LOCAL_MACHINE_ID)).toBe(false);
+  expect(offersMachineChoice(withPeers(true), LOCAL_MACHINE_ID)).toBe(true);
+  expect(offersMachineChoice(withPeers(false), LOCAL_MACHINE_ID)).toBe(false);
+  expect(offersMachineChoice(withPeers(false), "peer-0")).toBe(true);
 });
 
 it("hides the row with one machine and keeps disabled options unavailable while allowing a live peer selection", () => {

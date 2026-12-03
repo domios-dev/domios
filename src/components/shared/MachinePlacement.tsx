@@ -1,6 +1,6 @@
 import { DropdownSelect, type DropdownSelectOption } from "./DropdownMenu";
 import { MachineGlyph } from "./MachineGlyph";
-import { LOCAL_MACHINE_ID, type MachinePlacementChoice } from "../../lib/machinePlacement";
+import { LOCAL_MACHINE_ID, offersMachineChoice, type MachinePlacementChoice } from "../../lib/machinePlacement";
 import { MachinePickerRow, MachineThisBadge, machineRowLabel } from "./MachineRow";
 
 function machineRowProps(choice: MachinePlacementChoice) {
@@ -33,7 +33,7 @@ export function MachinePlacement({ choices, value, onChange, disabled = false, t
   testId?: string;
   labelWidth?: "100px" | "140px";
 }) {
-  if (!choices || (choices.length <= 1 && (!value || value === LOCAL_MACHINE_ID))) return null;
+  if (!choices || !offersMachineChoice(choices, value)) return null;
   const options = choices.map(choiceOption);
   const selected = choices.find((choice) => choice.id === (value || LOCAL_MACHINE_ID));
   if (value && !options.some((option) => option.value === value)) {
