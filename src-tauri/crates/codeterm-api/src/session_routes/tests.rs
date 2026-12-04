@@ -255,24 +255,6 @@ async fn search_sessions_api_matches_windows_leading_slash_and_backslash_project
         assert_eq!(hits.len(), 1, "expected hit for project={project}");
         assert_eq!(hits[0]["meta"]["session_id"], "acp-win-session");
     }
-
-    let Json(empty_query_body) = search_sessions_api(
-        AxumState(state),
-        HeaderMap::new(),
-        axum::extract::Query(SearchSessionsQuery {
-            q: String::new(),
-            provider: Some("win-path-stub".into()),
-            project: None,
-            limit: Some(10),
-            max_snippets: Some(0),
-        }),
-    )
-    .await
-    .expect("empty-query search_sessions_api should succeed");
-    let hits = empty_query_body["hits"].as_array().expect("hits array");
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0]["meta"]["session_id"], "acp-win-session");
-    assert_eq!(hits[0]["meta"]["provider"], "win-path-stub");
 }
 
 #[test]

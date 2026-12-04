@@ -46,8 +46,6 @@ import { NavigationBackBar } from "./components/Navigation/NavigationBackBar";
 import { navigationStore } from "./components/Navigation/navigationStore";
 import { workerFocusStore } from "./components/MemoryPanel/workerFocusStore";
 import { CommandPalette, buildDefaultCommands } from "./components/CommandPalette/CommandPalette";
-import { findLocalGeneralTarget, totalLocalSessionCount } from "./components/Terminal/generalExistingSessionsModel";
-import { bringInSessionsToGeneral, refreshLocalExistingSessions, useLocalExistingSessions } from "./components/Terminal/localExistingSessionsStore";
 import { useAppNotices } from "./hooks/useAppNotices";
 import { useDocumentPerfState } from "./hooks/useDocumentPerfState";
 import { StorageUnavailableToast } from "./components/StorageUnavailableToast";
@@ -704,16 +702,6 @@ function AppInner() {
   const showRevokedSignIn = useCallback(() => openSettings("account"), [openSettings]);
   useSessionRevocationScreen(showRevokedSignIn);
   const showBell = config.notifications?.show_bell !== false;
-  const localGeneralTarget = useMemo(() => findLocalGeneralTarget(state), [state.workspaces, state.tabs]);
-  const localSessionCounts = useLocalExistingSessions(!locked && Boolean(localGeneralTarget), localGeneralTarget?.agentSessionId ?? null);
-  const hasLocalSessions = Boolean(localGeneralTarget) && totalLocalSessionCount(localSessionCounts) > 0;
-  const handleBringInSessions = useCallback(() => {
-    const target = findLocalGeneralTarget(stateRef.current);
-    if (!target) return;
-    setActiveTab(target.workspaceId, target.tabId);
-    handleNavigateToTab();
-    void bringInSessionsToGeneral(target.tabId).catch(() => {});
-  }, [setActiveTab, handleNavigateToTab]);
 
   const paletteCommands = useMemo(
     () =>
@@ -725,7 +713,6 @@ function AppInner() {
         openThemeSettings: () => openSettings("general"),
         toggleSidebar,
         openNotifications: showBell ? openNotificationCenter : undefined,
-        bringInSessions: hasLocalSessions ? handleBringInSessions : undefined,
         spawnClaude: async () => {
           const wsId = stateRef.current.active_workspace_id ?? stateRef.current.workspaces[0]?.id;
           if (!wsId || precheckFreeLimit(["agent.tabs"])) return;
@@ -744,8 +731,6 @@ function AppInner() {
       handleNewWorkspace,
       openSettings,
       showBell,
-      hasLocalSessions,
-      handleBringInSessions,
       config.keybindings,
       pickFolder,
       spawnClaudeTab,
@@ -1159,13 +1144,7 @@ function AppInner() {
       </AppChatBlockServices>
       </PlansProvider>
 
-      <CommandPalette
-        commands={paletteCommands}
-        disabled={locked}
-        onOpen={() => {
-          if (!locked && localGeneralTarget) void refreshLocalExistingSessions(localGeneralTarget.agentSessionId);
-        }}
-      />
+      <CommandPalette commands={paletteCommands} disabled={locked} />
       {folderPicker}
       <StorageUnavailableToast active={state.storageUnavailable === true} />
       <NavigationBackBar onBack={handleBackToMemory} />

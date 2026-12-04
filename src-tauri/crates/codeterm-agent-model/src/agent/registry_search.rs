@@ -11,7 +11,6 @@ use codeterm_mem::search::is_stop_word;
 mod scan;
 
 pub(super) const ANY_TERM_CANDIDATE_BUDGET_PER_PROVIDER: usize = 32;
-pub(super) const MAX_EMPTY_QUERY_LIMIT: usize = 500;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionSnippet {
@@ -147,13 +146,10 @@ impl AgentRegistry {
             }
         }
         if opts.terms.is_empty() {
-            if opts.match_mode == SessionMatchMode::AnyTermRanked {
-                return Ok((
-                    SessionSearchResult::default(),
-                    SessionSearchStats::default(),
-                ));
-            }
-            return Ok(list_recent_sessions(&providers, opts));
+            return Ok((
+                SessionSearchResult::default(),
+                SessionSearchStats::default(),
+            ));
         }
         let ctx = scan_ctx(opts);
         if ctx.lowered_terms.is_empty() {
@@ -194,65 +190,6 @@ impl AgentRegistry {
         );
         Ok((result, stats))
     }
-}
-
-fn list_recent_sessions(
-    providers: &[Arc<dyn AgentProvider>],
-    opts: &SessionSearchOpts,
-) -> (SessionSearchResult, SessionSearchStats) {
-    let limit = if opts.limit == 0 {
-        10
-    } else {
-        opts.limit.min(MAX_EMPTY_QUERY_LIMIT)
-    };
-    let describe_hits = opts.max_snippets > 0;
-    let project_path = opts.project_path.as_deref();
-    let started = Instant::now();
-    let scans: Vec<ProviderScan> = std::thread::scope(|scope| {
-        let running: Vec<_> = providers
-            .iter()
-            .map(|provider| {
-                let handle = scope.spawn(move || {
-                    scan::list_provider_sessions(
-                        provider.as_ref(),
-                        limit,
-                        project_path,
-                        describe_hits,
-                    )
-                });
-                (provider.id().to_string(), handle)
-            })
-            .collect();
-        running
-            .into_iter()
-            .map(|(provider, handle)| {
-                handle.join().unwrap_or_else(|_| ProviderScan {
-                    provider,
-                    hits: Vec::new(),
-                    skipped: vec![(SessionSkipReason::ScanFailed, 0)],
-                    scanned: 0,
-                })
-            })
-            .collect()
-    });
-    let ctx = ScanCtx {
-        lowered_terms: Vec::new(),
-        hint_terms: Vec::new(),
-        store_hint_terms: Vec::new(),
-        match_mode: SessionMatchMode::AllTerms,
-        limit,
-        max_snippets: opts.max_snippets,
-        byte_cap: DEFAULT_SESSION_FILE_BYTE_CAP,
-        project_path: opts.project_path.clone(),
-    };
-    let (result, stats) = merge_scans(scans, &ctx);
-    log::debug!(
-        "[sessions-list] total providers={} hits={} elapsed_ms={}",
-        providers.len(),
-        result.hits.len(),
-        started.elapsed().as_millis()
-    );
-    (result, stats)
 }
 
 fn scan_ctx(opts: &SessionSearchOpts) -> ScanCtx {
