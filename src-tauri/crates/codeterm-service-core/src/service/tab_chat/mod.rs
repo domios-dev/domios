@@ -34,6 +34,7 @@ pub mod session_window;
 pub mod snapshot_flight;
 mod snapshot_rows;
 pub mod snapshot_source;
+mod store_signal;
 pub mod store_watch;
 mod stored_snapshot;
 pub mod structured_poller;

@@ -751,6 +751,10 @@ impl AgentProvider for JsProvider {
         self.js_session_jsonl_path(cwd, session_id)
     }
 
+    fn session_store_signal(&self, id: &str) -> Option<crate::session_locator::SessionStoreSignal> {
+        self.js_session_store_signal(id)
+    }
+
     fn structured_tool_file_diffs(&self, part: &serde_json::Value) -> Option<serde_json::Value> {
         self.js_structured_tool_file_diffs(part)
     }
