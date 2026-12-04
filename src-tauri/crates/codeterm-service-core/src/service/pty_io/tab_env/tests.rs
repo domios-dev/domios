@@ -547,3 +547,53 @@ fn plan_read_failure_keeps_a_recovery_shell_but_refuses_agent_and_bound_launches
     assert!(fixture.service.frontend_pty_env(Some(&bound)).is_err());
     assert!(fixture.service.frontend_pty_env(None).is_ok());
 }
+
+fn search_environment(
+    inherited: &[&str],
+    machine: &[&str],
+    user: &[&str],
+) -> codeterm_plugin::js_runtime::BinSearchEnvironment {
+    let join = |dirs: &[&str]| std::env::join_paths(dirs).unwrap();
+    codeterm_plugin::js_runtime::BinSearchEnvironment {
+        inherited_path: Some(join(inherited)),
+        machine_path: codeterm_plugin::js_runtime::EnvironmentValue::Value(join(machine)),
+        user_path: codeterm_plugin::js_runtime::EnvironmentValue::Value(join(user)),
+        pathext: None,
+    }
+}
+
+fn split(path: &str) -> Vec<std::path::PathBuf> {
+    std::env::split_paths(path).collect()
+}
+
+/// A CLI installed after the daemon started is on the persisted user PATH or in
+/// a provider install dir, never on the PATH the daemon inherited.
+#[test]
+fn fresh_launch_path_appends_persisted_and_install_dirs_after_inherited_order() {
+    let path = fresh_launch_path(
+        None,
+        search_environment(&["/sys", "/tools"], &["/sys", "/machine"], &["/user-new"]),
+        &[std::path::PathBuf::from("/provider-bin")],
+    )
+    .unwrap();
+    assert_eq!(
+        split(&path),
+        ["/sys", "/tools", "/machine", "/user-new", "/provider-bin"].map(std::path::PathBuf::from)
+    );
+}
+
+#[test]
+fn fresh_launch_path_keeps_an_owned_base_path_first() {
+    let base = std::env::join_paths(["/git-bash", "/sys"]).unwrap();
+    let path = fresh_launch_path(
+        base.to_str(),
+        search_environment(&["/stale"], &["/sys"], &[]),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        split(&path),
+        ["/git-bash", "/sys"].map(std::path::PathBuf::from),
+        "the owned base replaces the process PATH and nothing is duplicated"
+    );
+}

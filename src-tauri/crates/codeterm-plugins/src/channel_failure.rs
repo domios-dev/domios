@@ -1,4 +1,6 @@
 pub(super) const CHANNEL_UNAVAILABLE_PREFIX: &str = "Plugin channel unavailable: ";
+pub(super) const UPDATES_UNAVAILABLE_PREFIX: &str = "Plugin updates unavailable: ";
+pub(super) const GIT_UNAVAILABLE: &str = "git is not installed on this machine";
 
 pub(super) const REPOSITORY_NOT_FOUND: &str = "repository not found or not readable without access";
 pub(super) const AUTHENTICATION_REQUIRED: &str = "authentication required";
@@ -17,6 +19,8 @@ pub enum ChannelFailureKind {
     AccessDenied,
     Unreachable,
     Integrity,
+    /// A git channel on a machine without git: a quiet state, not a fault to retry.
+    ToolUnavailable,
     /// The fetched channel failed the caller's own check; `cause` is that check's message.
     Unusable,
     Other,
@@ -37,6 +41,7 @@ impl ChannelFailure {
             REPOSITORY_NOT_FOUND | ASSET_NOT_FOUND => ChannelFailureKind::NotFound,
             AUTHENTICATION_REQUIRED | ACCESS_DENIED => ChannelFailureKind::AccessDenied,
             NETWORK_UNAVAILABLE => ChannelFailureKind::Unreachable,
+            GIT_UNAVAILABLE => ChannelFailureKind::ToolUnavailable,
             cause if cause.starts_with(INTEGRITY_FAILED) => ChannelFailureKind::Integrity,
             _ => ChannelFailureKind::Other,
         };
@@ -59,6 +64,11 @@ impl std::fmt::Display for ChannelFailure {
             ChannelFailureKind::FolderNotFound | ChannelFailureKind::Unusable => {
                 f.write_str(&self.cause)
             }
+            ChannelFailureKind::ToolUnavailable => write!(
+                f,
+                "{UPDATES_UNAVAILABLE_PREFIX}{} needs git, and {}.",
+                self.source, self.cause
+            ),
             _ => write!(
                 f,
                 "{CHANNEL_UNAVAILABLE_PREFIX}{} ({}). Domios will retry.",

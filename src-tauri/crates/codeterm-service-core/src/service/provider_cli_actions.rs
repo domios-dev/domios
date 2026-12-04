@@ -395,7 +395,7 @@ fn extract_failure_tail(screen: &str) -> Option<String> {
     let tail: Vec<&str> = lines[..end]
         .iter()
         .rev()
-        .filter(|line| !line.starts_with("$env:Path ="))
+        .filter(|line| !line.starts_with("$env:Path =") && !is_powershell_error_decoration(line))
         .take(4)
         .copied()
         .collect::<Vec<_>>()
@@ -414,6 +414,12 @@ fn extract_failure_tail(screen: &str) -> Option<String> {
         clipped.push('…');
         Some(clipped)
     }
+}
+
+/// PowerShell prints the cause first, then position and category lines that
+/// would otherwise fill the tail and hide it.
+fn is_powershell_error_decoration(line: &str) -> bool {
+    line.starts_with('+') || (line.starts_with("At ") && line.contains(" char:"))
 }
 
 fn is_shell_prompt_line(line: &str) -> bool {

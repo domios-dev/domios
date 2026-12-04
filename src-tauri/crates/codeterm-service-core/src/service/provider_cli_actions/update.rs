@@ -81,7 +81,10 @@ pub fn prepare_command(command: String, platform: &str) -> Result<String, String
         .map_err(|_| "SystemRoot is unavailable for the CLI update job".to_string())?;
     let prefix = windows_update_path(&root, "").replace('\'', "''");
     // The utility shell and installer children must prefer Windows tar over Git's GNU tar.
-    Ok(format!("$env:Path = '{prefix}' + $env:Path; {command}"))
+    // Windows PowerShell's web progress bar redraws per chunk and stalls large downloads.
+    Ok(format!(
+        "$env:Path = '{prefix}' + $env:Path; $ProgressPreference = 'SilentlyContinue'; {command}"
+    ))
 }
 
 #[cfg(test)]
@@ -97,6 +100,25 @@ mod tests {
             super::windows_update_path("D:/Windows/", ""),
             "D:/Windows\\System32;"
         );
+    }
+
+    #[test]
+    fn windows_installer_runs_without_the_web_progress_bar() {
+        let command = "opaque-installer --flag".to_string();
+        assert_eq!(
+            super::prepare_command(command.clone(), "linux").unwrap(),
+            command
+        );
+        if std::env::var("SystemRoot").is_ok() {
+            let prepared = super::prepare_command(command.clone(), "windows").unwrap();
+            assert!(prepared.starts_with("$env:Path = "), "{prepared}");
+            assert!(
+                prepared.ends_with(&format!(
+                    "$ProgressPreference = 'SilentlyContinue'; {command}"
+                )),
+                "{prepared}"
+            );
+        }
     }
 
     #[test]
