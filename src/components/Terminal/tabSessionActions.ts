@@ -6,6 +6,7 @@ export const TAB_SESSION_LABELS = {
   reconnect: "Reconnect",
   reconnecting: "Reconnecting…",
   restart: "Restart",
+  compact: "Compact",
   restarting: "Restarting…",
   stop: "Stop agent",
   copy: "Copy session ID",

@@ -82,6 +82,7 @@ export type TabMenuAction =
   | { type: "replaceOrchestrator"; view: OrchestratorRecoveryMenuView; providerId: string }
   | { type: "reconnect" }
   | { type: "restart" }
+  | { type: "compact"; command: string }
   | { type: "stop" }
   | { type: "fork" }
   | { type: "copySessionId"; sessionId: string }
@@ -110,6 +111,7 @@ export type TabMenuGlyph =
   | "provider"
   | "reconnect"
   | "restart"
+  | "compact"
   | "stop"
   | "autoConfirm"
   | "plugins"
@@ -320,6 +322,20 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       disabled: busy,
       ...(shortcut ? { shortcut } : {}),
       action: { type: "reconnect" },
+    });
+  }
+  // The harness's own context compaction, sent as its command, for agents whose harness has one.
+  const compactCommand = input.descriptor?.compact_command?.trim();
+  if (compactCommand && input.tab.agent_type && session.canRestart) {
+    items.push({
+      kind: "item",
+      id: "compact",
+      testId: "tab-menu-compact",
+      label: TAB_SESSION_LABELS.compact,
+      icon: "compact",
+      title: "Compact this conversation's context to free room",
+      disabled: busy,
+      action: { type: "compact", command: compactCommand },
     });
   }
   if (tabActivity(input.tab, input.status).canStop) {

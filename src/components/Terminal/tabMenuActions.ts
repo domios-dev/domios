@@ -82,6 +82,9 @@ export async function performTabMenuAction(
       return restartTabSession(tabId);
     case "stop":
       return stopTabSession(tabId);
+    case "compact":
+      await invoke("chat_send_text", { tabId, text: action.command });
+      return;
     case "fork":
       await guardFreeLimit(["agent.tabs"], () => invoke("fork_agent_tab",{tabId}));
       return;
