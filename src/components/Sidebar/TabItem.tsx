@@ -18,8 +18,6 @@ import { buildTabMenu, unavailableTabMenu, type TabMenuAction } from "../Termina
 import { splitBesideMainIfRoom, splitCapBlock } from "../Apps/splitDropActions";
 import { tabSurface } from "../Apps/surfaceWindowModel";
 import { performTabMenuAction } from "../Terminal/tabMenuActions";
-import { totalLocalSessionCount } from "../Terminal/generalExistingSessionsModel";
-import { useLocalExistingSessions } from "../Terminal/localExistingSessionsStore";
 import { useProviderSwitchDialog } from "./ProviderSwitchDialog";
 import { useTelegramThreadMenu } from "../Terminal/useTelegramThreadMenu";
 import { ActivityDots } from "../shared/ActivityDots";
@@ -386,9 +384,6 @@ function TabItemInner({
   const telegramThread = useTelegramThreadMenu(tab.id, !readOnly && !tab.remote_peer_id);
   const observedPeerId = observedMachine?.peerId;
   const observedName = remote?.name;
-  const isLocalGeneralForMenu = isGeneralAgentTab(tab) && !tab.remote_peer_id && !observedPeerId && !readOnly;
-  const localSessionCounts = useLocalExistingSessions(isLocalGeneralForMenu, tab.agent_session_id ?? null);
-  const canBringInSessions = isLocalGeneralForMenu && totalLocalSessionCount(localSessionCounts) > 0;
   const liveTranscript = useLiveTranscriptHost();
   const canOpenLiveTranscript = Boolean(liveTranscript && !readOnly && directTranscriptAvailable());
   const standardMenu = useMemo(() => buildTabMenu({
@@ -404,7 +399,6 @@ function TabItemInner({
     orchestrators,
     canRename: true,
     canClose,
-    canBringInSessions,
     canOpenLiveTranscript,
     pluginTabMenu,
     telegramThread: telegramThread.state,
@@ -416,7 +410,7 @@ function TabItemInner({
           dockedCount: tabDockedCount,
           splitBlock: splitCapBlock(tabSurface(tab.id)),
         },
-  }), [activity, canBringInSessions, canOpenLiveTranscript, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabDockedCount, tabDockedIndex, tabState.status, tab, tabWindowMode, telegramThread.state]);
+  }), [activity, canOpenLiveTranscript, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabDockedCount, tabDockedIndex, tabState.status, tab, tabWindowMode, telegramThread.state]);
 
   // Only an observed peer row closes on the peer; an attached remote row keeps its shared close even offline.
   const remoteClose = remote && readOnly
