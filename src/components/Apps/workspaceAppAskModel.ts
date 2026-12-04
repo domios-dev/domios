@@ -440,7 +440,12 @@ export function resolveWorkspaceAppAskTarget(
     "controller_tab_id" | "controller_tab_title" | "scope" | "bundled_by_team"
   >,
   tabs: readonly AppAskTabCandidate[],
-  options?: { peerId?: string | null; generalTab?: AppAskTabCandidate | null },
+  options?: {
+    peerId?: string | null;
+    generalTab?: AppAskTabCandidate | null;
+    /** `tabs` lists every agent on the app's machine, so an absent controller is gone. */
+    completeInventory?: boolean;
+  },
 ): AppAskTargetResolution {
   const peerId = options?.peerId?.trim() || null;
   const byId = new Map<string, AppAskTabCandidate>();
@@ -462,7 +467,7 @@ export function resolveWorkspaceAppAskTarget(
         ),
       };
     }
-    if (peerId && !controller) {
+    if (peerId && !controller && !options?.completeInventory) {
       return {
         status: "owner",
         target: makeTarget(
