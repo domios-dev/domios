@@ -669,3 +669,10 @@
 .sidebar-general-unit .sidebar-tab > .active-tab-pill {
   background: color-mix(in srgb, var(--ct-accent) 11%, var(--ct-sidebar-selected, transparent));
 }
+
+/* The sticky workspace name covers what scrolls beneath it completely: no gap above it for rows to show through. */
+.sidebar-workspace-detail .sidebar-workspace-detail-header {
+  margin-top: 0;
+  padding-top: 4px;
+  box-shadow: 0 -8px 0 var(--ct-bg);
+}
