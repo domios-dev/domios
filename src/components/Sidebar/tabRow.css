@@ -277,14 +277,8 @@
   height: 13px;
 }
 
-/* A row with a checklist: on hover the kebab sits just left of the glyph spot and the checklist takes the glyph
-   spot itself, at the row's right; both float, so the description never moves. */
-.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment):has(> .sidebar-tab-end .sidebar-checklist-toggle) .sidebar-tab-kebab {
-  transform: translateX(calc(-6px - 1.125rem));
-}
-.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment) > .sidebar-tab-end:has(.sidebar-checklist-toggle) {
-  right: 0.3rem;
-}
+/* A row with a checklist keeps its kebab where every row has it, on the harness glyph's spot; the checklist sits
+   just left of the kebab. Both float, so the description never moves. */
 .sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment):has(.sidebar-checklist-toggle[data-expanded="true"]) .sidebar-tab-body__icon {
   opacity: 0;
 }
