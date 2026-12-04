@@ -12,8 +12,8 @@ mod detached;
 pub mod pid_file;
 #[cfg(windows)]
 use detached::retry_without_breakaway;
+use detached::{await_readiness, with_stderr_detail, LaunchEvent, StderrTail};
 pub use detached::{ensure_detached, release_launch_stderr, JobMembership};
-use detached::{with_stderr_detail, StderrTail};
 
 const STDERR_CLOSE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -262,7 +262,11 @@ fn launch_child(
     } else {
         spawn_detached(&executable)?
     };
-    let stderr = StderrTail::follow(child.stderr.take());
+    let (events, boot) = std::sync::mpsc::channel();
+    let progress = events.clone();
+    let stderr = StderrTail::follow_progress(child.stderr.take(), move |step| {
+        let _ = progress.send(LaunchEvent::Progress(step.to_owned()));
+    });
     let result = (|| {
         let mut stdin = child
             .stdin
@@ -275,24 +279,18 @@ fn launch_child(
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("Child readiness pipe unavailable"))?;
-        let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut line = String::new();
             let result = io::BufReader::new(stdout)
                 .take(32769)
                 .read_line(&mut line)
                 .map(|_| line);
-            let _ = sender.send(result);
+            let _ = events.send(LaunchEvent::Reply(result));
         });
-        let line = match receiver.recv_timeout(FAILURE_DEADLINE) {
-            Ok(Ok(line)) if !line.is_empty() && line.len() <= 32768 => line,
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "Server launch failed before readiness",
-                ));
-            }
-        };
+        let line = await_readiness(&boot, FAILURE_DEADLINE, crate::boot_log::progress)?;
+        if line.is_empty() || line.len() > 32768 {
+            return Err(exited_before_readiness(&mut child)?);
+        }
         let reply: crate::bootstrap::protocol::AttachReply =
             serde_json::from_str(&line).map_err(io::Error::other)?;
         let pin = PinnedProcess::open(child.id())?;
@@ -315,6 +313,17 @@ fn launch_child(
             ))
         }
     }
+}
+
+/// A closed readiness pipe means the child is dying; its exit status is part of the cause.
+fn exited_before_readiness(child: &mut Child) -> io::Result<io::Error> {
+    if let Ok(process) = crate::bootstrap::process::PinnedProcess::open(child.id()) {
+        let _ = process.wait_exit(STDERR_CLOSE_DEADLINE);
+    }
+    Ok(io::Error::other(match child.try_wait()? {
+        Some(status) => format!("Server exited before readiness ({status})"),
+        None => "Server closed its readiness pipe before readiness".into(),
+    }))
 }
 
 /// The server reports the resolved config file, so the expectation goes through the same resolver.
