@@ -258,6 +258,9 @@ pub fn launch_with_dispatch(
             let success = if explicit_update {
                 update::verified(completion.and_then(ExecCompletion::exit_code), target.as_ref().map(|v| v.latest_version.as_str()), new_version.as_deref())
             } else { completion.and_then(ExecCompletion::exit_code) == Some(0) && status.as_ref().and_then(|s| s.installed) == Some(true) };
+            if explicit_update && success {
+                update::prune_releases(&service, &provider, verified_path.as_deref());
+            }
             let summary = if explicit_update {
                 if success { format!("{} CLI updated to {}", provider, new_version.as_deref().unwrap_or_default()) }
                 else { format!("{}; installed version could not be verified as the requested target", completion_summary_with_output(&provider, operation, completion, status.as_ref(), failure_output.as_deref())) }

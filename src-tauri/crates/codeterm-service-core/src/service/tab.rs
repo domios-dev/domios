@@ -162,7 +162,7 @@ impl ServiceContext {
         super::task_files::release_tab(self, tab_id);
         self.cancel_agent_startup_supervision(tab_id);
         let pad_result = if cleanup != TabCloseCleanup::KeepPad {
-            self.revoke_agent_pad(tab_id)
+            self.retire_agent_pad(tab_id)
         } else {
             Ok(())
         };

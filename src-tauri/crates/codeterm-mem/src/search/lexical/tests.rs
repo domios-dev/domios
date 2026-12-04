@@ -33,7 +33,9 @@ fn top(conn: &Connection, blobs: &std::path::Path, query: &str) -> String {
 fn search_ranks_exact_keyword_first() {
     let conn = Connection::open_in_memory().unwrap();
     init_schema(&conn).unwrap();
-    let blobs = std::env::temp_dir().join(format!("memlex-{}", ulid::Ulid::new()));
+    let blobs = codeterm_paths::remove_at_exit(
+        std::env::temp_dir().join(format!("memlex-{}", ulid::Ulid::new())),
+    );
     std::fs::create_dir_all(&blobs).unwrap();
 
     seed(

@@ -2,7 +2,7 @@ use super::*;
 use crate::plan::{OrchestratorRef, Plan};
 
 fn store_root() -> (std::path::PathBuf, PlanStore) {
-    let root = tempfile::tempdir().unwrap().keep();
+    let root = codeterm_paths::remove_at_exit(tempfile::tempdir().unwrap().keep());
     (root.clone(), PlanStore::new_for_test(&root))
 }
 

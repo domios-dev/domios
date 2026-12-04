@@ -59,7 +59,9 @@ impl MemManager {
         )
     }
     pub fn open_in_memory() -> Result<Arc<Self>, String> {
-        let tmp = std::env::temp_dir().join(format!("mem-test-{}", ulid::Ulid::new()));
+        let tmp = codeterm_paths::remove_at_exit(
+            std::env::temp_dir().join(format!("mem-test-{}", ulid::Ulid::new())),
+        );
         #[cfg(feature = "test-support")]
         let store = Arc::new(SqliteMemStore::open_fixture_memory(&tmp.join("blobs"))?);
         #[cfg(not(feature = "test-support"))]

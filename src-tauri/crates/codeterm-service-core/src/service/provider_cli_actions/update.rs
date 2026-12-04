@@ -42,6 +42,30 @@ pub fn verified(exit_code: Option<i32>, expected: Option<&str>, actual: Option<&
     exit_code == Some(0) && expected.is_some() && expected == actual
 }
 
+/// After a verified update, standalone installs keep only the current and previous releases.
+pub fn prune_releases(
+    svc: &crate::service::ServiceContext,
+    provider: &str,
+    executable: Option<&std::path::Path>,
+) {
+    let capability = svc
+        .agent_registry
+        .provider_arc(provider)
+        .and_then(|provider| provider.provider_self_update_capability());
+    let (Some(capability), Some(executable)) = (capability, executable) else {
+        return;
+    };
+    match codeterm_plugin::provider_self_update::prune_standalone_releases(&capability, executable)
+    {
+        Ok(removed) => {
+            for path in removed {
+                log::info!("[provider-cli] pruned old release {}", path.display());
+            }
+        }
+        Err(error) => log::warn!("[provider-cli] {provider} release pruning skipped: {error}"),
+    }
+}
+
 pub fn windows_update_path(system_root: &str, path: &str) -> String {
     format!(
         "{}\\System32;{path}",

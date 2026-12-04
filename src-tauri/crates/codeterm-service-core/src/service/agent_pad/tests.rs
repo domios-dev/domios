@@ -76,12 +76,13 @@ fn revoke_is_exact_and_reconciliation_preserves_only_live_tabs() {
     drop(orphan);
     reconcile(temp.path(), &HashSet::from(["tab-live".to_string()])).unwrap();
     assert!(live.path().is_dir());
-    assert!(!temp
+    assert!(AgentPad::open(temp.path(), "tab-orphan").is_err());
+    assert!(temp
         .path()
         .join("runtime")
         .join("agent-pads")
         .join("tab-orphan")
-        .exists());
+        .is_dir());
     revoke(&temp.path().join("runtime").join("agent-pads"), "tab-live").unwrap();
     revoke(&temp.path().join("runtime").join("agent-pads"), "tab-live").unwrap();
 }
@@ -153,8 +154,10 @@ fn reconciliation_uses_id_not_role_title_task_or_cwd() {
         &HashSet::from(["canonical-live-id".to_string()]),
     )
     .unwrap();
+    assert!(AgentPad::open(temp.path(), "canonical-live-id").is_ok());
     assert!(retained.path().exists());
-    assert!(!collision.path().exists());
+    assert!(AgentPad::open(temp.path(), "same-title-role-task-cwd").is_err());
+    assert!(collision.path().exists());
 }
 
 #[test]

@@ -11,7 +11,9 @@ const LINK: &str = "mentions";
 fn fresh() -> (Connection, std::path::PathBuf) {
     let conn = Connection::open_in_memory().unwrap();
     init_schema(&conn).unwrap();
-    let blobs = std::env::temp_dir().join(format!("mem-graph-source-{}", ulid::Ulid::new()));
+    let blobs = codeterm_paths::remove_at_exit(
+        std::env::temp_dir().join(format!("mem-graph-source-{}", ulid::Ulid::new())),
+    );
     std::fs::create_dir_all(&blobs).unwrap();
     (conn, blobs)
 }
