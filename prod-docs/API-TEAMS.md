@@ -60,6 +60,8 @@ To move a roleless tab already in another Team, the source Orchestrator first ru
 
 `domios team adopt-agent <team> <tab>` attaches a running roleless agent or a plain shell to a Team you belong to. A shell joins the Team's utility shells and keeps its process (for example a dev server); describe it with `domios tab describe`.
 
+A remote member shows its peer's live title, description and activity, or `offline` while the peer is unreachable. It leaves the Team when its tab is closed through `tab close --mesh`, or when the reachable peer confirms the tab is gone. `domios team release-member <team> <member>` (Orchestrator or local owner) removes a record without asking the peer.
+
 `domios team adopt-agent <team> <tab> --peer <peer>` adopts an unbound remote Worker into the local Team and re-points reports to its live Orchestrator. `domios agent reparent <tab> --to <local-orchestrator> [--peer <peer>]` moves an unbound local or remote Worker without restarting its session. Both origin-side operations require the current parent's authenticated session and nonce, or the local owner. The destination cannot pull a Worker. Remote operations require Full-access pairing; `--mesh` cannot replace `--peer`. Task-bound Workers refuse these commands: use their Plan ownership path.
 
 | Method | Path | Body | Description |
@@ -163,4 +165,4 @@ Team staffing and closing use the authority and confirmation rules above.
 
 Exchange errors are HTTP 400 (bad request), 404 (unknown template) or 422 (refused package) with `{code, message, diagnostics?}`.
 
-<!-- revision: 18 -->
+<!-- revision: 19 -->

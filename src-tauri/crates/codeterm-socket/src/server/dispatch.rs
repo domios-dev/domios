@@ -154,6 +154,7 @@ pub(super) fn dispatch(
                 "team.close",
                 "team.adopt_plan",
                 "team.adopt_agent",
+                "team.release_member",
                 "team.add_member",
                 "team.channel",
                 "team.template.list",

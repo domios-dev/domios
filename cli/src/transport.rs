@@ -278,6 +278,7 @@ fn team_transport(action: &TeamAction) -> Transport {
         | TeamAction::Close { .. }
         | TeamAction::AdoptPlan { .. }
         | TeamAction::AdoptAgent { .. }
+        | TeamAction::ReleaseMember { .. }
         | TeamAction::AttachCartographer { .. }
         | TeamAction::Template { .. }
         | TeamAction::Channel { .. }

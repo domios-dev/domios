@@ -23,7 +23,7 @@ import {
 } from "./tabWindowActions";
 import { ShellPurposeIcon, ShellStatus } from "../shared/ShellStatus";
 import { isUtilityShell } from "../../lib/shellCommandState";
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useCallback, useEffect, useState } from "react";
 import { TabModeSwitch } from "./TabModeSwitch";
 import { TabHeaderTitle } from "./TabHeaderTitle";
 import { TabHeaderOverflow } from "./TabHeaderOverflow";
@@ -51,6 +51,7 @@ import { useTelegramThreadMenu } from "./useTelegramThreadMenu";
 import { ReceiverTargetMarks } from "./ReceiverTargetMark";
 import { BlueprintOwnerCloseDialog } from "../Sidebar/BlueprintOwnerCloseDialog";
 import { readTabCloseBlueprints } from "../Automation/blueprintOwner";
+import { useRemoteMemberClose } from "../Sidebar/useRemoteMemberClose";
 import { classifyTabTarget } from "../../lib/remoteTabTransport";
 import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { UsageMachineContext } from "../../hooks/usageMachine";
@@ -146,6 +147,7 @@ export function TabTopBar({
   const [closeBlueprints, setCloseBlueprints] = useState<string[] | null>(null);
   const { upsertToast } = useMultiplexer();
   const { generals, peerWorkspaces } = usePairedWorkspaceInventory();
+  const memberClose = useRemoteMemberClose(useMemo(() => createNoticePublisher({ upsertToast }), [upsertToast]));
   const liveTranscript = useLiveTranscriptHost();
   const menuTab = tabMenu?.tab ?? null;
   const titleTab = shellTab ?? menuTab;
@@ -282,10 +284,12 @@ export function TabTopBar({
           return;
         }
         try {
+          const gate = await memberClose.gate(menuTab ?? shellTab);
+          if (gate === "handled") return;
           const ownerWorkspaceId = remote
             ? menuTab?.remote_workspace_id ?? shellTab?.remote_workspace_id ?? findObservedTabOwnerWorkspaceId(tabId, peerWorkspaces, generals)
             : undefined;
-          const running = await readTabCloseBlueprints(workspaceId ?? "", tabId, ownerWorkspaceId);
+          const running = gate === "uninspected" ? [] : await readTabCloseBlueprints(workspaceId ?? "", tabId, ownerWorkspaceId);
           if (running.length > 0) setCloseBlueprints(running);
           else tabMenu.onClose?.();
         } catch (error) {
@@ -437,6 +441,7 @@ export function TabTopBar({
         )}
       </div>
       {providerSwitchDialog}
+      {memberClose.dialog}
       {closeBlueprints && tabMenu && <BlueprintOwnerCloseDialog
         owner={menuTab?.title ?? "Tab"}
         machineName={usagePeerId ? generals.find((general) => general.peerId === usagePeerId)?.name : undefined}

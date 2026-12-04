@@ -69,6 +69,11 @@ pub(super) fn dispatch(
             })?;
             team.lifecycle = lifecycle_for_team(&team, &plans);
             drop(mux);
+            if let Err(error) = codeterm_service_core::async_runtime::block_on(
+                svc.refresh_remote_team_members(&team_id),
+            ) {
+                log::debug!("remote Team {team_id} not refreshed before show: {error}");
+            }
             let mut inventory = svc
                 .team_member_inventory(&team_id)
                 .map_err(super::remote_team_rpc::error)?;
@@ -192,6 +197,16 @@ pub(super) fn dispatch(
                 message: error.to_string(),
                 data: None,
             })
+        }
+        "team.release_member" => {
+            let team_id = get_string_param(params, "team_id")?;
+            let member = get_string_param(params, "member")?;
+            codeterm_service_core::async_runtime::block_on(svc.release_remote_team_member(
+                super::remote_team_rpc::caller(params),
+                &team_id,
+                &member,
+            ))
+            .map_err(super::remote_team_rpc::error)
         }
         "team.adopt_agent" => {
             let team_id = get_string_param(params, "team_id")?;

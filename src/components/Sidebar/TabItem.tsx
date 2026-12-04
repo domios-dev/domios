@@ -353,7 +353,10 @@ function TabItemInner({
   const backgroundActive = Boolean(backgroundLabel);
   // A Team worker reads as name and role label; its description stays in the row's tooltip.
   const labelledWorker = tab.role === "Worker" && Boolean(tab.role_label?.trim());
-  const activityDescription = hasAgent && tabState.phase === "compacting"
+  const offlineMember = Boolean(tab.remote_team_member) && remote?.connection === "offline";
+  const activityDescription = offlineMember
+    ? ["Offline", description?.trim()].filter(Boolean).join(" · ")
+    : hasAgent && tabState.phase === "compacting"
     ? tabState.label
     : backgroundLabel
       ? `Idle · ${backgroundLabel}`

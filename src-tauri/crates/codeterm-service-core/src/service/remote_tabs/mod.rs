@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 mod membership;
+use crate::service::remote_team::member_key;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "scope", rename_all = "snake_case")]
@@ -178,10 +179,11 @@ async fn fetch_controlled_tabs(source: &PeerSource) -> Option<Vec<serde_json::Va
 pub async fn ordinary_tab_projection(
     mesh: &crate::MeshStateHandle,
     remote_workers: &crate::service::remote_workers::RemoteWorkerRegistry,
-    remote_teams: &crate::service::remote_team::RemoteTeamStore,
+    service: &crate::service::ServiceContext,
     local: Vec<serde_json::Value>,
     workspace_id: Option<&str>,
 ) -> Result<Vec<serde_json::Value>, String> {
+    let remote_teams = service.remote_teams.as_ref();
     let registered = remote_workers.snapshot();
     let members = remote_teams.members()?;
     if registered.is_empty() && members.is_empty() && cache().lock().unwrap().is_empty() {
@@ -271,15 +273,40 @@ pub async fn ordinary_tab_projection(
         .retain(|peer, _| paired_ids.contains(peer));
     let fetched_tabs =
         futures_util::future::join_all(sources.iter().map(fetch_controlled_tabs)).await;
+    for (source, fetched) in sources.iter().zip(&fetched_tabs) {
+        let Some(rows) = fetched else { continue };
+        if let Err(error) = service
+            .reconcile_paired_members(&source.peer_id, rows)
+            .await
+        {
+            log::debug!(
+                "remote members of {} not reconciled: {error}",
+                source.peer_id
+            );
+        }
+    }
+    // Reconciliation may have removed members or refreshed what they show.
+    let data = remote_teams.snapshot()?;
+    let retired = members
+        .iter()
+        .map(|member| (&member.peer_id, &member.tab_id))
+        .filter(|(peer, tab)| !data.members.contains_key(&member_key(peer, tab)))
+        .map(|(peer, tab)| (peer.clone(), tab.clone()))
+        .collect::<Vec<_>>();
+    let members = data.members.values().cloned().collect::<Vec<_>>();
+    let views = data.views;
     let mut remote = Vec::new();
     for (source, fetched) in sources.into_iter().zip(fetched_tabs) {
         let PeerSource {
             peer_id,
             peer_name,
             online,
-            controllers,
+            mut controllers,
             ..
         } = source;
+        for (_, tab) in retired.iter().filter(|(peer, _)| *peer == peer_id) {
+            controllers.remove(tab);
+        }
         let peer_members = members
             .iter()
             .filter(|member| member.peer_id == peer_id)
@@ -313,7 +340,7 @@ pub async fn ordinary_tab_projection(
                 !remote_teams.was_finalized(&peer_id, id, provider, session)
             })
             .collect();
-        let tabs = membership::member_sources(tabs, &peer_members);
+        let tabs = membership::member_sources(tabs, &peer_members, &views);
         if tabs.is_empty() {
             continue;
         }
@@ -354,7 +381,7 @@ pub async fn ordinary_tab_projection(
             authenticated: true,
             reachable: false,
             availability: "unavailable",
-            tabs: membership::member_sources(Vec::new(), &peer_members),
+            tabs: membership::member_sources(Vec::new(), &peer_members, &views),
             controllers,
         });
     }
