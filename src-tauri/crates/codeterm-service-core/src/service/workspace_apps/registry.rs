@@ -239,8 +239,12 @@ impl WorkspaceAppsRegistry {
     pub fn resolve_content_target(
         &self,
         app_id: &str,
-    ) -> Option<(WorkspaceAppSource, Option<BackendProxyTarget>)> {
-        let (source, backend, spec_mount, runtime_err) = {
+    ) -> Option<(
+        WorkspaceAppSource,
+        Option<BackendProxyTarget>,
+        Option<String>,
+    )> {
+        let (source, backend, spec_mount, runtime_err, upstream) = {
             let guard = self.inner.lock();
             let entry = guard.active.get(app_id)?;
             (
@@ -252,6 +256,11 @@ impl WorkspaceAppsRegistry {
                     .backend_runtime
                     .as_ref()
                     .and_then(|r| r.error.clone()),
+                entry
+                    .instance
+                    .forked_from
+                    .as_ref()
+                    .map(|fork| fork.slug.clone()),
             )
         };
         let target = match backend {
@@ -261,7 +270,7 @@ impl WorkspaceAppsRegistry {
                 error: runtime_err,
             }),
         };
-        Some((source, target))
+        Some((source, target, upstream))
     }
 
     pub fn forbidden_ports(&self, svc: &ServiceContext, api_port: u16) -> Vec<u16> {

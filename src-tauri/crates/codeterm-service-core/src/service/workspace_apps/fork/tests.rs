@@ -262,7 +262,12 @@ fn agent_fork_without_owner_approval_is_refused_and_the_owner_tap_creates_it() {
     assert_eq!(answered["state"], "forked");
     let (_, fork) = find_shadow_fork(svc, "board").expect("approved fork exists");
     assert_eq!(fork.forked_from.unwrap().slug, "board");
-    assert!(!catalog_entry(svc, "board").core);
+    let listed = catalog_entry(svc, "board");
+    assert!(!listed.core);
+    assert_eq!(listed.forked_from.as_ref().unwrap().slug, listed.slug);
+    let persisted =
+        store::load_saved_app_by_slug(AppsPaths::from_service(svc).root(), "board", None).unwrap();
+    assert!(model::is_shadow_fork(&persisted));
 }
 
 #[test]
@@ -288,6 +293,34 @@ fn owner_denial_leaves_the_bundled_app_in_place() {
     assert_eq!(denied["state"], "denied");
     assert!(find_shadow_fork(svc, "board").is_none());
     assert!(catalog_entry(svc, "board").core);
+    let Err(WorkspaceAppError::ConsentRequired { message, .. }) = svc.workspace_apps().fork(
+        svc,
+        Some(&agent_tab),
+        ForkWorkspaceAppRequest {
+            slug: "board".into(),
+            launch: false,
+        },
+        0,
+    ) else {
+        panic!("a new request must ask again")
+    };
+    let store = svc.notif.lock();
+    let next = store
+        .list(false)
+        .into_iter()
+        .find(|record| {
+            !record.resolved
+                && store.answer_slot(&record.id).is_some_and(|slot| {
+                    slot.answered.is_none()
+                        && slot.daemon_request.as_deref()
+                            == Some(
+                                format!("{}board:{}", model::APP_FORK_REQUEST, agent_tab).as_str(),
+                            )
+                })
+        })
+        .expect("new open question");
+    assert_ne!(next.id, id);
+    assert!(message.contains(&next.id));
 }
 
 #[test]

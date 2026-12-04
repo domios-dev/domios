@@ -21,15 +21,15 @@ export function storeAppOrigin(item: OriginFields): StoreAppOrigin {
   return shipped ? "bundled" : "local";
 }
 
-type ForkFields = Pick<StoreAppItem, "slug" | "savedApp">;
+type ForkFields = Pick<StoreAppItem, "slug" | "savedApp" | "activeInstance">;
 
-/** An owner's fork keeps the bundled slug and records that slug as its upstream. */
+/** Fork provenance is retained for saved and running apps. */
 export function isBundledFork(item: ForkFields): boolean {
-  return Boolean(item.slug && item.savedApp?.forked_from?.slug === item.slug);
+  return Boolean(item.savedApp?.forked_from ?? item.activeInstance?.forked_from);
 }
 
 export function forkUpstreamUpdated(item: ForkFields): boolean {
-  return isBundledFork(item) && item.savedApp?.forked_from?.upstream_updated === true;
+  return isBundledFork(item) && (item.savedApp?.forked_from ?? item.activeInstance?.forked_from)?.upstream_updated === true;
 }
 
 /** Mirrors the server: core and plugin-bundled apps fork; built-in and surface apps do not. */
@@ -43,7 +43,7 @@ export function canForkStoreApp(item: OriginFields & ForkFields): boolean {
 export function canDeleteStoreApp(
   item: OriginFields & Pick<StoreAppItem, "bundledByTeam"> & Partial<ForkFields>,
 ): boolean {
-  const fork = isBundledFork({ slug: item.slug ?? null, savedApp: item.savedApp ?? null });
+  const fork = isBundledFork({ slug: item.slug ?? null, savedApp: item.savedApp ?? null, activeInstance: item.activeInstance ?? null });
   return storeAppOrigin(item) === "local" && !item.bundledByTeam && !fork;
 }
 

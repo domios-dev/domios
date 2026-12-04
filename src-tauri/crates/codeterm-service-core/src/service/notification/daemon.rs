@@ -25,9 +25,10 @@ impl ServiceContext {
         {
             let store = self.notif.lock();
             if let Some(existing) = store.list(false).into_iter().find(|record| {
-                store
-                    .answer_slot(&record.id)
-                    .is_some_and(|slot| slot.daemon_request.as_deref() == Some(&request))
+                !record.resolved
+                    && store.answer_slot(&record.id).is_some_and(|slot| {
+                        slot.answered.is_none() && slot.daemon_request.as_deref() == Some(&request)
+                    })
             }) {
                 return Ok(existing.id.clone());
             }

@@ -119,6 +119,15 @@ describe("StoreAppsTab bundled-app forks", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it("recognizes a consent-created fork after loading the saved catalog", async () => {
+    await render([{ ...forkedCanvas, id: "app_55e41e88", slug: "canvas-copy" }]);
+    await openMenu("app_55e41e88");
+    expect(document.querySelector('[data-testid="store-app-delete-item"]')).toBeNull();
+    await click('[data-testid="store-app-unfork-item"]');
+    await click('[data-testid="store-app-unfork-confirm-confirm"]');
+    expect(unfork).toHaveBeenCalledExactlyOnceWith("canvas-copy");
+  });
+
   it("shows no upstream badge while the fork is current", async () => {
     await render([{ ...forkedCanvas, forked_from: { slug: "canvas", revision: 2 } }]);
     expect(host.querySelector('[data-testid="store-app-fork-origin"]')).not.toBeNull();

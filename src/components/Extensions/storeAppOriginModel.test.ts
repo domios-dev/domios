@@ -59,9 +59,9 @@ describe("store app origin", () => {
       slug: "canvas-copy",
       savedApp: { slug: "canvas-copy", forked_from: { slug: "canvas", revision: 2, upstream_updated: true } } as StoreAppItem["savedApp"],
     });
-    expect(isBundledFork(copy)).toBe(false);
-    expect(forkUpstreamUpdated(copy)).toBe(false);
-    expect(canDeleteStoreApp(copy)).toBe(true);
+    expect(isBundledFork(copy)).toBe(true);
+    expect(forkUpstreamUpdated(copy)).toBe(true);
+    expect(canDeleteStoreApp(copy)).toBe(false);
   });
 
   it("groups into non-empty sections and keeps the incoming order", () => {

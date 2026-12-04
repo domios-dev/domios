@@ -991,7 +991,8 @@ async fn serve_app_content(
     headers: HeaderMap,
     body: Body,
 ) -> AxumResponse {
-    let Some((source, backend_target)) = state.svc.workspace_apps().resolve_content_target(app_id)
+    let Some((source, backend_target, upstream)) =
+        state.svc.workspace_apps().resolve_content_target(app_id)
     else {
         return (
             StatusCode::NOT_FOUND,
@@ -1002,6 +1003,31 @@ async fn serve_app_content(
         )
             .into_response();
     };
+    let core_backend = match &source {
+        WorkspaceAppSource::Core { slug, .. } => Some(slug.as_str()),
+        WorkspaceAppSource::Dir { .. } => upstream.as_deref().filter(|slug| {
+            codeterm_service_core::service::workspace_apps::core_apps::is_core_slug(slug)
+        }),
+        _ => None,
+    };
+    if core_backend
+        == Some(
+            codeterm_service_core::service::workspace_apps::canvas_boards::storage::CANVAS_APP_SLUG,
+        )
+    {
+        if let Some(subpath) = rel_path
+            .as_deref()
+            .map(|p| p.trim_start_matches('/'))
+            .and_then(|p| p.strip_prefix("api/"))
+        {
+            let Some(scope) = state.svc.workspace_apps().resolve_content_scope(app_id) else {
+                return (StatusCode::NOT_FOUND, "App not found").into_response();
+            };
+            return codeterm_service_core::service::workspace_apps::canvas_boards::handle_app_api_request(
+                state.svc.clone(), scope, subpath, uri.query(), method, headers, body,
+            ).await;
+        }
+    }
     match source {
         WorkspaceAppSource::Dir { path, entry } => {
             if let Some(rel) = rel_path.as_deref().filter(|p| !p.is_empty()) {
@@ -1084,29 +1110,6 @@ async fn serve_app_content(
             app_server::serve_builtin_content(&id, rel_path.as_deref(), method)
         }
         WorkspaceAppSource::Core { slug, entry } => {
-            if slug == codeterm_service_core::service::workspace_apps::canvas_boards::storage::CANVAS_APP_SLUG
-            {
-                if let Some(subpath) = rel_path
-                    .as_deref()
-                    .map(|p| p.trim_start_matches('/'))
-                    .and_then(|p| p.strip_prefix("api/"))
-                {
-                    let Some(scope) = state.svc.workspace_apps().resolve_content_scope(app_id)
-                    else {
-                        return (StatusCode::NOT_FOUND, "App not found").into_response();
-                    };
-                    return codeterm_service_core::service::workspace_apps::canvas_boards::handle_app_api_request(
-                        state.svc.clone(),
-                        scope,
-                        subpath,
-                        uri.query(),
-                        method,
-                        headers,
-                        body,
-                    )
-                    .await;
-                }
-            }
             app_server::serve_core_content(&slug, &entry, rel_path.as_deref(), method)
         }
         WorkspaceAppSource::Surface { .. } => (

@@ -422,18 +422,20 @@ impl WorkspaceAppsRegistry {
             ));
         }
         validate_slug(&req.slug)?;
-        if find_shadow_fork(svc, &req.slug).is_none() {
-            return Err(WorkspaceAppError::NotFound(format!(
-                "App '{}' has no fork to remove",
-                req.slug
-            )));
-        }
-        self.delete_saved(svc, None, None, &req.slug)?;
-        find_bundled(svc, &req.slug)
-            .map(|bundled| bundled.saved)
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
+        let saved = store::load_saved_app_by_slug(apps_paths.root(), &req.slug, None)?;
+        let upstream_slug = saved
+            .forked_from
+            .as_ref()
+            .map(|fork| fork.slug.clone())
             .ok_or_else(|| {
-                WorkspaceAppError::NotFound(format!("Bundled app '{}' not found", req.slug))
-            })
+                WorkspaceAppError::NotFound(format!("App '{}' has no fork to remove", req.slug))
+            })?;
+        let bundled = find_bundled(svc, &upstream_slug).ok_or_else(|| {
+            WorkspaceAppError::NotFound(format!("Bundled app '{}' not found", upstream_slug))
+        })?;
+        self.delete_saved(svc, None, None, &req.slug)?;
+        Ok(bundled.saved)
     }
 }
 
