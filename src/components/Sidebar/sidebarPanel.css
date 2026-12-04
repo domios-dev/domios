@@ -667,5 +667,5 @@
 /* The General agent is the machine's main agent: when it is open, its row selects in a soft accent rather than
    the neutral pill other rows use. */
 .sidebar-general-unit .sidebar-tab > .active-tab-pill {
-  background: color-mix(in srgb, var(--ct-accent) 16%, transparent);
+  background: color-mix(in srgb, var(--ct-accent) 11%, var(--ct-sidebar-selected, transparent));
 }
