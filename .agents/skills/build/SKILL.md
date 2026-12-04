@@ -252,7 +252,8 @@ after rotating a build key. The operation preserves unrelated entries, atomicall
 updates the build entries, refuses CI or a Git-tracked path, and limits access to
 the current user (mode 0600 on Unix, protected user-only ACL on Windows). It prints
 key names only. Verify exclusion with `git check-ignore .env` in the main
-checkout. Missing configuration reports the missing key name without its value.
+checkout. Every key is optional: without `.env` or a key, `dev` builds local-only
+(no cloud sign-in, no remote cache), so a clean machine needs no keys.
 The keys are `DOMIOS_FIREBASE_API_KEY`, `DOMIOS_FIREBASE_PROJECT_ID`,
 `DOMIOS_FIREBASE_APP_ID`, `DOMIOS_ACCOUNT_REDEEM_URL`, `DOMIOS_QA_PROJECT_ID`,
 `DOMIOS_QA_FIREBASE_API_KEY`, `DOMIOS_QA_FIREBASE_APP_ID`,
