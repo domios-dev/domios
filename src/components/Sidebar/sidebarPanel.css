@@ -573,7 +573,7 @@
 
 /* The one General agent sits on a team-card backing at the top of the panel. Its top corners are
    concentric with the panel's: the panel radius minus the card's inset from the panel edge. */
-.sidebar-general-unit {
+.sidebar-general-section > .sidebar-team-unit.sidebar-general-unit {
   --sidebar-general-inset: 4px;
   margin: var(--sidebar-general-inset) 0 6px;
   border-top-left-radius: max(8px, calc(1.25rem * var(--ct-roundness, 1) - var(--sidebar-general-inset)));
