@@ -29,9 +29,17 @@
     header, .stage > * { animation: appear .25s ease-out .4s both; }
     @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
     .retry:hover { border-color: var(--accent); }
-    button.retry { background: none; font-family: inherit; cursor: pointer; }
-    .disclosure { display: grid; justify-items: center; gap: .5rem; }
-    .disclosure[hidden] { display: none; }
+    .actions { display: flex; gap: .5rem; justify-content: center; }
+    .retry.primary { border-color: var(--accent); background: var(--accent); color: #0d1117; font-weight: 600; }
+    .retry.primary:hover { filter: brightness(1.08); }
+    .retry.quiet { border-color: transparent; color: var(--muted); }
+    .retry.quiet:hover { border-color: transparent; color: #f0f6fc; background: rgba(127, 127, 127, .12); }
+    /* The reason, shown at once, with a copy control in its corner. */
+    .reason { position: relative; width: 100%; }
+    .reason[hidden] { display: none; }
+    .reason .detail { margin: 0; padding: .7rem 4.25rem .7rem .85rem; max-height: 12rem; overflow: auto; white-space: pre-wrap; }
+    .reason .copy { position: absolute; top: .4rem; right: .4rem; padding: .2rem .55rem; border: 1px solid var(--border); border-radius: 6px; background: #0d1117; color: var(--muted); font: inherit; font-size: .75rem; cursor: pointer; }
+    .reason .copy:hover { color: #f0f6fc; border-color: var(--accent); }
     /* Sharp rise (peak at 8%), short fall, rest; must match beatLevel in src/components/brand/useBrandMotion.ts. */
     @keyframes pulse {
       0% { opacity: .5; transform: scale(.94); animation-timing-function: cubic-bezier(.2, 0, 0, 1); }
@@ -40,7 +48,9 @@
     }
     @media (prefers-color-scheme: light) {
       :root, body { background: #f6f8fa; color: #1f2328; --muted: #57606a; --border: #d0d7de; --accent: #0969da; }
-      header a:hover, .retry { color: #1f2328; }
+      header a:hover, .retry, .reason .copy:hover { color: #1f2328; }
+      .retry.primary { color: #fff; }
+      .reason .copy { background: #f6f8fa; }
     }
     @media (prefers-reduced-motion: reduce) { main[data-pulse] svg { animation: none; opacity: .8; } }
   </style>
