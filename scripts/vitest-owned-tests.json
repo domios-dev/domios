@@ -567,5 +567,6 @@
   "apps/canvas/src/canvasAppPort.test.ts",
   "apps/canvas/src/CanvasApp.test.tsx",
   "src/lib/ptyStartupPromptState.test.ts",
-  "src/components/Terminal/PtyPromptFlow.test.tsx"
+  "src/components/Terminal/PtyPromptFlow.test.tsx",
+  "src/components/Apps/placementMemoryModel.test.ts"
 ]
