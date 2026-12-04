@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractTransferFiles, identifyOpaqueImage, imageUploadName, isFileTransfer, planFileDrop } from "./composerTransferModel";
+import { extractTransferFiles, identifyOpaqueImage, imageUploadName, isFileTransfer, planFileDrop, unreadablePaste } from "./composerTransferModel";
 
 test("iOS items-only JPEG drop extracts one file despite an empty files list", () => {
   const photo = new File(["pixels"], "photo", { type: "image/jpeg" });
@@ -66,4 +66,26 @@ test("mixed text and image keeps the file; plain text is not intercepted", () =>
   const photo = new File(["pixels"], "photo.jpg", { type: "image/jpeg" });
   assert.deepEqual(extractTransferFiles({ files: [photo], types: ["text/plain", "Files"] }), [photo]);
   assert.equal(isFileTransfer({ types: ["text/plain"] }), false);
+});
+
+const heic = (file: File | null) => ({ kind: "file", type: "public.heic", getAsFile: () => file });
+
+test("an iOS heic item with no readable file is refused visibly, alone or beside a readable one", () => {
+  assert(planFileDrop({ files: [], types: ["public.heic"], items: [heic(null)] }).error);
+  const partial = planFileDrop({ files: [], types: ["Files"], items: [heic(new File(["pixels"], "a.heic")), heic(null)] });
+  assert.equal(partial.files.length, 1);
+  assert(partial.error);
+  const emptyPromise = planFileDrop({ types: ["Files"], files: [new File(["pixels"], "a.heic"), new File([], "b.heic")] });
+  assert(emptyPromise.error);
+});
+
+test("an iPhone photo with an empty MIME type keeps its name and is not refused", () => {
+  const drop = planFileDrop({ types: ["Files"], files: [new File(["pixels"], "IMG_1.HEIC")] });
+  assert.deepEqual(drop.files.map(file => file.name), ["IMG_1.HEIC"]);
+  assert.equal(drop.error, null);
+});
+
+test("a paste offering an unreadable file is refused; a text paste is not", () => {
+  assert(unreadablePaste({ items: [heic(null)], types: ["Files"] }));
+  assert.equal(unreadablePaste({ items: [{ kind: "string", type: "text/plain", getAsFile: () => null }] }), null);
 });

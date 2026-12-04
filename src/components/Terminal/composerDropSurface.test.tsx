@@ -2,6 +2,7 @@ import { act, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
 import { useWebFileDrop } from "./composerFiles";
+import { DRAG_IDLE_LIMIT_MS } from "./composerDragSession";
 import { useTauriFileDrop } from "../../hooks/terminal/useTauriFileDrop";
 import { nativeBridge, type FileDropEvent } from "../../lib/nativeBridge";
 
@@ -99,5 +100,39 @@ test("an empty WebKit preview can land as an item-only photo without a second up
     expect(showError).toHaveBeenCalledOnce();
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+test("the highlight clears when iOS ends a drag without dragleave or drop on the surface", async () => {
+  fixture.web = true;
+  function Surface() {
+    const { dragOver, handlers } = useWebFileDrop(() => {}, () => {}, async () => {});
+    return <div {...handlers}><textarea aria-label="Composer" />{dragOver && <div data-testid="highlight" />}</div>;
+  }
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const transfer = { types: ["public.heic"], files: [], items: [{ kind: "file", type: "public.heic", getAsFile: () => null }] };
+  const dispatch = async (target: EventTarget, type: string) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: transfer });
+    await act(async () => { target.dispatchEvent(event); });
+  };
+  const shown = () => !!host.querySelector('[data-testid="highlight"]');
+  try {
+    await act(async () => root.render(<Surface />));
+    const field = host.querySelector("textarea")!;
+    for (const [target, type] of [[document.body, "dragover"], [document.body, "drop"], [window, "dragend"], [document.body, "pointerdown"], [window, "pagehide"], [field, "drop"]] as const) {
+      await dispatch(field, "dragover");
+      expect(shown()).toBe(true);
+      await dispatch(target, type);
+      expect(shown()).toBe(false);
+    }
+    vi.useFakeTimers();
+    await dispatch(field, "dragover");
+    await act(async () => { vi.advanceTimersByTime(DRAG_IDLE_LIMIT_MS); });
+    expect(shown()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    await act(async () => root.unmount()); host.remove();
   }
 });
