@@ -33,6 +33,7 @@ export function accountFailure(_error: unknown): AccountModel {
 }
 export function signInFailureMessage(failure: SignInFailure): string {
   if (failure.error === "cancelled") return "Sign-in was canceled. Try signing in again.";
+  if (failure.error === "timeout") return "Sign-in timed out. Try signing in again.";
   if (failure.error === "transport") return "Domios could not connect to complete sign-in. Check your connection and try again.";
   const messages: Record<SignInStage, string> = {
     preparation: "Sign-in is unavailable. Update Domios and try again.",
@@ -47,6 +48,13 @@ export function signInFailureMessage(failure: SignInFailure): string {
 
 
 export type LoginHint = Partial<import("../../../gen/LoginHint").LoginHint>;
+export type AccountLoginDetails = { attempt_id: string; url: string | null; browser_failed: boolean };
+export function isCurrentAccountRefresh(request: number, current: number, aborted: boolean): boolean {
+  return !aborted && request === current;
+}
+export function currentLoginDetails(status: AccountStatus, details: AccountLoginDetails | null): AccountLoginDetails | null {
+  return status.pending && status.login_attempt_id && details?.attempt_id === status.login_attempt_id ? details : null;
+}
 export function accountLoginPath(hint?: LoginHint): string {
   const query = new URLSearchParams();
   if (hint?.provider) query.set("provider", hint.provider);
