@@ -39,5 +39,6 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
     title={retrying ? "Reconnecting to the agent…" : sentence.replace(/\.$/, "")}
     detail={fresh.actionError ? "A new session didn't start. Try again." : null}
     details={fresh.actionError ?? view.details ?? view.reason}
-    primary={missing ? freshSessionAction(fresh) : { label: "Try again", loading: retrying, run: () => { void retry().catch(() => {}); } }} />;
+    primary={missing ? freshSessionAction(fresh) : { label: "Try again", loading: retrying, run: () => { void retry().catch(() => {}); } }}
+    secondary={missing || !tabId ? undefined : freshSessionAction(fresh)} />;
 }

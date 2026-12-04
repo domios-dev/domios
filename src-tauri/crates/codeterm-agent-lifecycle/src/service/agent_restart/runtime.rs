@@ -173,7 +173,8 @@ impl RuntimeRestartExt for ServiceContext {
             .session_binding_nonce
             .ok_or_else(|| AgentRestartError::BadRequest("Runtime binding nonce absent".into()))?;
         let authorized = agent_runtime::authority::verifies(self, tab_id, &provider, &nonce);
-        if !authorized && !failed_unbound {
+        let revivable = agent_runtime::liveness::revivable(self, tab_id);
+        if !authorized && !failed_unbound && !revivable {
             return Err(AgentRestartError::BadRequest(
                 "Runtime restart authority unavailable".into(),
             )
@@ -188,7 +189,8 @@ impl RuntimeRestartExt for ServiceContext {
             Some(agent_runtime::restart::RestartSelection::Model(_)) => {
                 super::RestartAdmission::ModelSwitch
             }
-            _ if replaces_lost_session => super::RestartAdmission::ExplicitOverride,
+            // A dead always-on agent is never held back by the restart cooldown.
+            _ if replaces_lost_session || revivable => super::RestartAdmission::ExplicitOverride,
             _ => super::RestartAdmission::Standard,
         };
         let claim = self.claim_restart(tab_id, admission)?;
@@ -202,9 +204,13 @@ impl RuntimeRestartExt for ServiceContext {
                 .map_err(AgentRestartError::Internal)?;
         }
         if !authorized {
-            agent_runtime::authority::authorize_failed_start_restart(
-                self, tab_id, &provider, &nonce,
-            )
+            if failed_unbound {
+                agent_runtime::authority::authorize_failed_start_restart(
+                    self, tab_id, &provider, &nonce,
+                )
+            } else {
+                agent_runtime::authority::authorize_revived_restart(self, tab_id, &provider, &nonce)
+            }
             .map_err(AgentRestartError::BadRequest)?;
         }
         self.authorize_runtime_restart_binding(tab_id, &provider, &nonce, fresh)

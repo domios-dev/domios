@@ -96,7 +96,8 @@ impl std::fmt::Display for RuntimeFailure {
                 requested,
             } => {
                 formatter.write_str(if *requested {
-                    "Runtime stopped"
+                    // Domios ended it, so the exit code is its own termination, not a provider crash.
+                    "Runtime stopped by Domios"
                 } else {
                     "Runtime exited"
                 })?;

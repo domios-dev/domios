@@ -242,9 +242,16 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             })
             .await;
             if will_recover {
+                // An always-on Tab has one restart policy for every unexpected stop.
+                let always_on = svc
+                    .mux
+                    .read()
+                    .get_tab(&expired.tab_id)
+                    .is_some_and(super::liveness::always_on);
                 let transient = client_failure
                     .filter(engine::recovery::transient)
-                    .or_else(|| engine::recovery::transient(&reason).then_some(reason.clone()));
+                    .or_else(|| engine::recovery::transient(&reason).then_some(reason.clone()))
+                    .filter(|_| !always_on);
                 if let Some(reason) = transient {
                     session.state.lock().degrade(epoch, &reason);
                     engine::publish(&svc, &expired.tab_id, &session);
