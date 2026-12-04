@@ -760,3 +760,32 @@ input.ct-delayed-modal__field { color: var(--ct-fg); }
 
 .ct-ctx-bubble[data-tone="heartbeat"] { color: var(--ct-accent); border-color: color-mix(in srgb, var(--ct-accent) 35%, transparent); }
 .ct-ctx-bubble[data-tone="heartbeat"] .ct-ctx-bubble__meta { color: inherit; }
+
+/* ===== The composer's job and schedule tray in the chip language of the sidebar =====
+   No patterned band between the plan line and the input: the chips sit on the composer's own ground, on the
+   input's left edge, as quiet tinted capsules of their kind. */
+.ct-ctx__strip,
+.ct-ctx__strip[data-kind] {
+  gap: 6px;
+  padding: 2px 0 8px;
+  border-bottom: 0;
+  background: none;
+  background-image: none;
+}
+.ct-ctx__strip .ct-ctx-bubble {
+  height: 24px;
+  border: 0;
+  background: color-mix(in srgb, var(--ct-ctx-kind) 12%, transparent);
+  font-size: 12px;
+}
+.ct-ctx__strip .ct-ctx-bubble:hover {
+  background: color-mix(in srgb, var(--ct-ctx-kind) 18%, transparent);
+}
+.ct-ctx__strip .ct-ctx-bubble[data-tone="waiting"] {
+  background: color-mix(in srgb, var(--ct-warn) 14%, transparent);
+  box-shadow: none;
+}
+.ct-ctx__strip .ct-ctx-bubble__meta {
+  font-family: inherit;
+  color: var(--ct-muted-fg);
+}

@@ -11,18 +11,18 @@ import { appSidebarDragOutStore, useAppSidebarDragOut } from "./appSidebarDragOu
 import { APP_PREFIX, STOPPED_APP_PREFIX, TAB_PREFIX, type SortableGroupData } from "./sidebarReorderModel";
 import { tabSidebarDragOutStore, useTabSidebarDragOut } from "./tabSidebarDragOut";
 
-/** Out of the sidebar a carried row or chip rides centred on the pointer, wherever it was grabbed. */
-const centerOnPointerOutside: Modifier = ({ activatorEvent, draggingNodeRect, transform }) => {
-  const out = tabSidebarDragOutStore.get().detachedFromSidebar || appSidebarDragOutStore.get().detachedFromSidebar;
+/** A carried row or chip rides centred on the pointer, wherever it was grabbed. In the sidebar list it keeps its
+ *  column (only its height follows the pointer); out of the sidebar it follows the pointer freely. */
+const centerOnPointer: Modifier = ({ active, activatorEvent, draggingNodeRect, transform }) => {
   const start = activatorEvent ? getEventCoordinates(activatorEvent) : null;
-  if (!out || !start || !draggingNodeRect) return transform;
-  return {
-    ...transform,
-    x: transform.x + start.x - draggingNodeRect.left - draggingNodeRect.width / 2,
-    y: transform.y + start.y - draggingNodeRect.top - draggingNodeRect.height / 2,
-  };
+  if (!start || !draggingNodeRect || isAppCardDrag(active?.data.current)) return transform;
+  const out = tabSidebarDragOutStore.get().detachedFromSidebar || appSidebarDragOutStore.get().detachedFromSidebar;
+  const group = (active?.data.current as SortableGroupData | undefined)?.group;
+  const y = transform.y + start.y - draggingNodeRect.top - draggingNodeRect.height / 2;
+  if (out) return { ...transform, x: transform.x + start.x - draggingNodeRect.left - draggingNodeRect.width / 2, y };
+  return group === "workspace" ? transform : { ...transform, x: 0, y };
 };
-const OVERLAY_MODIFIERS = [centerOnPointerOutside];
+const OVERLAY_MODIFIERS = [centerOnPointer];
 
 export function SidebarDragPreview() {
   const { active, activatorEvent } = useDndContext();
