@@ -168,9 +168,9 @@ fn open_link_formats_app_not_available_with_install_hint_and_human_summary() {
             }
         }),
     );
-    assert!(lines.iter().any(|line| line.contains("reused")
-        && line.contains("audio-studio")
-        && line.contains("clip-9")));
+    assert!(lines.iter().any(|line| line == "reused: true"));
+    assert!(lines.iter().any(|line| line == "slug: audio-studio"));
+    assert!(lines.iter().any(|line| line == "object: clip-9"));
     assert!(lines
         .iter()
         .any(|line| line.contains("opens: audio-project")));

@@ -20,7 +20,8 @@ types:
     - conclusion
     - name
     properties:
-      conclusion: {}
+      conclusion:
+        enum: [null, "", success, failure, neutral, cancelled, skipped, timed_out, action_required, stale, startup_failure]
       name:
         type: string
   Jobs:
@@ -33,7 +34,8 @@ types:
     properties:
       status:
         type: string
-      conclusion: {}
+      conclusion:
+        enum: [null, "", success, failure, neutral, cancelled, skipped, timed_out, action_required, stale, startup_failure]
       jobs:
         type: array
         items:

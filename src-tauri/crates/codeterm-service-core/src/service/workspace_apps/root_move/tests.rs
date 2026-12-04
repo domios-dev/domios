@@ -180,6 +180,7 @@ fn workspace_apps_and_running_instance_survive_move_and_move_back() {
             scope: Some(AppScope::General),
             title: Some("global-app".into()),
             description: Some("Workspace app for root move".into()),
+            icon: Some("box".into()),
             dir: Some(source_app.path().to_string_lossy().into_owned()),
             save: true,
             slug: Some("global-app".into()),

@@ -323,6 +323,12 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             ];
             if let Some(inst) = value.get("instance").filter(|v| v.is_object()) {
                 lines.push(format!("scope: {}", format_scope(inst.get("scope"))));
+                if let Some(opens) = inst.get("opens").and_then(Value::as_array) {
+                    let opens: Vec<&str> = opens.iter().filter_map(Value::as_str).collect();
+                    if !opens.is_empty() {
+                        lines.push(format!("opens: {}", opens.join(", ")));
+                    }
+                }
             }
             lines
         }

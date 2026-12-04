@@ -628,7 +628,7 @@ Install a saved Workspace App from the global catalog into a tab, team, or gener
 
 #### `domios app launch`
 
-Launch a saved Workspace App by slug into a tab, team, or general scope
+Launch or focus a saved Workspace App in its tab, team, or general scope
 
 - `--scope` — Target app scope (tab, team, or general)
 - `<slug>` — Saved Workspace App slug
@@ -656,7 +656,7 @@ Show recent stdout/stderr logs captured from a running Workspace App's managed b
 
 #### `domios app open`
 
-Open a registered Workspace App by slug (e.g. `browser`), or open a new app from a directory or local URL
+Open or focus a registered app in its scope, or create an app from a directory or local URL
 
 - `<app>` — Optional registered Workspace App slug to open directly (e.g. browser)
 - `--backend-arg` — Argument passed to the managed backend command (repeatable; requires --backend-cmd)

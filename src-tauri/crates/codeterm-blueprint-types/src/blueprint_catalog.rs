@@ -96,7 +96,7 @@ pub const STEPS: &[NodeDescriptor] = &[
         kind: "step",
         name: "github",
         title: "GitHub: CI runs, PR checks or runners",
-        metadata: r#"{"params_schema":{"probe":{"repo":"owner/repo (or org for runners)","org":"organization for runners (exclusive with repo)","resource":"run|jobs|pr_checks|runners","id":"positive run or PR id (omit for runners)","label":"optional runner label","timeout_ms":"1..60000 (default 60000)"}},"timeout_ms":60000,"states":"done|pending|failed (run/jobs), online|offline|failed (runners)","fork":"override probe inputs and state routes without changing kind"}"#,
+        metadata: r#"{"params_schema":{"probe":{"repo":"owner/repo (or org for runners)","org":"organization for runners (exclusive with repo)","resource":"run|jobs|pr_checks|runners","id":"positive run or PR id (omit for runners)","label":"optional runner label","timeout_ms":"1..60000 (default 60000)"}},"timeout_ms":60000,"states":"done|pending|failing|failed (run/jobs), online|offline|failed (runners)","fork":"override probe inputs and state routes without changing kind"}"#,
     },
     NodeDescriptor {
         role: "source",

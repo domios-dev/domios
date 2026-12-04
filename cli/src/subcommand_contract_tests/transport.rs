@@ -344,13 +344,6 @@ const FROZEN: &[(&str, &[&str], Local, MeshRelay, ApiVerdict)] = &[
         ApiVerdict::Unsupported("canvas control is local-only — run it on the target machine"),
     ),
     (
-        "canvas view",
-        &["codeterm", "canvas", "view", "brd_1"],
-        Local::Socket,
-        MeshRelay::Fallthrough,
-        ApiVerdict::Rest,
-    ),
-    (
         "sessions",
         &["codeterm", "sessions", "search", "q"],
         Local::Socket,
@@ -463,6 +456,11 @@ fn transport_table_matches_declared_behaviour() {
             "`{name}` api_map verdict drifted"
         );
     }
+
+    let view = transport_for(&parse(&["codeterm", "canvas", "view", "brd_1"]));
+    assert_eq!(view.local, Local::Socket);
+    assert_eq!(view.mesh_relay, MeshRelay::Fallthrough);
+    assert_eq!(view.api_verdict, ApiVerdict::Rest);
 
     for (argv, local) in FROZEN_MEM_LOCAL {
         assert_eq!(

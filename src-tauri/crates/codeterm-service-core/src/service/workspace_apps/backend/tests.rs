@@ -259,22 +259,25 @@ fn build_backend_command_scrubs_codeterm_control_env_vars() {
     );
     assert!(!unsaved_set.contains_key("CODETERM_DATA_DIR"));
 
-    let verbatim_data_dir = Path::new(r"\\?\C:\custom-domios");
-    let verbatim_ctx = BackendLaunchContext {
-        app_id: "app_12345678",
-        slug: Some("demo-app"),
-        app_dir: tmp.path(),
-        cwd: tmp.path(),
-        data_dir: verbatim_data_dir,
-    };
-    let verbatim_cmd = build_backend_command(&spec, &verbatim_ctx, 45678);
-    let verbatim_val = verbatim_cmd
-        .get_envs()
-        .find(|(k, _)| k.to_string_lossy() == "DOMIOS_APP_DATA_DIR")
-        .and_then(|(_, v)| v.map(|val| val.to_string_lossy().into_owned()));
-    let expected = verbatim_data_dir.join("apps-data").join("demo-app");
-    let expected = codeterm_paths::strip_verbatim_prefix(&expected.to_string_lossy());
-    assert_eq!(verbatim_val.as_deref(), Some(expected.as_str()));
+    #[cfg(windows)]
+    {
+        let verbatim_data_dir = Path::new(r"\\?\C:\custom-domios");
+        let verbatim_ctx = BackendLaunchContext {
+            app_id: "app_12345678",
+            slug: Some("demo-app"),
+            app_dir: tmp.path(),
+            cwd: tmp.path(),
+            data_dir: verbatim_data_dir,
+        };
+        let verbatim_cmd = build_backend_command(&spec, &verbatim_ctx, 45678);
+        let verbatim_val = verbatim_cmd
+            .get_envs()
+            .find(|(k, _)| k.to_string_lossy() == "DOMIOS_APP_DATA_DIR")
+            .and_then(|(_, v)| v.map(|val| val.to_string_lossy().into_owned()));
+        let expected = verbatim_data_dir.join("apps-data").join("demo-app");
+        let expected = codeterm_paths::strip_verbatim_prefix(&expected.to_string_lossy());
+        assert_eq!(verbatim_val.as_deref(), Some(expected.as_str()));
+    }
 }
 
 #[test]
