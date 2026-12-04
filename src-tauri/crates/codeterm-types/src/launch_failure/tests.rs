@@ -8,17 +8,17 @@ fn respawn(params: Value) -> LaunchLedger {
 fn incompatible_model_after_provider_change_refuses_without_an_attempt() {
     let ledger = respawn(json!({
         "plan_id": "pl_1", "task_id": "task_1", "attempt_id": "attempt_1",
-        "provider": "codex", "model": "gemini-4-neon",
+        "provider": "provider-a", "model": "model-other",
     }));
     let data = json!({
-        "type": "invalid_model", "provider": "codex",
-        "valid_model_ids": ["gpt-x"], "ambiguous_providers": [],
+        "type": "invalid_model", "provider": "provider-a",
+        "valid_model_ids": ["model-a"], "ambiguous_providers": [],
     });
     let failure = ledger.failure("model not available", Some(&data));
     assert_eq!(failure.attempt, AttemptState::NotCreated);
     assert_eq!(
         failure.recovery,
-        "domios plan task respawn pl_1 task_1 --attempt attempt_1 --provider codex --model gpt-x"
+        "domios plan task respawn pl_1 task_1 --attempt attempt_1 --provider provider-a --model model-a"
     );
     assert!(failure.cause.ends_with("model not available"));
 }
