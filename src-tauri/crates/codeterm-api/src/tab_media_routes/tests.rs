@@ -16,14 +16,15 @@ fn png_bytes() -> Vec<u8> {
 }
 
 struct MediaFixture {
-    _service: ServiceFixture,
-    pad_data: tempfile::TempDir,
     app: Router,
     owner: String,
     sibling: String,
     root: std::path::PathBuf,
     rows: Arc<Mutex<HashMap<String, Vec<codeterm_service_core::agent::chat_types::ChatMsg>>>>,
     state: AppState,
+    // Dropped last, in this order: the router and state above hold files open under pad_data.
+    _service: ServiceFixture,
+    pad_data: tempfile::TempDir,
 }
 
 struct StaticProvider(
