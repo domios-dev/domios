@@ -542,7 +542,8 @@ You cannot open a shell on a peer (`tab new --mesh` is refused). Put an agent th
 2. Find the peer's checkout: `domios tab list --mesh PEER --json` (tab `cwd`s).
 3. `domios agent spawn codex --mesh PEER --cwd <peer checkout> --task-file <brief>`
    (Windows path form), then `domios team adopt-agent <team> <tab> --peer PEER`.
-4. The brief tells the hand: require a clean `git status` (only Tauri-generated
+4. The brief tells the hand: no modified tracked files (untracked files such as the
+   spawned `.codeterm/*.ct-task.md` brief are fine; only Tauri-generated
    `src-tauri/gen/**` may be restored), `git fetch origin`,
    `git checkout --detach <SHA>`, `./build.sh dev --wait` in the canonical
    checkout, report `/api/health` build and port. Peer checkouts are usually
