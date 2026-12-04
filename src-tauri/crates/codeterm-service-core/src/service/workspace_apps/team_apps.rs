@@ -296,6 +296,7 @@ pub(crate) fn run_bundled_app_setup_with_timeout(
 
     let status = match child.wait_timeout(timeout) {
         Ok(Some(status)) => {
+            #[cfg(windows)]
             drop(tree_guard);
             status
         }

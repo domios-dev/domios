@@ -228,6 +228,7 @@ impl BrowserProcess {
         let (exit_tx, exit_rx) = watch::channel(None);
         let (kill_tx, kill_rx) = watch::channel(false);
         let startup = Arc::new(Startup {
+            #[cfg(windows)]
             port_watched: port.is_some(),
             ..Startup::default()
         });
@@ -367,6 +368,7 @@ impl Drop for BrowserProcess {
 
 #[derive(Default)]
 struct Startup {
+    #[cfg(windows)]
     port_watched: bool,
     ready: AtomicBool,
     relaunch: OnceLock<String>,
