@@ -67,6 +67,52 @@ fn input_change_gate_coalesces_duplicate_content_and_accepts_same_metadata_edits
     ));
 }
 
+#[test]
+fn catalogue_cache_rewrites_leave_probes_settled_until_the_cli_or_credentials_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cli, auth, cache) = (
+        dir.path().join("cli"),
+        dir.path().join("auth"),
+        dir.path().join("cache"),
+    );
+    for path in [&cli, &auth, &cache] {
+        std::fs::write(path, b"v1").unwrap();
+    }
+    let key = "pty:probe-baseline-fixture";
+    let inputs = vec![auth.clone(), cli.clone()];
+    seed_probe_baseline(key, &inputs);
+
+    std::fs::write(&cache, b"v2").unwrap();
+    assert!(!probe_inputs_changed(key, &inputs));
+
+    std::fs::write(&cli, b"v2").unwrap();
+    seed_probe_baseline(key, &inputs);
+    assert!(
+        probe_inputs_changed(key, &inputs),
+        "a watch reinstall never absorbs a CLI change"
+    );
+    assert!(!probe_inputs_changed(key, &inputs));
+
+    std::fs::write(&auth, b"v2").unwrap();
+    assert!(probe_inputs_changed(key, &inputs));
+}
+
+#[test]
+fn only_a_moved_discovered_model_set_restales_probes() {
+    let models = |ids: &[&str]| -> Vec<codeterm_plugin::provider::ModelInfo> {
+        ids.iter()
+            .map(|id| codeterm_plugin::provider::ModelInfo {
+                id: (*id).into(),
+                ..Default::default()
+            })
+            .collect()
+    };
+    let provider = "discovered-set-fixture";
+    assert!(!discovered_set_moved(provider, &models(&["a", "b"])));
+    assert!(!discovered_set_moved(provider, &models(&["b", "a"])));
+    assert!(discovered_set_moved(provider, &models(&["a", "b", "c"])));
+}
+
 #[tokio::test]
 async fn native_config_and_auth_events_refresh_the_warm_authoritative_catalogue() {
     use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
