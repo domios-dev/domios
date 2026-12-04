@@ -313,3 +313,43 @@
 .sidebar-surface-owner:not([data-touch-mode="true"] *):has(> .sidebar-surface-attachments .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill))) {
   background: color-mix(in srgb, var(--ct-fg) 2%, transparent);
 }
+
+/* Chips read as live tools, not disabled ones: near-full text, a brighter icon, and a running app shows its
+   small green dot inside the chip. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-body__title, .sidebar-tab-body__title *) {
+  color: color-mix(in srgb, var(--ct-fg) 86%, var(--ct-bg));
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon {
+  color: color-mix(in srgb, var(--ct-fg) 72%, var(--ct-bg));
+  opacity: 1;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  background: color-mix(in srgb, var(--ct-fg) 8%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .workspace-app-attachment-row .scoped-app-running {
+  display: inline-flex;
+  margin-left: 2px;
+  font-size: 0;
+  gap: 0;
+}
+
+/* A chip's menu: hidden at rest so the chip stays compact; on hover or focus it slides in at the chip's end. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab {
+  display: flex;
+  align-items: center;
+  max-width: 0;
+  margin: 0 -2px 0 0;
+  overflow: hidden;
+  opacity: 0;
+  transform: none;
+  transition: max-width var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle), opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle), margin var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(:hover, :focus-within, .is-menu-open) .sidebar-tab-kebab,
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab:has([aria-expanded="true"]) {
+  max-width: 18px;
+  margin: 0 -4px 0 2px;
+  opacity: 1;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab button {
+  height: 18px;
+}

@@ -1180,3 +1180,7 @@
 .sidebar-team-unit[data-dnd-app-drop-target="true"] .workspace-apps-owner-drop-hint {
   color: var(--ct-accent);
 }
+/* Same life for chips in an Apps list. */
+.scoped-app-row:not(.is-touch) .scoped-app-title { color: color-mix(in srgb, var(--ct-fg) 86%, var(--ct-bg)); }
+.scoped-app-row:not(.is-touch) .scoped-app-icon-tile { color: color-mix(in srgb, var(--ct-fg) 72%, var(--ct-bg)); }
+.scoped-app-row:not(.is-touch) { background: color-mix(in srgb, var(--ct-fg) 8%, transparent); }
