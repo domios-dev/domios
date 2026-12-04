@@ -3,6 +3,7 @@
 use super::engine::{self, Session};
 use super::events::RuntimeEvent;
 use super::model::RuntimePhase;
+use super::turn_end::{self, ProviderStop, TurnEndFacts, TurnEndNotice};
 use crate::service::message_gateway::{DeliveryClass, MessageBody, MessageOrigin, OutboundMessage};
 use crate::service::messenger::MessageEnvelope;
 use crate::service::provider_signals::incident::{parent_target, plan_owner_target};
@@ -14,7 +15,10 @@ use codeterm_types::agent::AgentRole;
 use std::sync::Arc;
 
 #[derive(Default)]
-struct QuotaTurns(parking_lot::Mutex<Vec<String>>);
+struct QuotaTurns {
+    turns: parking_lot::Mutex<Vec<String>>,
+    causes: parking_lot::Mutex<Vec<String>>,
+}
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -27,9 +31,10 @@ pub(super) struct Stall {
     epoch: u64,
     turn: String,
     completions_before: u64,
+    sent_to: Vec<String>,
 }
 
-struct Authority {
+pub(super) struct Authority {
     plan: String,
     task: String,
     attempt: String,
@@ -49,6 +54,15 @@ pub(super) fn candidate(
     }
     let context = session.context.lock().clone();
     let owned = |thread: &str| context.thread_id.as_deref() == Some(thread);
+    // Any turn end closes the window of messages sent during that turn.
+    let sent_to = match event {
+        RuntimeEvent::TurnUpdated {
+            thread_id,
+            state: RuntimeTurnState::Idle,
+            ..
+        } if owned(thread_id) => svc.gateway.take_turn_sends(&context.tab_id),
+        _ => Vec::new(),
+    };
     let (kind, turn) = match event {
         RuntimeEvent::ItemUpdated { thread_id, item }
             if owned(thread_id) && item.system_subtype.as_deref() == Some("api_error") =>
@@ -89,13 +103,20 @@ pub(super) fn candidate(
     let quota_turns = svc.ext_or_init::<QuotaTurns>(QuotaTurns::default);
     let key = format!("{}:{}:{turn}", context.tab_id, context.binding_nonce);
     match kind {
-        Kind::Quota { .. } => {
-            if !codeterm_provider_signals::admit_key(&mut quota_turns.0.lock(), &key) {
+        Kind::Quota { resets_at_ms } => {
+            codeterm_provider_signals::admit_key(&mut quota_turns.turns.lock(), &key);
+            let cause = format!(
+                "{}:{}:{}",
+                context.tab_id,
+                context.binding_nonce,
+                quota_cause(resets_at_ms, &turn)
+            );
+            if !codeterm_provider_signals::admit_key(&mut quota_turns.causes.lock(), &cause) {
                 return None;
             }
         }
         Kind::IdleWithoutReport => {
-            if quota_turns.0.lock().contains(&key) {
+            if quota_turns.turns.lock().contains(&key) {
                 return None;
             }
         }
@@ -105,7 +126,16 @@ pub(super) fn candidate(
         epoch: context.epoch,
         turn,
         completions_before,
+        sent_to,
     })
+}
+
+/// A limit without a reset time cannot be told apart from the next one, so it stays per turn.
+fn quota_cause(resets_at_ms: Option<u64>, turn: &str) -> String {
+    match resets_at_ms {
+        Some(at) => format!("quota:{at}"),
+        None => format!("quota-turn:{turn}"),
+    }
 }
 
 /// Plan reads and delivery run off the runtime event path.
@@ -124,7 +154,11 @@ pub(super) fn dispatch(svc: &ServiceContext, session: &Arc<Session>, stall: Stal
 }
 
 /// `None` once the report, a question, a newer turn or a rebinding supersedes the stall.
-fn authority(svc: &ServiceContext, session: &Session, stall: &Stall) -> Option<Authority> {
+pub(super) fn authority(
+    svc: &ServiceContext,
+    session: &Session,
+    stall: &Stall,
+) -> Option<Authority> {
     engine::validate_binding(svc, session).ok()?;
     let context = session.context.lock().clone();
     let thread = context.thread_id.as_deref()?;
@@ -146,10 +180,8 @@ fn authority(svc: &ServiceContext, session: &Session, stall: &Stall) -> Option<A
         }
     }
     let idle = matches!(stall.kind, Kind::IdleWithoutReport);
-    if idle && (!context.active_turns.is_empty() || !session.prompts.lock().is_empty()) {
-        return None;
-    }
-    let (plan, task, tab_id, parent, title, profile) = {
+    let prompted = !session.prompts.lock().is_empty();
+    let (plan, task, tab_id, parent, title, profile, background, waiting) = {
         let mux = svc.mux.read();
         let tab = mux.get_tab(&context.tab_id)?;
         let waiting = tab.pending_prompt.is_some()
@@ -159,7 +191,7 @@ fn authority(svc: &ServiceContext, session: &Session, stall: &Stall) -> Option<A
                 .as_ref()
                 .and_then(|value| value.as_array())
                 .is_some_and(|questions| !questions.is_empty());
-        if tab.role != Some(AgentRole::Worker) || (idle && waiting) {
+        if tab.role != Some(AgentRole::Worker) {
             return None;
         }
         let binding = tab.task_binding.as_ref()?;
@@ -172,8 +204,38 @@ fn authority(svc: &ServiceContext, session: &Session, stall: &Stall) -> Option<A
             tab.agent_runtime_config
                 .as_ref()
                 .and_then(|config| config.get("launchProfile")?.as_str().map(str::to_string)),
+            !context.active_turns.is_empty() || !tab.provider_signals.background.is_empty(),
+            waiting,
         )
     };
+    let messaged_parent = !stall.sent_to.is_empty() && {
+        let owner = match plan_owner_target(svc, Some(&plan)) {
+            Ok(owner) => owner,
+            Err(error) => {
+                log::warn!("[runtime-stall] owner routing read failed tab={tab_id}: {error}");
+                return None;
+            }
+        };
+        stall
+            .sent_to
+            .iter()
+            .any(|target| Some(target) == parent.as_ref() || Some(target) == owner.as_ref())
+    };
+    let notice = turn_end::decide(TurnEndFacts {
+        // The binding was validated above and only a clean or quota turn reaches here.
+        provider_alive: true,
+        ended_normally: idle,
+        background_work: background,
+        messaged_parent,
+        question_pending: prompted || waiting,
+        stop: match stall.kind {
+            Kind::Quota { resets_at_ms } => Some(ProviderStop::Quota { resets_at_ms }),
+            Kind::IdleWithoutReport => None,
+        },
+    });
+    if notice == TurnEndNotice::Silent {
+        return None;
+    }
     let read = svc
         .plan_store
         .reminder_read_snapshot(crate::service::heartbeat_gate::scrubbed)
@@ -282,7 +344,15 @@ fn deliver(svc: &ServiceContext, session: &Session, stall: &Stall) {
             envelope: Some(MessageEnvelope::codeterm_reminder(topic)),
             class: DeliveryClass::SystemNotice,
             origin: MessageOrigin::System,
-            idempotency_key: Some(format!("{topic}:{attempt}:{}", stall.turn)),
+            idempotency_key: Some(match stall.kind {
+                Kind::Quota { resets_at_ms } => {
+                    format!(
+                        "{topic}:{attempt}:{}",
+                        quota_cause(resets_at_ms, &stall.turn)
+                    )
+                }
+                Kind::IdleWithoutReport => format!("{topic}:{attempt}:{}", stall.turn),
+            }),
         },
     );
     if let Err(error) = result {

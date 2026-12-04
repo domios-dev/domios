@@ -438,7 +438,6 @@ pub(super) fn dispatch(
                 );
                 return task_ack_with_skill_brief(response, params, svc, &acknowledged);
             }
-            svc.gateway.require_worker_report(&tab_id);
             super::plan::emit_plan_changed(svc, &plan_id);
             let runtime_ready = acknowledged.attempt.session_id.is_some();
             let parent_tab_id = acknowledged

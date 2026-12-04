@@ -20,8 +20,6 @@ pub mod report_persistence;
 pub mod report_position;
 
 pub mod team_plan_creation;
-pub mod worker_handoff;
-pub use codeterm_service_core::service::orchestration_data::WorkerTurnSignal;
 
 pub use codeterm_service_core::service::orchestration_data::TabStatusInfo;
 pub use codeterm_service_core::service::orchestration_data::{
@@ -472,7 +470,6 @@ impl HierarchyExt for ServiceContext {
                 Ok(status) => (status, None),
                 Err(cause) => (None, Some(cause)),
             };
-        let mut report_requirement = worker_handoff::claim_explicit_report(&self.gateway, tab_id);
 
         let plan_only_authority = if let (Some(claimed_plan), None) = (
             plan_id.map(str::trim).filter(|id| !id.is_empty()),
@@ -702,7 +699,6 @@ impl HierarchyExt for ServiceContext {
             let (_, stride_id) = persisted_plan_evidence
                 .clone()
                 .ok_or_else(|| report_plan_ctx::nowhere_to_deliver_refusal(tab_id, None))?;
-            report_requirement.accept();
             notices.push("the report was recorded on the plan; a Team-root Orchestrator has no delivery target".into());
             return Ok(ReportResult {
                 report_id: stride_id,
@@ -821,7 +817,6 @@ impl HierarchyExt for ServiceContext {
                 rejected_task_transition: rejected_task_transition.as_ref(),
             },
         );
-        report_requirement.accept();
 
         match target {
             ReportTarget::Mesh { peer, tab } => {
