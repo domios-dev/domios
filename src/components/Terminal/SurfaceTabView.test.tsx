@@ -8,6 +8,7 @@ vi.mock("../../lib/bridge", () => ({
 }));
 vi.mock("../../lib/webApi", () => ({
   relayTarget: vi.fn(() => null),
+  invalidateWebRequestContext: vi.fn(),
   IS_WEB: false,
   GATEWAY_STATE_EVENT: "codeterm-gateway-state",
   daemonHttpBase: () => "http://127.0.0.1:7686",
