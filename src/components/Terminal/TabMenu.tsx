@@ -104,6 +104,7 @@ function leafEntry(entry: TabMenuLeafEntry, onAction: ActionHandler): DropdownMe
         label: entry.label,
         icon: menuIcon(entry.icon),
         checked: entry.checked,
+        switch: entry.switch,
         disabled: entry.disabled,
         title: entry.title,
         description: entry.description,

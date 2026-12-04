@@ -156,6 +156,8 @@ export interface TabMenuCheckEntry extends TabMenuEntryBase {
   title?: string;
   description?: string;
   keepOpen?: boolean;
+  /** Render as a setting with a visible on/off switch. */
+  switch?: boolean;
   action: TabMenuAction;
 }
 
@@ -344,9 +346,10 @@ function autoConfirmEntries(input: TabMenuInput): TabMenuLeafEntry[] {
       id: "auto-confirm",
       testId: "tab-permission-auto-confirm",
       label: TAB_SESSION_LABELS.autoConfirm,
-      description: TAB_SESSION_LABELS.autoConfirmHint,
+      title: TAB_SESSION_LABELS.autoConfirmHint,
       icon: "autoConfirm",
       checked: enabled,
+      switch: true,
       keepOpen: true,
       action: { type: "setAutoConfirm", enabled: !enabled },
     },
