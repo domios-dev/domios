@@ -216,6 +216,7 @@ pub mod step_agent_run;
 pub use spawn_cwd::CwdRefusal;
 mod remote_execution;
 pub mod spawn_factory;
+pub mod spawn_failure;
 mod spawn_hidden_launch;
 pub mod spawn_launch_verdict;
 pub mod spawn_params;

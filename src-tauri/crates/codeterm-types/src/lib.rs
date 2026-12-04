@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod config;
 pub mod dictation;
+pub mod launch_failure;
 pub mod live_transcript;
 pub mod native_host;
 pub mod native_update;

@@ -6,6 +6,7 @@ use axum::{
 };
 use codeterm_neighbors_service::NeighborsNeighborsCapabilitiesSpawn1Ext;
 use codeterm_orchestration::traits::HierarchyExt;
+use codeterm_service_core::service::spawn_failure::AgentSpawnLedger;
 use serde::Deserialize;
 
 use crate::routes::AppState;
@@ -227,7 +228,19 @@ pub async fn forget_remote_worker(
 pub async fn spawn_agent(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
-    Json(mut body): Json<SpawnAgentBody>,
+    Json(body): Json<SpawnAgentBody>,
+) -> Result<Json<serde_json::Value>, SpawnRejection> {
+    let mut spawn = AgentSpawnLedger::new(&Default::default());
+    spawn_agent_recorded(state, headers, body, &mut spawn)
+        .await
+        .map_err(|rejection| rejection.recorded(&spawn.ledger))
+}
+
+async fn spawn_agent_recorded(
+    state: AppState,
+    headers: HeaderMap,
+    mut body: SpawnAgentBody,
+    spawn: &mut AgentSpawnLedger,
 ) -> Result<Json<serde_json::Value>, SpawnRejection> {
     let remote_agent = crate::auth::remote_agent(&state, &headers)
         .map_err(|(status, message)| SpawnRejection::new(status, "forbidden", message))?;
@@ -311,6 +324,7 @@ pub async fn spawn_agent(
         },
     )?;
     let mut params = spawn_request::into_params(body, role_probe, ownership);
+    *spawn = AgentSpawnLedger::new(&params);
     state
         .svc
         .inherit_neighbor_agent_spawn(&mut params)
@@ -354,6 +368,15 @@ pub async fn spawn_agent(
     let result = match state.svc.spawn_agent(params, ready_tx).await {
         Ok(result) => result,
         Err(error) => {
+            let (svc, mut recorded) = (state.svc.clone(), spawn.clone());
+            if let Ok(recorded) = tokio::task::spawn_blocking(move || {
+                recorded.spawn_failed(&svc);
+                recorded
+            })
+            .await
+            {
+                *spawn = recorded;
+            }
             spawn_rejection::validate_spawn_cwd(
                 &state.svc,
                 cwd_params.workspace_id.as_deref(),
@@ -369,12 +392,16 @@ pub async fn spawn_agent(
     };
     let launch = match ready_rx {
         Some(ready_rx) => {
-            verify_spawn_delivery(&state, &result.tab_id, ready_rx).await?;
+            let attempt = AgentSpawnLedger::bound_attempt(&state.svc, &result.tab_id);
+            verify_spawn_delivery(&state, &result.tab_id, ready_rx)
+                .await
+                .inspect_err(|_| spawn.delivery_failed(attempt))?;
             None
         }
         None => match spawn_rejection::await_spawn_launch(&state.svc, &result.tab_id).await {
             Ok(launch) => Some(launch),
             Err(error) => {
+                spawn.launch_failed(&state.svc, &result.tab_id);
                 spawn_rejection::validate_spawn_cwd(
                     &state.svc,
                     cwd_params.workspace_id.as_deref(),
