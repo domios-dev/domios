@@ -38,6 +38,7 @@ import {
 } from "./tabSidebarDragOut";
 import { SidebarDragPreview } from "./SidebarDragPreview";
 import { sortableSensorConfiguration } from "./sortableSensors";
+import { ROW_TOUCH_HOLD, trackRowTouch } from "./rowTouchSensor";
 export { POINTER_DRAG_ACTIVATION_DISTANCE } from "./sortableSensors";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -201,6 +202,10 @@ export function SortableRow({
       }}
       onTouchStart={(event) => {
         if (isEditableTarget(event.target)) return;
+        // A pinned row has no drag sensor; without an enclosing draggable it tracks its own long press.
+        if (disabled && event.touches.length === 1 && !event.currentTarget.parentElement?.closest("[data-dnd-group]:not([data-dnd-disabled])")) {
+          trackRowTouch(event.nativeEvent, ROW_TOUCH_HOLD, null);
+        }
         listeners?.onTouchStart?.(event);
       }}
       onKeyDown={(event) => {
