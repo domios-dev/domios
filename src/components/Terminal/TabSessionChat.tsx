@@ -1082,23 +1082,8 @@ function TabSessionChatBody({
       {uploadStatus}
       <RecoveryDock />
       <ComposerBackgroundWorkProvider tabId={tabId} messages={allMessages}>
-      <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={agentActivity.active || agentActivity.kind === "waiting-on-user"}>
-        {remoteChatReconnecting && !remoteChat.state && <span className="sr-only" role="status" aria-live="polite">Reconnecting</span>}
-      {isWatcherTab && watcherSpec ? (
-        <WatcherReadOnlyBar
-          watcher={watcherSpec}
-          modelBubble={watcherModelBubble}
-        />
-      ) : (
-      <>
-      <div ref={setContextSlot} className="ct-ctx-slot">
-        {!showChatComposer && sendFeedback.items.length > 0 && (
-          <div className="ct-ctx">
-            <ComposerQueueTray key={tabId} tabId={tabId} items={sendFeedback.items} editable={queueEditable} inline />
-          </div>
-        )}
-      </div>
-      <div className="ct-composer-status w-full">
+      <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={agentActivity.active || agentActivity.kind === "waiting-on-user"}
+        above={isWatcherTab && watcherSpec ? undefined : <div className="ct-composer-status w-full">
         <AgentStateIndicator
           tab={tab}
           activity={composerActivity}
@@ -1119,6 +1104,21 @@ function TabSessionChatBody({
           onOpenTerminal={effectiveChatBackend ? undefined : onOpenTerminalFallback}
           renderIdentity={tab ? (label) => <TabStatusLineModelPicker tab={tab} label={label} /> : undefined}
         />
+      </div>}>
+        {remoteChatReconnecting && !remoteChat.state && <span className="sr-only" role="status" aria-live="polite">Reconnecting</span>}
+      {isWatcherTab && watcherSpec ? (
+        <WatcherReadOnlyBar
+          watcher={watcherSpec}
+          modelBubble={watcherModelBubble}
+        />
+      ) : (
+      <>
+      <div ref={setContextSlot} className="ct-ctx-slot">
+        {!showChatComposer && sendFeedback.items.length > 0 && (
+          <div className="ct-ctx">
+            <ComposerQueueTray key={tabId} tabId={tabId} items={sendFeedback.items} editable={queueEditable} inline />
+          </div>
+        )}
       </div>
       {deliveryPlansSink}
       {tab?.managed && <ManagedTabBar managed={tab.managed} activity={agentActivity} onStop={handleStopAgent} />}
