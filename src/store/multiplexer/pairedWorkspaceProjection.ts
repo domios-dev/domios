@@ -2,6 +2,7 @@ import { isFirstRunGeneralTab } from "../../components/AgentPicker/constants";
 import { cleanMachineName } from "../../lib/machineIdentity";
 import { isGeneralAgent } from "../../lib/roleKind";
 import { remoteViewerIdentity } from "../../lib/remoteTabPortal";
+import { isSurfaceTab } from "../../lib/surfaceTab";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { isConciergeTab } from "../../lib/tabInputPolicy";
 import { relayPeerUsable } from "../../lib/webApi";
@@ -70,13 +71,13 @@ export function observedGeneralViewers(
     const candidate = tabs[session.viewerId];
     const identity = candidate && remoteViewerIdentity(candidate);
     const attached = identity?.peerId === peer.peerId && identity?.remoteTabId === session.tab.id ? candidate : null;
-    if (attached?.workspace_id && attached.workspace_id !== generalWorkspaceId) return [];
+    // An attached team tab already renders with the local General's own team rows.
+    if (attached?.team_id || (attached?.workspace_id && attached.workspace_id !== generalWorkspaceId)) return [];
     return [{ peer, session, attached }];
   }));
   const byPeerId = new Map(peers.map(peer => [peer.peerId, peer]));
   for (const tab of Object.values(tabs)) {
-    const isPairedMain = isGeneralAgent(tab) || (isFirstRunGeneralTab(tab) && tab.protected === true);
-    if (seen.has(tab.id) || tab.workspace_id !== generalWorkspaceId || !isPairedMain
+    if (seen.has(tab.id) || tab.workspace_id !== generalWorkspaceId || !isPairedMainTab(tab)
       || tab.hidden || tab.show_in_tabbar === false) continue;
     const identity = remoteViewerIdentity(tab);
     const peer = identity && byPeerId.get(identity.peerId);
@@ -102,13 +103,18 @@ function localSessions(peerId: string, snapshot: MultiplexerState, workspace: Wo
   });
 }
 
+/** The machine's own General. A fresh machine may still have a protected first-run Main tab in that place. */
+export function isPairedMainTab(tab: Tab): boolean {
+  return isGeneralAgent(tab) || (isFirstRunGeneralTab(tab) && tab.protected === true);
+}
+
+/** Every session of the peer's General workspace, Main first: no ordinary-workspace listing covers them. */
 export function projectPairedGeneral(peerId: string, snapshot: MultiplexerState): ObservedPeerTab[] {
   const general = snapshot.workspaces.find(workspace => workspace.protected);
-  // A fresh remote machine may still have a protected first-run Main tab; keep it visible as Main.
-  return general
-    ? localSessions(peerId, snapshot, general).filter(({ tab }) =>
-      isGeneralAgent(tab) || (isFirstRunGeneralTab(tab) && tab.protected === true))
-    : [];
+  if (!general) return [];
+  const sessions = localSessions(peerId, snapshot, general).filter(({ tab }) =>
+    isPairedMainTab(tab) || (!isFirstRunGeneralTab(tab) && !isConciergeTab(tab) && !isSurfaceTab(tab)));
+  return [...sessions.filter(({ tab }) => isPairedMainTab(tab)), ...sessions.filter(({ tab }) => !isPairedMainTab(tab))];
 }
 
 export function deskWorkspaceMembership(

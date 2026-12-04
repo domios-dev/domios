@@ -751,3 +751,43 @@ fn delete_board_requires_owner_scope_or_owner() {
         .delete_board(svc, &CanvasCaller::Owner, "tab-delete", None)
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_chat_embed_resolves_a_tab_board_from_a_general_instance_only_when_asked() {
+    let env = setup_env();
+    let svc = env
+        .fixture
+        .service
+        .weak_self()
+        .upgrade()
+        .expect("live service arc");
+    svc.canvas_boards()
+        .create_board(
+            &svc,
+            &CanvasCaller::Owner,
+            CreateBoardRequest {
+                id: Some("tab-embed".into()),
+                scope: Some(AppScope::Tab {
+                    tab_id: env.tab_a1.clone(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for (query, expected) in [
+        (None, StatusCode::NOT_FOUND),
+        (Some("board_scope=owner"), StatusCode::OK),
+    ] {
+        let resp = handle_app_api_request(
+            Arc::clone(&svc),
+            AppScope::General,
+            "boards/tab-embed",
+            query,
+            Method::GET,
+            HeaderMap::new(),
+            axum::body::Body::empty(),
+        )
+        .await;
+        assert_eq!(resp.status(), expected, "query {query:?}");
+    }
+}

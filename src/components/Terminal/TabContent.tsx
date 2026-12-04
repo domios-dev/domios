@@ -11,6 +11,7 @@ import { runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
 import { useWakeOnOpen } from "./useWakeOnOpen";
 import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { TerminalTab } from "./TerminalTab";
+import { RemoteSetupPending } from "./RemoteSetupPending";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useBodyPainted } from "./useBodyPainted";
 import { consumePendingCommand, consumePendingCwd } from "../../lib/pendingCommands";
@@ -165,7 +166,14 @@ export function TabContent({
   const restorePanel = <RestoreStatePanel view={initialBody.current.waiting && restore.phase === "ready" ? transcriptLoadingStageView(tab) : restore} />;
 
   // Never mount the local first-run picker for a remote peer's protected Main tab.
-  if (isFirstRunGeneralTab(tab) && !tab.remote_peer_id) {
+  if (isFirstRunGeneralTab(tab) && tab.remote_peer_id) {
+    return (
+      <TabWrapper tabId={tab.id} isVisible={isVisible}>
+        <RemoteSetupPending machineName={tab.remote_peer_name || "This machine"} />
+      </TabWrapper>
+    );
+  }
+  if (isFirstRunGeneralTab(tab)) {
     return (
       <TabWrapper tabId={tab.id} isVisible={isVisible}>
         <div className="flex h-full flex-col">

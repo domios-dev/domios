@@ -44,16 +44,28 @@ export type CanvasBoardOpsResult =
 
 const enc = (value: string) => encodeURIComponent(value);
 
+function isBoardEmbedPage(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean(window.domios?.isEmbed || window.domios?.embed)
+    || new URLSearchParams(window.location.search).get("embed") === "board";
+}
+
+/** A chat embed runs on whichever instance the chat sees, so its board resolves in the owner scope. */
+function boardUrl(boardId: string, suffix = "", query = ""): string {
+  const params = [query, isBoardEmbedPage() ? "board_scope=owner" : ""].filter(Boolean).join("&");
+  return `./api/boards/${enc(boardId)}${suffix}${params ? `?${params}` : ""}`;
+}
+
 /** Mesh-safe relative URL helpers: every request stays on the app's own isolated origin. */
 export const canvasApiUrl = {
   boards: () => "./api/boards",
-  board: (boardId: string) => `./api/boards/${enc(boardId)}`,
-  ops: (boardId: string) => `./api/boards/${enc(boardId)}/ops`,
-  events: (boardId: string) => `./api/boards/${enc(boardId)}/events`,
+  board: (boardId: string) => boardUrl(boardId),
+  ops: (boardId: string) => boardUrl(boardId, "/ops"),
+  events: (boardId: string) => boardUrl(boardId, "/events"),
   artifact: (boardId: string, path: string, kind: LocalArtifactKind | "image-original") =>
-    `./api/boards/${enc(boardId)}/artifact?path=${enc(path)}&kind=${enc(kind)}`,
-  html: (boardId: string, path: string) => `./api/boards/${enc(boardId)}/html?path=${enc(path)}`,
-  media: (boardId: string, path: string) => `./api/boards/${enc(boardId)}/media?path=${enc(path)}`,
+    boardUrl(boardId, "/artifact", `path=${enc(path)}&kind=${enc(kind)}`),
+  html: (boardId: string, path: string) => boardUrl(boardId, "/html", `path=${enc(path)}`),
+  media: (boardId: string, path: string) => boardUrl(boardId, "/media", `path=${enc(path)}`),
 };
 
 function requireBoardId(boardId: string | null): string {
