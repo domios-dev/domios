@@ -1,7 +1,7 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Tab, Team, Workspace } from "../../lib/types";
-import { Circle, Clock3, Server, SquareTerminal } from "lucide-react";
+import { AppWindow, Circle, Clock3, Server, SquareTerminal } from "lucide-react";
 import { SidebarCronRow, SidebarResourceRow } from "./SidebarResourceRow";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
@@ -41,6 +41,18 @@ const FOLD_KEY = "codeterm.sidebar.general-inventory-open";
 function readFoldOpen(): boolean {
   try { return localStorage.getItem(FOLD_KEY) === "true"; }
   catch { return false; }
+}
+
+const APPS_KEY = "codeterm.sidebar.general-apps-open";
+
+function readOpen(key: string): boolean {
+  try { return localStorage.getItem(key) === "true"; }
+  catch { return false; }
+}
+
+function writeOpen(key: string, open: boolean) {
+  try { localStorage.setItem(key, String(open)); }
+  catch { /* Storage can be unavailable in a private viewer. */ }
 }
 
 function writeFoldOpen(open: boolean) {
@@ -100,6 +112,8 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
 }) {
   const [drawer, setDrawer] = useState<DrawerState>(null);
   const [foldOpen, setFoldOpen] = useState(readFoldOpen);
+  const [appsOpen, setAppsOpen] = useState(() => readOpen(APPS_KEY));
+  const appCount = apps?.active.length ?? 0;
   const foldId = useId();
   const sections = generalInventorySections({ resources: inventory.services, loading: inventory.loading, error: inventory.error }, inventory.thisMachine.name);
   const shells = projectUtilityShells(workspaces, tabs, teams, generalWorkspaceId);
@@ -172,14 +186,18 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
   ].filter((tile) => tile.count > 0);
   return <div className="min-w-0">
     {folded ? <div className="sidebar-general-fold min-w-0">
-      {appsSection}
-      {(tiles.length > 0 || shells.length > 0) && <div className="sidebar-general-tiles" role="group" aria-label="This machine">
+      {(tiles.length > 0 || shells.length > 0 || appCount > 0) && <div className="sidebar-general-tiles" role="group" aria-label="This machine">
+        {appCount > 0 && <button type="button" data-testid="general-tile-apps" className="sidebar-general-tile" aria-expanded={appsOpen}
+          title={`Apps: ${appCount}`} aria-label={`Apps, ${appCount}`}
+          onClick={() => setAppsOpen((open) => { writeOpen(APPS_KEY, !open); return !open; })}><AppWindow size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{appCount}</span></button>}
         {tiles.map((tile) => <button key={tile.key} type="button" data-testid={`general-tile-${tile.key}`} className="sidebar-general-tile"
           disabled={!tile.onOpen} onClick={tile.onOpen} title={`${tile.label}: ${tile.count}`} aria-label={`${tile.label}, ${tile.count}`}>{tile.icon}<span className="sidebar-general-tile__count">{tile.count}</span></button>)}
         {shells.length > 0 && <button type="button" data-testid="general-inventory-fold" className="sidebar-general-tile" aria-expanded={foldOpen} aria-controls={foldId}
           title={`Utilities: ${shells.length}`} aria-label={`Utilities, ${shells.length}`}
           onClick={() => setFoldOpen((open) => { writeFoldOpen(!open); return !open; })}><SquareTerminal size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{shells.length}</span></button>}
       </div>}
+      {/* The apps open in place as chips, like the utilities below them. */}
+      <div className="sidebar-general-apps" hidden={!appsOpen}>{appsSection}</div>
       <ul id={foldId} aria-label="Utility shells" hidden={!foldOpen} className="sidebar-team-member-list min-w-0">{shellRows}</ul>
     </div> : groups}
     {drawer && createPortal(<div className="[&_[role=dialog]]:max-w-[calc(100vw-2rem)]"><ServiceDrawer state={drawer} services={inventory.services} peers={inventory.peers} thisMachineName={inventory.thisMachine.name} thisMachineIp={inventory.thisMachine.ip} onClose={() => setDrawer(null)} onActionDone={inventory.refresh} /></div>, document.body)}

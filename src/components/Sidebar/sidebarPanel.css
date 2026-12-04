@@ -763,3 +763,9 @@
 .sidebar-general-tile__count { color: inherit; }
 /* The first tile's icon starts on the agent name's left edge (the tile keeps its own hover padding to the left). */
 .sidebar-general-tiles { padding-left: 5px; }
+
+/* General's apps open in place as chips: no section header of their own, their list always shown. */
+.sidebar-general-apps[hidden] { display: none; }
+.sidebar-general-apps .scoped-apps-section > .sidebar-team-workers-toggle { display: none; }
+.sidebar-general-apps .scoped-apps-list[hidden] { display: flex !important; }
+.sidebar-general-apps .scoped-apps-list { padding-left: 14px; }
