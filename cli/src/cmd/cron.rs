@@ -1,6 +1,33 @@
 use crate::client::SocketClient;
 use crate::CronAction;
 
+fn curator_list_labels(value: &serde_json::Value) -> serde_json::Value {
+    let mut rows = value.clone();
+    if let Some(rows) = rows.as_array_mut() {
+        for row in rows {
+            let Some(name) = row.get("name").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let Some(plan_id) = name.strip_prefix("curator:") else {
+                continue;
+            };
+            let plan = row
+                .get("curator_plan_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(plan_id);
+            let team = row
+                .get("curator_team_name")
+                .and_then(|v| v.as_str())
+                .or_else(|| row.get("team_id").and_then(|v| v.as_str()));
+            row["description"] = serde_json::json!(match team {
+                Some(team) => format!("Team {team} · plan {plan}"),
+                None => format!("Plan {plan}"),
+            });
+        }
+    }
+    rows
+}
+
 fn print_cron_ack(json: bool, state: &str, id: &str) {
     if json {
         crate::cmd::print::print_json(&serde_json::json!({ "ok": true, "state": state, "id": id }));
@@ -50,7 +77,10 @@ pub fn handle_cron(client: &mut SocketClient, json: bool, action: CronAction) {
                     if json {
                         println!("{}", crate::cmd::output::encode(&val).unwrap());
                     } else if !crate::cmd::output::verbose() {
-                        print!("{}", crate::cmd::output::compact_list(&val, None));
+                        print!(
+                            "{}",
+                            crate::cmd::output::compact_list(&curator_list_labels(&val), None)
+                        );
                     } else if let Some(arr) = val.as_array() {
                         if arr.is_empty() {
                             println!("No cron jobs.");
@@ -65,8 +95,21 @@ pub fn handle_cron(client: &mut SocketClient, json: bool, action: CronAction) {
                                 (true, false) => "enabled",
                                 (false, false) => "disabled",
                             };
+                            let owner = if j
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .is_some_and(|name| name.starts_with("curator:"))
+                            {
+                                let rows = curator_list_labels(&serde_json::json!([j]));
+                                rows[0]["description"]
+                                    .as_str()
+                                    .map(|text| format!(" {text}"))
+                                    .unwrap_or_default()
+                            } else {
+                                String::new()
+                            };
                             println!(
-                                "{} {} [{}] schedule={} agent={}{}{}",
+                                "{} {} [{}] schedule={} agent={}{}{}{}",
                                 j.get("id").and_then(|v| v.as_str()).unwrap_or("?"),
                                 j.get("name").and_then(|v| v.as_str()).unwrap_or("?"),
                                 status,
@@ -80,6 +123,7 @@ pub fn handle_cron(client: &mut SocketClient, json: bool, action: CronAction) {
                                     .and_then(|v| v.as_str())
                                     .map(|id| format!(" reports_to={id}"))
                                     .unwrap_or_else(|| " private_worker".into()),
+                                owner,
                             );
                         }
                     }

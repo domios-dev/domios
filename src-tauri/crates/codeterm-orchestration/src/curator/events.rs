@@ -32,6 +32,18 @@ impl CuratorEventsExt for ServiceContext {
                     return;
                 }
             };
+            plans.extend(
+                service
+                    .try_ext::<codeterm_service_core::CronState>()
+                    .into_iter()
+                    .flat_map(|cron| {
+                        cron.lock()
+                            .list()
+                            .iter()
+                            .filter_map(|job| job.name.strip_prefix("curator:").map(str::to_owned))
+                            .collect::<Vec<_>>()
+                    }),
+            );
             let mut pending = plans.clone();
             loop {
                 if !pending.is_empty() {
@@ -41,6 +53,9 @@ impl CuratorEventsExt for ServiceContext {
                         let Ok(now) = worker.curator_now() else {
                             return;
                         };
+                        if let Err(error) = worker.remove_orphan_curator_crons(None) {
+                            log::error!("[curator] orphan cleanup: {error}");
+                        }
                         for id in batch {
                             if let Err(error) = worker.reconcile_curator_id(&id, now) {
                                 log::error!("[curator] reconcile {id}: {error}");
@@ -144,6 +159,8 @@ impl CuratorEventsExt for ServiceContext {
         let Some(cron) = self.try_ext::<codeterm_service_core::CronState>() else {
             return Ok(());
         };
+        self.remove_orphan_curator_crons(Some(id))
+            .map_err(codeterm_service_core::service::plan::PlanError::Io)?;
         let read = match self.plan_store.curator_schedule_projection(id) {
             Ok(read) => read,
             Err(codeterm_service_core::service::plan::PlanError::NotFound) => return Ok(()),
