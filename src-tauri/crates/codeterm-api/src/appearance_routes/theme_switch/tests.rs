@@ -20,6 +20,9 @@ fn switch_bypasses_the_contrast_floor_but_proposals_and_custom_lab_edits_do_not(
         previous_active: None,
         state: AppearanceState::Proposed,
         applied_at: None,
+        proposed_by: None,
+        applied_by: None,
+        undone_by: None,
     };
 
     assert_eq!(

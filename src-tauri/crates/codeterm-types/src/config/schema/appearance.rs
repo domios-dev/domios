@@ -124,6 +124,13 @@ pub enum AppearanceState {
     Undone,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AppearanceActor {
+    Owner,
+    Agent { machine: String, tab: String },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppearanceProposal {
     pub id: String,
@@ -136,4 +143,10 @@ pub struct AppearanceProposal {
     pub previous_active: Option<String>,
     pub state: AppearanceState,
     pub applied_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed_by: Option<AppearanceActor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_by: Option<AppearanceActor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone_by: Option<AppearanceActor>,
 }
