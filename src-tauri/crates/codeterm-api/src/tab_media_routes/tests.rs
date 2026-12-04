@@ -447,3 +447,49 @@ async fn tab_media_lease_refuses_active_html_svg_and_streams_passive_media_with_
         .unwrap();
     assert_eq!(closed.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn tab_media_streams_release_file_handles() {
+    let fixture = MediaFixture::new();
+    let directory = fixture.root.join("clip");
+    let video = directory.join("preview.mp4");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(&video, vec![7u8; 3 * 65536]).unwrap();
+    fixture.reference_tag(
+        &fixture.owner,
+        format!("<ds-video src=\"{}\" />", video.display()),
+    );
+    let leased = fixture
+        .request_lease(&fixture.owner, &video, Some("Bearer media-test-token"))
+        .await;
+    assert_eq!(leased.status(), StatusCode::OK);
+    let leased: serde_json::Value =
+        serde_json::from_slice(&to_bytes(leased.into_body(), 4096).await.unwrap()).unwrap();
+    let ranged = |range: &str| {
+        fixture.app.clone().oneshot(
+            Request::builder()
+                .uri(leased["url"].as_str().unwrap())
+                .header("range", range)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+    };
+
+    let complete = ranged("bytes=0-99").await.unwrap();
+    assert_eq!(
+        to_bytes(complete.into_body(), 4096).await.unwrap().len(),
+        100
+    );
+    // A paused player keeps a partly read response alive.
+    let mut stalled = ranged("bytes=0-")
+        .await
+        .unwrap()
+        .into_body()
+        .into_data_stream();
+    use futures_util::StreamExt;
+    assert_eq!(stalled.next().await.unwrap().unwrap().len(), 65536);
+
+    std::fs::remove_file(&video).unwrap();
+    std::fs::remove_dir(&directory).unwrap();
+    assert!(stalled.next().await.unwrap().is_err());
+}
