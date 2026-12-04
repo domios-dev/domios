@@ -807,4 +807,7 @@ input.ct-delayed-modal__field { color: var(--ct-fg); }
 
 /* No rule under the plan line: right above the rounded input it ran past the input's corners. The input's own
    edge separates them. */
-.ct-ctx .ct-ctx__head { border-bottom: 0; padding-bottom: 6px; }
+.ct-ctx .ct-ctx__head { border-bottom: 0; padding-bottom: 11px; }
+/* The chips line up under the plan line's icon and keep clear air above the input. */
+.ct-ctx__strip,
+.ct-ctx__strip[data-kind] { padding: 4px 0 14px calc(var(--ct-composer-text-inset, 8px) + 2px); }
