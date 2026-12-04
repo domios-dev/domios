@@ -6,10 +6,10 @@ use codeterm_types::agent::ReportStatus;
 
 mod blocked_dispatch_tests;
 mod plan_skill_evidence;
+mod respawn_model_tests;
 mod session_model_replay;
 mod startup_reservations;
 mod task_attempt_respawn_tests;
-mod respawn_model_tests;
 mod unplanned_reports;
 
 pub(super) fn bound_report_store() -> (tempfile::TempDir, PlanStore, String, String) {

@@ -1127,3 +1127,15 @@ fn absent_unacknowledged_respawn_source_can_be_replaced() {
         .retire_respawn_executor_with(&draft, |_| panic!("no tab to terminate"))
         .is_err());
 }
+
+#[test]
+fn absent_unacknowledged_source_with_another_tab_claim_is_refused() {
+    let (fixture, mut draft) = fixture();
+    draft.source_attempt.acknowledged_at = None;
+    draft.source_attempt.executor_tab_id = "never-created".into();
+    let error = fixture
+        .service
+        .retire_respawn_executor_with(&draft, |_| panic!("must not retire a claimed attempt"))
+        .unwrap_err();
+    assert!(error.contains("claimed by another tab"));
+}

@@ -464,6 +464,17 @@ impl ServiceContext {
         let tab_id = draft.source_attempt.executor_tab_id;
         let tabs = {
             let mux = self.mux.read();
+            if mux.get_tab(tab_id).is_none()
+                && mux.all_tabs().any(|tab| {
+                    tab.task_binding.as_ref().is_some_and(|binding| {
+                        binding.plan_id.as_deref() == Some(draft.plan_id)
+                            && binding.task_id.as_deref() == Some(draft.task_id)
+                            && binding.attempt_id.as_deref() == Some(draft.source_attempt.id)
+                    })
+                })
+            {
+                return Err("respawn source attempt is claimed by another tab".into());
+            }
             mux.get_tab(tab_id)
                 .map(|tab| {
                     validate_source(tab, draft)?;
