@@ -97,6 +97,23 @@ for (const [file, count] of [["theme.txt", 7], ["login.txt", 3], ["security.txt"
   eq(plugin.parsePrompt(`${screen}\n❯ ready composer`), null, `${file} history is not an active prompt`);
 }
 
+{
+  const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", "oauth.txt"), "utf8");
+  const stale = `${screen}\n❯ ready composer`;
+  const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+  eq(plugin.parsePrompt(screen)?.options, [["Back", "1"]], "oauth exposes Back");
+  eq(plugin.buildPromptResponse(0, screen), ["Gw=="], "oauth Back is Esc");
+  eq(classify(plugin, screen)?.state, "waiting_on_auth", "oauth waits on auth");
+  const link = plugin.promptTextEntry(screen)?.link ?? "";
+  assert(link.startsWith("https://claude.ai/oauth/authorize?") && link.endsWith("state=fixture-state") && !/\s/.test(link), "oauth link joins wrapped rows", link);
+  eq(plugin.textPromptResponse(" opaque#1 ", screen), [b64("opaque#1"), "DQ=="], "code once then Enter");
+  eq(plugin.textPromptResponse("é€𝄞", screen), [b64("é€𝄞"), "DQ=="], "code is utf8");
+  for (const refused of ["", "  ", "a\nb", "a\u001bb"]) eq(plugin.textPromptResponse(refused, screen), null, `refuses ${JSON.stringify(refused)}`);
+  eq(plugin.textPromptResponse("opaque", stale), null, "history screen refuses text");
+  eq(plugin.promptTextEntry(stale), null, "history screen has no text entry");
+  eq(plugin.parsePrompt(stale), null, "history oauth is not an active prompt");
+}
+
 assert(typeof plugin.classifyTabState === "function", "classifyTabState is exported");
 
 {

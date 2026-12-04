@@ -221,7 +221,7 @@ chat_view: boolean,
 /**
  * Pending interactive prompt (permission, confirmation, etc.)
  */
-pending_prompt?: PendingPrompt, pending_prompt_kind?: PromptKind,
+pending_prompt?: PendingPrompt, pending_prompt_kind?: PromptKind, pending_prompt_text_entry?: boolean, pending_prompt_link?: string,
 /**
  * Live 3-state agent classification (working / idle / question + subtype),
  * computed from the PTY stream by the shared state engine and surfaced to

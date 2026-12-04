@@ -1087,13 +1087,22 @@ fn render_startup_hold(value: &serde_json::Value) -> String {
     )
 }
 
-/// A `202` means accepted; readiness and the completed action must also be observed.
+/// A `202` means admitted: the old agent is gone and the relaunch is running or ready.
 fn restart_response_outcome(
     status: reqwest::StatusCode,
     val: &serde_json::Value,
 ) -> Result<(), String> {
     if status.is_success() {
-        if val.get("agent_ready").and_then(serde_json::Value::as_bool) != Some(true) {
+        let ready = val.get("agent_ready").and_then(serde_json::Value::as_bool) == Some(true);
+        let admitted = val
+            .get("restart_accepted")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+            && matches!(
+                val.get("readiness").and_then(serde_json::Value::as_str),
+                Some("starting" | "waiting_for_your_answer")
+            );
+        if !ready && !admitted {
             return Err("restart response did not confirm agent readiness".to_string());
         }
         return match val
@@ -1134,12 +1143,18 @@ fn render_restart_success(val: &serde_json::Value, tab_id: &str) -> String {
         ("fresh_launch", _) => "new session".to_string(),
         _ => "session details unavailable".to_string(),
     };
+    let status = match val.get("readiness").and_then(|v| v.as_str()) {
+        Some("waiting_for_your_answer") => "waiting for your answer",
+        Some("starting") => "starting",
+        _ => "ready",
+    };
     format!(
-        "Restarting Tab {}: action={}, {}, full access={}",
+        "Restarting Tab {}: action={}, {}, full access={}, status={}",
         tab_id,
         action,
         session,
-        if full_access { "on" } else { "off" }
+        if full_access { "on" } else { "off" },
+        status
     )
 }
 

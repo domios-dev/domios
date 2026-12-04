@@ -48,3 +48,50 @@ fn first_run_prompt_and_response_native_js_parity() {
         }
     }
 }
+
+#[test]
+fn oauth_text_entry_native_js_parity() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let screen = std::fs::read_to_string(
+        workspace_plugins_root().join("provider-claude/tests/fixtures/first-run/oauth.txt"),
+    )
+    .unwrap();
+    let stale = format!("{screen}\n❯ ready composer");
+    let prompt = native.parse_prompt(&screen).expect("oauth prompt");
+    assert_eq!(prompt.options.len(), 1);
+    assert_eq!(Some(prompt), js.parse_prompt(&screen));
+    assert_eq!(native.parse_prompt(&stale), js.parse_prompt(&stale));
+    assert_eq!(
+        native.build_prompt_response(0, &screen),
+        vec![b"\x1b".to_vec()]
+    );
+    assert_eq!(
+        native.build_prompt_response(0, &screen),
+        js.build_prompt_response(0, &screen)
+    );
+    let entry = native.prompt_text_entry(&screen).expect("text entry");
+    let link = entry.link.clone().expect("sign-in link");
+    assert!(
+        link.starts_with("https://claude.ai/oauth/authorize?")
+            && link.ends_with("state=fixture-state")
+    );
+    assert_eq!(Some(entry), js.prompt_text_entry(&screen));
+    assert_eq!(native.prompt_text_entry(&stale), None);
+    assert_eq!(js.prompt_text_entry(&stale), None);
+    for text in [" opaque#1 ", "é€𝄞", "", "a\nb", "a\u{1b}b"] {
+        assert_eq!(
+            native.text_prompt_response(text, &screen),
+            js.text_prompt_response(text, &screen),
+            "{text:?}"
+        );
+    }
+    assert_eq!(
+        native.text_prompt_response(" opaque#1 ", &screen),
+        Some(vec![b"opaque#1".to_vec(), b"\r".to_vec()])
+    );
+    assert_eq!(native.text_prompt_response("opaque", &stale), None);
+    assert_eq!(js.text_prompt_response("opaque", &stale), None);
+}

@@ -26,6 +26,7 @@ mod directory_trust;
 mod model_launch;
 mod session_detection;
 mod session_wire;
+mod text_prompt;
 #[macro_use]
 mod usage_sources;
 
@@ -470,6 +471,12 @@ impl AgentProvider for JsProvider {
         screen: &str,
     ) -> Option<crate::provider::DirectoryTrustPromptResponse> {
         self.js_directory_trust_prompt_response(screen)
+    }
+    fn prompt_text_entry(&self, screen: &str) -> Option<crate::provider::PromptTextEntry> {
+        self.js_prompt_text_entry(screen)
+    }
+    fn text_prompt_response(&self, text: &str, screen: &str) -> Option<Vec<Vec<u8>>> {
+        self.js_text_prompt_response(text, screen)
     }
 
     fn pre_trust_directory(&self, path: &str) -> Result<crate::provider::PreTrustOutcome, String> {

@@ -823,11 +823,6 @@ pub async fn respond_prompt(
     let tab_id = crate::routes::resolve_tab_async(&state, &raw_tab_id)
         .await
         .map_err(|(s, m)| (s, m.to_string()))?;
-    let value = body
-        .get("value")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing 'value' field".to_string()))?
-        .to_string();
     let identity = body
         .get("identity")
         .map(|identity| {
@@ -835,6 +830,25 @@ pub async fn respond_prompt(
         })
         .transpose()
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    if let Some(text) = body.get("text").and_then(|v| v.as_str()) {
+        let identity = identity.ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "A text answer requires 'identity'".to_string(),
+            )
+        })?;
+        let outcome = state
+            .svc
+            .respond_prompt_text_async(&tab_id, text, &identity)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        return Ok(respond_prompt_response(outcome));
+    }
+    let value = body
+        .get("value")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing 'value' field".to_string()))?
+        .to_string();
     let svc = state.svc.clone();
     let pid = tab_id.clone();
     let outcome = svc

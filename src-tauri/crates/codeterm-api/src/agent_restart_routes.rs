@@ -132,7 +132,7 @@ pub(crate) async fn agent_restart_handler(
     });
     let svc = state.svc.clone();
     let attempt = tokio::task::spawn_blocking(move || {
-        svc.agent_restart_observed_with_options(
+        let attempt = svc.agent_restart_observed_with_options(
             &tab_id,
             codeterm_service_core::service::agent_lifecycle::RestartOptions {
                 force: body.force,
@@ -142,8 +142,20 @@ pub(crate) async fn agent_restart_handler(
                 fresh: body.fresh,
                 retry_refused_start: true,
                 account_restart: None,
+                return_on_admission: true,
             },
-        )
+        );
+        attempt.map(|outcome| {
+            let readiness = if outcome.agent_ready {
+                "ready"
+            } else {
+                codeterm_agent_lifecycle::service::agent_restart::admission::admitted_restart_readiness(
+                    svc.mux.read().get_tab(&outcome.tab_id),
+                    outcome.old_pty_id.as_deref(),
+                )
+            };
+            (outcome, readiness)
+        })
     })
     .await;
     let attempt = match attempt {
@@ -162,8 +174,10 @@ pub(crate) async fn agent_restart_handler(
         }
     };
     match attempt {
-        Ok(outcome) => {
-            (StatusCode::ACCEPTED, Json(agent_restart_response(&outcome))).into_response()
+        Ok((outcome, readiness)) => {
+            let mut body = agent_restart_response(&outcome);
+            body["readiness"] = serde_json::Value::from(readiness);
+            (StatusCode::ACCEPTED, Json(body)).into_response()
         }
         Err(codeterm_service_core::service::agent_lifecycle::RestartAttemptError::Failed {
             outcome,

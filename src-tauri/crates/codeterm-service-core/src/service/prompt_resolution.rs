@@ -11,6 +11,8 @@ pub fn clear_tab_prompt(
         }
         tab.pending_prompt = None;
         tab.pending_prompt_kind = None;
+        tab.pending_prompt_text_entry = false;
+        tab.pending_prompt_link = None;
         identity
     });
     identity.flatten()

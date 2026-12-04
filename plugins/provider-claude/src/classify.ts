@@ -1,4 +1,4 @@
-import { claudeFirstRunPrompt } from "./firstRun";
+import { claudeFirstRunPrompt, isClaudeAuthQuestion } from "./firstRun";
 import { usageParseTodayClock } from "./usage";
 import { parseClaudeWizardPrompt } from "./prompts";
 import { claudeExternalImportsPrompt } from "./externalImports";
@@ -55,7 +55,7 @@ export function classifyClaudeTabState(snapshot: TabStateSnapshot): TabStateClas
   }
 
   const firstRun = claudeFirstRunPrompt(screen);
-  if (firstRun?.prompt.question === "Select login method:") return {
+  if (firstRun && isClaudeAuthQuestion(firstRun.prompt.question)) return {
     state: "waiting_on_auth", confidence: 0.95,
     action: { surface: { kind: "auth_prompt", payload: { reason: "login_detected" } } },
   };

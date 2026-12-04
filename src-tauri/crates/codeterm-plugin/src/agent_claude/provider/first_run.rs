@@ -1,6 +1,9 @@
 use codeterm_types::pty::PendingPrompt;
 
 pub(super) fn parse(screen: &str) -> Option<(PendingPrompt, usize)> {
+    if let Some((prompt, _)) = oauth(screen) {
+        return Some((prompt, 0));
+    }
     let lines = screen.lines().map(str::trim).collect::<Vec<_>>();
     if lines.contains(&"Security notes:")
         && lines
@@ -106,7 +109,62 @@ pub(super) fn parse(screen: &str) -> Option<(PendingPrompt, usize)> {
     ))
 }
 
+const OAUTH_HEADER: &str = "Browser didn't open? Use the URL below to sign in (c to copy)";
+const OAUTH_ENTRY: &str = "Paste code here if prompted";
+const OAUTH_FOOTER: &str = "Esc to go back";
+
+/// The live OAuth screen: its question, its one Back choice and the sign-in link.
+pub(super) fn oauth(screen: &str) -> Option<(PendingPrompt, String)> {
+    let lines = screen.lines().map(str::trim).collect::<Vec<_>>();
+    let header = lines.iter().position(|line| *line == OAUTH_HEADER)?;
+    let entry = header
+        + 1
+        + lines[header + 1..]
+            .iter()
+            .position(|line| line.starts_with(OAUTH_ENTRY))?;
+    let footer = entry
+        + 1
+        + lines[entry + 1..]
+            .iter()
+            .position(|line| *line == OAUTH_FOOTER)?;
+    if lines[footer + 1..].iter().any(|row| {
+        row.chars()
+            .next()
+            .is_some_and(|c| matches!(c, '❯' | '>' | '›'))
+    }) {
+        return None;
+    }
+    let link = lines[header + 1..entry].concat();
+    if !link.starts_with("https://")
+        || !link.contains("/oauth/authorize?")
+        || link.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    Some((
+        crate::prompt::build_prompt(OAUTH_HEADER.to_string(), vec![("Back".into(), "1".into())]),
+        link,
+    ))
+}
+
+pub(super) fn is_auth(prompt: &PendingPrompt) -> bool {
+    prompt.question == "Select login method:" || prompt.question == OAUTH_HEADER
+}
+
+/// One sign-in code plus Enter, only while the OAuth screen is live.
+pub(super) fn text_response(text: &str, screen: &str) -> Option<Vec<Vec<u8>>> {
+    oauth(screen)?;
+    let code = text.trim();
+    if code.is_empty() || code.chars().any(char::is_control) {
+        return None;
+    }
+    Some(vec![code.as_bytes().to_vec(), b"\r".to_vec()])
+}
+
 pub(super) fn response(index: usize, screen: &str) -> Option<Vec<Vec<u8>>> {
+    if oauth(screen).is_some() {
+        return (index == 0).then(|| vec![b"\x1b".to_vec()]);
+    }
     let (prompt, focused) = parse(screen)?;
     if index >= prompt.options.len() {
         return None;
