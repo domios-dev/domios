@@ -23,6 +23,7 @@ import { anchorsTeam } from "../../lib/roleKind";
 import { bindWorkspaceApp, reorderApps, type AppScope } from "../../lib/workspaceApps";
 import { executeSidebarAppDrop } from "../Apps/sidebarAppDropModel";
 import { MemoryGraphIcon, MeshIcon, NeighborsIcon, SidebarNavButton } from "./SidebarNavButton";
+import { SpinalCordButton } from "./SpinalCord";
 import { SidebarStructuralSection } from "./SidebarStructuralSection";
 import { activateSidebarTab } from "../Terminal/tabWindowActions";
 import { SidebarNeighborsSection } from "../Neighbors/SidebarNeighborsSection";
@@ -261,7 +262,6 @@ export const Sidebar = memo(function Sidebar({
     void spawnAgentTab(workspaceId, agentId, folder).catch(reportFailure);
   }, [spawnAgentTab, state.workspaces, upsertToast]);
 
-
   const handleNewSession = useCallback((workspaceId: string, workspaceCwd: string | null) => {
     if (firstRunActive) return;
     openNewSessionPicker({ workspaceId, workspaceCwd });
@@ -345,18 +345,6 @@ export const Sidebar = memo(function Sidebar({
   }, [meshPresence]);
 
   const neighborsSwitch = useNeighborsSwitch(config);
-
-  const toggleExpanded = useCallback((wsId: string) => {
-    setExpandedWorkspaces((prev) => {
-      const next = new Set(prev);
-      if (next.has(wsId)) {
-        next.delete(wsId);
-      } else {
-        next.add(wsId);
-      }
-      return next;
-    });
-  }, []);
 
   const toggleWorkspacesSection = useCallback(() => {
     setWorkspacesSectionExpanded((previous) => {
@@ -909,10 +897,7 @@ export const Sidebar = memo(function Sidebar({
               {!isCompact && !restoring && generalWorkspace && (
                 <SidebarGeneralSection
                   workspace={generalWorkspace}
-                  expanded={firstRunActive || expandedWorkspaces.has(generalWorkspace.id)}
-                  onToggle={() => toggleExpanded(generalWorkspace.id)}
                   providerId={config?.general_agent.agent_provider}
-                  api={config?.api}
                   data={workspaceDetailData}
                   actions={workspaceDetailActions}
                   workspaces={state.workspaces}
@@ -1011,15 +996,20 @@ export const Sidebar = memo(function Sidebar({
               data-first-run-muted={firstRunActive || undefined}
               className={`sidebar-footer ${firstRunActive ? "opacity-70" : ""} ${isCompact ? "px-1 py-2 flex flex-col items-center" : "flex flex-col"}`}
             >
-              <SidebarNavButton
-                testId="nav-memory"
-                label="Memory"
-                title="Memory Graph (Ctrl+Shift+M)"
-                icon={<MemoryGraphIcon size={navIconSize} />}
-                current={mainView === "memory"}
-                onClick={onOpenMemory}
-                {...navButtonLayout}
-              />
+              {/* Memory and the Spinal Cord are the machine's own faculties: the cord sits at Memory's right, in the toggles' column. */}
+              <div className={`flex items-center ${isCompact ? "justify-center" : "gap-1 w-full"}`}>
+                <SidebarNavButton
+                  testId="nav-memory"
+                  label="Memory"
+                  title="Memory Graph (Ctrl+Shift+M)"
+                  icon={<MemoryGraphIcon size={navIconSize} />}
+                  current={mainView === "memory"}
+                  onClick={onOpenMemory}
+                  grow
+                  {...navButtonLayout}
+                />
+                {!isCompact && <SpinalCordButton api={config?.api} />}
+              </div>
               <div className={`flex items-center ${isCompact ? "justify-center" : "gap-1 w-full"}`}>
                 <SidebarNavButton
                   testId="nav-neighbors"

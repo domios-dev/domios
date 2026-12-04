@@ -570,3 +570,28 @@
   right: 5px;
   bottom: 5px;
 }
+
+/* The one General agent sits on a team-card backing at the top of the panel. Its top corners are
+   concentric with the panel's: the panel radius minus the card's inset from the panel edge. */
+.sidebar-general-unit {
+  --sidebar-general-inset: 4px;
+  margin: var(--sidebar-general-inset) 0 6px;
+  border-top-left-radius: max(8px, calc(1.25rem * var(--ct-roundness, 1) - var(--sidebar-general-inset)));
+  border-top-right-radius: max(8px, calc(1.25rem * var(--ct-roundness, 1) - var(--sidebar-general-inset)));
+}
+
+/* What the machine runs, folded into one quiet line under the General agent. */
+.sidebar-general-fold__toggle {
+  width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.sidebar-general-fold__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

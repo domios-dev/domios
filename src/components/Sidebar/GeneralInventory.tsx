@@ -11,6 +11,7 @@ import { generalInventorySections, generalWorkspaceJobs, projectUtilityShells } 
 import { ServiceDrawer, type DrawerState } from "../MeshPanel/ServiceDrawer";
 import { useMeshData, type MeshDataResult } from "../MeshPanel/useMeshData";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
+import { SidebarDisclosure } from "./SidebarDisclosure";
 import { groupAttention, type GroupAttention } from "./tabAttention";
 import { tabActivity } from "../../lib/tabActivity";
 import { inventoryGroupVisibility } from "./generalInventoryModel";
@@ -34,6 +35,18 @@ const EMPTY_SAVED_APPS: readonly SavedWorkspaceApp[] = [];
 function readExpanded(name: GroupName): boolean {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}")[name] === true; }
   catch { return false; }
+}
+
+const FOLD_KEY = "codeterm.sidebar.general-inventory-open";
+
+function readFoldOpen(): boolean {
+  try { return localStorage.getItem(FOLD_KEY) === "true"; }
+  catch { return false; }
+}
+
+function writeFoldOpen(open: boolean) {
+  try { localStorage.setItem(FOLD_KEY, String(open)); }
+  catch { /* Storage can be unavailable in a private viewer. */ }
 }
 
 function InventoryGroup({ name, count, working = 0, attention, children, touchMode, onShowAll }: { onShowAll?: () => void; name: GroupName; count: number; working?: number; attention?: GroupAttention | null; children: ReactNode; touchMode: boolean }) {
@@ -66,6 +79,8 @@ export interface GeneralInventoryProps {
   onCloseTab: (workspaceId: string, tabId: string) => void;
   onRenameTab: (workspaceId: string, tabId: string, title: string) => void;
   rowState?: Pick<SidebarOwnerTabRowProps, "tabStatuses" | "tabAttentionByTab" | "planIndex" | "closingTabIds" | "appearingTabIds" | "orchestrators" | "uiFontScale">;
+  /** One summary row ("Apps 2 · Jobs 1 · …") that opens into the sections. */
+  folded?: boolean;
 }
 
 export interface GeneralInventoryAppsProp {
@@ -74,7 +89,7 @@ export interface GeneralInventoryAppsProp {
   allActive?: readonly ActiveAppInstance[];
 }
 
-export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, apps, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
+export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, apps, folded = false, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
   inventory: MeshDataResult;
   jobs: readonly MergedJob[];
   apps?: GeneralInventoryAppsProp;
@@ -83,6 +98,8 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
   onJobsChanged?: () => void;
 }) {
   const [drawer, setDrawer] = useState<DrawerState>(null);
+  const [foldOpen, setFoldOpen] = useState(readFoldOpen);
+  const foldId = useId();
   const sections = generalInventorySections({ resources: inventory.services, loading: inventory.loading, error: inventory.error }, inventory.thisMachine.name);
   const shells = projectUtilityShells(workspaces, tabs, teams, generalWorkspaceId);
   const localJobs = generalWorkspaceJobs(jobs, generalWorkspaceId);
@@ -96,7 +113,7 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
   </li>);
   const liveTabIds = useMemo(() => new Set(Object.keys(tabs)), [tabs]);
   const generalAgentTabIds = scopeAgentTabIds({ kind: "general" }, tabs);
-  return <div className="min-w-0">
+  const groups = <>
     <ScopedAppsSidebarSection
       scope={{ kind: "general" }}
       workspaceId={generalWorkspaceId}
@@ -139,6 +156,20 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
           onRenameTab={(tabId, title) => onRenameTab(shell.workspace.id, tabId, title)} />
       </li>)}
     </InventoryGroup>
+  </>;
+  // Folded, the machine's inventory reads as one quiet row under the General agent and opens into its sections.
+  const summary = [["Apps", apps?.active.length ?? 0], ["Jobs", localJobs.length], ["Services", sections.services.rows.length], ["Utilities", shells.length]]
+    .filter(([, count]) => Number(count) > 0)
+    .map(([label, count]) => `${label} ${count}`)
+    .join(" · ");
+  return <div className="min-w-0">
+    {folded ? summary && <div className="sidebar-general-fold min-w-0">
+      <SidebarDisclosure data-testid="general-inventory-fold" className="sidebar-team-workers-toggle sidebar-general-fold__toggle" expanded={foldOpen} touchMode={touchMode}
+        aria-controls={foldId} onClick={() => setFoldOpen((open) => { writeFoldOpen(!open); return !open; })}>
+        <span className="sidebar-general-fold__label">{summary}</span>
+      </SidebarDisclosure>
+      <div id={foldId} hidden={!foldOpen} className="sidebar-general-fold__body min-w-0">{groups}</div>
+    </div> : groups}
     {drawer && createPortal(<div className="[&_[role=dialog]]:max-w-[calc(100vw-2rem)]"><ServiceDrawer state={drawer} services={inventory.services} peers={inventory.peers} thisMachineName={inventory.thisMachine.name} thisMachineIp={inventory.thisMachine.ip} onClose={() => setDrawer(null)} onActionDone={inventory.refresh} /></div>, document.body)}
   </div>;
 }

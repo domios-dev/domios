@@ -1,13 +1,11 @@
 import { isConciergeTab } from "../../lib/tabInputPolicy";
 import { useMemo } from "react";
-import type { ApiConfig, Workspace } from "../../lib/types";
+import type { Workspace } from "../../lib/types";
 import type { JobsOpenScope } from "../Jobs/jobsLayout";
 import type { JobsTarget } from "../Jobs/JobsView";
 import { GeneralInventory } from "./GeneralInventory";
 import { useNeighborGatewayIds } from "../Neighbors/neighborGateways";
 import { GeneralWorkspaceTabs } from "./GeneralWorkspaceTabs";
-import { SidebarDisclosure } from "./SidebarDisclosure";
-import { SpinalCordButton } from "./SpinalCord";
 import {
   useWorkspaceTabActions,
   type SidebarWorkspaceDetailActions,
@@ -45,12 +43,9 @@ import { surfaceFocusTabId } from "../../lib/surfaceAppOpenDecision";
 const EMPTY_SAVED_APPS: readonly SavedWorkspaceApp[] = [];
 
 /** The protected General workspace: its agents and the machine-wide inventory below them. */
-export function SidebarGeneralSection({ workspace, expanded, onToggle, providerId, api, data, actions, workspaces, onOpenJobs }: {
+export function SidebarGeneralSection({ workspace, providerId, data, actions, workspaces, onOpenJobs }: {
   workspace: Workspace;
-  expanded: boolean;
-  onToggle: () => void;
   providerId?: string;
-  api?: ApiConfig;
   data: SidebarWorkspaceDetailData;
   actions: SidebarWorkspaceDetailActions;
   workspaces: Workspace[];
@@ -72,7 +67,7 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
     { kind: "general" },
     selectedPeerId ? selectedPeerGeneralWorkspaceId : workspaceId,
     Boolean(selectedPeerId && !selectedPeerReachable),
-    () => { if (!expanded) onToggle(); },
+    () => {},
     selectedPeerId,
   );
   const sortedTabs = useMemo(() => tabsInWorkspace(workspace.tabs, data.tabs), [workspace.tabs, data.tabs]);
@@ -144,13 +139,9 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
 
   return (
     <section data-testid="general-section" className="sidebar-general-section" role="region" aria-label={`${workspace.name} workspace contents`}>
-      <div {...appDrop} className="sidebar-structural-header sidebar-general-header w-full">
-        <SidebarDisclosure data-testid="general-section-toggle" className="sidebar-structural-toggle min-w-0" expanded={expanded} onClick={onToggle}>
-          <span className="sidebar-structural-label">GENERAL</span>
-        </SidebarDisclosure>
-        <SpinalCordButton api={api} />
-      </div>
-      {expanded && <GeneralListContext.Provider value><GeneralWorkspaceTabs
+      {/* One General agent, on the same backing as a workspace's team card, with what the machine runs folded under it. */}
+      <div {...appDrop} data-testid="general-unit" className="sidebar-team-unit sidebar-general-unit">
+      <GeneralListContext.Provider value><GeneralWorkspaceTabs
         workspace={workspace}
         providerId={providerId}
         generalCwd={generalCwd}
@@ -256,8 +247,8 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
         closingTeamIds={data.closingTeamIds}
         onCloseTeam={closeTeam}
         onOpenSentinelJob={openSentinelJob}
-      /></GeneralListContext.Provider>}
-      {expanded && selectedPeerId && selectedPeerReachable && selectedPeerGeneralApps && (
+      /></GeneralListContext.Provider>
+      {selectedPeerId && selectedPeerReachable && selectedPeerGeneralApps && (
         <ScopedAppsSidebarSection
           scope={{ kind: "general" }}
           workspaceId={selectedPeerGeneralWorkspaceId}
@@ -278,7 +269,8 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
           }}
         />
       )}
-      {expanded && <div hidden={typeof machineFilter === "object"}><GeneralInventory
+      <div hidden={typeof machineFilter === "object"}><GeneralInventory
+        folded
         generalWorkspaceId={workspaceId}
         onShowAllJobs={() => onOpenJobs?.(workspaceId, undefined, "machine")}
         workspaces={workspaces}
@@ -289,7 +281,8 @@ export function SidebarGeneralSection({ workspace, expanded, onToggle, providerI
         onCloseTab={actions.closeTab}
         onRenameTab={actions.renameTab}
         onNavigate={actions.activateTab}
-      /></div>}
+      /></div>
+      </div>
     </section>
   );
 }

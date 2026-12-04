@@ -58,7 +58,7 @@ async function mount(
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const render = async (expanded: boolean, attachedTabs: Tab[] = [], activeTabId: string = main.id, peers = pairedGenerals) => {
+  const render = async (_expanded: boolean, attachedTabs: Tab[] = [], activeTabId: string = main.id, peers = pairedGenerals) => {
     const renderWorkspace = {
       ...workspace,
       tabs: [...workspace.tabs, ...independentGeneralTabs.map((tab) => tab.id), ...attachedTabs.map((tab) => tab.id)],
@@ -74,7 +74,7 @@ async function mount(
     await act(async () => root.render(
       <SidebarDnd handlers={{ reorderTabs: noop, reorderDisplay: noop, reorderWorkspaces: noop }}>
         <PairedWorkspaceInventoryContext.Provider value={{ generals: peers, browse: null }}>
-          <SidebarGeneralSection workspace={renderWorkspace} expanded={expanded} onToggle={noop} data={data}
+          <SidebarGeneralSection workspace={renderWorkspace} data={data}
             actions={{ ...actions, activateTab: onActivate }} workspaces={[renderWorkspace]} />
         </PairedWorkspaceInventoryContext.Provider>
       </SidebarDnd>,
@@ -88,6 +88,12 @@ function utilityToggle(host: HTMLElement) {
   const button = host.querySelector<HTMLButtonElement>('button[aria-label="UTILITIES 3"]');
   expect(button).not.toBeNull();
   return button!;
+}
+
+async function openInventory(host: HTMLElement) {
+  const fold = host.querySelector<HTMLButtonElement>('[data-testid="general-inventory-fold"]');
+  expect(fold).not.toBeNull();
+  if (fold!.getAttribute("aria-expanded") !== "true") await act(async () => fold!.click());
 }
 
 function shellButtons(host: ParentNode) {
@@ -114,6 +120,7 @@ it("collapsed Utilities hides every shell and exposes no shell outside its list"
 it("expanded Utilities shows each shell exactly once inside its controlled list and collapses again", async () => {
   const view = await mount();
   try {
+    await openInventory(view.host);
     const toggle = utilityToggle(view.host);
     await act(async () => toggle.click());
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -135,7 +142,7 @@ it("expanded Utilities shows each shell exactly once inside its controlled list 
   } finally { await view.close(); }
 });
 
-it("places Main, General teams and standalone agents inside General before New session and Utilities", async () => {
+it("places Main, General teams and standalone agents inside General before the folded inventory, with no New session", async () => {
   const view = await mount();
   try {
     const general = view.host.querySelector('[role="region"][aria-label="General workspace contents"]')!;
@@ -143,16 +150,14 @@ it("places Main, General teams and standalone agents inside General before New s
     expect(mainButton.closest('[data-testid="tab-item"]')?.querySelector('.sidebar-tab-body__sub--machine')).toBeNull();
     const teamRegion = general.querySelector('section[aria-label="Quartz team"]')!;
     const solo = general.querySelector('button[aria-label="Open tab Solo"]')!;
-    const newSession = Array.from(general.querySelectorAll("button")).find((button) => button.textContent?.trim() === "New session")!;
-    for (const element of [general, mainButton, teamRegion, solo, newSession]) expect(element).toBeTruthy();
+    const fold = general.querySelector('[data-testid="general-inventory-fold"]')!;
+    for (const element of [general, mainButton, teamRegion, solo, fold]) expect(element).toBeTruthy();
+    expect(Array.from(general.querySelectorAll("button")).some((button) => button.textContent?.trim() === "New session")).toBe(false);
     expect(mainButton.compareDocumentPosition(teamRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(teamRegion.compareDocumentPosition(newSession) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(solo.compareDocumentPosition(newSession) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(newSession.compareDocumentPosition(utilityToggle(view.host)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(solo.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fold.compareDocumentPosition(utilityToggle(view.host)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(general.contains(view.host.querySelector('button[aria-label="Open tab Quartz"]'))).toBe(true);
-    await view.render(false);
-    expect(view.host.querySelector('section[aria-label="Quartz team"]')).toBeNull();
-    expect(shellButtons(view.host)).toHaveLength(0);
+    expect(general.querySelector('[data-testid="general-unit"]')?.contains(mainButton)).toBe(true);
   } finally { await view.close(); }
 });
 
@@ -320,10 +325,7 @@ it("filters General in place and preserves its selected row", async () => {
     expect(remote.hidden).toBe(false);
     expect(local.querySelector('button[aria-current="page"]')).toBe(selected);
     expect(view.host.querySelector('[aria-label="New session on another machine"]')).toBeNull();
-    const peerNewSession = view.host.querySelector<HTMLButtonElement>('[data-testid="sidebar-new-session"]');
-    expect(peerNewSession).not.toBeNull();
-    expect(peerNewSession?.disabled).toBe(false);
-    expect(peerNewSession?.closest("[hidden]")).toBeNull();
+    expect(view.host.querySelector('[data-testid="sidebar-new-session"]')).toBeNull();
     await act(async () => setSidebarMachineFilter("local"));
     expect(local.hidden).toBe(false);
     expect(remote.hidden).toBe(true);
@@ -335,17 +337,14 @@ it("filters General in place and preserves its selected row", async () => {
   } finally { await view.close(); }
 });
 
-it("keeps General and New session visible for a reachable peer with zero sessions, and hides for an offline empty peer", async () => {
+it("keeps General visible, without New session, for a reachable peer with zero sessions, and hides for an offline empty peer", async () => {
   const onlineEmpty: PairedGeneral = { peerId: "empty-peer", name: "CloudBox", availability: "online", sessions: [] };
   const offlineEmpty: PairedGeneral = { peerId: "offline-peer", name: "OfflineBox", availability: "offline", sessions: [] };
   const view = await mount({}, [onlineEmpty, offlineEmpty]);
   try {
     await act(async () => setSidebarMachineFilter({ id: onlineEmpty.peerId, name: onlineEmpty.name }));
     expect(view.host.querySelector('[data-testid="general-section"]')).not.toBeNull();
-    const newSessionBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="sidebar-new-session"]');
-    expect(newSessionBtn).not.toBeNull();
-    expect(newSessionBtn?.disabled).toBe(false);
-    expect(newSessionBtn?.getAttribute("title")).toBe("New session on CloudBox");
+    expect(view.host.querySelector('[data-testid="sidebar-new-session"]')).toBeNull();
 
     await act(async () => setSidebarMachineFilter({ id: offlineEmpty.peerId, name: offlineEmpty.name }));
     expect(view.host.querySelector('[data-testid="general-section"]')).toBeNull();
@@ -355,7 +354,7 @@ it("keeps General and New session visible for a reachable peer with zero session
   } finally { await view.close(); }
 });
 
-it("renders General with Main and New session when a fresh remote projection has only a first-run Main tab", async () => {
+it("renders General with Main, and no New session, when a fresh remote projection has only a first-run Main tab", async () => {
   const firstRunMain: Tab = {
     id: "main-first-run",
     pty_id: null,
@@ -382,10 +381,7 @@ it("renders General with Main and New session when a fresh remote projection has
     expect(remoteRow).not.toBeNull();
     expect(remoteRow?.hidden).toBe(false);
     expect(remoteRow?.textContent).not.toContain("Choose your General Agent");
-    const newSessionBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="sidebar-new-session"]');
-    expect(newSessionBtn).not.toBeNull();
-    expect(newSessionBtn?.disabled).toBe(false);
-    expect(newSessionBtn?.getAttribute("title")).toBe("New session on FreshCloud");
+    expect(view.host.querySelector('[data-testid="sidebar-new-session"]')).toBeNull();
   } finally { await view.close(); }
 });
 
