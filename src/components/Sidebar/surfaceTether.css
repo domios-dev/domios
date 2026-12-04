@@ -140,3 +140,21 @@
   background: var(--ct-bg);
   box-shadow: 0 0 0 1px var(--ct-bg);
 }
+
+/* With the harness glyph in the trailing lane, a tether from it would cross the row. Desktop rows drop the
+   strand and show ownership quietly instead: the surface sits tucked under its owner's title, and the
+   owner and its surfaces share one hover wash, so they read as one unit. */
+.sidebar-surface-owner:not(:has(.sidebar-tab-touch)) > .sidebar-tether,
+.sidebar-surface-owner:not(:has(.sidebar-tab-touch)) > .sidebar-tether-droplet {
+  display: none;
+}
+.sidebar-surface-owner:not(:has(.sidebar-tab-touch)) {
+  border-radius: 10px;
+  transition: background-color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.sidebar-surface-owner:not(:has(.sidebar-tab-touch)):hover {
+  background: var(--ct-sidebar-hover);
+}
+.sidebar-surface-owner:not(:has(.sidebar-tab-touch)) .sidebar-tab:hover {
+  background: transparent;
+}
