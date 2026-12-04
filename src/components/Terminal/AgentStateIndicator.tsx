@@ -23,6 +23,11 @@ function compactStatusMessage(text: string): string {
   return `${chars.slice(0, STATUS_MESSAGE_MAX_CHARS - 1).join("").trimEnd()}…`;
 }
 
+export function agentIdentity(providerName?: string | null, model?: string | null, reasoningEffort?: Tab["reasoning_effort_identity"] | null): string {
+  const effort = reasoningEffort?.actual_source === "session-owned" ? reasoningEffort.actual?.trim() : null;
+  return [providerName?.trim(), model?.trim(), effort].filter(Boolean).join(" · ");
+}
+
 export function AgentStateIndicator({
   activity,
   tab,
@@ -37,6 +42,7 @@ export function AgentStateIndicator({
   onOpenTerminal,
   onRebind,
   renderIdentity,
+  identityElsewhere = false,
   showActivity = true,
   suppressLastTurn = false,
   channelLoadingLabel,
@@ -56,6 +62,8 @@ export function AgentStateIndicator({
   onOpenTerminal?: () => void;
   onRebind?: () => void;
   renderIdentity?: (label: string) => ReactNode;
+  /** The composer toolbar owns identity and Stop; this row is only the dim status strip. */
+  identityElsewhere?: boolean;
   showActivity?: boolean;
   suppressLastTurn?: boolean;
   channelLoadingLabel?: string;
@@ -83,10 +91,7 @@ export function AgentStateIndicator({
   const status = compacting ? "" : suppressLastTurn && activity.kind === "idle" ? stableMessage
     : runtimeActivityLabel(stableMessage, activity.kind, runtimeState, Date.now(), activity.lastTurnMs);
   const detail = runningTool ? activityCommand(runningTool) : rawCommandStatusLine;
-  const actualEffort = reasoningEffort?.actual_source === "session-owned"
-    ? reasoningEffort.actual?.trim()
-    : null;
-  const identity = identityLabel ?? [providerName?.trim(), model?.trim(), actualEffort].filter(Boolean).join(" · ");
+  const identity = identityLabel ?? agentIdentity(providerName, model, reasoningEffort);
   const text = [identity, status].filter(Boolean).join(" · ");
   const animated = activity.active && !background;
   // One fixed-width slot: still dots beside a resting label, moving dots while working, the clock while starting.
@@ -111,7 +116,7 @@ export function AgentStateIndicator({
 
   return (
     <div
-      className={`ct-agent-row ct-agent-row--chat flex items-center gap-2 ${className ?? ""}`}
+      className={`ct-agent-row ct-agent-row--chat flex items-center gap-2 ${identityElsewhere ? "ct-agent-row--strip " : ""}${className ?? ""}`}
       data-testid="agent-state"
       data-agent-state={activity.state}
       data-tab-activity={activity.kind}
@@ -121,14 +126,16 @@ export function AgentStateIndicator({
       aria-live="polite"
       aria-label={text ? `Agent ${text}` : "Agent idle"}
     >
-      {renderIdentity && identity ? (
+      {identityElsewhere || (renderIdentity && identity) ? (
         <>
-          <span
-            className="ct-agent-msg ct-agent-identity flex min-w-0 shrink text-sm font-medium tracking-tight"
-            style={{ fontFamily: "var(--ct-font-mono)" }}
-          >
-            {renderIdentity(identity)}
-          </span>
+          {!identityElsewhere && renderIdentity && (
+            <span
+              className="ct-agent-msg ct-agent-identity flex min-w-0 shrink text-sm font-medium tracking-tight"
+              style={{ fontFamily: "var(--ct-font-mono)" }}
+            >
+              {renderIdentity(identity)}
+            </span>
+          )}
           {dots}
           <span
             className="ct-agent-msg min-w-0 flex-1 truncate text-sm font-medium tracking-tight"

@@ -102,17 +102,12 @@
   50% { opacity: 0.45; transform: scale(0.85); }
 }
 .ct-expanded-composer__actions {
-  grid-template-columns: 1fr auto auto;
-  grid-template-rows: minmax(0, 1fr) auto;
   flex: 1 1 auto;
   min-height: 0;
 }
 .ct-expanded-composer__actions > .ct-composer-card {
-  grid-column: 1 / -1;
-  grid-row: 1;
   min-height: 0;
   max-height: 100%;
-  overflow: hidden;
   border: 1px solid var(--ct-border);
   border-radius: calc(12px * var(--ct-roundness, 1));
   background: var(--ct-bg);
@@ -122,21 +117,12 @@
 .ct-expanded-composer .ct-composer-row {
   flex: 1 1 auto;
   min-height: 0;
+  overflow: hidden;
   align-items: stretch;
   padding-inline: 12px;
 }
 .ct-expanded-composer .ct-composer-row textarea {
   max-height: 100%;
-}
-.ct-expanded-composer__actions > button { grid-row: 2; }
-.ct-expanded-composer__actions > button:first-child { grid-column: 1; justify-self: start; }
-.ct-expanded-composer__actions > button:last-child,
-.ct-expanded-composer__actions > .ct-composer-action-shell { grid-row: 2; grid-column: 3; }
-.ct-expanded-composer__schedule,
-.ct-expanded-composer__dictation {
-  grid-column: 2;
-  grid-row: 2;
-  align-self: center;
 }
 .ct-expanded-composer__close {
   display: inline-flex;
@@ -179,11 +165,48 @@
 .ct-composer-row [data-capsule-start] > .ct-capsule__plate {
   height: min(1.2em, calc(1lh - var(--ct-composer-inner-inset)));
 }
-.ct-composer-inner-actions {
-  align-self: flex-end;
-  margin-block-end: calc((var(--ct-composer-control-size) - 2 * var(--ct-composer-card-border) - var(--ct-composer-inner-control-size)) / 2);
-  padding-inline-end: var(--ct-composer-inner-inset);
+.ct-composer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 var(--ct-composer-inner-inset) var(--ct-composer-inner-inset);
 }
+.ct-composer-toolbar__start,
+.ct-composer-toolbar__end {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.ct-composer-toolbar__start { flex: 1 1 0; min-width: 0; }
+.ct-composer-toolbar__end { flex: none; }
+.ct-composer-ghost-button {
+  border: 0;
+  background: transparent;
+  color: var(--ct-muted-fg);
+  cursor: pointer;
+}
+.ct-composer-ghost-button:hover,
+.ct-composer-ghost-button:focus-visible {
+  color: var(--ct-fg);
+  background: color-mix(in srgb, var(--ct-hover) 70%, transparent);
+}
+.ct-composer-stop {
+  border-color: var(--ct-border);
+  background: var(--ct-surface);
+  color: var(--ct-fg);
+  cursor: pointer;
+}
+.ct-composer-stop:hover,
+.ct-composer-stop:focus-visible {
+  color: var(--ct-err);
+  border-color: color-mix(in srgb, var(--ct-err) 45%, transparent);
+  background: color-mix(in srgb, var(--ct-err) 12%, transparent);
+}
+.ct-composer-toolbar .ct-status-identity-wrap { align-items: center; font-size: 0.8125rem; color: var(--ct-muted-fg); }
+.ct-composer-toolbar button.ct-status-identity { border-color: transparent; background: transparent; }
+.ct-composer-toolbar button.ct-status-identity:hover,
+.ct-composer-toolbar button.ct-status-identity:focus-visible,
+.ct-composer-toolbar button.ct-status-identity[aria-expanded="true"] { background: color-mix(in srgb, var(--ct-hover) 70%, transparent); }
 .ct-composer-dock[data-composer-mode="docked"] {
   padding: 0 0.5rem var(--ct-composer-bottom-padding, calc(0.375rem + var(--ct-safe-bottom, 0px)));
 }
@@ -220,8 +243,17 @@
 }
 
 .ct-composer-readonly, .ct-composer-status { padding-inline: var(--ct-composer-gutter-x); }
+/* The strip keeps one fixed thin height in every state, so a turn starting or ending never moves the transcript. */
+.ct-composer-status .ct-agent-row--strip {
+  min-height: 1.5rem;
+  padding: 0 0.5rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid transparent;
+}
+.ct-composer-status .ct-agent-row--strip[data-tab-activity="working"] { border-bottom-color: var(--ct-border-subtle); }
+.ct-composer-status .ct-agent-row--strip .ct-agent-msg { font-size: 0.6875rem; font-weight: 400; }
+.ct-composer-status .ct-agent-row--strip[data-agent-state="working"] .ct-agent-msg { color: var(--ct-muted-fg); }
 .ct-composer-status {
-  padding-top: 6px;
   transition: padding-inline-start var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle);
 }
 .ct-chat-bottom-bar:has(.ct-composer-issue[data-active="true"]) .ct-composer-status {
