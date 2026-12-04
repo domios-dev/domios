@@ -196,3 +196,7 @@
 }
 .mc-setting-inline-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mc-setting-inline-link:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 2px; border-radius: 3px; }
+
+/* With the run state in the header, oversight is the one setting: it spans the panel. */
+.mc-board .mc-plan-settings-grid { grid-template-columns: minmax(0, 1fr); }
+.mc-plan-settings-meta { display: inline-flex; align-items: center; gap: var(--mc-space-2); }
