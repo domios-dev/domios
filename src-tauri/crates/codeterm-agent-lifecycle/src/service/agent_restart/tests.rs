@@ -137,8 +137,18 @@ fn automatic_and_manual_restart_claims_are_mutually_exclusive() {
         Err(AgentRestartError::BadRequest(message)) if message.contains("already in progress")
     ));
     drop(automatic);
+    let manual = claim_restart_attempt(&tracker, "tab-1", RestartAdmission::Standard);
+    assert!(
+        manual.is_ok(),
+        "a finished automatic recovery must not throttle the owner's Restart"
+    );
+    drop(manual);
     assert!(matches!(
         claim_restart_attempt(&tracker, "tab-1", RestartAdmission::Standard),
+        Err(AgentRestartError::RateLimited { .. })
+    ));
+    assert!(matches!(
+        claim_restart_attempt(&tracker, "tab-1", RestartAdmission::AutomaticRecovery),
         Err(AgentRestartError::RateLimited { .. })
     ));
 }
