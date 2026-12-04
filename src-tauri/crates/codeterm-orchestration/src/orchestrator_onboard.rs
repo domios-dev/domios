@@ -296,6 +296,7 @@ mod tests {
             agent_type_locked: false,
             agent_set_at: None,
             exit_suspected_at: None,
+            lost_turn: None,
             agent_booting: false,
             agent_session_id: None,
             agent_session_name: None,

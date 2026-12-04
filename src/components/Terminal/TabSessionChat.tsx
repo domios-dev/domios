@@ -34,7 +34,7 @@ import { AskRow, OutboundReportRow, type ChatTranscriptRowContext } from "./Chat
 import { MountedChatRows } from "./MountedChatRows";
 import { chatWindowRows } from "./chatWindowRowsModel";
 import { composerRunningTool, projectChatTranscriptActivity, supportsChatTranscriptActivity } from "./chatTranscriptActivity";
-import { latestFailedToolCallId as findLatestFailedToolCallId, latestTurnStopNoticeId, submitTurnContinuation } from "./chatTurnTail";
+import { latestFailedToolCallId as findLatestFailedToolCallId, latestTurnStopNoticeId, submitTurnContinuation, submitUserText } from "./chatTurnTail";
 import { CompactToolRowsProvider, LocalArtifactScope } from "@codeterm/chat-ui";
 import { createDocumentInventory } from "./chatDocuments";
 import { scheduleIdleWork, type MountedEnrichRange } from "./chatViewportEnrichment";
@@ -1110,7 +1110,8 @@ function TabSessionChatBody({
       {tab && !signInState && <AccountTransitionActions tab={tab} />}
       <ChatTabRecovery tabId={tabId} tab={tab} activity={composerActivity} restartable={!showRemoteState && (!readOnly || isConciergeTab(tab)) && !launchedFailure}
         composerError={composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}
-        bindingSessionId={sessionBindingSurface.rebindSessionId} heldElsewhere={unownedHeld} lastMessage={allMessages[allMessages.length - 1]} />
+        bindingSessionId={sessionBindingSurface.rebindSessionId} heldElsewhere={unownedHeld} messages={allMessages} providerName={provider?.displayName ?? "The agent"}
+        onResend={readOnly ? undefined : text => submitUserText(tabId, text, followSentMessage, addOptimistic, observeChatSendStatus, showComposerError)} />
       {uploadStatus}
       <RecoveryDock />
       <ComposerBackgroundWorkProvider tabId={tabId} messages={allMessages}>

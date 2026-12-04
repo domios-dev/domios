@@ -131,6 +131,9 @@ impl ServiceContext {
             binding,
             interrupted,
         } = lost;
+        if let Some(forced) = crate::service::recovery_fault::take(tab_id) {
+            return Err(format!("Automatic restart failed: {forced}"));
+        }
         match self.lifecycle_port().agent_restart(tab_id, false, 0) {
             Ok(result)
                 if result.agent_ready

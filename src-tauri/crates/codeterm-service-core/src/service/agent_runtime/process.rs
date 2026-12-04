@@ -13,6 +13,7 @@ use tokio::{io::AsyncReadExt, sync::watch};
 
 pub struct Process {
     pub client: Client,
+    pub(in crate::service) pid: Option<u32>,
     pub(super) binary_fingerprint: Option<codeterm_plugin::model_catalog::BinaryFingerprint>,
     pub ended: watch::Receiver<Option<RuntimeFailure>>,
     stop: watch::Sender<Option<bool>>,
@@ -47,6 +48,7 @@ impl Process {
             ended: exit,
             stop,
             boundary: None,
+            pid: None,
             session_baseline: parking_lot::Mutex::new(HashSet::new()),
             first_turn_started: AtomicBool::new(false),
             tracked_os_background: parking_lot::Mutex::new(HashMap::new()),
@@ -523,6 +525,7 @@ pub(super) fn spawn(
         ended: exit,
         stop,
         boundary: Some(boundary),
+        pid: Some(pid),
         session_baseline: parking_lot::Mutex::new(HashSet::new()),
         first_turn_started: AtomicBool::new(false),
         tracked_os_background: parking_lot::Mutex::new(HashMap::new()),

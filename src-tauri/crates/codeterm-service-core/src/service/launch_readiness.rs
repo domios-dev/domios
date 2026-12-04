@@ -1096,7 +1096,7 @@ impl ServiceContext {
         );
     }
 
-    fn notify_recovery_failure_if_needed(
+    pub(crate) fn notify_recovery_failure_if_needed(
         &self,
         tab_id: &str,
         attempt_id: &str,

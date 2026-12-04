@@ -196,6 +196,10 @@ pub(super) fn reader_finished(svc: &ServiceContext, pty_id: &str) {
         .lifecycle_port()
         .recover_exited_provider_after_launch_exit(&attempt)
     {
+        if let crate::service::agent_lifecycle::RestartAttemptError::Failed { reason, .. } = &error
+        {
+            svc.notify_recovery_failure_if_needed(&attempt.tab_id, &attempt.pty_id, Some(reason));
+        }
         log::warn!(
             "[direct-launch] exit recovery refused tab={} pty={}: {error:?}",
             attempt.tab_id,
