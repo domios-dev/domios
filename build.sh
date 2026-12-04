@@ -40,6 +40,8 @@ dev_build_phase() {
   [ -n "$timestamp" ] || timestamp="$(node -p 'Date.now()/1000')"
   printf '[dev-phase] time=%s pid=%s phase=%s\n' "$timestamp" "${BASHPID:-$$}" "$1" >&2
 }
+source scripts/build-caller-guard.sh
+ct_refuse_worker_rust_compile "$CMD" || exit $?
 dev_build_phase startup.begin
 if [ "$CMD" = dev-back ]; then
   export DEV_FRONT_EXTERNAL=1
