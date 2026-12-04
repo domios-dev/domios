@@ -613,6 +613,8 @@ pub struct GeneralAgentConfig {
     /// False until the user confirms a provider on the first-run picker.
     #[serde(default = "default_first_run_complete_for_deserialize")]
     pub first_run_complete: bool,
+    /// The General agent's name, shown as its tab title. Blank falls back to "Domios".
+    pub name: String,
 }
 
 fn default_first_run_complete_for_deserialize() -> bool {
@@ -631,6 +633,7 @@ impl Default for GeneralAgentConfig {
             max_restart_attempts: 5,
             restart_delay_s: 5,
             first_run_complete: false,
+            name: "Domios".to_string(),
         }
     }
 }

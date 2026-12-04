@@ -55,14 +55,25 @@ pub use team_membership::{
 pub(crate) use watchdog::WatchdogEvent;
 pub use workspace::{
     apply_general_chat_view_default, default_chat_view_for_provider, ensure_general_workspace,
-    ensure_general_workspace_with_evictions, general_workspace_id,
+    ensure_general_workspace_named, ensure_general_workspace_with_evictions, general_workspace_id,
 };
 
 pub const GENERAL_ALIAS: &str = "general";
 /// Second alias for the GA tab — `domios tab ... main` resolves to it too.
 pub const MAIN_ALIAS: &str = "main";
 pub const GENERAL_WORKSPACE_NAME: &str = "General";
-pub const GENERAL_TAB_TITLE: &str = "Main";
+/// The General agent's name when the owner has not chosen one; it is the General tab's title.
+pub const DEFAULT_GENERAL_NAME: &str = "Domios";
+
+/// The General tab's title for a configured name: the trimmed name, or the default when it is blank.
+pub fn general_tab_title(configured: &str) -> &str {
+    let name = configured.trim();
+    if name.is_empty() {
+        DEFAULT_GENERAL_NAME
+    } else {
+        name
+    }
+}
 
 /// Get the General Agent workspace directory.
 /// `~/.domios/general/` (or `~/.domios-dev/general/` for dev builds).

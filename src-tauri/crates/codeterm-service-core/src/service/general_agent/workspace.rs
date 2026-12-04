@@ -1,6 +1,9 @@
 //! General workspace + tab setup in [`MultiplexerState`].
 
-use super::{general_dir, GENERAL_ALIAS, GENERAL_TAB_TITLE, GENERAL_WORKSPACE_NAME, MAIN_ALIAS};
+use super::{
+    general_dir, general_tab_title, DEFAULT_GENERAL_NAME, GENERAL_ALIAS, GENERAL_WORKSPACE_NAME,
+    MAIN_ALIAS,
+};
 use crate::agent::registry::AgentRegistry;
 use crate::service::spawn::{should_default_agent_tab_to_chat, TabVisibility};
 
@@ -52,15 +55,26 @@ pub fn ensure_general_workspace(
     mux: &mut crate::multiplexer::state::MultiplexerState,
     default_chat_view: bool,
 ) -> usize {
-    ensure_general_workspace_with_evictions(mux, default_chat_view).0
+    ensure_general_workspace_named(mux, default_chat_view, DEFAULT_GENERAL_NAME)
+}
+
+/// Ensure the General workspace with the configured name as the General tab's title. Any other title,
+/// including the old fixed "Main", is replaced by it on start.
+pub fn ensure_general_workspace_named(
+    mux: &mut crate::multiplexer::state::MultiplexerState,
+    default_chat_view: bool,
+    name: &str,
+) -> usize {
+    ensure_general_workspace_with_evictions(mux, default_chat_view, name).0
 }
 
 /// Ensure the General workspace and return tabs evicted from closed history.
 pub fn ensure_general_workspace_with_evictions(
     mux: &mut crate::multiplexer::state::MultiplexerState,
     default_chat_view: bool,
+    name: &str,
 ) -> (usize, Vec<String>) {
-    let closed = ensure_general_workspace_inner(mux, default_chat_view);
+    let closed = ensure_general_workspace_inner(mux, default_chat_view, name);
     let evicted = mux
         .take_closed_history_batch()
         .map(|batch| batch.persist_on_blocking_thread_collect_evicted())
@@ -71,8 +85,9 @@ pub fn ensure_general_workspace_with_evictions(
 pub(super) fn ensure_general_workspace_without_persist(
     mux: &mut crate::multiplexer::state::MultiplexerState,
     default_chat_view: bool,
+    name: &str,
 ) -> usize {
-    ensure_general_workspace_inner(mux, default_chat_view)
+    ensure_general_workspace_inner(mux, default_chat_view, name)
 }
 
 /// Only a visible tab that already is the General (kind-stamped or
@@ -96,8 +111,10 @@ fn claimable_general_tab(
 fn ensure_general_workspace_inner(
     mux: &mut crate::multiplexer::state::MultiplexerState,
     default_chat_view: bool,
+    name: &str,
 ) -> usize {
     let general_cwd = general_dir().to_string_lossy().to_string();
+    let title = general_tab_title(name);
 
     let protected_ws: Vec<_> = mux
         .list_workspaces()
@@ -140,7 +157,7 @@ fn ensure_general_workspace_inner(
         let tab_id = claimable_general_tab(mux, &protected_ws[0].tab_ids).or_else(|| {
             match mux.create_tab(&ws_id) {
                 Ok(tab_id) => {
-                    let _ = mux.rename_tab(&tab_id, GENERAL_TAB_TITLE);
+                    let _ = mux.rename_tab(&tab_id, title);
                     let _ = mux.set_active_workspace(&ws_id);
                     let _ = mux.set_focused_tab(&tab_id);
                     log::info!(
@@ -158,7 +175,7 @@ fn ensure_general_workspace_inner(
         });
         if let Some(pid) = tab_id {
             let pid = pid.clone();
-            let _ = mux.rename_tab(&pid, GENERAL_TAB_TITLE);
+            let _ = mux.rename_tab(&pid, title);
             if let Some(tab) = mux.get_tab_mut(&pid) {
                 tab.protected = true;
                 tab.team_id = None;
@@ -197,7 +214,7 @@ fn ensure_general_workspace_inner(
 
     match mux.create_tab(&ws_info.id) {
         Ok(tab_id) => {
-            let _ = mux.rename_tab(&tab_id, GENERAL_TAB_TITLE);
+            let _ = mux.rename_tab(&tab_id, title);
             if let Some(tab) = mux.get_tab_mut(&tab_id) {
                 tab.protected = true;
                 tab.team_id = None;
@@ -226,7 +243,7 @@ fn ensure_general_workspace_inner(
 #[cfg(test)]
 mod tests {
     use crate::multiplexer::state::MultiplexerState;
-    use crate::service::general_agent::{GENERAL_TAB_TITLE, GENERAL_WORKSPACE_NAME};
+    use crate::service::general_agent::{DEFAULT_GENERAL_NAME, GENERAL_WORKSPACE_NAME};
 
     fn general_tab_chat_view(mux: &MultiplexerState) -> bool {
         let ws = mux
@@ -246,6 +263,33 @@ mod tests {
         let tab = mux.get_tab(&tab_id).expect("General Tab");
         assert_eq!(tab.provisioned_cwd, tab.cwd);
         assert!(tab.provisioned_cwd.is_some());
+    }
+
+    #[test]
+    fn general_tab_title_uses_the_trimmed_name_or_the_default() {
+        use crate::service::general_agent::general_tab_title;
+        assert_eq!(general_tab_title("Rollo"), "Rollo");
+        assert_eq!(general_tab_title("  Rollo  "), "Rollo");
+        assert_eq!(general_tab_title(""), DEFAULT_GENERAL_NAME);
+        assert_eq!(general_tab_title("   "), DEFAULT_GENERAL_NAME);
+        assert_eq!(DEFAULT_GENERAL_NAME, "Domios");
+    }
+
+    #[test]
+    fn existing_main_title_migrates_to_the_configured_name_on_start() {
+        let mut mux = MultiplexerState::empty();
+        super::ensure_general_workspace(&mut mux, false);
+        let general = mux
+            .resolve_tab_id(crate::service::general_agent::GENERAL_ALIAS)
+            .expect("General alias");
+        let _ = mux.rename_tab(&general, "Main");
+
+        super::ensure_general_workspace_named(&mut mux, false, "Rollo");
+
+        let general = mux
+            .resolve_tab_id(crate::service::general_agent::GENERAL_ALIAS)
+            .expect("General alias");
+        assert_eq!(mux.get_tab(&general).expect("General Tab").title, "Rollo");
     }
 
     #[test]
@@ -287,7 +331,7 @@ mod tests {
             .clone();
         let tab_id = ws.tab_ids.first().expect("general Tab");
         let tab = mux.get_tab(tab_id).expect("tab");
-        assert_eq!(tab.title, GENERAL_TAB_TITLE);
+        assert_eq!(tab.title, DEFAULT_GENERAL_NAME);
         assert!(tab.chat_view);
         assert_general_cwd_is_provisioned(&mux);
     }
@@ -308,7 +352,7 @@ mod tests {
             .clone();
         assert_eq!(ws.tab_ids.len(), 1);
         let tab = mux.get_tab(&ws.tab_ids[0]).expect("tab");
-        assert_eq!(tab.title, GENERAL_TAB_TITLE);
+        assert_eq!(tab.title, DEFAULT_GENERAL_NAME);
         assert!(tab.protected);
         assert!(tab.chat_view);
     }
@@ -328,7 +372,7 @@ mod tests {
             .expect("General alias");
         assert_ne!(general, installer);
         let general_tab = mux.get_tab(&general).expect("General Tab");
-        assert_eq!(general_tab.title, GENERAL_TAB_TITLE);
+        assert_eq!(general_tab.title, DEFAULT_GENERAL_NAME);
         assert!(crate::service::general_agent::identity::is_general_agent(
             general_tab
         ));
@@ -378,7 +422,7 @@ mod tests {
             .expect("General alias");
         assert_ne!(general_tab_id, service_tab_id);
         let general_tab = mux.get_tab(&general_tab_id).expect("General Tab");
-        assert_eq!(general_tab.title, GENERAL_TAB_TITLE);
+        assert_eq!(general_tab.title, DEFAULT_GENERAL_NAME);
         assert!(!general_tab.hidden);
         assert!(general_tab.show_in_tabbar);
         let service_tab = mux.get_tab(&service_tab_id).expect("service Tab remains");
@@ -436,7 +480,7 @@ mod tests {
             .expect("General alias");
         assert_eq!(general, first_run);
         let tab = mux.get_tab(&general).expect("reclaimed General Tab");
-        assert_eq!(tab.title, GENERAL_TAB_TITLE);
+        assert_eq!(tab.title, DEFAULT_GENERAL_NAME);
         assert_eq!(tab.tab_type, crate::multiplexer::types::TabType::Terminal);
         assert!(tab.description.is_none());
         assert!(!tab.skip_snapshot);

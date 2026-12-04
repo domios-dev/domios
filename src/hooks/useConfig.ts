@@ -88,6 +88,7 @@ export function defaultConfig(): AppConfig {
       max_restart_attempts: 3,
       restart_delay_s: 60,
       first_run_complete: false,
+      name: "Domios",
     },
     memory: {
       backend: "sqlite", workers_per_provider: 3, dreaming_timeout_seconds: 1800, librarian_enabled: true,
