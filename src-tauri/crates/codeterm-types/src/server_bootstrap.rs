@@ -17,6 +17,9 @@ pub struct CliResourceHint {
     pub cli_sha256: String,
 }
 pub const BOOTSTRAP_ATTACH_UNAVAILABLE_EXIT_CODE: i32 = 4;
+/// Present in the instance data directory while a server swap replaces the running server; clients
+/// then wait for its removal instead of launching a server of their own.
+pub const SERVER_UPDATE_PENDING_FILE: &str = "server-update.pending";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -258,11 +258,36 @@ impl HelperFailure {
     }
 }
 
+/// A start failure the server side can outgrow, so the window waits for it instead of stopping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TransientStart {
+    HelperMissing,
+    ConnectionRefused,
+    ServerRestarting,
+    ServerUpdating,
+    Deadline,
+}
+
+impl HelperFailure {
+    fn transience(&self) -> Option<TransientStart> {
+        match self {
+            Self::Exit {
+                code: Some(codeterm_types::server_bootstrap::BOOTSTRAP_ATTACH_UNAVAILABLE_EXIT_CODE),
+                ..
+            } => Some(TransientStart::ConnectionRefused),
+            Self::Exit { code: Some(3), .. } => Some(TransientStart::ServerRestarting),
+            Self::Deadline { .. } => Some(TransientStart::Deadline),
+            Self::PreDispatch(_) | Self::Exit { .. } | Self::Io { .. } => None,
+        }
+    }
+}
+
 /// Why the client could not attach to a server, kept typed so the window can tell a stated refusal apart.
 #[derive(Debug)]
 pub(crate) struct ClientStartupFailure {
     message: String,
     retryable: bool,
+    transient: Option<TransientStart>,
 }
 
 impl ClientStartupFailure {
@@ -277,6 +302,7 @@ impl ClientStartupFailure {
                     ..
                 }
             ),
+            transient: error.transience(),
         }
     }
 
@@ -288,19 +314,30 @@ impl ClientStartupFailure {
         self.retryable
     }
 
+    pub(crate) fn transient(&self) -> Option<TransientStart> {
+        self.transient
+    }
+
+    /// A local fact (a missing helper, a pending server swap) outranks the helper's own report.
+    pub(in crate::host_ports) fn with_transient(mut self, cause: TransientStart) -> Self {
+        self.transient = Some(cause);
+        self
+    }
+
     pub(super) fn native_connection(error: io::Error) -> Self {
-        let retryable = matches!(
-            error.kind(),
+        let transient = match error.kind() {
             io::ErrorKind::NotFound
-                | io::ErrorKind::ConnectionRefused
-                | io::ErrorKind::ConnectionReset
-                | io::ErrorKind::BrokenPipe
-                | io::ErrorKind::UnexpectedEof
-                | io::ErrorKind::TimedOut
-        );
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof => Some(TransientStart::ConnectionRefused),
+            io::ErrorKind::TimedOut => Some(TransientStart::Deadline),
+            _ => None,
+        };
         Self {
             message: error.to_string(),
-            retryable,
+            retryable: transient.is_some(),
+            transient,
         }
     }
 
@@ -309,6 +346,7 @@ impl ClientStartupFailure {
             message: error.to_string(),
             retryable: error.allows_initial_server_launch()
                 || matches!(error, HelperFailure::Deadline { .. }),
+            transient: error.transience(),
         }
     }
 }
@@ -318,6 +356,7 @@ impl From<String> for ClientStartupFailure {
         Self {
             message,
             retryable: false,
+            transient: None,
         }
     }
 }

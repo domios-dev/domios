@@ -2,9 +2,13 @@ use super::*;
 
 #[test]
 fn fallback_actions_match_supported_states() {
-    let reconnecting = brand_fallback_page(BrandFallback::Reconnecting);
-    assert!(reconnecting.contains("domios-shell://retry"));
-    assert!(reconnecting.contains("domios-shell://close"));
+    for kind in [BrandFallback::Reconnecting, BrandFallback::ServerUpdating] {
+        let reconnecting = brand_fallback_page(kind);
+        assert!(reconnecting.contains(r#"role="status""#));
+        assert!(reconnecting.contains("domios-shell://retry"));
+        assert!(reconnecting.contains("domios-shell://close"));
+        assert!(!reconnecting.contains("setInterval"));
+    }
     let missing = brand_fallback_page(BrandFallback::InterfaceMissing);
     assert!(!missing.contains("<script"));
     assert!(!missing.contains("domios-shell://"));

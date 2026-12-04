@@ -52,6 +52,11 @@ impl FailureCode {
         }
     }
 
+    /// The server said no for a reason another attempt cannot change (instance, provenance, authority).
+    pub(super) fn stated_refusal(self) -> bool {
+        matches!(self, Self::StartupRefused | Self::ServerAttachmentRefused)
+    }
+
     pub(super) fn recoverable(self) -> bool {
         !matches!(
             self,
@@ -122,6 +127,7 @@ mod tests;
 pub(super) struct FrontendFailure {
     pub(super) code: FailureCode,
     pub(super) reason: String,
+    pub(super) transient: Option<crate::host_ports::native_client::TransientStart>,
 }
 
 impl FrontendFailure {
@@ -129,7 +135,16 @@ impl FrontendFailure {
         Self {
             code,
             reason: reason.into(),
+            transient: None,
         }
+    }
+
+    pub(super) fn with_transient(
+        mut self,
+        cause: Option<crate::host_ports::native_client::TransientStart>,
+    ) -> Self {
+        self.transient = cause;
+        self
     }
 }
 

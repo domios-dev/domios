@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -111,23 +111,46 @@ async function stop(target, ready) {
   } finally { watcher.cancel(); }
 }
 
+// Held from stop until start so the retained window waits for the new server instead of racing to launch
+// one; only the owner's explicit Retry launches while it exists.
+export const UPDATE_MARKER = 'server-update.pending';
+
+export function holdUpdate(data) {
+  writeFileSync(path.join(data, UPDATE_MARKER), '');
+}
+
+export function releaseUpdate(data) {
+  rmSync(path.join(data, UPDATE_MARKER), { force: true });
+}
+
 async function main() {
   const [operation, recordFile, data, portText, receipt] = process.argv.slice(2);
   const target = selected(recordFile, data, Number(portText));
   if (operation === 'inspect') {
     writeFileSync(receipt, JSON.stringify(await inspect(target)));
   } else if (operation === 'stop') {
-    await stop(target, JSON.parse(readFileSync(receipt, 'utf8')));
+    holdUpdate(data);
+    try {
+      await stop(target, JSON.parse(readFileSync(receipt, 'utf8')));
+    } catch (error) {
+      releaseUpdate(data);
+      throw error;
+    }
     console.log('DEV server required cleanup and pinned exit confirmed; client and watchers retained.');
   } else if (operation === 'start') {
-    const frames = await helper(target.executable, 'launch', {
-      instance: { kind: 'development', instance: target.record.instance.name || null, port: target.port },
-      resources: target.resources, probe_sink: null,
-    }).done;
-    if (frames.length !== 1 || frames[0].challenge !== '') throw Error('DEV launch reply mismatch');
-    validateReady(frames[0].ready, target);
-    const ready = await inspect(target);
-    console.log(`DEV server READY build=${ready.build} pid=${ready.process.pid} epoch=${ready.epoch}`);
+    try {
+      const frames = await helper(target.executable, 'launch', {
+        instance: { kind: 'development', instance: target.record.instance.name || null, port: target.port },
+        resources: target.resources, probe_sink: null,
+      }).done;
+      if (frames.length !== 1 || frames[0].challenge !== '') throw Error('DEV launch reply mismatch');
+      validateReady(frames[0].ready, target);
+      const ready = await inspect(target);
+      console.log(`DEV server READY build=${ready.build} pid=${ready.process.pid} epoch=${ready.epoch}`);
+    } finally {
+      // Removing the marker is the swap's completion signal: the waiting window reattaches on this event.
+      releaseUpdate(data);
+    }
   } else throw Error('Expected inspect, stop, or start');
 }
 

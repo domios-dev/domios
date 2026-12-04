@@ -199,7 +199,7 @@ pub fn run(
                             {
                                 startup::frontend_shell::show_start_failure(
                                     &window,
-                                    if error.retryable() {
+                                    if error.retryable() || error.transient().is_some() {
                                         startup::frontend_shell::FailureCode::ServerAttachmentFailed
                                     } else {
                                         startup::frontend_shell::FailureCode::ServerAttachmentRefused

@@ -20,19 +20,22 @@ fn recovery_document(
 async fn reinitialize_client(
     app: codeterm_client_shell::app_runtime::AppHandle,
     recreate: bool,
+    manual: bool,
 ) -> Result<(), FrontendFailure> {
-    let initialized = crate::host_ports::native_client::retry_initialize_client(app.clone())
-        .await
-        .map_err(|error| {
-            FrontendFailure::new(
-                if error.retryable() {
-                    FailureCode::ClientRetryFailed
-                } else {
-                    FailureCode::ClientRetryRefused
-                },
-                error.message(),
-            )
-        })?;
+    let initialized =
+        crate::host_ports::native_client::retry_initialize_client(app.clone(), manual)
+            .await
+            .map_err(|error| {
+                FrontendFailure::new(
+                    if error.retryable() {
+                        FailureCode::ClientRetryFailed
+                    } else {
+                        FailureCode::ClientRetryRefused
+                    },
+                    error.message(),
+                )
+                .with_transient(error.transient())
+            })?;
     if let crate::host_ports::native_client::NativeClientStatus::NativeHostUnavailable {
         message,
         retryable,
@@ -45,6 +48,10 @@ async fn reinitialize_client(
                 FailureCode::ClientRetryRefused
             },
             message,
+        )
+        .with_transient(
+            retryable
+                .then_some(crate::host_ports::native_client::TransientStart::ConnectionRefused),
         ));
     }
     recover_attachment(app, &initialized.ready, recreate)
@@ -57,50 +64,29 @@ async fn reinitialize_client(
         })
 }
 
+/// The owner's Retry: always a new, visible attempt (see `reconnect::retry_now`).
 pub(crate) fn retry(app: &codeterm_client_shell::app_runtime::AppHandle) {
-    cancel_recovery(app);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let result = async {
-            reconnect::cancel_and_wait(&app).await.map_err(|reason| {
-                FrontendFailure::new(FailureCode::RetryCancellationFailed, reason)
-            })?;
-            reconnect::reset(&app);
-            run_on_main_thread(app.clone(), |handle| surfaces::show_reconnecting(&handle))
-                .await
-                .map_err(|reason| {
-                    FrontendFailure::new(FailureCode::RecoveryNavigationFailed, reason)
-                })?;
-            retry_once(app.clone(), false).await
-        }
-        .await;
-        if let Err(error) = result {
-            if let Some(window) = app
-                .get_webview_window("starting")
-                .or_else(|| app.get_webview_window("main"))
-            {
-                show_start_failure(&window, error.code, &error.reason);
-            }
-        }
-    });
+    reconnect::retry_now(app);
 }
 
+/// `manual` marks the owner's Retry, the only attempt that may launch during a pending server swap.
 pub(super) async fn retry_once(
     app: codeterm_client_shell::app_runtime::AppHandle,
     full_bootstrap: bool,
+    manual: bool,
 ) -> Result<(), FrontendFailure> {
     if full_bootstrap {
-        return reinitialize_client(app, true).await;
+        return reinitialize_client(app, true, manual).await;
     }
     let attachment = app
         .try_state::<ServerApiAttachmentSlot>()
         .and_then(|slot| slot.current());
     let Some(attachment) = attachment else {
-        return reinitialize_client(app, false).await;
+        return reinitialize_client(app, false, manual).await;
     };
     let Some(window) = app.get_webview_window("main") else {
         drop(attachment);
-        return reinitialize_client(app, false).await;
+        return reinitialize_client(app, false, manual).await;
     };
     let initial_failed = {
         let supervisor = app.state::<ShellSupervisor>();
@@ -110,7 +96,7 @@ pub(super) async fn retry_once(
     };
     if initial_failed {
         drop(attachment);
-        return reinitialize_client(app, true).await;
+        return reinitialize_client(app, true, manual).await;
     }
     let identity = attachment.identity().clone();
     let server_epoch = attachment.epoch().to_owned();
@@ -118,13 +104,13 @@ pub(super) async fn retry_once(
     drop(attachment);
     let target = frontend_url(&app, &origin).await;
     if !same_server_attachment(&app, &identity, &server_epoch) {
-        return reinitialize_client(app, true).await;
+        return reinitialize_client(app, true, manual).await;
     }
     match target {
         Ok(url) => navigate_frontend(&app, &window, url)
             .map_err(|reason| FrontendFailure::new(FailureCode::RetryNavigationFailed, reason)),
         Err(error) if !error.code.recoverable() => Err(error),
-        Err(_) => reinitialize_client(app, false).await,
+        Err(_) => reinitialize_client(app, false, manual).await,
     }
 }
 
