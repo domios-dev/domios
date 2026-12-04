@@ -396,6 +396,13 @@ impl ExitRecoveryExt for ServiceContext {
             }
             crate::service::boot_wait::notify_boot_changed();
             self.emit_state_changed(MuxEmitCause::AgentRestart);
+            if let Some(session_id) = snap.session_id.as_deref() {
+                self.restore_exited_chat_after_failed_relaunch(
+                    &snap.tab_id,
+                    &snap.provider,
+                    session_id,
+                );
+            }
             crate::service::task_files::release_tab(self, &snap.tab_id);
             return Err(RestartAttemptError::Failed {
                 outcome,

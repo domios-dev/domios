@@ -104,7 +104,32 @@ pub(super) fn spawn_backend_pty(
         }
     };
 
+    if direct.is_some() {
+        watch_direct_exit(svc, &pty_id);
+    }
+
     Ok(BackendPty { id: pty_id, reader })
+}
+
+/// A console can withhold the reader's EOF long after its provider died, so the child's
+/// own exit also drives recovery; whichever reports first takes the armed launch.
+fn watch_direct_exit(svc: &ServiceContext, pty_id: &str) -> Option<std::thread::JoinHandle<()>> {
+    let exit = svc.pty.lock().get_session(pty_id)?.child_exit.clone();
+    let (svc, pty_id) = (svc.clone(), pty_id.to_owned());
+    Some(std::thread::spawn(move || {
+        exit.wait_resolved(std::time::Duration::MAX);
+        // An intentional kill removes the session first; an unobservable exit waits for EOF.
+        let session = svc.pty.lock().get_session(&pty_id);
+        let exited = session.is_some_and(|session| {
+            session
+                .child
+                .lock()
+                .is_ok_and(|mut child| matches!(child.try_wait(), Ok(Some(_))))
+        });
+        if exited {
+            reader_finished(&svc, &pty_id);
+        }
+    }))
 }
 
 static DIRECT_LAUNCHES: std::sync::LazyLock<
