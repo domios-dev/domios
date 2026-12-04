@@ -13,7 +13,6 @@ use super::app_server::{
 use super::backend::{start_backend_for_app, ManagedBackend};
 use super::builtin_apps;
 use super::core_apps;
-use super::deep_link::emit_app_focus;
 use super::paths::AppsPaths;
 use super::plugin_apps;
 use super::scope;
@@ -936,14 +935,12 @@ impl WorkspaceAppsRegistry {
                 if let Some(moved) =
                     self.reuse_or_move_singleton_builtin(svc, desc.id, &saved.slug, &target)
                 {
-                    emit_app_focus(svc, &moved);
                     return Ok(moved);
                 }
             }
         }
         if let Some(mut running) = self.running_instance(&saved.slug, &target.scope) {
             refresh_controller_title(svc, &mut running);
-            emit_app_focus(svc, &running);
             return Ok(running);
         }
         let backend_spec = saved

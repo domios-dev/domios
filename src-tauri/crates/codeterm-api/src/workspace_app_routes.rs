@@ -386,6 +386,14 @@ async fn list_apps(
     .await
 }
 
+#[derive(Deserialize)]
+struct LaunchAppBody {
+    #[serde(flatten)]
+    request: LaunchWorkspaceAppRequest,
+    #[serde(default)]
+    reveal: bool,
+}
+
 async fn open_app(
     State(state): State<AppState>,
     Extension(caller): Extension<CallerIdentity>,
@@ -396,8 +404,11 @@ async fn open_app(
     let svc = state.svc.clone();
     let api_port = state.api_port;
     run_blocking(move || {
-        svc.workspace_apps()
-            .open(&svc, tab_id.as_deref(), req, api_port)
+        let instance = svc
+            .workspace_apps()
+            .open(&svc, tab_id.as_deref(), req, api_port)?;
+        codeterm_service_core::service::workspace_apps::deep_link::emit_app_focus(&svc, &instance);
+        Ok(instance)
     })
     .await
 }
@@ -406,14 +417,21 @@ async fn launch_app(
     State(state): State<AppState>,
     Extension(caller): Extension<CallerIdentity>,
     headers: HeaderMap,
-    Json(req): Json<LaunchWorkspaceAppRequest>,
+    Json(body): Json<LaunchAppBody>,
 ) -> RouteResult {
     let tab_id = caller_tab_id(&caller, &headers)?;
     let svc = state.svc.clone();
     let api_port = state.api_port;
     run_blocking(move || {
-        svc.workspace_apps()
-            .launch(&svc, tab_id.as_deref(), req, api_port)
+        let instance =
+            svc.workspace_apps()
+                .launch(&svc, tab_id.as_deref(), body.request, api_port)?;
+        if body.reveal {
+            codeterm_service_core::service::workspace_apps::deep_link::emit_app_focus(
+                &svc, &instance,
+            );
+        }
+        Ok(instance)
     })
     .await
 }
