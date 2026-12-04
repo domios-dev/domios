@@ -226,8 +226,9 @@ fn direct_provider_death_is_recovered_without_any_reader_eof() {
     let (pty_id, session) = svc.pty.lock().register_session(None, built);
     {
         let mut mux = svc.mux.write();
+        // Exit recovery resolves the Tab through the mux's PTY index, as a real launch link does.
+        mux.link_pty(&tab_id, pty_id.clone());
         let tab = mux.get_tab_mut(&tab_id).unwrap();
-        tab.pty_id = Some(pty_id.clone());
         tab.agent_session_id = Some("own-session".into());
         tab.session_binding_nonce = Some("own-nonce".into());
         tab.reported_session_binding_nonce = Some("own-nonce".into());
@@ -249,7 +250,8 @@ fn direct_provider_death_is_recovered_without_any_reader_eof() {
     assert!(!DIRECT_LAUNCHES.lock().contains_key(&pty_id));
     let mux = svc.mux.read();
     let tab = mux.get_tab(&tab_id).unwrap();
-    assert_eq!(tab.agent_type.as_deref(), Some("fixture-provider"));
+    // The confirmed exit retires the live identity and keeps the exited session resumable.
+    assert_eq!(tab.agent_type, None);
     assert_eq!(
         tab.restorable_launch
             .exited_chat_binding

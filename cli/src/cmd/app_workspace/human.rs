@@ -15,6 +15,15 @@ fn dir_from_instance(value: &Value) -> Option<&str> {
     str_field(value, "dir")
 }
 
+fn forked_from_line(value: &Value) -> Option<String> {
+    let forked = value.get("forked_from").filter(|v| v.is_object())?;
+    let orig_slug = str_field(forked, "slug")?;
+    let rev = forked.get("revision").and_then(Value::as_u64).unwrap_or(1);
+    let moved = forked.get("upstream_updated").and_then(Value::as_bool) == Some(true);
+    let note = if moved { " (upstream updated)" } else { "" };
+    Some(format!("forked_from: {orig_slug}@r{rev}{note}"))
+}
+
 fn url_from_instance(value: &Value) -> Option<&str> {
     value
         .get("source")
@@ -113,14 +122,7 @@ pub(super) fn instance_summary_lines(value: &Value) -> Vec<String> {
     if let Some(skill) = str_field(value, "skill") {
         lines.push(format!("skill: {skill}"));
     }
-    if let Some(forked) = value.get("forked_from").filter(|v| v.is_object()) {
-        if let Some(orig_slug) = str_field(forked, "slug") {
-            let rev = forked.get("revision").and_then(Value::as_u64).unwrap_or(1);
-            let moved = forked.get("upstream_updated").and_then(Value::as_bool) == Some(true);
-            let note = if moved { " (upstream updated)" } else { "" };
-            lines.push(format!("forked_from: {orig_slug}@r{rev}{note}"));
-        }
-    }
+    lines.extend(forked_from_line(value));
     if let Some(dir) = dir_from_instance(value) {
         lines.push(format!("dir: {dir}"));
     } else if let Some(url) = url_from_instance(value) {
@@ -343,12 +345,7 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
                     str_field(saved, "title").unwrap_or("-")
                 ));
                 lines.push(format!("scope: {}", format_scope(saved.get("scope"))));
-                if let Some(forked) = saved.get("forked_from").filter(|v| v.is_object()) {
-                    if let Some(orig) = str_field(forked, "slug") {
-                        let rev = forked.get("revision").and_then(Value::as_u64).unwrap_or(1);
-                        lines.push(format!("forked_from: {orig}@r{rev}"));
-                    }
-                }
+                lines.extend(forked_from_line(saved));
             }
             if let Some(dir) = str_field(value, "dir") {
                 lines.push(format!("dir: {dir}"));
