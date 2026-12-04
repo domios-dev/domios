@@ -195,6 +195,50 @@ fn reuse_decision_matches_exact_slug_and_scope_only() {
 }
 
 #[test]
+fn reuse_is_independent_of_saved_app_kind_and_exact_in_scope() {
+    let scopes = [
+        AppScope::General,
+        AppScope::Team {
+            team_id: "team".into(),
+        },
+        AppScope::Tab {
+            tab_id: "tab".into(),
+        },
+    ];
+    for slug in ["core-canvas", "saved-directory", "managed-backend"] {
+        let active: Vec<_> = scopes
+            .iter()
+            .enumerate()
+            .map(|(index, scope)| ActiveAppCandidate {
+                app_id: format!("{slug}-{index}"),
+                slug: Some(slug.into()),
+                scope: scope.clone(),
+            })
+            .collect();
+        for (index, scope) in scopes.iter().enumerate() {
+            assert_eq!(
+                select_reusable_instance(&active, slug, scope),
+                Some(format!("{slug}-{index}"))
+            );
+        }
+        assert_eq!(
+            select_reusable_instance(
+                &active,
+                slug,
+                &AppScope::Tab {
+                    tab_id: "other".into()
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            select_reusable_instance(&[], slug, &AppScope::General),
+            None
+        );
+    }
+}
+
+#[test]
 fn validates_opens_object_kinds_and_link_payloads() {
     assert_eq!(
         validate_opens(&[
