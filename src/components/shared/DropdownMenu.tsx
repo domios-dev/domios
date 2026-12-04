@@ -4,8 +4,8 @@ import type { ComponentProps } from "react";
 import { AnchoredPopover, type AnchoredPopoverProps } from "./AnchoredPopover";
 import { groupOptionsByLabel } from "../../lib/optionGroups";
 import { useBackDismissal } from "../../lib/backDismissal";
+import { DROPDOWN_OPEN_EVENT } from "./dropdownBus";
 
-const DROPDOWN_OPEN_EVENT = "codeterm:dropdown-open";
 const MENU_ITEM_SELECTOR =
   '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
 const MENU_NAVIGATION_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
