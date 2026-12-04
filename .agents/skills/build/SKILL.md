@@ -354,7 +354,7 @@ command short unless the continuation itself must be customized.
 
 ## Choose one operation
 
-Compile and test operations (and the sccache server) run below normal priority (`nice 10` on Unix) while DEV runtime stays normal; release runners that need full priority set `CODETERM_BUILD_PRIORITY=normal`.
+Builds, tests and the sccache server run at normal priority. `CODETERM_BUILD_PRIORITY=background` lowers compile and test trees (below normal; `nice 10` on Unix) and gives priority back when a DEV runtime launches.
 
 The service-core Tauri reach ratchet runs in verify, release-preflight and the
 file-sizes QA/CI gate. Run `bash scripts/check-tauri-reach.sh` for focused proof. Its
