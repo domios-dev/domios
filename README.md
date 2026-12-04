@@ -94,7 +94,7 @@
 
 ## Installation
 
-[Download Domios](https://github.com/domios-dev/domios/releases/latest) for **macOS** (`.dmg`), **Windows** (`-setup.exe`), or **Linux** (`.deb` or `.AppImage`). Choose the artifact for your CPU.
+[Download Domios](https://github.com/domios-dev/domios/releases/latest) for **macOS** (`.dmg`), **Windows** (`-setup.exe`), or **Linux** (`.deb` or `.AppImage`). Choose the artifact for your CPU. On Ubuntu 24.04, the AppImage requires `libfuse2t64` and the WebKitGTK 4.1 runtime libraries (including `libwebkit2gtk-4.1-0`); install them using your package manager.
 
 **Providers.** Claude Code, Codex, OpenCode, Cursor and Aider, plus compatible agents through [ACP profiles](https://github.com/domios-dev/domios/blob/master/prod-docs/ACP.md). Run `domios agent providers` in a Domios terminal to see what’s available.
 
