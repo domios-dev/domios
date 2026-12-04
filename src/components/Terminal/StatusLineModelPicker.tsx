@@ -279,7 +279,7 @@ export function StatusLineModelPicker({
   }
 
   return (
-    <span className="ct-status-identity-wrap">
+    <span className="ct-status-identity-wrap" data-applying={applying || undefined}>
       <button
         ref={triggerRef}
         type="button"
@@ -296,7 +296,8 @@ export function StatusLineModelPicker({
         {avatar}
         <ChevronDown size={12} strokeWidth={2.25} aria-hidden className="ct-status-identity__chevron" />
       </button>
-      {applying && <span className="ct-status-identity__pending" role="status">Applying…</span>}
+      {/* Applying is shown, not written: the name pulses while the switch lands; the word stays for screen readers. */}
+      {applying && <span className="ct-status-identity__pending sr-only" role="status">Applying…</span>}
       {visibleFallback && (
         <span className="ct-status-identity__fallback" role="status" data-testid="status-model-fallback" title={visibleFallback.detail}>
           {visibleFallback.summary}

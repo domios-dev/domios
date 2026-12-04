@@ -100,6 +100,7 @@ function AreaScreenshotThumbnail({
   const src = inline ?? local.src;
   const name = `${appTitle} area`;
   const close = useCallback(() => setOpen(null), []);
+  const [loaded, setLoaded] = useState(false);
 
   return (
     <div ref={anchorRef} className="mt-2.5">
@@ -112,7 +113,9 @@ function AreaScreenshotThumbnail({
         onClick={() => {
           if (src) setOpen({ name, src, path: path || undefined });
         }}
-        className="ct-liquid-interactive relative inline-flex max-h-44 max-w-full items-center justify-center overflow-hidden rounded-lg border disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
+        // One fixed frame for the still, its skeleton and its fallback, so the message never grows as the image arrives.
+        data-loading={src && !loaded ? "" : undefined}
+        className={`ct-area-still ct-liquid-interactive relative flex h-44 w-[22rem] max-w-full items-center justify-center overflow-hidden rounded-lg border disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ct-accent)]${src && !loaded ? " motion-safe:animate-pulse" : ""}`}
         style={{
           borderColor: "color-mix(in srgb, var(--ct-accent, #58a6ff) 32%, var(--ct-border))",
           background: "color-mix(in srgb, var(--ct-bg, #0d1117) 72%, transparent)",
@@ -122,8 +125,10 @@ function AreaScreenshotThumbnail({
           <img
             src={src}
             alt={name}
+            onLoad={() => setLoaded(true)}
             onError={local.markFailed}
-            className="block max-h-44 max-w-full object-contain"
+            className="block max-h-full max-w-full object-contain transition-opacity duration-200"
+            style={{ opacity: loaded ? 1 : 0 }}
             draggable={false}
           />
         ) : (

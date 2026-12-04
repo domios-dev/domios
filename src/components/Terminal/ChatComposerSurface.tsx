@@ -7,10 +7,10 @@ import { LockedComposer } from "../billing/LockedComposer";
 import { lockedView, type LockedView } from "../billing/freeLimitModel";
 import { ComposerDock } from "./ComposerDock";
 
-/** `above` is the dim status strip: it sits outside and above the bubble, never between the plan header and the input. */
+/** `above` is the status tab: it rides on the bubble's top edge, over the transcript, never between the plan header and the input. */
 export function ChatComposerSurface({ view, children, above, providerId, tabId, tab, turnInProgress, lock = lockedView("agent.tabs", tab) }: { view: ChatBodyView; children: ReactNode; above?: ReactNode; providerId?: string; tabId?: string; tab?: Pick<Tab, "role_profile" | "locked" | "neighbor_authority"> | null; turnInProgress?: boolean; lock?: LockedView }) {
-  if (isConciergeTab(tab)) return <div data-composer-height-surface className="shrink-0">{above}<div role="group" aria-label="Concierge management" className="ct-chat-bottom-bar shrink-0">{children}</div></div>;
-  if (isReadOnlyTab(tab)) return <div data-composer-height-surface className="shrink-0">{above}<div className="ct-chat-bottom-bar shrink-0">
+  if (isConciergeTab(tab)) return <div data-composer-height-surface className="shrink-0"><div role="group" aria-label="Concierge management" className="ct-chat-bottom-bar shrink-0">{above}{children}</div></div>;
+  if (isReadOnlyTab(tab)) return <div data-composer-height-surface className="shrink-0"><div className="ct-chat-bottom-bar shrink-0">{above}
     <ComposerDock mode="floating">
       <div role="status" className="ct-composer-card">
         <div className="ct-composer-row flex items-center justify-center px-3.5 text-center font-[family-name:var(--ct-font-ui)] text-[length:var(--ct-capsule-font-size)] leading-[var(--ct-capsule-line-height)] text-[var(--ct-muted-fg)]">
@@ -22,7 +22,6 @@ export function ChatComposerSurface({ view, children, above, providerId, tabId, 
   if (lock.locked) return <LockedComposer view={lock} />;
   return composerVisible(view) ? <div data-composer-height-surface className="shrink-0">
     {providerId && <div className="ct-provider-update-slot"><ProviderUpdateBubble providerId={providerId} callerTabId={tabId} turnInProgress={turnInProgress} /></div>}
-    {above}
-    <div role="group" aria-label="Message composer" className="ct-chat-bottom-bar">{children}</div>
+    <div role="group" aria-label="Message composer" className="ct-chat-bottom-bar">{above}{children}</div>
   </div> : null;
 }

@@ -3,6 +3,7 @@ import { ComposerActionButton } from "./ComposerActionButton";
 import { ComposerAttachButton } from "./ComposerAttachButton";
 import { ComposerInputShell } from "./ComposerInputShell";
 import { ComposerScheduleButton } from "./ComposerScheduleButton";
+import { ComposerDictateButton } from "./ComposerDictateButton";
 import { ComposerStopButton } from "./ComposerStopButton";
 import { ComposerToolbarContext } from "./composerToolbar";
 import { useAttachmentUploads } from "./useAttachmentUploads";
@@ -81,7 +82,7 @@ export function ComposerActions({
     onComposerHiddenChange?.(voiceUi.composerHidden);
   }, [voiceUi.composerHidden, onComposerHiddenChange]);
 
-  const { identity, onStop } = useContext(ComposerToolbarContext);
+  const { identity, onStop, status } = useContext(ComposerToolbarContext);
   const attachButton = canAttach && !voiceUi.isPreview
     && <ComposerAttachButton uploading={uploads.busy} onClick={() => fileRef.current?.click()} />;
   const dictationActive = Boolean(dictation && dictation.phase !== "idle");
@@ -113,9 +114,12 @@ export function ComposerActions({
               {identity}
             </div>
             <div className="ct-composer-toolbar__end">
+              {status && !dictationActive && <span className="ct-composer-toolbar-status">{status}</span>}
               {dictationActive && dictation
                 ? <DictationPresence dictation={dictation} />
                 : scheduleVisible && onSchedule && <ComposerScheduleButton onSchedule={onSchedule} />}
+              {hasText && dictation && !dictationActive && !voiceUi.voiceActive && !voiceUi.isPreview && !hideActionButton
+                && <ComposerDictateButton onDictate={() => { void dictation.start(); }} unavailableReason={remoteDictationUnavailable(tabId)} />}
               {!voiceUi.isPreview && !hideActionButton && (
                 <ComposerActionButton
                   voiceUi={voiceUi}

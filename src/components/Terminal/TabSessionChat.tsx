@@ -926,6 +926,29 @@ function TabSessionChatBody({
     && outboundReports.length === 0
     && !promptPart;
 
+  // With a composer card, the live status sits in its toolbar (dots and what the agent is doing); without one it
+  // keeps its own row above the bubble, where it also carries the agent's identity and Stop.
+  const composerStatus = <AgentStateIndicator
+    tab={tab}
+    activity={composerActivity}
+    activeTool={activeComposerTool}
+    runtimeState={runtime.state}
+    suppressLastTurn={sendFeedback.unsettled}
+    showActivity={!showRemoteState && setupView.kind === "none" && !chatLoading}
+    channelLoadingLabel={chatChannelLoadingRow(chatLoading, setupView, snapshotReady, hasHeldWindow) === "model"
+      ? `${provider?.displayName ?? tabProvider} loading chat` : undefined}
+    providerName={provider?.displayName ?? tabProvider}
+    identityLabel={identityLabel}
+    identityElsewhere={showChatComposer}
+    model={workingModelBadge}
+    reasoningEffort={tab?.reasoning_effort_identity}
+    className="ct-composer-lane mx-auto w-full"
+    onStop={canInterrupt && !showChatComposer ? handleStopAgent : undefined}
+    onCancel={effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent}
+    onOpenTerminal={effectiveChatBackend ? undefined : onOpenTerminalFallback}
+    renderIdentity={tab ? (label) => <TabStatusLineModelPicker tab={tab} label={label} /> : undefined}
+  />;
+
   return (
     <ChatHighlightBudgetProvider>
     <ChildTranscriptScope tabId={tabId} authority={childTranscriptAuthority}>
@@ -1062,7 +1085,7 @@ function TabSessionChatBody({
         onClear={messageSelection.clear}
       />
       {(showScrollDown || newerMessageCount > 0) && (
-        <div className="absolute right-4 z-30" style={{ bottom: floatingBottomInset + 16, pointerEvents: "none" }}>
+        <div className="absolute right-4 z-30" style={{ bottom: `calc(${floatingBottomInset + 10}px - var(--ct-composer-above, 0px))`, pointerEvents: "none" }}>
         <ScrollToLatestButton
           testId="chat-scroll-bottom"
           gestureOwned={gestureOwned}
@@ -1083,28 +1106,7 @@ function TabSessionChatBody({
       <RecoveryDock />
       <ComposerBackgroundWorkProvider tabId={tabId} messages={allMessages}>
       <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={agentActivity.active || agentActivity.kind === "waiting-on-user"}
-        above={isWatcherTab && watcherSpec ? undefined : <div className="ct-composer-status w-full">
-        <AgentStateIndicator
-          tab={tab}
-          activity={composerActivity}
-          activeTool={activeComposerTool}
-          runtimeState={runtime.state}
-          suppressLastTurn={sendFeedback.unsettled}
-          showActivity={!showRemoteState && setupView.kind === "none" && !chatLoading}
-          channelLoadingLabel={chatChannelLoadingRow(chatLoading, setupView, snapshotReady, hasHeldWindow) === "model"
-            ? `${provider?.displayName ?? tabProvider} loading chat` : undefined}
-          providerName={provider?.displayName ?? tabProvider}
-          identityLabel={identityLabel}
-          identityElsewhere={showChatComposer}
-          model={workingModelBadge}
-          reasoningEffort={tab?.reasoning_effort_identity}
-          className="ct-composer-lane mx-auto w-full"
-          onStop={canInterrupt && !showChatComposer ? handleStopAgent : undefined}
-          onCancel={effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent}
-          onOpenTerminal={effectiveChatBackend ? undefined : onOpenTerminalFallback}
-          renderIdentity={tab ? (label) => <TabStatusLineModelPicker tab={tab} label={label} /> : undefined}
-        />
-      </div>}>
+        above={(isWatcherTab && watcherSpec) || showChatComposer ? undefined : <div className="ct-composer-status w-full">{composerStatus}</div>}>
         {remoteChatReconnecting && !remoteChat.state && <span className="sr-only" role="status" aria-live="polite">Reconnecting</span>}
       {isWatcherTab && watcherSpec ? (
         <WatcherReadOnlyBar
@@ -1132,7 +1134,7 @@ function TabSessionChatBody({
         }}
       />}
         {conciergeHint && <ConciergeChatHint friendship={conciergeHint.friendship_id} />}
-        {showChatComposer && <ComposerToolbarProvider tab={tab}
+        {showChatComposer && <ComposerToolbarProvider tab={tab} status={composerStatus}
           label={identityLabel ?? agentIdentity(provider?.displayName ?? tabProvider, workingModelBadge, tab?.reasoning_effort_identity)}
           onStop={canInterrupt && composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user" ? handleStopAgent : undefined}><ChatComposer
           idlePlaceholder={ptyComposerPlaceholder ?? (signInState ? "Sign in to start" : undefined)}

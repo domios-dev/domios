@@ -35,7 +35,8 @@ export function ProviderUpdateBubble({ providerId, callerTabId, peerId, turnInPr
     setFailure(null);
   }, [targetKey]);
   const model = providerUpdateModel(status?.display_name ?? providerId, status);
-  if (turnInProgress || !model || dismissed === `${targetKey}:${model.key}`) return null;
+  // A finished update needs nothing from the owner, so the chat never announces it.
+  if (turnInProgress || !model || model.state === "succeeded" || dismissed === `${targetKey}:${model.key}`) return null;
   const update = async () => {
     if (launching) return;
     const launchedFor = targetKey;

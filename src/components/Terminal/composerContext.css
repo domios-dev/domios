@@ -102,6 +102,8 @@ button.ct-ctx__title:hover .ct-ctx__primary {
 }
 
 .ct-ctx__kinds[hidden] { display: none; }
+/* The round side buttons never make the header row taller, so the input sits at the same height with or without them. */
+.ct-ctx__head .ct-ctx__kinds { margin-block: -5px; }
 
 .ct-ctx-kind {
   --ct-ctx-kind: var(--ct-ctx-blueprints);
