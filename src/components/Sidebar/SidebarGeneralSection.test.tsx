@@ -84,16 +84,13 @@ async function mount(
   return { host, render, close: async () => { await act(async () => root.unmount()); host.remove(); } };
 }
 
+// The Utilities tile in the folded "This machine" row is the shells' only disclosure.
 function utilityToggle(host: HTMLElement) {
-  const button = host.querySelector<HTMLButtonElement>('button[aria-label="UTILITIES 3"]');
+  const button = host.querySelector<HTMLButtonElement>('[data-testid="general-inventory-fold"]');
   expect(button).not.toBeNull();
+  expect(button!.getAttribute("aria-label")).toBe("Utilities, 3");
+  expect(button!.closest('[role="group"][aria-label="This machine"]')).not.toBeNull();
   return button!;
-}
-
-async function openInventory(host: HTMLElement) {
-  const fold = host.querySelector<HTMLButtonElement>('[data-testid="general-inventory-fold"]');
-  expect(fold).not.toBeNull();
-  if (fold!.getAttribute("aria-expanded") !== "true") await act(async () => fold!.click());
 }
 
 function shellButtons(host: ParentNode) {
@@ -120,7 +117,6 @@ it("collapsed Utilities hides every shell and exposes no shell outside its list"
 it("expanded Utilities shows each shell exactly once inside its controlled list and collapses again", async () => {
   const view = await mount();
   try {
-    await openInventory(view.host);
     const toggle = utilityToggle(view.host);
     await act(async () => toggle.click());
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -155,7 +151,8 @@ it("places Main, General teams and standalone agents inside General before the f
     expect(Array.from(general.querySelectorAll("button")).some((button) => button.textContent?.trim() === "New session")).toBe(false);
     expect(mainButton.compareDocumentPosition(teamRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(solo.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(fold.compareDocumentPosition(utilityToggle(view.host)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fold).toBe(utilityToggle(view.host));
+    expect(fold.compareDocumentPosition(view.host.querySelector('ul[aria-label="Utility shells"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(general.contains(view.host.querySelector('button[aria-label="Open tab Quartz"]'))).toBe(true);
     expect(general.querySelector('[data-testid="general-unit"]')?.contains(mainButton)).toBe(true);
   } finally { await view.close(); }
@@ -422,16 +419,18 @@ it("keeps Neighbor concierge agents out of the General session rows", async () =
   finally { await view.close(); }
 });
 
-it("collapsed Utilities carries a highlighted shell's mark on its header and hands it back to the row when expanded", async () => {
+// The Utilities tile carries only its count; a highlighted shell's mark lives on its row, shown once expanded.
+it("collapsed Utilities tile carries no attention mark and the highlighted shell's row shows it when expanded", async () => {
   const requested = { ...shells[1], focus_requested: true };
   const view = await mount({ [requested.id]: tabAttention(requested, null, []) });
   try {
-    const toggle = view.host.querySelector<HTMLButtonElement>('button[aria-label="UTILITIES 3, 1 needs attention"]');
-    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle?.querySelector('[data-kind="requested"]')).not.toBeNull();
-    await act(async () => toggle!.click());
-    expect(toggle!.getAttribute("aria-label")).toBe("UTILITIES 3");
-    expect(toggle!.querySelector("[data-kind]")).toBeNull();
+    const toggle = utilityToggle(view.host);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.querySelector("[data-kind]")).toBeNull();
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe("Utilities, 3");
+    expect(toggle.querySelector("[data-kind]")).toBeNull();
     const row = view.host.querySelector('button[aria-label="Open tab qa shell, Probe"]')!;
     expect(row.closest("li")?.querySelector('[data-kind="requested"]')).not.toBeNull();
   } finally { await view.close(); }
