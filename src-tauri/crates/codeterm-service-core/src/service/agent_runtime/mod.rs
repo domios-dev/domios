@@ -8,6 +8,7 @@ pub(crate) mod blocking;
 mod bootstrap;
 pub(crate) mod capacity_retry;
 pub(crate) mod capture;
+pub mod chat_markers;
 pub mod children;
 pub mod cli_exception;
 mod client_bridge;

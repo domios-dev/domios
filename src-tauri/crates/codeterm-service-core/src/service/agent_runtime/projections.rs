@@ -147,9 +147,25 @@ pub fn controls(svc: &ServiceContext, session: &Session, settings: RuntimeSettin
     *session.controls_confirmation.lock() = Some(settings.clone());
     let settings = merge_settings(&context.settings, settings);
     super::full_access::observe_confirmed(session, &settings);
+    let model = settings.model.clone();
     session.context.lock().settings = settings;
     session.control_changes.send_replace(());
     super::engine::publish_controls(svc, &context.tab_id, session);
+    // A loading session reports its first model, which is not a switch.
+    let ready = matches!(
+        session.state.lock().phase,
+        super::model::RuntimePhase::Ready
+    );
+    if let (true, Some(previous), Some(current)) = (ready, &context.settings.model, &model) {
+        if previous != current {
+            let marker = super::chat_markers::Marker::ModelSwitch { model: current };
+            super::chat_markers::append(svc, session, marker, at_now());
+        }
+    }
+}
+
+fn at_now() -> u64 {
+    chrono::Utc::now().timestamp_millis().max(0) as u64
 }
 
 fn merge_settings(previous: &RuntimeSettings, confirmed: RuntimeSettings) -> RuntimeSettings {

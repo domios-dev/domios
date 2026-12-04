@@ -22,6 +22,11 @@ pub struct ItemCache {
     archive_dirty: HashSet<String>,
 }
 impl ItemCache {
+    pub(in crate::service::agent_runtime) fn rows(
+        &self,
+    ) -> std::collections::vec_deque::Iter<'_, ChatMsg> {
+        self.items.iter()
+    }
     /// Start noting changed rows for the host's append-only session log.
     pub fn track_archive(&mut self) {
         self.archive_tracking = true;
