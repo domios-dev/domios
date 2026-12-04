@@ -295,7 +295,8 @@ export function capsuleArrowTarget(text: string, position: number, direction: "l
 }
 
 export function encodeCapsuleRegistry(registry: CapsuleRegistry): string {
-  const stored = Object.values(registry).filter((capsule) => capsule.uploadId === undefined);
+  // A pending upload's bytes die with the page, but its token stays in the draft and must stay explainable.
+  const stored = Object.values(registry).map(({ uploadId, ...capsule }) => (uploadId === undefined ? capsule : { ...capsule, interrupted: true }));
   return stored.length ? JSON.stringify(stored) : "";
 }
 
@@ -305,11 +306,13 @@ export function decodeCapsuleRegistry(raw: string): CapsuleRegistry {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return EMPTY_CAPSULES;
     const registry: Record<string, ComposerCapsule> = {};
-    for (const item of parsed) {
+    for (const [index, item] of parsed.entries()) {
       if (!item || typeof item.label !== "string" || typeof item.path !== "string") continue;
       const kind = ATTACHMENT_KINDS.find((candidate) => candidate === item.kind);
       if (kind) registry[item.label] = { label: item.label, kind, path: item.path,
-        ...(typeof item.displayName === "string" ? { displayName: item.displayName } : {}) };
+        ...(typeof item.displayName === "string" ? { displayName: item.displayName } : {}),
+        // Negative ids never collide with live uploads.
+        ...(item.interrupted === true ? { uploadId: -(index + 1) } : {}) };
     }
     return registry;
   } catch {
