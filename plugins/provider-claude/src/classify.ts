@@ -1,3 +1,4 @@
+import { claudeFirstRunPrompt } from "./firstRun";
 import { usageParseTodayClock } from "./usage";
 import { parseClaudeWizardPrompt } from "./prompts";
 import { claudeExternalImportsPrompt } from "./externalImports";
@@ -52,6 +53,17 @@ export function classifyClaudeTabState(snapshot: TabStateSnapshot): TabStateClas
       action: { surface: { kind: "clarifying_question", payload: { questions: [imports.question] } } },
     };
   }
+
+  const firstRun = claudeFirstRunPrompt(screen);
+  if (firstRun?.prompt.question === "Select login method:") return {
+    state: "waiting_on_auth", confidence: 0.95,
+    action: { surface: { kind: "auth_prompt", payload: { reason: "login_detected" } } },
+  };
+  if (firstRun) return {
+    state: "clarifying_question", confidence: 1,
+    data: { questions: [firstRun.prompt.question] },
+    action: { surface: { kind: "clarifying_question", payload: { questions: [firstRun.prompt.question] } } },
+  };
 
   // Busy veto: a streaming tab is never parked, so a mid-turn menu isn't read as a prompt.
   if (looksBusy(screen)) return { state: "working", confidence: 0 };

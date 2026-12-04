@@ -61,6 +61,7 @@ pub(super) fn extract_session_name(screen: &str) -> Option<String> {
 
 pub(super) fn has_event_markers(chunk: &str) -> bool {
     chunk.contains("❯")
+        || chunk.contains("Press Enter to continue")
         || chunk.contains("proceed")
         || chunk.contains("Esc to cancel")
         || chunk.contains("Tab to amend")
