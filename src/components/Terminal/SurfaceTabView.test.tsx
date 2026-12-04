@@ -10,7 +10,6 @@ vi.mock("../../lib/webApi", () => ({
   relayTarget: vi.fn(() => null),
   invalidateWebRequestContext: vi.fn(),
   IS_WEB: false,
-  invalidateWebRequestContext: vi.fn(),
   GATEWAY_STATE_EVENT: "codeterm-gateway-state",
   daemonHttpBase: () => "http://127.0.0.1:7686",
   daemonAuthToken: () => "token",
