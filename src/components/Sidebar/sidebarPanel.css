@@ -736,3 +736,11 @@
 .sidebar-team-unit { padding-top: 12px; }
 .sidebar-general-section > .sidebar-team-unit.sidebar-general-unit { padding-top: 10px; }
 .sidebar-workspace-detail .sidebar-workspace-detail-header { margin-bottom: 0; }
+/* The shared team-card rule loads after this file, so these need the extra weight to apply. */
+.sidebar-team-unit.sidebar-team-unit { padding-top: 12px; }
+.sidebar-general-section > .sidebar-team-unit.sidebar-general-unit.sidebar-general-unit { padding-top: 10px; }
+.sidebar-workspace-detail > .sidebar-workspace-detail-header.sidebar-workspace-detail-header {
+  min-height: 0;
+  height: auto;
+  padding-block: 2px 4px;
+}
