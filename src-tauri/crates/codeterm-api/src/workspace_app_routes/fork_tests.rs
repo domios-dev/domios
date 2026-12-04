@@ -210,4 +210,3 @@ async fn core_app_routes_expose_core_origin_refuse_mutations_403_and_fork_extrac
     assert_eq!(status, StatusCode::OK, "unfork failed: {unforked}");
     assert_eq!(unforked["core"], true);
 }
-
