@@ -3,6 +3,10 @@ use crate::service_plan::paths;
 use serde_json::Value;
 
 impl PlanStore {
+    pub fn curator_recovery_exists(&self, plan: &str, marker: &str) -> Result<bool, PlanError> {
+        self.database.curator_recovery_exists(plan, marker)
+    }
+
     /// Keep a lifecycle decision stable until its dependent storage commit settles.
     pub fn with_owner_lifecycle_guard<T>(&self, work: impl FnOnce() -> T) -> T {
         let _turn = self.mutation_writer.enter();

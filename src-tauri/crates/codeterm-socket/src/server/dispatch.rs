@@ -494,6 +494,9 @@ pub(super) fn dispatch_with_post_response(
     if method == "cron.complete" {
         return cron::dispatch_complete(&params, svc);
     }
+    if method == "plan.curator.finish" {
+        return super::plan_curator::dispatch_finish(&params, svc);
+    }
     dispatch(method, params, mux, pty, notif, output_buf, svc).map(|result| (result, None))
 }
 
