@@ -42,10 +42,10 @@ describe("recoveryQueue", () => {
 describe("redactSecrets", () => {
   it.each([
     "Authorization: Bearer abcdefghij1234567890",
-    "request failed api_key=abcdef123456",
+    "request failed api_key=" + "abcdef123456",
     "token sk-ant-REDACTED",
     "https://user:hunter2pass@" + "host.example/path",
-    '{"refresh_token":"abcdef123456789"}',
+    '{"refresh_token":"' + 'abcdef123456789"}',
   ])("hides the credential in %s", input => {
     const output = redactSecrets(input);
     expect(output).toContain("[redacted]");

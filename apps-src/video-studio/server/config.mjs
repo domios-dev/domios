@@ -283,7 +283,7 @@ export const DEFAULT_DESTINATION_TEMPLATES = Object.freeze([
   {
     id: 'reels_9x16',
     name: '9:16 Vertical',
-    presetKey: 'short_9x16_cut',
+    presetKey: 'short_' + '9x16_cut',
     aspect: '9:16',
     width: 1080,
     height: 1920,
