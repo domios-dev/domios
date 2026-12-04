@@ -863,14 +863,14 @@ export function TeamUnit({
               )}
             </div>
           )}
-          {terminalCount > 0 && terminalsExpanded && (
-            <div role="group" aria-label={`${displayTitle} utility shells`} data-testid="terminals-section" className="sidebar-team-section">
-              <div className="sidebar-team-member-list">{terminals}</div>
+          {terminalCount > 0 && (
+            <div role="group" aria-label={`${displayTitle} utility shells`} data-testid="terminals-section" className="sidebar-team-section" hidden={!terminalsExpanded}>
+              {terminalsExpanded && <div className="sidebar-team-member-list">{terminals}</div>}
             </div>
           )}
-          {(cronCount > 0 || jobsUnavailable) && cronsExpanded && (
-            <div role="group" aria-label={`${displayTitle} jobs`} data-testid="crons-section" className="sidebar-team-section">
-              <div className="sidebar-team-member-list">{crons}</div>
+          {(cronCount > 0 || jobsUnavailable) && (
+            <div role="group" aria-label={`${displayTitle} jobs`} data-testid="crons-section" className="sidebar-team-section" hidden={!cronsExpanded}>
+              {cronsExpanded && <div className="sidebar-team-member-list">{crons}</div>}
             </div>
           )}
         </div>
