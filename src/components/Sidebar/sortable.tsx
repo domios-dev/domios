@@ -301,11 +301,12 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
         const appCard = isAppCardDrag(activeData);
         finishMentionDrop.current = appCard ? null : trackComposerMentionDrop();
         const activeId = String(event.active.id);
-        tabDragOut.current = !appCard && activeId.startsWith(TAB_PREFIX)
+        const surfaceAppId = activeId.startsWith(TAB_PREFIX) ? activeData?.surfaceAppId : undefined;
+        tabDragOut.current = !appCard && activeId.startsWith(TAB_PREFIX) && !surfaceAppId
           ? startTabSidebarDragOut({ tabId: rawId(activeId), workspaceId: activeData?.workspaceId ?? "" })
           : null;
-        appDragOut.current = !appCard && activeId.startsWith(APP_PREFIX)
-          ? startAppSidebarDragOut({ appId: rawId(activeId), workspaceId: activeData?.workspaceId ?? "" })
+        appDragOut.current = !appCard && (activeId.startsWith(APP_PREFIX) || surfaceAppId)
+          ? startAppSidebarDragOut({ appId: surfaceAppId ?? rawId(activeId), workspaceId: activeData?.workspaceId ?? "" })
           : null;
       }}
       onDragCancel={() => {

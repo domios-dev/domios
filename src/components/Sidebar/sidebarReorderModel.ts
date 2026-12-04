@@ -18,6 +18,9 @@ export interface SortableGroupData {
   appIcon?: string | null;
   appSource?: WorkspaceAppSource;
   appDragSource?: SidebarAppDragSource;
+  /** A surface tab (an agent's browser, canvas…) renders through the Apps host as this app id, so dragging it out
+   *  of the sidebar places that app, not a tab window nobody draws. */
+  surfaceAppId?: string;
   orderKeys?: Readonly<Record<string, string>>;
   onAppCardDrop?: () => void;
   pinnedIds?: string[];
