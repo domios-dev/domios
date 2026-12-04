@@ -23,6 +23,9 @@ function write(storage: Storage, keys: { workspace: string; tab: string }, selec
 
 /** This window's own selection first; a fresh window on the same device starts where that device last was. */
 export function loadClientPageSelection(): SavedPageSelection | null {
+  const params = new URLSearchParams(window.location.search);
+  const workspaceId = params.get("ws");
+  if (workspaceId) return { workspaceId, tabId: params.get("tab") };
   const keys = storageKeys();
   for (const storage of [() => window.sessionStorage, () => window.localStorage]) {
     try {
@@ -34,6 +37,13 @@ export function loadClientPageSelection(): SavedPageSelection | null {
 }
 
 export function saveClientPageSelection(selection: SavedPageSelection): void {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set("ws", selection.workspaceId);
+    if (selection.tabId) url.searchParams.set("tab", selection.tabId);
+    else url.searchParams.delete("tab");
+    window.history.replaceState(window.history.state, "", url);
+  } catch {}
   const keys = storageKeys();
   for (const storage of [() => window.sessionStorage, () => window.localStorage]) {
     try { write(storage(), keys, selection); } catch {}

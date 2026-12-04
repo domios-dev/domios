@@ -110,6 +110,7 @@ it("does not clone checkpoints or persist selection on unrelated renders", async
   rootRendered.mockImplementation(() => {});
   try {
     await act(async () => root.render(<App />));
+    writes.mockClear();
     await act(async () => root.render(<App />));
     await act(async () => root.render(<App />));
     expect(clone).not.toHaveBeenCalled();
@@ -117,6 +118,9 @@ it("does not clone checkpoints or persist selection on unrelated renders", async
     tabId = "other";
     await act(async () => root.render(<App />));
     expect(loadClientPageSelection()).toEqual({ workspaceId: "page", tabId: "other" });
+    expect(new URLSearchParams(window.location.search).get("ws")).toBe("page");
+    expect(new URLSearchParams(window.location.search).get("tab")).toBe("other");
+    expect(window.localStorage.getItem("codeterm.sidebar.selected-tab")).toBe("other");
     expect(frontendSignals.checkpointView().activeTabId).toBe("other");
     expect(frontendSignals.checkpointView().drafts).toBe(initialDrafts);
     expect(writes).toHaveBeenCalledTimes(2);

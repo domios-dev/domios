@@ -25,11 +25,10 @@ describe("initial page route", () => {
     expect(route.focused_tab_id).toBe("worker");
     expect(route.activeTabIds.other).toBe("worker");
   });
-  it("uses daemon focus when the saved workspace or its exact tab is missing", () => {
-    for (const saved of [{ workspaceId: "removed", tabId: "worker" },
-      { workspaceId: "other", tabId: "removed" }, { workspaceId: "other", tabId: "chat" }]) {
-      expect(initialPageSelection(snapshot, saved)).toEqual(initialPageSelection(snapshot));
-    }
+  it("falls back to the same workspace's active tab, or the first workspace", () => {
+    expect(initialPageSelection(snapshot, { workspaceId: "other", tabId: "removed" }).focused_tab_id).toBe("shell");
+    expect(initialPageSelection(snapshot, { workspaceId: "other", tabId: "chat" }).active_workspace_id).toBe("other");
+    expect(initialPageSelection({ ...snapshot, active_workspace_id: "other" }, { workspaceId: "removed", tabId: "worker" }).active_workspace_id).toBe("qa");
   });
   it("uses daemon focus for a page without a saved route", () => {
     expect(initialPageSelection(snapshot, null).active_workspace_id).toBe("qa");
