@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExtensionsTray } from "./ExtensionsTray";
-import { SELECT_EXTENSION_EVENT } from "./extensionsTrayLogic";
+import { OPEN_STORE_SECTION_EVENT } from "../Extensions/ExtensionsView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,21 +25,21 @@ async function render(onOpen = vi.fn()) {
 }
 
 describe("extensions titlebar entry", () => {
-  it("opens the Plugins root without plugin-specific tray entries", async () => {
+  it("opens the store on Apps without plugin-specific tray entries", async () => {
     const opened = vi.fn();
-    const ids: Array<string | null> = [];
-    const onSelect = (event: Event) => ids.push((event as CustomEvent<{ id: string | null }>).detail.id);
-    window.addEventListener(SELECT_EXTENSION_EVENT, onSelect);
+    const sections: unknown[] = [];
+    const onSection = (event: Event) => sections.push((event as CustomEvent<{ section: unknown }>).detail.section);
+    window.addEventListener(OPEN_STORE_SECTION_EVENT, onSection);
 
     const { host } = await render(opened);
     const button = host.querySelector<HTMLButtonElement>('[data-testid="titlebar-extensions"]');
-    expect(button?.getAttribute("title")).toBe("Plugins");
+    expect(button?.getAttribute("title")).toBe("Apps");
     expect(host.querySelectorAll("button")).toHaveLength(1);
     expect(host.querySelector('[data-testid^="tray-plugin-"]')).toBeNull();
 
     await act(async () => button!.click());
-    window.removeEventListener(SELECT_EXTENSION_EVENT, onSelect);
+    window.removeEventListener(OPEN_STORE_SECTION_EVENT, onSection);
     expect(opened).toHaveBeenCalledTimes(1);
-    expect(ids).toEqual([null]);
+    expect(sections).toEqual(["apps"]);
   });
 });
