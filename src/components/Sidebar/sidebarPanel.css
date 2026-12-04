@@ -631,3 +631,41 @@
 .sidebar-general-unit .sidebar-general-fold {
   padding-inline: 6px;
 }
+
+/* A plain section heading: the label alone, in the place the disclosure's label held. */
+.sidebar-structural-heading {
+  display: flex;
+  align-items: center;
+  min-height: var(--sidebar-disclosure-hit-area);
+  margin: 0;
+  padding-left: 6px;
+  font: inherit;
+}
+
+/* The selected workspace's name is a quiet heading for its cards, not a second title: smaller, no rule under it,
+   on the tiles' left edge. */
+.sidebar-workspace-detail .sidebar-workspace-detail-header {
+  margin: 2px 0 4px;
+  padding-inline: 8px;
+  border-bottom: 0;
+}
+.sidebar-workspace-detail .sidebar-workspace-detail-header [role="heading"] {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* While the General agent is open, the selected workspace is only remembered, not current: a quiet outline
+   instead of the solid accent tile. */
+[data-general-active="true"] .sidebar-workspace-card[data-selected="true"] {
+  background: var(--ct-surface);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ct-accent) 55%, transparent);
+}
+[data-general-active="true"] .sidebar-workspace-card[data-selected="true"] .sidebar-workspace-card-select {
+  color: var(--ct-fg);
+}
+
+/* The General agent is the machine's main agent: when it is open, its row selects in a soft accent rather than
+   the neutral pill other rows use. */
+.sidebar-general-unit .sidebar-tab > .active-tab-pill {
+  background: color-mix(in srgb, var(--ct-accent) 16%, transparent);
+}

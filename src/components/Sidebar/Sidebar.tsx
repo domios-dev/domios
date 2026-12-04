@@ -88,12 +88,7 @@ import { tabAttentionByTab } from "./tabAttention";
 import { readTabCloseBlueprints } from "../Automation/blueprintOwner";
 import { useRemoteMemberClose } from "./useRemoteMemberClose";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
-import {
-  loadWorkspacesSectionExpanded,
-  persistWorkspacesSectionExpanded,
-  toggleWorkspacesSectionExpanded,
-  workspaceSectionBodyVisible,
-} from "./workspacesSectionModel";
+import { workspaceSectionBodyVisible } from "./workspacesSectionModel";
 
 import { useSidebarScrollAnchor } from "./useSidebarScrollAnchor";
 import { useWorkspaceMachineGroups } from "./useWorkspaceMachineGroups";
@@ -290,7 +285,6 @@ export const Sidebar = memo(function Sidebar({
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(
     () => initialSidebarExpanded(state.workspaces, state.active_workspace_id),
   );
-  const [workspacesSectionExpanded, setWorkspacesSectionExpanded] = useState(loadWorkspacesSectionExpanded);
   const hydratedProtectedWorkspaceIdsRef = useRef<Set<string>>(new Set());
   const [meshEnabledOverride, setMeshEnabledOverride] = useState<boolean | null>(null);
   useEffect(() => {
@@ -345,14 +339,6 @@ export const Sidebar = memo(function Sidebar({
   }, [meshPresence]);
 
   const neighborsSwitch = useNeighborsSwitch(config);
-
-  const toggleWorkspacesSection = useCallback(() => {
-    setWorkspacesSectionExpanded((previous) => {
-      const next = toggleWorkspacesSectionExpanded(previous);
-      persistWorkspacesSectionExpanded(next);
-      return next;
-    });
-  }, []);
 
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -871,6 +857,8 @@ export const Sidebar = memo(function Sidebar({
           aria-label="Sidebar"
           data-testid="sidebar"
           data-touch-mode={touchMode ? "true" : "false"}
+          // While the General agent is the open place, the selected workspace steps back so it does not compete.
+          data-general-active={generalWorkspace && activeWorkspaceId === generalWorkspace.id ? "true" : undefined}
           data-collapsed={isSidebarCollapsed && !isPeeking ? "true" : "false"}
           data-peek={isPeeking || undefined}
           className="ct-sidebar-panel shrink-0 h-full min-h-0 grid select-none overflow-x-hidden overflow-y-hidden relative"
@@ -906,8 +894,8 @@ export const Sidebar = memo(function Sidebar({
               )}
               {!isCompact && !restoring && <SidebarStructuralSection label="WORKSPACES" testId="workspaces-section-toggle"
                 firstRunMuted={firstRunActive}
-                expanded={workspacesSectionExpanded} onToggle={toggleWorkspacesSection}>
-                {workspaceSectionBodyVisible(isCompact, workspacesSectionExpanded) && <>
+>
+                {workspaceSectionBodyVisible(isCompact, true) && <>
                   {workspaceMachineGroups.map((group, index) => {
                     const groupKey = JSON.stringify([group.peerId]);
                     const availability = group.peerId ? availabilityForPeer(group.peerId) ?? "offline" : "online";

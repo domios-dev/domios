@@ -1,3 +1,4 @@
+import { Button } from "../../shared/Button";
 import type { PlanView as Plan } from "../planProjection";
 import { useState, type ReactNode } from "react";
 import { BookOpen, ChevronDown } from "lucide-react";
@@ -113,15 +114,17 @@ export function PlanSettingsPanel({ plan, api, oversight, now, onModeChange, onI
         <PlanSettingRow
           testId="mc-plan-settings-oversight"
           label="Team oversight"
-          hint={MODE_HINT[oversight.mode]}
-          control={<DropdownSelect aria-label="Team oversight" prefix="Mode" className="w-auto" value={oversight.mode} onChange={value => onModeChange(value as OversightMode)} disabled={disabled}
-            options={[{ value: "curator", label: "Curator · Auto" }, { value: "heartbeat", label: "Heartbeat" }, { value: "off", label: "Off" }]} />}
+          // The guide is part of the explanation, so it ends the hint as a link rather than standing on its own line.
+          hint={<>{MODE_HINT[oversight.mode]}{onOpenGuide && <>{" "}<button type="button" className="mc-setting-inline-link" onClick={onOpenGuide}>
+            <BookOpen size={12} aria-hidden="true" />How the Curator works</button></>}</>}
+          // Actions live on the title line with the mode, not inside the text.
+          control={<span className="mc-setting-actions">
+            {oversight.mode === "curator" && onRunNow && <Button size="sm" variant="ghost" onClick={onRunNow}
+              disabled={disabled || !running || Boolean(oversight.fallback_reason) || runPending}>Run now</Button>}
+            <DropdownSelect aria-label="Team oversight" prefix="Mode" className="w-auto" value={oversight.mode} onChange={value => onModeChange(value as OversightMode)} disabled={disabled}
+              options={[{ value: "curator", label: "Curator · Auto" }, { value: "heartbeat", label: "Heartbeat" }, { value: "off", label: "Off" }]} />
+          </span>}
         >
-          {oversight.mode === "curator" && onRunNow && <button type="button" className="mc-board-more mc-setting-link" onClick={onRunNow}
-            disabled={disabled || !running || Boolean(oversight.fallback_reason) || runPending}>Run now</button>}
-          {onOpenGuide && <button type="button" className="mc-board-more mc-setting-link" onClick={onOpenGuide}>
-            <BookOpen size={12} aria-hidden="true" />How the Curator works
-          </button>}
           <div className="mc-setting-live-group">
             {heartbeatPicker && <DropdownSelect aria-label="Heartbeat interval" className="w-auto" prefix="Every" disabled={disabled}
               value={oversight.heartbeat_interval_ms === null ? "default" : String(oversight.heartbeat_interval_ms)} onChange={value => onIntervalChange(value === "default" ? null : Number(value))}

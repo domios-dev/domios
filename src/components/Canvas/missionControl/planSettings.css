@@ -179,3 +179,20 @@
     transition: none;
   }
 }
+
+/* Actions share the setting's title line; the guide closes the hint as an inline link. */
+.mc-setting-actions { display: inline-flex; align-items: center; gap: var(--mc-space-1); }
+.mc-setting-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ct-accent);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mc-setting-inline-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mc-setting-inline-link:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 2px; border-radius: 3px; }

@@ -288,3 +288,32 @@
 .sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment):has(.sidebar-checklist-toggle[data-expanded="true"]) .sidebar-tab-body__icon {
   opacity: 0;
 }
+
+/* One subline: the role, then the description after a middle dot, truncating as one line. */
+.sidebar-tab-subline {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.sidebar-tab-subline > [data-testid="tab-subline"] {
+  flex: none;
+  max-width: 60%;
+}
+.sidebar-tab-subline > [data-testid="tab-description-subtitle"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sidebar-tab-subline > [data-testid="tab-subline"] + [data-testid="tab-description-subtitle"]::before {
+  content: "·";
+  margin: 0 4px;
+}
+.sidebar-tab-subline { width: 100%; }
+.sidebar-tab-subline > [data-testid="tab-subline"] { flex: 0 1 auto; max-width: none; }
+.sidebar-tab-subline > [data-testid="tab-subline"]:has(+ [data-testid="tab-description-subtitle"]) { flex: 0 0 auto; max-width: 60%; }
+
+/* The glyph lives on the title line only, so the subline runs the full row width under it. */
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment) .sidebar-tab-body__sub {
+  grid-column: 1 / -1;
+}

@@ -157,7 +157,7 @@ function DragSnapshot({ id }: { id: string }) {
     container.replaceChildren(clone);
     return () => container.replaceChildren();
   }, [id]);
-  return <div ref={host} aria-hidden="true" inert style={{
+  return <div ref={host} className="sidebar-drag-snapshot" aria-hidden="true" inert style={{
     pointerEvents: "none", background: "var(--ct-bg)", borderRadius: 6, boxShadow: "var(--ct-shadow-md)",
   }} />;
 }

@@ -333,7 +333,8 @@ function TabItemInner({
     ? (observedMachine || tab.remote_peer_id ? null : "Choose your General Agent")
     : tab.description ?? null;
   const canonicalTitle = displayTitleForTab(tab);
-  const rowTitle = tabRowLabel(tab, canonicalTitle, ownerTitle);
+  // Under its owner a surface needs no owner prefix ("Browser", not "Lumiere's Browser"); elsewhere it keeps it.
+  const rowTitle = tabRowLabel(tab, canonicalTitle, attachment ? null : ownerTitle);
   const displayTitle = hasAgent ? rowTitle.replace(/^[✻✳✴✵✶✷✸✹✺✻✼✽✾✿❀❁❂❃❇❈❉❊❋*]\s*/u, "") : rowTitle;
   const isGeneralAgent = isGeneralAgentTab(tab);
   const utilityShell = isUtilityShell(tab);
@@ -650,7 +651,8 @@ function TabItemInner({
                 <span className="truncate">{ptyPromptBadge.label}</span>
               </span>
             ) : !attachment && (rowText.typeLabel || rowText.description?.trim()) ? (
-              <span className="min-w-0">
+              // Role and description share one line ("Director · Video Studio Orchestrator"), so a row stays two lines tall.
+              <span className="sidebar-tab-subline min-w-0">
                 <TabSubline role={rowText.typeLabel} generalAgent={isGeneralAgent} local={!remote} />
                 <TabDescriptionSubtitle description={rowText.description} />
               </span>
