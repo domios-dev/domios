@@ -14,7 +14,7 @@ regex = "1"
 ignore = "0.4"
 log = "0.4"
 uuid = { version = "1", features = ["v4"] }
-vt100 = "0.16"
+vt100 = "0.18"
 socket2 = "0.6"
 tokio = { version = "1", features = ["process", "rt", "time", "io-util", "macros"] }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
