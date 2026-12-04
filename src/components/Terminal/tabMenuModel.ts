@@ -2,7 +2,6 @@ import { remoteMachineName } from "../../lib/remoteChatState";
 import { tabActivity } from "../../lib/tabActivity";
 import { lockedView, type LockedView } from "../billing/freeLimitModel";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
-import { isProviderSelectable } from "../../lib/providerAvailability";
 import { isGeneralAgent } from "../../lib/roleKind";
 import { pluginTabMenuEntries, type PluginTabMenuEntry, type PluginTabMenuState } from "../../lib/pluginTabMenu";
 import { canMakeOrchestrator } from "../../lib/orchestratorOnboard";
@@ -13,7 +12,7 @@ import { accountChoiceDescription, accountChoiceName, accountChoices, accountIde
 import type { ProviderAccountRow } from "../../hooks/providerAccountsTypes";
 import type { TabTabActivity } from "../Canvas/tabTabActivity";
 import { orchestratorRecoveryMenuView, type OrchestratorRecoveryMenuView } from "../Sidebar/orchestratorRecoveryMenu";
-import { tabModelEntryLabel, tabModelMenuView, type TabModelMenuView } from "../Sidebar/tabModelMenu";
+import type { TabModelMenuView } from "../Sidebar/tabModelMenu";
 import { tabProviderEntryLabel, tabProviderMenuView } from "../Sidebar/tabProviderMenu";
 import {
   permissionAutoConfirmMenuState,
@@ -54,7 +53,7 @@ export const TAB_MENU_LABELS = {
   makePlanner: "Make Planner",
   replaceOrchestrator: "Replace Orchestrator",
   replaceOrchestratorHint: "Starts a new Team owner without resuming this session.",
-  providerHint: "Continues through a handoff on the target harness. Full history is not transferred.",
+  providerHint: "Change the model in place, or continue on another harness through a handoff.",
   plugins: "Plugins",
   liveTranscript: "Live Transcript",
   bringInSessions: GENERAL_BRING_IN_SESSIONS_LABEL,
@@ -66,10 +65,6 @@ export const TAB_MENU_LABELS = {
 function closeLabel(tab: Tab): string {
   const base = tab.agent_type != null ? TAB_MENU_LABELS.closeSession : TAB_MENU_LABELS.closeTab;
   return tab.remote_peer_id ? `${base} on ${remoteMachineName(tab.remote_peer_id, tab.remote_peer_name)}` : base;
-}
-
-function modelHint(providerName: string): string {
-  return `Switches in session — ${providerName} keeps this session and its history.`;
 }
 
 export type TabMenuAction =
@@ -259,37 +254,14 @@ export interface TabMenuInput extends TabMenuContext {
   narrowPanels?: TabMenuNarrowPanels;
 }
 
-function modelSubmenu({ tab, descriptor, status }: TabMenuInput): TabMenuSubmenuEntry | null {
-  const view = tabModelMenuView(tab, descriptor, status);
-  if (!view) return null;
-  return {
-    kind: "submenu",
-    id: "model",
-    testId: "tab-menu-model",
-    label: tabModelEntryLabel(view),
-    icon: "model",
-    disabled: Boolean(view.blockedReason),
-    title: view.blockedReason ?? undefined,
-    description: modelHint(descriptor?.display_name || "Agent"),
-    entries: view.models.map((model): TabMenuItemEntry => ({
-      kind: "item",
-      id: `model-${model.id}`,
-      testId: `tab-menu-model-${model.id}`,
-      label: model.display_name,
-      icon: null,
-      selected: model.id === view.currentModel?.id,
-      action: { type: "switchModel", view, modelId: model.id },
-    })),
-  };
-}
-
-/** Opens the switch dialog directly; its chooser owns the target, so the menu only seeds an installed alternative with a model catalog. */
+/**
+ * One entry for both changes: the switch dialog opens on the current harness, where picking another model
+ * changes it in place; picking another harness continues there through a handoff.
+ */
 function providerItem({ tab, descriptors, status }: TabMenuInput): TabMenuItemEntry | null {
   const view = tabProviderMenuView(tab, descriptors, status);
   if (!view) return null;
-  const others = view.providers.filter((provider) => provider.id !== view.currentProviderId);
-  const target = others.find((provider) => isProviderSelectable(provider) && provider.available_models.length > 0)
-    ?? others.find(isProviderSelectable) ?? others[0];
+  const target = view.providers.find((provider) => provider.id === view.currentProviderId)!;
   return {
     kind: "item",
     id: "provider",
@@ -328,18 +300,8 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
   const busy = reconnecting || restarting;
   const shortcut = SURFACES[input.surface].reconnectShortcut;
   const items: TabMenuItemEntry[] = [];
-  if (session.canReconnect) {
-    items.push({
-      kind: "item",
-      id: "reconnect",
-      testId: "chat-reconnect",
-      label: reconnecting ? TAB_SESSION_LABELS.reconnecting : TAB_SESSION_LABELS.reconnect,
-      icon: "reconnect",
-      disabled: busy,
-      ...(shortcut ? { shortcut } : {}),
-      action: { type: "reconnect" },
-    });
-  }
+  // One recovery entry: an agent tab restarts (which also reattaches the chat and resumes the session);
+  // a tab with nothing to restart reattaches its chat under the same name.
   if (session.canRestart) {
     items.push({
       kind: "item",
@@ -349,6 +311,17 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       icon: "restart",
       disabled: busy,
       action: { type: "restart" },
+    });
+  } else if (session.canReconnect) {
+    items.push({
+      kind: "item",
+      id: "reconnect",
+      testId: "chat-reconnect",
+      label: reconnecting ? TAB_SESSION_LABELS.reconnecting : TAB_SESSION_LABELS.restart,
+      icon: "restart",
+      disabled: busy,
+      ...(shortcut ? { shortcut } : {}),
+      action: { type: "reconnect" },
     });
   }
   if (tabActivity(input.tab, input.status).canStop) {
@@ -641,7 +614,7 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
       action: { type: "makePlanner", planId: activity.planId },
     });
   }
-  const agentSubmenus = [...(isGeneralAgent(tab) ? [modelSubmenu(input)] : []), providerItem(input)];
+  const agentSubmenus = [providerItem(input)];
   for (const submenu of [...agentSubmenus, recoverySubmenu(input)]) {
     if (submenu) entries.push(submenu);
   }

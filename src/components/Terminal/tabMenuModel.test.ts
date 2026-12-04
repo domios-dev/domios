@@ -129,7 +129,6 @@ describe("tab menu model", () => {
       "make-orchestrator",
       "make-planner",
       "provider",
-      "reconnect",
       "restart",
       "auto-confirm",
       "plugins",
@@ -138,11 +137,11 @@ describe("tab menu model", () => {
     ]);
   });
 
-  it("offers model switching on General and provider handoff on every managed agent", () => {
+  it("offers one harness switch, which also changes the model, and no separate model menu", () => {
     for (const surface of SURFACES) {
       const general = buildTabMenu(input(surface, { tab: tab({ role: "Manager", role_profile: "general_agent" } as never) }));
       const ids = general.map((entry) => entry.id);
-      expect(ids).toContain("model");
+      expect(ids).not.toContain("model");
       expect(ids).toContain("provider");
     }
   });
@@ -201,10 +200,11 @@ describe("tab menu model", () => {
     }
   });
 
-  it("disables both session actions while the header reconnects", () => {
+  it("offers one Restart, disabled while the header reconnects", () => {
     const entries = buildTabMenu(input("header", { busy: { reconnecting: true, restarting: false } }));
-    const disabled = entries.flatMap((entry) => (entry.kind === "item" && (entry.id === "reconnect" || entry.id === "restart") ? [entry.disabled] : []));
-    expect(disabled).toEqual([true, true]);
+    const recovery = entries.filter((entry) => entry.kind === "item" && (entry.id === "reconnect" || entry.id === "restart"));
+    expect(recovery.map((entry) => entry.id)).toEqual(["restart"]);
+    expect(recovery[0]?.kind === "item" ? recovery[0].disabled : null).toBe(true);
   });
 
   it("offers neither rename nor close on a protected tab", () => {
@@ -214,13 +214,13 @@ describe("tab menu model", () => {
     }
   });
 
-  it("marks the current model and opens the harness switch directly on another harness", () => {
-    const entries = buildTabMenu(input("sidebar", { tab: tab({ role: "Manager", role_profile: "general_agent" } as never) }));
-    const model = child(submenu(entries, "model"), "model-model-a");
-    expect(model?.kind === "item" ? model.selected : null).toBe(true);
+  it("opens the harness switch on the current harness, where a new model changes in place", () => {
+    const current = tab({ role: "Manager", role_profile: "general_agent" } as never);
+    const entries = buildTabMenu(input("sidebar", { tab: current }));
     const provider = entries.find((entry) => entry.id === "provider");
     expect(provider?.kind).toBe("item");
-    expect(provider?.kind === "item" ? provider.action : null).toEqual({ type: "switchProvider", providerId: OTHER.id });
+    expect(provider?.kind === "item" ? provider.label : null).toBe("Switch harness…");
+    expect(provider?.kind === "item" ? provider.action : null).toEqual({ type: "switchProvider", providerId: current.agent_type });
   });
 });
 
@@ -306,7 +306,7 @@ for (const surface of SURFACES) {
       const entries = buildTabMenu(input(surface, {
         lock, descriptor: { ...CURRENT, supports_session_fork: true },
       }));
-      for (const id of ["rename", "make-orchestrator", "provider", "reconnect", "restart", "fork"]) {
+      for (const id of ["rename", "make-orchestrator", "provider", "restart", "fork"]) {
         const entry = entries.find(candidate => candidate.id === id);
         expect(Boolean(entry)).toBe(true);
         if (!entry || entry.kind === "header" || entry.kind === "separator") throw new Error("Missing action");

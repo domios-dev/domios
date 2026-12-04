@@ -5,7 +5,7 @@ import { reattachTabChat } from "./chatReattach";
 export const TAB_SESSION_LABELS = {
   reconnect: "Reconnect",
   reconnecting: "Reconnecting…",
-  restart: "Restart session",
+  restart: "Restart",
   restarting: "Restarting…",
   stop: "Stop agent",
   copy: "Copy session ID",

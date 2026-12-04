@@ -11,6 +11,7 @@ import { describeError } from "../../lib/describeError";
 import { resolveEffort, resolveProviderModel } from "../../lib/newSessionChoice";
 import type { ProviderDescriptor, Tab } from "../../lib/types";
 import { getTabProviderApi } from "./tabProviderApi";
+import { getTabModelApi } from "./tabModelApi";
 import { supportsProviderHandoff, switchTabProvider, type ProviderSwitchResult, type ProviderSwitchStatus } from "./tabProviderMenu";
 import { preferProviderSwitchStatus, type ProviderSwitchStatusPhase } from "./providerSwitchStatusModel";
 
@@ -24,10 +25,13 @@ type SwitchTarget = { provider: ProviderDescriptor; model?: string; effort?: str
 const MAX_EARLY_STATUS_OPERATIONS = 128;
 
 export function useProviderSwitch(tab: Tab, initialProviderId: string) {
-  const providers = useAgentDescriptors().filter((provider) => supportsProviderHandoff(provider) && provider.id !== tab.agent_type);
+  // The current harness stays in the list: choosing it changes only the model, in place.
+  const providers = useAgentDescriptors().filter(supportsProviderHandoff);
   const [providerId, updateProviderId] = useState(initialProviderId);
+  const sameHarness = providerId === tab.agent_type;
   const provider = providers.find((candidate) => candidate.id === providerId && isProviderSelectable(candidate));
-  const [selectedModel, setModel] = useState<string>();
+  // On the current harness the picker starts on the model that runs now, so nothing changes by accident.
+  const [selectedModel, setModel] = useState<string | undefined>(initialProviderId === tab.agent_type ? tab.agent_session_model ?? undefined : undefined);
   const model = resolveProviderModel(provider, selectedModel) ?? selectedModel;
   const [selectedEffort, setEffort] = useState<string>();
   const effort = resolveEffort(provider, model, selectedEffort);
@@ -215,6 +219,20 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
     setSubmittedTarget({ provider, model, effort });
     setPhase("switching");
     setError(null);
+    if (sameHarness) {
+      // Same harness: the session and its history stay; only the model (and effort) change.
+      try {
+        await getTabModelApi().switchModel(tab.id, model ?? "", effort);
+      } catch (failure) {
+        submitting.current = false;
+        failSwitch(failure instanceof Error ? failure.message : String(failure));
+        return;
+      }
+      submitting.current = false;
+      setSwitchStatus({ phase: "completed", error: null });
+      setPhase("complete");
+      return;
+    }
     let accepted: ProviderSwitchStatus | ProviderSwitchResult | void;
     try {
       await registration();
@@ -260,6 +278,6 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
     if (phase === "waiting" && ready) void submitRef.current();
   }, [phase, ready]);
 
-  return { providers, providerId, setProviderId, provider, selectedModel, setModel, model, setEffort, effort,
+  return { providers, providerId, setProviderId, provider, sameHarness, selectedModel, setModel, model, setEffort, effort,
     phase, setPhase, error, statusUncertainty, retryAfterSeconds, switchStatus, submittedTarget, ready, activity, submit, stopObserving };
 }
