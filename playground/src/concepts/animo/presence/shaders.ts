@@ -18,10 +18,14 @@ void main(){
   float mask = mix(1.0, exp(-fd * fd * 5.0), uGather);
   float edge = smoothstep(0.0, 0.14, uv.y) * smoothstep(1.0, 0.82, uv.y) * smoothstep(0.0, 0.06, uv.x) * smoothstep(1.0, 0.94, uv.x);
   vec3 hue = themeHue(q.x * 0.8 + r.y * 0.5 + t * 0.03);
-  float a = density * mask * edge * uBright;
+  // The smoke condenses into the state's sign, keeping its own texture, like skywriting.
+  float sd = signDist(uv);
+  float written = smoothstep(0.3, -0.05, sd) * (0.6 + 0.4 * smoke);
+  float a = mix(density * mask, max(density * mask * 0.3, written), uSignMix) * edge * uBright;
   float ring = exp(-pow((fd - (1.0 - uPulse) * 1.3) * 8.0, 2.0)) * uPulse * edge;
   vec3 col = mix(uBg, hue, clamp(a * 1.3, 0.0, 1.0));
-  col += mix(uFg, hue, 0.5) * pow(density, 3.0) * mask * edge * 0.3 * uBright;
+  col += mix(uFg, hue, 0.5) * pow(density, 3.0) * mask * edge * 0.3 * uBright * (1.0 - 0.6 * uSignMix);
+  col += mix(uFg, hue, 0.35) * exp(-max(sd, 0.0) * 9.0) * uSignMix * 0.25 * edge;
   col += mix(uGoodC, uFg, 0.3) * ring * 0.55;
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -46,8 +50,12 @@ void main(){
     float rays = 0.6 + 0.4 * noise(vec2(uv.x * aspect * 26.0 + fi * 7.0, t * 0.7));
     float glow = exp(-abs(uv.y - y) / (width * 5.0)) * 0.32;
     vec3 hue = themeHue(fi * 0.19 + uv.x * 0.22 + t * 0.02);
-    col += hue * (band * rays + glow) * uBright * 0.55;
+    col += hue * (band * rays + glow) * uBright * 0.55 * (1.0 - 0.55 * uSignMix);
   }
+  // The ribbons' light gathers into the state's sign.
+  float sd = signDist(uv);
+  vec3 signHue = themeHue(uv.x * 0.3 + t * 0.03);
+  col += signHue * (smoothstep(0.08, -0.04, sd) * 0.9 + exp(-max(sd, 0.0) * 6.0) * 0.45) * uSignMix * uBright;
   float sweep = exp(-pow((uv.x - (1.15 - uPulse * 1.3)) * 7.0, 2.0)) * uPulse;
   col += mix(uGoodC, uFg, 0.35) * sweep * exp(-pow((uv.y - 0.5) * 4.0, 2.0)) * 0.8;
   float edge = smoothstep(0.0, 0.07, uv.x) * smoothstep(1.0, 0.93, uv.x) * smoothstep(0.0, 0.1, uv.y) * smoothstep(1.0, 0.9, uv.y);
@@ -72,6 +80,9 @@ void main(){
     float d2 = dot(dv, dv) + 1e-3;
     field += r * r / d2;
   }
+  // The liquid flows into the state's sign; the free drops shrink while it holds the shape.
+  float sd = signDist(uv);
+  field = mix(field, field * 0.06 + 1.5 * smoothstep(0.22, -0.08, sd), uSignMix);
   float surface = smoothstep(0.92, 1.06, field);
   // Thin film: hue follows thickness (log of the field) and a slow drift across the space.
   float thickness = log(max(field, 1e-3));

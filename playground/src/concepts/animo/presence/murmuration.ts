@@ -55,7 +55,7 @@ export class Murmuration {
     const p = driver.value;
     const state = driver.state;
     const t = driver.phase;
-    const form = state === "done" ? driver.pulse > 0.08 : state === "thinking" || state === "working" || state === "needs" || state === "quiet";
+    const form = state !== "idle";
 
     // Each frame is drawn fresh; motion reads from short streaks between the previous and current position.
     ctx.clearRect(0, 0, w, h);
@@ -70,13 +70,18 @@ export class Murmuration {
       let ty = NaN;
       if (form) {
         if (state === "thinking") {
-          const a = s * Math.PI * 2 + t * 0.9;
-          tx = fx + (Math.cos(a) * size) / aspect;
-          ty = fy + Math.sin(a) * size;
+          // Three small swarms, swelling in turn like typing dots.
+          const dot = Math.floor(s * 3);
+          const swell = 0.45 + 0.55 * Math.max(0, Math.sin(driver.time * 4 - dot * 1.1));
+          const a = s * 997;
+          const rr = Math.sqrt((s * 31.7) % 1) * size * 0.32 * swell;
+          tx = fx + ((dot - 1) * size * 0.85 + Math.cos(a) * rr) / aspect;
+          ty = fy + Math.sin(a) * rr;
         } else if (state === "working") {
-          const u = (s + t * 0.08) % 1;
-          tx = 0.06 + u * 0.88;
-          ty = 0.5 + Math.sin(u * 9 + t * 2.2) * 0.16;
+          // The flock lays itself into a line that grows left to right with the work's progress.
+          const reach = Math.max(0.02, driver.progress);
+          tx = 0.08 + 0.84 * reach * s;
+          ty = 0.5 + Math.sin(s * 60 + t * 3) * 0.012;
         } else if (state === "done") {
           const [cx, cy] = this.onPath([[-0.5, 0], [-0.15, 0.38], [0.55, -0.42]], s);
           tx = fx + (cx * size * 1.4) / aspect;
@@ -87,9 +92,10 @@ export class Murmuration {
             : s < 0.78 ? [[0.1, -0.45], [0.55, 0]] : [[0.1, 0.45], [0.55, 0]];
           const k = s < 0.55 ? s / 0.55 : s < 0.78 ? (s - 0.55) / 0.23 : (s - 0.78) / 0.22;
           const [cx, cy] = this.onPath(pts, k);
-          const nudge = Math.sin(t * 3) * 0.02;
-          tx = fx - 0.08 + nudge + (cx * size) / aspect;
-          ty = fy + cy * size;
+          // It beats twice, rests, and beats again, like a heart: something is waiting on you.
+          const beat = 1 + 0.16 * Math.max(0, Math.sin(driver.time * 7)) * (Math.sin(driver.time * 3.5) > 0 ? 1 : 0);
+          tx = fx - 0.08 + (cx * size * beat) / aspect;
+          ty = fy + cy * size * beat;
         } else if (state === "quiet") {
           tx = (s * 1.7 + 0.13) % 1;
           ty = 0.86 + Math.sin(s * 40) * 0.03;
@@ -110,7 +116,7 @@ export class Murmuration {
       const flow = 0.00045 * (0.3 + p.energy);
       this.vx[i] += Math.cos(angle) * flow;
       this.vy[i] += Math.sin(angle) * flow * aspect;
-      const pull = state === "quiet" ? 0.012 : form ? 0.05 : 0.012;
+      const pull = state === "quiet" ? 0.012 : form ? 0.08 : 0.012;
       this.vx[i] += (tx - this.x[i]) * pull;
       this.vy[i] += (ty - this.y[i]) * pull;
       const damping = state === "quiet" ? 0.8 : 0.88;

@@ -56,12 +56,19 @@ export interface PresenceParams {
   bright: number;   // overall presence
 }
 
+/**
+ * Every state also forms a sign people already read without explanation. The material (smoke, light, flock,
+ * liquid) is free; the sign is shared, so a state means the same thing in every concept.
+ * 0 none · 1 three dots (thinking) · 2 a line filling left to right (working) · 3 check (done) · 4 arrow (needs you)
+ */
+export const STATE_SIGN: Record<PresenceState, number> = { idle: 0, thinking: 1, working: 2, done: 3, needs: 4, quiet: 0 };
+
 const TARGETS: Record<PresenceState, PresenceParams> = {
   idle: { energy: 0.25, gather: 0.25, focusX: 0.3, focusY: 0.5, warm: 0, good: 0, bright: 0.62 },
   thinking: { energy: 0.5, gather: 0.9, focusX: 0.3, focusY: 0.5, warm: 0, good: 0, bright: 0.78 },
   working: { energy: 1, gather: 0.15, focusX: 0.55, focusY: 0.5, warm: 0, good: 0, bright: 0.88 },
   done: { energy: 0.35, gather: 0.05, focusX: 0.5, focusY: 0.5, warm: 0, good: 1, bright: 1 },
-  needs: { energy: 0.6, gather: 0.7, focusX: 0.86, focusY: 0.5, warm: 1, good: 0, bright: 0.9 },
+  needs: { energy: 0.6, gather: 0.7, focusX: 0.78, focusY: 0.5, warm: 1, good: 0, bright: 0.9 },
   quiet: { energy: 0.06, gather: 0.1, focusX: 0.5, focusY: 0.75, warm: 0, good: 0, bright: 0.22 },
 };
 
@@ -76,11 +83,27 @@ export class PresenceDriver {
   phase = 0;
   time = 0;
   state: PresenceState = "idle";
+  /** The sign on show, how far it has formed (0..1), and the working line's progress. */
+  sign = 0;
+  signMix = 0;
+  progress = 0;
+  private pendingSign = 0;
+  private lastNow = 0;
 
   setState(state: PresenceState) {
     this.state = state;
     this.target = { ...TARGETS[state] };
+    this.pendingSign = STATE_SIGN[state];
     if (state === "done") this.pulse = 1;
+    if (state === "working") this.progress = 0.04;
+  }
+
+  /** Several surfaces can share one driver: it advances once per animation frame, whoever asks first. */
+  advance(now: number, still = false) {
+    if (now === this.lastNow) return;
+    const dt = this.lastNow ? Math.min(0.05, (now - this.lastNow) / 1000) : 0.016;
+    this.lastNow = now;
+    this.step(still ? dt * 0.15 : dt);
   }
 
   play(name: PresenceGesture) {
@@ -113,6 +136,14 @@ export class PresenceDriver {
       this.value[key] += this.velocity[key] * dt;
     }
     this.pulse = Math.max(0, this.pulse - dt * 0.55);
+    // A new sign waits for the old one to dissolve, then forms.
+    if (this.pendingSign !== this.sign) {
+      this.signMix = Math.max(0, this.signMix - dt * 3);
+      if (this.signMix === 0) this.sign = this.pendingSign;
+    } else {
+      this.signMix = Math.min(this.sign ? 1 : 0, this.signMix + dt * 1.4);
+    }
+    if (this.state === "working") this.progress = Math.min(1, this.progress + dt * 0.09) % 1;
     // Phase advances with energy, so speed changes never make the material jump.
     this.phase += dt * (0.15 + this.value.energy * 1.1);
   }
@@ -130,6 +161,7 @@ varying vec2 vUv;
 uniform vec2 uRes; uniform float uPhase; uniform float uTime;
 uniform float uEnergy; uniform float uGather; uniform vec2 uFocus; uniform float uWarm; uniform float uGood; uniform float uBright; uniform float uPulse;
 uniform vec3 uBg; uniform vec3 uFg; uniform vec3 uAccent; uniform vec3 uAlt1; uniform vec3 uAlt2; uniform vec3 uWarmC; uniform vec3 uGoodC;
+uniform float uSign; uniform float uSignMix; uniform float uProgress;
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y); }
@@ -142,6 +174,32 @@ vec3 themeHue(float t){
   vec3 c = t < 0.333 ? mix(uAccent, uAlt1, t * 3.0) : t < 0.666 ? mix(uAlt1, uAlt2, (t - 0.333) * 3.0) : mix(uAlt2, uAccent, (t - 0.666) * 3.0);
   c = mix(c, uWarmC, uWarm * 0.85);
   return mix(c, uGoodC, uGood * 0.75);
+}
+float sdSeg(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return length(pa - ba * h); }
+// Distance to the state's sign, in units of 30% of the space's height. Negative inside the sign.
+float signDist(vec2 uv){
+  float aspect = uRes.x / uRes.y;
+  vec2 q = (uv - uFocus) * vec2(aspect, 1.0) / 0.3;
+  if (uSign < 0.5) return 1e3;
+  if (uSign < 1.5) {
+    float d = 1e3;
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i);
+      float r = 0.15 + 0.13 * max(0.0, sin(uTime * 4.0 - fi * 1.1));
+      d = min(d, length(q - vec2((fi - 1.0) * 0.8, 0.0)) - r);
+    }
+    return d;
+  }
+  if (uSign < 2.5) {
+    vec2 pp = vec2(uv.x * aspect, uv.y);
+    vec2 a = vec2(0.08 * aspect, 0.5);
+    vec2 head = mix(a, vec2(0.92 * aspect, 0.5), uProgress);
+    return (sdSeg(pp, a, head) - 0.018) / 0.3;
+  }
+  if (uSign < 3.5) return min(sdSeg(q, vec2(-0.6, 0.05), vec2(-0.15, -0.4)), sdSeg(q, vec2(-0.15, -0.4), vec2(0.65, 0.5))) - 0.09;
+  float beat = 1.0 + 0.14 * max(0.0, sin(uTime * 7.0)) * step(0.0, sin(uTime * 3.5));
+  vec2 r = q / beat;
+  return min(sdSeg(r, vec2(-0.9, 0.0), vec2(0.6, 0.0)), min(sdSeg(r, vec2(0.18, 0.42), vec2(0.62, 0.0)), sdSeg(r, vec2(0.18, -0.42), vec2(0.62, 0.0)))) - 0.08;
 }
 `;
 
@@ -195,6 +253,9 @@ export class ShaderStage {
     gl.uniform1f(this.u("uGood"), Math.max(0, p.good));
     gl.uniform1f(this.u("uBright"), p.bright);
     gl.uniform1f(this.u("uPulse"), driver.pulse);
+    gl.uniform1f(this.u("uSign"), driver.sign);
+    gl.uniform1f(this.u("uSignMix"), driver.signMix);
+    gl.uniform1f(this.u("uProgress"), driver.progress);
     gl.uniform3fv(this.u("uBg"), theme.bg);
     gl.uniform3fv(this.u("uFg"), theme.fg);
     gl.uniform3fv(this.u("uAccent"), theme.accent);
