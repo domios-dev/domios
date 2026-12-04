@@ -465,6 +465,7 @@ async fn account_plan_routes_local_journey() {
 
 fn callback_request(state: &str) -> Json<AccountCallback> {
     Json(AccountCallback {
+        attempt_id: None,
         url: format!(
             "domios://auth/callback?code={}&state={state}",
             "c".repeat(43)
@@ -516,10 +517,17 @@ async fn account_callback_refuses_invalid_or_oversized_url_before_completion() {
             StatusCode::PAYLOAD_TOO_LARGE,
         ),
     ] {
-        let error = dispatch_callback(Some(&local), Ok(Json(AccountCallback { url })), |_| {
-            calls.set(calls.get() + 1);
-            std::future::ready(Ok(()))
-        })
+        let error = dispatch_callback(
+            Some(&local),
+            Ok(Json(AccountCallback {
+                url,
+                attempt_id: None,
+            })),
+            |_| {
+                calls.set(calls.get() + 1);
+                std::future::ready(Ok(()))
+            },
+        )
         .await
         .unwrap_err();
         assert_eq!(error.0, status);

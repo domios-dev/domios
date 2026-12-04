@@ -17,6 +17,7 @@ import { accountTrayModel, type PlanBadge } from "./accountTrayModel";
 import { SelfSessionSignOut } from "./SelfSessionSignOut";
 import { SESSION_REVOKED_MESSAGE } from "../Settings/accountModel";
 import { AccountAvatar } from "./AccountAvatar";
+import { AccountSignInCard } from "./AccountSignInCard";
 import { FIRST_RUN_DISABLED_REASON } from "../../lib/firstRunGate";
 import { plansAction } from "../billing/purchaseSwitch";
 import { useMultiplexer } from "../../store/multiplexer/context";
@@ -129,7 +130,8 @@ export function AccountTray({ onOpenPlans, locked = false }: { onOpenPlans: () =
   return <div className="flex items-center">
     {confirmSignOut && <SelfSessionSignOut onClose={() => setConfirmSignOut(false)} />}
     <DropdownMenu menuLabel={model.kind === "signed_in" ? `Account: ${model.identity}, ${model.plan}` : "Account"} items={items} onOpenChange={setOpen} focusOnPointerOpen
-      header={model.kind === "signed_in" ? <AccountHeader identity={model.identity} email={model.email} avatarUrl={model.avatarUrl} initial={model.initial} badge={model.badge} summary={model.plan} /> : signedOutHeader} trigger={
+      header={<>{model.kind === "signed_in" ? <AccountHeader identity={model.identity} email={model.email} avatarUrl={model.avatarUrl} initial={model.initial} badge={model.badge} summary={model.plan} /> : signedOutHeader}
+        {account.signingIn && account.loginDetails && <AccountSignInCard key={account.loginDetails.attempt_id} details={account.loginDetails} submit={account.submitCallback} />}</>} trigger={
       <button type="button" className={UI_TRAY_BTN} aria-label={billing.pending ? "Opening subscription" : model.name}
         title={billing.pending ? "Opening subscription…" : model.name} aria-haspopup="menu" aria-expanded={open} aria-busy={pending || billing.pending}>
         {pending
