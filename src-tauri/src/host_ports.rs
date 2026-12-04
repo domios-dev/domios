@@ -649,6 +649,7 @@ mod tests {
         .allows_initial_server_launch());
         assert!(!HelperFailure::Deadline {
             request_forwarded: true,
+            last_step: None,
         }
         .allows_initial_server_launch());
         assert!(!HelperFailure::Io {

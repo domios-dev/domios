@@ -1,4 +1,5 @@
 use domios_server::{
+    boot_log,
     bootstrap::{
         channel,
         protocol::{with_observation_preflight, AttachReply, AttachRequest, FAILURE_DEADLINE},
@@ -21,7 +22,23 @@ fn main() {
         );
         codeterm_util::embedding_cpu::record_default_injection();
     }
+    let bootstrap = matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("launch" | "serve" | "attach" | "observe")
+    );
+    if bootstrap {
+        boot_log::install_panic_hook();
+    }
     if let Err(error) = execute() {
+        if bootstrap {
+            if !boot_log::is_open() {
+                open_default_boot_log();
+            }
+            boot_log::note(&format!(
+                "refused with exit {}: {error}",
+                channel::helper_exit_code(&error)
+            ));
+        }
         if std::env::args().nth(1).as_deref() == Some("memory-migrate")
             && std::env::args().any(|arg| arg == "--json")
         {
@@ -95,6 +112,8 @@ fn execute() -> io::Result<()> {
             "Expected launch, serve, attach, or observe; options arrive on protected stdin",
         )
     })?;
+    boot_log::report_to_launcher();
+    boot_log::progress(&format!("{command} process started"));
     let mut input = String::new();
     std::io::stdin().lock().take(32769).read_line(&mut input)?;
     if input.len() > 32768 || !input.ends_with('\n') {
@@ -102,6 +121,7 @@ fn execute() -> io::Result<()> {
     }
     if command == "attach" || command == "observe" {
         let request: AttachRequest = serde_json::from_str(&input).map_err(io::Error::other)?;
+        boot_log::open(&request.identity.data);
         let attach = || -> io::Result<_> {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -129,6 +149,9 @@ fn execute() -> io::Result<()> {
     }
     let options: LaunchOptions = serde_json::from_str(&input).map_err(io::Error::other)?;
     options.validate(cfg!(debug_assertions))?;
+    domios_server::launch::install_selectors(&options)?;
+    open_default_boot_log();
+    boot_log::progress("options accepted");
     match command.as_str() {
         "serve" => domios_server::run(options, |ready, token| {
             write_reply(&AttachReply {
@@ -147,6 +170,13 @@ fn execute() -> io::Result<()> {
             result
         }
         _ => Err(io::Error::other("Unknown server bootstrap operation")),
+    }
+}
+
+fn open_default_boot_log() {
+    match codeterm_paths::instance_identity::ResolvedInstancePaths::current() {
+        Ok(paths) => boot_log::open(paths.data()),
+        Err(error) => eprintln!("domios-server has no data directory: {error}"),
     }
 }
 

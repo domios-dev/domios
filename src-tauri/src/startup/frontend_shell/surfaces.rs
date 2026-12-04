@@ -108,7 +108,7 @@ fn show_navigation_failure(window: &WebviewWindow, code: FailureCode, reason: &s
     let detail = code.record(reason);
     if let Ok(text) = serde_json::to_string(&detail) {
         let _ = window.eval(&format!(
-            "(() => {{ let p = document.querySelector('.detail'); if (!p) {{ const d = document.createElement('details'); const s = document.createElement('summary'); s.textContent = 'Details'; d.append(s); p = document.createElement('p'); p.className = 'detail'; d.append(p); (document.querySelector('main') || document.body).append(d); }} p.textContent = {text}; p.hidden = false; p.parentElement.hidden = false; p.parentElement.open = true; }})()"
+            "(() => {{ let p = document.querySelector('.detail'); if (!p) {{ p = document.createElement('p'); p.className = 'detail'; (document.querySelector('main') || document.body).append(p); }} p.textContent = {text}; p.hidden = false; p.parentElement.hidden = false; p.parentElement.querySelector('[aria-expanded]')?.setAttribute('aria-expanded', 'true'); }})()"
         ));
     }
 }

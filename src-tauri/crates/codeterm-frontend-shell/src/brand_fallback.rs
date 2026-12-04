@@ -18,12 +18,17 @@ const RETRY_ACTION: &str =
     r#"<a class="retry" href="domios-shell://retry" aria-label="Retry now">Retry now</a>"#;
 
 /// A stated refusal repeats on every attempt, so this page retries only when asked.
-const START_FAILED_ACTION: &str = r#"<details hidden><summary>Details</summary><p class="detail"></p></details><a class="retry" href="domios-shell://retry">Retry</a><a class="retry" href="domios-shell://quit">Quit</a>"#;
+const START_FAILED_ACTION: &str = r#"<div class="disclosure" hidden><button type="button" class="retry" aria-expanded="false" aria-controls="fallback-detail">Details</button><p id="fallback-detail" class="detail" hidden></p></div><a class="retry" href="domios-shell://retry">Retry</a><a class="retry" href="domios-shell://quit">Quit</a>"#;
 
 /// The reason travels in the fragment so the document stays fixed for navigation checks; textContent keeps it inert.
 const START_FAILED_SCRIPT: &str = r#"<script>
 (() => {
   const detail = document.querySelector(".detail");
+  const toggle = document.querySelector(".disclosure button");
+  toggle.addEventListener("click", () => {
+    detail.hidden = toggle.getAttribute("aria-expanded") === "true";
+    toggle.setAttribute("aria-expanded", String(!detail.hidden));
+  });
   const show = () => {
     let text = "";
     try { text = decodeURIComponent(location.hash.slice(1)); } catch {}

@@ -43,6 +43,41 @@ fn stderr_tail_keeps_the_last_meaningful_line_of_a_drained_pipe() {
 }
 
 #[test]
+fn progress_extends_the_launch_wait_and_silence_names_the_last_step() {
+    let (sender, events) = mpsc::channel();
+    for step in ["opaque-step-1", "opaque-step-2"] {
+        sender.send(LaunchEvent::Progress(step.into())).unwrap();
+    }
+    let mut relayed = Vec::new();
+    let error = await_readiness(&events, Duration::ZERO, |step| {
+        relayed.push(step.to_owned())
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(error.to_string().contains("opaque-step-2"));
+    assert_eq!(relayed, ["opaque-step-1", "opaque-step-2"]);
+
+    sender.send(LaunchEvent::Reply(Ok("ready".into()))).unwrap();
+    assert_eq!(
+        await_readiness(&events, Duration::ZERO, |_| {}).unwrap(),
+        "ready"
+    );
+}
+
+#[test]
+fn progress_lines_never_replace_the_stated_cause() {
+    let output = format!(
+        "opaque-cause-17\n{}opaque-step\n",
+        codeterm_types::server_bootstrap::BOOTSTRAP_PROGRESS_PREFIX
+    );
+    let tail = StderrTail::follow(Some(io::Cursor::new(output.into_bytes())));
+    assert_eq!(
+        tail.last_line(Duration::from_secs(5)).as_deref(),
+        Some("opaque-cause-17")
+    );
+}
+
+#[test]
 fn launch_error_carries_the_child_stderr_detail() {
     let error = with_stderr_detail(
         io::Error::new(io::ErrorKind::TimedOut, "outer-failure"),
