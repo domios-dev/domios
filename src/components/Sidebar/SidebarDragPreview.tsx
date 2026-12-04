@@ -53,12 +53,15 @@ export function SidebarDragPreview() {
           <span>{sortData?.appTitle ?? "App"}</span>
         </div>
       ) : isTabDrag && activeId ? (
-        <RowDragCrossfadePreview
-          kind="tab"
-          id={activeId}
-          detached={tabDragOut.detachedFromSidebar}
-          tearOffArmed={false}
-        />
+        // A surface chip drags through the app drag-out, so its lift follows that store.
+        sortData?.surfaceAppId && appDragOut.tornOff ? null : (
+          <RowDragCrossfadePreview
+            kind="tab"
+            id={activeId}
+            detached={sortData?.surfaceAppId ? appDragOut.detachedFromSidebar : tabDragOut.detachedFromSidebar}
+            tearOffArmed={sortData?.surfaceAppId ? appDragOut.tearOffArmed : false}
+          />
+        )
       ) : isAppRowDrag && activeId ? (
         appDragOut.tornOff ? null : (
           <RowDragCrossfadePreview
