@@ -1,7 +1,7 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Tab, Team, Workspace } from "../../lib/types";
-import { Circle, Clock3 } from "lucide-react";
+import { Circle, Clock3, Server, SquareTerminal } from "lucide-react";
 import { SidebarCronRow, SidebarResourceRow } from "./SidebarResourceRow";
 import { DropdownMenu } from "../shared/DropdownMenu";
 import { RowMenuButton } from "../shared/RowMenuButton";
@@ -167,17 +167,18 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
   // Folded under the General agent, the machine's inventory is a row of small tiles: Jobs and Services open their
   // full views in the main area; Utilities are terminals, so they open in place as ordinary rows.
   const tiles = [
-    { key: "jobs", label: "Jobs", count: localJobs.length, onOpen: onShowAllJobs },
-    { key: "services", label: "Services", count: sections.services.rows.length, onOpen: onShowServices },
+    { key: "jobs", label: "Jobs", icon: <Clock3 size={12} aria-hidden="true" />, count: localJobs.length, onOpen: onShowAllJobs },
+    { key: "services", label: "Services", icon: <Server size={12} aria-hidden="true" />, count: sections.services.rows.length, onOpen: onShowServices },
   ].filter((tile) => tile.count > 0);
   return <div className="min-w-0">
     {folded ? <div className="sidebar-general-fold min-w-0">
       {appsSection}
       {(tiles.length > 0 || shells.length > 0) && <div className="sidebar-general-tiles" role="group" aria-label="This machine">
         {tiles.map((tile) => <button key={tile.key} type="button" data-testid={`general-tile-${tile.key}`} className="sidebar-general-tile"
-          disabled={!tile.onOpen} onClick={tile.onOpen}>{tile.label}<span className="sidebar-general-tile__count">{tile.count}</span></button>)}
+          disabled={!tile.onOpen} onClick={tile.onOpen} title={`${tile.label}: ${tile.count}`} aria-label={`${tile.label}, ${tile.count}`}>{tile.icon}<span className="sidebar-general-tile__count">{tile.count}</span></button>)}
         {shells.length > 0 && <button type="button" data-testid="general-inventory-fold" className="sidebar-general-tile" aria-expanded={foldOpen} aria-controls={foldId}
-          onClick={() => setFoldOpen((open) => { writeFoldOpen(!open); return !open; })}>Utilities<span className="sidebar-general-tile__count">{shells.length}</span></button>}
+          title={`Utilities: ${shells.length}`} aria-label={`Utilities, ${shells.length}`}
+          onClick={() => setFoldOpen((open) => { writeFoldOpen(!open); return !open; })}><SquareTerminal size={12} aria-hidden="true" /><span className="sidebar-general-tile__count">{shells.length}</span></button>}
       </div>}
       <ul id={foldId} aria-label="Utility shells" hidden={!foldOpen} className="sidebar-team-member-list min-w-0">{shellRows}</ul>
     </div> : groups}
