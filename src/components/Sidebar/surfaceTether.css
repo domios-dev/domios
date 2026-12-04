@@ -288,3 +288,9 @@
 .sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill)) :is(.sidebar-tab-body__title, .sidebar-tab-body__title *, .sidebar-tab-body__icon) {
   color: var(--ct-fg);
 }
+
+/* When one of an agent's chips is on screen, its group keeps the same faint wash as when the agent itself is
+   selected; the lit chip, not the agent's row, is the group's current item. */
+.sidebar-surface-owner:not([data-touch-mode="true"] *):has(> .sidebar-surface-attachments .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill))) {
+  background: color-mix(in srgb, var(--ct-fg) 3.5%, transparent);
+}
