@@ -1,6 +1,8 @@
 use serde_json::{json, Value};
 
 use super::builtin_apps;
+use super::core_apps;
+use super::plugin_apps;
 use super::registry::{refresh_controller_title, WorkspaceAppsRegistry};
 use super::scope;
 use super::store;
@@ -120,7 +122,10 @@ fn find_saved_app_by_slug(
     if let Some((saved, _)) = builtin_apps::find_builtin_app_by_slug(svc, slug) {
         return Some(saved);
     }
-    if let Some((_, saved)) = super::fork::find_bundled_or_fork(svc, slug) {
+    if let Some(saved) = core_apps::find_core_app_by_slug(svc, slug) {
+        return Some(saved);
+    }
+    if let Some((_, saved, _)) = plugin_apps::find_plugin_app_by_slug(svc, slug) {
         return Some(saved);
     }
     let apps_paths = super::paths::AppsPaths::from_service(svc);

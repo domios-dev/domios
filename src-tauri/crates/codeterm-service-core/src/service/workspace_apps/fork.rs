@@ -1,8 +1,6 @@
-//! Bundled-app forks: an owner-approved local copy that shadows the bundled slug until unforked.
-
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::builtin_apps;
 use super::capabilities::{is_scope_visible, CallerScopeVisibility};
@@ -11,78 +9,41 @@ use super::plugin_apps;
 use super::registry::{
     clean_display_path, emit_apps_changed, new_app_id, now_epoch_ms, WorkspaceAppsRegistry,
 };
+use super::scope;
 use super::store;
 use super::surface_apps;
 use super::types::{
-    AppBackendSpec, AppScope, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse,
-    LaunchWorkspaceAppRequest, SavedWorkspaceApp, UnforkWorkspaceAppRequest, WorkspaceAppError,
-    WorkspaceAppSource, WORKSPACE_APP_PROTOCOL_VERSION,
+    AppBackendSpec, AppForkProvenance, AppScope, ForkWorkspaceAppRequest, ForkWorkspaceAppResponse,
+    LaunchWorkspaceAppRequest, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource,
+    WORKSPACE_APP_PROTOCOL_VERSION,
 };
-use super::validation::{validate_entry, validate_slug};
+use super::validation::{is_path_within, normalize_title, validate_entry, validate_slug};
 use crate::service::team_exchange::scrub::detect_app_secret;
 use crate::service::team_template_payload::domios_apps::is_safe_portable_env_key;
 use crate::service::ServiceContext;
 
-mod consent;
-pub mod model;
-
-use model::{admit_fork, is_shadow_fork, shadow, BundledUpstream, ForkAdmission, ForkCaller};
-
-/// A bundled app as it ships now, with where its files come from.
-pub(super) struct BundledApp {
-    pub saved: SavedWorkspaceApp,
-    pub upstream: BundledUpstream,
-    pub plugin_dir: Option<PathBuf>,
-}
-
-pub(super) fn find_bundled(svc: &ServiceContext, slug: &str) -> Option<BundledApp> {
-    if let Some((saved, upstream)) = core_apps::find_core_catalog_entry(svc, slug) {
-        return Some(BundledApp {
-            saved,
-            upstream,
-            plugin_dir: None,
-        });
-    }
-    let (dir, saved, desc) = plugin_apps::find_plugin_app_by_slug(svc, slug)?;
-    Some(BundledApp {
-        saved,
-        upstream: plugin_apps::plugin_upstream(&desc),
-        plugin_dir: Some(dir),
-    })
-}
-
-fn load_shadow(svc: &ServiceContext, bundled: &BundledApp) -> Option<(PathBuf, SavedWorkspaceApp)> {
-    let apps_paths = super::paths::AppsPaths::from_service(svc);
-    let (dir, local) =
-        store::load_saved_app_with_dir(apps_paths.root(), &bundled.saved.slug, None).ok()?;
-    is_shadow_fork(&local).then(|| (dir, shadow(&bundled.saved, &bundled.upstream, local)))
-}
-
-/// The owner-approved fork standing in for a bundled slug, if one exists.
-pub(super) fn find_shadow_fork(
-    svc: &ServiceContext,
-    slug: &str,
-) -> Option<(PathBuf, SavedWorkspaceApp)> {
-    load_shadow(svc, &find_bundled(svc, slug)?)
-}
-
-/// Resolves a bundled slug the way every surface must: the fork when one exists, else the bundled app.
-/// Core apps have no directory; plugin apps and forks return the directory holding their files.
-pub(super) fn find_bundled_or_fork(
-    svc: &ServiceContext,
-    slug: &str,
-) -> Option<(PathBuf, SavedWorkspaceApp)> {
-    let bundled = find_bundled(svc, slug)?;
-    if let Some(fork) = load_shadow(svc, &bundled) {
-        return Some(fork);
-    }
-    Some((bundled.plugin_dir.unwrap_or_default(), bundled.saved))
-}
+const MAX_SLUG_LEN: usize = 64;
+const MAX_TITLE_LEN: usize = 160;
+const FORK_TITLE_SUFFIX: &str = " (fork)";
 
 struct CreatedDirGuard {
     path: PathBuf,
     created: bool,
     armed: bool,
+}
+
+impl CreatedDirGuard {
+    fn new(path: PathBuf, created: bool) -> Self {
+        Self {
+            path,
+            created,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
 }
 
 impl Drop for CreatedDirGuard {
@@ -93,8 +54,77 @@ impl Drop for CreatedDirGuard {
     }
 }
 
+fn slug_exists(svc: &ServiceContext, slug: &str) -> bool {
+    let apps_paths = super::paths::AppsPaths::from_service(svc);
+    builtin_apps::is_builtin_slug(slug)
+        || core_apps::is_core_slug(slug)
+        || plugin_apps::find_plugin_app_by_slug(svc, slug).is_some()
+        || surface_apps::find_surface_app_by_slug(svc, slug).is_some()
+        || store::load_saved_app_by_slug(apps_paths.root(), slug, None).is_ok()
+}
+
+fn make_fork_slug(base: &str, suffix_num: Option<u32>) -> String {
+    let tail = match suffix_num {
+        Some(n) => format!("-fork-{n}"),
+        None => "-fork".to_string(),
+    };
+    let max_prefix = MAX_SLUG_LEN.saturating_sub(tail.len());
+    let mut prefix: String = base.chars().take(max_prefix).collect();
+    while prefix.ends_with('-') {
+        prefix.pop();
+    }
+    if prefix.is_empty() {
+        format!("app{tail}")
+    } else {
+        format!("{prefix}{tail}")
+    }
+}
+
+fn resolve_fork_slug(
+    svc: &ServiceContext,
+    source_slug: &str,
+    requested: Option<&str>,
+) -> Result<String, WorkspaceAppError> {
+    if let Some(raw) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        validate_slug(raw)?;
+        if slug_exists(svc, raw) {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Cannot fork into slug '{raw}': an app with that slug already exists"
+            )));
+        }
+        return Ok(raw.to_string());
+    }
+    let first = make_fork_slug(source_slug, None);
+    if !slug_exists(svc, &first) {
+        validate_slug(&first)?;
+        return Ok(first);
+    }
+    for n in 2..=99 {
+        let candidate = make_fork_slug(source_slug, Some(n));
+        if !slug_exists(svc, &candidate) {
+            validate_slug(&candidate)?;
+            return Ok(candidate);
+        }
+    }
+    Err(WorkspaceAppError::BadRequest(format!(
+        "Could not allocate an unused fork slug for '{source_slug}'; pass --slug <NEW_SLUG>"
+    )))
+}
+
+fn resolve_fork_title(
+    source_title: &str,
+    override_title: Option<String>,
+) -> Result<String, WorkspaceAppError> {
+    if let Some(title) = override_title {
+        return normalize_title(Some(title));
+    }
+    let max_base = MAX_TITLE_LEN.saturating_sub(FORK_TITLE_SUFFIX.len());
+    let base: String = source_title.trim().chars().take(max_base).collect();
+    normalize_title(Some(format!("{base}{FORK_TITLE_SUFFIX}")))
+}
+
 fn caller_visibility(svc: &ServiceContext, caller_tab_id: Option<&str>) -> CallerScopeVisibility {
-    match caller_tab_id {
+    match caller_tab_id.map(str::trim).filter(|s| !s.is_empty()) {
         None => CallerScopeVisibility::Owner,
         Some(tab_id) => {
             let team_id = svc
@@ -116,37 +146,125 @@ fn source_is_visible(saved: &SavedWorkspaceApp, visibility: &CallerScopeVisibili
         .any(|s| is_scope_visible(s, visibility))
 }
 
-/// Only a bundled app (core or plugin) that is not already forked can be forked.
-pub(super) fn forkable(svc: &ServiceContext, slug: &str) -> Result<BundledApp, WorkspaceAppError> {
-    validate_slug(slug)?;
-    if builtin_apps::is_builtin_slug(slug) {
-        return Err(WorkspaceAppError::BadRequest(format!(
-            "Built-in app '{slug}' cannot be forked"
-        )));
+fn existing_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut cur = path;
+    loop {
+        if cur.exists() {
+            return cur.canonicalize().ok();
+        }
+        cur = cur.parent()?;
     }
-    if let Some(entry) = surface_apps::find_surface_app_by_slug(svc, slug) {
-        return Err(surface_apps::unsupported_surface_verb_error(
-            &entry.plugin_id,
-            &entry.saved.slug,
+}
+
+fn authorize_agent_fork_dest(
+    svc: &ServiceContext,
+    tab_id: &str,
+    target: &scope::ResolvedTarget,
+    dest: &Path,
+) -> Result<(), WorkspaceAppError> {
+    let Some(anchor) = existing_ancestor(dest) else {
+        return Err(WorkspaceAppError::Forbidden(
+            "Fork destination must be inside the caller's workspace or AgentPad".into(),
+        ));
+    };
+    let in_workspace = target
+        .workspace_cwd
+        .as_deref()
+        .is_some_and(|root| is_path_within(&anchor, Path::new(root)));
+    let in_tab_cwd = target
+        .caller_tab_cwd
+        .as_deref()
+        .is_some_and(|root| is_path_within(&anchor, Path::new(root)));
+    let in_agent_pad = crate::service::agent_pad::AgentPad::open(&svc.agent_pad_data_dir, tab_id)
+        .ok()
+        .is_some_and(|pad| is_path_within(&anchor, pad.path()));
+    if !in_workspace && !in_tab_cwd && !in_agent_pad {
+        return Err(WorkspaceAppError::Forbidden(
+            "Fork destination must be inside the caller's workspace or AgentPad".into(),
         ));
     }
-    let Some(bundled) = find_bundled(svc, slug) else {
-        let apps_paths = super::paths::AppsPaths::from_service(svc);
-        return Err(
-            match store::load_saved_app_by_slug(apps_paths.root(), slug, None) {
-                Ok(_) => WorkspaceAppError::BadRequest(format!(
-                    "App '{slug}' is not bundled with Domios or a plugin; only bundled apps can be forked"
-                )),
-                Err(_) => WorkspaceAppError::NotFound(format!("App '{slug}' not found")),
-            },
-        );
+    Ok(())
+}
+
+fn resolve_fork_dest(
+    svc: &ServiceContext,
+    caller_tab_id: Option<&str>,
+    target: &scope::ResolvedTarget,
+    requested_dir: Option<&str>,
+    new_slug: &str,
+) -> Result<PathBuf, WorkspaceAppError> {
+    let dest = match requested_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            if raw.len() > 1024 || raw.contains('\0') || raw.chars().any(char::is_control) {
+                return Err(WorkspaceAppError::BadRequest(
+                    "Fork destination path is invalid".into(),
+                ));
+            }
+            let candidate = Path::new(raw);
+            if candidate
+                .components()
+                .any(|c| matches!(c, Component::ParentDir))
+            {
+                return Err(WorkspaceAppError::BadRequest(
+                    "Fork destination must not contain '..' path traversal".into(),
+                ));
+            }
+            if candidate.is_absolute() {
+                candidate.to_path_buf()
+            } else {
+                let base = target
+                    .caller_tab_cwd
+                    .as_deref()
+                    .or(target.workspace_cwd.as_deref())
+                    .ok_or_else(|| {
+                        WorkspaceAppError::BadRequest(
+                            "Relative fork destination requires a workspace or tab directory"
+                                .into(),
+                        )
+                    })?;
+                Path::new(base).join(candidate)
+            }
+        }
+        None => {
+            let base = target
+                .workspace_cwd
+                .as_deref()
+                .or(target.caller_tab_cwd.as_deref())
+                .ok_or_else(|| {
+                    WorkspaceAppError::BadRequest(
+                        "Specify --dir <DEST> because this scope has no workspace directory".into(),
+                    )
+                })?;
+            Path::new(base).join("apps").join(new_slug)
+        }
     };
-    if load_shadow(svc, &bundled).is_some() {
-        return Err(WorkspaceAppError::BadRequest(format!(
-            "App '{slug}' is already forked; the owner can unfork it to return to the bundled app"
-        )));
+
+    if let Some(tab_id) = caller_tab_id {
+        authorize_agent_fork_dest(svc, tab_id, target, &dest)?;
     }
-    Ok(bundled)
+
+    if dest.exists() {
+        if !dest.is_dir() {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Fork destination '{}' already exists and is not a directory",
+                dest.display()
+            )));
+        }
+        let has_entries = fs::read_dir(&dest)
+            .map_err(|e| {
+                WorkspaceAppError::BadRequest(format!("Fork destination unreadable: {e}"))
+            })?
+            .next()
+            .is_some();
+        if has_entries {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Fork destination '{}' already exists and is not empty",
+                dest.display()
+            )));
+        }
+    }
+
+    Ok(dest)
 }
 
 #[derive(Default)]
@@ -238,131 +356,7 @@ fn sanitize_fork_backend(
     })
 }
 
-fn prepare_fork_dir(dest: &Path) -> Result<CreatedDirGuard, WorkspaceAppError> {
-    if dest.exists() {
-        let occupied = !dest.is_dir()
-            || fs::read_dir(dest)
-                .map_err(|e| {
-                    WorkspaceAppError::BadRequest(format!("Fork destination unreadable: {e}"))
-                })?
-                .next()
-                .is_some();
-        if occupied {
-            return Err(WorkspaceAppError::BadRequest(format!(
-                "Fork destination '{}' is already in use",
-                dest.display()
-            )));
-        }
-    }
-    let created = !dest.exists();
-    if created {
-        fs::create_dir_all(dest).map_err(|e| {
-            WorkspaceAppError::Internal(format!("create fork destination directory: {e}"))
-        })?;
-    }
-    Ok(CreatedDirGuard {
-        path: dest.to_path_buf(),
-        created,
-        armed: true,
-    })
-}
-
-/// Writes the fork under the bundled slug in the global catalog, recording its upstream.
-pub(super) fn create_shadow_fork(
-    svc: &ServiceContext,
-    bundled: BundledApp,
-) -> Result<ForkWorkspaceAppResponse, WorkspaceAppError> {
-    let apps_paths = super::paths::AppsPaths::from_service(svc);
-    let slug = bundled.saved.slug.clone();
-    let dest = store::global_saved_app_dir(apps_paths.root(), &slug)?;
-    let mut guard = prepare_fork_dir(&dest)?;
-    let canonical_dest = dest.canonicalize().map_err(|e| {
-        WorkspaceAppError::Internal(format!("canonicalize fork destination directory: {e}"))
-    })?;
-
-    let (entry, backend) = match (&bundled.saved.source, &bundled.plugin_dir) {
-        (
-            WorkspaceAppSource::Core {
-                slug: core_slug,
-                entry,
-            },
-            None,
-        ) => {
-            core_apps::extract_core_app_files(core_slug, &canonical_dest)?;
-            (validate_entry(entry)?, None)
-        }
-        (WorkspaceAppSource::Dir { entry, .. }, Some(plugin_dir)) => {
-            let canonical_source = plugin_dir.canonicalize().map_err(|e| {
-                WorkspaceAppError::Internal(format!("canonicalize bundled app directory: {e}"))
-            })?;
-            codeterm_util::safe_tree::refuse_linked_ancestors(&canonical_source)
-                .map_err(WorkspaceAppError::Forbidden)?;
-            let mut stats = ForkCopyStats::default();
-            copy_portable_tree(
-                &canonical_source,
-                &canonical_source,
-                &canonical_dest,
-                &mut stats,
-            )?;
-            let backend = sanitize_fork_backend(bundled.saved.backend.as_ref(), &canonical_source);
-            (validate_entry(entry)?, backend)
-        }
-        _ => {
-            return Err(WorkspaceAppError::BadRequest(format!(
-                "App '{slug}' cannot be forked because it is not directory-backed"
-            )));
-        }
-    };
-
-    let now = now_epoch_ms();
-    let display_dest = clean_display_path(&canonical_dest);
-    let source = &bundled.saved;
-    let manifest = SavedWorkspaceApp {
-        id: new_app_id(),
-        slug: slug.clone(),
-        workspace_id: source.workspace_id.clone(),
-        scope: AppScope::General,
-        installed_scopes: source.installed_scopes.clone(),
-        bundled_by_team: None,
-        bundled_by_plugin: None,
-        bundled_by_plugin_name: None,
-        core: false,
-        audience: None,
-        title: source.title.clone(),
-        description: source.description.clone(),
-        icon: source.icon.clone(),
-        open_handles: source.open_handles.clone(),
-        opens: source.opens.clone(),
-        embeds: source.embeds.clone(),
-        when: source.when.clone(),
-        cli: source.cli.clone(),
-        skill: source.skill.clone(),
-        forked_from: Some(bundled.upstream.provenance()),
-        imported_from: None,
-        revision: 1,
-        source: WorkspaceAppSource::Dir {
-            path: display_dest.clone(),
-            entry,
-        },
-        backend,
-        protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,
-        created_at: now,
-        updated_at: now,
-    };
-    let written = store::save_url_app(apps_paths.root(), manifest)?;
-    guard.armed = false;
-    emit_apps_changed(svc, &written.workspace_id);
-    super::mem_index::refresh(svc);
-    Ok(ForkWorkspaceAppResponse {
-        saved_app: shadow(&bundled.saved, &bundled.upstream, written),
-        dir: display_dest,
-        instance: None,
-    })
-}
-
 impl WorkspaceAppsRegistry {
-    /// The owner forks directly; an agent's fork is refused and becomes an owner question for that
-    /// exact slug and caller, carried out only when the owner taps Fork.
     pub fn fork(
         &self,
         svc: &ServiceContext,
@@ -370,70 +364,237 @@ impl WorkspaceAppsRegistry {
         req: ForkWorkspaceAppRequest,
         api_port: u16,
     ) -> Result<ForkWorkspaceAppResponse, WorkspaceAppError> {
-        let caller_tab_id = caller_tab_id.map(str::trim).filter(|s| !s.is_empty());
-        let bundled = forkable(svc, &req.slug)?;
-        if !source_is_visible(&bundled.saved, &caller_visibility(svc, caller_tab_id)) {
+        validate_slug(&req.slug)?;
+        if builtin_apps::is_builtin_slug(&req.slug) {
+            return Err(WorkspaceAppError::BadRequest(format!(
+                "Built-in app '{}' cannot be forked",
+                req.slug
+            )));
+        }
+        if let Some(entry) = surface_apps::find_surface_app_by_slug(svc, &req.slug) {
+            return Err(surface_apps::unsupported_surface_verb_error(
+                &entry.plugin_id,
+                &entry.saved.slug,
+            ));
+        }
+
+        let apps_paths = super::paths::AppsPaths::from_service(svc);
+        let source_saved = match core_apps::find_core_app_by_slug(svc, &req.slug) {
+            Some(saved) => saved,
+            None => match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
+                Some((_, saved, _)) => saved,
+                None => {
+                    store::load_saved_app_with_dir(
+                        apps_paths.root(),
+                        &req.slug,
+                        req.workspace_id.as_deref(),
+                    )?
+                    .1
+                }
+            },
+        };
+
+        let visibility = caller_visibility(svc, caller_tab_id);
+        if !source_is_visible(&source_saved, &visibility) {
             return Err(WorkspaceAppError::Forbidden(format!(
                 "App '{}' is not visible to this caller's scope",
                 req.slug
             )));
         }
-        let caller = match caller_tab_id {
-            None => ForkCaller::Owner,
-            Some(tab_id) => ForkCaller::Agent { tab_id },
-        };
-        if let ForkAdmission::AskOwner { request } = admit_fork(&caller, &req.slug) {
-            let notification_id = consent::ask_owner(svc, request, &bundled.saved)?;
-            return Err(WorkspaceAppError::ConsentRequired {
-                reasons: vec!["owner_approval".into()],
-                message: format!(
-                    "Only the owner can approve forking '{}'. The owner was asked (notification {notification_id}); the fork is created when they tap Fork, and `domios app list` then shows it.",
-                    req.slug
-                ),
-            });
+
+        enum ForkOrigin {
+            Dir {
+                canonical_source: PathBuf,
+                entry: String,
+            },
+            Core {
+                slug: String,
+                entry: String,
+            },
         }
-        let mut response = create_shadow_fork(svc, bundled)?;
-        if req.launch {
-            response.instance = Some(self.launch(
+
+        let origin = match &source_saved.source {
+            WorkspaceAppSource::Core { slug, entry } => ForkOrigin::Core {
+                slug: slug.clone(),
+                entry: validate_entry(entry)?,
+            },
+            WorkspaceAppSource::Dir { path, entry } => {
+                let entry = validate_entry(entry)?;
+                let source_path = PathBuf::from(path);
+                if !source_path.is_dir() {
+                    return Err(WorkspaceAppError::NotFound(format!(
+                        "Source directory for app '{}' is missing on disk",
+                        req.slug
+                    )));
+                }
+                let canonical_source = source_path.canonicalize().map_err(|e| {
+                    WorkspaceAppError::Internal(format!("canonicalize source app directory: {e}"))
+                })?;
+                codeterm_util::safe_tree::refuse_linked_ancestors(&canonical_source)
+                    .map_err(WorkspaceAppError::Forbidden)?;
+                ForkOrigin::Dir {
+                    canonical_source,
+                    entry,
+                }
+            }
+            _ => {
+                return Err(WorkspaceAppError::BadRequest(format!(
+                    "App '{}' cannot be forked because it is not directory-backed",
+                    req.slug
+                )));
+            }
+        };
+
+        let effective_scope = match req.scope {
+            Some(scope) => Some(scope),
+            None if caller_tab_id.is_none() => Some(AppScope::General),
+            None => None,
+        };
+        let target = scope::resolve_open_target(
+            svc,
+            caller_tab_id,
+            effective_scope,
+            req.workspace_id.as_deref(),
+        )?;
+
+        let new_slug = resolve_fork_slug(svc, &source_saved.slug, req.new_slug.as_deref())?;
+        let title = resolve_fork_title(&source_saved.title, req.title)?;
+        let requested_dir = req.dir.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let dest_dir = match (&origin, requested_dir) {
+            (ForkOrigin::Core { .. }, None) => {
+                let dir = store::global_saved_app_dir(apps_paths.root(), &new_slug)?;
+                if dir.exists() {
+                    if !dir.is_dir() {
+                        return Err(WorkspaceAppError::BadRequest(format!(
+                            "Fork destination '{}' already exists and is not a directory",
+                            dir.display()
+                        )));
+                    }
+                    let has_entries = fs::read_dir(&dir)
+                        .map_err(|e| {
+                            WorkspaceAppError::BadRequest(format!(
+                                "Fork destination unreadable: {e}"
+                            ))
+                        })?
+                        .next()
+                        .is_some();
+                    if has_entries {
+                        return Err(WorkspaceAppError::BadRequest(format!(
+                            "Fork destination '{}' already exists and is not empty",
+                            dir.display()
+                        )));
+                    }
+                }
+                dir
+            }
+            _ => resolve_fork_dest(svc, caller_tab_id, &target, requested_dir, &new_slug)?,
+        };
+        let dest_created = !dest_dir.exists();
+        if dest_created {
+            fs::create_dir_all(&dest_dir).map_err(|e| {
+                WorkspaceAppError::Internal(format!("create fork destination directory: {e}"))
+            })?;
+        }
+        let mut guard = CreatedDirGuard::new(dest_dir.clone(), dest_created);
+        let canonical_dest = dest_dir.canonicalize().map_err(|e| {
+            WorkspaceAppError::Internal(format!("canonicalize fork destination directory: {e}"))
+        })?;
+
+        let (entry, backend) = match origin {
+            ForkOrigin::Core { slug, entry } => {
+                core_apps::extract_core_app_files(&slug, &canonical_dest)?;
+                (entry, None)
+            }
+            ForkOrigin::Dir {
+                canonical_source,
+                entry,
+            } => {
+                if canonical_dest == canonical_source
+                    || canonical_dest.starts_with(&canonical_source)
+                    || canonical_source.starts_with(&canonical_dest)
+                {
+                    return Err(WorkspaceAppError::BadRequest(
+                        "Fork destination must not overlap the source app directory".into(),
+                    ));
+                }
+                let mut stats = ForkCopyStats::default();
+                copy_portable_tree(
+                    &canonical_source,
+                    &canonical_source,
+                    &canonical_dest,
+                    &mut stats,
+                )?;
+                let backend =
+                    sanitize_fork_backend(source_saved.backend.as_ref(), &canonical_source);
+                (entry, backend)
+            }
+        };
+
+        let now = now_epoch_ms();
+        let display_dest = clean_display_path(&canonical_dest);
+        let fork_manifest = SavedWorkspaceApp {
+            id: new_app_id(),
+            slug: new_slug.clone(),
+            workspace_id: target.workspace_id.clone(),
+            scope: target.scope.clone(),
+            installed_scopes: vec![target.scope.clone()],
+            bundled_by_team: None,
+            bundled_by_plugin: None,
+            bundled_by_plugin_name: None,
+            core: false,
+            audience: None,
+            title,
+            description: source_saved.description.clone(),
+            icon: source_saved.icon.clone(),
+            open_handles: source_saved.open_handles.clone(),
+            opens: source_saved.opens.clone(),
+            embeds: source_saved.embeds.clone(),
+            when: source_saved.when.clone(),
+            cli: source_saved.cli.clone(),
+            skill: source_saved.skill.clone(),
+            forked_from: Some(AppForkProvenance {
+                slug: source_saved.slug.clone(),
+                revision: source_saved.revision.max(1),
+            }),
+            imported_from: None,
+            revision: 1,
+            source: WorkspaceAppSource::Dir {
+                path: display_dest.clone(),
+                entry,
+            },
+            backend,
+            protocol_version: WORKSPACE_APP_PROTOCOL_VERSION,
+            created_at: now,
+            updated_at: now,
+        };
+
+        let saved_app = store::save_url_app(apps_paths.root(), fork_manifest)?;
+        guard.disarm();
+        emit_apps_changed(svc, &target.workspace_id);
+        super::mem_index::refresh(svc);
+
+        let instance = if req.launch {
+            Some(self.launch(
                 svc,
-                None,
+                caller_tab_id,
                 LaunchWorkspaceAppRequest {
-                    workspace_id: None,
-                    scope: Some(AppScope::General),
-                    slug: req.slug,
+                    workspace_id:
+                        (!target.workspace_id.is_empty()).then_some(target.workspace_id.clone()),
+                    scope: Some(target.scope),
+                    slug: new_slug,
                     url: None,
                 },
                 api_port,
-            )?);
-        }
-        Ok(response)
-    }
+            )?)
+        } else {
+            None
+        };
 
-    /// Deletes the owner's fork; every surface falls back to the bundled app and its shared data stays.
-    pub fn unfork(
-        &self,
-        svc: &ServiceContext,
-        caller_tab_id: Option<&str>,
-        req: UnforkWorkspaceAppRequest,
-    ) -> Result<SavedWorkspaceApp, WorkspaceAppError> {
-        if caller_tab_id.is_some() {
-            return Err(WorkspaceAppError::OwnerOnly(
-                "Only the owner may unfork a bundled app".into(),
-            ));
-        }
-        validate_slug(&req.slug)?;
-        if find_shadow_fork(svc, &req.slug).is_none() {
-            return Err(WorkspaceAppError::NotFound(format!(
-                "App '{}' has no fork to remove",
-                req.slug
-            )));
-        }
-        self.delete_saved(svc, None, None, &req.slug)?;
-        find_bundled(svc, &req.slug)
-            .map(|bundled| bundled.saved)
-            .ok_or_else(|| {
-                WorkspaceAppError::NotFound(format!("Bundled app '{}' not found", req.slug))
-            })
+        Ok(ForkWorkspaceAppResponse {
+            saved_app,
+            dir: display_dest,
+            instance,
+        })
     }
 }
 

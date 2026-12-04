@@ -116,9 +116,7 @@ pub(super) fn instance_summary_lines(value: &Value) -> Vec<String> {
     if let Some(forked) = value.get("forked_from").filter(|v| v.is_object()) {
         if let Some(orig_slug) = str_field(forked, "slug") {
             let rev = forked.get("revision").and_then(Value::as_u64).unwrap_or(1);
-            let moved = forked.get("upstream_updated").and_then(Value::as_bool) == Some(true);
-            let note = if moved { " (upstream updated)" } else { "" };
-            lines.push(format!("forked_from: {orig_slug}@r{rev}{note}"));
+            lines.push(format!("forked_from: {orig_slug}@r{rev}"));
         }
     }
     if let Some(dir) = dir_from_instance(value) {
@@ -523,7 +521,6 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             lines
         }
         AppAction::Delete { slug, .. } => vec![format!("Deleted {slug}")],
-        AppAction::Unfork { slug } => vec![format!("Unforked {slug}; the bundled app is back")],
         AppAction::Close { app_id } => {
             let id = str_field(value, "app_id").unwrap_or(app_id);
             vec![format!("Closed {id}")]

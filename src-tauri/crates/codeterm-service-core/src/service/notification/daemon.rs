@@ -105,10 +105,6 @@ impl ServiceContext {
                 .starts_with(crate::service::machine_identity::MACHINE_IDENTITY_REQUEST)
             {
                 self.answer_machine_identity(&request, label)?
-            } else if request
-                .starts_with(crate::service::workspace_apps::fork::model::APP_FORK_REQUEST)
-            {
-                self.answer_app_fork(&request, label)?
             } else {
                 handler
                     .handler

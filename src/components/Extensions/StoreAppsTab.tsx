@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type MutableRefObject } from "react";
-import { Bot, Download, Folder, GitFork, Link2, Play, Plus, Puzzle, Shield, Trash2, Upload, Users } from "lucide-react";
+import { Bot, Download, Folder, Link2, Play, Plus, Puzzle, Shield, Trash2, Upload, Users } from "lucide-react";
 import { listen } from "../../lib/bridge";
 import { peerEventRail } from "../../lib/peerEventRail";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
@@ -32,9 +32,8 @@ import {
   storeAppInstallTargets,
   type StoreInstallTarget,
 } from "./storeAppScopeModel";
-import { canDeleteStoreApp, forkUpstreamUpdated, groupStoreAppsByOrigin, isBundledFork } from "./storeAppOriginModel";
+import { canDeleteStoreApp, groupStoreAppsByOrigin } from "./storeAppOriginModel";
 import { useStoreAppDelete } from "./useStoreAppDelete";
-import { useStoreAppFork } from "./useStoreAppFork";
 import {
   appIconAccent,
   buildStoreAppItems,
@@ -202,17 +201,6 @@ function appOriginMeta(item: StoreAppItem) {
       </>
     );
   }
-  if (isBundledFork(item)) {
-    return (
-      <>
-        <GitFork size={13} strokeWidth={1.8} aria-hidden="true" />
-        <span className="store-meta-text" data-testid="store-app-fork-origin">Fork</span>
-        {forkUpstreamUpdated(item) ? (
-          <span className="store-meta-text" data-testid="store-app-upstream-updated">· Upstream updated</span>
-        ) : null}
-      </>
-    );
-  }
   if (item.savedApp) return null;
   return <span className="store-meta-text">Ephemeral</span>;
 }
@@ -374,22 +362,12 @@ export function StoreAppsTab({
     },
   });
 
-  const { forkMenuItems, requestUnfork, cancelForkAction, dialog: forkDialog } = useStoreAppFork({
-    peerId: explicitPeerId,
-    setBusyKey,
-    setActionError,
-    onChanged: async () => {
-      await data.refresh();
-    },
-  });
-
   useEffect(() => {
     setInstallNotice(null);
     setActionError(null);
     setDragError(null);
     cancelDelete();
-    cancelForkAction();
-  }, [cancelDelete, cancelForkAction, selectedId]);
+  }, [cancelDelete, selectedId]);
 
   const openInstance = useCallback(
     (workspaceId: string, appId: string) => {
@@ -882,7 +860,6 @@ export function StoreAppsTab({
                       onClick: () => void exportApp(item),
                     });
                   }
-                  cardMenuItems.push(...forkMenuItems(item, busyKey !== null));
                   if (canDeleteStoreApp(item)) {
                     cardMenuItems.push({
                       label: "Delete…",
@@ -1119,15 +1096,7 @@ export function StoreAppsTab({
             : null
         }
         footerDangerAction={
-          selected && isBundledFork(selected)
-            ? {
-                label: "Unfork",
-                testId: "store-app-unfork",
-                danger: true,
-                disabled: busyKey !== null,
-                onClick: () => requestUnfork(selected),
-              }
-            : selected && canDeleteStoreApp(selected)
+          selected && canDeleteStoreApp(selected)
             ? {
                 label: "Delete",
                 testId: "store-app-delete",
@@ -1138,10 +1107,8 @@ export function StoreAppsTab({
             : null
         }
         footerNote={
-          selected && isBundledFork(selected)
-            ? "Your fork replaces the bundled app everywhere — Unfork to return to it."
-            : selected?.core
-            ? "Core app shipped with Domios — Fork it from the card menu (`domios app fork`) to customize."
+          selected?.core
+            ? "Core app shipped with Domios — fork with `domios app fork` to customize."
             : selected?.bundledByPlugin
               ? `Bundled with ${selected.bundledByPluginName ?? selected.bundledByPlugin} — uninstall the plugin to remove.`
               : selected?.bundledByTeam
@@ -1166,7 +1133,6 @@ export function StoreAppsTab({
       />
 
       {deleteDialog}
-      {forkDialog}
     </div>
   );
 }

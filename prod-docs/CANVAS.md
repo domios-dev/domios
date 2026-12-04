@@ -49,7 +49,7 @@ domios canvas filter --facet area:layout
   - **`general`:** Shared across General tabs and the Owner UI.
   - Omitting `--scope` on `domios canvas create` defaults to the calling tab's Team, General (for General tabs), or private Tab scope.
 - **Scope isolation (`403`):** Boards in another tab, team, or general scope cannot be read, modified, or exported by unauthorized tabs.
-- **Preinstalled read-only Core App:** `canvas` ships embedded in Domios (`audience: "managers"`, `open_handles: ["board"]`, `skill: "canvas"`). Read its bundled skill document anytime with `domios app docs canvas`. Agents cannot overwrite it in place (`403 app_is_core`); the owner may fork it with `domios app fork canvas` to customize the frontend; the fork replaces Canvas everywhere and keeps its boards until unforked.
+- **Preinstalled read-only Core App:** `canvas` ships embedded in Domios (`audience: "managers"`, `open_handles: ["board"]`, `skill: "canvas"`). Read its bundled skill document anytime with `domios app docs canvas`. Agents cannot overwrite it in place (`403 app_is_core`); fork it with `domios app fork canvas` to customize the frontend.
 
 ## Multi-agent regions, attribution & revisioned ops
 
@@ -178,4 +178,4 @@ All routes require direct local authentication or a paired full-access Owner Mes
 | POST | `/api/canvas/boards/{id}/ops` | Atomically apply revisioned ops (`expected_revision` or `If-Match`, `ops: [...]`: `add_item`, `update_item`, `move_item`, `remove_item`, `upsert_region`, `remove_region`, `set_title`, `set_views`). |
 | GET | `/api/canvas/boards/{id}/export` | Export standalone `"domios.canvas/2"` JSON with `"format"` first. |
 
-<!-- revision: 6 -->
+<!-- revision: 5 -->

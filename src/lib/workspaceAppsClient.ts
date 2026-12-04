@@ -144,12 +144,6 @@ export function createWorkspaceAppsClient(peerId?: string | null): WorkspaceApps
     deleteSaved(slug) {
       return requestVoid("DELETE", `/api/apps/saved/${encodeURIComponent(slug)}`, undefined, targetPeer);
     },
-    fork(slug) {
-      return requestJson<unknown>("POST", "/api/apps/fork", { slug }, targetPeer);
-    },
-    unfork(slug) {
-      return requestJson<SavedWorkspaceApp>("POST", "/api/apps/unfork", { slug }, targetPeer);
-    },
     exportDomapp(slug) {
       return exportDomappForTarget(slug, targetPeer);
     },

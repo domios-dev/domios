@@ -4,7 +4,6 @@ use codeterm_plugin::bundled_apps::{
     BundledAppRegistryHandle, PluginBundledAppBackendSpec, PluginBundledAppDescriptor,
 };
 
-use super::fork::model::BundledUpstream;
 use super::scope;
 use super::types::{
     AppBackendSpec, AppScope, SavedWorkspaceApp, WorkspaceAppSource, WORKSPACE_APP_PROTOCOL_VERSION,
@@ -83,18 +82,7 @@ pub(super) fn list_plugin_descriptors(svc: &ServiceContext) -> Vec<PluginBundled
     descriptors
 }
 
-/// A plugin-bundled app moves with its plugin's version.
-pub(super) fn plugin_upstream(desc: &PluginBundledAppDescriptor) -> BundledUpstream {
-    BundledUpstream {
-        slug: desc.slug.clone(),
-        revision: 1,
-        version: Some(desc.plugin_version.clone()),
-    }
-}
-
-pub(super) fn list_plugin_catalog(
-    svc: &ServiceContext,
-) -> Vec<(SavedWorkspaceApp, BundledUpstream)> {
+pub(super) fn list_plugin_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
     let descriptors = list_plugin_descriptors(svc);
     if descriptors.is_empty() {
         return Vec::new();
@@ -106,10 +94,7 @@ pub(super) fn list_plugin_catalog(
         .map(|desc| {
             let installed_scopes =
                 super::scope_visibility::resolve_scopes_for_slug(&overrides, &desc.slug);
-            (
-                descriptor_to_saved_app(desc, &general_ws_id, installed_scopes),
-                plugin_upstream(desc),
-            )
+            descriptor_to_saved_app(desc, &general_ws_id, installed_scopes)
         })
         .collect()
 }

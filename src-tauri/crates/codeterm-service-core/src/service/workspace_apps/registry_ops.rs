@@ -276,7 +276,7 @@ impl WorkspaceAppsRegistry {
                     return Err(WorkspaceAppError::AppBundledWithTeam {
                         bundled_by_team: owner_team.to_string(),
                         message: format!(
-                            "App '{slug}' is bundled with a team and is read-only; save your changes under a new slug."
+                            "App '{slug}' is bundled with a team and is read-only; fork it first with `domios app fork {slug}`."
                         ),
                     });
                 }
@@ -618,7 +618,7 @@ impl WorkspaceAppsRegistry {
                     return Err(WorkspaceAppError::AppBundledWithTeam {
                         bundled_by_team: owner_team.to_string(),
                         message: format!(
-                            "App '{slug}' is bundled with a team and is read-only; save your changes under a new slug."
+                            "App '{slug}' is bundled with a team and is read-only; fork it first with `domios app fork {slug}`."
                         ),
                     });
                 }

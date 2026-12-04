@@ -108,12 +108,6 @@ pub struct AppCliSpec {
 pub struct AppForkProvenance {
     pub slug: String,
     pub revision: u64,
-    /// Content identity of the bundled upstream when forked: the core bundle hash or the plugin version.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-    /// Derived on every catalog read, never trusted from disk.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub upstream_updated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -449,12 +443,17 @@ pub struct OpenAppLinkResponse {
 pub struct ForkWorkspaceAppRequest {
     pub slug: String,
     #[serde(default)]
+    pub new_slug: Option<String>,
+    #[serde(default)]
+    pub dir: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub scope: Option<AppScope>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
     pub launch: bool,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct UnforkWorkspaceAppRequest {
-    pub slug: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

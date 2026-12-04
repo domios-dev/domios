@@ -1115,50 +1115,61 @@ fn fork_command_builds_request_and_formats_summary_and_bundled_refusals() {
     } else {
         "/work/proj"
     });
-    let action = parse_action(&["domios", "app", "fork", "video-studio", "--launch"]);
+    let action = parse_action(&[
+        "domios",
+        "app",
+        "fork",
+        "video-studio",
+        "--slug",
+        "video-studio-custom",
+        "--dir",
+        "apps/video-studio-custom",
+        "--title",
+        "Custom Studio",
+        "--scope",
+        "team",
+        "--team",
+        "team_1",
+        "--launch",
+    ]);
     let req = build_request(&action, cwd).unwrap();
     assert_eq!(req.method, "POST");
     assert_eq!(req.path, "/api/apps/fork");
+    let body = req.body.unwrap();
+    assert_eq!(body["slug"], "video-studio");
+    assert_eq!(body["new_slug"], "video-studio-custom");
     assert_eq!(
-        req.body.unwrap(),
-        json!({ "slug": "video-studio", "launch": true })
+        body["dir"],
+        cwd.join("apps/video-studio-custom")
+            .to_string_lossy()
+            .as_ref()
     );
+    assert_eq!(body["title"], "Custom Studio");
+    assert_eq!(
+        body["scope"],
+        json!({ "kind": "team", "team_id": "team_1" })
+    );
+    assert_eq!(body["launch"], true);
 
     let lines = human_lines(
         &action,
         &json!({
             "saved_app": {
-                "slug": "video-studio",
-                "title": "Video Studio",
-                "scope": { "kind": "general" },
-                "forked_from": { "slug": "video-studio", "revision": 2, "upstream_updated": true }
+                "slug": "video-studio-custom",
+                "title": "Custom Studio",
+                "scope": { "kind": "team", "team_id": "team_1" },
+                "forked_from": { "slug": "video-studio", "revision": 2 }
             },
-            "dir": "/data/apps/video-studio",
+            "dir": "/work/proj/apps/video-studio-custom",
             "instance": {
                 "app_id": "app_99999999",
                 "serve_url": "http://127.0.0.1:5000/apps/app_99999999/index.html"
             }
         }),
     );
-    assert!(lines.iter().any(|l| l == "slug: video-studio"));
-    assert!(lines
-        .iter()
-        .any(|l| l == "forked_from: video-studio@r2 (upstream updated)"));
+    assert!(lines.iter().any(|l| l == "slug: video-studio-custom"));
+    assert!(lines.iter().any(|l| l == "forked_from: video-studio@r2"));
     assert!(lines.iter().any(|l| l == "app_id: app_99999999"));
-
-    let unfork = parse_action(&["domios", "app", "unfork", "video-studio"]);
-    let req = build_request(&unfork, cwd).unwrap();
-    assert_eq!(req.path, "/api/apps/unfork");
-    assert_eq!(req.body.unwrap(), json!({ "slug": "video-studio" }));
-
-    let consent = format_http_error(
-        &action,
-        403,
-        r#"{"error":"consent_required","reasons":["owner_approval"],"message":"Only the owner can approve forking 'video-studio'."}"#,
-    );
-    assert!(consent
-        .message
-        .contains("Only the owner can approve forking"));
 
     let plugin_err = format_http_error(
         &action,

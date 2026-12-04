@@ -100,7 +100,7 @@ pub fn project_capability_apps(
         let is_core = app.core || matches!(app.source, WorkspaceAppSource::Core { .. });
         let is_surface = matches!(app.source, WorkspaceAppSource::Surface { .. });
         let editable = !is_bundled && !is_builtin && !is_core && !is_surface;
-        let fork_hint = ((app.bundled_by_plugin.is_some() || is_core) && !is_surface)
+        let fork_hint = ((is_bundled || is_core) && !is_surface)
             .then(|| format!("domios app fork {}", app.slug));
         let launch = if is_surface {
             format!("domios app open {} [--url <url>]", app.slug)

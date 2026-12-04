@@ -21,30 +21,9 @@ export function storeAppOrigin(item: OriginFields): StoreAppOrigin {
   return shipped ? "bundled" : "local";
 }
 
-type ForkFields = Pick<StoreAppItem, "slug" | "savedApp">;
-
-/** An owner's fork keeps the bundled slug and records that slug as its upstream. */
-export function isBundledFork(item: ForkFields): boolean {
-  return Boolean(item.slug && item.savedApp?.forked_from?.slug === item.slug);
-}
-
-export function forkUpstreamUpdated(item: ForkFields): boolean {
-  return isBundledFork(item) && item.savedApp?.forked_from?.upstream_updated === true;
-}
-
-/** Mirrors the server: core and plugin-bundled apps fork; built-in and surface apps do not. */
-export function canForkStoreApp(item: OriginFields & ForkFields): boolean {
-  if (!item.slug || !item.savedApp || isBundledFork(item)) return false;
-  if (item.source.kind === "builtin" || item.source.kind === "surface") return false;
-  return item.core || item.source.kind === "core" || Boolean(item.bundledByPlugin);
-}
-
-/** Mirrors the server's refusal: only local apps that no Team bundle owns can be deleted. A fork is unforked instead. */
-export function canDeleteStoreApp(
-  item: OriginFields & Pick<StoreAppItem, "bundledByTeam"> & Partial<ForkFields>,
-): boolean {
-  const fork = isBundledFork({ slug: item.slug ?? null, savedApp: item.savedApp ?? null });
-  return storeAppOrigin(item) === "local" && !item.bundledByTeam && !fork;
+/** Mirrors the server's refusal: only local apps that no Team bundle owns can be deleted. */
+export function canDeleteStoreApp(item: OriginFields & Pick<StoreAppItem, "bundledByTeam">): boolean {
+  return storeAppOrigin(item) === "local" && !item.bundledByTeam;
 }
 
 export function groupStoreAppsByOrigin(items: readonly StoreAppItem[]): StoreAppOriginSection[] {

@@ -32,9 +32,6 @@ export interface AppEmbedSpec {
 export interface AppForkProvenance {
   slug: string;
   revision: number;
-  version?: string | null;
-  /** Set by the daemon when the bundled app moved past the version this fork recorded. */
-  upstream_updated?: boolean;
 }
 
 export interface AppImportProvenance {
@@ -558,8 +555,6 @@ export interface WorkspaceAppsClient {
   focus?(appId: string): Promise<WorkspaceAppPlacementEvent>;
   close(appId: string): Promise<void>;
   deleteSaved(slug: string): Promise<void>;
-  fork?(slug: string): Promise<unknown>;
-  unfork?(slug: string): Promise<SavedWorkspaceApp>;
   exportDomapp?(slug: string): Promise<{ blob: Blob; filename: string }>;
   previewDomappImport?(
     file: File | Blob,

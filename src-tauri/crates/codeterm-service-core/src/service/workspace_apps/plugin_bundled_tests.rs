@@ -34,7 +34,6 @@ fn setup_plugin_app_fixture() -> (ServiceFixture, tempfile::TempDir, String, Str
     let desc = PluginBundledAppDescriptor {
         plugin_id: "bitwarden".into(),
         plugin_display_name: "Bitwarden".into(),
-        plugin_version: "1.0.0".into(),
         slug: "bitwarden".into(),
         title: "Bitwarden".into(),
         description: "Browse, reveal, copy, and manage your Bitwarden vault inside Domios.".into(),

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::core_apps;
 use super::deep_link::{install_hint_for_scope, is_saved_app_visible_in_scope};
 use super::paths::AppsPaths;
+use super::plugin_apps;
 use super::registry::emit_apps_changed;
 use super::store;
 use super::surface_apps;
@@ -224,7 +225,10 @@ pub fn remove_scope_for_slug(
 }
 
 fn find_catalog_saved_app(svc: &ServiceContext, slug: &str) -> Option<SavedWorkspaceApp> {
-    if let Some((_, saved)) = super::fork::find_bundled_or_fork(svc, slug) {
+    if let Some(saved) = core_apps::find_core_app_by_slug(svc, slug) {
+        return Some(saved);
+    }
+    if let Some((_, saved, _)) = plugin_apps::find_plugin_app_by_slug(svc, slug) {
         return Some(saved);
     }
     surface_apps::find_surface_app_by_slug(svc, slug).map(|entry| entry.saved)
