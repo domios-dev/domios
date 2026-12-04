@@ -1,0 +1,59 @@
+/* Presence lab frame. The material itself is drawn on canvas from the theme tokens (see kit.ts). */
+
+.ax-presence { display: grid; gap: 0.875rem; color: var(--ct-fg); }
+
+.ax-presence__idea {
+  max-width: 46rem;
+  margin: 0;
+  color: var(--ct-muted-fg);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.ax-presence__controls { display: grid; gap: 0.375rem; }
+.ax-presence__group { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+
+.ax-presence__frame {
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--ct-bg);
+}
+
+.ax-presence__card {
+  display: grid;
+  overflow: hidden;
+  padding: 0;
+}
+
+.ax-presence__canvas,
+.ax-presence__failure {
+  display: block;
+  max-width: 100%;
+  border-radius: inherit;
+}
+
+.ax-presence__failure {
+  display: grid;
+  place-items: center;
+  color: var(--ct-muted-fg);
+  font-size: 0.75rem;
+}
+
+.ax-presence__caption {
+  display: grid;
+  gap: 2px;
+  padding: 0.5rem 0.875rem 0.625rem;
+}
+
+.ax-presence__hint {
+  color: var(--ct-muted-fg);
+  font-size: var(--ct-font-size-meta, 10.5px);
+  line-height: 1.35;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ax-presence__hint { animation: ax-presence-hint var(--ct-duration-liquid-hover, 380ms) var(--ct-ease-liquid-settle, ease); }
+}
+
+@keyframes ax-presence-hint { from { opacity: 0; transform: translateY(2px); } }
