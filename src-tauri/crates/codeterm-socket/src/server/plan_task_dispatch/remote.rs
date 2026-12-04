@@ -1,5 +1,8 @@
 use serde_json::{json, Value};
 
+use crate::server::model_errors::launch_refusal;
+use codeterm_types::launch_failure::{AttemptState, LaunchLedger, LaunchOperation};
+
 use codeterm_service_core::plan::RemoteDispatchState;
 use codeterm_service_core::service::team_template_remote::{self, HostedRole};
 use codeterm_service_core::service::ServiceState;
@@ -73,6 +76,17 @@ pub(super) fn dispatch(
     svc: &ServiceState,
     now: u64,
 ) -> Result<Value, JsonRpcError> {
+    let mut ledger = LaunchLedger::new(LaunchOperation::dispatch_from_params(params.as_ref()));
+    dispatch_with_ledger(params, svc, now, &mut ledger)
+        .map_err(|error| launch_refusal(error, &ledger))
+}
+
+pub(super) fn dispatch_with_ledger(
+    params: &Option<Value>,
+    svc: &ServiceState,
+    now: u64,
+    ledger: &mut LaunchLedger,
+) -> Result<Value, JsonRpcError> {
     let p = params.as_ref();
     if owned_str(p, "sandbox").is_some() {
         return Err(invalid_dispatch("explicit sandbox selection is local-only; remote dispatch cannot drop a confinement request"));
@@ -88,6 +102,8 @@ pub(super) fn dispatch(
             invalid_dispatch("mesh dispatch requires a paired peer name or instance ID")
         })?;
     let (plan_id, task_id) = plan_refs::resolve_task(&svc.plan_store, params)?;
+    ledger.resolved(&plan_id, &task_id);
+    ledger.at("remote dispatch preflight");
     let initial = svc
         .plan_store
         .task_dispatch_preflight_projection(&plan_id, &task_id)
@@ -210,6 +226,8 @@ pub(super) fn dispatch(
             now,
         )
         .map_err(super::super::plan::plan_rpc_err)?;
+    ledger.at("paired peer route");
+    ledger.remote(AttemptState::Created(attempt_id.clone()));
     if peer_state == PeerState::Offline || peer_client.is_none() {
         svc.plan_store
             .set_remote_dispatch_state(
@@ -287,6 +305,9 @@ pub(super) fn dispatch(
             "paired peer has no reachable signed route",
         ));
     };
+    // From here the peer may hold a Worker until it answers otherwise.
+    ledger.at("peer worker dispatch");
+    ledger.remote(AttemptState::Uncertain(attempt_id.clone()));
     let response = codeterm_service_core::async_runtime::block_on(client.auth_post_json_within(
         "/api/mesh/worker-dispatch",
         &request,
@@ -306,6 +327,9 @@ pub(super) fn dispatch(
         Ok(response) => response,
         Err(error) => {
             let (state, label) = remote_error_state(&error);
+            if state != RemoteDispatchState::RelayLost {
+                ledger.remote(AttemptState::Created(attempt_id.clone()));
+            }
             svc.plan_store
                 .set_remote_dispatch_state(&plan_id, &task_id, &attempt_id, &peer_id, state, now)
                 .map_err(super::super::plan::plan_rpc_err)?;
@@ -397,6 +421,8 @@ pub(super) fn dispatch(
             now,
         )
         .map_err(super::super::plan::plan_rpc_err)?;
+    ledger.at("record after the peer Worker spawned");
+    ledger.attempt(AttemptState::Created(attempt_id.clone()));
     svc.arm_remote_worker_ack_deadline(
         &plan_id,
         &task_id,

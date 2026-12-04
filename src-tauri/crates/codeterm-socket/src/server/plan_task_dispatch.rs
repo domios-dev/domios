@@ -4,9 +4,11 @@ use codeterm_service_core::service::worker_ack::STARTUP_BINDING_DEADLINE;
 use codeterm_service_core::service::{
     LaneProtection, ProvisionedWorkerLane, ServiceState, SpawnAgentParams,
 };
+use codeterm_types::launch_failure::{AttemptState, LaunchLedger, LaunchOperation};
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use super::model_errors::launch_refusal;
 use super::plan::{emit_plan_changed, plan_rpc_err};
 use super::plan_refs;
 use super::JsonRpcError;
@@ -21,6 +23,7 @@ mod lane_commit;
 mod lane_resolution;
 pub(super) mod lane_safety;
 mod preflight;
+mod readiness;
 mod recovery;
 pub(super) mod remote;
 pub(crate) mod remote_recovery;
@@ -65,6 +68,7 @@ use preflight::regression_dispatch_warning;
 #[cfg(test)]
 use preflight::{preflight_dispatch_placement, preflight_review_capacity};
 use preflight::{preflight_dispatch_task_status, selected_regression_dispatch_warning};
+pub(super) use readiness::{await_agent_ready, wait_for_tab_session};
 pub(super) use recovery::publish_action_needed_event;
 use recovery::startup_recovery_event;
 use routing::dispatch_worker_identity;
@@ -110,60 +114,6 @@ fn set_dispatch_task_brief(
 ) {
     spawn_params.task = Some(brief);
     spawn_params.plan_skill_manifest = Some(manifest.to_vec());
-}
-
-pub(super) fn await_agent_ready(
-    ready_rx: tokio::sync::oneshot::Receiver<Result<(), String>>,
-    deadline: Instant,
-) -> Result<(), DispatchWaitFailure> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err(DispatchWaitFailure::Uncertain(
-            "agent readiness deadline expired".into(),
-        ));
-    }
-    match codeterm_service_core::async_runtime::block_on(async move {
-        tokio::time::timeout(remaining, ready_rx).await
-    }) {
-        Ok(Ok(Ok(()))) => Ok(()),
-        Ok(Ok(Err(error))) => Err(DispatchWaitFailure::Definitive(error)),
-        // A dropped sender only means a newer generation superseded it; the worker may still be starting, so it is not failure evidence.
-        Ok(Err(_)) => Err(DispatchWaitFailure::Uncertain(
-            "agent readiness channel closed".into(),
-        )),
-        Err(_) => Err(DispatchWaitFailure::Uncertain(
-            "agent readiness deadline expired".into(),
-        )),
-    }
-}
-
-pub(super) fn wait_for_tab_session(
-    svc: &ServiceState,
-    tab_id: &str,
-    deadline: Instant,
-) -> Result<String, DispatchWaitFailure> {
-    codeterm_service_core::service::general_agent::binding_wait::wait_for_session_binding(
-        deadline,
-        || {
-            svc.mux
-                .read()
-                .get_tab(tab_id)
-                .and_then(|tab| tab.agent_session_id.clone())
-                .filter(|session| !session.trim().is_empty())
-        },
-    )
-    .ok_or_else(|| {
-        if svc.mux.read().get_tab(tab_id).is_none() {
-            // The tab is confirmed gone: no worker can be alive under it.
-            DispatchWaitFailure::Definitive(format!(
-                "spawned tab '{tab_id}' was removed before session binding"
-            ))
-        } else {
-            DispatchWaitFailure::Uncertain(format!(
-                "spawned tab '{tab_id}' did not bind a session before the deadline"
-            ))
-        }
-    })
 }
 
 fn apply_dispatch_starting_contract(
@@ -339,6 +289,7 @@ where
     {
         return remote::dispatch(params, svc, now);
     }
+    let mut ledger = LaunchLedger::new(LaunchOperation::dispatch_from_params(params.as_ref()));
     dispatch_with_spawn_approval_exemption(
         params,
         svc,
@@ -346,7 +297,9 @@ where
         None,
         spawn_agent,
         after_startup_owner_observation,
+        &mut ledger,
     )
+    .map_err(|error| launch_refusal(error, &ledger))
 }
 
 fn dispatch_with_spawn_approval_exemption<S, O>(
@@ -356,6 +309,7 @@ fn dispatch_with_spawn_approval_exemption<S, O>(
     approval_exempt_task_id: Option<&str>,
     spawn_agent: S,
     after_startup_owner_observation: O,
+    ledger: &mut LaunchLedger,
 ) -> Result<Value, JsonRpcError>
 where
     S: FnOnce(
@@ -370,6 +324,8 @@ where
     let authorized_gates = dispatch_authorized_gates(p)?;
     refuse_missing_explicit_cwd(owned_str(p, "cwd").as_deref())?;
     let (plan_id, task_id) = plan_refs::resolve_task(store, params)?;
+    ledger.resolved(&plan_id, &task_id);
+    ledger.at("task status and authority");
     let initial = store
         .task_dispatch_preflight_projection(&plan_id, &task_id)
         .map_err(plan_rpc_err)?;
@@ -462,6 +418,7 @@ where
         preparation.brief.executor_role.as_deref(),
     )
     .map_err(invalid_dispatch)?;
+    ledger.at("model, placement and launch options");
     let requested_model = owned_str(p, "model");
     let recommended_model = task.model.clone().or(role.model);
     let model_selection =
@@ -738,6 +695,7 @@ where
         .clone()
         .or_else(|| svc.mux.read().find_workspace_for_tab(&parent_tab_id))
         .ok_or_else(|| invalid_dispatch("dispatch could not resolve a workspace for its Worker"))?;
+    ledger.at("Tab and attempt reservation");
     let reserved_tab_id = {
         let mut mux = svc.mux.write();
         let tab_id = mux
@@ -962,12 +920,14 @@ where
                     cwd.clone(),
                     now,
                 ) {
-                    store.roll_back_task_dispatch_attempt(
+                    let restored = store.roll_back_task_dispatch_attempt(
                         &started.undo,
                         &reserved_tab_id,
                         &started.attempt_id,
                         now,
-                    )?;
+                    );
+                    ledger.restored(&started.attempt_id, &reserved_tab_id, &restored);
+                    restored?;
                     return Err(error);
                 }
             }
@@ -993,8 +953,10 @@ where
         };
     let attempt_id = started.attempt_id;
     let rollback = started.undo;
+    ledger.attempt(AttemptState::Created(attempt_id.clone()));
     let provisioned_lane = match todo_seed::seed_acceptance_or_rollback(todo_seed::DispatchSeed {
         svc,
+        ledger,
         store,
         plan_id: &plan_id,
         task_id: &task_id,
@@ -1010,6 +972,7 @@ where
         Err(error) => return Err(error),
     };
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    ledger.at("Worker spawn");
     let spawn = match spawn_agent(svc, spawn_params, Some(ready_tx)) {
         Ok(spawn) => spawn,
         Err(error) => {
@@ -1022,6 +985,7 @@ where
                 || reservation_tab.close(),
                 now,
             );
+            ledger.rolled_back(&attempt_id, &reserved_tab_id, &cleanup);
             log::warn!(
                 "[task-dispatch] dispatch_startup_failed plan={} task={} tab={} attempt={} stage=agent_spawn cause={error}",
                 plan_id,
@@ -1057,6 +1021,7 @@ where
             },
             now,
         );
+        ledger.rolled_back(&attempt_id, &spawn.tab_id, &cleanup);
         log::warn!(
             "[task-dispatch] dispatch_startup_failed plan={} task={} tab={} attempt={} stage=tab_reservation cause={cause}",
             plan_id,
@@ -1104,6 +1069,7 @@ where
             || close_tab_if_present(svc, &tab_id),
             now,
         );
+        ledger.rolled_back(&attempt_id, &tab_id, &cleanup);
         log::warn!(
             "[task-dispatch] dispatch_startup_failed plan={} task={} tab={} attempt={} stage=skill_manifest cause={error}",
             plan_id,
@@ -1130,6 +1096,7 @@ where
             || close_tab_if_present(svc, &tab_id),
             now,
         );
+        ledger.rolled_back(&attempt_id, &tab_id, &cleanup);
         log::warn!(
             "[task-dispatch] dispatch_startup_failed plan={} task={} tab={} attempt={} stage=task_binding cause={error}",
             plan_id,
@@ -1189,6 +1156,7 @@ where
         result["model_fallback"] = json!(model_fallback);
     }
     if let Some(speed) = spawn_params_speed.as_deref() {
+        ledger.at("speed record after the Worker spawned");
         store
             .update_task_speed(&plan_id, &task_id, Some(speed), now)
             .map_err(plan_rpc_err)?;

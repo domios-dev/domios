@@ -98,6 +98,10 @@ impl CliError {
         } else {
             format!("HTTP {status}: {detail}")
         };
+        let message = match codeterm_types::launch_failure::render_launch_failure(&data) {
+            Some(failure) => format!("{message}\n{failure}"),
+            None => message,
+        };
         Self {
             message,
             code: None,
