@@ -235,7 +235,13 @@ fn chat_start_inner(
         let t = std::time::Instant::now();
         let m = svc.mux.read();
         let tab = m.get_tab(&tab_id).ok_or("Tab not found")?;
-        let Some(provider) = tab.agent_type.clone() else {
+        // An exited provider's session stays readable until it is resumed or replaced.
+        let exited = tab.exited_chat_recipient().filter(|_| !tab.agent_booting);
+        let Some(provider) = tab
+            .agent_type
+            .clone()
+            .or_else(|| exited.map(|exit| exit.provider_id.clone()))
+        else {
             if tab.agent_booting || tab.boot_stage.is_some() {
                 return Ok(ChatStartResult {
                     kind: Default::default(),
@@ -257,7 +263,11 @@ fn chat_start_inner(
             return Err("Tab has no agent_type".into());
         };
         let cwd = tab.cwd.clone().unwrap_or_default();
-        let Some(sid) = tab.agent_session_id.clone() else {
+        let Some(sid) = tab
+            .agent_session_id
+            .clone()
+            .or_else(|| exited.map(|exit| exit.session_id.clone()))
+        else {
             if let Some(content) = tab.pending_greeting.clone() {
                 return Ok(ChatStartResult {
                     kind: Default::default(),

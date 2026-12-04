@@ -122,7 +122,57 @@ fn clear_exited_agent_identity(tab: &mut crate::multiplexer::types::Tab) -> Clea
     clear_agent_identity_with_prompt(tab)
 }
 
+fn restore_exited_chat(
+    tab: &mut crate::multiplexer::types::Tab,
+    provider_id: &str,
+    session_id: &str,
+) -> Option<ClearedAgentIdentity> {
+    let failed_relaunch = tab.boot_stage == Some(codeterm_types::pty::BootStage::SpawnFailed)
+        && tab.agent_type.as_deref() == Some(provider_id)
+        && !tab.launch_session_authenticated()
+        && tab
+            .agent_session_id
+            .as_deref()
+            .is_none_or(|session| session == session_id)
+        && tab
+            .restorable_launch
+            .exited_chat_binding
+            .as_ref()
+            .is_some_and(|exit| exit.provider_id == provider_id && exit.session_id == session_id);
+    if !failed_relaunch {
+        return None;
+    }
+    let failed_provider = tab.restorable_launch.failed_provider.clone();
+    let identity = clear_agent_identity_with_prompt(tab);
+    tab.restorable_launch.failed_provider = failed_provider;
+    Some(identity)
+}
+
 impl ServiceContext {
+    /// A relaunch of an exited session that failed returns the Tab to that exited,
+    /// resumable state instead of an unbound launch failure.
+    pub fn restore_exited_chat_after_failed_relaunch(
+        &self,
+        tab_id: &str,
+        provider_id: &str,
+        session_id: &str,
+    ) -> bool {
+        let identity = self
+            .mux
+            .write()
+            .get_tab_mut(tab_id)
+            .and_then(|tab| restore_exited_chat(tab, provider_id, session_id));
+        identity.is_some_and(|identity| {
+            self.finish_agent_identity_clear(
+                tab_id,
+                "failed relaunch restored the exited session",
+                identity,
+                "relaunch-rollback",
+                "relaunch_failed_before_authentication",
+            )
+        })
+    }
+
     fn clear_exited_agent_and_browsers(
         &self,
         tab_id: &str,

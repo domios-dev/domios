@@ -149,6 +149,12 @@ export function hasExitedChatRecipient(tab: TabActivityInput | null | undefined)
   return Boolean(tab?.exited_chat_recipient) && !tab?.agent_type;
 }
 
+/** The session whose transcript the chat shows: the bound one, else the exited one awaiting Resume. */
+export function chatSessionId(tab: TabActivityInput | null | undefined): string | null {
+  const exited = hasExitedChatRecipient(tab) && !tab?.agent_booting ? tab?.exited_chat_recipient?.session_id : null;
+  return tab?.agent_session_id ?? exited ?? null;
+}
+
 function boundSessionRetiresShellStartup(tab: TabActivityInput | null | undefined): boolean {
   return tab?.agent_booting === false
     && Boolean(tab.agent_session_id?.trim())
