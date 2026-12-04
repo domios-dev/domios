@@ -35,19 +35,6 @@ describe("canvasAppPort", () => {
     }
   });
 
-  it("asks a chat embed's board routes to resolve in the board's owner scope", () => {
-    const previous = window.domios;
-    window.domios = { isEmbed: true };
-    try {
-      expect(canvasApiUrl.board("b")).toBe("./api/boards/b?board_scope=owner");
-      expect(canvasApiUrl.media("b", "/c.mp4")).toBe("./api/boards/b/media?path=%2Fc.mp4&board_scope=owner");
-      expect(canvasApiUrl.boards()).toBe("./api/boards");
-    } finally {
-      window.domios = previous;
-    }
-    expect(canvasApiUrl.board("b")).toBe("./api/boards/b");
-  });
-
   it("wires chat-ui artifact, HTML, and media lease loaders to relative ./api/boards/<id>/... ports", async () => {
     const requests: string[] = [];
     const fakeFetch = vi.fn(async (input: RequestInfo | URL) => {

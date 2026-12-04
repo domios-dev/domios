@@ -753,7 +753,7 @@ fn delete_board_requires_owner_scope_or_owner() {
 }
 
 #[tokio::test]
-async fn a_chat_embed_resolves_a_tab_board_from_a_general_instance_only_when_asked() {
+async fn an_instance_cannot_reach_another_scopes_board_whatever_its_query_says() {
     let env = setup_env();
     let svc = env
         .fixture
@@ -774,20 +774,22 @@ async fn a_chat_embed_resolves_a_tab_board_from_a_general_instance_only_when_ask
             },
         )
         .unwrap();
-    for (query, expected) in [
-        (None, StatusCode::NOT_FOUND),
-        (Some("board_scope=owner"), StatusCode::OK),
+    let query = format!("board_scope=owner&scope=tab&tab_id={}", env.tab_a1);
+    for (method, path) in [
+        (Method::GET, "boards/tab-embed"),
+        (Method::GET, "boards/tab-embed/export"),
+        (Method::POST, "boards/tab-embed/ops"),
     ] {
         let resp = handle_app_api_request(
             Arc::clone(&svc),
             AppScope::General,
-            "boards/tab-embed",
-            query,
-            Method::GET,
+            path,
+            Some(&query),
+            method,
             HeaderMap::new(),
-            axum::body::Body::empty(),
+            axum::body::Body::from(r#"{"expected_revision":0,"ops":[]}"#),
         )
         .await;
-        assert_eq!(resp.status(), expected, "query {query:?}");
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
     }
 }

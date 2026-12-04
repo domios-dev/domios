@@ -106,22 +106,9 @@ fn query_param(query: Option<&str>, key: &str) -> Option<String> {
     })
 }
 
-async fn owner_scope(svc: &Arc<ServiceContext>, board_id: &str) -> Option<AppScope> {
-    let svc = Arc::clone(svc);
-    let board_id = board_id.to_string();
-    tokio::task::spawn_blocking(move || {
-        let apps_paths = super::super::paths::AppsPaths::from_service(&svc);
-        storage::find_board_in_any_scope(apps_paths.root(), &board_id).map(|(scope, _)| scope)
-    })
-    .await
-    .ok()
-    .flatten()
-}
-
 /// Isolated-origin handler shared by `/apps/<app_id>/api/...` (local app server) and
 /// `/api/apps/<app_id>/content/api/...` (Owner Mesh). Always executes as `CanvasCaller::Owner`
-/// confined to the canvas app instance's `scope`, except that `board_scope=owner` (chat embeds)
-/// resolves a named board in whichever scope owns it, with the same owner authority.
+/// confined to the canvas app instance's `scope`.
 pub async fn handle_app_api_request(
     svc: Arc<ServiceContext>,
     scope: AppScope,
@@ -133,14 +120,6 @@ pub async fn handle_app_api_request(
 ) -> Response {
     let trimmed = api_subpath.trim_matches('/');
     let parts: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
-    let scope = match parts.as_slice() {
-        ["boards", board_id, ..]
-            if query_param(query, "board_scope").as_deref() == Some("owner") =>
-        {
-            owner_scope(&svc, board_id).await.unwrap_or(scope)
-        }
-        _ => scope,
-    };
 
     match (method.clone(), parts.as_slice()) {
         (Method::GET, ["boards"]) => {

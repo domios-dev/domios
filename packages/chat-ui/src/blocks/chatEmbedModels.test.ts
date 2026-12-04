@@ -18,6 +18,7 @@ import {
 import { createEmbedActionController, type EmbedOpenAppRequest } from "./chatEmbedActionModel";
 import {
   buildChatEmbedUrl,
+  embedBoardId,
   resolveChatEmbed,
   type EmbedAppsCatalogSnapshot,
 } from "./chatEmbedResolver";
@@ -664,4 +665,26 @@ test("chatEmbedResolver resolves two distinct apps generically, enforces scopes,
     "http://127.0.0.1:49999",
   );
   assert.ok(meshUrl?.iframeUrl.includes("http://127.0.0.1:49999/mesh-apps/peer-alpha/app_canvas_1/embed/board?"));
+});
+
+test("a board embed runs only on the instance of the board's owner scope", () => {
+  const instance = (app_id: string, scope: { kind: "general" } | { kind: "tab"; tab_id: string }) => ({
+    app_id, slug: "canvas", title: "Canvas", scope, embeds: [CANVAS_BOARD_VIEW],
+    serve_url: `http://127.0.0.1:4100/apps/${app_id}/index.html`, revision: 1,
+  });
+  const resolve = (ownerScope: { kind: "tab"; tab_id: string } | null, active: ReturnType<typeof instance>[]) =>
+    resolveChatEmbed({
+      appSlug: "canvas", viewId: "board", params: { boardId: "b" }, tabScope: { tabId: "viewer" }, ownerScope,
+      catalog: { active, saved: [{ slug: "canvas", title: "Canvas", embeds: [CANVAS_BOARD_VIEW] }], localAppOrigin: null, loaded: true },
+    });
+  const general = instance("general", { kind: "general" });
+  const owner = { kind: "tab" as const, tab_id: "author" };
+
+  const running = resolve(owner, [general, instance("owned", owner)]);
+  assert.equal(running.status === "ready" && running.instance.app_id, "owned");
+  const stopped = resolve(owner, [general]);
+  assert.deepEqual(stopped.status === "stopped" && stopped.launchScope, owner);
+  assert.equal(resolve(null, [general]).status, "loading");
+  assert.equal(embedBoardId("canvas", "board", { boardId: "b" }), "b");
+  assert.equal(embedBoardId("other", "board", { boardId: "b" }), null);
 });

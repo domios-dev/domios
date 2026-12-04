@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   chatEmbedManager,
   embedBridgeRouter,
@@ -21,6 +21,7 @@ import {
   openWorkspaceAppLink,
 } from "../../lib/workspaceAppsDeepLink";
 import { relayTarget } from "../../lib/webApi";
+import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { applyOpenAppPlacementAndFocus } from "../Apps/workspaceAppBridgeOpenApp";
 import { sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
@@ -142,8 +143,17 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
     [effectivePeerId, input.readOnly, input.tabId, input.teamId, input.workspaceId],
   );
 
+  // The owner-only daemon route, never the app's own API, which stays confined to its instance scope.
+  const resolveBoardScope = useCallback(
+    async (boardId: string) =>
+      (await daemonTransportForPeer(explicitPeerId ?? undefined)
+        .json<{ scope: EmbedAppScope }>("GET", `/api/canvas/boards/${encodeURIComponent(boardId)}`)).scope,
+    [explicitPeerId],
+  );
+
   return useMemo<AppEmbedBlockHost>(
     () => ({
+      resolveBoardScope,
       tabScope,
       manager: chatEmbedManager,
       catalog: {
@@ -160,9 +170,9 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
       openAppLink: async (req) => {
         const cur = inputRef.current;
         const targetPeer = peerRef.current;
-        const scope: EmbedAppScope = cur.teamId
+        const scope: EmbedAppScope = req.scope ?? (cur.teamId
           ? { kind: "team", team_id: cur.teamId }
-          : { kind: "general" };
+          : { kind: "general" });
         const result = await openWorkspaceAppLink(
           {
             slug: req.slug,
@@ -214,6 +224,6 @@ export function useTabAppEmbedHost(input: TabAppEmbedHostInput): AppEmbedBlockHo
         }
       },
     }),
-    [catalogFeed, tabScope],
+    [catalogFeed, resolveBoardScope, tabScope],
   );
 }

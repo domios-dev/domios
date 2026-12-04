@@ -105,7 +105,7 @@ describe("CanvasApp", () => {
       if (url === "./api/boards") {
         return new Response(JSON.stringify({ boards: [{ id: "b1", title: "Collab", revision: 2 }] }), { status: 200 });
       }
-      if (url.split("?")[0] === "./api/boards/b1") {
+      if (url === "./api/boards/b1") {
         return new Response(
           JSON.stringify({
             id: "b1",

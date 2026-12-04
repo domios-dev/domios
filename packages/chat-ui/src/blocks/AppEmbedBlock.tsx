@@ -29,6 +29,7 @@ import {
   type EmbedHeaderStatus,
 } from "./chatEmbedPresentation";
 import {
+  embedBoardId,
   resolveChatEmbed,
   type EmbedAppScope,
   type EmbedAppsCatalogSnapshot,
@@ -53,6 +54,29 @@ export interface AppEmbedBlockHost {
   launchApp?: (slug: string, scope: EmbedAppScope) => Promise<void>;
   focusApp?: (appId: string) => void;
   openAppsCatalog?: () => void;
+  /** Owner-authority lookup of the scope that holds a canvas board. */
+  resolveBoardScope?: (boardId: string) => Promise<EmbedAppScope>;
+}
+
+/** `undefined`: no owner constraint (not a board embed, or the lookup failed); `null`: still looking. */
+function useBoardOwnerScope(
+  boardId: string | null,
+  resolve: AppEmbedBlockHost["resolveBoardScope"],
+): EmbedAppScope | null | undefined {
+  const [found, setFound] = useState<{ boardId: string; resolve: unknown; scope?: EmbedAppScope } | null>(null);
+  useEffect(() => {
+    if (!boardId || !resolve) return;
+    let cancelled = false;
+    const settle = (scope?: EmbedAppScope) => {
+      if (!cancelled) setFound({ boardId, resolve, scope });
+    };
+    resolve(boardId).then(settle, () => settle());
+    return () => {
+      cancelled = true;
+    };
+  }, [boardId, resolve]);
+  if (!boardId || !resolve) return undefined;
+  return found?.boardId === boardId && found.resolve === resolve ? found.scope : null;
 }
 
 export interface AppEmbedBlockProps {
@@ -265,9 +289,13 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
     { active: [], saved: [], localAppOrigin: null, loaded: !embedHost },
   );
 
+  const boardId = embedBoardId(app, view, params);
+  const ownerScope = useBoardOwnerScope(boardId, embedHost?.resolveBoardScope);
+
   const resolved = useMemo<ResolvedChatEmbed>(
     () =>
       resolveChatEmbed({
+        ownerScope,
         appSlug: app,
         viewId: view,
         params,
@@ -276,7 +304,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
         tabScope: embedHost?.tabScope ?? { tabId: "standalone", readOnly: true },
         catalog,
       }),
-    [app, view, params, title, embedId, source, embedHost?.tabScope, catalog],
+    [app, view, params, title, embedId, source, embedHost?.tabScope, catalog, ownerScope],
   );
 
   const [busy, setBusy] = useState(false);
@@ -532,6 +560,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
             slug: resolved.appSlug,
             object: resolved.openObject,
             payload: { view: resolved.view.id, params },
+            ...(ownerScope ? { scope: ownerScope } : {}),
           });
           if (outcome.ok) observeBlockInteraction(blockHost, "app", "open");
           else setNotice({ kind: "warn", text: outcome.message });
@@ -565,7 +594,7 @@ export const AppEmbedBlock = React.memo(function AppEmbedBlock({
     if (resolved.status === "not_installed" && !resolved.readOnly) {
       embedHost.openAppsCatalog?.();
     }
-  }, [blockHost, busy, embedHost, params, resolved]);
+  }, [blockHost, busy, embedHost, ownerScope, params, resolved]);
 
   const headerStatus = resolveEmbedHeaderStatus({
     hasHost: Boolean(embedHost),
