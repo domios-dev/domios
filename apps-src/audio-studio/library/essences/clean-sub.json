@@ -1,0 +1,59 @@
+{
+  "id": "clean-sub",
+  "name": "Clean sine sub",
+  "tags": [
+    "bass",
+    "sub",
+    "sine"
+  ],
+  "technique": "subtractive sine and triangle",
+  "knobReferences": ["knob: native:subtractive.amp.env", "knob: native:subtractive.amp.gain", "knob: native:subtractive.amp.velocity", "knob: native:subtractive.filter.cutoff", "knob: native:subtractive.filter.keytrack", "knob: native:subtractive.filter.q", "knob: native:subtractive.filter.type", "knob: native:subtractive.osc1.level", "knob: native:subtractive.osc1.wave", "knob: native:subtractive.osc2.level", "knob: native:subtractive.osc2.wave", "knob: native:subtractive.sub.level", "knob: native:subtractive.voices"],
+  "formulas": [
+    "s(t) = A sin(2πft)"
+  ],
+  "why": "A stable low fundamental supports harmony without filling the upper spectrum.",
+  "params": {
+    "filter.cutoff": {
+      "min": 200,
+      "max": 700,
+      "default": 450,
+      "unit": "Hz"
+    },
+    "osc1.level": {
+      "min": 0.6,
+      "max": 1,
+      "default": 0.95
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -10,
+      "amp.env": {
+        "a": 0.004,
+        "d": 0.25,
+        "s": 0.85,
+        "r": 0.12,
+        "curve": "exp"
+      },
+      "amp.velocity": 0.6,
+      "voices": 1,
+      "osc1.wave": "sine",
+      "osc1.level": 0.95,
+      "osc2.wave": "triangle",
+      "osc2.level": 0.2,
+      "sub.level": 0,
+      "filter.type": "lowpass",
+      "filter.cutoff": 450,
+      "filter.q": 0.7,
+      "filter.keytrack": 0.5
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}

@@ -1,0 +1,12 @@
+@aus-sheet 1
+@track pop-prog rev 7 render 7 bpm 240 sig 4/4 bars 4 dur=4.0s key=C major 0.94 | A minor 0.82
+mix: lufs=-10.6 peak=-3.3 lra=8.5 bands 31-63:-20 63-125:-18 125-250:-62 250-500:-53 500-1k:-17 1k-2k:-19 2k-4k:-62 4k-8k:-72 8k-16k:-96
+section sec1 "Intro" bars 1..3 energy=-16.7 lanes=lane1,lane2
+section sec2 "Main" bars 3..5 energy=-8.2 lanes=lane1,lane2,lane3
+lane lane1 "Keys" instrument role=pad src=ins1 range=F3..G4 density=3.0 lufs=-14.8 share=28%
+lane lane2 "Bass" instrument role=bass src=ins2 range=C2..A2 density=2.0 lufs=-17.9 share=14%
+lane lane3 "Drums" audio role=drums src=smp1 lufs=-11.5 share=59%
+findings:
+  - level-jump bar 3 +8.5dB (section start, likely intended)
+images: arrangement=renders/pop-prog/images/arrangement-r7.png mix=renders/pop-prog/images/mix-r7.spectrogram.png
+# ▲ cmt1 open bars 3:1..5:1 lane3 "Lift the chorus entry"

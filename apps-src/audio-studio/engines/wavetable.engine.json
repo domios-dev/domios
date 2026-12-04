@@ -1,0 +1,59 @@
+{
+  "kind": "wavetable",
+  "title": "Wavetable",
+  "builtIn": true,
+  "params": [
+    { "path": "amp.gain", "type": "number", "min": -60, "max": 12, "unit": "dB", "default": -6, "key": true, "doc": "Output gain" },
+    { "path": "amp.env", "type": "envelope", "default": { "a": 0.005, "d": 0.2, "s": 0.7, "r": 0.3, "curve": "exp" }, "key": true, "doc": "Amplitude envelope" },
+    { "path": "amp.velocity", "type": "number", "min": 0, "max": 1, "default": 0.8, "doc": "Velocity sensitivity" },
+    { "path": "pitch.tune", "type": "number", "min": -1200, "max": 1200, "unit": "c", "default": 0, "doc": "Fine tuning in cents" },
+    { "path": "pitch.glide", "type": "number", "min": 0, "max": 2, "unit": "s", "default": 0, "doc": "Portamento glide time" },
+    { "path": "voices", "type": "integer", "min": 1, "max": 32, "default": 8, "doc": "Maximum polyphony" },
+    { "path": "filter.type", "type": "enum", "values": ["off", "lowpass", "highpass", "bandpass", "notch"], "default": "off", "key": true, "doc": "Filter mode" },
+    { "path": "filter.cutoff", "type": "number", "min": 20, "max": 20000, "unit": "Hz", "default": 20000, "key": true, "doc": "Filter cutoff frequency" },
+    { "path": "filter.q", "type": "number", "min": 0.1, "max": 20, "default": 0.7, "doc": "Filter resonance Q" },
+    { "path": "filter.env", "type": "envelope", "default": { "a": 0, "d": 0, "s": 1, "r": 0, "curve": "exp" }, "doc": "Filter cutoff envelope" },
+    { "path": "filter.env_amount", "type": "number", "min": -96, "max": 96, "unit": "st", "default": 0, "doc": "Filter envelope depth in semitones" },
+    { "path": "filter.keytrack", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Filter cutoff keyboard tracking" },
+    { "path": "noise.level", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Noise generator mix level" },
+    { "path": "noise.color", "type": "enum", "values": ["white", "pink", "brown"], "default": "white", "doc": "Noise spectral color" },
+    { "path": "noise.band", "type": "range", "min": 20, "max": 20000, "unit": "Hz", "default": { "lo": 20, "hi": 20000 }, "doc": "Noise passband frequency range" },
+    { "path": "noise.env", "type": "envelope", "default": { "a": 0.005, "d": 0.2, "s": 0.7, "r": 0.3, "curve": "exp" }, "doc": "Noise amplitude envelope (follows amp.env by default)" },
+    { "path": "lfo.target", "type": "enum", "values": ["off", "pitch", "cutoff", "amp"], "default": "off", "doc": "LFO modulation target" },
+    { "path": "lfo.rate", "type": "number", "min": 0.01, "max": 40, "unit": "Hz", "default": 5, "doc": "LFO rate" },
+    { "path": "lfo.depth", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "LFO modulation depth" },
+    { "path": "wave.frame.1", "type": "list", "maxItems": 128, "default": [[1, 1], [2, 0.5], [3, 0.25], [4, 0.12]], "key": true, "doc": "Wavetable frame 1 spectrum (harmonic:amp)" },
+    { "path": "wave.frame.2", "type": "list", "maxItems": 128, "default": [[1, 1], [2, 0.2], [3, 0.6], [5, 0.35], [7, 0.2]], "key": true, "doc": "Wavetable frame 2 spectrum (harmonic:amp)" },
+    { "path": "wave.frame.3", "type": "list", "maxItems": 128, "default": [], "doc": "Wavetable frame 3 spectrum (harmonic:amp)" },
+    { "path": "wave.frame.4", "type": "list", "maxItems": 128, "default": [], "doc": "Wavetable frame 4 spectrum (harmonic:amp)" },
+    { "path": "wave.frame.5", "type": "list", "maxItems": 128, "default": [], "doc": "Wavetable frame 5 spectrum (harmonic:amp)" },
+    { "path": "wave.frame.6", "type": "list", "maxItems": 128, "default": [], "doc": "Wavetable frame 6 spectrum (harmonic:amp)" },
+    { "path": "wave.frame.7", "type": "list", "maxItems": 128, "default": [], "doc": "Wavetable frame 7 spectrum (harmonic:amp)" },
+    { "path": "wave.frame.8", "type": "list", "maxItems": 128, "default": [], "doc": "Wavetable frame 8 spectrum (harmonic:amp)" },
+    { "path": "wave.scan", "type": "enum", "default": "start=0 end=1 time=1s", "key": true, "doc": "Wavetable morph scan (start=0..1 end=0..1 time=s)" }
+  ],
+  "graph": {
+    "nodes": [
+      { "id": "lfo1", "type": "lfo", "params": { "target": "lfo.target", "rate": "lfo.rate", "depth": "lfo.depth" } },
+      { "id": "ampEnv", "type": "env.adsr", "params": { "env": "amp.env" } },
+      { "id": "filtEnv", "type": "env.adsr", "params": { "env": "filter.env" } },
+      { "id": "noiseEnv", "type": "env.adsr", "params": { "env": "noise.env" } },
+      {
+        "id": "wt",
+        "type": "osc.wavetable",
+        "params": {
+          "frames": ["wave.frame.1", "wave.frame.2", "wave.frame.3", "wave.frame.4", "wave.frame.5", "wave.frame.6", "wave.frame.7", "wave.frame.8"],
+          "scan": "wave.scan",
+          "tune": "pitch.tune"
+        },
+        "inputs": { "pitchMod": "lfo1:pitch" }
+      },
+      { "id": "nse", "type": "noise", "params": { "level": "noise.level", "color": "noise.color", "band": "noise.band" }, "inputs": { "env": "noiseEnv" } },
+      { "id": "srcMix", "type": "mix", "inputs": { "in": ["wt", "nse"] } },
+      { "id": "flt", "type": "filter.svf", "params": { "type": "filter.type", "cutoff": "filter.cutoff", "q": "filter.q", "envAmount": "filter.env_amount", "keytrack": "filter.keytrack" }, "inputs": { "in": "srcMix", "env": "filtEnv", "lfo": "lfo1:cutoff" } },
+      { "id": "out", "type": "vca", "params": { "gain": "amp.gain", "velocity": "amp.velocity" }, "inputs": { "in": "flt", "env": "ampEnv", "lfo": "lfo1:amp" } }
+    ],
+    "output": "out",
+    "doneWhen": ["ampEnv"]
+  }
+}

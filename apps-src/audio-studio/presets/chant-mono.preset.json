@@ -1,0 +1,19 @@
+{
+  "name": "Chant mono",
+  "engine": "voice",
+  "tags": ["voice", "chant", "mono", "robot"],
+  "notes": "Tight rhythmic monophonic robot chant with deep formant shift, crisp consonants, and zero vibrato.",
+  "params": {
+    "amp.gain": -5,
+    "amp.env": { "a": 0.004, "d": 0.08, "s": 0.8, "r": 0.08, "curve": "exp" },
+    "amp.velocity": 0.85,
+    "voices": 1,
+    "carrier": "pulse",
+    "formantShift": -3.5,
+    "buzz": 0.9,
+    "talkbox": 0.92,
+    "glideMs": 16,
+    "consonant": 0.65,
+    "vibrato": 0
+  }
+}

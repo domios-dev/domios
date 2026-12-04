@@ -1,0 +1,48 @@
+{
+  "files": [
+    {
+      "name": "vsco-violin-pizz.wav",
+      "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/440300901dfe9275fd84e0b7763af1f8443ae62e/Strings/Violin%20Section/Pizz/VlnEns_Pizz_C4_v1_rr1.wav",
+      "sha256": "7002bd5b93f26bb773ff77e349fbb3b5aa059404889706ddda9673da7488886c",
+      "bytes": 105914
+    },
+    {
+      "name": "vsco-violin-spic.wav",
+      "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/440300901dfe9275fd84e0b7763af1f8443ae62e/Strings/Violin%20Section/Spic/VlnEns_Spic_C4_v1_rr1.wav",
+      "sha256": "b734950875dff1dd7cda7c4721901516560b99f5655c3ffd40b6dc43c16e9c2f",
+      "bytes": 130390
+    },
+    {
+      "name": "vsco-violin-sustain.wav",
+      "url": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/440300901dfe9275fd84e0b7763af1f8443ae62e/Strings/Violin%20Section/susVib/VlnEns_susVib_C4_v1.wav",
+      "sha256": "c07edd5b2119fa1da2207aba996961b50dd616f69bbcf2300ab271bc6c16239f",
+      "bytes": 2063320
+    },
+    {
+      "name": "salamander-c4.flac",
+      "url": "https://raw.githubusercontent.com/sfzinstruments/SalamanderGrandPiano/3382bf9496bba2486f5ab0de55a264d1dfc38404/Samples/C4v8.flac",
+      "sha256": "36fb0535a1f21fe1dfc367c361dedda73710144e8c4940b40e97e6e5f8a3c694",
+      "bytes": 1774472
+    },
+    {
+      "name": "vocal-when-you-see-me.wav",
+      "url": "https://archive.org/download/producer-space-cc0-sample-library/Producer%20Space/Packs/Euphoric%20Trance%20Vocals/Phrases/ETV%20Phrase%20-%20001%20-%20When%20You%20See%20Me%20-%20136%20BPM%20-%20Eb%20minor.wav",
+      "sha256": "36817ce400a84364de67b09f77514c0729f9793cb33d19d8ddd252ef69514cdb",
+      "bytes": 1109512
+    },
+    {
+      "name": "vocal-somewhere.wav",
+      "url": "https://archive.org/download/producer-space-cc0-sample-library/Producer%20Space/Packs/Euphoric%20Trance%20Vocals/Phrases/ETV%20Phrase%20-%20002%20-%20Somewhere%20-%20136%20BPM%20-%20Eb%20minor.wav",
+      "sha256": "2efb11cdcbb2a4b7d34dbc6070532e6b6fc2e1393a7b4094564be80522a601bf",
+      "bytes": 1168996
+    },
+    {
+      "name": "break.flac",
+      "url": "https://archive.org/download/108_bpm_breakbeat_to_use/Sample00_108_BPM_EatMe_drums_-_2016_-_samples_-_music_by_EatMe_-_www.eatme.pro_-_drums_recorded_with_2_overhead_microphones_through_mix_amp_on_minidisc_to_computer..flac",
+      "sha256": "afd73dbfd96bac7a5ab424fca5a34e7b92f37d6b7bcf48f005adf90f6278dd7f",
+      "bytes": 712298
+    }
+  ],
+  "breakWavSha256": "2f6c9c2bd6e5505791001d64a81e20f2e29a0c715d223cec25c52be9972aa1f1",
+  "pianoWavSha256": "eba7032eb1fc349db7f69c4fba42d4bf8134d6dafccf39db4194cfe1ddb493d3"
+}

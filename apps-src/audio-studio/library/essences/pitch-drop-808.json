@@ -1,0 +1,40 @@
+{
+  "id": "pitch-drop-808",
+  "name": "Exponential pitch-drop bass",
+  "tags": [
+    "bass",
+    "kick",
+    "808",
+    "pitch-drop"
+  ],
+  "technique": "exponential pitch trajectory",
+  "knobReferences": ["knob: wam:essence-lab.color", "knob: wam:essence-lab.gain", "knob: wam:essence-lab.mode", "knob: wam:essence-lab.rate"],
+  "formulas": [
+    "f(t) = f\u2080 \u00d7 2^(1.5 exp(-14t)); A(t) = exp(-3.5t)"
+  ],
+  "why": "A falling sine creates a rounded impact and settles rapidly toward the base pitch.",
+  "params": {
+    "gain": {
+      "min": 0.15,
+      "max": 0.45,
+      "default": 0.3
+    }
+  },
+  "recipe": {
+    "type": "wam",
+    "plugin": "essence-lab",
+    "state": {
+      "mode": 10,
+      "gain": 0.3,
+      "color": 0.5,
+      "rate": 0.3
+    },
+    "note": 38
+  },
+  "references": [
+    {
+      "source": "Original Audio Studio implementation"
+    }
+  ],
+  "licence": "MIT"
+}

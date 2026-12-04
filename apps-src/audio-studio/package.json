@@ -1,0 +1,63 @@
+{
+  "name": "domios-audio-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent-first audio Workspace App for Domios: samples, synth engines as data, analysis-to-instrument, composition and owner questions",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "aus": "./bin/aus.mjs"
+  },
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:server": "tsx server/index.ts --workspace ./.dev-workspace",
+    "build": "vite build && vite build --mode server && vite build --mode mix-worker && vite build --mode media-worker",
+    "package": "pnpm build && node scripts/stage-bundle.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --maxWorkers=1",
+    "capabilities:generate": "tsx scripts/generate-capabilities.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@tabler/icons-react": "^3.55.0",
+    "clsx": "^2.1.1",
+    "dom-accessibility-api": "0.5.16",
+    "etag": "2.0.0",
+    "fft.js": "^4.0.4",
+    "fresh": "3.0.0",
+    "hono": "^4.13.23",
+    "html-to-image": "^1.11.13",
+    "immer": "^11.2.14",
+    "lru-cache": "10.4.3",
+    "minisearch": "^7.2.0",
+    "playwright-core": "^1.65.2",
+    "pngjs": "^7.0.0",
+    "range-parser": "2.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-resizable-panels": "^4.27.0",
+    "wavefile": "^11.0.0",
+    "workerpool": "10.0.3",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.20.7",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "happy-dom": "^21.0.4",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

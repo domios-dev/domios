@@ -1,0 +1,51 @@
+{
+  "id": "vowel-backing-pad",
+  "name": "Vowel backing pad",
+  "tags": [
+    "vocal",
+    "backing",
+    "pad",
+    "formant"
+  ],
+  "technique": "deterministic MIT WAM synthesis",
+  "knobReferences": [
+    "knob: wam:essence-lab.mode",
+    "knob: wam:essence-lab.gain",
+    "knob: wam:essence-lab.color",
+    "knob: wam:essence-lab.rate"
+  ],
+  "formulas": [
+    "See the linked MIT processor for the discrete-time model."
+  ],
+  "why": "A slow-attack bandlimited source and parallel resonances produce an ooh/aah-like backing tone without intelligible lyrics. See knowledge:genre-palette-gaps and knowledge:capabilities-wam.",
+  "params": {
+    "gain": {
+      "min": 0.15,
+      "max": 0.4,
+      "default": 0.3
+    },
+    "color": {
+      "min": 0.2,
+      "max": 0.8,
+      "default": 0.5
+    }
+  },
+  "recipe": {
+    "type": "wam",
+    "plugin": "essence-lab",
+    "state": {
+      "mode": 15,
+      "gain": 0.3,
+      "color": 0.5,
+      "rate": 0.3
+    },
+    "note": 50
+  },
+  "references": [
+    {
+      "source": "Audio Studio essence-lab processor",
+      "note": "Original MIT synthesis model; not a recording."
+    }
+  ],
+  "licence": "MIT"
+}

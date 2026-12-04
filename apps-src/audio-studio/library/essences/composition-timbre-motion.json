@@ -1,0 +1,92 @@
+{
+  "id": "composition-timbre-motion",
+  "name": "Timbre motion over time",
+  "tags": [
+    "composition",
+    "genre-general",
+    "timbre",
+    "motion"
+  ],
+  "technique": "native score with expression curves",
+  "knobReferences": [
+    "knob: native:subtractive.amp.gain",
+    "knob: native:subtractive.amp.env",
+    "knob: native:subtractive.osc1.wave",
+    "knob: lane.filter.cutoff"
+  ],
+  "formulas": [
+    "500+2000*smoothstep(0,1,phase)"
+  ],
+  "why": "Spectral balance and its evolution are among several cues to timbre; a changing filter is one audible example, not a complete timbre model.",
+  "genreExamples": [
+    "Ambient: slowly open a sustained texture.",
+    "Pop: brighten a supporting synth into a hook.",
+    "Film: contrast a muted and brighter orchestral-like layer."
+  ],
+  "params": {
+    "amp.gain": {
+      "min": -24,
+      "max": -12,
+      "default": -18,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -18,
+      "amp.env": {
+        "a": 0.01,
+        "d": 0.1,
+        "s": 0.75,
+        "r": 0.1,
+        "curve": "exp"
+      },
+      "osc1.wave": "saw"
+    },
+    "composition": {
+      "bpm": 120,
+      "beats": 4,
+      "root": 60,
+      "notes": [
+        {
+          "pitch": 60,
+          "startBeat": 0,
+          "durBeats": 4,
+          "velocity": 0.75
+        }
+      ],
+      "automation": [
+        {
+          "param": "filter.cutoff",
+          "startBeat": 0,
+          "endBeat": 4,
+          "from": 500,
+          "to": 2500,
+          "expression": "500+2000*smoothstep(0,1,phase)"
+        }
+      ]
+    },
+    "lane": {
+      "filter": {
+        "mode": "lp",
+        "cutoffHz": 500,
+        "res": 0.2
+      }
+    }
+  },
+  "references": [
+    {
+      "source": "library/knowledge/research/timbre-space-grey.md"
+    },
+    {
+      "source": "library/knowledge/research/orchestral-articulation.md"
+    },
+    {
+      "source": "library/knowledge/owner-taste.md",
+      "note": "Track-specific feedback, not a general rule."
+    }
+  ],
+  "licence": "MIT"
+}

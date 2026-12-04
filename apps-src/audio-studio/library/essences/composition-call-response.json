@@ -1,0 +1,96 @@
+{
+  "id": "composition-call-response",
+  "name": "Call, response and phrase",
+  "tags": [
+    "composition",
+    "genre-general",
+    "call",
+    "response"
+  ],
+  "technique": "native score with expression curves",
+  "knobReferences": [
+    "knob: native:subtractive.amp.gain",
+    "knob: native:subtractive.amp.env",
+    "knob: native:subtractive.osc1.wave",
+    "knob: lane.pitch"
+  ],
+  "formulas": [
+    "0.3*sin(2*pi*phase)"
+  ],
+  "why": "A pause and related answering phrase can make musical roles legible; change the response to create an expectation to compare, not an obligatory cadence.",
+  "genreExamples": [
+    "Jazz: trade a horn phrase and piano answer.",
+    "Rock: answer a guitar figure with a vocal.",
+    "Film: pass a motif between woodwinds and strings."
+  ],
+  "params": {
+    "amp.gain": {
+      "min": -24,
+      "max": -12,
+      "default": -18,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -18,
+      "amp.env": {
+        "a": 0.01,
+        "d": 0.1,
+        "s": 0.75,
+        "r": 0.1,
+        "curve": "exp"
+      },
+      "osc1.wave": "sine"
+    },
+    "composition": {
+      "bpm": 120,
+      "beats": 4,
+      "root": 60,
+      "notes": [
+        {
+          "pitch": 60,
+          "startBeat": 0,
+          "durBeats": 0.55,
+          "velocity": 0.75,
+          "pitchExpression": "0.3*sin(2*pi*phase)"
+        },
+        {
+          "pitch": 64,
+          "startBeat": 0.6,
+          "durBeats": 0.55,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 67,
+          "startBeat": 2,
+          "durBeats": 0.55,
+          "velocity": 0.75,
+          "pitchExpression": "0.3*sin(2*pi*phase)"
+        },
+        {
+          "pitch": 62,
+          "startBeat": 2.6,
+          "durBeats": 0.75,
+          "velocity": 0.75
+        }
+      ],
+      "automation": []
+    }
+  },
+  "references": [
+    {
+      "source": "library/knowledge/research/expectation-itpra.md"
+    },
+    {
+      "source": "library/knowledge/research/repetition-margulis.md"
+    },
+    {
+      "source": "library/knowledge/owner-taste.md",
+      "note": "Track-specific feedback, not a general rule."
+    }
+  ],
+  "licence": "MIT"
+}

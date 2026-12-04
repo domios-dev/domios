@@ -1,0 +1,13 @@
+{
+  "id": "upright-pizzicato-model",
+  "name": "Upright pizzicato model",
+  "tags": ["bass", "upright", "jazz", "physical", "pluck"],
+  "technique": "Karplus–Strong string and body resonance",
+  "knobReferences": ["knob: wam:essence-lab.mode", "knob: wam:essence-lab.gain", "knob: wam:essence-lab.color", "knob: wam:essence-lab.rate"],
+  "formulas": ["s[n] = g(s[n-L] + s[n-L+1])/2; body[n] = (1-r)s[n] + 2r cos(2πf/fs)body[n-1] - r²body[n-2]"],
+  "why": "A short noise excitation and lossy string loop give a pitched pluck; a damped body resonance adds low woody colour. This is a monophonic synthetic sketch, without recorded finger and instrument detail. See knowledge:genre-palette-gaps and knowledge:capabilities-wam.",
+  "params": {"gain": {"min": 0.15, "max": 0.4, "default": 0.3}, "color": {"min": 0.2, "max": 0.8, "default": 0.5}},
+  "recipe": {"type": "wam", "plugin": "essence-lab", "state": {"mode": 11, "gain": 0.3, "color": 0.5, "rate": 0.3}, "note": 50},
+  "references": [{"source": "Kevin Karplus and Alex Strong, Digital Synthesis of Plucked-String and Drum Timbres, 1983", "note": "Original MIT Audio Studio implementation with a synthetic body resonance."}],
+  "licence": "MIT"
+}

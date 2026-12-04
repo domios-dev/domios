@@ -1,0 +1,70 @@
+{
+  "id": "ensemble-pad",
+  "name": "Ensemble pad",
+  "tags": [
+    "pad",
+    "ensemble",
+    "chorus",
+    "warm"
+  ],
+  "technique": "detuned oscillators and chorus",
+  "knobReferences": ["knob: native:subtractive.amp.env", "knob: native:subtractive.amp.gain", "knob: native:subtractive.amp.velocity", "knob: native:subtractive.filter.cutoff", "knob: native:subtractive.filter.env", "knob: native:subtractive.filter.env_amount", "knob: native:subtractive.filter.keytrack", "knob: native:subtractive.filter.q", "knob: native:subtractive.filter.type", "knob: native:subtractive.osc1.detune", "knob: native:subtractive.osc1.level", "knob: native:subtractive.osc1.wave", "knob: native:subtractive.osc2.detune", "knob: native:subtractive.osc2.level", "knob: native:subtractive.osc2.wave"],
+  "formulas": [
+    "delay(t) = d + depth × sin(2π rate t)"
+  ],
+  "why": "Gentle delay modulation adds motion around a stable chord.",
+  "params": {
+    "filter.cutoff": {
+      "min": 800,
+      "max": 3000,
+      "default": 1600,
+      "unit": "Hz"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -10,
+      "amp.env": {
+        "a": 0.45,
+        "d": 0.8,
+        "s": 0.75,
+        "r": 1.2,
+        "curve": "exp"
+      },
+      "amp.velocity": 0.5,
+      "osc1.wave": "saw",
+      "osc1.level": 0.65,
+      "osc1.detune": -9,
+      "osc2.wave": "triangle",
+      "osc2.level": 0.65,
+      "osc2.detune": 9,
+      "filter.type": "lowpass",
+      "filter.cutoff": 1600,
+      "filter.q": 0.8,
+      "filter.env": {
+        "a": 0.7,
+        "d": 1.4,
+        "s": 0.5,
+        "r": 1.0,
+        "curve": "exp"
+      },
+      "filter.env_amount": 16,
+      "filter.keytrack": 0.35
+    },
+    "lane": {
+      "chorus": {
+        "rateHz": 0.6,
+        "depthMs": 4,
+        "mix": 0.28
+      }
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}

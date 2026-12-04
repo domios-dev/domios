@@ -1,0 +1,68 @@
+{
+  "id": "swell-brass",
+  "name": "Filter swell brass",
+  "tags": [
+    "pad",
+    "brass",
+    "swell"
+  ],
+  "technique": "subtractive filter envelope",
+  "knobReferences": ["knob: native:subtractive.amp.env", "knob: native:subtractive.amp.gain", "knob: native:subtractive.amp.velocity", "knob: native:subtractive.filter.cutoff", "knob: native:subtractive.filter.env", "knob: native:subtractive.filter.env_amount", "knob: native:subtractive.filter.keytrack", "knob: native:subtractive.filter.q", "knob: native:subtractive.filter.type", "knob: native:subtractive.osc1.detune", "knob: native:subtractive.osc1.level", "knob: native:subtractive.osc1.wave", "knob: native:subtractive.osc2.detune", "knob: native:subtractive.osc2.level", "knob: native:subtractive.osc2.wave"],
+  "formulas": [
+    "cutoff(t) = cutoff₀ × 2^(envAmount × envelope(t)/12)"
+  ],
+  "why": "A slow filter opening reveals harmonics as the chord grows.",
+  "params": {
+    "filter.cutoff": {
+      "min": 400,
+      "max": 1400,
+      "default": 700,
+      "unit": "Hz"
+    },
+    "filter.env_amount": {
+      "min": 12,
+      "max": 30,
+      "default": 22,
+      "unit": "semitones"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -10,
+      "amp.env": {
+        "a": 0.45,
+        "d": 0.8,
+        "s": 0.75,
+        "r": 1.2,
+        "curve": "exp"
+      },
+      "amp.velocity": 0.5,
+      "osc1.wave": "saw",
+      "osc1.level": 0.65,
+      "osc1.detune": -9,
+      "osc2.wave": "saw",
+      "osc2.level": 0.65,
+      "osc2.detune": 9,
+      "filter.type": "lowpass",
+      "filter.cutoff": 700,
+      "filter.q": 0.8,
+      "filter.env": {
+        "a": 0.7,
+        "d": 1.4,
+        "s": 0.5,
+        "r": 1.0,
+        "curve": "exp"
+      },
+      "filter.env_amount": 22,
+      "filter.keytrack": 0.35
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}
