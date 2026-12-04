@@ -5,7 +5,7 @@ import { createFrameFeed, type FrameFeed } from "./frameFeed";
 import { type StreamViewport } from "./streamModel";
 import { streamLifecycleAction } from "./streamLifecycle";
 import type { SurfaceState } from "./surfaceChromeModel";
-import { isPreviewPaused, NOTICE_KIND, resizeArgs, type Disconnect, type StreamFrame, type SurfaceNotice, type SurfaceStreamTransport } from "./surfaceStreamTransport";
+import { isPreviewPaused, NOTICE_KIND, resizeArgs, SURFACE_METHOD, type Disconnect, type StreamFrame, type SurfaceNotice, type SurfaceStreamTransport } from "./surfaceStreamTransport";
 
 export interface SurfaceStream {
   state: SurfaceState;
@@ -112,17 +112,38 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
     }
   }, [connect, visible]);
 
+  // While this viewer holds control, the page follows the pane size: one resize in flight, the latest size queued.
+  const resizing = useRef<{ inFlight: boolean; pending: StreamViewport | null }>({ inFlight: false, pending: null });
+  const sendResize = useCallback(function send(viewport: StreamViewport) {
+    const queue = resizing.current;
+    if (queue.inFlight) {
+      queue.pending = viewport;
+      return;
+    }
+    queue.inFlight = true;
+    connection.current.sent = viewport;
+    void transport.invoke(SURFACE_METHOD.resize, { ...resizeArgs(viewport), viewer })
+      .catch((error: unknown) => publishNotice({ kind: "debug", severity: "Warning", title: "Surface resize failed", detail: String(error) }))
+      .finally(() => {
+        queue.inFlight = false;
+        const next = queue.pending;
+        queue.pending = null;
+        if (next && interactiveRef.current && connection.current.disconnect) send(next);
+      });
+  }, [transport, viewer]);
+
   const onViewport = useCallback((viewport: StreamViewport) => {
     const current = connection.current;
     current.latest = viewport;
     const action = streamLifecycleAction(visible, current.disconnect !== null, current.sent, viewport);
     if (action === "connect") connect(viewport);
+    else if (action === "resize" && interactiveRef.current) sendResize(viewport);
     else if (action === "disconnect") {
       current.disconnect?.();
       current.disconnect = null;
       current.sent = null;
     }
-  }, [connect, visible]);
+  }, [connect, sendResize, visible]);
 
   const onHidden = useCallback(() => {
     const current = connection.current;
@@ -134,6 +155,7 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
   const takeControl = useCallback(() => {
     const current = connection.current;
     if (!visible || !current.disconnect || !current.latest) return;
+    current.sent = current.latest;
     void transport.invoke("viewport.claim", { ...resizeArgs(current.latest), viewer })
       .catch((error: unknown) => publishNotice({ kind: "debug", severity: "Warning", title: "Surface viewport claim failed", detail: String(error) }));
   }, [transport, viewer, visible]);
