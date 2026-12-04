@@ -3,9 +3,7 @@ import type { Tab } from "../../lib/types";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { useTabAccounts } from "../../hooks/useAccountSelectors";
 import { useMultiplexer, useMuxState } from "../../store/multiplexer/hooks";
-import { RuntimeLoginActions } from "./RuntimeLoginActions";
-import { BusyState } from "../shared/BusyState";
-import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { managedTabPresentation } from "../../lib/managedTab";
 
 export function AccountTransitionActions({tab}:{tab:Tab}) {
@@ -22,18 +20,15 @@ function AccountTransition({tab,displayName}:{tab:Tab;displayName:string}) {
   const [error,setError]=useState<string|null>(null);
   const transition=accounts.transition;
   if(!transition || transition.status==="continued")return null;
-  if(transition.status==="waiting" || transition.status==="switching")return <div role="status"><BusyState inline label={transition.cause==="reauth"?"Updating sign-in":"Switching account"}/></div>;
+  if(transition.status==="waiting" || transition.status==="switching")return <RecoveryNotice cause="account" severity="grey" busy testId="account-transition" title={transition.cause==="reauth"?"Updating sign-in…":"Switching account…"}/>;
   const all=transition.status==="allExhausted";
   const verification=transition.cause==="verification";
   if (transition.status === "failed" && transition.continuation !== "unsupported") {
     const target = transition.nextIdentity ?? "this account";
     const reason = transition.reason ?? "";
-    return <InlineErrorNotice description={{
-      title: verification ? `Couldn't try ${target}.` : `Couldn't switch to ${target}.`,
-      cause: transition.sourceAccountRestored ? `The conversation is back on ${transition.accountIdentity}.` : reason,
-      actions: [],
-      raw: reason,
-    }} />;
+    return <RecoveryNotice cause="account" severity="yellow" testId="account-transition"
+      title={verification ? `Couldn't try ${target}` : `Couldn't switch to ${target}`}
+      detail={transition.sourceAccountRestored ? `The conversation is back on ${transition.accountIdentity}.` : reason} details={reason} />;
   }
   const limit=transition.cause==="limit";
   const supported=transition.continuation==="proven" && transition.turnId!=null;
@@ -58,11 +53,10 @@ function AccountTransition({tab,displayName}:{tab:Tab;displayName:string}) {
       }
     } catch(failure){setError(String(failure));}finally{setBusy(false);}
   };
-  return <RuntimeLoginActions tabId={tab.id} providerId={tab.agent_type ?? undefined} state={{state:"loaded",epoch:tab.agent_runtime_state?.epoch ?? 0}} title={title} hint={hint}
-    actions={<div role="status" className="flex flex-col gap-2">
-      {(all || !next)?<button type="button" className="ct-bar-pill" onClick={()=>window.dispatchEvent(new CustomEvent("codeterm:open-panel",{detail:{panel:`settings:accounts:${tab.agent_type}`}}))}>Add account</button>
-        :next && <button type="button" className="ct-bar-pill" disabled={busy || locked} onClick={()=>{void act();}}>{supported?`Continue on ${nextIdentity}`:`Start a new tab on ${nextIdentity}`}</button>}
-      {(error ?? accounts.error) && <InlineErrorNotice error={error ?? accounts.error!} operation="switching accounts"/>}
-      {(transition.reason || all) && <details><summary>Details</summary>{transition.reason}{all && accounts.snapshot?.accounts.map(account=><div key={account.id}>{account.name ?? account.identity ?? displayName}{account.resetsAtMs?` — ${new Date(account.resetsAtMs).toLocaleTimeString()}`:""}</div>)}</details>}
-    </div>}/>;
+  const failure=error ?? accounts.error;
+  const exhausted=all?accounts.snapshot?.accounts.map(account=>`${account.name ?? account.identity ?? displayName}${account.resetsAtMs?` — ${new Date(account.resetsAtMs).toLocaleTimeString()}`:""}`).join("\n"):"";
+  return <RecoveryNotice cause="account" severity="yellow" testId="account-transition" title={title} detail={failure?"Couldn't switch accounts. Try again.":hint}
+    details={[failure && String(failure),transition.reason,exhausted].filter(Boolean).join("\n")}
+    primary={all || !next ? {label:"Add account",run:()=>{window.dispatchEvent(new CustomEvent("codeterm:open-panel",{detail:{panel:`settings:accounts:${tab.agent_type}`}}));}}
+      : {label:supported?`Continue on ${nextIdentity}`:`Start a new tab on ${nextIdentity}`,loading:busy,disabled:locked,run:()=>{void act();}}}/>;
 }

@@ -8,7 +8,6 @@ import type { ProviderDescriptor } from "../../lib/types";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
-import { ComposerIssuesProvider } from "./ComposerIssuesContext";
 import { ChatComposer } from "./ChatComposer";
 import { replyInComposer } from "./composerReply";
 import { parseAttachmentMarkers } from "@codeterm/chat-core";
@@ -81,12 +80,12 @@ it("sends the image selected in Attach file on a runtime tab", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<MuxStateStoreContext.Provider value={createMuxStateStore(() => state)}><ComposerIssuesProvider>
+    await act(async () => root.render(<MuxStateStoreContext.Provider value={createMuxStateStore(() => state)}><>
       <ChatComposer tabId="picked-tab" tabProvider="opaque" pendingPrompt={null}
         attachments={[]} addAttachments={() => {}} removeAttachment={() => {}} clearAttachments={() => {}}
         handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "picked"}
         updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }} />
-    </ComposerIssuesProvider></MuxStateStoreContext.Provider>));
+    </></MuxStateStoreContext.Provider>));
     const picker = host.querySelector<HTMLInputElement>('[data-testid="composer-attach-input"]')!;
     Object.defineProperty(picker, "files", { value: [new File(["pixels"], "picked.png", { type: "image/png" })] });
     await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
@@ -134,12 +133,12 @@ it.each([
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<MuxStateStoreContext.Provider value={store}><ComposerIssuesProvider>
+    await act(async () => root.render(<MuxStateStoreContext.Provider value={store}><>
       <ChatComposer tabId="capability" tabProvider="opaque" pendingPrompt={null}
         attachments={[path]} addAttachments={() => {}} removeAttachment={() => {}} clearAttachments={clear}
         handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={optimistic}
         updateOptimistic={updateOptimistic} observeChatSendStatus={() => {}} showComposerError={error} />
-    </ComposerIssuesProvider></MuxStateStoreContext.Provider>));
+    </></MuxStateStoreContext.Provider>));
     const editor = host.querySelector<HTMLTextAreaElement>("textarea")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "inspect opaque");
@@ -189,12 +188,12 @@ it("sends Reply quotes inline on filePaths:false inlineText:true (ACP) via Enter
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<MuxStateStoreContext.Provider value={createMuxStateStore(() => state)}><ComposerIssuesProvider>
+    await act(async () => root.render(<MuxStateStoreContext.Provider value={createMuxStateStore(() => state)}><>
       <ChatComposer tabId="acp-reply-tab" tabProvider="acp-fixture" pendingPrompt={null}
         attachments={[]} addAttachments={() => {}} removeAttachment={() => {}} clearAttachments={() => {}}
         handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => `opt-${sent.length + 1}`}
         updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={(msg) => errors.push(msg)} />
-    </ComposerIssuesProvider></MuxStateStoreContext.Provider>));
+    </></MuxStateStoreContext.Provider>));
 
     await act(async () => replyInComposer("acp-reply-tab", {
       label: "Fermi", excerpt: "Done now.", ref: "m1", content: "Fermi:\n> Done **now**.",

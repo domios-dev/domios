@@ -6,7 +6,6 @@ import type { ChatOrigin } from "../../lib/chatPrefixes";
 import { ChatAskCard } from "../Notifications/ChatAskCard";
 import { ChatWindowRow } from "./ChatWindowRow";
 import { AccountContinuationNoticeCard } from "./AccountContinuationNoticeCard";
-import { TabModelUnavailableCard } from "./ModelUnavailableCard";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
 import { ChatDeliveryState } from "./ChatDeliveryState";
 import { DroppedUploadNotice } from "./DroppedUploadNotice";
@@ -151,7 +150,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   if (msg.systemSubtype === "model_unavailable") {
     const refusal = msg.toolInput as { model?: unknown } | undefined;
     const model = typeof refusal?.model === "string" ? refusal.model : undefined;
-    return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><TabModelUnavailableCard tabId={context.tabId} model={model} detail={msg.content} /></ChatWindowRow>;
+    return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><p className="my-1 text-center text-xs text-[var(--ct-muted-fg)]">{model ? `${model} was unavailable for this account.` : "The model was unavailable for this account."}</p></ChatWindowRow>;
   }
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>

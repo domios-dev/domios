@@ -110,10 +110,11 @@ describe("PTY startup & mid-session prompt UI wiring", () => {
       });
       const card = host.querySelector('[role="alert"]');
       expect(card).not.toBeNull();
-      const details = host.querySelector<HTMLDetailsElement>('[data-testid="pty-timeout-details"]');
-      expect(details?.open).toBe(false);
-      expect(details?.textContent).toContain("Waiting for auth token...");
-      expect(details?.textContent).toContain("pid 4821");
+      const button = (name: string) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === name)!;
+      expect(host.querySelector("pre")).toBeNull();
+      await act(async () => button("Details").click());
+      expect(host.querySelector("pre")?.textContent).toContain("Waiting for auth token...");
+      expect(host.querySelector("pre")?.textContent).toContain("pid 4821");
 
       await act(async () => {
         host.querySelector<HTMLButtonElement>('[data-testid="pty-timeout-open-terminal"]')?.click();

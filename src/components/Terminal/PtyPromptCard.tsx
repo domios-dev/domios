@@ -13,6 +13,7 @@ import { usePtyPromptScreenSnapshot } from "./usePtyStartupPrompt";
 import type { PendingPrompt, Tab } from "../../lib/types";
 import { AgentIcon } from "../AgentIcon";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { RecoveryNotice } from "./recovery/RecoveryNotice";
 
 export interface PtyChatActions {
   onOpenTerminalView?: () => void;
@@ -262,65 +263,12 @@ export function PtyStartupTimeoutCard({
     processLine,
   ].join("\n\n");
 
-  return (
-    <section
-      role="alert"
-      data-testid="pty-startup-timeout-card"
-      className="mx-auto my-6 w-full max-w-[680px] rounded-[12px] border border-[var(--ct-border)] bg-[var(--ct-surface)] p-[14px_16px] flex flex-col gap-2.5 text-[13px] text-[var(--ct-fg)]"
-    >
-      <div className="flex items-center gap-2 font-semibold">
-        <ProviderBadge tab={tab} providerId={tab.agent_type} />
-        <span>{providerName} didn&apos;t start</span>
-        <span className="ml-auto inline-flex items-center gap-1.5 text-[12px] font-normal text-[var(--ct-muted-fg)]">
-          <StatusDot color="var(--ct-err, #ff7b72)" />
-          Didn&apos;t start
-        </span>
-      </div>
-      <p className="m-0">
-        It hasn&apos;t responded for 90 seconds. Its terminal may show why.
-      </p>
-      <div className="flex flex-wrap items-center gap-3">
-        {onOpenTerminal && (
-          <button
-            type="button"
-            data-testid="pty-timeout-open-terminal"
-            data-terminal-fallback-toggle="true"
-            onClick={onOpenTerminal}
-            className="inline-flex h-[30px] items-center rounded-[8px] border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3 text-[12.5px] font-medium text-[var(--ct-fg)] transition hover:bg-[var(--ct-hover)] cursor-pointer"
-          >
-            Open terminal
-          </button>
-        )}
-        {onRetry && (
-          <button
-            type="button"
-            disabled={retrying}
-            data-testid="pty-timeout-retry"
-            onClick={onRetry}
-            className="border-0 bg-transparent p-0 text-[12.5px] text-[var(--ct-muted-fg)] underline decoration-[var(--ct-border)] underline-offset-[3px] transition hover:text-[var(--ct-fg)] disabled:opacity-60 cursor-pointer"
-          >
-            {retrying ? "Retrying…" : "Retry"}
-          </button>
-        )}
-        {onUseAnotherProvider && (
-          <button
-            type="button"
-            data-testid="pty-timeout-switch-provider"
-            onClick={onUseAnotherProvider}
-            className="border-0 bg-transparent p-0 text-[12.5px] text-[var(--ct-muted-fg)] underline decoration-[var(--ct-border)] underline-offset-[3px] transition hover:text-[var(--ct-fg)] cursor-pointer"
-          >
-            Use another provider
-          </button>
-        )}
-      </div>
-      <details className="text-[12px] text-[var(--ct-muted-fg)]" data-testid="pty-timeout-details">
-        <summary className="cursor-pointer select-none">Details</summary>
-        <pre className="mt-2 mb-0 max-h-48 overflow-auto rounded-[8px] border border-[var(--ct-border-subtle)] bg-[var(--ct-bg)] px-3 py-2.5 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap break-words text-[var(--ct-fg)]">
-          {detailsBody}
-        </pre>
-      </details>
-    </section>
-  );
+  return <RecoveryNotice cause="runtime" severity="red" rank={4} testId="pty-startup-timeout-card" busy={retrying}
+    title={`${providerName} didn't start`} detail="It hasn't responded for 90 seconds. Its terminal may show why." details={detailsBody}
+    primary={onRetry ? { label: "Try again", loading: retrying, testId: "pty-timeout-retry", run: onRetry } : undefined}
+    secondary={onOpenTerminal ? { label: "Open terminal", testId: "pty-timeout-open-terminal", run: onOpenTerminal } : undefined}
+    body={onUseAnotherProvider ? <button type="button" data-testid="pty-timeout-switch-provider" onClick={onUseAnotherProvider}
+      className="underline underline-offset-[3px] text-[var(--ct-muted-fg)] hover:text-[var(--ct-fg)]">Use another agent</button> : undefined} />;
 }
 
 /** D2: One-line muted receipt recorded in chat after answering startup prompts in the terminal. */
