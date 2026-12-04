@@ -169,8 +169,8 @@ export function parseScript(source: string): ParsedScript {
  */
 export const PHRASES: Array<{ name: string; script: string }> = [
   { name: "Morning", script: "@animo 1\n|😊+👋 \"Morning!\" > 🤗. -0.4- 😌. \"Two jobs finished overnight\"|" },
-  { name: "Ask", script: "@animo 1\n|🧐. \"Hmm\" -0.5- 🙋+☝️ \"Can I ask something?\" -0.6- 🫴 \"Deploy now / Wait for CI\" -0.4- 👈 > 👉|" },
-  { name: "Warning", script: "@animo 1\n|😟 -0.2- 🚨! \"Disk is at 95%\" -0.5- 😟+🫴 \"Clean old builds / Later\" -0.3- 👈!|" },
+  { name: "Ask", script: "@animo 1\n|🙋+☝️ \"Can I ask something?\" > 🫴 \"Deploy now / Wait for CI\" > 👈 > 👉|" },
+  { name: "Warning", script: "@animo 1\n|😟+🚨! \"Disk is at 95%\" > 🫴 \"Clean old builds / Later\" > 👈!|" },
   { name: "Oops", script: "@animo 1\n|😮 > 🤦 \"I broke the build\" -0.6- 🙇. -0.4- 😤+💪 \"Fixing it now\"|" },
   { name: "Shipped", script: "@animo 1\n|🤔2s \"Running the last checks\" > 💡! > 🥳! \"All green, shipped\" -0.5- 😎+👍|" },
   { name: "Waiting", script: "@animo 1\n|🙂+⏳. \"Waiting for your review\" -1- 😌.|" },

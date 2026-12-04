@@ -98,7 +98,7 @@ export const GESTURES: Gesture[] = [
   // Hug: opens both arms wide, then wraps them in.
   { id: "hug", name: "Hug", duration: 2.2, frame: (k, a) => ({ w: bell(k), set: { sides: 0.6 * a * (1 - smooth(0.55, 0.95, k)), radius: 1.06, rise: 0.03, glow: 0.95 } }) },
   // Offer: both arms reach out and hand over the choices, which pop out of the liquid.
-  { id: "offer", name: "Offer", duration: 1.5, frame: (k, a) => ({ w: bell(Math.min(1, k * 1.15)), set: { sides: 0.6 * a * (1 - smooth(0.45, 0.9, k)), rise: 0.05 * a, lean: 0.06, glow: 1 }, burst: fade(k, 0.3) * 0.35 * a }) },
+  { id: "offer", name: "Offer", duration: 0.85, frame: (k, a) => ({ w: bell(Math.min(1, k * 1.15)), set: { sides: 0.6 * a * (1 - smooth(0.45, 0.9, k)), rise: 0.05 * a, lean: 0.06, glow: 1 }, burst: fade(k, 0.3) * 0.35 * a }) },
   // I've got this: stands up tall, arms up, a little bristle.
   { id: "strong", name: "Got this", duration: 1.7, frame: (k, a) => ({ w: bell(k), set: { rise: 0.08 * a, squash: 1.12, sides: 0.4 * a, spike: 0.07 * a, sharp: 20, glow: 0.9 } }) },
 ];

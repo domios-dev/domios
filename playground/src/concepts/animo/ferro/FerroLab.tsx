@@ -171,13 +171,13 @@ export function FerroLab() {
     if (id === "left" || id === "right") {
       // Pointing lights the choice on that side the way a hover does, so the user sees which one it means.
       const side = id === "left" ? -1 : 1;
-      driver.point(side, 2.4);
+      driver.point(side, 1.3);
       const target = side < 0 ? 0 : (driver.pills.length || 1) - 1;
       if (driver.pills.length) {
         driver.hoverPill(target);
-        window.setTimeout(() => driver.hoverPill(null), 2100);
+        window.setTimeout(() => driver.hoverPill(null), 1100);
       }
-      return 2.4;
+      return 1.3;
     }
     if (id in SWARM_DURATION) {
       driver.swarm(id);
@@ -218,7 +218,7 @@ export function FerroLab() {
       } else if (say) {
         setLine(say);
       }
-      let hold = item.gestures.length ? 0 : 1.4;
+      let hold = item.gestures.length ? 0 : 0.9;
       for (let round = 0; round < item.repeat; round++) {
         // Gestures written together (a+b) start together, each on its own channel.
         const longest = Math.max(0, ...item.gestures.map((g) => (g === "offer" ? presentChoices(item.level) : gesture(g, item.level))));

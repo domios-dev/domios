@@ -49,6 +49,9 @@ export function moodColor(p: Palette, mood: MoodColor): RGB {
   }
 }
 
+/** The parts that say what it means: they arrive first, ahead of the slower posture around them. */
+const FAST_KEYS = new Set<keyof Body>(["question", "exclaim", "reach", "sides", "tear", "sweat", "bubbles", "sparkle"]);
+
 /** Springs every body parameter towards its target, so feelings blend into each other instead of switching. */
 export class FerroDriver {
   body: Body = { ...REST };
@@ -128,15 +131,16 @@ export class FerroDriver {
 
   /** Point at one of the two choices under it: -1 the left one, 1 the right one. */
   pointing: { side: number; t0: number; dur: number } | null = null;
-  point(side: number, dur = 2.4) {
+  point(side: number, dur = 1.3) {
     this.pointing = { side, t0: this.time, dur };
   }
+  /** A quick, decisive point: in within a fifth of a second, a short hold, and back. */
   pointFrame(): { w: number; side: number } {
     if (!this.pointing) return { w: 0, side: 0 };
     const t = this.time - this.pointing.t0;
     if (t > this.pointing.dur) { this.pointing = null; return { w: 0, side: 0 }; }
     const s = (x: number) => x * x * (3 - 2 * x);
-    const w = s(Math.min(1, t / 0.45)) * s(Math.min(1, (this.pointing.dur - t) / 0.5));
+    const w = s(Math.min(1, t / 0.18)) * s(Math.min(1, (this.pointing.dur - t) / 0.3));
     return { w, side: this.pointing.side };
   }
 
@@ -172,16 +176,17 @@ export class FerroDriver {
     const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 0.016;
     this.last = now;
     this.time += dt;
-    const omega = 5;
     for (const key of Object.keys(this.body) as (keyof Body)[]) {
+      // Postures settle in about a third of a second; symbols and limbs, which carry the meaning, faster still.
+      const omega = FAST_KEYS.has(key) ? 13 : 8.5;
       const x = this.body[key] - this.target[key];
       const v = this.velocity[key] ?? 0;
       const next = v + (-omega * omega * x - 2 * omega * v) * dt;
       this.velocity[key] = next;
       this.body[key] += next * dt;
     }
-    this.mood = mixRGB(this.mood, this.moodTarget, Math.min(1, dt * 3));
-    const ease = Math.min(1, dt * 4);
+    this.mood = mixRGB(this.mood, this.moodTarget, Math.min(1, dt * 6));
+    const ease = Math.min(1, dt * 8);
     this.manner.tempo += (this.mannerTarget.tempo - this.manner.tempo) * ease;
     this.manner.amp += (this.mannerTarget.amp - this.manner.amp) * ease;
     this.manner.shake += (this.mannerTarget.shake - this.manner.shake) * ease;
@@ -530,9 +535,10 @@ export class FerroRenderer {
       const sided = pills.filter((pill) => Math.sign(pill.x) === point.side).sort((a, c) => Math.abs(c.x) - Math.abs(a.x))[0];
       const targetX = sided ? sided.x : point.side * this.halfW * 0.4;
       const targetY = sided ? sided.y : -1.2;
-      const cx = b.shift + targetX * 0.45 * point.w;
+      // A medium reach towards it, not all the way: the drop leans a little and the tendril indicates.
+      const cx = b.shift + targetX * 0.22 * point.w;
       b.shift = cx;
-      b.reach = b.reach + (0.85 - b.reach) * point.w;
+      b.reach = b.reach + (0.5 - b.reach) * point.w;
       b.reachX = b.reachX + ((targetX - cx) - b.reachX) * point.w;
       b.reachY = b.reachY + ((targetY - b.rise) * 1.4 - b.reachY) * point.w;
       b.lean = b.lean + (point.side * 0.12 - b.lean) * point.w;
@@ -544,7 +550,7 @@ export class FerroRenderer {
       const h = hovered.pill.hover;
       b.lean += Math.sign(hovered.x - b.shift) * 0.1 * h;
       b.shift += (hovered.x - b.shift) * 0.08 * h;
-      b.reach = b.reach + (0.32 - b.reach) * h;
+      b.reach = b.reach + (0.22 - b.reach) * h;
       b.reachX = b.reachX + ((hovered.x - b.shift) - b.reachX) * h;
       b.reachY = b.reachY + ((hovered.y - b.rise) - b.reachY) * h;
       b.glow += 0.25 * h;
