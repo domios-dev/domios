@@ -887,11 +887,6 @@ export function TeamUnit({
         <span className="sidebar-team-disclosure-label" aria-hidden="true">
           {expanded ? "Hide" : "Show"}
         </span>
-        {!expanded && (
-          <span className="sidebar-team-disclosure-count" aria-hidden="true">
-            {teamTabCount} {teamTabCount === 1 ? "tab" : "tabs"}
-          </span>
-        )}
       </button>
     </section>
   );
