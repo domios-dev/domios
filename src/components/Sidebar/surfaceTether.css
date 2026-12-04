@@ -308,3 +308,8 @@
 .sidebar-drag-snapshot .scoped-app-row .scoped-app-title { flex: 0 1 auto; font-size: 12px; }
 .sidebar-drag-snapshot .scoped-app-row .scoped-app-running { font-size: 0; gap: 0; margin-left: 0; }
 .sidebar-drag-snapshot .scoped-app-row .scoped-app-row-menu { display: none; }
+/* The group's own wash stays only a hint under the lifted selection. */
+.sidebar-surface-owner:not([data-touch-mode="true"] *):has(> .sidebar-surface-owner-row .active-tab-pill),
+.sidebar-surface-owner:not([data-touch-mode="true"] *):has(> .sidebar-surface-attachments .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill))) {
+  background: color-mix(in srgb, var(--ct-fg) 2%, transparent);
+}

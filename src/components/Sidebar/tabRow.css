@@ -317,3 +317,11 @@
 .sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment) .sidebar-tab-body__sub {
   grid-column: 1 / -1;
 }
+
+/* Selection as material, not a flat grey box: a slightly lifted fill, a thin top sheen and a hairline edge. */
+.sidebar-tab > .active-tab-pill {
+  background: color-mix(in srgb, var(--ct-fg) 7%, var(--ct-bg));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--ct-fg) 7%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--ct-fg) 5%, transparent);
+}
