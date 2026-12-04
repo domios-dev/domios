@@ -325,10 +325,17 @@ function SidebarDndRuntime({ handlersRef, children }: { handlersRef: MutableRefO
   );
 }
 
+/** A tab row has left the sidebar; a surface chip drags through the app drag-out, so its state lives there. */
+function tabRowDetached(data: unknown): boolean {
+  return (data as SortableGroupData | undefined)?.surfaceAppId
+    ? appSidebarDragOutStore.get().detachedFromSidebar
+    : tabSidebarDragOutStore.get().detachedFromSidebar;
+}
+
 /** Tab and app rows travel only vertically inside the sidebar; crossing 8px past its right edge releases horizontal travel. */
 export const lockListRowsToVerticalAxis: Modifier = ({ active, transform }) => {
   if (isAppCardDrag(active?.data.current)) return transform;
-  if (active && String(active.id).startsWith(TAB_PREFIX) && tabSidebarDragOutStore.get().detachedFromSidebar) {
+  if (active && String(active.id).startsWith(TAB_PREFIX) && tabRowDetached(active.data.current)) {
     return transform;
   }
   if (active && String(active.id).startsWith(APP_PREFIX) && appSidebarDragOutStore.get().detachedFromSidebar) {
@@ -494,7 +501,7 @@ export const sameGroupCollision: CollisionDetection = (args) => {
     return [];
   }
   if (activeData?.group === "app") return appDragCollision(args, activeData);
-  if (String(args.active.id).startsWith(TAB_PREFIX) && (tabSidebarDragOutStore.get().detachedFromSidebar || isPointerPastSidebarRight(args.pointerCoordinates?.x))) {
+  if (String(args.active.id).startsWith(TAB_PREFIX) && (tabRowDetached(args.active.data.current) || isPointerPastSidebarRight(args.pointerCoordinates?.x))) {
     return [];
   }
   const containers = args.droppableContainers.filter((container) =>
@@ -518,7 +525,7 @@ export const sameGroupCollision: CollisionDetection = (args) => {
 /** A dragged row cannot travel above the pinned rows that head its own list. */
 export const keepBelowPinnedRows: Modifier = ({ active, activeNodeRect, transform }) => {
   if (isAppCardDrag(active?.data.current)) return transform;
-  if (active && String(active.id).startsWith(TAB_PREFIX) && tabSidebarDragOutStore.get().detachedFromSidebar) {
+  if (active && String(active.id).startsWith(TAB_PREFIX) && tabRowDetached(active.data.current)) {
     return transform;
   }
   if (active && String(active.id).startsWith(APP_PREFIX) && appSidebarDragOutStore.get().detachedFromSidebar) {
