@@ -113,7 +113,7 @@ it("confirmation sends one target selection and shows its result", async () => {
     const dialog = document.querySelector('[role="dialog"]');
     expect(document.getElementById(dialog?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Switch harness");
     expect(document.getElementById(dialog?.getAttribute("aria-describedby") ?? "")?.textContent)
-      .toBe("Baton continues with another provider, using recent messages and task context. The full history stays here.");
+      .toBe("Baton continues on another harness, using recent messages and task context. The full history stays here.");
     expect(document.querySelector('[aria-label="Agent provider: Target"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="Agent model: Sonnet 5.5"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="Agent effort: Effort"]')).not.toBeNull();

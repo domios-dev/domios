@@ -613,15 +613,12 @@ it("keeps one workspace switcher and falls back to one visible workspace when fi
   const menu = document.getElementById(actions.getAttribute("aria-controls")!)!;
   const rename = menu.querySelector<HTMLButtonElement>('[data-testid="tab-menu-rename"]')!;
   const restart = menu.querySelector<HTMLButtonElement>('[data-testid="tab-menu-restart-session"]')!;
-  const reconnect = menu.querySelector<HTMLButtonElement>('[data-testid="chat-reconnect"]')!;
   const close = menu.querySelector<HTMLButtonElement>('[data-testid="tab-menu-close"]')!;
   expect(rename.getAttribute("aria-disabled")).toBeNull();
   expect(restart.getAttribute("aria-disabled")).toBeNull();
   expect(close.getAttribute("aria-disabled")).toBeNull();
-  expect(reconnect.getAttribute("aria-disabled")).toBe("true");
-  expect(document.getElementById(reconnect.getAttribute("aria-describedby")!)?.textContent).toBeTruthy();
-  await act(async () => reconnect.click());
-  expect(actions.getAttribute("aria-expanded")).toBe("true");
+  // A restartable agent tab offers Restart only; Reconnect is reserved for tabs with nothing to restart.
+  expect(menu.querySelector('[data-testid="chat-reconnect"]')).toBeNull();
 
   expect(row(host, "local-worker")).toBeNull();
   expect(mux.state.activeTabIds).toEqual({ "Local home": "local-worker" });

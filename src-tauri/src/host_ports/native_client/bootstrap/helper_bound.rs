@@ -49,6 +49,7 @@ impl BoundClock {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn deadline(&self) -> Instant {
         self.deadline
     }
