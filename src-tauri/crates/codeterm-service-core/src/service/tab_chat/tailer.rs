@@ -94,10 +94,9 @@ impl TailerHandle {
         join: thread::JoinHandle<()>,
         wake: SyncSender<()>,
     ) -> Self {
-        Self {
-            wake: Some(wake),
-            ..Self::new(stop_flag, offset, join)
-        }
+        let mut handle = Self::new(stop_flag, offset, join);
+        handle.wake = Some(wake);
+        handle
     }
 
     pub(crate) fn session_owned(&self) -> bool {
