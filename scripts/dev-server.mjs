@@ -123,6 +123,25 @@ export function releaseUpdate(data) {
   rmSync(path.join(data, UPDATE_MARKER), { force: true });
 }
 
+export async function startWithRecovery(target, launch, inspectSelected, release) {
+  let launchError;
+  try {
+    const frames = await launch();
+    if (frames.length !== 1 || frames[0].challenge !== '') throw Error('DEV launch reply mismatch');
+    validateReady(frames[0].ready, target);
+  } catch (error) {
+    launchError = error;
+  } finally {
+    release();
+  }
+  try {
+    return await inspectSelected(target);
+  } catch (error) {
+    if (launchError) throw launchError;
+    throw error;
+  }
+}
+
 async function main() {
   const [operation, recordFile, data, portText, receipt] = process.argv.slice(2);
   const target = selected(recordFile, data, Number(portText));
@@ -138,19 +157,11 @@ async function main() {
     }
     console.log('DEV server required cleanup and pinned exit confirmed; client and watchers retained.');
   } else if (operation === 'start') {
-    try {
-      const frames = await helper(target.executable, 'launch', {
-        instance: { kind: 'development', instance: target.record.instance.name || null, port: target.port },
-        resources: target.resources, probe_sink: null,
-      }).done;
-      if (frames.length !== 1 || frames[0].challenge !== '') throw Error('DEV launch reply mismatch');
-      validateReady(frames[0].ready, target);
-      const ready = await inspect(target);
-      console.log(`DEV server READY build=${ready.build} pid=${ready.process.pid} epoch=${ready.epoch}`);
-    } finally {
-      // Removing the marker is the swap's completion signal: the waiting window reattaches on this event.
-      releaseUpdate(data);
-    }
+    const ready = await startWithRecovery(target, () => helper(target.executable, 'launch', {
+      instance: { kind: 'development', instance: target.record.instance.name || null, port: target.port },
+      resources: target.resources, probe_sink: null,
+    }).done, inspect, () => releaseUpdate(data));
+    console.log(`DEV server READY build=${ready.build} pid=${ready.process.pid} epoch=${ready.epoch}`);
   } else throw Error('Expected inspect, stop, or start');
 }
 

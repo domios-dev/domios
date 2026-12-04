@@ -32,7 +32,7 @@ pub struct ServiceFixture {
     /// The waiter lifetime owner. The registry keeps only a `Weak` of this, so
     /// dropping the fixture is itself the teardown signal.
     _owner: Arc<ServiceContext>,
-    pub temp: tempfile::TempDir,
+    pub temp: Arc<tempfile::TempDir>,
 }
 
 type UiListener = Arc<dyn Fn(&serde_json::Value) + Send + Sync>;
@@ -394,6 +394,7 @@ impl ServiceFixture {
         temp: tempfile::TempDir,
         data_dir: Option<std::path::PathBuf>,
     ) -> Self {
+        let temp = Arc::new(temp);
         let persistent = data_dir.is_some();
         let data_dir = data_dir.unwrap_or_else(|| temp.path().to_path_buf());
         schema::seed(&data_dir);
@@ -748,6 +749,7 @@ impl ServiceFixture {
             gateway: Arc::new(crate::service::message_gateway::MessageGateway::new()),
             extensions: Arc::new(extensions.finish()),
             host_extensions: Default::default(),
+            _fixture_temp: Some(Arc::clone(&temp)),
         };
         assert!(service
             .set_ext(crate::service::neighbor_account::AccountDataRoot(
@@ -775,6 +777,26 @@ impl Drop for ServiceFixture {
             reaper.reap_in_background();
         }
         self.service.revoke_all_tab_credentials();
+        let index_idle = crate::service::plan::search_index::wait_for_fixture_index_idle(
+            std::time::Duration::from_secs(5),
+        );
+        if !std::thread::panicking() {
+            assert!(index_idle, "fixture plan index queue shutdown");
+        }
+        let stopped = super::session_persist::stop_fixture_worker(&self.service);
+        if !std::thread::panicking() {
+            stopped.expect("fixture persistence worker shutdown");
+        }
+        if let Some(storage) = self
+            .service
+            .try_ext::<crate::startup::StorageAuthority>()
+            .and_then(|authority| authority.storage())
+        {
+            let result = storage.shutdown().wait(std::time::Duration::from_secs(5));
+            if !std::thread::panicking() {
+                result.expect("fixture storage shutdown");
+            }
+        }
     }
 }
 
@@ -808,6 +830,23 @@ impl ServiceFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixture_temp_outlives_service_clones_and_storage_closes_on_drop() {
+        let fixture = ServiceFixture::new(MultiplexerState::new().0);
+        let path = fixture.temp.path().to_path_buf();
+        let service = fixture.service.clone();
+        let storage = fixture.install_seeded_storage_desk();
+        drop(fixture);
+        assert!(path.exists());
+        assert!(storage
+            .shutdown()
+            .wait(std::time::Duration::from_secs(5))
+            .is_ok());
+        drop(storage);
+        drop(service);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn service_runtime_uses_the_host_pool_from_blocking_workers() {
