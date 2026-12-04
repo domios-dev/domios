@@ -338,7 +338,7 @@ function TabItemInner({
   const utilityShell = isUtilityShell(tab);
   const tabState = tabActivity(tab, status);
   const shellRunning = utilityShell && tabState.active;
-  const accessibleTitle = isGeneralAgent ? "General Agent" : utilityShell ? `${shellPurposeLabel(tab.purpose)}, ${displayTitle}` : displayTitle;
+  const accessibleTitle = utilityShell ? `${shellPurposeLabel(tab.purpose)}, ${displayTitle}` : displayTitle;
   const roleShield = restoreFailure.showIdentityBadges
     ? roleShieldLabel(tab)
     : null;
@@ -572,6 +572,7 @@ function TabItemInner({
         data-first-run-home={isFirstRunGeneralTab(tab) || undefined}
         aria-disabled={observedMachine?.cached || (isFirstRunGeneralTab(tab) ? false : undefined)}
         aria-label={`${remoteLabel ?? (isGeneralAgent ? accessibleTitle : `Open tab ${accessibleTitle}`)}${managedBy ? `, ${managedBy}` : ""}${restoreFailure.showFailureBadge ? ", launch failed" : ""}`}
+        aria-description={isGeneralAgent ? "General Agent" : undefined}
         aria-current={isActive ? "page" : undefined}
         onClick={activate}
         className={`sidebar-tab-activation flex flex-1 items-center min-w-0 relative z-[1] border-0 bg-transparent p-0 text-left text-inherit font-inherit cursor-pointer ${touchMode ? "gap-2.5" : "gap-2"}`}

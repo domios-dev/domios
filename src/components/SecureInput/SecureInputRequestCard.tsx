@@ -320,13 +320,13 @@ export function SecureInputRequestCard({
             disabled={locked}
             className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
           />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-zinc-400">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="min-w-0 flex-1 basis-40 text-[11px] text-zinc-400">
               {pluginCopy
                 ? `${pluginCopy.assurance} ${pluginCopy.storage}.`
                 : "Sent directly to the target consumer; never shown to agents or logged."}
             </span>
-            <div className="flex items-center gap-1.5">
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap">
               <button
                 type="button"
                 onClick={handleRefuse}

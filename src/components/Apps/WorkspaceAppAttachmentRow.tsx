@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, EyeOff } from "lucide-react";
+import { usePaneHint } from "./noRoomPanesStore";
 import { reducedMotion } from "../../lib/appearanceMotion";
 import {
   normalizeAppPeerId,
@@ -55,6 +56,7 @@ export function WorkspaceAppAttachmentRow({
   const breathing = shouldBreatheDot(rowState, reducedMotion());
   const explicitPeerId = normalizeAppPeerId(peerId);
   const isDetached = !explicitPeerId && windowMode === "detached";
+  const { state: paneHidden, hint: paneHint } = usePaneHint(app.app_id);
   const inlineGlyph = touchMode || isActive;
   const tabText = pickUiFontScaleValue(uiFontScale, ["text-[10px]", "text-[10.5px]", "text-xs", "text-sm"]);
   const resolvedScope = resolveAppScope(app);
@@ -85,6 +87,7 @@ export function WorkspaceAppAttachmentRow({
       data-state={rowState}
       data-detached={isDetached ? "true" : undefined}
       data-menu-open={menuOpen ? "true" : undefined}
+      data-pane-hidden={paneHidden ?? undefined}
       aria-description={isDetached ? "Open in its own window" : undefined}
       style={{ paddingLeft: insetPx }}
       className={`sidebar-tab sidebar-tab--attachment workspace-app-attachment-row group flex items-center justify-between cursor-pointer transition-colors relative ${
@@ -97,8 +100,8 @@ export function WorkspaceAppAttachmentRow({
         aria-current={isActive ? "page" : undefined}
         aria-label={stopping ? `${app.title}, stopping` : app.title}
         aria-busy={stopping ? "true" : undefined}
-        aria-description={isDetached ? "Open in its own window" : undefined}
-        title={isDetached ? undefined : app.title}
+        aria-description={isDetached ? "Open in its own window" : paneHint}
+        title={isDetached ? undefined : paneHint ? `${app.title} (${paneHint})` : app.title}
         onClick={() => { if (!stopping) onOpen(app.workspace_id || workspaceId, app.app_id); }}
         className={`sidebar-tab-activation flex flex-1 items-center min-w-0 relative z-[1] border-0 bg-transparent p-0 text-left text-inherit font-inherit cursor-pointer ${
           touchMode ? "gap-2.5" : "gap-2"
@@ -119,6 +122,7 @@ export function WorkspaceAppAttachmentRow({
             >
               {app.title}
             </span>
+            {paneHint && <EyeOff size={11} strokeWidth={1.8} className="scoped-app-pane-hidden" aria-hidden="true" />}
             {stopping ? (
               <span className="scoped-app-running" data-testid="scoped-app-running" data-state="stopping">
                 <span

@@ -231,7 +231,7 @@ export function WorkspaceAppView({
     [agentTabs],
   );
   const controllerLabel = controllerTabLabel(app, tabTitles);
-  const headerAgentPart = resolveHeaderAgentPart({ controllerLabel, mode });
+  const headerAgentPart = resolveHeaderAgentPart({ controllerLabel });
   const askChrome = resolveAskButtonChrome(mode);
   const resolvedUrls = useMemo(
     () => (isSurface ? null : resolveWorkspaceAppIframeUrl(app, remotePeerId, localAppOrigin, reloadNonce)),

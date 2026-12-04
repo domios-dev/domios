@@ -1,5 +1,7 @@
 import { memo, useCallback, useState } from "react";
 import { Play } from "lucide-react";
+import { DeferredLoader } from "@codeterm/chat-ui/DeferredLoader";
+import { BusyState } from "../shared/BusyState";
 import type { ApiConfig, GraphWorkerInfo } from "../../lib/types";
 import { formatUntil } from "../../lib/timeLabels";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
@@ -51,7 +53,9 @@ function MemoryDreamsTabImpl({ api, onViewInGraph }: Props) {
           onClick={() => cron && data.toggleDreamCron(!cron.enabled)} disabled={!cron}
           aria-label={cron?.enabled ? "Disable nightly dreaming" : "Enable nightly dreaming"}>
           <span className={["dream-dot", cron?.enabled ? "" : "dream-inactive"].join(" ")} />
-          {cron ? cron.enabled ? <>{dreamScheduleLabel(cron.schedule)}{cron.next_run && <> · next {formatUntil(cron.next_run, Date.now())}</>}</> : "Nightly off" : "Not configured"}
+          {data.cronState === "loading" ? <DeferredLoader state="present" aria-busy="true"><BusyState inline label="Loading schedule" phase="work" /></DeferredLoader>
+            : cron ? cron.enabled ? <>{dreamScheduleLabel(cron.schedule)}{cron.next_run && <> · next {formatUntil(cron.next_run, Date.now())}</>}</> : "Nightly off"
+            : data.cronState === "failed" ? "Schedule unavailable" : "Not configured"}
         </button>
         <span className="dream-spacer" />
         {!live && <button className="dream-button" data-testid="memory-dream-run-now" onClick={runNow} disabled={data.running}>
@@ -59,7 +63,7 @@ function MemoryDreamsTabImpl({ api, onViewInGraph }: Props) {
         </button>}
       </div>
       {data.runError && <InlineErrorNotice error={data.runError} operation="running memory maintenance" blocking />}
-      {data.diaryLoading ? <Loader variant="region" label="Loading dream diary" /> : <div className="dream-columns">
+      {data.diaryLoading || data.cronState === "loading" ? <Loader variant="region" label="Loading dream diary" /> : <div className="dream-columns">
         <div className="dream-nights">
           {compact && live ? <DreamLive night={live} onStop={() => data.stop(live.worker!)} /> : <DreamOverview nights={nights} now={Date.now()} />}
           {nights.filter((night) => night.state !== "live").map((night) => <DreamCard key={night.id} night={night}

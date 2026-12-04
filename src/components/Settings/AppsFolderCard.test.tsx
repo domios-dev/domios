@@ -182,10 +182,24 @@ async function main() {
       "/mnt/fast/domios-apps",
     );
 
-    // Clicking Delete removes the kept old folder and clears the banner.
+    // Delete asks first; cancelling keeps the folder, confirming removes it.
+    const confirmControl = (part: string) => {
+      const node = document.querySelector<HTMLButtonElement>(`[data-testid="apps-folder-delete-confirm-${part}"]`);
+      assert(node, `expected confirm ${part}`);
+      return node;
+    };
     await act(async () => {
       findButton("Delete").click();
     });
+    assert(
+      document.querySelector('[data-testid="apps-folder-delete-confirm-message"]')?.textContent?.includes("/home/owner/.domios"),
+    );
+    await act(async () => confirmControl("cancel").click());
+    assert.equal(deleteCalls, 0);
+    await act(async () => {
+      findButton("Delete").click();
+    });
+    await act(async () => confirmControl("confirm").click());
     assert.equal(deleteCalls, 1);
     assert.equal(host.querySelector('[data-testid="apps-folder-previous"]'), null);
     assert(

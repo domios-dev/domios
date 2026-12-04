@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useDndContext, useDroppable } from "@dnd-kit/core";
 import { ExternalLink, EyeOff } from "lucide-react";
-import { usePaneHiddenState } from "./noRoomPanesStore";
+import { usePaneHint } from "./noRoomPanesStore";
 import { reducedMotion } from "../../lib/appearanceMotion";
 import { publishNotice } from "../../lib/notices";
 import {
@@ -171,8 +171,7 @@ function ScopedAppRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const windowMode = useWorkspaceAppWindowMode(item.activeInstance?.app_id ?? "");
   const isDetached = Boolean(!peerId && item.activeInstance && windowMode === "detached");
-  const paneHidden = usePaneHiddenState(item.activeInstance?.app_id ?? "");
-  const paneHint = paneHidden === "hidden" ? "Pane hidden" : paneHidden ? "Pane hidden: no room" : undefined;
+  const { state: paneHidden, hint: paneHint } = usePaneHint(item.activeInstance?.app_id ?? "");
   const inlineGlyph = touchMode || isSelected;
   const breathing = shouldBreatheDot(rowState, reducedMotion());
 
