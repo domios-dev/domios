@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { canDeleteStoreApp, groupStoreAppsByOrigin, storeAppOrigin } from "./storeAppOriginModel";
+import {
+  canDeleteStoreApp,
+  canForkStoreApp,
+  forkUpstreamUpdated,
+  groupStoreAppsByOrigin,
+  isBundledFork,
+  storeAppOrigin,
+} from "./storeAppOriginModel";
 import type { StoreAppItem } from "./storeModel";
 
 function app(patch: Partial<StoreAppItem> = {}): StoreAppItem {
@@ -30,6 +37,31 @@ describe("store app origin", () => {
     expect(canDeleteStoreApp(app({ core: true }))).toBe(false);
     expect(canDeleteStoreApp(app({ bundledByPlugin: "p" }))).toBe(false);
     expect(canDeleteStoreApp(app({ bundledByTeam: "team" }))).toBe(false);
+  });
+
+  it("forks only saved core and plugin-bundled apps and unforks only the owner's fork", () => {
+    const saved = { slug: "canvas" } as StoreAppItem["savedApp"];
+    const fork = app({
+      slug: "canvas",
+      savedApp: { slug: "canvas", forked_from: { slug: "canvas", revision: 2, upstream_updated: true } } as StoreAppItem["savedApp"],
+    });
+    expect(canForkStoreApp(app({ slug: "canvas", core: true, savedApp: saved }))).toBe(true);
+    expect(canForkStoreApp(app({ slug: "viewer", bundledByPlugin: "p", savedApp: saved }))).toBe(true);
+    expect(canForkStoreApp(app({ slug: "notes", savedApp: saved }))).toBe(false);
+    expect(canForkStoreApp(app({ slug: "terminal", core: true, savedApp: saved, source: { kind: "builtin", id: "t" } }))).toBe(false);
+    expect(canForkStoreApp(app({ slug: "canvas", core: true, savedApp: null }))).toBe(false);
+    expect(canForkStoreApp(fork)).toBe(false);
+
+    expect(isBundledFork(fork)).toBe(true);
+    expect(forkUpstreamUpdated(fork)).toBe(true);
+    expect(canDeleteStoreApp(fork)).toBe(false);
+    const copy = app({
+      slug: "canvas-copy",
+      savedApp: { slug: "canvas-copy", forked_from: { slug: "canvas", revision: 2, upstream_updated: true } } as StoreAppItem["savedApp"],
+    });
+    expect(isBundledFork(copy)).toBe(false);
+    expect(forkUpstreamUpdated(copy)).toBe(false);
+    expect(canDeleteStoreApp(copy)).toBe(true);
   });
 
   it("groups into non-empty sections and keeps the incoming order", () => {

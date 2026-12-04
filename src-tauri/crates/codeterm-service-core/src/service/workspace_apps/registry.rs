@@ -14,7 +14,6 @@ use super::backend::{start_backend_for_app, ManagedBackend};
 use super::builtin_apps;
 use super::core_apps;
 use super::paths::AppsPaths;
-use super::plugin_apps;
 use super::scope;
 use super::store;
 use super::surface_apps;
@@ -899,16 +898,13 @@ impl WorkspaceAppsRegistry {
                 builtin_desc = Some(desc);
                 (PathBuf::new(), saved)
             }
-            None => match core_apps::find_core_app_by_slug(svc, &req.slug) {
-                Some(saved) => (PathBuf::new(), saved),
-                None => match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
-                    Some((dir, saved, _)) => (dir, saved),
-                    None => store::load_saved_app_with_dir(
-                        apps_paths.root(),
-                        &req.slug,
-                        req.workspace_id.as_deref(),
-                    )?,
-                },
+            None => match super::fork::find_bundled_or_fork(svc, &req.slug) {
+                Some(resolved) => resolved,
+                None => store::load_saved_app_with_dir(
+                    apps_paths.root(),
+                    &req.slug,
+                    req.workspace_id.as_deref(),
+                )?,
             },
         };
         let target = scope::resolve_launch_target(

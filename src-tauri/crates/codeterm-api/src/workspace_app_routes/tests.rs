@@ -1016,19 +1016,29 @@ async fn core_app_routes_expose_core_origin_refuse_mutations_403_and_fork_extrac
     assert_eq!(status, StatusCode::OK, "owner re-add failed: {restored}");
     assert_eq!(restored["installed_scopes"], json!([{ "kind": "general" }]));
 
-    // Fork extracts an editable local copy with forked_from provenance.
+    // The owner's fork shadows the core slug; unfork is an owner route and falls back to core.
     let (status, forked) = send_json(
         &h.state,
         Method::POST,
         "/api/apps/fork",
         Some(OWNER_TOKEN),
-        Some(json!({ "slug": "canvas", "new_slug": "canvas-custom" })),
+        Some(json!({ "slug": "canvas" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "fork failed: {forked}");
-    assert_eq!(forked["saved_app"]["slug"], "canvas-custom");
+    assert_eq!(forked["saved_app"]["slug"], "canvas");
     assert!(forked["saved_app"].get("core").is_none() || forked["saved_app"]["core"] == false);
     assert_eq!(forked["saved_app"]["forked_from"]["slug"], "canvas");
+    let (status, unforked) = send_json(
+        &h.state,
+        Method::POST,
+        "/api/apps/unfork",
+        Some(OWNER_TOKEN),
+        Some(json!({ "slug": "canvas" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "unfork failed: {unforked}");
+    assert_eq!(unforked["core"], true);
 }
 
 #[path = "placement_tests.rs"]

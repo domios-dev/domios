@@ -90,6 +90,8 @@ pub struct PluginBundledAppManifest {
 pub struct PluginBundledAppDescriptor {
     pub plugin_id: String,
     pub plugin_display_name: String,
+    /// The bundling plugin's version; a bundled-app fork records it as its upstream identity.
+    pub plugin_version: String,
     pub slug: String,
     pub title: String,
     pub description: String,
@@ -442,6 +444,7 @@ pub(super) fn resolve_manifest_apps(
     bundle_dir: &Path,
     plugin_id: &str,
     plugin_display_name: &str,
+    plugin_version: &str,
     apps: &[PluginBundledAppManifest],
 ) -> Result<Vec<PluginBundledAppDescriptor>, String> {
     if apps.is_empty() {
@@ -496,6 +499,7 @@ pub(super) fn resolve_manifest_apps(
         resolved.push(PluginBundledAppDescriptor {
             plugin_id: plugin_id.to_string(),
             plugin_display_name: plugin_display_name.to_string(),
+            plugin_version: plugin_version.to_string(),
             slug: app.slug.clone(),
             title: app.title.clone(),
             description: app.description.clone(),
