@@ -1,0 +1,50 @@
+{
+  "id": "vocal-when-you-see-me",
+  "name": "Sung phrase When You See Me",
+  "tags": [
+    "vocal",
+    "lead",
+    "phrase",
+    "trance"
+  ],
+  "technique": "licensed recording in the native sampler",
+  "knobReferences": [
+    "knob: native:sampler.amp.gain"
+  ],
+  "formulas": [
+    "playback rate = source rate / output rate × 2^((note-root)/12)"
+  ],
+  "why": "A recorded sung phrase in E-flat minor at 136 BPM; repitching changes duration and formants. See knowledge:genre-palette-gaps and knowledge:capabilities-sampler.",
+  "params": {
+    "amp.gain": {
+      "min": -18,
+      "max": -6,
+      "default": -9,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "sampler",
+    "asset": "genre-palettes/vocal-when-you-see-me.wav",
+    "sha256": "36817ce400a84364de67b09f77514c0729f9793cb33d19d8ddd252ef69514cdb",
+    "root": 60,
+    "sourceUrl": "https://archive.org/details/producer-space-cc0-sample-library",
+    "patch": {
+      "amp.gain": -9
+    },
+    "author": "Producer Space / Creative Nevada Limited",
+    "licenceUrl": "https://producerspace.com/license",
+    "licenceChecked": "2026-12-03"
+  },
+  "references": [
+    {
+      "source": "https://archive.org/details/producer-space-cc0-sample-library",
+      "note": "Author: Producer Space / Creative Nevada Limited; CC0-1.0; licence verified 2026-12-03 at https://producerspace.com/license."
+    },
+    {
+      "source": "https://producerspace.com/license",
+      "note": "The official clearance page applies CC0 1.0 to all Producer Space samples, including vocals and sample packs."
+    }
+  ],
+  "licence": "CC0-1.0"
+}

@@ -1,0 +1,701 @@
+/* ============================================================================
+ * Export Right-Side Sheet (Design Review Design Brief v1: F3, F9)
+ * ============================================================================
+ * Consumes ONLY --ct-* / --vs-* tokens from src/styles/theme.css and host.
+ * Zero hex values, zero local token overrides, unified vs-btn* controls,
+ * sentence case, 420px right drawer, 4px borderless progress bar.
+ */
+
+@keyframes vs-exp-dot-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.vs-export-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 0;
+  background: color-mix(in srgb, var(--ct-bg, var(--vs-bg)) 50%, transparent);
+  font-family: var(--ct-font-ui, var(--vs-font-sans));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-export-backdrop *,
+.vs-export-backdrop *::before,
+.vs-export-backdrop *::after {
+  box-sizing: border-box;
+}
+
+.vs-export-backdrop :is(button, a, input, select, summary):focus-visible {
+  outline: 2px solid var(--ct-accent, var(--vs-accent));
+  outline-offset: 2px;
+}
+
+/* Right-side 420px sheet */
+.vs-export-sheet {
+  width: min(420px, 100vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-fg, var(--vs-fg));
+  border-left: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  box-shadow: var(--ct-shadow, none);
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* ============================================================================
+ * Header & Footer
+ * ============================================================================ */
+
+.vs-export-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg, var(--vs-bg));
+  flex-shrink: 0;
+}
+
+.vs-export-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vs-export-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.vs-export-subtitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-export-mono {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.vs-export-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.vs-export-hold-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg, var(--vs-bg));
+  flex-shrink: 0;
+}
+
+.vs-export-hold-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-export-hold-text .vs-exp-dot {
+  position: relative;
+  top: -1px;
+}
+
+.vs-export-hold-btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.vs-export-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg, var(--vs-bg));
+  flex-shrink: 0;
+}
+
+.vs-export-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Dialog footer controls: 32px height (§3) */
+.vs-export-footer-row > .vs-btn {
+  height: 32px;
+  padding: 0 10px;
+}
+
+/* Shared disabled button state (outline buttons including "Export all" clearly read as disabled) */
+.vs-export-sheet .vs-btn:disabled,
+.vs-export-sheet .vs-btn[aria-disabled='true'] {
+  opacity: 0.42;
+  color: var(--ct-fg-muted, var(--ct-muted-fg, var(--vs-muted-fg)));
+  border-color: var(--ct-border-subtle, var(--vs-border-subtle));
+  background: transparent;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.vs-export-sheet .vs-btn.vs-btn-primary:disabled,
+.vs-export-sheet .vs-btn.vs-btn-primary[aria-disabled='true'] {
+  opacity: 0.42;
+  background: var(--ct-accent, var(--vs-accent));
+  border-color: var(--ct-accent, var(--vs-accent));
+  color: var(--ct-accent-fg, var(--vs-accent-fg));
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* Destructive ghost action ("Stop export"): muted at rest, danger on hover/focus-visible only (R3/R5) */
+.vs-export-sheet .vs-btn.vs-btn-ghost.vs-btn-danger {
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  border-color: transparent;
+}
+
+.vs-export-sheet .vs-btn.vs-btn-ghost.vs-btn-danger:hover:not(:disabled),
+.vs-export-sheet .vs-btn.vs-btn-ghost.vs-btn-danger:focus-visible:not(:disabled) {
+  color: var(--ct-err, var(--vs-danger));
+  background: color-mix(in srgb, var(--ct-err, var(--vs-danger)) 12%, transparent);
+  border-color: transparent;
+}
+
+/* ============================================================================
+ * Dot + Word Status (6px dot + 12px text)
+ * ============================================================================ */
+
+.vs-exp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ct-fg, var(--vs-fg));
+  white-space: nowrap;
+}
+
+.vs-exp-status-muted {
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-exp-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--ct-muted, var(--ct-muted-fg, var(--vs-muted-fg)));
+}
+
+.vs-exp-dot-active {
+  background: var(--ct-accent, var(--vs-accent));
+  animation: vs-exp-dot-breathe 1.6s var(--ct-ease-liquid-breathe, ease-in-out) infinite;
+}
+
+.vs-exp-dot-ok {
+  background: var(--ct-ok, var(--vs-success));
+}
+
+.vs-exp-dot-warn {
+  background: var(--ct-warn, var(--vs-warning));
+}
+
+.vs-exp-dot-err {
+  background: var(--ct-err, var(--vs-danger));
+}
+
+/* ============================================================================
+ * Sections & Dividers
+ * ============================================================================ */
+
+.vs-export-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vs-export-section + .vs-export-section {
+  padding-top: 14px;
+  border-top: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+}
+
+.vs-export-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vs-export-section-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-export-meta-text {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+/* ============================================================================
+ * Job Monitor, 4px Borderless Progress Bar & Calm Inline Error (§5, §6)
+ * ============================================================================ */
+
+.vs-job-segmented {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg, var(--vs-bg));
+  overflow-x: auto;
+}
+
+.vs-job-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  font-family: var(--ct-font-ui, var(--vs-font-sans));
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vs-job-seg-btn:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-job-seg-btn.vs-seg-selected {
+  background: var(
+    --ct-bg-selected,
+    color-mix(in srgb, var(--ct-fg, var(--vs-fg)) 10%, var(--ct-bg, var(--vs-bg)))
+  );
+  color: var(--ct-fg, var(--vs-fg));
+  font-weight: 500;
+}
+
+.vs-monitor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+}
+
+.vs-monitor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vs-monitor-preset {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-progress-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vs-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vs-progress-mono-meta {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 4px borderless progress bar (§5) */
+.vs-progress-bar {
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg, var(--vs-fg)) 8%, transparent);
+  overflow: hidden;
+}
+
+.vs-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ct-accent, var(--vs-accent));
+  transition: width var(--ct-duration-normal, 220ms) var(--ct-ease-decel, ease);
+}
+
+.vs-progress-fill.vs-done {
+  background: var(--ct-ok, var(--vs-success));
+}
+
+/* Calm inline error state (§5 & §6) */
+.vs-export-error-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vs-export-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vs-export-error-message {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-export-details {
+  font-size: 12px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-export-details summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  font-size: 12px;
+  list-style-position: inside;
+}
+
+.vs-export-details summary:hover {
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-log-viewer {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  min-height: 72px;
+  max-height: 180px;
+  overflow-y: auto;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vs-monitor-empty {
+  padding: 14px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  font-size: 12px;
+}
+
+/* Output Artifact Rows */
+.vs-output-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vs-output-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg, var(--vs-bg));
+}
+
+.vs-output-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vs-output-name {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ct-fg, var(--vs-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-output-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+/* ============================================================================
+ * Presets (Single-column calm list inside 420px sheet)
+ * ============================================================================ */
+
+.vs-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vs-preset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-fg, var(--vs-fg));
+  text-align: left;
+  font-family: var(--ct-font-ui, var(--vs-font-sans));
+  cursor: pointer;
+  transition: border-color var(--ct-duration-fast, 120ms) ease,
+    background-color var(--ct-duration-fast, 120ms) ease;
+}
+
+.vs-preset-card:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+  border-color: var(--ct-border-default, var(--ct-border, var(--vs-border)));
+}
+
+.vs-preset-card.vs-selected {
+  border-color: var(--ct-accent, var(--vs-accent));
+  background: var(
+    --ct-bg-selected,
+    color-mix(in srgb, var(--ct-fg, var(--vs-fg)) 8%, var(--ct-bg, var(--vs-bg)))
+  );
+}
+
+.vs-preset-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vs-preset-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vs-preset-budget {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+}
+
+.vs-preset-spec {
+  font-size: 12px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  line-height: 1.35;
+}
+
+.vs-secondary-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ============================================================================
+ * Form Fields (28px height, 6px radius, 12px --ct-muted-fg labels above)
+ * ============================================================================ */
+
+.vs-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vs-form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vs-field-label {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-export-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-input-border, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: var(--ct-font-ui, var(--vs-font-sans));
+  font-size: 12px;
+  transition: border-color var(--ct-duration-fast, 120ms) ease;
+}
+
+.vs-export-input:focus-visible {
+  border-color: var(--ct-accent, var(--vs-accent));
+  outline: 2px solid var(--ct-accent, var(--vs-accent));
+  outline-offset: 2px;
+}
+
+.vs-checkbox-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vs-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ct-fg, var(--vs-fg));
+  cursor: pointer;
+}
+
+.vs-checkbox-label input[type='checkbox'] {
+  accent-color: var(--ct-accent, var(--vs-accent));
+}
+
+.vs-metadata-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vs-music-lock-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.vs-music-lock-diff-table th,
+.vs-music-lock-diff-table td {
+  padding: 5px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  vertical-align: top;
+}
+
+.vs-music-lock-diff-table th {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-music-lock-diff-table td {
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-music-lock-diff-table tr:last-child td {
+  border-bottom: none;
+}
+
+.vs-music-lock-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.vs-validation-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-fg, var(--vs-fg));
+  font-size: 12px;
+}

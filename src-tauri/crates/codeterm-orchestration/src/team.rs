@@ -593,7 +593,7 @@ async fn close_team_inner(
         svc.emit_plan_changed(&plan_id);
     }
     for tab_id in &cleanup.member_tab_ids {
-        if let Err(error) = svc.revoke_agent_pad(tab_id) {
+        if let Err(error) = svc.retire_agent_pad(tab_id) {
             log::warn!("[team-close] pad cleanup for {tab_id} failed: {error}");
         }
     }

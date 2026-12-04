@@ -1,0 +1,63 @@
+{
+  "id": "space-room",
+  "name": "Small room",
+  "tags": [
+    "effects",
+    "reverb",
+    "room",
+    "space"
+  ],
+  "technique": "reverb bus and lane send",
+  "knobReferences": [
+    "knob: lane.sends.reverb",
+    "knob: bus.reverb.type",
+    "knob: bus.reverb.decay",
+    "knob: bus.reverb.predelayMs",
+    "knob: bus.reverb.damp",
+    "knob: bus.reverb.hpfHz",
+    "knob: bus.reverb.mixGainDb",
+    "knob: bus.reverb.size"
+  ],
+  "formulas": [
+    "wet = reverb(send \u00d7 lane); mix = dry + wet \u00d7 10^(mixGainDb/20)"
+  ],
+  "why": "A shared reverb bus provides a room space; adjust the send to preserve the dry source. See knowledge:capabilities-master and knowledge:capabilities-lane.",
+  "params": {
+    "lane.sends.reverb": {
+      "min": 0.1,
+      "max": 0.6,
+      "default": 0.28
+    },
+    "bus.reverb.decay": {
+      "min": 0.45499999999999996,
+      "max": 0.8450000000000001,
+      "default": 0.65
+    }
+  },
+  "recipe": {
+    "type": "effect",
+    "lane": {
+      "sends": {
+        "reverb": 0.28
+      }
+    },
+    "bus": {
+      "reverb": {
+        "type": "room",
+        "decay": 0.65,
+        "predelayMs": 8,
+        "damp": 0.55,
+        "hpfHz": 220,
+        "mixGainDb": -6,
+        "size": 0.65
+      }
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio reverb bus",
+      "note": "Original MIT room, plate and hall DSP."
+    }
+  ],
+  "licence": "MIT"
+}

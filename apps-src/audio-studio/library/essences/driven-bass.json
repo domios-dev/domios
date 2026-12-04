@@ -1,0 +1,61 @@
+{
+  "id": "driven-bass",
+  "name": "Driven ladder bass",
+  "tags": [
+    "bass",
+    "driven",
+    "dark"
+  ],
+  "technique": "ladder filtering and saturation",
+  "knobReferences": ["knob: native:subtractive.amp.env", "knob: native:subtractive.amp.gain", "knob: native:subtractive.filter.cutoff", "knob: native:subtractive.filter.drive", "knob: native:subtractive.filter.env", "knob: native:subtractive.filter.env_amount", "knob: native:subtractive.filter.q", "knob: native:subtractive.filter.type", "knob: native:subtractive.osc1.level", "knob: native:subtractive.osc1.wave", "knob: native:subtractive.sub.level"],
+  "formulas": [
+    "y = ladder(x, cutoff, resonance, drive)"
+  ],
+  "why": "A low fundamental and controlled saturation make the midrange read on smaller speakers.",
+  "params": {
+    "filter.cutoff": {
+      "min": 250,
+      "max": 1100,
+      "default": 500,
+      "unit": "Hz"
+    },
+    "filter.drive": {
+      "min": 0.15,
+      "max": 0.6,
+      "default": 0.35
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -10,
+      "amp.env": {
+        "a": 0.003,
+        "d": 0.24,
+        "s": 0.65,
+        "r": 0.12
+      },
+      "osc1.wave": "saw",
+      "osc1.level": 0.8,
+      "sub.level": 0.45,
+      "filter.type": "ladder",
+      "filter.cutoff": 500,
+      "filter.q": 0.8,
+      "filter.drive": 0.35,
+      "filter.env": {
+        "a": 0.002,
+        "d": 0.18,
+        "s": 0.1,
+        "r": 0.08
+      },
+      "filter.env_amount": 4
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}

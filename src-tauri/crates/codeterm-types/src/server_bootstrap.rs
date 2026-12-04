@@ -310,6 +310,13 @@ fn is_user_codeterm_directory(path: &Path, home: &Path) -> bool {
 
 pub const DIAGNOSTIC_LINE_CHARS: usize = 480;
 
+/// Stderr lines with this prefix report a completed boot step; they are progress, never a cause.
+pub const BOOTSTRAP_PROGRESS_PREFIX: &str = "domios-progress: ";
+
+pub fn progress_step(line: &str) -> Option<&str> {
+    line.trim().strip_prefix(BOOTSTRAP_PROGRESS_PREFIX)
+}
+
 /// A bootstrap child that refuses before its logger exists leaves its cause only on stderr.
 pub fn last_diagnostic_line(bytes: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(bytes);
@@ -317,7 +324,7 @@ pub fn last_diagnostic_line(bytes: &[u8]) -> Option<String> {
         .lines()
         .rev()
         .map(str::trim)
-        .find(|line| !line.is_empty())?;
+        .find(|line| !line.is_empty() && progress_step(line).is_none())?;
     Some(line.chars().take(DIAGNOSTIC_LINE_CHARS).collect())
 }
 

@@ -3,8 +3,11 @@ mod build_frontend;
 mod core_app_bundles;
 #[path = "../../build/plugin_bundles.rs"]
 mod plugin_bundles;
+#[path = "../../build/static_vcruntime.rs"]
+mod static_vcruntime;
 
 fn main() {
+    static_vcruntime::link();
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()

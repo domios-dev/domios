@@ -5,6 +5,7 @@ import {
   CANVAS_GHOST_BUTTON,
   CanvasBoardSurface,
   clearMediaLeaseCache,
+  isHandheldViewport,
   readThemeVars,
   type CanvasEditor,
   type ThemeVars,
@@ -194,6 +195,9 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
   const [activeBoardId, setActiveBoardId] = useState<string | null>(() => initialBoardPreference(embedConfig));
   const [board, setBoard] = useState<DsCanvas | null>(null);
   const [revision, setRevision] = useState(0);
+  // The board on screen trails the selection while the next one loads.
+  const [shownBoardId, setShownBoardId] = useState<string | null>(null);
+  const [handheld] = useState(isHandheldViewport);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
@@ -224,6 +228,7 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
       return;
     }
     setErrorMessage(null);
+    setShownBoardId(activeBoardIdRef.current);
     setBoard((previous) => (snapshot.board ? reconcileDsCanvas(previous, snapshot.board) : null));
   }, []);
 
@@ -469,11 +474,13 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
 
   return (
     <CanvasBoardSurface
+      key={handheld ? shownBoardId : undefined}
       canvas={board}
       title={title}
       mode="app"
       showHeaderIcon={embedConfig.isEmbed}
-      cameraKey={activeBoardId ?? undefined}
+      cameraKey={(handheld ? shownBoardId : activeBoardId) ?? undefined}
+      memoryKey={handheld && shownBoardId ? [window.domios?.embed?.embedId ?? "", shownBoardId, embedConfig.view ?? ""].join("\0") : undefined}
       editor={embedConfig.readOnly ? undefined : editor}
       headerLeading={boardSelector}
       headerActions={

@@ -1,0 +1,85 @@
+{
+  "id": "composition-energy-arc",
+  "name": "Macro-dynamics and energy",
+  "tags": [
+    "composition",
+    "genre-general",
+    "energy",
+    "arc"
+  ],
+  "technique": "native score with expression curves",
+  "knobReferences": [
+    "knob: native:subtractive.amp.gain",
+    "knob: native:subtractive.amp.env",
+    "knob: native:subtractive.osc1.wave",
+    "knob: lane.gain"
+  ],
+  "formulas": [
+    "-12+9*sin(pi*phase)"
+  ],
+  "why": "A shaped level contour can clarify an arc, but perceived energy also depends on rhythm, register, density and timbre; a flat or quiet contour may be the right choice.",
+  "genreExamples": [
+    "Orchestral: compare a swell and a restrained phrase.",
+    "Electronic: grow and release a pad before a transition.",
+    "Song: shape a vocal-support layer beneath a chorus."
+  ],
+  "params": {
+    "amp.gain": {
+      "min": -24,
+      "max": -12,
+      "default": -18,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -18,
+      "amp.env": {
+        "a": 0.01,
+        "d": 0.1,
+        "s": 0.75,
+        "r": 0.1,
+        "curve": "exp"
+      },
+      "osc1.wave": "sine"
+    },
+    "composition": {
+      "bpm": 120,
+      "beats": 4,
+      "root": 60,
+      "notes": [
+        {
+          "pitch": 60,
+          "startBeat": 0,
+          "durBeats": 4,
+          "velocity": 0.75
+        }
+      ],
+      "automation": [
+        {
+          "param": "gain",
+          "startBeat": 0,
+          "endBeat": 4,
+          "from": -12,
+          "to": -12,
+          "expression": "-12+9*sin(pi*phase)"
+        }
+      ]
+    }
+  },
+  "references": [
+    {
+      "source": "library/knowledge/research/broadcast-loudness.md"
+    },
+    {
+      "source": "library/knowledge/research/house-arrangement.md"
+    },
+    {
+      "source": "library/knowledge/owner-taste.md",
+      "note": "Track-specific feedback, not a general rule."
+    }
+  ],
+  "licence": "MIT"
+}

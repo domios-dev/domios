@@ -39,8 +39,14 @@ export async function readAppearanceProposal(target: AppearanceTarget, id: strin
   return daemonTransportForPeer(target.peer).json("GET", path(target, id));
 }
 
-export async function proposeAppearance(target: AppearanceTarget, look: AppearanceLook, expected: AppearanceLook): Promise<AppearanceProposal> {
-  return daemonTransportForPeer(target.peer).json("POST", path(target), { look, expected, rationale: "Edited in Appearance Lab" });
+export async function proposeAppearance(target: AppearanceTarget, look: AppearanceLook, expected: AppearanceLook,
+  rationale = "Edited in Appearance Lab"): Promise<AppearanceProposal> {
+  return daemonTransportForPeer(target.peer).json("POST", path(target), { look, expected, rationale });
+}
+
+/** The daemon refuses a proposal whose starting look is no longer current (HTTP 409). */
+export function isStaleAppearance(error: unknown): boolean {
+  return error instanceof TransportError && error.status === 409;
 }
 
 export async function checkAppearanceContrast(target: AppearanceTarget, look: AppearanceLook, signal: AbortSignal): Promise<ContrastCheck[]> {

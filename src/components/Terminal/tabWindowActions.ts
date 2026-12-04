@@ -34,6 +34,13 @@ export function returnWorkspaceTabToFull(
   }
 }
 
+/** Tabs docked beside the full tab in this workspace, in store order. */
+export function dockedWorkspaceTabIds(workspaceId: string): string[] {
+  return Object.values(surfaceWindowStore.get().entries)
+    .filter(entry => entry.workspaceId === workspaceId && entry.mode === "docked" && entry.surfaceKind === "tab")
+    .map(entry => entry.surfaceId);
+}
+
 export function moveDockedWorkspaceTab(tabId: string, direction: DockMoveDirection): void {
   surfaceWindowStore.moveDockedSurfaceInZone(tabSurface(tabId), direction);
 }

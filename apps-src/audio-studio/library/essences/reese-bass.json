@@ -1,0 +1,71 @@
+{
+  "id": "reese-bass",
+  "name": "Slow beating reese",
+  "tags": [
+    "bass",
+    "reese",
+    "detuned",
+    "dark"
+  ],
+  "technique": "detuned subtractive saws",
+  "knobReferences": ["knob: native:subtractive.amp.env", "knob: native:subtractive.amp.gain", "knob: native:subtractive.amp.velocity", "knob: native:subtractive.filter.cutoff", "knob: native:subtractive.filter.env", "knob: native:subtractive.filter.env_amount", "knob: native:subtractive.filter.keytrack", "knob: native:subtractive.filter.q", "knob: native:subtractive.filter.type", "knob: native:subtractive.osc1.detune", "knob: native:subtractive.osc1.level", "knob: native:subtractive.osc1.wave", "knob: native:subtractive.osc2.detune", "knob: native:subtractive.osc2.level", "knob: native:subtractive.osc2.wave", "knob: native:subtractive.sub.level", "knob: native:subtractive.voices"],
+  "formulas": [
+    "f₂ = f₁ × 2^(detune/1200)"
+  ],
+  "why": "Two nearby saw frequencies produce slow movement while a low filter leaves room above the bass.",
+  "params": {
+    "osc2.detune": {
+      "min": 0,
+      "max": 15,
+      "default": 5,
+      "unit": "cents"
+    },
+    "filter.cutoff": {
+      "min": 300,
+      "max": 1200,
+      "default": 620,
+      "unit": "Hz"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -10,
+      "amp.env": {
+        "a": 0.003,
+        "d": 0.28,
+        "s": 0.7,
+        "r": 0.14,
+        "curve": "exp"
+      },
+      "amp.velocity": 0.75,
+      "voices": 1,
+      "osc1.wave": "saw",
+      "osc1.level": 0.85,
+      "osc2.wave": "saw",
+      "osc2.level": 0.65,
+      "osc2.detune": 5,
+      "sub.level": 0.55,
+      "filter.type": "lowpass",
+      "filter.cutoff": 620,
+      "filter.q": 0.8,
+      "filter.env": {
+        "a": 0.002,
+        "d": 0.16,
+        "s": 0.12,
+        "r": 0.1,
+        "curve": "exp"
+      },
+      "filter.env_amount": 4,
+      "filter.keytrack": 0.35,
+      "osc1.detune": -5
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}

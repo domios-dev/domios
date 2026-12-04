@@ -354,7 +354,7 @@ pub use inject_verify::{
     InjectionResult, VerifyOpts,
 };
 pub use orchestration_data::TabStatusInfo;
-pub use orchestration_data::{TeamPlanCaller, TeamPlanCreationError, WorkerTurnSignal};
+pub use orchestration_data::{TeamPlanCaller, TeamPlanCreationError};
 #[cfg(any(test, feature = "test-support"))]
 pub use orchestrator::arm_provider_session_for_test;
 #[cfg(any(test, feature = "test-support"))]

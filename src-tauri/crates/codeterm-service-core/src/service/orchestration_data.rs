@@ -43,21 +43,6 @@ pub struct TeamPlanCaller {
     pub binding_nonce: Option<String>,
 }
 
-#[derive(Clone, Copy)]
-pub enum WorkerTurnSignal {
-    ProviderStop,
-    IdleTransition,
-}
-
-impl WorkerTurnSignal {
-    pub fn source(self) -> &'static str {
-        match self {
-            Self::ProviderStop => "provider-stop",
-            Self::IdleTransition => "idle-transition",
-        }
-    }
-}
-
 pub fn epoch_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

@@ -31,21 +31,20 @@
 
 ## Working loop (owner rule)
 
-- Workers write code; nobody compiles while lanes are still open. When the wave is written, merge it and build once.
-- Live DEV is the oracle: build the candidate, restart DEV with a warning to its users, test every feature live with screenshots. Do not run extra local test batches; long suites run on CI and once on the release SHA.
-- Close each Worker as soon as its lane is merged; never keep idle Workers waiting for a build.
-- Run only the tests of what changed: an app's suite only when its files or dependencies changed. Shard heavy suites across CI runners or mesh peers (`build.sh nextest … --peer auto`), never pile them on one machine.
+1. Workers write code in lanes and never compile Rust (no `cargo`, `test-one`, `nextest`, `lane-check`, DEV builds); they may run focused TS/JS tests and `tsc`, commit, and report Rust selectors.
+2. The QA/build owner merges the finished wave in the canonical checkout (never a worktree), removes merged lanes and closes their Workers, then builds DEV once.
+3. DEV first: restart DEV with a warning to its users and test every feature live with screenshots. QA reports all findings in one batch; fixes go out grouped by area, one Worker per area.
+4. Tests only after DEV works: run the tests of what changed, once per wave; long suites run on CI (sharded) and once on the release SHA. No extra local test batches.
 
 ## Build, run, test
 
-- Read the owning skill (`build`, `dev-run`, `testing`, `gates`, `github-release`) and use named `build.sh` operations; `build.ps1` only forwards. Keep recipes and recovery procedures in those skills.
+- Read the owning skill (`build`, `dev-run`, `testing`, `gates`, `github-release`) and use named `build.sh` operations; `build.ps1` only forwards.
 - Local DEV builds need no keys (without them: local-only, no cloud sign-in). DEV on another machine: `dev-run` skill, *DEV on another machine*.
-- Workers run lightweight tests and scoped QA autonomously. Compilation and heavy builds stay centralized with one build owner; no parallel Worker Cargo/DEV builds or alternate targets to evade the gateway.
-- Merge and finish edits before formatting/generating once. Never change sources while compiling. Batch selectors into one compile per crate/profile; fix reported failures together and recheck only failed or newly affected proof.
-- Run owning focused checks, changed TS/JS tests, formatting and size/boundary guards; run `pnpm check:api-effects` when effects change. Require zero compiler errors/warnings; any unavoidable lint exception must be narrow and justified. Report unrun checks honestly.
-- No git hooks: never add hook scripts or set `core.hooksPath`; checks run through explicit gates and CI.
-- Use Team utility tabs with timeouts for builds/checks; DEV servers have no timeout. Follow `utility-shell-reports`. A busy gateway refuses: continue source work, never poll/retry or evade it. `--wait-build` requires intentional blocking.
-- Never hand-edit generated files. Regenerate CLI contracts only when definitions change; use the owning skill for generators and self-install.
+- Never change sources while compiling. Batch selectors into one compile per crate/profile; recheck only failed or newly affected proof.
+- Require zero compiler errors/warnings; any lint exception is narrow and justified. Run size/boundary guards and `pnpm check:api-effects` when effects change. Report unrun checks honestly.
+- No git hooks; checks run through explicit gates and CI.
+- Builds/checks run in Team utility tabs with timeouts; DEV servers in `--purpose dev` tabs without one (`utility-shell-reports`). A busy gateway refuses: continue source work, never poll or evade it.
+- Never hand-edit generated files; regenerate CLI contracts only when definitions change.
 
 ## Build speed (worktrees, tests, profiles)
 

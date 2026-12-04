@@ -1,5 +1,7 @@
 import { describeError, isPendingRuntimeDeadline } from "./describeError";
 export interface AgentRuntimeState {
+  /** Set while Domios restarts this dead runtime by itself. */
+  autoRestart?: { attempt: number; limit: number };
   agentName?: string;
   iconSvg?: string;
   binaryVersion?: string;

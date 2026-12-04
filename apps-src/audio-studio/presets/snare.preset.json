@@ -1,0 +1,28 @@
+{
+  "name": "Snare",
+  "engine": "fm",
+  "tags": ["drum", "snare", "default"],
+  "notes": "Snappy acoustic/electronic snare combining a short resonant shell tone with bandpassed noise wires.",
+  "params": {
+    "amp.gain": -2,
+    "amp.env": { "a": 0.001, "d": 0.18, "s": 0.0, "r": 0.05, "curve": "exp" },
+    "amp.velocity": 0.8,
+    "fm.algorithm": "2>1",
+    "op1.ratio": 1.0,
+    "op1.level": 0.45,
+    "op1.env": { "a": 0.0005, "d": 0.055, "s": 0.0, "r": 0.015, "curve": "exp" },
+    "op2.ratio": 1.87,
+    "op2.level": 0.72,
+    "op2.env": { "a": 0.0005, "d": 0.032, "s": 0.0, "r": 0.01, "curve": "exp" },
+    "op2.feedback": 0.4,
+    "op3.level": 0,
+    "op4.level": 0,
+    "noise.level": 1.0,
+    "noise.color": "white",
+    "noise.band": { "lo": 900, "hi": 7500 },
+    "noise.env": { "a": 0.001, "d": 0.16, "s": 0.0, "r": 0.045, "curve": "exp" },
+    "filter.type": "highpass",
+    "filter.cutoff": 140,
+    "filter.q": 0.8
+  }
+}

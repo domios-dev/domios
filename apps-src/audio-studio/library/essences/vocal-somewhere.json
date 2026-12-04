@@ -1,0 +1,50 @@
+{
+  "id": "vocal-somewhere",
+  "name": "Sung phrase Somewhere",
+  "tags": [
+    "vocal",
+    "backing",
+    "phrase",
+    "trance"
+  ],
+  "technique": "licensed recording in the native sampler",
+  "knobReferences": [
+    "knob: native:sampler.amp.gain"
+  ],
+  "formulas": [
+    "playback rate = source rate / output rate × 2^((note-root)/12)"
+  ],
+  "why": "A recorded sung phrase in E-flat minor at 136 BPM; layer carefully as a backing and audition for tuning. See knowledge:genre-palette-gaps and knowledge:capabilities-sampler.",
+  "params": {
+    "amp.gain": {
+      "min": -18,
+      "max": -6,
+      "default": -9,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "sampler",
+    "asset": "genre-palettes/vocal-somewhere.wav",
+    "sha256": "2efb11cdcbb2a4b7d34dbc6070532e6b6fc2e1393a7b4094564be80522a601bf",
+    "root": 60,
+    "sourceUrl": "https://archive.org/details/producer-space-cc0-sample-library",
+    "patch": {
+      "amp.gain": -9
+    },
+    "author": "Producer Space / Creative Nevada Limited",
+    "licenceUrl": "https://producerspace.com/license",
+    "licenceChecked": "2026-12-03"
+  },
+  "references": [
+    {
+      "source": "https://archive.org/details/producer-space-cc0-sample-library",
+      "note": "Author: Producer Space / Creative Nevada Limited; CC0-1.0; licence verified 2026-12-03 at https://producerspace.com/license."
+    },
+    {
+      "source": "https://producerspace.com/license",
+      "note": "The official clearance page applies CC0 1.0 to all Producer Space samples, including vocals and sample packs."
+    }
+  ],
+  "licence": "CC0-1.0"
+}

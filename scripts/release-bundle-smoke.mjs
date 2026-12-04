@@ -27,6 +27,38 @@ export function assertMachine(bytes, expected, format) {
   const actual = machine(bytes);
   if (actual.arch !== expected || actual.format !== format) throw new Error(`Expected ${format}/${expected}, got ${actual.format}/${actual.arch}`);
 }
+/** DLL names a PE image imports, statically or delay-loaded. */
+export function peImports(bytes) {
+  machine(bytes);
+  const pe = bytes.readUInt32LE(0x3c);
+  const sections = bytes.readUInt16LE(pe + 6);
+  const optional = pe + 24;
+  const table = optional + bytes.readUInt16LE(pe + 20);
+  const directories = optional + (bytes.readUInt16LE(optional) === 0x20b ? 112 : 96);
+  const offset = rva => {
+    for (let index = 0; index < sections; index++) {
+      const row = table + index * 40;
+      const address = bytes.readUInt32LE(row + 12);
+      const size = Math.max(bytes.readUInt32LE(row + 8), bytes.readUInt32LE(row + 16));
+      if (rva >= address && rva < address + size) return rva - address + bytes.readUInt32LE(row + 20);
+    }
+    throw new Error('PE import table points outside every section');
+  };
+  const names = [];
+  for (const [directory, stride, nameField] of [[1, 20, 12], [13, 32, 4]]) {
+    const rva = bytes.readUInt32LE(directories + directory * 8);
+    if (!rva) continue;
+    for (let row = offset(rva); bytes.readUInt32LE(row + nameField); row += stride) {
+      const start = offset(bytes.readUInt32LE(row + nameField));
+      names.push(bytes.toString('latin1', start, bytes.indexOf(0, start)));
+    }
+  }
+  return names;
+}
+/** A clean Windows has no Visual C++ redistributable, and the installer ships none. */
+export function redistributableImports(names) {
+  return names.filter(name => /^(?:vcruntime|msvcp|msvcr|concrt|vcomp|vccorlib)\d.*\.dll$|^ucrtbased\.dll$/i.test(name));
+}
 function files(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const full = path.join(dir, entry.name);
@@ -103,6 +135,12 @@ export function smoke(kind, directory, sha, expectedArch) {
     const extracted = files(scratch);
     const { app, cli, server } = packagedExecutables(extracted);
     for (const executable of [app, cli, server]) assertMachine(readFileSync(executable), expectedArch, format);
+    if (kind === 'windows') {
+      for (const executable of [app, cli, server]) {
+        const missing = redistributableImports(peImports(readFileSync(executable)));
+        if (missing.length) throw new Error(`${path.basename(executable)} needs DLLs a clean Windows lacks: ${missing.join(', ')}`);
+      }
+    }
     checkContents(readFileSync(app), readFileSync(server), sha);
     one(extracted, file => file.endsWith(`${path.sep}dist${path.sep}index.html`), 'frontend entry point');
     if (kind === 'linux') {

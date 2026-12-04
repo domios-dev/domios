@@ -92,9 +92,9 @@ it("targets the remote peer and its own tab id for a composite mesh tab and surf
 
   mocked.launchProviderUpdate.mockRejectedValueOnce(new Error("Remote updater refused"));
   await act(async () => updateButton().click());
-  expect(host.querySelector('[role="status"]')?.textContent).toBe("Remote updater refused");
+  expect(host.querySelector('[role="status"]')?.textContent).toContain("Remote updater refused");
 
   await act(async () => root.render(<ProviderUpdateBubble providerId="fixture" callerTabId="mesh:other-peer/tab-2" />));
   expect(mocked.useProviderCliStatus).toHaveBeenLastCalledWith("fixture", "other-peer");
-  expect(host.querySelector('[role="status"]')?.textContent).not.toBe("Remote updater refused");
+  expect(host.querySelector('[role="status"]')?.textContent ?? "").not.toContain("Remote updater refused");
 });

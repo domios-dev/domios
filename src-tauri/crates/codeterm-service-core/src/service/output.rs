@@ -765,10 +765,6 @@ impl ServiceContext {
                 // The turn boundary, not a status value: the pass itself runs on the
                 // ledger thread, never here.
                 self.on_agent_turn_settled(&tab_id);
-                self.orchestration().complete_worker_turn_without_report(
-                    &tab_id,
-                    crate::service::orchestration_data::WorkerTurnSignal::IdleTransition,
-                );
             }
         }
     }

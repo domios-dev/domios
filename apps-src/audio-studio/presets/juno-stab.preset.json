@@ -1,0 +1,7 @@
+{
+  "name": "Juno Stab",
+  "engine": "subtractive",
+  "tags": ["analog", "chord", "juno"],
+  "notes": "Wide saw chord; add lane chorus for a classic Juno ensemble.",
+  "params": { "amp.gain": -8, "amp.env": { "a": 0.008, "d": 0.35, "s": 0.38, "r": 0.22 }, "osc1.wave": "saw", "osc1.level": 0.82, "unison.voices": 3, "unison.detune": 9, "unison.spread": 0.45, "filter.type": "lowpass", "filter.cutoff": 4600, "filter.q": 0.9 }
+}

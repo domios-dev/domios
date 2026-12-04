@@ -5,6 +5,7 @@ import { resolveProviderCliTarget } from "../../lib/providerCliTarget";
 import { launchProviderUpdate } from "../../lib/providerUpdate";
 import { providerUpdateModel, type ProviderUpdateModel } from "../../lib/providerUpdateModel";
 import { Button } from "../shared/Button";
+import { RecoveryNotice } from "./recovery/RecoveryNotice";
 
 export function ProviderUpdateNotice({ model, onUpdate, onDismiss }: {
   model: ProviderUpdateModel; onUpdate: () => void; onDismiss: () => void;
@@ -34,7 +35,8 @@ export function ProviderUpdateBubble({ providerId, callerTabId, peerId, turnInPr
     setFailure(null);
   }, [targetKey]);
   const model = providerUpdateModel(status?.display_name ?? providerId, status);
-  if (turnInProgress || !model || dismissed === `${targetKey}:${model.key}`) return null;
+  // A finished update needs nothing from the owner, so the chat never announces it.
+  if (turnInProgress || !model || model.state === "succeeded" || dismissed === `${targetKey}:${model.key}`) return null;
   const update = async () => {
     if (launching) return;
     const launchedFor = targetKey;
@@ -54,5 +56,9 @@ export function ProviderUpdateBubble({ providerId, callerTabId, peerId, turnInPr
   };
   const shown = launching ? { ...model, state: "running" as const, message: "Starting CLI update…", canUpdate: false }
     : failure ? { ...model, state: "failed" as const, message: failure } : model;
-  return <ProviderUpdateNotice model={shown} onUpdate={() => void update()} onDismiss={() => setDismissed(`${targetKey}:${model.key}`)} />;
+  const dismiss = () => setDismissed(`${targetKey}:${model.key}`);
+  if (shown.state === "failed") return <RecoveryNotice cause={`update:${targetKey}`} severity="grey" testId="provider-update-failed"
+    title="The CLI update failed" detail={shown.message} details={shown.message}
+    primary={shown.canUpdate ? { label: "Try again", run: () => void update() } : undefined} onDismiss={dismiss} />;
+  return <ProviderUpdateNotice model={shown} onUpdate={() => void update()} onDismiss={dismiss} />;
 }

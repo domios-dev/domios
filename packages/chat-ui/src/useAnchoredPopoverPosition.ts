@@ -32,7 +32,11 @@ function naturalSize(floating: HTMLElement): { width: number; height: number } {
     if (child instanceof HTMLElement) {
       const borderY = child.offsetHeight - child.clientHeight;
       width = Math.max(width, child.offsetWidth);
-      height = Math.max(height, child.scrollHeight + borderY);
+      // A child that scrolls by itself already shows its natural size here (the popover's cap is lifted above), and
+      // Chromium reports a scrolling flex column's scrollHeight as its whole inner list: the @ picker read 1610px for a
+      // 275px menu and pinned itself to the top of the window. Only children that do not scroll grow by their scrollHeight.
+      const scrolls = window.getComputedStyle(child).overflowY !== "visible";
+      height = Math.max(height, scrolls ? child.offsetHeight : child.scrollHeight + borderY);
     }
   }
   floating.style.maxHeight = previous;

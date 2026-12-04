@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import type { Tab } from "../../lib/types";
 import { isProviderSelectable } from "../../lib/providerAvailability";
@@ -19,7 +19,7 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
   const titleId = useId();
   const descriptionId = useId();
   const errorId = useId();
-  const { providers, providerId, setProviderId, provider, selectedModel, setModel, model, setEffort, effort,
+  const { providers, providerId, setProviderId, provider, sameHarness, selectedModel, setModel, model, setEffort, effort,
     phase, setPhase, error, statusUncertainty, retryAfterSeconds, switchStatus, submittedTarget, ready, activity, submit, stopObserving } = useProviderSwitch(tab, initialProviderId);
   const navigation = usePickerNavigation();
   const [installError, setInstallError] = useState<string | null>(null);
@@ -50,13 +50,22 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
   const target = phase === "choosing" || phase === "waiting" ? null : submittedTarget;
   const targetName = target?.provider.display_name ?? visibleProvider?.display_name ?? "the new provider";
   const modelName = target?.provider.available_models.find((entry) => entry.id === target.model)?.display_name;
-  const statusView = providerSwitchStatusView(switchStatus, targetName, tabName, modelName);
+  // After a harness switch the tab already reports the new harness, so judge "same harness" as it was when chosen.
+  const chosenSameHarness = useRef(sameHarness);
+  if (phase === "choosing") chosenSameHarness.current = sameHarness;
+  const statusView = chosenSameHarness.current && phase === "complete"
+    ? { kind: "complete" as const, label: `${tabName} now uses ${provider?.available_models.find((entry) => entry.id === model)?.display_name ?? model ?? "the new model"}.` }
+    : providerSwitchStatusView(switchStatus, targetName, tabName, modelName);
+  // On the same harness there is nothing to switch until the model or effort differs from what runs now.
+  const unchanged = sameHarness && (model ?? "") === (tab.agent_session_model ?? "") && !effort;
   const failure = phase === "complete" ? null : statusView?.kind === "failed" ? statusView.reason : error ?? installError;
   const closeLabel = phase === "switching" || phase === "complete" ? "Close" : "Cancel";
   return <FormDialog titleId={titleId} descriptionId={descriptionId} onCancel={closeDialog} onSubmit={(event) => { event.preventDefault(); if (phase === "choosing" && ready) void submit(); }} className="max-w-lg">
-    <h2 id={titleId} className={phase === "complete" ? "sr-only" : "font-semibold"}>Switch provider</h2>
+    <h2 id={titleId} className={phase === "complete" ? "sr-only" : "font-semibold"}>Switch harness</h2>
     {phase !== "complete" && <p id={descriptionId} className="text-sm text-[var(--ct-muted-fg)]">
-      {tabName} continues with another provider, using recent messages and task context. The full history stays here.
+      {sameHarness
+        ? `${tabName} keeps this session and its history; only the model changes.`
+        : `${tabName} continues on another harness, using recent messages and task context. The full history stays here.`}
       {statusView?.kind === "busy" && " You can close this dialog while the switch continues."}
     </p>}
     {phase !== "complete" && <OrchestrationRoleRow
@@ -71,7 +80,7 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
       showEffortLabel
       providerDescribedBy={failure ? errorId : undefined}
       modelSlot={freeModel}
-      onProviderChange={(id) => { setInstallError(null); setProviderId(id); setModel(undefined); setEffort(undefined); }}
+      onProviderChange={(id) => { setInstallError(null); setProviderId(id); setModel(id === tab.agent_type ? tab.agent_session_model ?? undefined : undefined); setEffort(undefined); }}
       onModelChange={(next) => { setModel(next); setEffort(undefined); }}
       onEffortChange={setEffort}
       onInstallProvider={(id) => void install(id)}
@@ -86,14 +95,14 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
       <p>The switch may have completed, but Domios could not confirm its status. Check this tab before trying again.</p>
       <p className="mt-1 text-[var(--ct-muted-fg)]">{statusUncertainty}</p>
     </div>}
-    {phase === "waiting" && <p role="status">Waiting for this tab to become idle. Cancel to keep the current provider.</p>}
+    {phase === "waiting" && <p role="status">Waiting for this tab to become idle. Cancel to keep the current {sameHarness ? "model" : "harness"}.</p>}
     <div className="flex justify-end gap-2">
       <Button size="sm" onClick={closeDialog}>{closeLabel}</Button>
       {phase === "choosing" && !ready && <>
-        <Button size="sm" onClick={() => setPhase("waiting")} disabled={!provider || retryAfterSeconds !== null}>Wait for idle</Button>
-        <Button size="sm" variant="danger" onClick={() => void submit(true)} disabled={!provider || (activity.launching && ptyPrompt.phase !== "startup_timeout") || retryAfterSeconds !== null}>Stop and switch</Button>
+        <Button size="sm" onClick={() => setPhase("waiting")} disabled={!provider || unchanged || retryAfterSeconds !== null}>Wait for idle</Button>
+        <Button size="sm" variant="danger" onClick={() => void submit(true)} disabled={!provider || unchanged || (activity.launching && ptyPrompt.phase !== "startup_timeout") || retryAfterSeconds !== null}>Stop and switch</Button>
       </>}
-      {phase === "choosing" && ready && <Button size="sm" variant="primary" type="submit" disabled={!provider || retryAfterSeconds !== null}>{retryAfterSeconds !== null ? `Switch in ${retryAfterSeconds} s` : "Switch"}</Button>}
+      {phase === "choosing" && ready && <Button size="sm" variant="primary" type="submit" disabled={!provider || unchanged || retryAfterSeconds !== null}>{retryAfterSeconds !== null ? `Switch in ${retryAfterSeconds} s` : sameHarness ? "Switch model" : "Switch"}</Button>}
     </div>
   </FormDialog>;
 }

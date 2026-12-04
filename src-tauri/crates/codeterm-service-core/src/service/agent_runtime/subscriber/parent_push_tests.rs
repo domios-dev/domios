@@ -1,4 +1,6 @@
 use super::*;
+use crate::service::message_gateway::DeliveryClass;
+use crate::service::messenger::MessageEnvelope;
 use crate::service::test_fixture::RecordedAgentDeliveries;
 use codeterm_types::agent::chat_types::ChatMsg;
 use serde_json::json;
@@ -115,6 +117,53 @@ async fn quota_turn_pushes_provider_access_lost_with_reset_and_respawn_to_parent
     ] {
         assert!(texts[0].contains(part), "{part}: {}", texts[0]);
     }
+}
+
+/// Decides the turn end synchronously, so "no notice" needs no waiting.
+fn turn_end_notifies(scene: &fixtures::Scene) -> bool {
+    use crate::service::agent_runtime::{events::RuntimeEvent, parent_push};
+    let svc = &scene.fixture.service;
+    let idle = RuntimeEvent::TurnUpdated {
+        thread_id: "thread".into(),
+        turn_id: Some("turn".into()),
+        state: RuntimeTurnState::Idle,
+        detail: None,
+        status_line: None,
+        started_at: None,
+        completed_at: None,
+        parent_thread_id: None,
+    };
+    let stall = parent_push::candidate(svc, &scene.session, &idle).expect("idle candidate");
+    parent_push::authority(svc, &scene.session, &stall).is_some()
+}
+
+#[tokio::test]
+async fn worker_that_messages_its_parent_then_ends_the_turn_stays_silent() {
+    let (scene, deliveries) = task_worker();
+    let svc = &scene.fixture.service;
+    let worker = scene.session.context.lock().tab_id.clone();
+    let parent = svc
+        .mux
+        .read()
+        .get_tab(&worker)
+        .unwrap()
+        .parent_tab_id
+        .clone();
+    publish(&scene, vec![state("turn", RuntimeTurnState::Working)]).await;
+    svc.gateway_deliver(
+        &parent.unwrap(),
+        MessageEnvelope::tab("Worker", worker.clone()),
+        "opaque progress",
+        DeliveryClass::AgentTraffic,
+    )
+    .unwrap();
+
+    assert!(!turn_end_notifies(&scene));
+    assert_eq!(deliveries.texts.lock().len(), 1);
+    assert!(
+        turn_end_notifies(&scene),
+        "the message covers only the turn it was sent in"
+    );
 }
 
 #[tokio::test]

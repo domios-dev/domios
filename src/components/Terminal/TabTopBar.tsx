@@ -441,7 +441,7 @@ export function TabTopBar({
             }}
           />
         )}
-        {isWindowed && (
+        {(isWindowed || tabWindow?.splitBeside) && tabWindow && (
           <>
             <span className="ct-tab-window-sep" aria-hidden="true" />
             <TabWindowControls chrome={tabWindow} />

@@ -2,6 +2,7 @@ mod composition;
 pub mod mem_backend;
 pub mod startup;
 pub use composition::ComposedService;
+pub mod boot_log;
 pub mod bootstrap;
 pub use codeterm_service_core::mesh::cloud_ingress;
 mod bundle;

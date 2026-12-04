@@ -53,10 +53,13 @@ export function ExpandableReader({ label, enabled = true, onOpen, openerPlacemen
     </button>;
   return <>
     <FullscreenOverlay panelRef={panel} returnFocusRef={opener} open={open} label={label} onClose={() => setOpen(false)}>
-      <div tabIndex={open ? 0 : undefined} role={open ? "region" : undefined} aria-label={open ? "Reader content" : undefined} style={open ? { overflow: "auto", minHeight: 0, flex: 1, color: "var(--ct-fg)" } : { display: "contents" }}>
-        <ReaderHostContext.Provider value={enabled || parentReader}>
-          {children(open, openerPlacement === "header" ? control : null, openReader, readerItems)}
-        </ReaderHostContext.Provider>
+      <div tabIndex={open ? 0 : undefined} role={open ? "region" : undefined} aria-label={open ? "Reader content" : undefined} style={open ? { overflow: "auto", minHeight: 0, flex: 1, color: "var(--ct-fg)", display: "flex" } : { display: "contents" }}>
+        {/* Full screen centres the content; auto margins fall back to the top-left edge once it overflows, so scrolling still reaches everything. */}
+        <div style={open ? { margin: "auto", minWidth: 0, maxWidth: "100%" } : { display: "contents" }}>
+          <ReaderHostContext.Provider value={enabled || parentReader}>
+            {children(open, openerPlacement === "header" ? control : null, openReader, readerItems)}
+          </ReaderHostContext.Provider>
+        </div>
       </div>
     </FullscreenOverlay>
     {openerPlacement === "inline" && control}

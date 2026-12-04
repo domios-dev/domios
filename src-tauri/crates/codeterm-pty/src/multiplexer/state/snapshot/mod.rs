@@ -1,5 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
+mod shutdown_failure;
+pub use shutdown_failure::is_shutdown_failure;
+
 use super::{MultiplexerSnapshot, MultiplexerState};
 use crate::multiplexer::types::{Tab, TabAudience, TabBacking, TabType, TitleLevel, Workspace};
 
@@ -650,6 +653,8 @@ fn install_leaf(
     else {
         return None;
     };
+    let healed = agent_identity.as_ref().map(shutdown_failure::heal);
+    let agent_identity = &healed;
 
     let restored_backing = restored_leaf_backing(
         chatbackend_plugin_id.as_deref(),

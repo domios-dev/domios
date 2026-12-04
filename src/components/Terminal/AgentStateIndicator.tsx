@@ -40,14 +40,12 @@ export function AgentStateIndicator({
   onStop,
   onCancel,
   onOpenTerminal,
-  onRebind,
   renderIdentity,
   identityElsewhere = false,
   showActivity = true,
   suppressLastTurn = false,
   channelLoadingLabel,
   activeTool,
-  recovery,
 }: {
   activity: TabActivity;
   runtimeState?: AgentRuntimeState | null;
@@ -60,7 +58,6 @@ export function AgentStateIndicator({
   onStop?: () => void;
   onCancel?: () => void;
   onOpenTerminal?: () => void;
-  onRebind?: () => void;
   renderIdentity?: (label: string) => ReactNode;
   /** The composer toolbar owns identity and Stop; this row is only the dim status strip. */
   identityElsewhere?: boolean;
@@ -68,8 +65,6 @@ export function AgentStateIndicator({
   suppressLastTurn?: boolean;
   channelLoadingLabel?: string;
   activeTool?: ActivityTool & { id?: string; sourceSessionId?: string };
-  /** Shown only while the activity's failure offers a restart. */
-  recovery?: ReactNode;
 }) {
   const isWorking = activity.canStop;
   const isQuiet = activity.quiet;
@@ -97,7 +92,8 @@ export function AgentStateIndicator({
   // One fixed-width slot: still dots beside a resting label, moving dots while working, the clock while starting.
   // With nothing to say there is no label to keep in place, so the slot goes too.
   // A failed tab is not resting: nothing will run until the owner acts, so it keeps no activity slot either.
-  const restingWithoutLabel = (!animated && activity.kind !== "starting" && !status) || activity.kind === "failed";
+  // In the composer's dim strip, still dots beside "Last turn" read as busy, so a resting strip shows the label alone.
+  const restingWithoutLabel = (!animated && activity.kind !== "starting" && (!status || identityElsewhere)) || activity.kind === "failed";
   const dots = channelLoadingLabel
     ? <BusyState inline hideLabel label={channelLoadingLabel} phase="work" />
     : !showActivity || compacting || restingWithoutLabel ? null : (
@@ -171,19 +167,6 @@ export function AgentStateIndicator({
         >
           <Square size={9} strokeWidth={0} fill="currentColor" aria-hidden />
           <span className="ct-agent-stop__label">Stop</span>
-        </button>
-      )}
-      {activity.failure?.recovery === "restart" && recovery}
-      {onRebind && !isQuestion && (
-        <button
-          type="button"
-          data-testid="agent-rebind"
-          onClick={onRebind}
-          className="shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium"
-          aria-label="Repair session binding"
-          title="Repair session binding"
-        >
-          Repair
         </button>
       )}
       {isQuestion && onOpenTerminal && (

@@ -197,6 +197,7 @@ For a lane frontend, run its own Vite against DEV (`CODETERM_API_PORT=7686 CODET
 `dev` builds CLI, independent `domios-server` and native client, records schema3
 provenance, releases the build gateway, then launches through `dev-prebuilt`.
 `--wait` returns after authenticated native attachment and exact health proof.
+`--wait` refuses a tab with a command timeout (`DEV_TAB_TIMED`); `DEV_LAUNCH_BUSY` names the lock owner and the `kill` command that releases it, even after its tab is gone.
 Foreground launch stays in its Dev shell and owns the client process.
 
 Server reload/staging tool updates also use `dev-server`; native source and

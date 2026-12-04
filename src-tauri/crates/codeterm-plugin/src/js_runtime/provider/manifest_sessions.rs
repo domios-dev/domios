@@ -143,20 +143,52 @@ impl JsProvider {
         sessions
     }
 
-    /// Probes `<project>/<id>.<ext>` once per project dir, so the cost follows
-    /// the project count and never the number of stored sessions.
+    pub(super) fn js_session_store_signal(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::session_locator::SessionStoreSignal> {
+        use crate::session_locator::SessionStoreSignal;
+        if self.has_js("sessionStorePath") {
+            let store = PathBuf::from(
+                self.try_call::<Option<String>>("sessionStorePath", &[])
+                    .flatten()?,
+            );
+            let directory = store.parent()?.to_path_buf();
+            return self
+                .vm
+                .can_read_path(&directory)
+                .then(|| SessionStoreSignal {
+                    needle: store
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into(),
+                    directory,
+                    recursive: false,
+                });
+        }
+        let subdir = self
+            .manifest
+            .sessions
+            .as_ref()?
+            .search_files
+            .as_ref()
+            .and_then(|search| search.root_subdir.clone());
+        let root = self.manifest_read_session_root()?;
+        Some(SessionStoreSignal {
+            directory: subdir.map_or_else(|| root.clone(), |subdir| root.join(subdir)),
+            needle: session_id.to_string(),
+            recursive: true,
+        })
+    }
+
     pub(super) fn manifest_find_session(&self, session_id: &str) -> Option<SessionMetadata> {
         if !crate::session_evidence::valid_session_id(session_id) || !is_session_stem(session_id) {
             return None;
         }
         let (root, dot_ext) = self.manifest_session_store()?;
         let file_name = format!("{session_id}{dot_ext}");
-        crate::provider_account::read_directory(&root)
-            .ok()?
-            .flatten()
-            .filter(|e| e.file_type().map(|ft| ft.is_dir()).unwrap_or(false))
-            .map(|e| e.path().join(&file_name))
-            .find(|path| path.is_file())
+        crate::session_locator::locate(&root, session_id, &file_name)
             .map(|path| self.manifest_session_metadata(session_id, &path))
     }
 

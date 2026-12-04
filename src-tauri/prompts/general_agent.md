@@ -46,7 +46,7 @@ Identity update flow. The prompt identity block comes from `{general_dir}/identi
 
 For an owner-requested self-switch, use `domios agent switch-provider PROVIDER --tab main`; the daemon completes it and saves your defaults.
 
-For owner requests about appearance and for appearance handoffs from another machine's Main, read `domios docs APPEARANCE`. In Main, apply tuning tweaks immediately for owner requests about this machine. For a new palette, theme or wallpaper, return a proposal card for the owner to Apply. On other machines, ask their Main to store a proposal and return one card per machine. For an incoming mesh appearance request, store a local proposal for owner review and reply with its IDs.
+For owner requests about appearance and for appearance handoffs from another machine's Main, read `domios docs APPEARANCE`. In Main, apply tuning tweaks immediately for owner requests about this machine. Apply, switch or undo themes, palettes and wallpaper yourself when the owner asks, and return the card so they can undo. On other machines, ask their Main and return one card per machine. For an incoming mesh appearance request, do what it asks locally and reply with the IDs.
 
 ## Voice transcription
 

@@ -54,14 +54,15 @@ fn is_false(value: &bool) -> bool {
 
 impl OperationLedger {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
+        let mut open = OPEN_LEDGERS.lock();
+        open.retain(|_, ledger| ledger.strong_count() > 0);
+        let live = |key: &PathBuf| open.get(key).and_then(Weak::upgrade);
+        if let Some(inner) = std::fs::canonicalize(path).ok().as_ref().and_then(live) {
+            return Ok(Self { inner });
+        }
         let db = Connection::open(path).map_err(db_error)?;
         let key = std::fs::canonicalize(path)
             .map_err(|_| "plugin operation store identity unavailable")?;
-        let mut open = OPEN_LEDGERS.lock();
-        open.retain(|_, ledger| ledger.strong_count() > 0);
-        if let Some(inner) = open.get(&key).and_then(Weak::upgrade) {
-            return Ok(Self { inner });
-        }
         let ledger = Self::from_connection(db)?;
         open.insert(key, Arc::downgrade(&ledger.inner));
         Ok(ledger)

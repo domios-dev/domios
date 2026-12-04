@@ -108,8 +108,8 @@ declare global {
 const NO_SUGGESTIONS: SlashCommandSuggestion[] = [];
 
 export function composerHint(hasCommands: boolean, phone: boolean): string {
-  if (phone) return hasCommands ? "Ask anything · @ tab · / command" : "Ask anything · @ tab";
-  return hasCommands ? "Ask anything · @ to mention a tab · / for commands" : "Ask anything · @ to mention a tab";
+  if (phone) return hasCommands ? "Ask anything, @ mention, / actions" : "Ask anything, @ mention";
+  return hasCommands ? "Ask anything, @ to mention, / for actions" : "Ask anything, @ to mention";
 }
 
 const SlashPicker = memo(function SlashPicker({

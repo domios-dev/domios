@@ -5,7 +5,7 @@ import { reattachTabChat } from "./chatReattach";
 export const TAB_SESSION_LABELS = {
   reconnect: "Reconnect",
   reconnecting: "Reconnecting…",
-  restart: "Restart session",
+  restart: "Restart",
   restarting: "Restarting…",
   stop: "Stop agent",
   copy: "Copy session ID",
@@ -39,7 +39,7 @@ export function tabSessionActionView(tab: Tab): TabSessionActionView {
   return {
     sessionId: tab.agent_session_id ?? chatBacking?.session_id ?? null,
     canReconnect: tab.agent_type != null || chatBacking !== null,
-    canRestart: tab.agent_type != null && chatBacking === null,
+    canRestart: tab.agent_type != null,
   };
 }
 

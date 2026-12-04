@@ -1,0 +1,21 @@
+{
+  "name": "Sub bass",
+  "engine": "subtractive",
+  "tags": ["bass", "sub", "default"],
+  "notes": "Clean low-end sine and triangle sub bass.",
+  "params": {
+    "amp.gain": -4,
+    "amp.env": { "a": 0.004, "d": 0.25, "s": 0.85, "r": 0.12, "curve": "exp" },
+    "amp.velocity": 0.6,
+    "voices": 1,
+    "osc1.wave": "sine",
+    "osc1.level": 0.95,
+    "osc2.wave": "triangle",
+    "osc2.level": 0.2,
+    "sub.level": 0.45,
+    "filter.type": "lowpass",
+    "filter.cutoff": 260,
+    "filter.q": 0.7,
+    "filter.keytrack": 0.5
+  }
+}

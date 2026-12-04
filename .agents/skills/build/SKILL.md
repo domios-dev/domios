@@ -12,6 +12,8 @@ and infrastructure failures still block; never hide diagnostics or inflate basel
 
 Shared Workers use `./build.sh fmt --paths <owned-files>` after declaring edit paths; repository-wide formatting belongs to the integrator. Local mutating dispatch shares canonical by default, selecting a lane for overlap or `build-breaking` work. Stage and commit only owned paths. Shared compile failures identify foreign source paths without changing their nonzero exit. Remaining lanes retain the serialized shared intermediate cache and separate final targets. Sccache's Rust cwd hashing is not normalized by `SCCACHE_BASEDIRS`; do not claim equal worktree keys from that setting. DEV policy remains incremental without sccache.
 
+`build.sh` and the gateway exit 77 for Rust compiles from task-bound Worker/reviewer tabs and their utility shells (`scripts/build-caller-guard.mjs` lists the operations; add new compiling ones there).
+
 ## Prerequisites
 
 ### Windows
@@ -351,6 +353,8 @@ already resumes the calling tab with a default continuation intent. Keep the
 command short unless the continuation itself must be customized.
 
 ## Choose one operation
+
+Compile and test operations (and the sccache server) run below normal priority (`nice 10` on Unix) while DEV runtime stays normal; release runners that need full priority set `CODETERM_BUILD_PRIORITY=normal`.
 
 The service-core Tauri reach ratchet runs in verify, release-preflight and the
 file-sizes QA/CI gate. Run `bash scripts/check-tauri-reach.sh` for focused proof. Its
@@ -756,6 +760,8 @@ Mesh peers run the same verbs in their own gateway, with their own warm cache an
 | `./build.sh check-series --spec FILE --peer <name>` | Build-speed measurement in one serial peer job. The spec JSON has `marker`, `probe0`, `probe1`, optional `patches: [{file, find, replace}]` and `bases: [{label, sha, areas: [{name, file}]}]`, and every base must be pushed. Each patch is an identical prerequisite committed on every base first; `find` must occur exactly once (for example, a unix compile fix the bases predate). For each area the runner builds never-pushed scratch commits with git plumbing on a private index, so the peer checkout stays at the runner SHA and one `build.sh` drives every base. The commits are a seed (probe0 appended), an edit (probe0 changed to probe1) and a revert, which must restore the base tree. The runner then runs `check-queue <seed>` twice (warm, then the no-op floor) and `check-queue <edit>` once. It stops at the first failed, busy, deadline or `no Rust changes` run. The event has one line per area: wall time with cargo `Finished` seconds for each run, exit codes and gateway job ids, plus other gateway jobs in the window. Full receipts are in `<checkout>/.git/codeterm-peer-jobs/<id>.series.json`. The scratch commits have no refs. |
 | `./build.sh test-one <scope> <name> --peer <name>` and `--prereq DIFF` on any peer verb | `test-one` runs the same focused test in the peer's gateway. `--prereq DIFF` ships a unified diff (base64 in the job command) that the peer applies with `git apply --index` and commits locally on top of the job SHA before the runner starts. Use it for an identical prerequisite such as a unix compile fix the SHA predates. The commit is never pushed, the next job's checkout discards it, and check-queue then checks `HEAD`. The dispatcher prints and records the diff's name and sha256. A diff that does not apply reports `outcome=bootstrap_failed stage=prereq` and leaves the checkout clean at the SHA. |
 | `./build.sh peer-route [--os OS]` | Shows what `--peer auto` would choose. |
+
+A refused dispatch (CLI failure, or a reply naming no job tab) exits non-zero with `peer <name> refused the job tab: ...`; check `node --test scripts/build-incidents.test.mjs`.
 
 Dispatch returns at once with `peer-job: id=... peer=... remote-tab=... deadline=...` and writes a record under `<gateway dir>/peer-jobs/`. The SHA must be on a remote-tracking branch (push first). Completion is one message to the calling agent tab (`CODETERM_TAB_ID`, or `--reply-tab`) through `domios send --require-agent --mesh <origin instance id>`; nothing polls. The message starts `[peer-job <id>] peer=<peer> verb=<verb> sha=<sha> outcome=passed|failed|busy|deadline exit=N wall=Ns`, then the same summary lines the local verb prints (`errors=`, `warnings=... failing=`, `app-test ...` receipts, `check-queue: sha=...`, nextest `Summary [...] N tests run: ...`, `check-workspace: ...`), up to 12 error or failing-test lines, and `remote-log=<peer path> gateway-log=<peer gateway log>`. Bootstrap failures report `outcome=not_setup|busy|bootstrap_failed stage=<step>` instead.
 

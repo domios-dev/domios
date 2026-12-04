@@ -6,7 +6,7 @@ mod file;
 pub use canvas_file::{is_canvas_file, CANVAS_FILE_LIMIT};
 pub use file::checked_path;
 mod pad_inbox;
-use file::PreviewSource;
+use file::{PinnedFile, PreviewSource};
 pub use pad_inbox::write_pad_inbox;
 
 pub fn open_pad_share_source(
@@ -101,10 +101,11 @@ pub struct PassiveMediaSource {
     pub path: std::path::PathBuf,
     pub mime: &'static str,
     pub size: u64,
-    source: PreviewSource,
+    source: PinnedFile,
 }
 
 impl PassiveMediaSource {
+    /// Opens and closes the file per chunk: leases and stalled streams must never block deletion.
     pub fn read_exact_at(&mut self, offset: u64, length: usize) -> std::io::Result<Vec<u8>> {
         use std::io::{Read, Seek, SeekFrom};
 
@@ -115,8 +116,9 @@ impl PassiveMediaSource {
         let count = length.min(available);
         let mut bytes = vec![0u8; count];
         if count > 0 {
-            self.source.file.seek(SeekFrom::Start(offset))?;
-            self.source.file.read_exact(&mut bytes)?;
+            let mut source = self.source.open()?;
+            source.file.seek(SeekFrom::Start(offset))?;
+            source.file.read_exact(&mut bytes)?;
         }
         Ok(bytes)
     }
@@ -177,11 +179,13 @@ pub fn open_passive_media_guarded(
     if source.size == 0 {
         return Err("Passive media source is empty".into());
     }
+    let pinned = PinnedFile::new(checked_path(raw)?, &source)
+        .map_err(|error| format!("Unable to open preview file: {error}"))?;
     Ok(PassiveMediaSource {
-        path: source.path.clone(),
+        path: source.path,
         mime,
         size: source.size,
-        source,
+        source: pinned,
     })
 }
 

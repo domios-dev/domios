@@ -8,10 +8,12 @@ fn startup_recovery_retries_only_typed_availability_failures() {
         detail: None,
     };
     assert!(ClientStartupFailure::attach(&absent).retryable());
-    assert!(ClientStartupFailure::attach(&HelperFailure::Deadline {
+    let stalled = ClientStartupFailure::attach(&HelperFailure::Deadline {
         request_forwarded: true,
-    })
-    .retryable());
+        last_step: Some("opaque-step-9".into()),
+    });
+    assert!(stalled.retryable());
+    assert!(stalled.message().contains("opaque-step-9"));
     assert!(ClientStartupFailure::launch(&HelperFailure::Exit {
         code: Some(3),
         request_forwarded: true,

@@ -3716,6 +3716,9 @@ var plugin = {
   usesStructuredChat() {
     return true;
   },
+  sessionStorePath() {
+    return opencodeDbPath();
+  },
   *readStructuredChat(_cwd, sessionId, cursor) {
     const db = opencodeDbPath();
     if (!db || !(yield* host.io.fs.fileExists(db))) return { messages: [], cursor: cursor || null };

@@ -13,13 +13,14 @@ use std::{sync::Arc, time::Duration};
 use tower::ServiceExt;
 
 struct Fixture {
-    root: tempfile::TempDir,
     fixture: ServiceFixture,
     storage: Storage,
     handle: Handle,
     router: Router,
     id: String,
     creator: String,
+    // Dropped last: the storage above holds files open under it.
+    root: tempfile::TempDir,
 }
 
 impl Fixture {

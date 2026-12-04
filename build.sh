@@ -40,6 +40,8 @@ dev_build_phase() {
   [ -n "$timestamp" ] || timestamp="$(node -p 'Date.now()/1000')"
   printf '[dev-phase] time=%s pid=%s phase=%s\n' "$timestamp" "${BASHPID:-$$}" "$1" >&2
 }
+source scripts/build-caller-guard.sh
+ct_refuse_worker_rust_compile "$CMD" || exit $?
 dev_build_phase startup.begin
 if [ "$CMD" = dev-back ]; then
   export DEV_FRONT_EXTERNAL=1
@@ -659,7 +661,7 @@ run_nextest_scope() {
   confirmation_args=("$timing_dir/binaries.json" "$timing_dir/cargo.json")
   fi
   if CARGO_TEST_CMD="cargo nextest run" CARGO_TEST_BUILD_CMD="" NEXTEST_STATUS_LEVEL=pass TEST_RAW_OUTPUT=1 \
-    scripts/test-capped.sh \
+    with_temp_leak_guard scripts/test-capped.sh \
     --config-file "$(pwd -P)/.config/nextest.toml" \
     "${reuse_args[@]}" \
     "${filter_args[@]}" "${run_ignored_args[@]}" --no-fail-fast --no-tests="${NEXTEST_NO_TESTS_MODE:-fail}" > "$timing_dir/parallel.log" 2>&1; then
@@ -668,6 +670,7 @@ run_nextest_scope() {
     run_exit=$?
   fi
   node "${CT_GATEWAY_SCRIPT_ROOT:-.}/scripts/build-gateway-output.mjs" test-summary "$timing_dir/parallel.log" "$run_exit"
+  grep '^temp-leak:' "$timing_dir/parallel.log" >&2 || true
   if [ "${SLOW_UNIT_TESTS_MEASUREMENT:-}" = "off" ]; then
     echo "slow-unit measurement skipped (SLOW_UNIT_TESTS_MEASUREMENT=off)"
   elif [ "${SLOW_UNIT_TESTS_MEASUREMENT:-}" = "alone" ]; then
@@ -851,6 +854,23 @@ refuse_named_dev_rebuild_while_running() {
   node scripts/dev-named-target.mjs refuse-running "$(named_dev_target_dir)" "$HOME" "$CT_INSTANCE" "rebuild ($CMD)"
 }
 
+# An unreadable tab model refuses nothing: only a recorded command timeout does.
+refuse_timed_dev_wait() {
+  local tab="${DEV_NOTIFY_PARENT_CODETERM_TAB_ID:-}" model
+  [ -n "$tab" ] && [ -n "${DEV_NOTIFY_PARENT_CLI:-}" ] || return 0
+  model="$(dev_notify_parent_cli tab inspect --json --tab "$tab" 2>/dev/null)" || return 0
+  printf '%s' "$model" | node scripts/dev-launch-refusals.mjs "$tab"
+}
+
+case "$CMD" in
+  dev|dev-prebuilt)
+    if [ "$CT_DEV_WAIT" = 1 ] && [ "$CT_DEV_BUILD_ONLY" != 1 ] &&
+        [ "${CODETERM_DEV_TARGET_CHILD:-0}${CODETERM_DEV_LAUNCH_CHILD:-0}" = 00 ]; then
+      refuse_timed_dev_wait || exit 2
+    fi
+    ;;
+esac
+
 case "$CMD" in
   dev|dev-prebuilt|dev-server)
     if named_dev_isolated; then
@@ -964,8 +984,10 @@ source scripts/cache-policy.sh
 source scripts/build-gateway.sh
 source scripts/stable-build-path.sh
 source scripts/nextest-archive.sh
+source scripts/temp-leak-guard.sh
 source scripts/lane-check.sh
 source scripts/release-signing.sh
+source scripts/build-priority.sh
 
 if [ -n "${CODETERM_BUILD_GATEWAY_DIR:-}" ]; then
   echo "ERROR: CODETERM_BUILD_GATEWAY_DIR cannot redirect the machine build gateway" >&2
@@ -1506,7 +1528,8 @@ refuse_prebuilt() {
 require_prebuilt_command() {
   local command_name="$1"
   if ! command -v "$command_name" >/dev/null 2>&1; then
-    echo "ERROR: prebuilt dev requires command '$command_name'" >&2
+    echo "ERROR: prebuilt dev requires command '$command_name'; searched PATH entries:" >&2
+    printf '  %s\n' "${PATH//:/$'\n  '}" >&2
     return 1
   fi
 }
@@ -2271,7 +2294,7 @@ windows_dev_leftover_cleanup() {
 build_dev_core_apps() {
   local log="/tmp/codeterm-web-watch${CT_SUFFIX}.log"
   echo "Building dev core apps (log $log)..."
-  if ! node scripts/build-core-apps.mjs </dev/null >> "$log" 2>&1; then
+  if ! ct_in_background node scripts/build-core-apps.mjs </dev/null >> "$log" 2>&1; then
     echo "ERROR: dev core apps build failed; see $log" >&2
     return 1
   fi
@@ -2281,7 +2304,7 @@ build_dev_core_apps() {
 build_dev_frontend() {
   local log="/tmp/codeterm-web-watch${CT_SUFFIX}.log"
   echo "Building dev frontend bundle (log $log)..."
-  if ! CODETERM_FRONTEND_DEV=1 node node_modules/vite/bin/vite.js build </dev/null >> "$log" 2>&1; then
+  if ! CODETERM_FRONTEND_DEV=1 ct_in_background node node_modules/vite/bin/vite.js build </dev/null >> "$log" 2>&1; then
     echo "ERROR: dev frontend bundle build failed; see $log" >&2
     return 1
   fi
@@ -2681,6 +2704,8 @@ case "$CMD" in
     peer_dispatch route "${@:2}"
     ;;
 esac
+
+ct_apply_build_priority "$CMD"
 
 case "$CMD" in
   dev-update-installer|process-probe|dev-link-measure|feature-cycle|embedding-parity|fmt-check|check|check-tests|ci-tests|ci-clippy|ci-cli-tests|release-inputs|release-bundle|release-finalize|release-arm64-compile|release-preflight|release-rust|test|test-one|nextest|verify|worktree-check|build|qa-prep|bootstrap|cli|cli-docs|clean|test:all)

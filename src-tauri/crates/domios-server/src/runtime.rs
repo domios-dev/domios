@@ -83,10 +83,12 @@ pub fn run(
     let ownership_registry = ownership_registry_for(&options, &identity)?;
     let owner = PathOwnership::try_acquire(identity.clone(), &ownership_registry)?;
     let owner = Box::leak(Box::new(owner));
+    crate::boot_log::progress("data ownership acquired");
     let process = process::own()?;
     let provenance = process.provenance()?;
     let resources = options.resources.canonicalize()?;
     let native_inventory = crate::native_inventory::load(&resources)?;
+    crate::boot_log::progress("component inventory loaded");
     let shell = Arc::new(ProcessShell {
         paths: ProcessPaths {
             executable: provenance.executable.clone(),
@@ -175,6 +177,7 @@ pub fn run(
     note(&mut audit, "crash")?;
     codeterm_service_core::crash::record_startup();
     note(&mut audit, "config-credential-hook-state")?;
+    crate::boot_log::progress("startup state recorded");
     let native_events: NativeEventPort = Arc::new(parking_lot::RwLock::new(None));
     let diagnostics_native = native_events.clone();
     let diagnostics_port =
@@ -197,6 +200,7 @@ pub fn run(
     let address = runtime
         .block_on(prepared.listening())
         .map_err(io::Error::other)?;
+    crate::boot_log::progress("API listener ready");
     log::debug!(
         "[boot-operation] API listener health-proven since_process_entry_ms={}",
         boot_started.elapsed().as_millis()
@@ -279,6 +283,7 @@ pub fn run(
         }
     };
     worker_cli.publish();
+    crate::boot_log::progress("worker CLI staged");
     prepared.api.complete("integrity");
     if let Some(server) = &native_server {
         *native_events.write() = Some(server.endpoint());

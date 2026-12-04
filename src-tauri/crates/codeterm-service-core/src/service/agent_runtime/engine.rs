@@ -268,6 +268,8 @@ fn cancel_stop_retry(svc: &ServiceContext, tab: &str) {
     }
 }
 
+pub(in crate::service::agent_runtime) use accounts::ensure_addressed;
+
 pub async fn ensure(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, RuntimeFailure> {
     accounts::ensure(svc, tab, None).await
 }

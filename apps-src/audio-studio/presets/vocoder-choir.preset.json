@@ -1,0 +1,19 @@
+{
+  "name": "Vocoder choir",
+  "engine": "voice",
+  "tags": ["voice", "vocoder", "choir", "chords", "pad"],
+  "notes": "Lush polyphonic vocoder choir voiced for stacked chords with gentle attack, vibrato, and smooth vowel glides.",
+  "params": {
+    "amp.gain": -9,
+    "amp.env": { "a": 0.04, "d": 0.25, "s": 0.82, "r": 0.45, "curve": "exp" },
+    "amp.velocity": 0.7,
+    "voices": 12,
+    "carrier": "saw",
+    "formantShift": 1,
+    "buzz": 0.65,
+    "talkbox": 0.78,
+    "glideMs": 45,
+    "consonant": 0.3,
+    "vibrato": 0.35
+  }
+}

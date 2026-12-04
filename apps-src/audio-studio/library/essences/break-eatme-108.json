@@ -1,0 +1,84 @@
+{
+  "id": "break-eatme-108",
+  "name": "EatMe 108 BPM sliced break",
+  "tags": [
+    "break",
+    "drums",
+    "percussion",
+    "kit"
+  ],
+  "technique": "licensed recording in the native sampler",
+  "knobReferences": [
+    "knob: native:sampler.amp.gain"
+  ],
+  "formulas": [
+    "playback rate = source rate / output rate × 2^((note-root)/12)"
+  ],
+  "why": "An original recorded 108 BPM drum break split into eight two-beat slices mapped from C2; timing is fixed to the recording. See knowledge:genre-palette-gaps and knowledge:capabilities-sampler.",
+  "params": {
+    "amp.gain": {
+      "min": -18,
+      "max": -6,
+      "default": -9,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "sampler",
+    "asset": "genre-palettes/break.wav",
+    "sha256": "2f6c9c2bd6e5505791001d64a81e20f2e29a0c715d223cec25c52be9972aa1f1",
+    "root": 36,
+    "sourceUrl": "https://archive.org/details/108_bpm_breakbeat_to_use",
+    "patch": {
+      "amp.gain": -9
+    },
+    "slices": [
+      {
+        "startSec": 0.0,
+        "endSec": 1.111111
+      },
+      {
+        "startSec": 1.111111,
+        "endSec": 2.222222
+      },
+      {
+        "startSec": 2.222222,
+        "endSec": 3.333333
+      },
+      {
+        "startSec": 3.333333,
+        "endSec": 4.444444
+      },
+      {
+        "startSec": 4.444444,
+        "endSec": 5.555556
+      },
+      {
+        "startSec": 5.555556,
+        "endSec": 6.666667
+      },
+      {
+        "startSec": 6.666667,
+        "endSec": 7.777778
+      },
+      {
+        "startSec": 7.777778,
+        "endSec": 8.888889
+      }
+    ],
+    "author": "EatMe",
+    "licenceUrl": "https://archive.org/metadata/108_bpm_breakbeat_to_use",
+    "licenceChecked": "2026-12-03"
+  },
+  "references": [
+    {
+      "source": "https://archive.org/details/108_bpm_breakbeat_to_use",
+      "note": "Author: EatMe; CC0-1.0; licence verified 2026-12-03 at https://archive.org/metadata/108_bpm_breakbeat_to_use."
+    },
+    {
+      "source": "https://archive.org/metadata/108_bpm_breakbeat_to_use",
+      "note": "Item metadata names EatMe as creator and uploader, identifies the break as published by EatMe, and declares CC0 1.0."
+    }
+  ],
+  "licence": "CC0-1.0"
+}

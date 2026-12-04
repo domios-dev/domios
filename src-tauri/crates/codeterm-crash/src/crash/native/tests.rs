@@ -167,6 +167,7 @@ fn run_child(mode: &str, expected_exit: i32) -> std::path::PathBuf {
         .tempdir()
         .unwrap()
         .keep();
+    let dir = codeterm_paths::remove_at_exit(dir);
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",

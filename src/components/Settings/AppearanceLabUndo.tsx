@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
+import { Undo2 } from "lucide-react";
 import type { AppearanceProposal } from "../../lib/appearance";
 import { APPEARANCE_CHANGED, appearanceError, changeAppearance, readAppearance, type AppearanceTarget } from "../../lib/appearanceClient";
 import { AppearanceAppliedLabel, AppearanceUndoButton } from "./AppearanceLabPanelControls";
 import "./appearance.css";
 import "./appearanceTry.css";
 
-export function AppearanceLabUndo({ peer, disabled }: { peer?: string; disabled?: boolean }) {
+/** `compact` is a single quiet icon button (for Settings, beside the theme picker); the label lives in its tooltip. */
+export function AppearanceLabUndo({ peer, disabled, compact = false }: { peer?: string; disabled?: boolean; compact?: boolean }) {
   const [active, setActive] = useState<AppearanceProposal>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -46,6 +48,13 @@ export function AppearanceLabUndo({ peer, disabled }: { peer?: string; disabled?
     } finally {
       setBusy(false);
     }
+  }
+  const label = `Undo · back to ${active.previous.theme.name}`;
+  if (compact) {
+    return <button type="button" className="ct-settings-icon-btn" aria-label={label} title={error || label}
+      disabled={busy || Boolean(disabled)} onClick={() => void undo()}>
+      <Undo2 size={15} aria-hidden="true" />
+    </button>;
   }
   return <div className="ct-appearance-lab text-[13px]">
     <div className="ct-appearance-try__actions">

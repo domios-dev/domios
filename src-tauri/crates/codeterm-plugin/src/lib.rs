@@ -55,6 +55,7 @@ pub mod provider_version;
 pub mod remote_tasks;
 pub mod rich_to_chat;
 pub mod session_evidence;
+pub mod session_locator;
 pub mod structured_prompt;
 pub mod surfaces;
 pub mod system_plugins;

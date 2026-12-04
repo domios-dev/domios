@@ -7,7 +7,6 @@ import { effectiveWallpaper, wallpaperRenderStyle, wallpaperSummary, wallpaperTh
 import { saveWallpaper } from "../../lib/chatWallpaperClient";
 import { isLightColor } from "../../lib/themeCss";
 import { MachineAppearanceContext, useWallpaperAsset } from "../../lib/useMachineAppearance";
-import { Button } from "../shared/Button";
 import { useSettingsRemoteTarget } from "./useSettingsTarget";
 
 const choices = [
@@ -46,12 +45,10 @@ export function QuickWallpaper({ config, onOpenLab }: { config: AppConfig; onOpe
       setBusy(false);
     }
   };
+  // One settings row like Theme and Font: the tiles are the preview, and the last tile opens the Lab for the rest.
   return <div className="ct-quick-wallpaper">
     <div className="ct-quick-wallpaper__row">
-      <div className="ct-quick-wallpaper__current">
-        <span className="ct-quick-wallpaper__thumb" aria-hidden="true"><span className="ct-chat-wallpaper" style={style(wallpaper, asset?.url)} /></span>
-        <div><strong>Chat wallpaper</strong><small>{wallpaperSummary(theme, wallpaper)}<br />on this machine</small></div>
-      </div>
+      <span className="ct-quick-wallpaper__label" title={wallpaperSummary(theme, wallpaper)}>Wallpaper</span>
       <div role="radiogroup" aria-label="Quick wallpaper" className="ct-quick-wallpaper__choices">
         {choices.map(([pattern, label]) => {
           const checked = active.background.pattern === pattern;
@@ -68,12 +65,13 @@ export function QuickWallpaper({ config, onOpenLab }: { config: AppConfig; onOpe
             {label}
           </label>;
         })}
+        {onOpenLab && <button type="button" className="ct-quick-wallpaper__more" onClick={onOpenLab}
+          title="More patterns, colours, your own file, shadows and roundness in the Lab">
+          <span className="ct-quick-wallpaper__thumb" aria-hidden="true"><FlaskConical size={16} /></span>
+          More
+        </button>}
       </div>
     </div>
     {error && <p role="alert" className="ct-appearance-error">{error}</p>}
-    {onOpenLab && <div className="ct-quick-wallpaper__footer">
-      <small>More patterns, colours, your own file, shadows and roundness live in the Lab.</small>
-      <Button variant="outline" className="gap-1.5" onClick={onOpenLab}><FlaskConical size={15} aria-hidden="true" /> More wallpapers</Button>
-    </div>}
   </div>;
 }

@@ -32,6 +32,7 @@ pub mod launch_profile_setup;
 #[cfg(unix)]
 pub(crate) mod lease;
 mod limit_message;
+pub mod liveness;
 pub mod login;
 pub mod lost_session;
 pub mod model;
@@ -51,6 +52,7 @@ pub mod reset_credits;
 pub mod session_list;
 pub mod thread_history;
 mod transcript;
+mod turn_end;
 pub(crate) mod update;
 pub use projections::latest as projections_latest;
 pub use projections::read_for_tab as read_usage_for_tab;
@@ -88,7 +90,7 @@ pub async fn retry(
     if !requested_for_tab(svc, tab) {
         return Err("Tab has no agent runtime capability".into());
     }
-    let attempt = engine::ensure(svc, tab).await;
+    let attempt = engine::ensure_addressed(svc, tab).await;
     let session = attempt
         .ok()
         .or_else(|| engine::for_tab(tab))

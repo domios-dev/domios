@@ -110,14 +110,15 @@ fn app_state(fixture: &ServiceFixture) -> AppState {
 }
 
 pub(super) struct Fixture {
-    _service: ServiceFixture,
-    pad_data: tempfile::TempDir,
     pub app: Router,
     pub owner: String,
     pub sibling: String,
     pub root: PathBuf,
     rows: Arc<Mutex<HashMap<String, Vec<ChatMsg>>>>,
     pub(super) state: AppState,
+    // Dropped last, in this order: the router and state above hold files open under pad_data.
+    _service: ServiceFixture,
+    pad_data: tempfile::TempDir,
 }
 
 impl Fixture {

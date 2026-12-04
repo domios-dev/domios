@@ -29,7 +29,7 @@ it("shows None when the selected peer has no wallpaper and the local machine has
     ));
     const choice = host.querySelector('[role="radiogroup"] input:checked');
     expect(choice?.getAttribute("aria-label")).toBe("None");
-    expect(host.textContent).toContain("None · plain background");
+    expect(host.querySelector('[title="None · plain background"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

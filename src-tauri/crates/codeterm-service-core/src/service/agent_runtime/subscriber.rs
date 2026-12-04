@@ -242,9 +242,16 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             })
             .await;
             if will_recover {
+                // An always-on Tab has one restart policy for every unexpected stop.
+                let always_on = svc
+                    .mux
+                    .read()
+                    .get_tab(&expired.tab_id)
+                    .is_some_and(super::liveness::always_on);
                 let transient = client_failure
                     .filter(engine::recovery::transient)
-                    .or_else(|| engine::recovery::transient(&reason).then_some(reason.clone()));
+                    .or_else(|| engine::recovery::transient(&reason).then_some(reason.clone()))
+                    .filter(|_| !always_on);
                 if let Some(reason) = transient {
                     session.state.lock().degrade(epoch, &reason);
                     engine::publish(&svc, &expired.tab_id, &session);
@@ -259,16 +266,19 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                             exit_handling,
                         );
                     }
-                } else if !matches!(
-                    observed.as_ref().unwrap_or(&reason),
-                    RuntimeFailure::SignInRequired
-                        | RuntimeFailure::ConversationMissing
-                        | RuntimeFailure::SessionLoadRefused(_)
-                        | RuntimeFailure::ModelUnavailable { .. }
-                        | RuntimeFailure::Refused(_)
-                        | RuntimeFailure::SpawnFailed { .. }
-                        | RuntimeFailure::WrittenAwaitingEvidence
-                ) {
+                } else if !crate::crash::shutdown::is_shutting_down()
+                    && !crate::multiplexer::state::is_shutdown_failure(&reason.to_string())
+                    && !matches!(
+                        observed.as_ref().unwrap_or(&reason),
+                        RuntimeFailure::SignInRequired
+                            | RuntimeFailure::ConversationMissing
+                            | RuntimeFailure::SessionLoadRefused(_)
+                            | RuntimeFailure::ModelUnavailable { .. }
+                            | RuntimeFailure::Refused(_)
+                            | RuntimeFailure::SpawnFailed { .. }
+                            | RuntimeFailure::WrittenAwaitingEvidence
+                    )
+                {
                     svc.recover_interrupted_chatbackend(
                         &expired.tab_id,
                         &expired.binding_nonce,

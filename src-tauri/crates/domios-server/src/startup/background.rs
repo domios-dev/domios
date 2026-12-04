@@ -28,6 +28,8 @@ pub(crate) fn start_background_tasks(
             let _ = codeterm_service_core::async_runtime::spawn_blocking(move || {
                 let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
                 service.expire_notifications(now);
+                // The immediate first tick is the start-up sweep.
+                service.sweep_agent_pads();
             })
             .await;
         }

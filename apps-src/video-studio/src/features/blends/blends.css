@@ -1,0 +1,704 @@
+/* ============================================================================
+ * M8 Blends, Compare Wipe/Side-by-Side, Reveal Popover & A/B Takes Viewer
+ * ============================================================================
+ * Strictly consumes --ct-* / --vs-* tokens. Zero hex colors in chrome,
+ * zero ALL CAPS, type floor >= 11px, calm neutral surfaces, Tabler 1.75 stroke.
+ */
+
+/* Preview View & Compare Controls Strip (inside Viewport Header or Preview bar) */
+.vs-preview-compare-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-titlebar-bg, var(--vs-titlebar-bg));
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.vs-preview-compare-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.vs-preview-compare-label {
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+}
+
+/* Wipe Split Overlay & Draggable Handle */
+.vs-wipe-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.vs-wipe-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  cursor: ew-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.vs-wipe-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--ct-accent, var(--vs-accent));
+}
+
+.vs-wipe-handle {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--ct-accent, var(--vs-accent));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-fg, var(--vs-fg));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--vs-shadow);
+}
+
+.vs-wipe-badge {
+  position: absolute;
+  top: 8px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ct-bg-elev, var(--vs-surface-elevated)) 92%, transparent);
+  border: 1px solid var(--ct-border-default, var(--vs-border-default));
+  color: var(--ct-fg, var(--vs-fg));
+  font-size: 11px;
+  font-weight: 500;
+  pointer-events: none;
+  z-index: 26;
+}
+
+.vs-wipe-badge-left {
+  left: 8px;
+}
+
+.vs-wipe-badge-right {
+  right: 8px;
+}
+
+/* Side-by-Side Synced Compare Layout */
+.vs-sbs-container {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-items: center;
+}
+
+.vs-sbs-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.vs-sbs-pane-label {
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  align-self: flex-start;
+}
+
+/* Normalised Depth Legend (Near — Far, strictly hidden in ?mode=capture) */
+.vs-depth-legend {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 28;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-fg, var(--vs-fg));
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.vs-depth-legend-bar {
+  width: 56px;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--ct-fg, var(--vs-fg)) 0%,
+    var(--ct-muted, var(--vs-muted)) 50%,
+    var(--ct-bg, var(--vs-bg)) 100%
+  );
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+}
+
+/* Diagonal Reveal Popover (240px calm popover matching cut-transition popover) */
+.vs-reveal-popover {
+  position: fixed;
+  z-index: 70;
+  width: 240px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-fg, var(--vs-fg));
+  box-shadow: var(--vs-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.vs-reveal-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vs-reveal-popover-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-reveal-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.vs-reveal-popover-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+/* Generic 3-Pane A/B Takes Compare Modal */
+.vs-takes-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--vs-sheet-scrim);
+}
+
+.vs-takes-modal {
+  width: min(1180px, 100%);
+  max-height: min(820px, 100%);
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-fg, var(--vs-fg));
+  box-shadow: var(--vs-shadow);
+  overflow: hidden;
+}
+
+.vs-takes-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 44px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-titlebar-bg, var(--vs-titlebar-bg));
+  flex-shrink: 0;
+}
+
+.vs-takes-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vs-takes-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-takes-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vs-takes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  padding: 14px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.vs-take-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  min-width: 0;
+}
+
+.vs-take-pane.is-active {
+  border-color: var(--ct-accent, var(--vs-accent));
+  background: var(--ct-bg-selected, var(--vs-surface-selected));
+}
+
+.vs-take-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--vs-stage-backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vs-take-viewport video,
+.vs-take-viewport img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.vs-take-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vs-take-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-take-subline {
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Timeline Cross-Track Effect Regions: Ruler-Band Auto-Width Chips & Gap Seam Hit Targets */
+.vs-blend-brackets-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 11;
+  overflow: hidden;
+}
+
+.vs-effect-ruler-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 13;
+  overflow: hidden;
+}
+
+.vs-effect-ruler-chip {
+  position: absolute;
+  top: 2px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--ct-accent, var(--vs-accent));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  width: max-content;
+  max-width: none;
+  overflow: visible;
+  cursor: pointer;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition:
+    background var(--vs-duration-fast) var(--vs-ease-decel),
+    border-color var(--vs-duration-fast) var(--vs-ease-decel),
+    box-shadow var(--vs-duration-fast) var(--vs-ease-decel);
+}
+
+.vs-effect-ruler-chip:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+}
+
+.vs-effect-ruler-chip.is-selected {
+  background: var(--ct-bg-selected, var(--vs-surface-selected));
+  border-color: var(--ct-accent, var(--vs-accent));
+  box-shadow: 0 0 0 1px var(--ct-accent, var(--vs-accent));
+}
+
+.vs-effect-seam-hit {
+  position: absolute;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.vs-effect-seam-hit:focus-visible {
+  outline: 1px solid var(--ct-accent, var(--vs-accent));
+  outline-offset: 0;
+}
+
+/* Calm Timeline Shot Slot Overrides (Distinct Unrendered Sockets vs Rendered Takes; Hold never tints red/pink) */
+.vs-slot-overlays-layer .vs-slot-card.is-unrendered-socket,
+.vs-slot-overlays-layer .vs-slot-card.is-unrendered-socket.is-hold {
+  background-color: var(--ct-bg-elev, var(--vs-surface-elevated));
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0,
+    transparent 6px,
+    color-mix(in srgb, var(--ct-fg, var(--vs-fg)) 6%, transparent) 6px,
+    color-mix(in srgb, var(--ct-fg, var(--vs-fg)) 6%, transparent) 8px
+  );
+  border-color: var(--ct-border-default, var(--vs-border-default));
+}
+
+.vs-slot-overlays-layer .vs-slot-card.is-ready-take,
+.vs-slot-overlays-layer .vs-slot-card.is-ready-take.is-hold {
+  background-color: var(--slot-track-fill, var(--vs-track-video-fill));
+  background-image: none;
+  border-color: var(--slot-track-stroke, var(--vs-track-video));
+  box-shadow: inset 0 3px 0 0 var(--slot-track-stroke, var(--vs-track-video));
+}
+
+.vs-slot-overlays-layer .vs-slot-card.is-hold:not(.is-unrendered-socket):not(.is-ready-take) {
+  background-color: var(--slot-track-fill, var(--vs-track-video-fill));
+  background-image: none;
+  border-color: var(--slot-track-stroke, var(--vs-track-video));
+}
+
+.vs-slot-overlays-layer .vs-slot-card.is-unrendered-socket.is-selected,
+.vs-slot-overlays-layer .vs-slot-card.is-unrendered-socket.is-hold.is-selected,
+.vs-slot-overlays-layer .vs-slot-card.is-hold.is-selected,
+.vs-slot-overlays-layer .vs-slot-card.is-selected {
+  border-color: var(--ct-accent, var(--vs-accent));
+  box-shadow: 0 0 0 2px var(--ct-bg, var(--vs-bg));
+  outline: 2px solid var(--ct-accent, var(--vs-accent));
+  outline-offset: 2px;
+  z-index: 2;
+}
+
+.vs-slot-overlays-layer .vs-slot-card.is-ready-take.is-selected,
+.vs-slot-overlays-layer .vs-slot-card.is-ready-take.is-hold.is-selected {
+  border-color: var(--slot-track-stroke, var(--vs-track-video));
+  box-shadow:
+    inset 0 3px 0 0 var(--slot-track-stroke, var(--vs-track-video)),
+    0 0 0 2px var(--ct-bg, var(--vs-bg));
+  outline: 2px solid var(--ct-accent, var(--vs-accent));
+  outline-offset: 2px;
+  z-index: 2;
+}
+
+.vs-slot-take-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--ct-border-default, var(--vs-border-default)) 85%, transparent);
+  background: color-mix(in srgb, var(--ct-bg, var(--vs-bg)) 74%, transparent);
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vs-slot-meta-sep {
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.vs-slot-overlays-layer .vs-slot-gate-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+}
+
+.vs-slot-overlays-layer .vs-slot-gate-chip.is-ok,
+.vs-slot-overlays-layer .vs-slot-gate-chip.is-pass {
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-slot-overlays-layer .vs-slot-gate-chip.is-err,
+.vs-slot-overlays-layer .vs-slot-gate-chip.is-fail {
+  color: var(--ct-err, var(--vs-err));
+}
+
+.vs-slot-overlays-layer .vs-slot-gate-chip.is-warn,
+.vs-slot-overlays-layer .vs-slot-gate-chip.is-pending {
+  color: var(--ct-warn, var(--vs-warn));
+}
+
+.vs-slot-gate-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: currentColor;
+}
+
+:root[data-theme="light"] .vs-slot-overlays-layer .vs-slot-gate-chip.is-warn,
+:root[data-ct-theme="light"] .vs-slot-overlays-layer .vs-slot-gate-chip.is-warn,
+:root[data-theme="light"] .vs-slot-overlays-layer .vs-slot-gate-chip.is-pending,
+:root[data-ct-theme="light"] .vs-slot-overlays-layer .vs-slot-gate-chip.is-pending {
+  color: color-mix(in srgb, var(--ct-warn, #b45309) 55%, var(--ct-fg, #0f172a));
+}
+
+:root[data-theme="light"] .vs-slot-overlays-layer .vs-slot-gate-chip.is-err,
+:root[data-ct-theme="light"] .vs-slot-overlays-layer .vs-slot-gate-chip.is-err,
+:root[data-theme="light"] .vs-slot-overlays-layer .vs-slot-gate-chip.is-fail,
+:root[data-ct-theme="light"] .vs-slot-overlays-layer .vs-slot-gate-chip.is-fail {
+  color: color-mix(in srgb, var(--ct-err, #dc2626) 82%, var(--ct-fg, #0f172a));
+}
+
+/* Cut Transition Popover: Intentional 3+2 Type Grid & Single-Row Direction Grid */
+.vs-cut-type-grid.vs-cut-type-grid-3x2 {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.vs-cut-type-grid.vs-cut-type-grid-3x2 .vs-cut-seg-btn {
+  min-width: 0;
+  grid-column: span 2;
+  padding: 0 6px;
+}
+
+.vs-cut-type-grid.vs-cut-type-grid-3x2 .vs-cut-seg-btn:nth-child(4),
+.vs-cut-type-grid.vs-cut-type-grid-3x2 .vs-cut-seg-btn:nth-child(5) {
+  grid-column: span 3;
+}
+
+.vs-cut-type-grid.vs-cut-dir-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.vs-cut-type-grid.vs-cut-dir-grid .vs-cut-seg-btn {
+  min-width: 0;
+  padding: 0 4px;
+}
+
+/* Audio Clip Top Header Strip Alignment for Linked Audio Labels */
+.vs-linked-audio-content.is-audio-header {
+  height: 20px;
+  padding: 3px 24px 0 8px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+/* Beat-Snapped Music Drop Marker (draggable owner op: set_drop) */
+.vs-drop-marker-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+  overflow: hidden;
+}
+
+.vs-drop-marker-btn {
+  position: absolute;
+  pointer-events: auto;
+  cursor: ew-resize;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+}
+
+.vs-drop-marker-pill {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--ct-accent, var(--vs-accent));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-fg, var(--vs-fg));
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.vs-drop-marker-stem {
+  width: 1px;
+  flex: 1;
+  background: var(--ct-accent, var(--vs-accent));
+}
+
+/* Track Header Curves Icon Toggle */
+.vs-curves-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.vs-curves-btn:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-curves-btn.is-active {
+  background: var(--ct-bg-selected, var(--vs-surface-selected));
+  border-color: var(--ct-accent, var(--vs-accent));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+/* Library Drag-Over Ghost Timecode Chip */
+.vs-drop-ghost-chip {
+  position: absolute;
+  z-index: 22;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--ct-accent, var(--vs-accent));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  box-shadow: var(--vs-shadow);
+}
+
+/* Calm Music Lock Refusal Block inside ExportDialog */
+.vs-music-lock-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  color: var(--ct-fg, var(--vs-fg));
+  font-size: 12px;
+}
+
+.vs-music-lock-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.vs-music-lock-diff-col {
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg, var(--vs-bg));
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vs-music-lock-diff-col-title {
+  font-family: var(--ct-font-ui, var(--vs-font-ui));
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+  margin-bottom: 4px;
+}
+
+/* Audio Verified Calm Line in ExportDialog */
+.vs-audio-verified-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg, var(--vs-bg));
+  font-size: 12px;
+  color: var(--ct-fg, var(--vs-fg));
+}

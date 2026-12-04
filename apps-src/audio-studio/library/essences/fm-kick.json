@@ -1,0 +1,98 @@
+{
+  "id": "fm-kick",
+  "name": "FM kick",
+  "tags": [
+    "percussion",
+    "kick",
+    "bass"
+  ],
+  "technique": "FM transient with noise",
+  "knobReferences": ["knob: native:fm.amp.env", "knob: native:fm.amp.gain", "knob: native:fm.amp.velocity", "knob: native:fm.filter.cutoff", "knob: native:fm.filter.env", "knob: native:fm.filter.env_amount", "knob: native:fm.filter.q", "knob: native:fm.filter.type", "knob: native:fm.fm.algorithm", "knob: native:fm.noise.band", "knob: native:fm.noise.color", "knob: native:fm.noise.env", "knob: native:fm.noise.level", "knob: native:fm.op1.env", "knob: native:fm.op1.level", "knob: native:fm.op1.ratio", "knob: native:fm.op2.env", "knob: native:fm.op2.feedback", "knob: native:fm.op2.level", "knob: native:fm.op2.ratio", "knob: native:fm.op3.env", "knob: native:fm.op3.feedback", "knob: native:fm.op3.level", "knob: native:fm.op3.ratio", "knob: native:fm.op4.level"],
+  "formulas": [
+    "s(t) = A(t) sin(2πfct + I(t) sin(2πfmt)) + n(t)"
+  ],
+  "why": "A brief FM transient and decaying low carrier form a compact impact.",
+  "params": {
+    "op2.level": {
+      "min": 0.5,
+      "max": 1,
+      "default": 1.0
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "fm",
+    "patch": {
+      "amp.gain": -10,
+      "amp.env": {
+        "a": 0.001,
+        "d": 0.17,
+        "s": 0.0,
+        "r": 0.03,
+        "curve": "exp"
+      },
+      "amp.velocity": 0.7,
+      "fm.algorithm": "2>1 3>1",
+      "op1.ratio": 1.0,
+      "op1.level": 1.0,
+      "op1.env": {
+        "a": 0.001,
+        "d": 0.15,
+        "s": 0.0,
+        "r": 0.03,
+        "curve": "exp"
+      },
+      "op2.ratio": 0.65,
+      "op2.level": 1.0,
+      "op2.env": {
+        "a": 0.0005,
+        "d": 0.075,
+        "s": 0.0,
+        "r": 0.015,
+        "curve": "exp"
+      },
+      "op2.feedback": 0.35,
+      "op3.ratio": 4.2,
+      "op3.level": 0.95,
+      "op3.env": {
+        "a": 0.0005,
+        "d": 0.018,
+        "s": 0.0,
+        "r": 0.006,
+        "curve": "exp"
+      },
+      "op3.feedback": 0.6,
+      "op4.level": 0,
+      "noise.level": 0.9,
+      "noise.color": "brown",
+      "noise.band": {
+        "lo": 45,
+        "hi": 2400
+      },
+      "noise.env": {
+        "a": 0.0005,
+        "d": 0.05,
+        "s": 0.0,
+        "r": 0.015,
+        "curve": "exp"
+      },
+      "filter.type": "lowpass",
+      "filter.cutoff": 550,
+      "filter.q": 1.1,
+      "filter.env": {
+        "a": 0.0005,
+        "d": 0.03,
+        "s": 0.0,
+        "r": 0.01,
+        "curve": "exp"
+      },
+      "filter.env_amount": 42
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}

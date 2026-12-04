@@ -1,0 +1,249 @@
+/* ============================================================================
+ * HTML Overlay Layer Host & Declared Parameter Controls
+ * ============================================================================
+ * Strictly consumes --ct-* / --vs-* tokens. Zero hex colors in chrome,
+ * zero ALL CAPS, type floor >= 11px, sans labels left, mono values right.
+ */
+
+.vs-overlay-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.vs-overlay-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: transparent;
+  pointer-events: none;
+}
+
+/* Right-Panel Declared Params Section */
+.vs-overlay-params {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vs-overlay-param-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vs-overlay-param-group + .vs-overlay-param-group {
+  padding-top: 8px;
+  border-top: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+}
+
+.vs-overlay-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  line-height: 1.3;
+}
+
+.vs-overlay-param-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 44%) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.vs-overlay-param-row.is-stacked {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.vs-overlay-param-label-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+  min-width: 0;
+}
+
+.vs-overlay-param-label {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  min-width: 0;
+  word-break: break-word;
+}
+
+.vs-overlay-param-changed {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ct-muted, var(--vs-muted));
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vs-overlay-param-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vs-overlay-color-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.vs-overlay-color-swatch-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--ct-input-border, var(--vs-input-border));
+  cursor: pointer;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: border-color var(--vs-duration-fast) var(--vs-ease-decel);
+}
+
+.vs-overlay-color-swatch-btn:hover:not(.is-disabled) {
+  border-color: var(--ct-accent, var(--vs-accent));
+}
+
+.vs-overlay-color-swatch-btn:focus-within {
+  outline: 2px solid var(--ct-accent, var(--vs-accent));
+  outline-offset: 2px;
+}
+
+.vs-overlay-color-swatch-btn.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.vs-overlay-color-native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.vs-overlay-color-hex {
+  height: 26px;
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+.vs-overlay-number-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.vs-overlay-number-slider {
+  flex: 1;
+  min-width: 40px;
+  cursor: pointer;
+}
+
+.vs-overlay-number-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.vs-overlay-number-input {
+  width: 58px;
+  height: 26px;
+  padding: 0 6px;
+  text-align: right;
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+.vs-overlay-unit {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+}
+
+.vs-overlay-bool-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg, var(--vs-bg));
+}
+
+.vs-overlay-bool-btn {
+  height: 20px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vs-overlay-bool-btn:hover {
+  color: var(--ct-fg, var(--vs-fg));
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+}
+
+.vs-overlay-bool-btn[aria-pressed="true"] {
+  background: var(--ct-bg-selected, var(--vs-surface-selected));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-overlay-pos-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.vs-overlay-pos-xy {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.vs-overlay-pos-axis {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vs-overlay-pos-axis-label {
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  flex-shrink: 0;
+}

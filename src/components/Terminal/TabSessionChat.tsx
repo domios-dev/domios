@@ -1,4 +1,4 @@
-import { createChatErrorNotice } from "./chatErrorNotice";
+import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { useProviderPromptLifecycle } from "./useProviderPromptLifecycle";
 import { tabActivity } from "../../lib/tabActivity";
@@ -19,10 +19,11 @@ import { heldMessagesForLaunch } from "./chatSetupModel";
 import { useSessionIntent } from "./useComposerPresentation";
 import { ChatTranscriptNotices } from "./ChatTranscriptNotices";
 import { useRemoteChatNotice } from "./useRemoteChatNotice";
-import { signInPlacement } from "./RuntimeLoginActions";
+import { runtimeSignInRequired } from "./RuntimeLoginActions";
+import { RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
+import { ChatTabRecovery } from "./ChatTabRecovery";
 import { AccountRuntimeLoginActions } from "./AccountRuntimeLoginActions";
 import { AccountTransitionActions } from "./AccountTransitionActions";
-import { ComposerIssuesProvider } from "./ComposerIssuesContext";
 import { runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation } from "../../lib/agentRuntimeState";
 import { useAgentRuntimeState } from "./useAgentRuntimeState";
 import { liveRuntimePrompt, manualPendingPrompt, promptMessagePart, promptResponseArgs } from "../../lib/promptAnswers";
@@ -111,14 +112,12 @@ import { useMeshPeerNameResolver } from "./useMeshPeerNameResolver";
 import { useOutboundReportRows } from "./useOutboundReportRows";
 import { readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
 import { chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, placeChatRails, setupFlowsInLog } from "./chatBodyVisibility";
-import { lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
+import { chatSessionId, lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
 import { firstTurnLocalSends, isLocalSendRow, sendsOfCurrentAttempt } from "./firstTurnLocalRows";
-import { TabRecoveryAction } from "./TabRecoveryAction";
 import { dockedTabFailure, type RestoreStageView } from "../../lib/restoreStageView";
 import { messageTimeMs, normalizeEpochMs } from "./outboundReportPlacement";
 import { useChatMessageReveal } from "./useChatMessageReveal";
 import { useSessionBindingSurface } from "./useSessionBindingSurface";
-import { SessionBindingRecoveryForm } from "./SessionBindingRecoveryForm";
 import { BlueprintChatCards } from "./BlueprintChatCards";
 import { ChatEmptyState } from "./GeneralExistingSessionsCard";
 import { useTabChatBlockHost } from "./pinnedBlocks";
@@ -167,14 +166,14 @@ const CHAT_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 export const TabSessionChat = memo(function TabSessionChat(props: Props) {
   return parseCompositeTabId(props.tabId)
     ? <RemoteTabSessionChat {...props} />
-    : <ComposerIssuesProvider key={props.tabId}><TabSessionChatBody {...props} /></ComposerIssuesProvider>;
+    : <RecoveryScope key={props.tabId}><TabSessionChatBody {...props} /></RecoveryScope>;
 });
 
 function RemoteTabSessionChat(props: Props) {
   const tabSelector = useLatestCallback((state: Parameters<typeof selectTab>[0]) => selectTab(state, props.tabId), [props.tabId]);
   const tab = useMuxSelector(tabSelector, tabFieldsEqual);
   const connection = useRemoteViewerConnection(props.tabId, tab);
-  return <ComposerIssuesProvider key={props.tabId}><TabSessionChatBody {...props} remoteConnection={connection} /></ComposerIssuesProvider>;
+  return <RecoveryScope key={props.tabId}><TabSessionChatBody {...props} remoteConnection={connection} /></RecoveryScope>;
 }
 
 function TabSessionChatBody({
@@ -237,7 +236,7 @@ function TabSessionChatBody({
   const shellSessionModel = useShellSessionModel(tab);
   const tabModel = tab?.agent_session_model ?? shellSessionModel;
   const workingModelBadge = formatModelBadge(tab ? statusLineModelName(tab, shellSessionModel) : tabModel ?? "Unknown model");
-  const agentSessionId = tab?.agent_session_id ?? null;
+  const agentSessionId = chatSessionId(tab);
   const runtime = useAgentRuntimeState(tabId, tab?.session_binding_nonce ?? null, tab?.agent_runtime_state, tab?.agent_runtime_questions);
   const currentPtyId = tab?.pty_id ?? null;
   const agentActivity = useTabActivity(tabId);
@@ -262,7 +261,8 @@ function TabSessionChatBody({
   const resolvePeerName = useMeshPeerNameResolver(isActive);
   const resolvePluginName = usePluginDisplayNameResolver();
 
-  const composerErrorNotice = useMemo(() => createChatErrorNotice(tabId, { upsertToast, dismissToast }), [tabId, upsertToast, dismissToast]);
+  const [composerError, setComposerError] = useState<ChatErrorIssue | null>(null);
+  const composerErrorNotice = useMemo(() => createChatErrorNotice(tabId, { upsertToast, dismissToast, report: setComposerError }), [tabId, upsertToast, dismissToast]);
   const showComposerError = composerErrorNotice.show;
 
   const hostAccountRows=useMemo(()=>accountNoticeRows(tab?.account?.notices ?? [],tab?.agent_type,agentSessionId),[tab?.account?.notices,tab?.agent_type,agentSessionId]);
@@ -369,8 +369,7 @@ function TabSessionChatBody({
   const sessionIntent = useSessionIntent(allMessages);
   const showRemoteState = Boolean(remoteChat.state && !tabLock.locked);
   const queueEditable = showChatComposer && !readOnly && !showRemoteState;
-  const signIn = showRemoteState ? null : signInPlacement(runtime.state, hasTranscript);
-  const signInState = signIn ? runtime.state : null;
+  const signInState = !showRemoteState && runtimeSignInRequired(runtime.state) ? runtime.state : null;
   const launchedFailure = dockedTabFailure(tab && { ...tab, agent_runtime_state: runtime.state ?? undefined });
   const runtimeFailed = runtime.state?.state === "unloaded" || runtime.state?.state === "degraded";
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
@@ -477,7 +476,6 @@ function TabSessionChatBody({
   }, [followSentMessage]);
 
   const [answeredInteractiveIds, setAnsweredInteractiveIds] = useState<Set<string>>(new Set());
-  const [bindingRecoveryOpen, setBindingRecoveryOpen] = useState(false);
   const [pendingThreadRevertTurn, setPendingThreadRevertTurn] = useState<string | null>(null);
   const [contextSlot, setContextSlot] = useState<HTMLDivElement | null>(null);
   const [answeredPromptQuestion, setAnsweredPromptQuestion] = useState<string | null>(null);
@@ -487,9 +485,6 @@ function TabSessionChatBody({
     try { await invoke("agent_runtime_thread_history", { tabId, request: { action, turnId, confirmed, binding: { threadId, bindingNonce, epoch } } }); }
     catch (error) { showComposerError(error instanceof Error ? error.message : String(error)); }
   }, [runtime.state?.epoch, showComposerError, tab?.agent_session_id, tab?.session_binding_nonce, tabId]);
-  useEffect(() => {
-    if (!sessionBindingSurface.showRecoveryAction) setBindingRecoveryOpen(false);
-  }, [sessionBindingSurface.showRecoveryAction]);
   const dockPrompt = useMemo(() => mergeRuntimePromptDetail(runtimePrompt, runtime.state?.pendingPromptDetail), [runtimePrompt, runtime.state?.pendingPromptDetail]);
   const promptPart = dockPrompt ? null : promptMessagePart(descriptor, pendingPrompt, answeredPromptQuestion, runtimePrompt);
 
@@ -925,12 +920,34 @@ function TabSessionChatBody({
           lock={tabLock}
           inLog={setupInLog}
         />);
-  const centeredNotice = renderedEnrichedMessages.length === 0 && outboundReports.length === 0 && !promptPart;
   const showEmptyState = !showRemoteState && !runtimeUnavailable && !launchedFailure && !restoreLoadRefused && setupView.kind === "none"
     && !chatLoading
     && renderedEnrichedMessages.length === 0
     && outboundReports.length === 0
     && !promptPart;
+
+  // With a composer card, the live status sits in its toolbar (dots and what the agent is doing); without one it
+  // keeps its own row above the bubble, where it also carries the agent's identity and Stop.
+  const composerStatus = <AgentStateIndicator
+    tab={tab}
+    activity={composerActivity}
+    activeTool={activeComposerTool}
+    runtimeState={runtime.state}
+    suppressLastTurn={sendFeedback.unsettled}
+    showActivity={!showRemoteState && setupView.kind === "none" && !chatLoading}
+    channelLoadingLabel={chatChannelLoadingRow(chatLoading, setupView, snapshotReady, hasHeldWindow) === "model"
+      ? `${provider?.displayName ?? tabProvider} loading chat` : undefined}
+    providerName={provider?.displayName ?? tabProvider}
+    identityLabel={identityLabel}
+    identityElsewhere={showChatComposer}
+    model={workingModelBadge}
+    reasoningEffort={tab?.reasoning_effort_identity}
+    className="ct-composer-lane mx-auto w-full"
+    onStop={canInterrupt && !showChatComposer ? handleStopAgent : undefined}
+    onCancel={effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent}
+    onOpenTerminal={effectiveChatBackend ? undefined : onOpenTerminalFallback}
+    renderIdentity={tab ? (label) => <TabStatusLineModelPicker tab={tab} label={label} /> : undefined}
+  />;
 
   return (
     <ChatHighlightBudgetProvider>
@@ -961,12 +978,6 @@ function TabSessionChatBody({
       {webDragOver && <ChatAttachmentDropOverlay />}
       <ChatWallpaperBackdrop active={isActive} />
       <div className="relative flex-1 min-h-0">
-      {signInState && signIn === "center" && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center overflow-y-auto p-4" data-testid="chat-sign-in">
-          <AccountRuntimeLoginActions tab={tab} key={`${tabId}:${signInState.epoch}`} variant="center" tabId={tabId} state={signInState}
-            iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />
-        </div>
-      )}
       <CompactToolRowsProvider surfaceRef={scrollRef}>
       <div
         ref={scrollRef}
@@ -981,8 +992,7 @@ function TabSessionChatBody({
         aria-label="Conversation"
         aria-live="polite"
       >
-        <div className={centeredNotice && (showRemoteState || runtimeUnavailable || launchedFailure) ? "flex min-h-full flex-col justify-center" : undefined}
-          style={{ paddingBottom: floatingBottomInset }}>
+        <div style={{ paddingBottom: floatingBottomInset }}>
         {touchMode && (
           <div
             aria-hidden="true"
@@ -1054,15 +1064,10 @@ function TabSessionChatBody({
         </ChatMessageRow>}
         {isActive && reportPlacement.trailing.map(renderOutboundReport)}
         {isActive && askPlacement.trailing.map(renderAsk)}
-        {unownedHeld > 0 && <p role="status" data-testid="chat-unowned-held" className="py-1 text-center text-xs text-[var(--ct-muted-fg)]">
-          {unownedHeld} {unownedHeld === 1 ? "message" : "messages"} from another window held for this agent.
-        </p>}
         {!tabLock.locked && !signInState && <ChatTranscriptNotices tab={tab} workspaceId={workspaceId} remote={remoteChat}
           retrySend={retryChatDelivery} retryAttachment={retryAttachment} attaching={recovering || (loading && attachmentState === "attaching")}
           runtime={runtime} launchedFailure={launchedFailure} starting={!snapshotReady || bootSetupView.kind === "starting"}
           showRuntime={!restoreLoadRefused && setupView.kind !== "attach_failed" && setupView.kind !== "launch_failed"} />}
-        {signInState && signIn === "inline" && <AccountRuntimeLoginActions tab={tab} key={`${tabId}:${signInState.epoch}`} variant="inline" tabId={tabId} state={signInState}
-          iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
         <PtyChatReceipt tabId={tabId} visible={setupView.kind === "none"} />
         <PtyChatMidSessionCard tab={tab} providerName={provider?.displayName ?? "The agent"} onOpenTerminal={effectiveChatBackend ? undefined : (ptyActions?.onOpenTerminalView ?? onOpenTerminalFallback)} />
         {setupInLog && setupState}
@@ -1080,7 +1085,7 @@ function TabSessionChatBody({
         onClear={messageSelection.clear}
       />
       {(showScrollDown || newerMessageCount > 0) && (
-        <div className="absolute right-4 z-30" style={{ bottom: floatingBottomInset + 16, pointerEvents: "none" }}>
+        <div className="absolute right-4 z-30" style={{ bottom: `calc(${floatingBottomInset + 10}px - var(--ct-composer-above, 0px))`, pointerEvents: "none" }}>
         <ScrollToLatestButton
           testId="chat-scroll-bottom"
           gestureOwned={gestureOwned}
@@ -1091,8 +1096,17 @@ function TabSessionChatBody({
         </div>
       )}
       </div>
+      {signInState && !tabLock.locked && <AccountRuntimeLoginActions tab={tab} key={`${tabId}:${signInState.epoch}`} variant="dock" tabId={tabId} state={signInState}
+        iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
+      {tab && !signInState && <AccountTransitionActions tab={tab} />}
+      <ChatTabRecovery tabId={tabId} tab={tab} activity={composerActivity} restartable={!showRemoteState && (!readOnly || isConciergeTab(tab)) && !launchedFailure}
+        composerError={composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}
+        bindingSessionId={sessionBindingSurface.rebindSessionId} heldElsewhere={unownedHeld} lastMessage={allMessages[allMessages.length - 1]} />
+      {uploadStatus}
+      <RecoveryDock />
       <ComposerBackgroundWorkProvider tabId={tabId} messages={allMessages}>
-      <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={agentActivity.active || agentActivity.kind === "waiting-on-user"}>
+      <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={agentActivity.active || agentActivity.kind === "waiting-on-user"}
+        above={(isWatcherTab && watcherSpec) || showChatComposer ? undefined : <div className="ct-composer-status w-full">{composerStatus}</div>}>
         {remoteChatReconnecting && !remoteChat.state && <span className="sr-only" role="status" aria-live="polite">Reconnecting</span>}
       {isWatcherTab && watcherSpec ? (
         <WatcherReadOnlyBar
@@ -1108,43 +1122,9 @@ function TabSessionChatBody({
           </div>
         )}
       </div>
-      <div className="ct-composer-status w-full">
-        <AgentStateIndicator
-          tab={tab}
-          activity={composerActivity}
-          activeTool={activeComposerTool}
-          runtimeState={runtime.state}
-          suppressLastTurn={sendFeedback.unsettled}
-          showActivity={!showRemoteState && setupView.kind === "none" && !chatLoading}
-          channelLoadingLabel={chatChannelLoadingRow(chatLoading, setupView, snapshotReady, hasHeldWindow) === "model"
-            ? `${provider?.displayName ?? tabProvider} loading chat` : undefined}
-          providerName={provider?.displayName ?? tabProvider}
-          identityLabel={identityLabel}
-          identityElsewhere={showChatComposer}
-          model={workingModelBadge}
-          reasoningEffort={tab?.reasoning_effort_identity}
-          className="ct-composer-lane mx-auto w-full"
-          onStop={canInterrupt && !showChatComposer ? handleStopAgent : undefined}
-          onCancel={effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent}
-          onOpenTerminal={effectiveChatBackend ? undefined : onOpenTerminalFallback}
-          onRebind={sessionBindingSurface.showRecoveryAction
-            ? () => setBindingRecoveryOpen(true)
-            : undefined}
-          renderIdentity={tab ? (label) => <TabStatusLineModelPicker tab={tab} label={label} /> : undefined}
-          recovery={showRemoteState || (readOnly && !isConciergeTab(tab)) || launchedFailure ? undefined : <TabRecoveryAction tabId={tabId} onError={showComposerError} />}
-        />
-        {bindingRecoveryOpen && (
-          <SessionBindingRecoveryForm
-            tabId={tabId}
-            suggestedSessionId={sessionBindingSurface.rebindSessionId}
-            onClose={() => setBindingRecoveryOpen(false)}
-          />
-        )}
-      </div>
       {deliveryPlansSink}
       {tab?.managed && <ManagedTabBar managed={tab.managed} activity={agentActivity} onStop={handleStopAgent} />}
       {inputStatus && <div className="ct-composer-lane mx-auto w-full">{inputStatus}</div>}
-      {uploadStatus}
       {pendingThreadRevertTurn && <ThreadRevertConfirmation
         turnId={pendingThreadRevertTurn}
         onCancel={() => setPendingThreadRevertTurn(null)}
@@ -1153,9 +1133,8 @@ function TabSessionChatBody({
           void runThreadHistory("revert", turnId, true);
         }}
       />}
-        {tab && !signInState && <AccountTransitionActions tab={tab}/>}
         {conciergeHint && <ConciergeChatHint friendship={conciergeHint.friendship_id} />}
-        {showChatComposer && <ComposerToolbarProvider tab={tab}
+        {showChatComposer && <ComposerToolbarProvider tab={tab} status={composerStatus}
           label={identityLabel ?? agentIdentity(provider?.displayName ?? tabProvider, workingModelBadge, tab?.reasoning_effort_identity)}
           onStop={canInterrupt && composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user" ? handleStopAgent : undefined}><ChatComposer
           idlePlaceholder={ptyComposerPlaceholder ?? (signInState ? "Sign in to start" : undefined)}

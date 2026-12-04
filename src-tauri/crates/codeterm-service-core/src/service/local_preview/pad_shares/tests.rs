@@ -114,3 +114,19 @@ fn pad_share_store_restores_and_persists_revocation() {
         .find("recipient", &file, false)
         .is_none());
 }
+
+#[test]
+fn attached_files_render_as_the_block_their_extension_plays() {
+    for (name, expected) in [
+        ("a.mp4", "video"),
+        ("a.MOV", "video"),
+        ("a.webm", "video"),
+        ("a.mp3", "audio"),
+        ("a.wav", "audio"),
+        ("a.m4a", "audio"),
+        ("a.png", "image"),
+        ("a.pdf", "document"),
+    ] {
+        assert_eq!(attachments::kind(Path::new(name)), expected, "{name}");
+    }
+}

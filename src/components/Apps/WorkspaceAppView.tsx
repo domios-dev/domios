@@ -707,17 +707,49 @@ export function WorkspaceAppView({
             </>
           )}
 
+          {/* Same controls as a tab in the split: Float, and × that closes only this panel (the app keeps running). */}
           {isDocked && (
-            <button
-              type="button"
-              data-testid="workspace-app-hide-btn"
-              className="workspace-app-ico-btn is-sm"
-              aria-label="Hide"
-              title="Hide"
-              onClick={() => onToggleDockHidden?.()}
-            >
-              <Minus size={14} strokeWidth={1.8} aria-hidden="true" />
-            </button>
+            <>
+              <button
+                type="button"
+                data-testid="workspace-app-float-btn"
+                className="workspace-app-ico-btn is-sm"
+                aria-label="Float window"
+                title="Float window"
+                onClick={() => {
+                  closeAllMenus();
+                  onModeChange?.("floating");
+                }}
+              >
+                <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              {onClose ? (
+                <button
+                  type="button"
+                  data-testid="workspace-app-close-panel-btn"
+                  className="workspace-app-ico-btn is-sm"
+                  aria-label="Close panel"
+                  title="Close panel (the app keeps running)"
+                  onClick={() => {
+                    closeAllMenus();
+                    onClose();
+                  }}
+                >
+                  <X size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="workspace-app-hide-btn"
+                  className="workspace-app-ico-btn is-sm"
+                  aria-label="Hide"
+                  title="Hide"
+                  onClick={() => onToggleDockHidden?.()}
+                >
+                  <Minus size={14} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              )}
+            </>
           )}
 
           {isFloating && (

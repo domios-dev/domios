@@ -1,0 +1,103 @@
+{
+  "id": "composition-tension-release",
+  "name": "Tension and release",
+  "tags": [
+    "composition",
+    "genre-general",
+    "tension",
+    "release"
+  ],
+  "technique": "native score with expression curves",
+  "knobReferences": [
+    "knob: native:subtractive.amp.gain",
+    "knob: native:subtractive.amp.env",
+    "knob: native:subtractive.osc1.wave",
+    "knob: lane.gain"
+  ],
+  "formulas": [
+    "-12+8*smoothstep(0,0.65,phase)-6*smoothstep(0.7,0.9,phase)"
+  ],
+  "why": "A return to an established pitch context can feel like an arrival; loudness and texture are separate ways to shape the surrounding energy, not universal measures of tension.",
+  "genreExamples": [
+    "Orchestral film: suspend a string tone before a cadence.",
+    "Pop: delay a chorus resolution.",
+    "Jazz: compare an altered dominant with a simpler return."
+  ],
+  "params": {
+    "amp.gain": {
+      "min": -24,
+      "max": -12,
+      "default": -18,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -18,
+      "amp.env": {
+        "a": 0.01,
+        "d": 0.1,
+        "s": 0.75,
+        "r": 0.1,
+        "curve": "exp"
+      },
+      "osc1.wave": "sine"
+    },
+    "composition": {
+      "bpm": 120,
+      "beats": 4,
+      "root": 60,
+      "notes": [
+        {
+          "pitch": 60,
+          "startBeat": 0,
+          "durBeats": 1,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 62,
+          "startBeat": 1,
+          "durBeats": 1,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 65,
+          "startBeat": 2,
+          "durBeats": 1,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 60,
+          "startBeat": 3,
+          "durBeats": 1,
+          "velocity": 0.75
+        }
+      ],
+      "automation": [
+        {
+          "param": "gain",
+          "startBeat": 0,
+          "endBeat": 4,
+          "from": -12,
+          "to": -10,
+          "expression": "-12+8*smoothstep(0,0.65,phase)-6*smoothstep(0.7,0.9,phase)"
+        }
+      ]
+    }
+  },
+  "references": [
+    {
+      "source": "library/knowledge/research/tonal-tension-lerdahl.md"
+    },
+    {
+      "source": "library/knowledge/research/expectation-cheung.md"
+    },
+    {
+      "source": "library/knowledge/owner-taste.md",
+      "note": "Track-specific feedback, not a general rule."
+    }
+  ],
+  "licence": "MIT"
+}

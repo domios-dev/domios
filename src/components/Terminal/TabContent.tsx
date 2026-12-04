@@ -1,6 +1,8 @@
+import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import {isRemoteTaskTab} from "../../lib/remoteExecution";
 import { transcriptWindowKey, useTranscriptWindow } from "./transcriptStore";
-import { ErrorNotice } from "../shared/ErrorNotice";
+import { RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
+import { SessionResumeRecovery } from "./recovery/SessionResumeRecovery";
 import { RestoreStatePanel } from "./RestoreStatePanel";
 import { DeferredPresence } from "../shared/DeferredPresence";
 import { dockedTabFailure, headerRestoreStageView, restoreActivityVisible, restorePanelOwnsBody, restoreStageView, transcriptLoadingStageView } from "../../lib/restoreStageView";
@@ -267,17 +269,14 @@ export function TabContent({
           isFocused={isFocused}
           restore={headerRestore}
         />
+        <RecoveryScope key={tab.id}>
         <div className="ct-tab-content-body relative flex min-h-0 flex-1 flex-col" style={{ background: theme.background }}>
-          <div data-testid="session-status-row" className="ct-tab-content-status flex max-h-[40%] shrink-0 flex-col overflow-y-auto">
-            <DeferredPresence present={showSessionFailure}>
-              <section aria-label="Session status" className="mx-auto flex w-full max-w-2xl justify-center px-4 py-2">
-                <div className="w-full"><ErrorNotice error={restore.detail} operation="resuming this session" /></div>
-              </section>
-            </DeferredPresence>
-          </div>
           <div ref={bodyRef} className="min-h-0 flex-1" inert={showRestore || undefined} aria-hidden={showRestore || undefined}>{body}</div>
           {!chatOwnsStartup && <DeferredPresence present={showRestore && isVisible} className="absolute inset-0 z-20">{restorePanel}</DeferredPresence>}
+          {showSessionFailure && <SessionResumeRecovery tabId={tab.id} reason={restore.detail} readOnly={isReadOnlyTab(tab)} />}
+          <RecoveryDock fallback />
         </div>
+        </RecoveryScope>
       </div>
     </TabWrapper>
   );

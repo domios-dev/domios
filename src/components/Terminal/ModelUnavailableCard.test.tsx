@@ -30,7 +30,7 @@ it("opens the live model picker and offers the declared CLI update", async () =>
   const root = createRoot(host);
   try {
     await act(async () => root.render(<ModelUnavailableCard tab={tab} model="refused" />));
-    const card = host.querySelector('section[aria-label="Model unavailable"]')!;
+    const card = host.querySelector('[data-testid="model-unavailable-notice"]')!;
     expect([...card.querySelectorAll("button")].some(button => /continue/i.test(button.getAttribute("aria-label") ?? button.textContent ?? ""))).toBe(false);
     await act(async () => card.querySelector<HTMLButtonElement>('button[aria-label="Choose another model"]')!.click());
     const dialog = document.body.querySelector('[role="dialog"]')!;

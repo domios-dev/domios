@@ -287,8 +287,6 @@ impl DeliverySeam for super::ServiceContext {
 
 impl super::ServiceContext {
     /// Deliver an enveloped machine/system message through the optimistic gateway.
-    /// Delivery never starts a worker turn or touches its report obligation.
-    /// Task dispatch arms that obligation explicitly.
     pub fn gateway_deliver(
         &self,
         target: &str,
@@ -362,32 +360,7 @@ impl super::ServiceContext {
         }
         let receipt = receipt.map_err(|error| error.to_string())?;
         if class == DeliveryClass::AgentTraffic {
-            let requirement = self
-                .plan_store
-                .assigned_task_binding_projection(target)
-                .and_then(|binding| {
-                    let Some(binding) = binding else {
-                        return Ok(false);
-                    };
-                    match self
-                        .plan_store
-                        .task_status_projection(&binding.plan_id, &binding.task_id)
-                    {
-                        Ok(status) => Ok(status == crate::plan::TaskStatus::InProgress),
-                        Err(crate::service::plan::PlanError::TaskNotFound) => Ok(false),
-                        Err(error) => Err(error),
-                    }
-                });
-            let required = match requirement {
-                Ok(required) => required,
-                Err(error) => {
-                    log::warn!("[message-gateway] post-submit worker assignment lookup failed target={target}: {error}");
-                    true
-                }
-            };
-            if required {
-                self.gateway.require_worker_report(target);
-            }
+            self.gateway.note_turn_send(&sender, target);
         }
         let delivery = receipt
             .delivery
@@ -468,7 +441,7 @@ impl IdempotencyStore {
 /// Gateway for bounded delivery coordination state.
 pub struct MessageGateway {
     idempotency: Mutex<IdempotencyStore>,
-    worker_report_required: Mutex<HashSet<String>>,
+    turn_sends: Mutex<HashMap<String, HashSet<String>>>,
 }
 
 impl Default for MessageGateway {
@@ -506,28 +479,25 @@ impl MessageGateway {
     pub fn with_capacity(cap: usize) -> Self {
         Self {
             idempotency: Mutex::new(IdempotencyStore::new(cap)),
-            worker_report_required: Mutex::new(HashSet::new()),
+            turn_sends: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn require_worker_report(&self, tab_id: &str) {
-        self.worker_report_required
+    fn note_turn_send(&self, sender: &str, target: &str) {
+        self.turn_sends
             .lock()
-            .insert(tab_id.to_string());
+            .entry(sender.to_string())
+            .or_default()
+            .insert(target.to_string());
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn clear_worker_report_requirement(&self, tab_id: &str) {
-        self.worker_report_required.lock().remove(tab_id);
-    }
-
-    pub fn take_worker_report_requirement(&self, tab_id: &str) -> bool {
-        self.worker_report_required.lock().remove(tab_id)
-    }
-
-    /// Non-destructive probe of the obligation state.
-    pub fn worker_report_required(&self, tab_id: &str) -> bool {
-        self.worker_report_required.lock().contains(tab_id)
+    /// Tabs `sender` messaged since the previous call, made at each of its turn ends.
+    pub(crate) fn take_turn_sends(&self, sender: &str) -> Vec<String> {
+        self.turn_sends
+            .lock()
+            .remove(sender)
+            .map(|targets| targets.into_iter().collect())
+            .unwrap_or_default()
     }
 
     pub fn submit<S: DeliverySeam>(

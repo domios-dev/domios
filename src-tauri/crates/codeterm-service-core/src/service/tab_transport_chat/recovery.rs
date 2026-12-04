@@ -1,6 +1,8 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+mod self_heal;
+
 const COOLDOWN: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
@@ -11,6 +13,8 @@ pub(super) struct Recovery {
     last_attempt: Option<Instant>,
     in_flight: bool,
     exit_pending: bool,
+    budget: crate::service::agent_runtime::liveness::RestartBudget,
+    auto_attempt: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -30,6 +34,16 @@ impl Recovery {
         }
         self.liveness_incident_epoch = Some(epoch.into());
         true
+    }
+
+    /// An always-on Tab has no cooldown: its restart budget bounds the loop that owns this claim.
+    fn claim_always_on(&mut self, epoch: &str) -> Decision {
+        if self.in_flight || self.attempted_epoch.as_deref() == Some(epoch) {
+            return Decision::Ignore;
+        }
+        self.attempted_epoch = Some(epoch.into());
+        self.in_flight = true;
+        Decision::Restart
     }
 
     fn claim(&mut self, epoch: &str, now: Instant) -> Decision {
@@ -232,13 +246,21 @@ impl ServiceContext {
             return;
         }
         let key = format!("{nonce}:{epoch}");
-        let decision = self
-            .ext::<Arc<TabReopenGuards>>()
-            .recoveries
-            .lock()
-            .entry(tab_id.into())
-            .or_default()
-            .claim(&key, Instant::now());
+        let always_on = self
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .is_some_and(crate::service::agent_runtime::liveness::always_on);
+        let decision = {
+            let guards = self.ext::<Arc<TabReopenGuards>>();
+            let mut recoveries = guards.recoveries.lock();
+            let recovery = recoveries.entry(tab_id.into()).or_default();
+            if always_on {
+                recovery.claim_always_on(&key)
+            } else {
+                recovery.claim(&key, Instant::now())
+            }
+        };
         if decision == Decision::Ignore {
             return;
         }
@@ -291,91 +313,22 @@ impl ServiceContext {
                     return;
                 }
             };
-            let failure = if decision == Decision::Restart {
-                match svc.lifecycle_port().agent_restart(&tab_id, false, 0) {
-                    Ok(result)
-                        if result.agent_ready
-                            && result.session_action() == "resumed"
-                            && result.session_id.as_deref() == Some(&expected) =>
-                    {
-                        {
-                            let mut mux = svc.mux.write();
-                            if let Some(tab) = mux.get_tab_mut(&tab_id).filter(|tab| {
-                                tab.agent_session_id.as_deref() == Some(&expected)
-                                    && tab
-                                        .agent_runtime_state
-                                        .as_ref()
-                                        .is_some_and(|state| state["state"] == "loaded")
-                                    && tab.agent_state.as_ref().is_some_and(|state| {
-                                        state.status_line.as_deref() == Some(&reason)
-                                    })
-                            }) {
-                                tab.agent_state = Some(codeterm_types::pty::AgentLiveState::from(
-                                    codeterm_types::pty::TabVerdict {
-                                        state: codeterm_types::pty::TimelineState::Idle,
-                                        subtype: None,
-                                    },
-                                ));
-                            }
-                        }
-                        if let Some(runtime) = super::super::agent_runtime::engine::for_tab(&tab_id)
-                        {
-                            super::super::agent_runtime::engine::publish(&svc, &tab_id, &runtime);
-                        }
-                        if let Some((plan, task, attempt)) = &binding {
-                            let new_nonce = svc
-                                .mux
-                                .read()
-                                .get_tab(&tab_id)
-                                .and_then(|tab| tab.session_binding_nonce.clone())
-                                .unwrap_or_default();
-                            if let Err(error) = svc.plan_store.record_runtime_recovery(
-                                plan,
-                                task,
-                                attempt,
-                                &tab_id,
-                                &expected,
-                                &new_nonce,
-                                &nonce,
-                                epoch,
-                                chrono::Utc::now().timestamp_millis().max(0) as u64,
-                            ) {
-                                svc.chatbackend_incident(
-                                    &tab_id,
-                                    &format!(
-                                        "Runtime resumed, but recovery receipt failed: {error}"
-                                    ),
-                                );
-                                return;
-                            }
-                        }
-                        svc.emit_state_changed(super::super::MuxEmitCause::RuntimeSignal);
-                        if interrupted {
-                            svc.continue_recovered_runtime(&tab_id, &expected, &key);
-                        }
-                        return;
-                    }
-                    Ok(_) => {
-                        "Automatic restart did not confirm the same resumed session".to_string()
-                    }
-                    Err(error) => format!("Automatic restart failed: {error:?}"),
-                }
-            } else {
-                "Automatic restart cooldown is active".into()
+            let lost = self_heal::Interruption {
+                tab_id: tab_id.clone(),
+                session: expected.clone(),
+                nonce: nonce.clone(),
+                epoch,
+                reason: reason.clone(),
+                binding,
+                interrupted,
             };
-            if let Some(runtime) = super::super::agent_runtime::engine::for_tab(&tab_id) {
-                let context = runtime.context.lock().clone();
-                if let Some(recovery) = svc
-                    .ext::<Arc<TabReopenGuards>>()
-                    .recoveries
-                    .lock()
-                    .get_mut(&tab_id)
-                {
-                    recovery.incident_epoch =
-                        Some(format!("{}:{}", context.binding_nonce, context.epoch));
-                }
+            if decision != Decision::Restart {
+                svc.report_unrecovered(&lost, "Automatic restart cooldown is active");
+            } else if always_on {
+                svc.self_heal(&lost);
+            } else if let Err(failure) = svc.restart_same_session(&lost) {
+                svc.report_unrecovered(&lost, &failure);
             }
-            svc.chatbackend_incident(&tab_id, &format!("{reason}. {failure}"));
         });
     }
 

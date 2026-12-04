@@ -23,6 +23,7 @@ import {
   Maximize2,
   MessageSquare,
   MessageSquareX,
+  Move,
   PanelRight,
   Pencil,
   PictureInPicture2,
@@ -53,6 +54,7 @@ import {
 } from "./tabMenuModel";
 
 const GLYPHS: Record<TabMenuGlyph, LucideIcon> = {
+  move: Move,
   rename: Pencil,
   floatTab: PictureInPicture2,
   dockRight: PanelRight,

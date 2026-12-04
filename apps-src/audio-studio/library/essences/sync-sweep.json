@@ -1,0 +1,60 @@
+{
+  "id": "sync-sweep",
+  "name": "Hard sync sweep",
+  "tags": [
+    "lead",
+    "sync",
+    "sweep"
+  ],
+  "technique": "hard sync with envelope-controlled oscillator ratio",
+  "knobReferences": ["knob: native:subtractive.amp.gain", "knob: native:subtractive.filter.cutoff", "knob: native:subtractive.filter.env", "knob: native:subtractive.filter.env_amount", "knob: native:subtractive.filter.q", "knob: native:subtractive.filter.type", "knob: native:subtractive.osc1.level", "knob: native:subtractive.osc1.wave", "knob: native:subtractive.osc2.level", "knob: native:subtractive.osc2.octave", "knob: native:subtractive.osc2.ratio", "knob: native:subtractive.osc2.sync", "knob: native:subtractive.osc2.sync_env", "knob: native:subtractive.osc2.wave"],
+  "formulas": [
+    "f_slave(t) = f × ratio × 2^(depth × envelope(t)/12)"
+  ],
+  "why": "A moving sync spectrum keeps the fundamental steady while the harmonics sweep.",
+  "params": {
+    "osc2.sync_env": {
+      "min": 6,
+      "max": 24,
+      "default": 15,
+      "unit": "semitones"
+    },
+    "filter.cutoff": {
+      "min": 2000,
+      "max": 6000,
+      "default": 3500,
+      "unit": "Hz"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -10,
+      "osc1.wave": "saw",
+      "osc1.level": 0.7,
+      "osc2.wave": "saw",
+      "osc2.level": 0.55,
+      "osc2.octave": 1,
+      "osc2.ratio": 2.01,
+      "osc2.sync": true,
+      "osc2.sync_env": 15,
+      "filter.type": "lowpass",
+      "filter.cutoff": 3500,
+      "filter.q": 0.9,
+      "filter.env": {
+        "a": 0.002,
+        "d": 0.24,
+        "s": 0.25,
+        "r": 0.12
+      },
+      "filter.env_amount": 18
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}
