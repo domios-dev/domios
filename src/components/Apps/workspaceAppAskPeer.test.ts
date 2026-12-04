@@ -14,7 +14,7 @@ const app = {
 function snapshot(...ids: string[]): MultiplexerState {
   const all: Record<string, unknown> = {
     owner: { id: "owner", title: "Owner", agent_type: "codex", workspace_id: "work" },
-    main: { id: "main", title: "Main", agent_type: "codex", workspace_id: "general", role_profile: "general_agent", protected: true },
+    main: { id: "main", title: "Main", agent_type: "codex", workspace_id: "general", role: "Manager", role_profile: "general_agent", protected: true },
   };
   return {
     workspaces: [
