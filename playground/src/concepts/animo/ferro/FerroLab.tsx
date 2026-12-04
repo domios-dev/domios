@@ -110,11 +110,11 @@ export function FerroLab() {
 
   const offerChoices = (text: string | undefined, level: Intensity) => {
     const choices = (text ?? "Deploy now / Wait for CI").split("/").map((choice) => choice.trim()).filter(Boolean).slice(0, 3);
+    // The choices are there at once; only then does the drop react to them, so nobody waits.
     setOffer({ key: Date.now(), choices });
     const g = gestureById("offer");
-    // The script moves on quickly: the choices are already usable, the gesture finishes around them.
-    if (g) driver.play(g, INTENSITIES[level]);
-    return 0.6;
+    if (g) window.setTimeout(() => driver.play(g, INTENSITIES[level]), 80);
+    return 0.4;
   };
 
   // Once the labels are laid out, hand their sizes to the world so the metal pills fit them exactly.
@@ -226,7 +226,7 @@ export function FerroLab() {
             {offer && <div key={offer.key} ref={offerRef} className="ax-ferro__offer" data-picked={offer.chosen !== undefined ? "" : undefined}>
               {offer.choices.map((choice, index) => (
                 <button key={choice} type="button" className="ax-ferro__pill" data-chosen={offer.chosen === index ? "" : undefined}
-                  style={{ left: `${choiceAt(offer.choices.length, index) * 100}%`, bottom: `${PILL_V * 100}%`, animationDelay: `${60 + index * 40}ms` } as CSSProperties}
+                  style={{ left: `${choiceAt(offer.choices.length, index) * 100}%`, bottom: `${PILL_V * 100}%` } as CSSProperties}
                   onMouseEnter={() => driver.hoverPill(index)} onMouseLeave={() => driver.hoverPill(null)}
                   onFocus={() => driver.hoverPill(index)} onBlur={() => driver.hoverPill(null)}
                   onClick={() => choose(index, choice)}>{choice}</button>

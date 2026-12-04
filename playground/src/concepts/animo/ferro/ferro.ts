@@ -104,11 +104,9 @@ export class FerroDriver {
    */
   pills: Array<{ u: number; v: number; w: number; h: number; born: number; target: number; hover: number; hoverTarget: number; chosen: number }> = [];
 
+  /** Choices appear at once, in place and full size; the drop reacts to them afterwards, never before. */
   setPills(list: Array<{ u: number; v: number; w: number; h: number }>) {
-    const kept = this.pills;
-    this.pills = list.slice(0, 3).map((pill, index) => ({
-      ...pill, born: kept[index]?.target ? kept[index].born : 0, target: 1, hover: 0, hoverTarget: 0, chosen: 0,
-    }));
+    this.pills = list.slice(0, 3).map((pill) => ({ ...pill, born: 1, target: 1, hover: 0, hoverTarget: 0, chosen: 0 }));
   }
 
   /** The user hovers a choice: it lifts and brightens, and the drop turns towards it. */

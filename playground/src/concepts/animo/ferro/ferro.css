@@ -51,11 +51,6 @@
 .ax-ferro__offer[data-picked] .ax-ferro__pill:not([data-chosen]) { opacity: 0; }
 .ax-ferro__offer[data-picked] .ax-ferro__pill[data-chosen] { opacity: 0; transition: opacity 180ms ease 520ms; }
 
-@media (prefers-reduced-motion: no-preference) {
-  .ax-ferro__pill { animation: ax-pill-label 160ms ease-out both; }
-}
-
-@keyframes ax-pill-label { from { opacity: 0; } }
 
 .ax-ferro__line {
   color: var(--ct-muted-fg);
