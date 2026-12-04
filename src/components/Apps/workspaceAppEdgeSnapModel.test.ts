@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  chooseDragOverlaySnap,
+  type EdgeSnapResult,
   computeTearOffDetachedBounds,
   computeTearOffDragHandoff,
   computeUnsnapFloatingRect,
@@ -1107,5 +1109,18 @@ describe("surfaceWindowModel tab surfaces (unified app | tab model)", () => {
         floatingSize: { width: 500, height: 400 },
       }),
     ).toEqual({ grabOffsetX: 250, grabOffsetY: 16 });
+  });
+});
+
+describe("chooseDragOverlaySnap", () => {
+  const rect = { left: 0, top: 0, width: 10, height: 10 };
+  const idle: EdgeSnapResult = { kind: "none" };
+  const refused: EdgeSnapResult = { kind: "none", refusal: { label: "full", rect } };
+  const external: EdgeSnapResult = { kind: "none", refusal: { label: "external", rect } };
+
+  it("keeps a host refusal and falls back only when the host has nothing to show", () => {
+    expect(chooseDragOverlaySnap(refused, idle)).toBe(refused);
+    expect(chooseDragOverlaySnap(refused, external)).toBe(refused);
+    expect(chooseDragOverlaySnap(idle, external)).toBe(external);
   });
 });

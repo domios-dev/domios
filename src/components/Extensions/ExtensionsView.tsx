@@ -23,6 +23,7 @@ import { channelFormError } from "../Channels/channelForm";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import { SELECT_EXTENSION_EVENT, takePendingExtensionSelection } from "../Titlebar/extensionsTrayLogic";
+import { PeerPluginList } from "./PeerPluginList";
 import { pluginActionPayload } from "./pluginActions";
 import {
   buildCatalog,
@@ -128,6 +129,7 @@ export function ExtensionsView({
   const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [teamsRefreshNonce, setTeamsRefreshNonce] = useState(0);
+  const [peerPluginsNonce, setPeerPluginsNonce] = useState(0);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollSentinelRef = useRef<HTMLDivElement | null>(null);
   const appImportPickerRef = useRef<(() => void) | null>(null);
@@ -258,6 +260,7 @@ export function ExtensionsView({
       setPluginImportPreview(null);
       setPluginImportError(null);
       await ensurePluginSnapshot({ force: true });
+      setPeerPluginsNonce((n) => n + 1);
       await appsData.refresh();
       if (res.id) {
         setSelectedPluginId(res.id);
@@ -277,7 +280,7 @@ export function ExtensionsView({
   ]);
 
   const handleExportPlugin = useCallback(
-    async (entry: CatalogEntry) => {
+    async (entry: Pick<CatalogEntry, "id">) => {
       setExportingPluginId(entry.id);
       setLocalError(null);
       try {
@@ -470,6 +473,10 @@ export function ExtensionsView({
   }, []);
 
   const handleRefresh = useCallback(() => {
+    if (section === "plugins" && storePeerId) {
+      setPeerPluginsNonce((n) => n + 1);
+      return;
+    }
     if (section === "plugins") {
       setBusy("refresh-channel");
       void runPluginSnapshotAction({ kind: "refresh-channel" })
@@ -483,7 +490,7 @@ export function ExtensionsView({
     }
     void appsData.refresh();
     setTeamsRefreshNonce((n) => n + 1);
-  }, [appsData, section]);
+  }, [appsData, section, storePeerId]);
 
   const pluginFilters: ReadonlyArray<{ key: CatalogFilter; label: string }> = useMemo(
     () => [
@@ -567,7 +574,7 @@ export function ExtensionsView({
                 <div className="store-row-2">
                   {section === "plugins" && (
                     <>
-                      <div className="store-filter-row" role="tablist" aria-label="Plugin filters">
+                      {!storePeerId && <div className="store-filter-row" role="tablist" aria-label="Plugin filters">
                         {pluginFilters.map((item) => (
                           <button
                             key={item.key}
@@ -586,7 +593,7 @@ export function ExtensionsView({
                             {item.label}
                           </button>
                         ))}
-                      </div>
+                      </div>}
                       <button
                         type="button"
                         className="store-btn-sec store-import-btn"
@@ -659,7 +666,21 @@ export function ExtensionsView({
           </div>
 
           <div className="store-inner store-content">
-            {section === "plugins" && (
+            {section === "plugins" && browseTarget && storePeerId && (
+              <>
+                {localError && <InlineErrorNotice error={localError} operation="managing plugins" role="alert" />}
+                <PeerPluginList
+                  peerId={storePeerId}
+                  peerName={browseTarget.name}
+                  query={query}
+                  refreshNonce={peerPluginsNonce}
+                  exportingId={exportingPluginId}
+                  onExport={(id) => void handleExportPlugin({ id })}
+                />
+              </>
+            )}
+
+            {section === "plugins" && !storePeerId && (
               <>
                 {snapshotState.loading && (
                   <div className="store-empty-copy" data-testid="extensions-loading">

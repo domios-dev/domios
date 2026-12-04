@@ -143,53 +143,35 @@ function extractAppEntryAndQuery(
     parsedPath = "";
   }
 
-  if (app.source.kind === "dir") {
-    const explicit = app.source.entry?.trim().replace(/^\/+/, "");
-    if (explicit) {
-      return { entry: explicit, search, hash };
+  const source = app.source;
+  switch (source.kind) {
+    case "dir": {
+      const explicit = source.entry?.trim().replace(/^\/+/, "");
+      const entry = explicit || stripAppMount(parsedPath, app.app_id) || "index.html";
+      return { entry, search, hash };
     }
-    const appPrefix = `/apps/${encodeURIComponent(app.app_id)}/`;
-    const rawPrefix = `/apps/${app.app_id}/`;
-    let fromUrl = parsedPath;
-    if (fromUrl.startsWith(appPrefix)) {
-      fromUrl = fromUrl.slice(appPrefix.length);
-    } else if (fromUrl.startsWith(rawPrefix)) {
-      fromUrl = fromUrl.slice(rawPrefix.length);
-    } else {
-      fromUrl = fromUrl.replace(/^\/+/, "");
+    case "builtin":
+    case "core":
+      return { entry: stripAppMount(parsedPath, app.app_id) || "index.html", search, hash };
+    case "backend":
+      return { entry: stripAppMount(parsedPath, app.app_id), search, hash };
+    // An external URL has no app mount: its own path is what the owner proxies.
+    case "url":
+    // Surfaces are native views with no served content.
+    case "surface":
+      return { entry: parsedPath.replace(/^\/+/, ""), search, hash };
+    default: {
+      const unhandled: never = source;
+      throw new Error(`Unknown workspace app source: ${JSON.stringify(unhandled)}`);
     }
-    return { entry: fromUrl || "index.html", search, hash };
   }
+}
 
-  if (app.source.kind === "backend") {
-    const appPrefix = `/apps/${encodeURIComponent(app.app_id)}/`;
-    const rawPrefix = `/apps/${app.app_id}/`;
-    let fromUrl = parsedPath;
-    if (fromUrl.startsWith(appPrefix)) {
-      fromUrl = fromUrl.slice(appPrefix.length);
-    } else if (fromUrl.startsWith(rawPrefix)) {
-      fromUrl = fromUrl.slice(rawPrefix.length);
-    } else {
-      fromUrl = fromUrl.replace(/^\/+/, "");
-    }
-    return { entry: fromUrl, search, hash };
+function stripAppMount(path: string, appId: string): string {
+  for (const prefix of [`/apps/${encodeURIComponent(appId)}/`, `/apps/${appId}/`]) {
+    if (path.startsWith(prefix)) return path.slice(prefix.length);
   }
-
-  if (app.source.kind === "builtin") {
-    const appPrefix = `/apps/${encodeURIComponent(app.app_id)}/`;
-    const rawPrefix = `/apps/${app.app_id}/`;
-    let fromUrl = parsedPath;
-    if (fromUrl.startsWith(appPrefix)) {
-      fromUrl = fromUrl.slice(appPrefix.length);
-    } else if (fromUrl.startsWith(rawPrefix)) {
-      fromUrl = fromUrl.slice(rawPrefix.length);
-    } else {
-      fromUrl = fromUrl.replace(/^\/+/, "");
-    }
-    return { entry: fromUrl || "index.html", search, hash };
-  }
-
-  return { entry: parsedPath.replace(/^\/+/, ""), search, hash };
+  return path.replace(/^\/+/, "");
 }
 
 export function buildMeshAppServeUrl(
@@ -229,7 +211,7 @@ export function resolveWorkspaceAppIframeUrl(
       iframeUrl: buildAppIframeUrl(app.serve_url, app.revision, reloadNonce),
     };
   }
-  if (!localAppOrigin) return null;
+  if (!localAppOrigin || app.source.kind === "surface") return null;
   const serveUrl = buildMeshAppServeUrl(localAppOrigin, peerId, app);
   return {
     serveUrl,
