@@ -770,18 +770,6 @@
   --team-surface: color-mix(in srgb, var(--ct-bg) 91%, var(--ct-surface));
 }
 
-/* A team's name may take a second line instead of cutting off mid-word; longer than two lines it ellipsizes. */
-.sidebar-team-title-row .sidebar-team-name.sidebar-team-name {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-  line-height: 1.25;
-}
-.sidebar-team-title-row.sidebar-team-title-row { align-items: flex-start; }
 
 /* ===== Footer: the machine's own faculties read as live entries, not disabled ones ===== */
 .sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]) {
