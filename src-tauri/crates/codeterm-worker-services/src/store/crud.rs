@@ -1,7 +1,8 @@
 use rusqlite::{params, OptionalExtension};
+use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::schema::{COMPACT_SERVICE_HEALTH_SQL, SERVICE_HEALTH_RETENTION};
+use super::schema::{COMPACT_SERVICE_HEALTH_SQL, HEALTH_COMPACT_EVERY, SERVICE_HEALTH_RETENTION};
 use super::types::*;
 use super::ServicesStore;
 
@@ -324,7 +325,10 @@ impl ServicesStore {
                 latency,
             ],
         )?;
-        tx.execute(COMPACT_SERVICE_HEALTH_SQL, [SERVICE_HEALTH_RETENTION])?;
+        // Compaction walks the whole retained history, so it is amortised across writes.
+        if self.health_writes.fetch_add(1, Ordering::Relaxed) % HEALTH_COMPACT_EVERY == 0 {
+            tx.execute(COMPACT_SERVICE_HEALTH_SQL, [SERVICE_HEALTH_RETENTION])?;
+        }
         tx.commit()
     }
 }

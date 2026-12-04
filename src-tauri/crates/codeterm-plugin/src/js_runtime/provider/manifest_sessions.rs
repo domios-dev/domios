@@ -143,20 +143,13 @@ impl JsProvider {
         sessions
     }
 
-    /// Probes `<project>/<id>.<ext>` once per project dir, so the cost follows
-    /// the project count and never the number of stored sessions.
     pub(super) fn manifest_find_session(&self, session_id: &str) -> Option<SessionMetadata> {
         if !crate::session_evidence::valid_session_id(session_id) || !is_session_stem(session_id) {
             return None;
         }
         let (root, dot_ext) = self.manifest_session_store()?;
         let file_name = format!("{session_id}{dot_ext}");
-        crate::provider_account::read_directory(&root)
-            .ok()?
-            .flatten()
-            .filter(|e| e.file_type().map(|ft| ft.is_dir()).unwrap_or(false))
-            .map(|e| e.path().join(&file_name))
-            .find(|path| path.is_file())
+        crate::session_locator::locate(&root, session_id, &file_name)
             .map(|path| self.manifest_session_metadata(session_id, &path))
     }
 

@@ -682,8 +682,6 @@ pub(super) fn find_session(session_id: &str) -> Option<SessionMetadata> {
     find_session_under(&claude_projects_root()?, session_id)
 }
 
-/// Probes `<project>/<id>.jsonl` once per project dir, so the cost follows the
-/// project count and never the number of stored sessions.
 pub(crate) fn find_session_under(
     projects_root: &Path,
     session_id: &str,
@@ -692,16 +690,9 @@ pub(crate) fn find_session_under(
         return None;
     }
     let file_name = format!("{session_id}.jsonl");
-    crate::provider_account::read_directory(projects_root)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().map(|ft| ft.is_dir()).unwrap_or(false))
-        .find_map(|e| {
-            let dir_path = e.path();
-            let path = dir_path.join(&file_name);
-            path.is_file()
-                .then(|| session_metadata(session_id, &path, &read_sessions_index(&dir_path)))
-        })
+    let path = crate::session_locator::locate(projects_root, session_id, &file_name)?;
+    let index = read_sessions_index(path.parent()?);
+    Some(session_metadata(session_id, &path, &index))
 }
 
 fn read_sessions_index(dir_path: &Path) -> SessionsIndex {
