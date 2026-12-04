@@ -789,3 +789,18 @@ input.ct-delayed-modal__field { color: var(--ct-fg); }
   font-family: inherit;
   color: var(--ct-muted-fg);
 }
+/* Smaller chips with air above and below, set in a little from the composer's edge. */
+.ct-ctx__strip,
+.ct-ctx__strip[data-kind] {
+  gap: 6px;
+  padding: 6px 0 10px 10px;
+}
+.ct-ctx__strip .ct-ctx-bubble {
+  height: 22px;
+  font-size: 11.5px;
+}
+/* Scheduled reads as a ring in the kind's colour (waiting for its time); running is the filled dot. */
+.ct-ctx__strip .ct-ctx-bubble[data-tone="scheduled"] .ct-ctx-bubble__dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ct-ctx-kind);
+}
