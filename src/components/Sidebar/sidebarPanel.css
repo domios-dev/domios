@@ -619,3 +619,15 @@
 }
 .sidebar-new-session[data-empty="true"] > span { font-size: 13px; }
 .sidebar-new-session[data-empty="true"] > svg { width: 14px; height: 14px; }
+
+/* Rows inside the General card use the team card's insets: 6px from the card edges and a 12px text inset, so
+   a hover or selection pill never touches the card and every glyph shares one column with the team rows. */
+.sidebar-general-unit .sidebar-session-list {
+  padding-inline: 6px;
+}
+.sidebar-general-unit .sidebar-session-list .sidebar-tab:not(.sidebar-tab--attachment) {
+  padding-left: 12px;
+}
+.sidebar-general-unit .sidebar-general-fold {
+  padding-inline: 6px;
+}
