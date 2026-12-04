@@ -147,7 +147,8 @@ export function SidebarGeneralSection({ workspace, providerId, data, actions, wo
         generalCwd={generalCwd}
         observedRows={viewers.map(({ peer, session, attached }, index) => {
           const isSelectedPeer = peer.peerId === selectedPeerId;
-          const rowHidden = machineFilter === "local" || (typeof machineFilter === "object" && !isSelectedPeer);
+          // General shows this machine's agent only; another machine's General appears when that machine is selected.
+          const rowHidden = !(typeof machineFilter === "object" && isSelectedPeer);
           const boundApps = isSelectedPeer ? selectedPeerBoundByViewer.get(session.viewerId) ?? [] : [];
           const renderOwner = () => (
             <SortableRow

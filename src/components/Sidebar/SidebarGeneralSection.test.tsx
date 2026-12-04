@@ -190,7 +190,7 @@ it("lists paired General rows alphabetically and selects their composite viewer 
   } finally { await view.close(); }
 });
 
-it("names only another machine under a listed General row",async () => {
+it("names only another machine under a listed General row; this machine's General reads General agent",async () => {
   const peerId = "peer-general";
   rememberAccountMachineNames(snapshot({
     local_installation_id: "local-installation",
@@ -207,7 +207,8 @@ it("names only another machine under a listed General row",async () => {
   }]);
   try {
     const subtitle = (id: string) => view.host.querySelector(`[data-tab-id="${id}"] [data-testid="tab-subline"]`)?.textContent;
-    expect(subtitle(main.id)).toBeUndefined();
+    expect(subtitle(main.id)).toBe("General agent");
+    expect(view.host.querySelector(`[data-tab-id="${main.id}"] [data-testid="general-agent-subtitle"]`)?.className).toContain("--ct-accent");
     expect(subtitle(viewerId)).toBe("Desk #2");
     expect(subtitle(manager.id)).not.toContain("Desk");
     expect(view.host.querySelector(`[data-tab-id="${agent.id}"]`)?.textContent).not.toContain("Desk");

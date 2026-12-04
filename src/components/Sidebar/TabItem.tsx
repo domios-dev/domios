@@ -220,11 +220,14 @@ function TabBackgroundActivity({ label }: { label: string }) {
 /** Set under the General section header, which already says what its General rows are. */
 export const GeneralListContext = createContext(false);
 
-function TabSubline({ role, generalAgent }: { role: string | null; generalAgent: boolean }) {
+function TabSubline({ role, generalAgent, local = false }: { role: string | null; generalAgent: boolean; local?: boolean }) {
   if (!role) return null;
   return (
     <span data-testid="tab-subline" className="flex min-w-0 items-center gap-1 truncate text-[10px] leading-3 text-[var(--ct-muted-fg)]">
-      {generalAgent ? <span className="min-w-0 truncate" data-testid="general-agent-subtitle">{role}</span> : <span><RoleBadge label={role} /></span>}
+      {generalAgent
+        // This machine's General reads as its role, in the role-label blue; a remote General names its machine.
+        ? <span className={`min-w-0 truncate ${local ? "text-[var(--ct-accent)]" : ""}`} data-testid="general-agent-subtitle">{role}</span>
+        : <span><RoleBadge label={role} /></span>}
     </span>
   );
 }
@@ -361,7 +364,7 @@ function TabItemInner({
     : backgroundLabel
       ? `Idle · ${backgroundLabel}`
       : labelledWorker ? null : description;
-  const rowText = tabRowText({ title: displayTitle, description: activityDescription, typeLabel: listedGeneral ? machine ?? null : roleShield });
+  const rowText = tabRowText({ title: displayTitle, description: activityDescription, typeLabel: listedGeneral ? (remote ? machine ?? null : "General agent") : roleShield });
   const isSubTab =
     !anchorsTeam(tab) && (Boolean(tab.parent_tab_id) || (tab.depth ?? 0) > 0);
   const [editing, setEditing] = useState(false);
@@ -648,7 +651,7 @@ function TabItemInner({
               </span>
             ) : !attachment && (rowText.typeLabel || rowText.description?.trim()) ? (
               <span className="min-w-0">
-                <TabSubline role={rowText.typeLabel} generalAgent={isGeneralAgent} />
+                <TabSubline role={rowText.typeLabel} generalAgent={isGeneralAgent} local={!remote} />
                 <TabDescriptionSubtitle description={rowText.description} />
               </span>
             ) : remote?.name ? (
