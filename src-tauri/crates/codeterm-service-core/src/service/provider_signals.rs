@@ -4,7 +4,7 @@ use crate::service::MuxEmitCause;
 use codeterm_provider_signals::{ApiErrorKind, PermissionMode};
 use codeterm_types::agent::provider_signals::ProviderSignals;
 
-mod incident;
+pub(crate) mod incident;
 mod update;
 use incident::{deliver_turn, incident, incident_transition, IncidentTransition};
 
