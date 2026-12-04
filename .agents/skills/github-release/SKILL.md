@@ -50,6 +50,8 @@ workflow to explicit reviewed release branch refs; unrestricted repository runne
 
 The `release` environment requires the owner's review. Two kinds of approval exist:
 
+CI pending with no jobs = an older run is waiting on `release` approval; `release-queue.yml` cancels it on push; manual: `gh api -X POST repos/domios-dev/domios/actions/runs/<id>/force-cancel`.
+
 - **Build approvals** cover the build, signing and dry-run packaging stages of an owner `release/next` push run.
   The release Orchestrator holds the owner's standing permission to approve these as `rollacode`, without asking each
   time. Before each approval, verify the run's event (`push`), branch and exact head SHA against the intended candidate,

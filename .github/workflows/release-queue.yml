@@ -1,0 +1,38 @@
+name: Release queue
+on:
+  push:
+    branches:
+      - release/next
+      - release/docs
+      - release/plugin-*
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cancel-stale:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |-
+            const branch = context.ref.replace(/^refs\/heads\//, '');
+            const statuses = ['waiting', 'pending', 'queued', 'in_progress'];
+            for (const status of statuses) {
+              const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+                ...context.repo, workflow_id: 'tests.yml', branch, status, per_page: 100,
+              });
+              for (const run of runs) {
+                if (run.head_sha === context.sha) continue;
+                const head = await github.rest.repos.getBranch({ ...context.repo, branch });
+                if (head.data.commit.sha !== context.sha) {
+                  core.info(`A newer push superseded ${context.sha}; stopping queue cleanup`);
+                  return;
+                }
+                core.info(`Force-cancelling stale CI run ${run.id} (${run.head_sha}, ${run.status})`);
+                await github.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/force-cancel', {
+                  ...context.repo, run_id: run.id,
+                });
+              }
+            }
