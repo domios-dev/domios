@@ -512,8 +512,7 @@ export function classifyLimitMessage(
       || value.length < contract.prefix.length + contract.suffix.length) return null;
   const captured = value.slice(contract.prefix.length, value.length - contract.suffix.length);
   const duration = contract.reset === "duration" ? parseExactDurationMs(captured) : null;
-  const timestamp = contract.reset === "time" ? Date.parse(captured) : NaN;
-  const reset = duration !== null ? nowMs + duration : timestamp;
-  const retryAtMs = validFutureTimestamp(reset, nowMs);
+  const retryAtMs = duration !== null ? validFutureTimestamp(nowMs + duration, nowMs)
+    : contract.reset === "time" ? parseEpochOrIsoMs(captured, nowMs) : null;
   return retryAtMs === null ? null : {retryable:false, retryableKind:"rate_limited_until", retryAtMs};
 }
