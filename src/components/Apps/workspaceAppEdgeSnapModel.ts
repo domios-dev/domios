@@ -22,6 +22,7 @@ import {
   type SurfaceKind,
   type ViewportSize,
 } from "./workspaceAppWindowModel";
+import { DOCK_ZONES } from "./dockZoneModel";
 import { computeSplitDrop, refusedSplitDrop, splitBlockLabel } from "./splitDropModel";
 import { MAIN_LEAF, type SplitDropRegion } from "./splitTreeModel";
 
@@ -204,6 +205,27 @@ function buildDockSnapResult(
   };
 }
 
+function occupiedZoneUnderPointer(
+  pointer: SnapPointer,
+  shellRect: ShellBounds,
+  dock: DockSnapContext,
+): DockZone | null {
+  const solution = solveDockLayout({
+    shell: shellRect,
+    sidebarWidth: dock.sidebarWidth,
+    zones: dock.zones,
+    liveKeys: dock.liveKeys,
+    viewport: dock.viewport,
+  });
+  for (const zone of DOCK_ZONES) {
+    const rect = solution.zoneRects[zone];
+    if (!rect) continue;
+    if (!solution.visibleKeysByZone[zone].some((key) => key !== dock.movingKey)) continue;
+    if (isPointInsideRect(pointer, rect)) return zone;
+  }
+  return null;
+}
+
 /** Undefined when the pointer is outside the centre cell; "none", with any refusal, when it cannot drop. */
 function resolveSplitSnap(
   pointer: SnapPointer,
@@ -307,6 +329,12 @@ export function resolveEdgeSnap(input: {
     pointer.x <= shellRight + edgeSlack;
   if (inBottomBand) {
     return buildDockSnapResult(pointer, shellRect, dock, "bottom");
+  }
+
+  // 5. Over an occupied docked panel: stack into its zone, before or after it by pointer half.
+  const overZone = occupiedZoneUnderPointer(pointer, shellRect, dock);
+  if (overZone) {
+    return buildDockSnapResult(pointer, shellRect, dock, overZone);
   }
 
   if (input.split && dock.splitEnabled && source === "floating") {
