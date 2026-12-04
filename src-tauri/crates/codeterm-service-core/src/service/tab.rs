@@ -61,6 +61,7 @@ mod remote_close;
 pub use remote_close::REMOTE_TAB_CLOSE_REFUSAL_PREFIX;
 mod rename_guard;
 mod respond_screen;
+mod respond_text;
 mod scrollback;
 mod task_personality;
 
@@ -173,6 +174,7 @@ impl ServiceContext {
             self.settle_lanes_held_by_closed_tab(tab_id);
         }
         self.prompt_detector.lock().remove_tab(tab_id);
+        crate::service::prompt_answer::forget_tab(tab_id);
         self.forget_permission_auto_confirm(tab_id);
         self.forget_directory_trust(tab_id);
         crate::service::folder_trust_carryover::forget_tab(tab_id);
@@ -1008,13 +1010,12 @@ impl ServiceContext {
                 return Ok(outcome);
             }
         };
-        let pty = self.pty.clone();
-        std::thread::spawn(move || {
-            for step in steps {
-                let _ = pty.lock().write(&pty_id, &step);
-            }
-        });
-
+        let fence = self.prompt_answer_fence(tab_id, &tab, &pty_id);
+        if self.write_claimed_prompt_answer(tab_id, fence, steps)
+            != crate::service::prompt_answer::ClaimVerdict::Granted
+        {
+            return Ok(RespondPromptOutcome::StalePrompt);
+        }
         self.mark_prompt_responded(tab_id, option_index, response_identity.as_ref());
         self.emit_state_changed(MuxEmitCause::Prompt);
         Ok(RespondPromptOutcome::Sent)

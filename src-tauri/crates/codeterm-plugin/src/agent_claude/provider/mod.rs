@@ -508,6 +508,15 @@ impl AgentProvider for ClaudeProvider {
             })
     }
 
+    fn prompt_text_entry(&self, screen: &str) -> Option<crate::provider::PromptTextEntry> {
+        first_run::oauth(screen)
+            .map(|(_, link)| crate::provider::PromptTextEntry { link: Some(link) })
+    }
+
+    fn text_prompt_response(&self, text: &str, screen: &str) -> Option<Vec<Vec<u8>>> {
+        first_run::text_response(text, screen)
+    }
+
     fn has_hooks(&self) -> bool {
         true
     }
@@ -517,7 +526,7 @@ impl AgentProvider for ClaudeProvider {
         snapshot: &crate::tab_state::TabStateSnapshot,
     ) -> Option<crate::tab_state::TabStateClassification> {
         if let Some((prompt, _)) = first_run::parse(&snapshot.screen_text) {
-            let is_login = prompt.question == "Select login method:";
+            let is_login = first_run::is_auth(&prompt);
             return Some(crate::tab_state::TabStateClassification {
                 state: if is_login {
                     crate::tab_state::TabState::WaitingOnAuth

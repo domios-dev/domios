@@ -28,14 +28,14 @@ Chat tabs with `agentRuntime` resume the tab's recorded thread with a new epoch 
 }
 ```
 
-`session_action` is `resumed` or `fresh_launch`; CLI success requires `agent_ready: true`. Transition fields are observations: `restart_accepted` records validation/rate-limit acceptance, `old_pty_torn_down` records prior PTY/tree exit, and, for PTY replacement, `agent_ready` requires new `AgentReady` evidence for a distinct `new_pty_id`. Old readiness never qualifies. In-place recovery keeps matching PTY ids and retires the old shell stage first. `session_was_stale: true` means missing JSONL and fresh launch.
+`session_action` is `resumed` or `fresh_launch`. A PTY replacement returns `202` once it is admitted: the old PTY is torn down and the relaunch is issued. `readiness` is `ready`, `starting`, or `waiting_for_your_answer` while the new launch shows its owner a startup prompt; the post-launch binding then finishes in the background under the same restart claim, so another restart is refused until it settles, and a pending startup prompt is never reported as a timeout. CLI success requires `agent_ready: true` or an admitted `readiness`. Transition fields are observations: `restart_accepted` records validation/rate-limit acceptance, `old_pty_torn_down` records prior PTY/tree exit, and, for PTY replacement, `agent_ready` requires new `AgentReady` evidence for a distinct `new_pty_id`. Old readiness never qualifies. In-place recovery keeps matching PTY ids and retires the old shell stage first. `session_was_stale: true` means missing JSONL and fresh launch.
 
 **Errors:**
 - `404` — tab id not found
 - `400` — liveness is unobserved and the tab is not a confirmed bare shell eligible for fresh launch, the provider is unsupported, a chat-backend session is closed, or exit recovery is refused: `exit_recovery_no_live_shell`, `exit_recovery_no_verified_session` (no agent and no nonce-verified prior session), or `exit_recovery_session_not_owned` (no single provider owns that session record)
 - `429` — rate-limited (returns `Retry-After` header + `{"retry_after_secs": N}` body); restart is throttled per-tab to avoid restart loops
 - `500` — teardown or relaunch failed
-- `504` — the replacement PTY did not reach `AgentReady` inside the bounded readiness deadline
+- `504` — a restart that waits for readiness (in-place exit recovery, General Agent relaunch) did not reach `AgentReady` inside the bounded readiness deadline
 
 Failures include `error` and observed transition fields; `new_pty_id` requires a linked PTY. Rejections precede acceptance. A failed restart never returns ready `202`.
 
@@ -264,4 +264,4 @@ Account roster mutations use the latest roster `revision`. `operation.action` is
 Account selection and verification share `{providerId, accountId, previousAccountId, accountNamespace?, nonce, epoch?, revision, resumeWork?, turnId?}`. `accountNamespace` identifies the current credential namespace, not a caller-selected target home. Stale revisions or bindings refuse with 409. `resumeWork` defaults to false; true requires the exact failed-turn boundary and `turnId`, and is forbidden for verification. Accepted requests return a transition initially marked `waiting`; read the tab account status to observe its eventual result. Acceptance alone does not prove continuation. Refresh binding refusals also return 409; worker failures return 500. Bodies are limited to 16 KiB (refresh: 4 KiB), with unknown fields rejected. Credentials never appear in roster/status responses.
 Provider background-work actions require the owner or an authenticated peer. They return 403 for an unauthorized caller or 409 when an action is refused, including a stale session or binding. A successful stop request reports delivery state. Confirm task completion from the provider's background-work state.
 
-<!-- revision: 84 -->
+<!-- revision: 85 -->

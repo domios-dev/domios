@@ -1,4 +1,4 @@
-import { claudeFirstRunPrompt } from "./firstRun";
+import { claudeFirstRunPrompt, claudeOAuthScreen, claudeTextPromptResponse } from "./firstRun";
 import { parseUsageRecord } from "./usageRecord";
 import { readIntegrationSettings } from "./integrationSettings";
 import { ioFileTransaction } from "@codeterm/plugin-sdk";
@@ -206,6 +206,7 @@ const plugin = {
     const c = String(chunk || "");
     if (c.indexOf("❯") !== -1) return true;
     if (c.indexOf("Press Enter to continue") !== -1) return true;
+    if (c.indexOf("Paste code here if prompted") !== -1) return true;
     if (c.indexOf("Enter to select") !== -1) return true;
     if (c.indexOf("Submit") !== -1 && (c.indexOf("☐") !== -1 || c.indexOf("✔") !== -1)) return true;
     if (c.indexOf("proceed") !== -1) return true;
@@ -283,6 +284,15 @@ const plugin = {
 
   buildPromptResponse(optionIndex: number, screen?: string): string[] {
     return buildClaudePromptResponse(optionIndex, String(screen || ""));
+  },
+
+  promptTextEntry(screen: string): { link: string | null } | null {
+    const oauth = claudeOAuthScreen(String(screen || ""));
+    return oauth ? { link: oauth.link } : null;
+  },
+
+  textPromptResponse(text: string, screen: string): string[] | null {
+    return claudeTextPromptResponse(String(text ?? ""), String(screen || ""));
   },
 
   *preTrustDirectory(path: string) {

@@ -201,6 +201,8 @@ fn tab_with(id: &str, backing: TabBacking) -> Tab {
         chat_view: false,
         pending_prompt: None,
         pending_prompt_kind: None,
+        pending_prompt_text_entry: false,
+        pending_prompt_link: None,
         agent_state: None,
         turn_resume: None,
         auto_approve: false,
