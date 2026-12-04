@@ -308,25 +308,37 @@ describe("buildTabMenu window and narrow panel items", () => {
     telegramThread: null,
   };
 
+  // Placement lives in the Move submenu; read its entries in place of the root.
+  const moveEntries = (entries: ReturnType<typeof buildTabMenu>) => {
+    const move = entries.find((e) => e.id === "move");
+    return move?.kind === "submenu" ? move.entries : [];
+  };
+
+  it("keeps placement inside one Move submenu", () => {
+    const entries = buildTabMenu({ ...baseInput, window: { mode: "full" } });
+    expect(entries.find((e) => e.id === "move")).toMatchObject({ kind: "submenu", label: TAB_MENU_LABELS.move });
+    expect(entries.some((e) => e.id === "float-tab" || e.id === "dock-right")).toBe(false);
+  });
+
   it("shows Iris-specified labels for full, floating, and stacked docked modes", () => {
-    const fullIds = buildTabMenu({ ...baseInput, window: { mode: "full" } }).map((e) =>
+    const fullIds = moveEntries(buildTabMenu({ ...baseInput, window: { mode: "full" } })).map((e) =>
       e.kind === "item" ? `${e.id}:${e.label}` : e.id,
     );
     expect(fullIds).toContain(`float-tab:${TAB_MENU_LABELS.floatTab}`);
     expect(fullIds).toContain(`dock-right:${TAB_MENU_LABELS.dockRight}`);
     expect(fullIds.some((id) => id.startsWith("return-to-full"))).toBe(false);
 
-    const floatingIds = buildTabMenu({ ...baseInput, window: { mode: "floating" } }).map((e) =>
+    const floatingIds = moveEntries(buildTabMenu({ ...baseInput, window: { mode: "floating" } })).map((e) =>
       e.kind === "item" ? `${e.id}:${e.label}` : e.id,
     );
     expect(floatingIds).toContain(`dock-right:${TAB_MENU_LABELS.dockRight}`);
     expect(floatingIds).toContain(`return-to-full:${TAB_MENU_LABELS.returnToFull}`);
     expect(floatingIds.some((id) => id.startsWith("float-tab"))).toBe(false);
 
-    const dockedStacked = buildTabMenu({
+    const dockedStacked = moveEntries(buildTabMenu({
       ...baseInput,
       window: { mode: "docked", dockedIndex: 0, dockedCount: 2 },
-    });
+    }));
     const up = dockedStacked.find((e) => e.id === "move-dock-up");
     const down = dockedStacked.find((e) => e.id === "move-dock-down");
     expect(up?.kind === "item" && up.label).toBe(TAB_MENU_LABELS.moveUpInDock);

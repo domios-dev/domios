@@ -42,6 +42,7 @@ const SURFACES: Record<TabMenuSurface, SurfaceCapabilities> = {
 export const TAB_MENU_LABELS = {
   menu: "Tab actions",
   rename: "Rename",
+  move: "Move",
   floatTab: "Float tab",
   dockRight: "Dock right",
   returnToFull: "Return to full tab",
@@ -96,6 +97,7 @@ export type TabMenuAction =
   | { type: "close" };
 
 export type TabMenuGlyph =
+  | "move"
   | "rename"
   | "floatTab"
   | "dockRight"
@@ -446,9 +448,12 @@ function splitItems(block: string | null | undefined): TabMenuItemEntry[] {
   }));
 }
 
-function windowItems(window?: TabMenuWindowState): TabMenuItemEntry[] {
+/** Every way to place the tab (float, dock, split, reorder) lives in one Move submenu, keeping the root short. */
+function windowItems(window?: TabMenuWindowState): TabMenuEntry[] {
   if (!window) return [];
-  return [...placementItems(window), ...splitItems(window.splitBlock)];
+  const entries = [...placementItems(window), ...splitItems(window.splitBlock)];
+  if (!entries.length) return [];
+  return [{ kind: "submenu", id: "move", testId: "tab-menu-move", label: TAB_MENU_LABELS.move, icon: "move", entries }];
 }
 
 function placementItems(window: TabMenuWindowState): TabMenuItemEntry[] {
