@@ -228,6 +228,7 @@ impl ServiceContext {
         }
     }
 
+    #[cfg(any(windows, test))]
     pub(crate) fn handle_receiver_status_push(&self, plugin_id: &str, generation: u64) {
         let Ok(status) = self.local_recording_status(plugin_id) else {
             return;

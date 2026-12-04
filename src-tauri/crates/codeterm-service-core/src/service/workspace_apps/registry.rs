@@ -19,8 +19,8 @@ use super::scope;
 use super::store;
 use super::surface_apps;
 use super::types::{
-    ActiveAppInstance, AppScope, LaunchWorkspaceAppRequest, ListAppsFilter,
-    OpenWorkspaceAppRequest, WorkspaceAppError, WorkspaceAppSource, WorkspaceAppsSnapshot,
+    ActiveAppInstance, LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest,
+    WorkspaceAppError, WorkspaceAppSource, WorkspaceAppsSnapshot,
 };
 use super::validation::{
     is_path_within, normalize_bundled_by_team, normalize_title, resolve_backend_cwd,
