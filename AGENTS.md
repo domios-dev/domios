@@ -35,6 +35,7 @@
 - Integration and QA always run in the canonical checkout on the working branch, never in a worktree: the QA/build owner merges finished lane branches there, builds DEV once and tests it live. Lane worktrees are removed as soon as they are merged.
 - Live DEV is the oracle: build the candidate, restart DEV with a warning to its users, test every feature live with screenshots. Do not run extra local test batches; long suites run on CI and once on the release SHA.
 - Close each Worker as soon as its lane is merged; never keep idle Workers waiting for a build.
+- QA reports all findings of a run in one batch; fixes are dispatched grouped by area (one Worker per area), never one Worker per bug as findings trickle in.
 - Run only the tests of what changed: an app's suite only when its files or dependencies changed. Shard heavy suites across CI runners or mesh peers (`build.sh nextest … --peer auto`), never pile them on one machine.
 
 ## Build, run, test
