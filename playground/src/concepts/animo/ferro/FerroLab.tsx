@@ -23,6 +23,7 @@ const wait = (seconds: number) => new Promise((resolve) => setTimeout(resolve, s
 
 function FerroSurface({ width, height, driver, withPills = false }: { width: number; height: number; driver: FerroDriver; withPills?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const glow = useRef<HTMLDivElement>(null);
   const [failure, setFailure] = useState("");
   useEffect(() => {
     const el = canvas.current;
@@ -46,6 +47,19 @@ function FerroSurface({ width, height, driver, withPills = false }: { width: num
       if (visible && !document.hidden) {
         driver.advance(now);
         renderer.draw(driver, palette);
+        // The mood's light lives in the page, behind the canvas, following the drop: it spills past the
+        // canvas edges instead of stopping at them, and stays gentle.
+        const g = glow.current;
+        if (g) {
+          const b = driver.body;
+          const x = 0.5 + b.shift / (2.3 * (width / height));
+          const y = 0.5 - (b.rise - 0.12) / 2.3;
+          const [r, gr, bl] = driver.mood.map((v) => Math.round(v * 255));
+          g.style.setProperty("--ax-glow-x", `${(x * 100).toFixed(1)}%`);
+          g.style.setProperty("--ax-glow-y", `${(y * 100).toFixed(1)}%`);
+          g.style.setProperty("--ax-glow-color", `rgb(${r} ${gr} ${bl})`);
+          g.style.setProperty("--ax-glow-strength", (0.06 + Math.min(1.3, Math.max(0, b.glow)) * 0.11).toFixed(3));
+        }
       }
       raf = requestAnimationFrame(frame);
     };
@@ -54,7 +68,10 @@ function FerroSurface({ width, height, driver, withPills = false }: { width: num
   }, [width, height, driver, withPills]);
   return failure
     ? <div className="ax-ferro__failure" style={{ width, height }}>{failure}</div>
-    : <canvas ref={canvas} className="ax-ferro__canvas" width={width} height={height} style={{ width, height }} aria-hidden="true" />;
+    : <div className="ax-ferro__lit" style={{ width, height }}>
+      <div ref={glow} className="ax-ferro__glow" aria-hidden="true" />
+      <canvas ref={canvas} className="ax-ferro__canvas" width={width} height={height} style={{ width, height }} aria-hidden="true" />
+    </div>;
 }
 
 /** Russell's circumplex: pleasant to the right, activated to the top. Each emotion is a point you can pick. */

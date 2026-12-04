@@ -59,10 +59,16 @@ export const FIGURES: Record<string, { points: Pt[] }> = {
   check: { points: sample(check, DROPS, false) },
 };
 
-export const SWARM_DURATION: Record<string, number> = { like: 3.4, heart: 3.4, star: 3.4, check: 3, splash: 3.8, swarm: 3 };
+export const SWARM_DURATION: Record<string, number> = { like: 3.8, heart: 3.8, star: 3.8, check: 3.4, splash: 4.2, swarm: 3.4 };
+
+/** When the droplets stop performing and flow home, as a share of the whole swarm gesture. */
+const GATHER_FROM = 0.64;
 
 export class Swarm {
-  readonly positions = new Float32Array(DROPS * 3);
+  /** x, y, z and radius of every droplet. */
+  readonly positions = new Float32Array(DROPS * 4);
+  /** How far each droplet has melted back into the body (0 out, 1 merged). */
+  private absorbed = new Float32Array(DROPS);
   private vx = new Float32Array(DROPS);
   private vy = new Float32Array(DROPS);
   private seed = Float32Array.from({ length: DROPS }, () => Math.random());
@@ -82,17 +88,18 @@ export class Swarm {
       this.kind = ev.kind;
       this.t0 = ev.t0;
       this.active = true;
+      this.absorbed.fill(0);
       for (let i = 0; i < DROPS; i++) {
         const a = this.seed[i] * Math.PI * 2 + i;
         const rr = radius * Math.sqrt(((this.seed[i] * 7.3) % 1));
-        this.positions[i * 3] = cx + Math.cos(a) * rr;
-        this.positions[i * 3 + 1] = cy + Math.sin(a) * rr;
-        this.positions[i * 3 + 2] = 0;
+        this.positions[i * 4] = cx + Math.cos(a) * rr;
+        this.positions[i * 4 + 1] = cy + Math.sin(a) * rr;
+        this.positions[i * 4 + 2] = 0;
         const speed = this.kind === "splash" ? 0 : 1.6 + this.seed[i] * 1.6;
         this.vx[i] = Math.cos(a) * speed;
         this.vy[i] = Math.sin(a) * speed;
         if (this.kind === "splash") {
-          this.positions[i * 3 + 1] = cy - radius * 0.7;
+          this.positions[i * 4 + 1] = cy - radius * 0.7;
           this.vx[i] = (i % 2 ? 1 : -1) * (1.2 + this.seed[i] * 3.6);
           this.vy[i] = 0.6 + this.seed[i] * 2.4;
         }
@@ -100,7 +107,8 @@ export class Swarm {
     }
     if (!this.active) {
       this.bodyMix = Math.min(1, this.bodyMix + dt * 4);
-      this.dropR = Math.max(0, this.dropR - dt);
+      for (let i = 0; i < DROPS; i++) this.positions[i * 4 + 3] = Math.max(0, this.positions[i * 4 + 3] - dt);
+      this.dropR = 0;
       return;
     }
     const dur = SWARM_DURATION[this.kind] ?? 3;
@@ -108,24 +116,52 @@ export class Swarm {
     if (k >= 1) { this.active = false; return; }
 
     const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-    // The body hands its volume to the droplets at the start and takes it back at the end.
-    this.bodyMix = 1 - smooth(0, 0.1, k) + smooth(0.8, 0.97, k);
-    this.dropR = 0.064 * (smooth(0, 0.08, k) - smooth(0.84, 0.98, k));
     // The floor is where the drop itself rests, so the splash stays in view.
     const floor = -0.6;
     const wall = this.halfW - 0.12;
-    const gathering = k > 0.72;
+    const gathering = k > GATHER_FROM;
     const figure = FIGURES[this.kind];
     const sc = Math.min(0.95, this.halfH * 0.82);
+    // Volume is conserved: the body is what has not left yet plus what has already come back,
+    // and its radius follows the cube root of that volume, so it swells drop by drop as they merge.
+    const out = smooth(0, 0.1, k);
+    let returned = 0;
+    for (let i = 0; i < DROPS; i++) returned += this.absorbed[i];
+    const volume = Math.max(1 - out, returned / DROPS);
+    this.bodyMix = Math.max(0.001, Math.cbrt(volume));
+    const bodyR = radius * this.bodyMix;
+    let maxR = 0;
 
     for (let i = 0; i < DROPS; i++) {
-      let x = this.positions[i * 3];
-      let y = this.positions[i * 3 + 1];
+      let x = this.positions[i * 4];
+      let y = this.positions[i * 4 + 1];
+      const base = 0.075 + this.seed[i] * 0.035;
       let tx: number;
       let ty: number;
       let pull = 38;
-      if (gathering) {
-        tx = cx; ty = cy; pull = 30;
+      // Drops leave the shape one after another (each has its own moment), so the figure dissolves
+      // progressively into streams instead of shrinking as a whole.
+      const g = (k - GATHER_FROM) / (1 - GATHER_FROM);
+      const own = Math.max(0, (g - this.seed[i] * 0.55) / 0.45);
+      const homing = gathering && own > 0;
+      if (homing) {
+        // Flowing home: a pull towards the centre that grows stronger with time, with a slight swirl so paths
+        // curve like liquid; each drop that reaches the body sinks into it and adds its volume.
+        const dx = cx - x;
+        const dy = cy - y;
+        const dist = Math.hypot(dx, dy) || 1e-4;
+        const accel = 6 + 30 * own * own;
+        const swirl = (this.seed[i] < 0.5 ? 1 : -1) * 0.35 * accel * Math.min(1, dist);
+        this.vx[i] += ((dx / dist) * accel - (dy / dist) * swirl) * dt;
+        this.vy[i] += ((dy / dist) * accel + (dx / dist) * swirl) * dt;
+        const damp = Math.exp(-3.2 * dt);
+        this.vx[i] *= damp;
+        this.vy[i] *= damp;
+        if (dist < bodyR * 0.9 + base || g > 0.92) this.absorbed[i] = Math.min(1, this.absorbed[i] + dt * (g > 0.92 ? 14 : 7));
+        // Sinking in: it slides towards the centre as it melts.
+        x += (dx * this.absorbed[i]) * dt * 6;
+        y += (dy * this.absorbed[i]) * dt * 6;
+        tx = NaN; ty = NaN;
       } else if (figure && k > 0.1) {
         const [fx, fy] = figure.points[i];
         tx = cx + fx * sc * 1.5; ty = 0.02 + fy * sc * 1.5;
@@ -138,30 +174,35 @@ export class Swarm {
         tx = NaN; ty = NaN;
       }
 
-      if (this.kind === "splash" && !gathering) {
+      if (this.kind === "splash" && !homing) {
         // Ballistic: gravity, the floor and the side walls, losing energy at each hit.
         this.vy[i] -= 9 * dt;
         this.vx[i] *= Math.exp(-0.6 * dt);
       } else if (!Number.isNaN(tx)) {
         this.vx[i] += (tx - x) * pull * dt;
         this.vy[i] += (ty - y) * pull * dt;
-        const damp = Math.exp(-(gathering ? 7 : 6.5) * dt);
+        const damp = Math.exp(-6.5 * dt);
         this.vx[i] *= damp;
         this.vy[i] *= damp;
-      } else {
+      } else if (!homing) {
         const damp = Math.exp(-2.5 * dt);
         this.vx[i] *= damp;
         this.vy[i] *= damp;
       }
       x += this.vx[i] * dt;
       y += this.vy[i] * dt;
-      if (this.kind === "splash" && !gathering) {
+      if (this.kind === "splash" && !homing) {
         if (y < floor) { y = floor; this.vy[i] = Math.abs(this.vy[i]) * 0.35; this.vx[i] *= 0.85; }
         if (x > wall) { x = wall; this.vx[i] = -Math.abs(this.vx[i]) * 0.55; }
         if (x < -wall) { x = -wall; this.vx[i] = Math.abs(this.vx[i]) * 0.55; }
       }
-      this.positions[i * 3] = x;
-      this.positions[i * 3 + 1] = y;
+      // Each drop carries its own share of the volume: it grows as it leaves the body and melts as it returns.
+      const r = base * Math.cbrt(out) * Math.cbrt(1 - this.absorbed[i]);
+      this.positions[i * 4] = x;
+      this.positions[i * 4 + 1] = y;
+      this.positions[i * 4 + 3] = r;
+      maxR = Math.max(maxR, r);
     }
+    this.dropR = maxR;
   }
 }

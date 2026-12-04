@@ -11,8 +11,26 @@
   font-size: 0.6875rem;
 }
 
-.ax-ferro__card { display: grid; overflow: hidden; padding: 0; }
+.ax-ferro__card { display: grid; padding: 0; }
 .ax-ferro__canvas, .ax-ferro__failure { display: block; flex: none; }
+
+/* The drop's light: a soft pool of the mood's colour in the page itself, larger than the canvas, so it spills
+   past the canvas edges without a box. It follows the drop and stays quiet. */
+.ax-ferro__lit { position: relative; isolation: isolate; }
+.ax-ferro__lit .ax-ferro__canvas { position: relative; z-index: 1; }
+
+.ax-ferro__glow {
+  position: absolute;
+  z-index: 0;
+  left: var(--ax-glow-x, 50%);
+  top: var(--ax-glow-y, 50%);
+  width: 420px;
+  height: 300px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--ax-glow-color, var(--ct-accent)) calc(var(--ax-glow-strength, 0.12) * 100%), transparent) 0%, transparent 100%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
 .ax-ferro__failure { display: grid; place-items: center; color: var(--ct-muted-fg); font-size: 0.75rem; }
 
 .ax-ferro__caption { display: grid; gap: 2px; padding: 0.5rem 0.875rem 0.625rem; }

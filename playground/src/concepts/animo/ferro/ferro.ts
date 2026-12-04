@@ -217,7 +217,7 @@ precision highp float;
 uniform vec2 uRes; uniform float uPhase; uniform float uTime;
 uniform float uRadius, uSquash, uRise, uLean, uSpike, uSharp, uTremor, uBounce, uSway, uReach, uHesitate, uSplit, uGlow, uBreath, uBurst, uShift, uSides;
 uniform float uQuestion, uExclaim, uTear, uSweat, uBubbles, uSparkle, uRipple, uTilt, uPace;
-uniform vec3 uDrops[48]; uniform float uDropR; uniform float uBodyMix; uniform float uHalfW;
+uniform vec4 uDrops[48]; uniform float uDropR; uniform float uBodyMix; uniform float uHalfW;
 uniform vec4 uPill[3]; uniform vec3 uPillState[3]; uniform float uPillCount;
 uniform vec2 uReachDir;
 uniform vec3 uBg, uFg, uAccent, uAlt1, uAlt2, uMood;
@@ -382,8 +382,8 @@ float map(vec3 p){
   // Droplets of the swarm, softly bridged so shapes read as one liquid stroke.
   if (uDropR > 0.002) {
     float dd = 1e3;
-    for (int i = 0; i < 48; i++) dd = smin(dd, length(p - uDrops[i]) - uDropR, 0.08);
-    d = smin(d, dd, 0.09);
+    for (int i = 0; i < 48; i++) { if (uDrops[i].w > 0.003) dd = smin(dd, length(p - uDrops[i].xyz) - uDrops[i].w, 0.09); }
+    d = smin(d, dd, 0.2);
   }
   if (uSplit > 0.01) {
     vec3 c2 = c + vec3(cos(uPhase * 1.2) * 0.95, 0.12 + sin(uPhase * 2.4) * 0.12, sin(uPhase * 1.2) * 0.35) * uSplit;
@@ -419,23 +419,24 @@ void main(){
   vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
   vec3 ro = vec3(0.0, 0.08, 2.3);
   vec3 rd = normalize(vec3(p, -1.0));
-  // Background: the card itself, with a soft aura of the current mood behind the drop and a contact shadow below it.
+  // The canvas is transparent: the page shows through, and the mood's glow is a soft layer behind it in the
+  // page itself, so light is never boxed in by the canvas edges. Here only the contact shadow and floor rings.
   vec3 c = bodyCenter();
   vec2 cp = vec2(c.x, c.y - 0.08) / 2.3;
-  float aura = exp(-dot(p - cp, p - cp) * 5.0) * uGlow;
-  vec3 col = uBg + uMood * aura * 0.6;
+  vec4 outc = vec4(0.0);
+  float floorY = (-uRadius * 1.02 - 0.04 - 0.08) / 2.3;
+  float lift = max(0.0, c.y + 0.04);
+  float shadow = exp(-pow((p.x - cp.x) * 2.4 / (1.0 + lift * 2.0), 2.0) - pow((p.y - floorY) * 16.0, 2.0)) * 0.45 / (1.0 + lift * 4.0);
+  outc = vec4(vec3(0.0), shadow);
   // Calm: rings spread slowly on the floor under the drop.
   if (uRipple > 0.01) {
     vec2 fp = (p - vec2(cp.x, (-uRadius * uSquash - 0.12) / 2.3)) * vec2(1.0, 4.5);
     for (int i = 0; i < 2; i++) {
       float rt = fract(uTime * 0.3 + float(i) * 0.5);
-      col += uMood * exp(-pow((length(fp) - rt * 0.55) * 40.0, 2.0)) * (1.0 - rt) * 0.5 * uRipple;
+      float ring = exp(-pow((length(fp) - rt * 0.55) * 40.0, 2.0)) * (1.0 - rt) * 0.45 * uRipple;
+      outc = vec4(mix(outc.rgb, uMood, ring / max(outc.a + ring, 1e-3)), max(outc.a, ring));
     }
   }
-  float floorY = (-uRadius * 1.02 - 0.04 - 0.08) / 2.3;
-  float lift = max(0.0, c.y + 0.04);
-  float shadow = exp(-pow((p.x - cp.x) * 2.4 / (1.0 + lift * 2.0), 2.0) - pow((p.y - floorY) * 16.0, 2.0)) * 0.55 / (1.0 + lift * 4.0);
-  col *= 1.0 - shadow;
   // March only rays that can reach the drop.
   float t = 1.0;
   bool hit = false;
@@ -464,12 +465,13 @@ void main(){
       vec3 pill = pills(pos, c);
       if (pill.x < 0.01) metal += uAccent * (0.22 * pill.y + 0.6 * pill.z) + uAccent * 0.35 * pill.y * pow(1.0 - max(dot(n, -rd), 0.0), 2.0);
     }
-    col = mix(uBg * 0.35, metal, 0.94);
+    outc = vec4(mix(uBg * 0.35, metal, 0.94), 1.0);
   }
-  // Fade at the edges so the drop sits in its space without a frame.
+  // Only the floor marks fade towards the canvas edges; the metal itself is never cut off by a frame.
   vec2 uv = gl_FragCoord.xy / uRes;
   float edge = smoothstep(0.0, 0.04, uv.x) * smoothstep(1.0, 0.96, uv.x) * smoothstep(0.0, 0.06, uv.y) * smoothstep(1.0, 0.94, uv.y);
-  gl_FragColor = vec4(mix(uBg, col, edge), 1.0);
+  if (!hit) outc.a *= edge;
+  gl_FragColor = outc;
 }`;
 
 export class FerroRenderer {
@@ -478,7 +480,7 @@ export class FerroRenderer {
   private loc = new Map<string, WebGLUniformLocation | null>();
 
   constructor(private canvas: HTMLCanvasElement, private readonly withPills = false) {
-    const gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false });
+    const gl = canvas.getContext("webgl", { antialias: false, alpha: true, premultipliedAlpha: false });
     if (!gl) throw new Error("WebGL is unavailable");
     this.gl = gl;
     const sh = (type: number, src: string) => {
@@ -562,7 +564,7 @@ export class FerroRenderer {
     this.lastTime = driver.time;
     const cx = b.shift + Math.sin(driver.phase * 1.3) * b.sway + Math.sin(driver.phase * 3.4) * b.pace;
     this.swarm.step(dt, driver, cx, b.rise - 0.04, b.radius);
-    gl.uniform3fv(this.u("uDrops"), this.swarm.positions);
+    gl.uniform4fv(this.u("uDrops"), this.swarm.positions);
     gl.uniform1f(this.u("uDropR"), this.swarm.dropR);
     gl.uniform1f(this.u("uBodyMix"), this.swarm.bodyMix);
     gl.uniform1f(this.u("uHalfW"), this.halfW);
