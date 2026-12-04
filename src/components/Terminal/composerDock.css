@@ -264,25 +264,6 @@
 .ct-composer-status .ct-agent-row--strip[data-tab-activity="working"] { border-bottom-color: var(--ct-border-subtle); }
 .ct-composer-status .ct-agent-row--strip .ct-agent-msg { font-size: 0.6875rem; font-weight: 400; }
 .ct-composer-status .ct-agent-row--strip[data-agent-state="working"] .ct-agent-msg { color: var(--ct-muted-fg); }
-.ct-composer-status {
-  transition: padding-inline-start var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle);
-}
-.ct-chat-bottom-bar:has(.ct-composer-issue[data-active="true"]) .ct-composer-status {
-  padding-inline-start: calc(var(--ct-composer-stack-gutter) + 2rem);
-}
-.ct-composer-issue {
-  opacity: 0;
-  visibility: hidden;
-  transform: scale(0.96);
-  transform-origin: bottom left;
-  transition: opacity var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle),
-    transform var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle),
-    visibility var(--ct-duration-liquid-toggle) allow-discrete;
-}
-.ct-composer-issue[data-active="true"] { opacity: 1; visibility: visible; transform: none; }
-@media (prefers-reduced-motion: reduce) {
-  .ct-composer-status, .ct-composer-issue { transition: none; }
-}
 
 .ct-chat-shell { container: ct-chat / inline-size; }
 .ct-chat-bottom-bar {

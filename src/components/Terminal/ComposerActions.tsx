@@ -7,7 +7,6 @@ import { ComposerStopButton } from "./ComposerStopButton";
 import { ComposerToolbarContext } from "./composerToolbar";
 import { useAttachmentUploads } from "./useAttachmentUploads";
 import { useComposerVoice } from "./voice/useComposerVoice";
-import { ComposerIssuesProvider, useHasComposerIssuesProvider } from "./ComposerIssuesContext";
 import { DictationPresence } from "./voice/DictationStatus";
 import type { LiveDictation } from "./voice/useLiveDictation";
 import { remoteDictationUnavailable } from "../../lib/transport/dictation";
@@ -40,14 +39,7 @@ interface Props {
   onComposerHiddenChange?: (hidden: boolean) => void;
 }
 
-export function ComposerActions(props: Props) {
-  const provided = useHasComposerIssuesProvider();
-  return provided ? <ComposerActionsBody {...props} /> : <ComposerIssuesProvider>
-    <ComposerActionsBody {...props} />
-  </ComposerIssuesProvider>;
-}
-
-function ComposerActionsBody({
+export function ComposerActions({
   expanded = false,
   tabId,
   onAttach,

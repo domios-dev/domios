@@ -46,8 +46,8 @@ function NamedAccountLogin({tab,...props}:Props & {tab:Tab}) {
   },[accounts.snapshot,accounts.error,transition.loading,transition.error,changing,start,row?.status]);
   if(row?.login) return <><RuntimeLoginActions {...props} providerId={provider} tabId={row.login.tabId} state={row.login.state}
     title={`Sign in to ${props.state.loginProviderName ?? props.state.agentName ?? "the harness"} as ${row.name ?? row.identity ?? "this account"}`}
-    hint={row.login.state.notice ?? "Finish signing in to update this account."}
-    onCancel={()=>{void accounts.onAction({action:"cancelSignIn",accountId:account}).catch(error=>setFailure(String(error)));}} onCheck={accounts.onRefresh}/>{failure && <InlineErrorNotice error={failure} operation="updating account sign-in"/>}</>;
+    hint={failure ?? row.login.state.notice ?? "Finish signing in to update this account."}
+    onCancel={()=>{void accounts.onAction({action:"cancelSignIn",accountId:account}).catch(error=>setFailure(String(error)));}} onCheck={accounts.onRefresh}/></>;
   const refreshSaved=async()=>{
     if(inFlight.current)return;
     inFlight.current=true;

@@ -9,6 +9,7 @@
 @import "@xterm/xterm/css/xterm.css";
 @import "./agent-state.css";
 @import "../components/Terminal/composerDock.css";
+@import "../components/Terminal/recovery/recovery.css";
 @import "../components/Terminal/messageActions.css";
 @import "../components/Terminal/statusLinePicker.css";
 @import "../components/Terminal/chatDeliveryState.css";

@@ -189,7 +189,7 @@ it("keeps one held bubble and offers Restart after the provider returns to its s
       agent_type: null, agent_session_id: null, session_binding_nonce: "shell-nonce",
       exited_chat_recipient: { provider_id: "body-ready-fixture", nonce: "own-nonce", session_id: "own-session" },
       prior_session_binding_nonces: [{ nonce: "own-nonce", session_id: "own-session" }] });
-    const exited = fixture.host.querySelector('[role="status"][aria-label="Agent exited"]')!;
+    const exited = fixture.host.querySelector('[data-testid="chat-agent-exited"]')!;
     expect(exited).not.toBeNull();
     expect(fixture.host.querySelector('[role="progressbar"]')).toBeNull();
     const editor = enabledComposer(fixture.host)!;
@@ -204,7 +204,7 @@ it("keeps one held bubble and offers Restart after the provider returns to its s
     expect(editor.value).toBe("");
     expect(readChatSends(fixture.tabId).filter(message => message.content === text).map(message => message.status?.state)).toEqual(["held"]);
     expect([...fixture.host.querySelectorAll("[data-chat-window-row]")].filter(row => row.textContent?.includes(text))).toHaveLength(1);
-    await act(async () => exited.querySelector("button")!.click());
+    await act(async () => exited.querySelector<HTMLButtonElement>('button[aria-label="Restart the agent"]')!.click());
     await fixture.patch({ boot_stage: "pty_starting", agent_booting: true, session_binding_nonce: "new-nonce", agent_type: "body-ready-fixture" });
     expect(fixture.commands.filter(command => command === "restart_agent_tab")).toHaveLength(1);
     expect(fixture.commands.filter(command => command === "chat_send_text")).toHaveLength(1);

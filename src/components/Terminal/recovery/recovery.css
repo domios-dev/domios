@@ -1,0 +1,29 @@
+.ct-recovery { flex: none; display: none; padding-inline: var(--ct-composer-gutter-x, 0.5rem); }
+.ct-recovery[data-active] { display: block; }
+.ct-recovery__lane { width: 100%; max-width: var(--ct-chat-readable-width, 800px); margin: 0 auto; }
+.ct-recovery__card {
+  margin-bottom: 8px; padding: 10px 12px; max-height: 40vh; overflow: auto; text-align: left;
+  border: 1px solid var(--ct-border); border-radius: calc(10px * var(--ct-roundness, 1));
+  background: var(--ct-surface); color: var(--ct-fg);
+}
+.ct-recovery__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 28px; }
+.ct-recovery__dot { flex: none; width: 8px; height: 8px; border-radius: 999px; background: var(--ct-muted-fg); }
+.ct-recovery__dot[data-severity="red"] { background: var(--ct-err, #ef4444); }
+.ct-recovery__dot[data-severity="yellow"] { background: var(--ct-warn, #d29922); }
+.ct-recovery__text { flex: 1 1 12rem; min-width: 0; }
+.ct-recovery__title { margin: 0; overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.ct-recovery__detail { margin: 0; overflow: hidden; font-size: 12px; color: var(--ct-muted-fg); text-overflow: ellipsis; white-space: nowrap; }
+.ct-recovery__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ct-recovery__stepper { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ct-muted-fg); }
+.ct-recovery__stepper button, .ct-recovery__close { display: inline-flex; padding: 3px; border-radius: 6px; color: var(--ct-muted-fg); }
+.ct-recovery__stepper button:hover, .ct-recovery__close:hover { color: var(--ct-fg); background: var(--ct-hover); }
+.ct-recovery__toggle { display: inline-flex; align-items: center; gap: 3px; margin: 4px 0 0 16px; font-size: 11px; color: var(--ct-muted-fg); }
+.ct-recovery__toggle:hover { color: var(--ct-fg); }
+.ct-recovery__facts { margin: 4px 0 0 16px; }
+.ct-recovery__facts pre { margin: 0; max-height: 12rem; overflow: auto; user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--ct-font-mono); font-size: 11px; color: var(--ct-muted-fg); }
+.ct-recovery__body { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ct-border); font-size: 12px; }
+@container ct-chat (max-width: 480px) {
+  .ct-recovery__title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+  .ct-recovery__actions { order: 3; flex-basis: 100%; padding-left: 16px; }
+  .ct-recovery__actions .ct-btn { min-height: 44px; }
+}
