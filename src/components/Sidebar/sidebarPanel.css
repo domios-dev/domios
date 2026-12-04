@@ -761,3 +761,5 @@
 }
 .sidebar-general-tile svg { opacity: 0.8; }
 .sidebar-general-tile__count { color: inherit; }
+/* The first tile's icon starts on the agent name's left edge (the tile keeps its own hover padding to the left). */
+.sidebar-general-tiles { padding-left: 5px; }
