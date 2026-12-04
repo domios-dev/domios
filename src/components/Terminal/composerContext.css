@@ -804,3 +804,7 @@ input.ct-delayed-modal__field { color: var(--ct-fg); }
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--ct-ctx-kind);
 }
+
+/* No rule under the plan line: right above the rounded input it ran past the input's corners. The input's own
+   edge separates them. */
+.ct-ctx .ct-ctx__head { border-bottom: 0; padding-bottom: 6px; }

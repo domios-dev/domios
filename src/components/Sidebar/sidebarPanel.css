@@ -769,3 +769,38 @@
 .sidebar-team-unit.sidebar-team-unit {
   --team-surface: color-mix(in srgb, var(--ct-bg) 91%, var(--ct-surface));
 }
+
+/* A team's name may take a second line instead of cutting off mid-word; longer than two lines it ellipsizes. */
+.sidebar-team-title-row .sidebar-team-name.sidebar-team-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  line-height: 1.25;
+}
+.sidebar-team-title-row.sidebar-team-title-row { align-items: flex-start; }
+
+/* ===== Footer: the machine's own faculties read as live entries, not disabled ones ===== */
+.sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]) {
+  color: color-mix(in srgb, var(--ct-fg) 80%, transparent);
+}
+.sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]) > svg {
+  color: color-mix(in srgb, var(--ct-fg) 62%, transparent);
+}
+.sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]):hover > svg { color: var(--ct-fg); }
+
+/* The on/off switches speak the interface's type, and "on" is lit in the accent. */
+.sidebar-footer .ct-liquid-flip {
+  font-family: inherit;
+  font-size: 11px;
+}
+.sidebar-footer .ct-liquid-flip__word { padding: 0.15rem 0.5rem; }
+.sidebar-footer .ct-liquid-flip[aria-checked="true"] .ct-liquid-flip__chip {
+  background: color-mix(in srgb, var(--ct-accent) 22%, transparent);
+}
+.sidebar-footer .ct-liquid-flip[aria-checked="true"] .ct-liquid-flip__word[data-active="true"] {
+  color: color-mix(in srgb, var(--ct-accent) 70%, var(--ct-fg));
+}
