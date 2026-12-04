@@ -1,4 +1,6 @@
-export const DS_KINDS = ["html", "page", "image", "audio", "video", "model3d", "compare", "document", "canvas", "guide", "plugin", "connect", "setting", "agent", "job", "checklist", "choice", "tasks", "appearance", "app"] as const;
+import { playableMediaKind } from "./attachmentMarker";
+
+export const DS_KINDS =["html", "page", "image", "audio", "video", "model3d", "compare", "document", "canvas", "guide", "plugin", "connect", "setting", "agent", "job", "checklist", "choice", "tasks", "appearance", "app"] as const;
 export type DsKind = typeof DS_KINDS[number];
 export const DS_TASK_STATUSES = ["in_progress", "in_review", "blocked", "todo", "pending", "paused", "done", "cancelled"] as const;
 export type DsTaskStatus = typeof DS_TASK_STATUSES[number];
@@ -145,7 +147,8 @@ export function validateDsBlock(opening: DsOpening, body?: string): DsBlock | nu
   if (kind !== "tasks" && (!selfClosing || body !== undefined)) return null;
   const id = a.id ?? "";
   switch (kind) {
-    case "page": case "document": return a.src && isDsAbsolutePath(a.src) ? { kind, src: a.src } : null;
+    // A playable file named as a page or document would only hit the text inspector's refusal.
+    case "page": case "document": return a.src && isDsAbsolutePath(a.src) ? { kind: playableMediaKind(a.src) ?? kind, src: a.src } : null;
     case "image": {
       if (Object.prototype.hasOwnProperty.call(a, "src") === Object.prototype.hasOwnProperty.call(a, "sources")) return null;
       const sources = a.src !== undefined ? [a.src] : stringArray(a.sources);

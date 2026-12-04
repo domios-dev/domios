@@ -71,6 +71,33 @@ pub fn checked_path(raw: &str) -> Result<PathBuf, String> {
     Ok(path.to_path_buf())
 }
 
+/// An authorized file remembered by path and identity, so no handle outlives a read.
+pub(crate) struct PinnedFile {
+    requested: PathBuf,
+    identity: (u64, u64),
+}
+
+impl PinnedFile {
+    pub fn new(requested: PathBuf, source: &PreviewSource) -> std::io::Result<Self> {
+        Ok(Self {
+            requested,
+            identity: identity(&source.file)?,
+        })
+    }
+
+    pub fn open(&self) -> std::io::Result<PreviewSource> {
+        let source = secure_open(&self.requested)?;
+        let metadata = source.file.metadata()?;
+        if !metadata.is_file()
+            || multiple_links(&source.file, &metadata).map_err(std::io::Error::other)?
+            || identity(&source.file)? != self.identity
+        {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(source)
+    }
+}
+
 pub(crate) struct PreviewSource {
     pub path: PathBuf,
     pub size: u64,
@@ -158,6 +185,13 @@ pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
 }
 
 #[cfg(unix)]
+fn identity(file: &File) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(unix)]
 fn multiple_links(_: &File, metadata: &std::fs::Metadata) -> Result<bool, String> {
     use std::os::unix::fs::MetadataExt;
     Ok(metadata.nlink() != 1)
@@ -198,15 +232,32 @@ pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
 }
 
 #[cfg(windows)]
-fn multiple_links(file: &File, _: &std::fs::Metadata) -> Result<bool, String> {
+fn handle_information(
+    file: &File,
+) -> std::io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
     };
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-        return Err(std::io::Error::last_os_error().to_string());
+        return Err(std::io::Error::last_os_error());
     }
+    Ok(info)
+}
+
+#[cfg(windows)]
+fn identity(file: &File) -> std::io::Result<(u64, u64)> {
+    let info = handle_information(file)?;
+    Ok((
+        u64::from(info.dwVolumeSerialNumber),
+        u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+    ))
+}
+
+#[cfg(windows)]
+fn multiple_links(file: &File, _: &std::fs::Metadata) -> Result<bool, String> {
+    let info = handle_information(file).map_err(|error| error.to_string())?;
     Ok(info.nNumberOfLinks != 1)
 }
 
