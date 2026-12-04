@@ -63,6 +63,34 @@ fn fixture() -> (
 }
 
 #[test]
+fn a_second_general_tab_is_refused_naming_the_general_and_the_fresh_restart() {
+    let (mut mux, _, _) = fixture();
+    let main_id = mux.resolve_tab_id(GENERAL_ALIAS).unwrap();
+    let _ = mux.rename_tab(&main_id, "Domios");
+    let tab_count = |mux: &MultiplexerState| {
+        mux.list_workspaces()
+            .iter()
+            .map(|workspace| workspace.tab_ids.len())
+            .sum::<usize>()
+    };
+    let tabs_before = tab_count(&mux);
+
+    let refusal = refuse_second_general(&mux).unwrap_err();
+
+    assert!(refusal.starts_with(SECOND_GENERAL_REFUSED));
+    assert!(refusal.contains("\"Domios\""));
+    assert!(refusal.contains(&format!("tab {main_id}")));
+    assert!(refusal.contains(&format!("domios agent restart --tab {main_id} --fresh")));
+    assert_eq!(tab_count(&mux), tabs_before);
+    assert_eq!(mux.resolve_tab_id(GENERAL_ALIAS), Some(main_id));
+}
+
+#[test]
+fn without_a_general_tab_there_is_nothing_to_refuse() {
+    assert!(refuse_second_general(&MultiplexerState::empty()).is_ok());
+}
+
+#[test]
 fn fresh_general_selection_preserves_main_aliases_binding_and_focus() {
     let (mut mux, config, request) = fixture();
     let main_id = mux.resolve_tab_id(GENERAL_ALIAS).unwrap();

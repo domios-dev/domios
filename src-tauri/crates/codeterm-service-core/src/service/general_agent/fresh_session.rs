@@ -94,6 +94,31 @@ fn validate_request(
     Ok(())
 }
 
+/// Typed refusal code: a machine has exactly one General agent, so a second General tab is refused.
+pub const SECOND_GENERAL_REFUSED: &str = "second_general_refused";
+
+/// Refuses a second General tab, naming the machine's General and how to start fresh in it.
+fn refuse_second_general(mux: &MultiplexerState) -> Result<(), String> {
+    let Some(tab_id) = mux.resolve_tab_id(super::GENERAL_ALIAS) else {
+        return Ok(());
+    };
+    let title = mux
+        .get_tab(&tab_id)
+        .map(|tab| tab.title.clone())
+        .unwrap_or_default();
+    Err(second_general_refusal(&title, &tab_id))
+}
+
+/// The refusal text: the code, the existing General's title and id, and the restart that starts
+/// a new session in that same tab.
+pub fn second_general_refusal(title: &str, tab_id: &str) -> String {
+    format!(
+        "{SECOND_GENERAL_REFUSED}: this machine has one General agent, \"{title}\" (tab {tab_id}). \
+         Start a new session in that tab instead: `domios agent restart --tab {tab_id} --fresh` \
+         (add --force while it is working)."
+    )
+}
+
 fn create_fresh_tab(
     mux: &mut MultiplexerState,
     workspace_id: &str,
@@ -173,6 +198,7 @@ impl ServiceContext {
             ..Default::default()
         };
         validate_request(&mux, &general, &request)?;
+        refuse_second_general(&mux)?;
         drop(mux);
         crate::service::execution_sandbox::enforce_delegation_ceiling(
             self,
@@ -225,6 +251,7 @@ impl ServiceContext {
         let tab_id = {
             let mut mux = self.mux.write();
             validate_request(&mux, &general, &request)?;
+            refuse_second_general(&mux)?;
             crate::service::billing::admit_new_tab(&gate, &mux)?;
             create_fresh_tab(
                 &mut mux,

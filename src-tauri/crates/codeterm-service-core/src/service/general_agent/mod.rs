@@ -41,7 +41,9 @@ pub use first_run::{
     complete_first_run_core, ensure_first_run_tab, needs_first_run_picker, purge_snapshot_ghosts,
     purge_snapshot_ghosts_with_evictions, snapshot_has_protected_main, FIRST_RUN_TAB_MARKER,
 };
-pub use fresh_session::FreshGeneralSessionRequest;
+pub use fresh_session::{
+    second_general_refusal, FreshGeneralSessionRequest, SECOND_GENERAL_REFUSED,
+};
 pub use identity::{confine_general_agent_kind, is_general_agent, GENERAL_AGENT_KIND};
 pub use instructions::{generate_instructions, sync_identity_to_mem};
 pub use lifecycle::{
