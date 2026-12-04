@@ -7,6 +7,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock, Weak};
 
+mod retention;
+
 static PAD_GATES: LazyLock<Mutex<std::collections::HashMap<PathBuf, Weak<Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
 const CRON_GENERATION_FILE: &str = ".domios-cron-generation.json";
@@ -213,7 +215,7 @@ impl AgentPad {
         validate_tab_id(tab_id)?;
         let root = data_dir.join("runtime").join("agent-pads");
         let path = root.join(tab_id);
-        if !path.is_dir() {
+        if !path.is_dir() || retention::is_closed(&path) {
             return Err(format!("AgentPad is unavailable for tab {tab_id}"));
         }
         verify_exact_child(&root, tab_id, &path)?;
@@ -405,6 +407,8 @@ pub fn restore(data_dir: &Path, tab_id: &str, role: AgentPadRole) -> Result<Agen
 }
 
 fn restore_unlocked(data_dir: &Path, tab_id: &str, role: AgentPadRole) -> Result<AgentPad, String> {
+    validate_tab_id(tab_id)?;
+    retention::revive(&data_dir.join("runtime").join("agent-pads").join(tab_id))?;
     AgentPad::open(data_dir, tab_id).or_else(|_| AgentPad::create(data_dir, tab_id, role))
 }
 
@@ -808,23 +812,32 @@ pub fn reconcile(data_dir: &Path, live_tab_ids: &HashSet<String>) -> Result<(), 
     if !root.exists() {
         return Ok(());
     }
+    let mut failures = Vec::new();
     for entry in fs::read_dir(&root).map_err(|e| format!("read AgentPad root: {e}"))? {
         let entry = entry.map_err(|e| format!("read AgentPad entry: {e}"))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(TOMBSTONE_PREFIX) || !live_tab_ids.contains(&name) {
-            let path = entry.path();
-            if path.parent() != Some(root.as_path()) {
-                return Err("invalid AgentPad reconciliation target".into());
-            }
-            if path.is_dir() {
-                fs::remove_dir_all(path)
-            } else {
-                fs::remove_file(path)
-            }
-            .map_err(|e| format!("remove orphan AgentPad {name}: {e}"))?;
+        let path = entry.path();
+        let tombstone = name.starts_with(TOMBSTONE_PREFIX);
+        let directory = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let result = if !tombstone && live_tab_ids.contains(&name) {
+            retention::revive(&path)
+        } else if !tombstone && directory {
+            retention::mark_closed(&root, &name, retention::now_ms())
+        } else if directory {
+            fs::remove_dir_all(&path).map_err(|e| e.to_string())
+        } else {
+            fs::remove_file(&path).map_err(|e| e.to_string())
+        };
+        // One locked pad must not leave every later one unreconciled.
+        if let Err(error) = result {
+            failures.push(format!("{name}: {error}"));
         }
     }
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("reconcile AgentPads: {}", failures.join("; ")))
+    }
 }
 
 fn validate_tab_id(tab_id: &str) -> Result<(), String> {

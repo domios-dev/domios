@@ -659,7 +659,7 @@ run_nextest_scope() {
   confirmation_args=("$timing_dir/binaries.json" "$timing_dir/cargo.json")
   fi
   if CARGO_TEST_CMD="cargo nextest run" CARGO_TEST_BUILD_CMD="" NEXTEST_STATUS_LEVEL=pass TEST_RAW_OUTPUT=1 \
-    scripts/test-capped.sh \
+    with_temp_leak_guard scripts/test-capped.sh \
     --config-file "$(pwd -P)/.config/nextest.toml" \
     "${reuse_args[@]}" \
     "${filter_args[@]}" "${run_ignored_args[@]}" --no-fail-fast --no-tests="${NEXTEST_NO_TESTS_MODE:-fail}" > "$timing_dir/parallel.log" 2>&1; then
@@ -668,6 +668,7 @@ run_nextest_scope() {
     run_exit=$?
   fi
   node "${CT_GATEWAY_SCRIPT_ROOT:-.}/scripts/build-gateway-output.mjs" test-summary "$timing_dir/parallel.log" "$run_exit"
+  grep '^temp-leak:' "$timing_dir/parallel.log" >&2 || true
   if [ "${SLOW_UNIT_TESTS_MEASUREMENT:-}" = "off" ]; then
     echo "slow-unit measurement skipped (SLOW_UNIT_TESTS_MEASUREMENT=off)"
   elif [ "${SLOW_UNIT_TESTS_MEASUREMENT:-}" = "alone" ]; then
@@ -981,6 +982,7 @@ source scripts/cache-policy.sh
 source scripts/build-gateway.sh
 source scripts/stable-build-path.sh
 source scripts/nextest-archive.sh
+source scripts/temp-leak-guard.sh
 source scripts/lane-check.sh
 source scripts/release-signing.sh
 source scripts/build-priority.sh

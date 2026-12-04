@@ -7,9 +7,11 @@
 use std::path::{Path, PathBuf};
 
 pub mod container_install;
+mod exit_cleanup;
 pub mod instance_identity;
 pub mod path_owner;
 mod port_policy;
+pub use exit_cleanup::remove_at_exit;
 pub mod relaunch_env;
 pub use port_policy::{runtime_api_port, validate_listener_port, PRODUCTION_PORT};
 
@@ -142,14 +144,17 @@ fn default_data_dir(name: &str) -> Option<PathBuf> {
 /// Test builds swap the per-user root for one process-wide temp root so no test reaches it.
 #[cfg(feature = "isolated-data-root")]
 fn default_data_dir(name: &str) -> Option<PathBuf> {
-    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     let root = ROOT.get_or_init(|| {
-        tempfile::Builder::new()
-            .prefix("domios-test-root-")
-            .tempdir()
-            .expect("create isolated test data root")
+        remove_at_exit(
+            tempfile::Builder::new()
+                .prefix("domios-test-root-")
+                .tempdir()
+                .expect("create isolated test data root")
+                .keep(),
+        )
     });
-    Some(root.path().join(name))
+    Some(root.join(name))
 }
 
 /// Get the Domios data directory, honoring an absolute explicit override.

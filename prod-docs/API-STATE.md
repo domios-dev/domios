@@ -217,8 +217,10 @@ Read returns `{ "data": "...", "media_type": "..." }`. Images use a base64 data 
 
 A tab may preview referenced files nested inside its own canonical agent pad. An image read can also preview a referenced PNG, JPG, JPEG, GIF, WebP or SVG file in any agent pad. Other reads and writes in foreign pads remain private, as do other instance data files. Symlinks, junctions, hardlinks, traversal, UNC and device paths, and alternate streams are refused. SSH and cloud credential directories and credential and token filenames remain denied inside pads. Use `api.preview_secret_paths = ["/absolute/private"]` to deny additional absolute file or directory roots. Invalid roots fail closed.
 
+A closed tab's agent pad stays at its path for seven days, then is deleted; media files of 4 MiB or more are removed after one day. A pad is kept while an open chat transcript, a canvas board or an open pad's document names it, or while it holds a `.domios-pin` file at its top level.
+
 Responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and a restrictive sandbox CSP. HTML is returned inside JSON and rendered in the existing sandboxed preview. Requests are capped at 120 per minute across these routes, four concurrent operations, 64 KiB request bodies and 128 paths per batch. Excess traffic returns `429`; oversized batches return `413`. Reveal in the OS and Open in the OS remain desktop-only.
 
 Related documents — service registration, health, and activity: `domios docs API-SERVICES`. Bridge and cron integrations: `domios docs API-INTEGRATIONS`.
 
-<!-- revision: 54 -->
+<!-- revision: 55 -->
