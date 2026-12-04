@@ -162,6 +162,7 @@ export function stepPtyPromptState(
   if (state.lastProgressAtMs === null) state.lastProgressAtMs = nowMs;
 
   // Track how long the current screen has remained stably prompt-bound.
+  if (!input.promptBound && state.promptStableSinceMs !== null) state.lastProgressAtMs = nowMs;
   if (input.promptBound) {
     if (state.promptStableSinceMs === null || state.promptStableRevision !== input.screenRevision) {
       state.promptStableSinceMs = nowMs;
@@ -249,7 +250,10 @@ export function stepPtyPromptState(
     return { state, switchView: null, nextWakeAtMs: null };
   }
 
-  // Once timed out, stay in startup_timeout until sessionReady or a new launchKey (no further auto-switches).
+  if (state.phase === "startup_timeout" && input.promptBound) {
+    state.phase = "starting";
+    state.timedOutAtMs = null;
+  }
   if (state.phase === "startup_timeout") {
     state.showTerminalPip = false;
     state.stripKind = "timeout";
@@ -259,7 +263,7 @@ export function stepPtyPromptState(
 
   // Check 90s timeout (no screen progress and no session start).
   const noProgressElapsed = Math.max(0, nowMs - state.lastProgressAtMs);
-  if (noProgressElapsed >= STARTUP_TIMEOUT_MS) {
+  if (!input.promptBound && noProgressElapsed >= STARTUP_TIMEOUT_MS) {
     state.phase = "startup_timeout";
     state.timedOutAtMs = nowMs;
     state.showTerminalPip = false;
@@ -276,7 +280,7 @@ export function stepPtyPromptState(
     state.showTerminalPip = true;
     state.stripKind = "startup_asking";
     if (input.currentView === "terminal") state.terminalStripPinned = true;
-    return { state, switchView: null, nextWakeAtMs: timeoutAtMs };
+    return { state, switchView: null, nextWakeAtMs: input.promptBound ? null : timeoutAtMs };
   }
 
   // Screen has been stably prompt-bound for >= 1.5s before session start -> enter startup_waiting!
@@ -285,7 +289,7 @@ export function stepPtyPromptState(
     state.showTerminalPip = true;
     state.stripKind = "startup_asking";
     if (input.currentView === "terminal") state.terminalStripPinned = true;
-    return { state, switchView: null, nextWakeAtMs: timeoutAtMs };
+    return { state, switchView: null, nextWakeAtMs: null };
   }
 
   // Still starting cleanly (no stable prompt yet).
@@ -295,9 +299,7 @@ export function stepPtyPromptState(
   const promptWakeAtMs = input.promptBound && state.promptStableSinceMs !== null
     ? state.promptStableSinceMs + PROMPT_STABLE_MS
     : null;
-  const nextWakeAtMs = promptWakeAtMs !== null
-    ? Math.min(promptWakeAtMs, timeoutAtMs)
-    : timeoutAtMs;
+  const nextWakeAtMs = promptWakeAtMs ?? timeoutAtMs;
   return { state, switchView: null, nextWakeAtMs };
 }
 

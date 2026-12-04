@@ -1,0 +1,4 @@
+Security notes:
+1. Claude can make mistakes.
+2. Due to prompt injection risks, only use it with code you trust
+Press Enter to continue

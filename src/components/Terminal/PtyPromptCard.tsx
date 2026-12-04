@@ -89,8 +89,6 @@ export function PtyStartupWaitingCard({
       await invoke("mux_respond_prompt", promptResponseArgs(tab.id, value, prompt, tab.pending_prompt_kind ?? "provider"));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
-      answering.current = false;
-      setBusy(false);
     }
   }
 

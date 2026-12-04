@@ -1,3 +1,4 @@
+import { claudeFirstRunPrompt } from "./firstRun";
 import { parseUsageRecord } from "./usageRecord";
 import { readIntegrationSettings } from "./integrationSettings";
 import { ioFileTransaction } from "@codeterm/plugin-sdk";
@@ -204,6 +205,7 @@ const plugin = {
   hasEventMarkers(chunk: string): boolean {
     const c = String(chunk || "");
     if (c.indexOf("❯") !== -1) return true;
+    if (c.indexOf("Press Enter to continue") !== -1) return true;
     if (c.indexOf("Enter to select") !== -1) return true;
     if (c.indexOf("Submit") !== -1 && (c.indexOf("☐") !== -1 || c.indexOf("✔") !== -1)) return true;
     if (c.indexOf("proceed") !== -1) return true;
@@ -259,6 +261,8 @@ const plugin = {
   parseSwitchConfirmationPrompt,
 
   parsePrompt(text: string): ParsedPrompt | null {
+    const firstRun = claudeFirstRunPrompt(text);
+    if (firstRun) return firstRun.prompt;
     const imports = claudeExternalImportsPrompt(text);
     if (imports) return { question: imports.question, options: imports.options };
     const onboarding = claudeOnboardingPrompt(text);

@@ -104,6 +104,23 @@ describe("ptyStartupPromptState", () => {
     expect(ready.state.terminalStripPinned).toBe(true);
   });
 
+  it("waits for an active startup answer without reporting a timeout", () => {
+    const input = baseInput({ promptBound: true, knownPrompt: true });
+    const first = stepPtyPromptState(createInitialPtyPromptState(), input, 1_000);
+    const waiting = stepPtyPromptState(first.state, input, 2_500);
+    const later = stepPtyPromptState(waiting.state, input, 200_000);
+    expect(later.state.phase).toBe("startup_waiting");
+    expect(ptyPromptStatusBadge(later.state)).toEqual({ kind: "waiting", label: "Waiting for you" });
+    expect(later.nextWakeAtMs).toBeNull();
+    const cleared = stepPtyPromptState(later.state, { ...input, promptBound: false }, 200_001);
+    expect(cleared.nextWakeAtMs).toBe(200_001 + STARTUP_TIMEOUT_MS);
+    const stalled = stepPtyPromptState(createInitialPtyPromptState(), baseInput(), 0);
+    const timeout = stepPtyPromptState(stalled.state, baseInput(), STARTUP_TIMEOUT_MS);
+    const appeared = stepPtyPromptState(timeout.state, input, STARTUP_TIMEOUT_MS + 1);
+    const recovered = stepPtyPromptState(appeared.state, input, STARTUP_TIMEOUT_MS + 1 + PROMPT_STABLE_MS);
+    expect(recovered.state.phase).toBe("startup_waiting");
+  });
+
   it("handles mid-session prompts without auto-switching and updates terminal strip in place", () => {
     let state = createInitialPtyPromptState();
     state = stepPtyPromptState(state, baseInput({ sessionReady: true, launching: false }), 1_000).state;

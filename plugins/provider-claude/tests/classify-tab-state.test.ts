@@ -86,6 +86,17 @@ function assertSingleInputSurface(r: any, kind: string, name: string) {
 
 const plugin = loadClaude();
 
+for (const [file, count] of [["theme.txt", 7], ["login.txt", 3], ["security.txt", 1], ["bypass.txt", 2]] as const) {
+  const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", file), "utf8");
+  const prompt = plugin.parsePrompt(screen);
+  eq(prompt?.options?.length, count, `${file} exposes the captured choices`);
+  for (let index = 0; index < count; index++) {
+    eq(plugin.buildPromptResponse(index, screen), [...Array(index).fill("G1tC"), "DQ=="], `${file} choice ${index + 1} uses down then enter`);
+  }
+  assert(["clarifying_question", "waiting_on_auth"].includes(classify(plugin, screen)?.state), `${file} surfaces input`);
+  eq(plugin.parsePrompt(`${screen}\n❯ ready composer`), null, `${file} history is not an active prompt`);
+}
+
 assert(typeof plugin.classifyTabState === "function", "classifyTabState is exported");
 
 {
