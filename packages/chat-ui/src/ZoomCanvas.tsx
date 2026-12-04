@@ -16,6 +16,7 @@ export function ZoomCanvas({
   bounds,
   focus,
   cameraKey,
+  memoryKey,
   initialFit = "ready",
   children,
   onNavigate,
@@ -53,6 +54,7 @@ export function ZoomCanvas({
   bounds: ViewportBox;
   focus?: CanvasFocus | null;
   cameraKey?: string;
+  memoryKey?: string;
   initialFit?: InitialCanvasFit;
   children: ReactNode;
   onNavigate?: (direction: number) => void;
@@ -72,6 +74,7 @@ export function ZoomCanvas({
     bounds,
     focus,
     cameraKey,
+    memoryKey,
     initialFit,
     wheelBehavior,
     onNavigate,

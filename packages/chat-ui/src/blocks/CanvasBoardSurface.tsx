@@ -193,6 +193,8 @@ export interface CanvasBoardSurfaceProps {
   mode?: "modal" | "app";
   /** Resets the camera when switching boards in app mode while preserving camera across live updates. */
   cameraKey?: string;
+  /** Names this board instance so a handheld keeps its camera across remounts and reloads. */
+  memoryKey?: string;
   /** Optional leading header slot (such as a board selector in app mode). */
   headerLeading?: ReactNode;
   /** Optional right-hand header actions slot (such as a help button in app mode). */
@@ -220,6 +222,7 @@ export function CanvasBoardSurface({
   notice,
   mode = "app",
   cameraKey,
+  memoryKey,
   headerLeading,
   headerActions,
   showHeaderIcon = mode === "modal",
@@ -469,11 +472,14 @@ export function CanvasBoardSurface({
       data-canvas-mode={mode}
       data-canvas-tool={tool}
       data-testid={resolvedTestId}
+      // A pinch that starts on the board chrome must not zoom the page.
+      style={{ touchAction: "pan-x pan-y" }}
     >
       <ZoomCanvas
         bounds={layout.bounds}
         focus={focus}
         cameraKey={cameraKey}
+        memoryKey={memoryKey}
         onNavigate={targets.length > 1 ? navigate : undefined}
         onSelect={selectByIndex}
         toolbar="bottom"
