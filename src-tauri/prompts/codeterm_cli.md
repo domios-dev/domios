@@ -44,7 +44,7 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 | Memory, skills, past chats | Memory block below (`mem --help`), `sessions search\|get\|resume\|backups` | `MEMORY`, `API-CHAT` |
 | Spinal Cord (Supporter Agent) | `supporter --help` (`spinal-cord` alias) | `domios docs SPINAL-CORD` |
 | Config, REST recovery, diagnostics | `config get\|set`, `rest-api status\|restart`, `diagnostics memory` | `CONFIG` |
-| Appearance and wallpaper | `appearance current\|tweak\|propose`, `wallpaper set` | `APPEARANCE` |
+| Appearance and wallpaper | `appearance current\|switch\|propose\|apply\|undo`, `wallpaper set` | `APPEARANCE` |
 | Notifications & questions | `notify send`, `notify resolve <id>` | `NOTIFICATIONS` |
 | Plugins, provider CLIs, endpoints | `plugin list\|install\|update`, `agent cli status`, `model-provider --help` | `API-CLI`, `INTEGRATIONS` |
 | Account, plan, analytics | `account login\|status\|logout\|plan\|upgrade\|portal`, `analytics status\|enable\|disable` | `ACCOUNT` |

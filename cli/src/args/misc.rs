@@ -646,7 +646,14 @@ pub enum AppearanceAction {
         #[arg(long, default_value = "local")]
         machine: String,
     },
-    /// Apply a reviewed proposal on the selected machine
+    /// Switch to a Settings theme and return an undoable receipt
+    Switch {
+        /// Theme ID from theme list
+        name: String,
+        #[arg(long, default_value = "local")]
+        machine: String,
+    },
+    /// Apply a stored proposal on the selected machine
     Apply {
         id: String,
         #[arg(long, default_value = "local")]

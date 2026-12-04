@@ -6,19 +6,18 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
-use codeterm_neighbors_service::NeighborsNeighborsRuntime1Ext;
 use codeterm_service_core::config::schema::{
-    AppConfig, AppearanceLook, AppearanceProposal, AppearanceState, ChatPattern, ChatWallpaper,
-    ThemeConfig,
+    AppConfig, AppearanceActor, AppearanceLook, AppearanceProposal, AppearanceState, ChatPattern,
+    ChatWallpaper, ThemeConfig,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    auth::{AuthenticatedOrigin, CallerIdentity},
     routes::AppState,
     wallpaper_routes::{update_appearance, validate_wallpaper, WallpaperAssets},
 };
 
+mod authority;
 mod contrast;
 mod presets;
 mod theme_switch;
@@ -57,25 +56,13 @@ pub(crate) fn router() -> Router<AppState> {
         )
 }
 
-fn target(state: &AppState, headers: &HeaderMap, selection: &str) -> Result<Machine, Refusal> {
-    let origin = crate::auth::authenticated_origin(state, headers)?;
-    let identity = crate::auth::caller_identity(state, headers)?;
-    let authorized = match identity {
-        CallerIdentity::Local => origin == AuthenticatedOrigin::Owner,
-        CallerIdentity::Peer { access_level, .. } => {
-            origin == AuthenticatedOrigin::Owner
-                && access_level == codeterm_service_core::mesh::types::AccessLevel::Full
-        }
-        CallerIdentity::Tab(caller) => state
-            .svc
-            .require_neighbor_general(Some(&caller.tab_id), Some(&caller.binding_nonce))
-            .is_ok(),
-        _ => false,
-    };
-    if !authorized {
-        return Err((StatusCode::FORBIDDEN, "Owner authorization required".into()));
-    }
-    local_machine(state, selection)
+fn target(
+    state: &AppState,
+    headers: &HeaderMap,
+    selection: &str,
+) -> Result<(Machine, AppearanceActor), Refusal> {
+    let actor = authority::authorize(state, headers)?;
+    Ok((local_machine(state, selection)?, actor))
 }
 
 fn local_machine(state: &AppState, selection: &str) -> Result<Machine, Refusal> {
@@ -150,7 +137,7 @@ async fn read(
     headers: HeaderMap,
 ) -> Result<Json<Current>, Refusal> {
     crate::auth::off_runtime(&state, &headers, move |state, headers| {
-        let machine = target(state, headers, &machine)?;
+        let (machine, _) = target(state, headers, &machine)?;
         let config = state.config.lock().clone();
         let look = AppearanceLook::from_config(&config);
         let active = config
@@ -209,7 +196,7 @@ async fn propose(
     Json(draft): Json<Draft>,
 ) -> Result<Json<Receipt>, ApiRefusal> {
     crate::auth::off_runtime(&state, &headers, move |state, headers| {
-        let machine = target(state, headers, &machine)?;
+        let (machine, actor) = target(state, headers, &machine)?;
         let rationale = draft.rationale.trim().to_owned();
         if rationale.is_empty() || rationale.len() > 480 || rationale.chars().any(char::is_control)
         {
@@ -264,6 +251,9 @@ async fn propose(
                 previous_active: config.appearance_active.clone(),
                 state: AppearanceState::Proposed,
                 applied_at: None,
+                proposed_by: Some(actor),
+                applied_by: None,
+                undone_by: None,
             };
             retain_proposal(config, proposal);
             Ok(())
@@ -326,7 +316,7 @@ async fn show(
     headers: HeaderMap,
 ) -> Result<Json<Receipt>, ApiRefusal> {
     crate::auth::off_runtime(&state, &headers, move |state, headers| {
-        let machine = target(state, headers, &machine)?;
+        let (machine, _) = target(state, headers, &machine)?;
         let config = state.config.lock().clone();
         let proposal = find(&config.appearance_proposals, &id)?.clone();
         receipt(machine, proposal, &config).map(Json)
@@ -402,11 +392,7 @@ async fn transition(
     use_theme_wallpaper: bool,
 ) -> Result<Json<Receipt>, Refusal> {
     crate::auth::off_runtime(&state, headers, move |state, headers| {
-        let machine = target(state, headers, &machine)?;
-        let owner = crate::auth::authenticated_origin(state, headers)? == AuthenticatedOrigin::Owner;
-        if !owner && next != AppearanceState::Undone {
-            return Err((StatusCode::FORBIDDEN, "Owner authorization required".into()));
-        }
+        let (machine, actor) = target(state, headers, &machine)?;
         let _writer = assets.settings_writer.lock();
         let mut refused = None;
         let mut changed = false;
@@ -415,9 +401,6 @@ async fn transition(
                 refused = Some((status, message.clone()));
                 message
             })?;
-            if !owner && !proposal.tweak {
-                return reject(&mut refused, StatusCode::FORBIDDEN, "Owner authorization required");
-            }
             let current = AppearanceLook::from_config(config);
             let is_current = current == proposal.look && config.appearance_active.as_deref() == Some(id.as_str());
             if use_theme_wallpaper && proposal.tweak {
@@ -450,6 +433,12 @@ async fn transition(
                 })?;
             }
             proposal.state = next;
+            if next == AppearanceState::Undone {
+                proposal.undone_by = Some(actor.clone());
+            } else {
+                proposal.applied_by = Some(actor.clone());
+                proposal.undone_by = None;
+            }
             changed = true;
             if let Some(stored) = config.appearance_proposals.iter_mut().find(|stored| stored.id == id) {
                 *stored = proposal;

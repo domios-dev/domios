@@ -37,6 +37,11 @@ pub(crate) fn request(action: &AppearanceAction) -> (&'static str, String, Optio
             )
         }
         AppearanceAction::Show { machine, id } => ("GET", proposal(machine, id), None),
+        AppearanceAction::Switch { machine, name } => (
+            "POST",
+            format!("{}/switch-theme", endpoint(machine)),
+            Some(json!({ "kind": "settings", "name": name })),
+        ),
         AppearanceAction::Apply { machine, id } => {
             ("POST", format!("{}/apply", proposal(machine, id)), None)
         }
