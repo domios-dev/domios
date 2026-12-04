@@ -4,9 +4,11 @@ import { readCachedTheme } from "../../lib/themeCss";
 import {
   appScopeKey,
   resolveAppScope,
+  workspaceAppsSelectionStore,
   type ActiveAppInstance,
   type AppScope,
 } from "../../lib/workspaceApps";
+import { rememberDetachedAppPeer } from "./detachedAppPeer";
 import type { TearOffDragHandoff } from "./workspaceAppEdgeSnapModel";
 
 export const DETACHED_APPS_STORAGE_KEY = "codeterm.detachedWorkspaceApps.v1";
@@ -66,6 +68,8 @@ export interface OpenWorkspaceAppWindowParams {
   appId: string;
   workspaceId: string;
   title: string;
+  /** Owning machine; omitted means the one the selection store remembers. */
+  peerId?: string | null;
   x?: number;
   y?: number;
   width?: number;
@@ -354,6 +358,10 @@ export async function openWorkspaceAppWindow(
     height: params.height,
   });
   const dragHandoff = sanitizeDragHandoff(params.dragHandoff);
+  rememberDetachedAppPeer(
+    params.appId,
+    params.peerId !== undefined ? params.peerId : workspaceAppsSelectionStore.getAppPeer(params.appId),
+  );
   const payload: OpenWorkspaceAppWindowParams = {
     appId: params.appId,
     workspaceId: params.workspaceId,

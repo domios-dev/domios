@@ -353,7 +353,7 @@ export function useWorkspaceAppPopOut(params: {
     (app: ActiveAppInstance, overrideBounds?: FloatingAppRect, dragHandoff?: TearOffDragHandoff) => {
       const ownerPeer =
         appPeerByIdRef.current.get(app.app_id) ?? workspaceAppsSelectionStore.getAppPeer(app.app_id);
-      if (ownerPeer || !isNativeDesktopAppWindowsSupported()) {
+      if (!isNativeDesktopAppWindowsSupported()) {
         onFallbackModeChange(app, "floating");
         return;
       }
@@ -383,6 +383,7 @@ export function useWorkspaceAppPopOut(params: {
         appId: app.app_id,
         workspaceId: app.workspace_id,
         title: app.title,
+        peerId: ownerPeer,
         x,
         y,
         width,

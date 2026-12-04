@@ -32,6 +32,7 @@ import {
   openWorkspaceAppWindow,
   upsertRememberedDetachedApp,
 } from "./workspaceAppNativeWindows";
+import { detachedAppOwnerPeer } from "./detachedAppPeer";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
 
 export function stopSidebarMenuEvent(event: SyntheticEvent): void {
@@ -42,7 +43,7 @@ function dockWorkspaceAppRight(app: ActiveAppInstance, workspaceId: string, peer
   const targetWorkspaceId = app.workspace_id || workspaceId;
   const normalizedPeerId = normalizeAppPeerId(peerId);
   workspaceAppsSelectionStore.rememberAppPeer(app.app_id, normalizedPeerId);
-  if (!normalizedPeerId && workspaceAppWindowStore.isDetached(app.app_id)) {
+  if (workspaceAppWindowStore.isDetached(app.app_id)) {
     markRememberedDetachedState(app.app_id, false);
     void closeWorkspaceAppWindow(app.app_id).catch(() => undefined);
   }
@@ -58,7 +59,8 @@ function openDockedAppAsTab(app: ActiveAppInstance, workspaceId: string, peerId?
   workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id, peerId);
 }
 
-function popOutWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
+function popOutWorkspaceApp(app: ActiveAppInstance, workspaceId: string, peerId: string | null): void {
+  workspaceAppsSelectionStore.rememberAppPeer(app.app_id, peerId);
   const targetWorkspaceId = app.workspace_id || workspaceId;
   if (!isNativeDesktopAppWindowsSupported()) {
     workspaceAppWindowStore.setMode(app.app_id, targetWorkspaceId, "floating");
@@ -92,6 +94,7 @@ function popOutWorkspaceApp(app: ActiveAppInstance, workspaceId: string): void {
     appId: app.app_id,
     workspaceId: targetWorkspaceId,
     title: app.title,
+    peerId,
     x,
     y,
     width,
@@ -233,13 +236,13 @@ function showDetachedWorkspaceApp(app: ActiveAppInstance, workspaceId: string): 
       if (!focused) {
         markRememberedDetachedState(app.app_id, false);
         workspaceAppWindowStore.undockToTab(app.app_id, targetWorkspaceId);
-        workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id);
+        workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id, detachedAppOwnerPeer(app.app_id));
       }
     })
     .catch(() => {
       markRememberedDetachedState(app.app_id, false);
       workspaceAppWindowStore.undockToTab(app.app_id, targetWorkspaceId);
-      workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id);
+      workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id, detachedAppOwnerPeer(app.app_id));
     });
 }
 
@@ -247,7 +250,7 @@ function returnDetachedAppToDomios(app: ActiveAppInstance, workspaceId: string):
   const targetWorkspaceId = app.workspace_id || workspaceId;
   markRememberedDetachedState(app.app_id, false);
   workspaceAppWindowStore.undockToTab(app.app_id, targetWorkspaceId);
-  workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id);
+  workspaceAppsSelectionStore.openApp(targetWorkspaceId, app.app_id, detachedAppOwnerPeer(app.app_id));
   void closeWorkspaceAppWindow(app.app_id).catch(() => undefined);
 }
 
@@ -344,7 +347,7 @@ export function buildRunningAppMenuItems({
       label: "Pop out to window",
       icon: <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />,
       "data-testid": "app-menu-popout",
-      onClick: () => popOutWorkspaceApp(app, targetWorkspaceId),
+      onClick: () => popOutWorkspaceApp(app, targetWorkspaceId, normalizedPeerId),
     });
   }
 

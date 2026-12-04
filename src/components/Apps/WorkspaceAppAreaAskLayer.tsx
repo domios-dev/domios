@@ -4,6 +4,7 @@ import { PointAndAsk } from "../shared/areaAsk/PointAndAsk";
 import { SnipFrame, SnipOverlay } from "../shared/areaAsk/SnipOverlay";
 import type { WorkspaceAppAreaAskState } from "./useWorkspaceAppAreaAsk";
 import { appAskButtonLabel, appAskContextLine } from "./workspaceAppAskModel";
+import { appAskNoTargetNotice } from "./workspaceAppAskPeer";
 
 export const APP_AREA_ASK_CHIP_HINT = "Drag to select an area";
 export const APP_AREA_ASK_CHIP_HINT_COMPACT = "Select an area";
@@ -88,7 +89,7 @@ export function WorkspaceAppAreaAskLayer({ app, ask, onError }: WorkspaceAppArea
           </button>
         </>
       ) : (
-        <span>No agent owns this app, and General isn&rsquo;t running.</span>
+        <span>{appAskNoTargetNotice(draft.peer)}</span>
       )}
     </div>
   ) : null;

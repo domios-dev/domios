@@ -6,6 +6,7 @@ import {
   detachedAppDragStore,
   processDetachedWindowDragEvent,
 } from "./detachedAppDragStore";
+import { detachedAppOwnerPeer } from "./detachedAppPeer";
 import { surfaceDragOverlayStore } from "./surfaceHostContext";
 import type { EdgeSnapResult, ShellBounds } from "./workspaceAppEdgeSnapModel";
 import {
@@ -158,7 +159,7 @@ export function useWorkspaceAppDetachedBridge({
         workspaceAppsSelectionStore.closeApp(app_id);
       } else {
         workspaceAppWindowStore.undockToTab(app_id, wsId, currentViewport());
-        workspaceAppsSelectionStore.openApp(wsId, app_id);
+        workspaceAppsSelectionStore.openApp(wsId, app_id, detachedAppOwnerPeer(app_id));
       }
       void nativeBridge.window?.show().catch(() => {});
       void nativeBridge.window?.focus().catch(() => {});

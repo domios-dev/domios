@@ -410,7 +410,6 @@ export const WorkspaceAppSurface = memo(function WorkspaceAppSurface({
         dockZone={dockZone}
         zones={zones}
         dockHidden={mode === "docked" && !visible}
-        canPopOut={peerId ? false : undefined}
         dockedIndex={dockedSlot?.index}
         dockedCount={mode === "docked" ? (dockedSlot?.count ?? dockedCount) : dockedCount}
         isDragging={dragging}
