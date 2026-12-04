@@ -24,6 +24,7 @@ import {
   markRememberedDetachedState,
   type DetachedAppWindowDragEvent,
 } from "./workspaceAppNativeWindows";
+import { detachedAppOwnerPeer } from "./detachedAppPeer";
 import type { ViewportSize } from "./workspaceAppWindowModel";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
 
@@ -477,7 +478,7 @@ export function processDetachedWindowDragEvent(
         ownerHit.onDropCallback?.();
         deps.onEnsureWorkspaceView?.();
         workspaceAppWindowStore.undockToTab(event.app_id, resolvedWsId, deps.getViewport());
-        workspaceAppsSelectionStore.openApp(resolvedWsId, event.app_id);
+        workspaceAppsSelectionStore.openApp(resolvedWsId, event.app_id, detachedAppOwnerPeer(event.app_id));
       });
       markAppCardArrival(event.app_id);
       void closeWorkspaceAppWindow(event.app_id);
@@ -491,7 +492,7 @@ export function processDetachedWindowDragEvent(
     }
 
     const controllerTabId = ownerHit.scope.kind === "tab" ? ownerHit.scope.tab_id : null;
-    void bindWorkspaceApp(event.app_id, controllerTabId, ownerHit.scope)
+    void bindWorkspaceApp(event.app_id, controllerTabId, ownerHit.scope, detachedAppOwnerPeer(event.app_id))
       .then((boundApp) => {
         finishReturn(boundApp.workspace_id || targetWsId);
       })

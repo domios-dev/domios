@@ -386,7 +386,7 @@ export function WorkspaceAppHostLayer({
       ? `app:${selectedPeerId ?? "self"}:${selection.activeAppWorkspaceId ?? ""}:${selection.activeAppId}`
       : null;
     if (key && key !== lastSelectionKeyRef.current) {
-      if (selection.activeAppId && !selectedPeerId) {
+      if (selection.activeAppId) {
         const selectedAppId = selection.activeAppId;
         const selectedWorkspaceId = selection.activeAppWorkspaceId ?? "";
         const currentMode = workspaceAppWindowStore.get().entries[selectedAppId]?.mode;
@@ -398,13 +398,13 @@ export function WorkspaceAppHostLayer({
               if (!focused) {
                 markRememberedDetachedState(selectedAppId, false);
                 workspaceAppWindowStore.undockToTab(selectedAppId, selectedWorkspaceId, currentViewport());
-                workspaceAppsSelectionStore.openApp(selectedWorkspaceId, selectedAppId);
+                workspaceAppsSelectionStore.openApp(selectedWorkspaceId, selectedAppId, selectedPeerId);
               }
             })
             .catch(() => {
               markRememberedDetachedState(selectedAppId, false);
               workspaceAppWindowStore.undockToTab(selectedAppId, selectedWorkspaceId, currentViewport());
-              workspaceAppsSelectionStore.openApp(selectedWorkspaceId, selectedAppId);
+              workspaceAppsSelectionStore.openApp(selectedWorkspaceId, selectedAppId, selectedPeerId);
             });
           return;
         }
