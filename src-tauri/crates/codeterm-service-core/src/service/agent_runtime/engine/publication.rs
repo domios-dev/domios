@@ -40,6 +40,9 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
     let mut value = serde_json::to_value(snapshot(session)).unwrap_or(Value::Null);
     if let Some(snapshot) = value.as_object_mut() {
         super::super::declared_controls::project(session, snapshot);
+        if let Some(marker) = svc.auto_restart_attempt(tab) {
+            snapshot.insert("autoRestart".into(), marker);
+        }
         snapshot.insert(
             "loginBinding".into(),
             serde_json::to_value(super::super::login::session_login_binding(

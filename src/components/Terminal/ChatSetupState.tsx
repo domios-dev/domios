@@ -23,6 +23,7 @@ import { chatLaunchFailureDescription } from "./chatSetupModel";
 import { LaunchProviderQuestion } from "./LaunchProviderQuestion";
 import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { ModelUnavailableCard } from "./ModelUnavailableCard";
+import { AutoRestartNotice } from "./recovery/AutoRestartNotice";
 import {
   PtyStartupTimeoutCard,
   PtyStartupWaitingCard,
@@ -97,6 +98,8 @@ export function ChatSetupState({
   if (view.kind === "locked") {
     return lock ? <LockedOverlay view={lock} onActivate={() => openLockedPlans(lock)} /> : null;
   }
+  const autoRestart = tab?.agent_runtime_state?.autoRestart;
+  if (autoRestart) return <AutoRestartNotice restart={autoRestart} />;
   if (view.kind === "exited") {
     const exited = restartRecovery("Restart", { title: "The agent exited", detail: "Restart to continue this session." }, recovery, fresh);
     const readOnly = isReadOnlyTab(tab);

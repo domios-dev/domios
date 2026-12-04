@@ -335,6 +335,10 @@ impl MultiplexerState {
             .find_workspace_for_tab(tab_id)
             .ok_or_else(|| format!("Tab not found in any workspace: {tab_id}"))?;
         self.ensure_tab_membership_mutable(tab_id)?;
+        // Teardown runs after the reservation, so a refusal any later would already have stopped it.
+        if self.get_tab(tab_id).is_some_and(|tab| tab.protected) {
+            return Err("Cannot close protected Tab".to_string());
+        }
         let reservation_id = new_group_id();
         self.tab_close_reservations.insert(
             tab_id.to_string(),

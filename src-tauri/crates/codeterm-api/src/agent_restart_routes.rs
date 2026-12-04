@@ -6,9 +6,13 @@ use axum::{
 };
 use serde::Deserialize;
 
+use crate::auth::RequestActor;
 use crate::routes::AppState;
 use codeterm_agent_lifecycle::prelude::*;
 use codeterm_service_core::api_support::OptionalJson;
+use codeterm_service_core::service::agent_runtime::liveness::{
+    always_on, may_restart_always_on, RestartCaller,
+};
 
 #[derive(Deserialize)]
 pub(crate) struct AgentRestartBody {
@@ -62,9 +66,53 @@ pub(crate) fn agent_restart_failure_response(
     response
 }
 
+async fn authorize_always_on_restart(
+    state: &AppState,
+    headers: HeaderMap,
+    target: &str,
+) -> Result<(), (StatusCode, String)> {
+    if !state.svc.mux.read().get_tab(target).is_some_and(always_on) {
+        return Ok(());
+    }
+    let target = target.to_string();
+    crate::auth::off_runtime(state, &headers, move |state, headers| {
+        let isolated =
+            crate::auth::isolated_peer_id(&crate::auth::caller_identity(state, headers)?).is_some();
+        let caller = match RequestActor::authenticate(state, headers)? {
+            RequestActor::Owner => RestartCaller::Owner,
+            RequestActor::LocalAgent(agent) if agent.tab_id == target => {
+                RestartCaller::TargetItself
+            }
+            RequestActor::LocalAgent(agent) => {
+                let mux = state.svc.mux.read();
+                if mux
+                    .get_tab(&agent.tab_id)
+                    .is_some_and(|tab| tab.ownership.is_none() && tab.anchors_team())
+                {
+                    RestartCaller::LocalOrchestrator
+                } else {
+                    RestartCaller::OtherAgent
+                }
+            }
+            RequestActor::Peer if !isolated => RestartCaller::TrustedPeer,
+            _ => RestartCaller::Untrusted,
+        };
+        if may_restart_always_on(caller) {
+            Ok(())
+        } else {
+            Err((
+                StatusCode::FORBIDDEN,
+                "Only the owner, this General Agent or a local Team Orchestrator may restart it"
+                    .to_string(),
+            ))
+        }
+    })
+    .await
+}
+
 pub(crate) async fn agent_restart_handler(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Path(raw_tab_id): Path<String>,
     OptionalJson(body): OptionalJson<AgentRestartBody>,
 ) -> axum::response::Response {
@@ -72,6 +120,9 @@ pub(crate) async fn agent_restart_handler(
         Ok(tab_id) => tab_id,
         Err((status, message)) => return (status, message.to_string()).into_response(),
     };
+    if let Err((status, message)) = authorize_always_on_restart(&state, headers, &tab_id).await {
+        return (status, Json(serde_json::json!({"error": message}))).into_response();
+    }
     let body = body.unwrap_or(AgentRestartBody {
         force: false,
         grace_secs: default_grace_secs(),

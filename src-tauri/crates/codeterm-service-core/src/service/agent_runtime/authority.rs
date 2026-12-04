@@ -298,3 +298,15 @@ pub fn authorize_failed_start_restart(
     }
     record_spawn(svc, tab, provider, nonce)
 }
+
+pub fn authorize_revived_restart(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &str,
+    nonce: &str,
+) -> Result<(), String> {
+    if !super::liveness::revivable(svc, tab) {
+        return Err("Runtime revival binding changed".into());
+    }
+    record_spawn(svc, tab, provider, nonce)
+}
