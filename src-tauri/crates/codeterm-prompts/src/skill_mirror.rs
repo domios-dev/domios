@@ -19,31 +19,38 @@ pub fn extract_revision(content: &str) -> u32 {
 fn find_bundled_skills_dir() -> std::path::PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         let exe_dir = exe.parent().unwrap_or(std::path::Path::new("."));
-
-        let adjacent = exe_dir.join("skills");
-        if adjacent.exists() {
-            return adjacent;
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            let resources = exe_dir.join("../Resources/skills");
-            if resources.exists() {
-                return resources.canonicalize().unwrap_or(resources);
-            }
-        }
-
-        let dev = exe_dir.join("../../../skills");
-        if dev.exists() {
-            return dev.canonicalize().unwrap_or(dev);
-        }
-
-        let dev_deep = exe_dir.join("../../../../skills");
-        if dev_deep.exists() {
-            return dev_deep.canonicalize().unwrap_or(dev_deep);
+        if let Some(dir) = bundled_skills_dir_in(exe_dir) {
+            return dir;
         }
     }
     std::path::PathBuf::from("skills")
+}
+
+fn bundled_skills_dir_in(exe_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let adjacent = exe_dir.join("skills");
+    if adjacent.exists() {
+        return Some(adjacent);
+    }
+    // The Windows installer puts the server in `domios-server/` beside the bundled resources.
+    #[cfg(windows)]
+    let parents = ["../skills", "../../../skills", "../../../../skills"];
+    #[cfg(target_os = "macos")]
+    let parents = [
+        "../Resources/skills",
+        "../../../skills",
+        "../../../../skills",
+    ];
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let parents = ["../../../skills", "../../../../skills"];
+    parents.into_iter().find_map(|relative| {
+        let dir = exe_dir.join(relative);
+        let bundled = if relative == "../skills" {
+            dir.join(DOMIOS_SKILL_ID).is_dir()
+        } else {
+            dir.exists()
+        };
+        bundled.then(|| dir.canonicalize().unwrap_or(dir))
+    })
 }
 
 const DOMIOS_SKILL_ID: &str = "domios";
@@ -267,10 +274,17 @@ fn mirror_into_providers(canonical: &std::path::Path, targets: &[std::path::Path
     prune_legacy_canonical_codeterm_skill(canonical);
     let codeterm_src = canonical.join(DOMIOS_SKILL_ID);
     let codeterm_id = std::ffi::OsStr::new(DOMIOS_SKILL_ID);
+    if !codeterm_src.join("SKILL.md").is_file() {
+        log::warn!(
+            "[skills] provider mirror skipped: the seeded domios skill is missing at {}",
+            codeterm_src.display()
+        );
+        return;
+    }
     for target in targets {
         let codeterm_dst = target.join(DOMIOS_SKILL_ID);
         let source_revision = read_skill_revision(&codeterm_src);
-        if (!codeterm_dst.exists() || provider_entry_owned(&codeterm_dst))
+        if (vacant_entry(&codeterm_dst) || provider_entry_owned(&codeterm_dst))
             && should_write_provider_entry(&codeterm_src, &codeterm_dst, source_revision)
         {
             let _ = std::fs::create_dir_all(&codeterm_dst);
@@ -307,6 +321,14 @@ fn mirror_into_providers(canonical: &std::path::Path, targets: &[std::path::Path
                 log::warn!("[skills] failed to remove {}: {}", path.display(), e);
             }
         }
+    }
+}
+
+/// Missing, or an empty directory an earlier failed mirror left without ownership.
+fn vacant_entry(path: &std::path::Path) -> bool {
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(_) => !path.exists(),
     }
 }
 
@@ -354,7 +376,7 @@ fn should_write_provider_entry(
     dst: &std::path::Path,
     revision: u32,
 ) -> bool {
-    if !dst.exists() {
+    if vacant_entry(dst) {
         return true;
     }
     let source_hash = provider_skill_hash(src, true);
@@ -783,6 +805,44 @@ mod mirror_tests {
             !provider.join("atlassian").exists(),
             "non-domios canonical skill must not appear in provider dir"
         );
+    }
+
+    #[test]
+    fn unseeded_canonical_skill_creates_no_provider_entry_and_empty_leftovers_recover() {
+        let tmp = tempfile::tempdir().unwrap();
+        let canonical = tmp.path().join("canonical");
+        let fresh = tmp.path().join("home").join(".agents").join("skills");
+        let leftover = tmp.path().join("leftover");
+        std::fs::create_dir_all(leftover.join(DOMIOS_SKILL_ID)).unwrap();
+
+        mirror_into_providers(&canonical, &[fresh.clone(), leftover.clone()]);
+        assert!(
+            !fresh.exists(),
+            "nothing is created without a seeded source"
+        );
+
+        write_skill(
+            &canonical.join(DOMIOS_SKILL_ID),
+            "body\n<!-- revision: 3 -->",
+        );
+        mirror_into_providers(&canonical, &[fresh.clone(), leftover.clone()]);
+        for target in [&fresh, &leftover] {
+            let entry = target.join(DOMIOS_SKILL_ID);
+            assert!(entry.join("SKILL.md").is_file(), "{}", entry.display());
+            assert!(provider_entry_owned(&entry), "{}", entry.display());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn installed_server_finds_bundled_skills_beside_its_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = tmp.path().join("domios-server");
+        std::fs::create_dir_all(&server).unwrap();
+        assert_eq!(bundled_skills_dir_in(&server), None);
+        write_skill(&tmp.path().join("skills").join(DOMIOS_SKILL_ID), "body");
+        let found = bundled_skills_dir_in(&server).expect("bundled skills");
+        assert!(found.join(DOMIOS_SKILL_ID).join("SKILL.md").is_file());
     }
 
     #[test]

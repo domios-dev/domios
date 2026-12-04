@@ -168,3 +168,15 @@ fn failure_tail_captures_actionable_lines_and_strips_prompt_and_env_prefix() {
     assert!(summary.contains("exit code 1"), "{summary}");
     assert!(summary.contains("npm ERR! code ENOTFOUND"), "{summary}");
 }
+
+#[test]
+fn failure_tail_keeps_the_powershell_cause_above_its_position_lines() {
+    let screen = "\nopaque-step-1\nopaque-cause: fixture property missing\nAt line:1 char:42\n+ ... opaque; try { & $s } final ...\n+ ~~~~\n    + CategoryInfo          : NotSpecified: (:) [fixture.ps1], PropertyNotFoundException\n    + FullyQualifiedErrorId : PropertyNotFoundStrict,fixture.ps1\n\nPS C:\\Users\\fixture>\n";
+    let tail = extract_failure_tail(screen).expect("tail");
+    assert!(
+        tail.contains("opaque-cause: fixture property missing"),
+        "{tail}"
+    );
+    assert!(!tail.contains("CategoryInfo"), "{tail}");
+    assert!(!tail.contains("At line:1"), "{tail}");
+}

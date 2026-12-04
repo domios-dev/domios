@@ -636,6 +636,15 @@ console.log("\n--- captured full-TUI resume screen matches provider readiness fi
       winInstaller.includes("https://github.com/anomalyco/opencode/releases"),
     "Windows installer uses npm when present and falls back to the official release binary",
   );
+  const webCalls = winInstaller.match(/Invoke-(?:WebRequest|RestMethod)(?:@\{[^}]*\}|[^;{}])*/g) || [];
+  assert(
+    webCalls.length > 0 && webCalls.every((call) => /-TimeoutSec \d+/.test(call)),
+    "every Windows installer network step is bounded by its own timeout",
+  );
+  assert(
+    (winInstaller.match(/Write-Host '==> |Write-Host "==> /g) || []).length >= 4,
+    "the Windows installer reports each step before running it",
+  );
   assert(
     (manifest.cliBinaryAliases || []).includes("opencode-cli") &&
       (manifest.permissions?.subprocess?.allow || []).includes("opencode-cli"),
