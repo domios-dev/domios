@@ -1,14 +1,28 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { DragOverlay, useDndContext } from "@dnd-kit/core";
+import { DragOverlay, useDndContext, type Modifier } from "@dnd-kit/core";
+import { getEventCoordinates } from "@dnd-kit/utilities";
 import { isAppCardDrag } from "../Apps/appCardDropModel";
 import { AppIcon } from "../Apps/appIcons";
 import { useAppCardDropAnimation } from "../Apps/useAppCardDropAnimation";
 import "../Apps/appCardDrag.css";
 import "../Terminal/tabWindow.css";
-import { useAppSidebarDragOut } from "./appSidebarDragOut";
+import { appSidebarDragOutStore, useAppSidebarDragOut } from "./appSidebarDragOut";
 import { APP_PREFIX, STOPPED_APP_PREFIX, TAB_PREFIX, type SortableGroupData } from "./sidebarReorderModel";
-import { useTabSidebarDragOut } from "./tabSidebarDragOut";
+import { tabSidebarDragOutStore, useTabSidebarDragOut } from "./tabSidebarDragOut";
+
+/** Out of the sidebar a carried row or chip rides centred on the pointer, wherever it was grabbed. */
+const centerOnPointerOutside: Modifier = ({ activatorEvent, draggingNodeRect, transform }) => {
+  const out = tabSidebarDragOutStore.get().detachedFromSidebar || appSidebarDragOutStore.get().detachedFromSidebar;
+  const start = activatorEvent ? getEventCoordinates(activatorEvent) : null;
+  if (!out || !start || !draggingNodeRect) return transform;
+  return {
+    ...transform,
+    x: transform.x + start.x - draggingNodeRect.left - draggingNodeRect.width / 2,
+    y: transform.y + start.y - draggingNodeRect.top - draggingNodeRect.height / 2,
+  };
+};
+const OVERLAY_MODIFIERS = [centerOnPointerOutside];
 
 export function SidebarDragPreview() {
   const { active, activatorEvent } = useDndContext();
@@ -32,7 +46,7 @@ export function SidebarDragPreview() {
   );
 
   const overlay = (
-    <DragOverlay dropAnimation={dropAnimation}>
+    <DragOverlay dropAnimation={dropAnimation} modifiers={OVERLAY_MODIFIERS}>
       {isAppCardDrag(data) ? (
         <div className="app-card-drag-preview" aria-hidden="true">
           <span className="app-card-drag-preview-icon">
@@ -76,8 +90,9 @@ export function SidebarDragPreview() {
       ) : null}
     </DragOverlay>
   );
-  // The phone drawer is transformed, which would offset a fixed overlay inside it below the row.
-  return byTouch ? createPortal(<div data-touch-mode="true">{overlay}</div>, document.body) : overlay;
+  // The overlay is position:fixed; any transformed or contained sidebar ancestor (the phone drawer, a row's size
+  // container) would become its containing block and throw it off the pointer, so it always lives on the body.
+  return createPortal(byTouch ? <div data-touch-mode="true">{overlay}</div> : overlay, document.body);
 }
 
 function RowDragCrossfadePreview({
