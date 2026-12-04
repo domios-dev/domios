@@ -52,6 +52,7 @@ pub mod reset_credits;
 pub mod session_list;
 pub mod thread_history;
 mod transcript;
+mod turn_end;
 pub(crate) mod update;
 pub use projections::latest as projections_latest;
 pub use projections::read_for_tab as read_usage_for_tab;
