@@ -87,7 +87,9 @@ describe("split tree operations", () => {
     let tree = insertSplitLeaf(rightOfMain(), "a", "b", "bottom");
     tree = insertSplitLeaf(tree, MAIN_LEAF, "c", "bottom");
     expect(insertSplitLeaf(tree, MAIN_LEAF, "d", "left")).toBe(tree);
-    expect(splitKeys(insertSplitLeaf(tree, MAIN_LEAF, "b", "left"))).toEqual(["b", MAIN_LEAF, "c", "a"]);
+    expect(splitKeys(insertSplitLeaf(tree, "a", "b", "left"))).toEqual([MAIN_LEAF, "c", "b", "a"]);
+    // Moving it where it would nest a third level is refused.
+    expect(insertSplitLeaf(tree, MAIN_LEAF, "b", "left")).toBe(tree);
   });
 
   it("removes and replaces panes but never the main leaf", () => {

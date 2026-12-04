@@ -120,9 +120,9 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     const iframeBefore = surface.querySelector("iframe");
     expect(iframeBefore).not.toBeNull();
 
-    // Hide via header: zone collapses, iframe stays the exact same DOM node (visibility hidden).
+    // Hide: zone collapses, iframe stays the exact same DOM node (visibility hidden).
     act(() => {
-      byTestId("workspace-app-hide-btn")!.click();
+      workspaceAppWindowStore.toggleAppHidden("app-a");
     });
     expect(byTestId("workspace-app-docked-slot")).toBeNull();
     expect(byTestId("workspace-app-surface-app-a")!.querySelector("iframe")).toBe(iframeBefore);
@@ -202,9 +202,9 @@ describe("DockZones component behavior (Iris §7 + live placement)", () => {
     act(() => {
       workspaceAppWindowStore.dockApp("app-a", "ws-1", "top");
     });
-    // Owner collapses via header Hide button.
+    // The zone is collapsed.
     act(() => {
-      byTestId("workspace-app-hide-btn")!.click();
+      workspaceAppWindowStore.toggleAppHidden("app-a");
     });
     expect(byTestId("dock-zone-slot-top")).toBeNull();
 

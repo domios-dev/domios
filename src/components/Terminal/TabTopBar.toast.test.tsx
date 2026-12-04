@@ -237,14 +237,14 @@ it("opens a single set of overflow controls in a dialog and dismisses it from in
   }
 });
 
-function Harness({ chat = true, locked = false, chatCapable = false, usageTabId }: { chat?: boolean; locked?: boolean; chatCapable?: boolean; usageTabId?: string }) {
+function Harness({ chat = true, locked = false, chatCapable = false, agentless = false, usageTabId }: { chat?: boolean; locked?: boolean; chatCapable?: boolean; agentless?: boolean; usageTabId?: string }) {
   const [toasts, setToasts] = useState<Notification[]>([]);
   const actions = {
     upsertToast: (toast: Omit<Notification, "timestamp" | "read">) => setToasts((current) => [
       ...current.filter((item) => item.id !== toast.id), { ...toast, timestamp: 1, read: false },
     ]),
   } as unknown as MultiplexerActionsContextType;
-  const tab = { id: "tab-a", title: "Tab A", locked, agent_type: "fixture", agent_session_id: "session-a",
+  const tab = { id: "tab-a", title: "Tab A", locked, agent_type: agentless ? undefined : "fixture", agent_session_id: "session-a",
     backing: chat ? { kind: "chat_backend", plugin_id: "fixture", session_id: "session-a" } : { kind: "pty" } } as Tab;
   const tabMenu: HeaderTabMenu = {
     tab,
@@ -332,8 +332,8 @@ it("shows header action failures in a retryable toast without an inline alert", 
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<Harness />));
-    const reconnect = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Reconnect");
+    await act(async () => root.render(<Harness agentless />));
+    const reconnect = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Restart");
     await act(async () => reconnect!.click());
     expect(host.querySelector('[data-testid="notification-toast"]')?.getAttribute("role")).toBe("status");
     expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -356,8 +356,8 @@ it("keeps reconnect in the tab menu and shortcut with no separate refresh button
       await act(async () => root.render(<Harness {...props} />));
       expect(host.querySelector('button[aria-label="Refresh chat"]')).toBeNull();
     }
-    await act(async () => root.render(<Harness />));
-    const menu = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Reconnect");
+    await act(async () => root.render(<Harness agentless />));
+    const menu = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Restart");
     await act(async () => menu!.click());
     const pressed = shortcut();
     await act(async () => window.dispatchEvent(pressed));

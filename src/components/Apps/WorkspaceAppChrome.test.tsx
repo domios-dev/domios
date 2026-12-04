@@ -204,6 +204,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
       if (mode === "docked") {
         expect(rightButtons).toEqual([
           "workspace-app-ask-btn",
+          "workspace-app-float-btn",
           "workspace-app-hide-btn",
           "workspace-app-more-trigger",
         ]);

@@ -261,10 +261,11 @@ test("composer feedback follows the durable queue and the written receipt until 
     undefined, undefined, seed);
   try {
     await act(async () => { await reconcileTrackedChatMessages(tabId); });
-    const status = host.querySelector(".ct-composer-status")!;
+    // The live status sits in the composer toolbar, which remounts when management hands the composer back.
+    const status = () => host.querySelector('[data-testid="agent-state"]')!;
     const queueChip = () => host.querySelector<HTMLButtonElement>('button[aria-label="Queued: 1"]');
     assert(queueChip()?.getAttribute("aria-haspopup") === "dialog", "the durable queue supplies the edit control");
-    assert(!status.textContent?.includes("Last turn"), "held input suppresses stale timing");
+    assert(!status().textContent?.includes("Last turn"), "held input suppresses stale timing");
     await act(async () => setManaged({ manager_tab_id: "manager", manager_name: "Manager", manager_closed: false }));
     assert(!host.querySelector('[data-testid="chat-composer"]'), "management hides the composer");
     assert(queueChip()?.disabled, "management preserves the held count and disables editing");
@@ -272,18 +273,18 @@ test("composer feedback follows the durable queue and the written receipt until 
     assert(host.querySelectorAll('button[aria-label="Queued: 1"]').length === 1, "the restored composer shows one queue control");
     seed.queue = { ...seed.queue, items: [], claimed: [held.send_id] };
     await act(async () => dispatch("chat-send-queue-changed", { tab_id: tabId }));
-    assert(!status.textContent?.includes("Sending…"), "composer does not render a Sending row above the input");
-    assert(!status.textContent?.includes("Last turn"), "claimed input suppresses stale timing");
+    assert(!status().textContent?.includes("Sending…"), "composer does not render a Sending row above the input");
+    assert(!status().textContent?.includes("Last turn"), "claimed input suppresses stale timing");
     assert(!queueChip(), "a claim removes the edit controls");
     seed.queue = { ...seed.queue, claimed: [] };
     seed.statuses = [{ ...held, state: "written", pending_reason: undefined }];
     await act(async () => dispatch("chat-send-status", seed.statuses[0]));
-    assert(!status.textContent?.includes("Sending…"), "written input does not render a Sending row above the input");
-    assert(!status.textContent?.includes("Last turn"), "written input keeps suppressing stale timing");
+    assert(!status().textContent?.includes("Sending…"), "written input does not render a Sending row above the input");
+    assert(!status().textContent?.includes("Last turn"), "written input keeps suppressing stale timing");
     seed.statuses = [{ ...held, state: "delivered", pending_reason: undefined }];
     await act(async () => dispatch("chat-send-status", seed.statuses[0]));
-    assert(!status.textContent?.includes("Sending…"), "delivery settles the composer");
-    assert(status.textContent?.includes("Last turn 12s"), "the confirmed last turn can return");
+    assert(!status().textContent?.includes("Sending…"), "delivery settles the composer");
+    assert(status().textContent?.includes("Last turn 12s"), "the confirmed last turn can return");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -393,7 +394,7 @@ for (const touch of [false, true]) {
       const tabId = `runtime-${state}-${touch}`;
       const { host, root, calls, dispatch } = await renderChat(tabId, { state, epoch: 2, reason: "opaque-overflow" });
       try {
-        const card = host.querySelector('[role="log"] [data-testid="runtime-chat-notice"]');
+        const card = host.querySelector('[data-testid="runtime-chat-notice"]');
         assert(host.querySelector('textarea'), "composer remains available during runtime recovery");
         if (state === "loading") {
           assert(!card, "transient loading has no recovery card");
@@ -401,9 +402,9 @@ for (const touch of [false, true]) {
             tab_id: tabId, session_binding_nonce: "nonce-1", state: { state: "loaded", epoch: 3 },
           }));
         } else {
-          const label = state === "degraded" ? "Restart the agent" : "Try again";
-          const recover = [...(card?.querySelectorAll("button") ?? [])].find(button => button.textContent === label);
-          assert(recover && !recover.disabled, "runtime recovery action is available in the transcript");
+          const recover = [...(card?.querySelectorAll("button") ?? [])].find(button => state === "degraded"
+            ? button.getAttribute("aria-label") === "Restart the agent" : button.textContent === "Try again");
+          assert(recover && !recover.disabled, "runtime recovery action is available");
           await act(async () => recover.click());
           const command = state === "degraded" ? "restart_agent_tab" : "agent_runtime_retry";
           assert(calls.filter(call => call === command).length === 1, "the offered action reaches its recovery route once");
@@ -444,7 +445,7 @@ test("mobile held and written sends retain one bubble beside runtime recovery", 
       assert(bubble()[0]?.querySelector('[role="status"]'), "shared delivery model reaches the bubble");
       assert(![...(bubble()[0]?.querySelectorAll("button") ?? [])].some(button => button.textContent === "Retry"
         || button.textContent === "Edit and resend"), "held and written sends never offer replay");
-      assert(host.querySelector('[role="log"] [data-testid="runtime-chat-notice"]'), "runtime recovery remains available in the log");
+      assert(host.querySelector('[data-testid="runtime-chat-notice"]'), "runtime recovery remains available beside the log");
     }
   } finally {
     await act(async () => root.unmount()); host.remove();
@@ -864,12 +865,14 @@ test("a chat that cannot attach keeps undelivered bubbles beside its error and h
   const { host, root } = await renderChat(tabId, degradedRuntime, undefined, "opaque-attach-refusal");
   try {
     await act(async () => { await Promise.resolve(); });
-    const error = host.querySelector('[data-testid="chat-recovery-error"]');
-    assert(error, "the attach failure is shown");
+    // The attach failure and the degraded runtime share one cause, so the dock shows one card for both.
+    const cards = host.querySelectorAll('[data-agent-id="chat-recovery"] section');
+    assert(cards.length === 1 && cards[0].getAttribute("role") === "alert", "the failure is shown once");
+    const error = cards[0];
     const bubble = heldBubble(host);
     assert(bubble?.querySelector('[role="status"][data-state="queued"]'), "the Queued bubble survives the failed attach");
     const log = host.querySelector('[role="log"]');
-    assert(log?.contains(error) && log.contains(bubble), "error and bubble are rows of one log, so neither covers the other");
+    assert(log?.contains(bubble) && !log.contains(error), "the bubble stays in the log and the error docks outside it, so neither covers the other");
     assert(bubble!.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING, "the error follows the bubble");
   } finally {
     await act(async () => root.unmount()); host.remove();
