@@ -352,6 +352,11 @@ export function resolveEdgeSnap(input: {
   return { kind: "none" };
 }
 
+/** A host refusal travels as kind "none", so it must still outrank the external snap. */
+export function chooseDragOverlaySnap(host: EdgeSnapResult, external: EdgeSnapResult): EdgeSnapResult {
+  return host.kind !== "none" || host.refusal ? host : external;
+}
+
 export function edgeSnapResultsEqual(a: EdgeSnapResult, b: EdgeSnapResult): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "none" && b.kind === "none") {
