@@ -74,7 +74,8 @@ pub fn ensure_general_workspace_with_evictions(
     default_chat_view: bool,
     name: &str,
 ) -> (usize, Vec<String>) {
-    let closed = ensure_general_workspace_inner(mux, default_chat_view, name);
+    let closed = ensure_general_workspace_inner(mux, default_chat_view, name)
+        + close_extra_general_sessions(mux);
     let evicted = mux
         .take_closed_history_batch()
         .map(|batch| batch.persist_on_blocking_thread_collect_evicted())
@@ -88,6 +89,39 @@ pub(super) fn ensure_general_workspace_without_persist(
     name: &str,
 ) -> usize {
     ensure_general_workspace_inner(mux, default_chat_view, name)
+}
+
+/// The machine has one General agent. Any other General-kind session in the
+/// General workspace is closed on start; returns how many were closed, a
+/// deliberate reduction the caller persists like duplicate workspaces.
+fn close_extra_general_sessions(mux: &mut crate::multiplexer::state::MultiplexerState) -> usize {
+    let Some(main) = mux.resolve_tab_id(GENERAL_ALIAS) else {
+        return 0;
+    };
+    let Some(workspace_id) = mux.find_workspace_for_tab(&main) else {
+        return 0;
+    };
+    let extras: Vec<String> = mux
+        .list_workspaces()
+        .iter()
+        .find(|workspace| workspace.id == workspace_id)
+        .map(|workspace| workspace.tab_ids.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|tab_id| *tab_id != main)
+        .filter(|tab_id| {
+            mux.get_tab(tab_id)
+                .is_some_and(|tab| super::identity::is_general_agent(tab))
+        })
+        .collect();
+    let mut closed = 0usize;
+    for tab_id in extras {
+        if mux.close_tab(&tab_id).is_ok() {
+            closed += 1;
+            log::info!("[general-agent] Closed extra General session {}", tab_id);
+        }
+    }
+    closed
 }
 
 /// Only a visible tab that already is the General (kind-stamped or
@@ -273,6 +307,29 @@ mod tests {
         assert_eq!(general_tab_title(""), DEFAULT_GENERAL_NAME);
         assert_eq!(general_tab_title("   "), DEFAULT_GENERAL_NAME);
         assert_eq!(DEFAULT_GENERAL_NAME, "Domios");
+    }
+
+    #[test]
+    fn extra_general_sessions_are_closed_on_start_and_main_stays() {
+        let mut mux = MultiplexerState::empty();
+        super::ensure_general_workspace(&mut mux, false);
+        let main = mux
+            .resolve_tab_id(crate::service::general_agent::GENERAL_ALIAS)
+            .expect("General alias");
+        let workspace = mux
+            .find_workspace_for_tab(&main)
+            .expect("General workspace");
+        let extra = mux.create_tab(&workspace).expect("extra General session");
+        crate::service::general_agent::identity::apply_general_agent_kind(
+            mux.get_tab_mut(&extra).expect("extra tab"),
+        );
+        let shell = mux.create_tab(&workspace).expect("utility shell");
+
+        super::ensure_general_workspace(&mut mux, false);
+
+        assert!(mux.get_tab(&main).is_some());
+        assert!(mux.get_tab(&extra).is_none());
+        assert!(mux.get_tab(&shell).is_some());
     }
 
     #[test]
