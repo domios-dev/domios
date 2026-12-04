@@ -278,3 +278,13 @@
 .sidebar-drag-snapshot .sidebar-tab--attachment .sidebar-tab-body { display: flex; align-items: center; column-gap: 6px; }
 .sidebar-drag-snapshot .sidebar-tab--attachment [data-testid="tab-title"] { width: max-content; max-width: none; font-size: 12px; }
 .sidebar-drag-snapshot .sidebar-tab--attachment :is(.sidebar-tab-body__sub, .sidebar-tab-kebab, .scoped-app-running) { display: none; }
+
+/* The chip of the surface or app now on screen is lit: a soft accent fill and ring, its name in full colour. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill)) {
+  background: color-mix(in srgb, var(--ct-accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 45%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment > .active-tab-pill { display: none; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill)) :is(.sidebar-tab-body__title, .sidebar-tab-body__title *, .sidebar-tab-body__icon) {
+  color: var(--ct-fg);
+}
