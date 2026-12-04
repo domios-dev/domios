@@ -31,6 +31,7 @@ pub mod launch_profile_install;
 pub mod launch_profile_setup;
 #[cfg(unix)]
 pub(crate) mod lease;
+mod limit_message;
 pub mod login;
 pub mod lost_session;
 pub mod model;

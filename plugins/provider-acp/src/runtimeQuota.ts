@@ -494,3 +494,25 @@ export function classifyPromptQuotaError(
   }
   return null;
 }
+
+export interface LimitMessageContract {
+  prefix: string;
+  suffix: string;
+  reset: "duration" | "time";
+}
+
+export function classifyLimitMessage(
+  content: string,
+  contract: LimitMessageContract | undefined,
+  nowMs: number = Date.now(),
+): RuntimeErrorSignal | null {
+  if (!contract || content.length > MAX_TEXT_SCAN_CHARS || !Number.isSafeInteger(nowMs) || nowMs < 0) return null;
+  const value = content.trim();
+  if (!value.startsWith(contract.prefix) || !value.endsWith(contract.suffix)
+      || value.length < contract.prefix.length + contract.suffix.length) return null;
+  const captured = value.slice(contract.prefix.length, value.length - contract.suffix.length);
+  const duration = contract.reset === "duration" ? parseExactDurationMs(captured) : null;
+  const retryAtMs = duration !== null ? validFutureTimestamp(nowMs + duration, nowMs)
+    : contract.reset === "time" ? parseEpochOrIsoMs(captured, nowMs) : null;
+  return retryAtMs === null ? null : {retryable:false, retryableKind:"rate_limited_until", retryAtMs};
+}

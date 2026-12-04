@@ -191,3 +191,21 @@ fn registry_profiles_inherit_a_declared_full_access_mode_and_own_declarations_wi
         assert!(!valid_registry_defaults(&defaults), "{invalid:?}");
     }
 }
+
+#[test]
+fn manifest_validator_agrees_on_limit_message_fixtures() {
+    let path = crate::test_support::fixture_manifest_dir()
+        .join("src/js_runtime/parity_test/fixtures/limit-messages.json");
+    let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for case in cases {
+        let profile = json!({"binary":"fixture-agent","args":[],"limitMessage":case["contract"]});
+        let accepted =
+            crate::js_runtime::PluginManifest::from_json_str(&manifest_with(&profile)).is_ok();
+        assert_eq!(
+            accepted,
+            case["valid"].as_bool().unwrap(),
+            "{}",
+            case["name"]
+        );
+    }
+}
