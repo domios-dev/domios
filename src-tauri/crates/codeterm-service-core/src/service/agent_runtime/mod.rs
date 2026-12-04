@@ -88,7 +88,7 @@ pub async fn retry(
     if !requested_for_tab(svc, tab) {
         return Err("Tab has no agent runtime capability".into());
     }
-    let attempt = engine::ensure(svc, tab).await;
+    let attempt = engine::ensure_addressed(svc, tab).await;
     let session = attempt
         .ok()
         .or_else(|| engine::for_tab(tab))

@@ -222,7 +222,9 @@ pub(super) async fn authenticate(
             session.state.lock().phase = super::model::RuntimePhase::Loading;
         }
         drop(_permit);
-        engine::ensure(svc, tab).await.map_err(|e| e.to_string())?;
+        engine::ensure_addressed(svc, tab)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     engine::publish(svc, tab, session);
     super::login::show(svc, tab)
