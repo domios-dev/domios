@@ -136,6 +136,10 @@ export function FerroLab() {
   }, [offer?.key, driver]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const choose = (index: number, choice: string) => {
+    // The user has answered, so the rest of the strip is moot: stop it and respond to the choice instead.
+    playId.current++;
+    setPlaying(false);
+    driver.interrupt();
     setOffer((current) => (current ? { ...current, chosen: index } : current));
     driver.choosePill(index);
     const g = gestureById("yes");
@@ -202,7 +206,10 @@ export function FerroLab() {
         // Gestures written together (a+b) start together, each on its own channel.
         const longest = Math.max(0, ...item.gestures.map((g) => (g === "offer" ? presentChoices(item.level) : gesture(g, item.level))));
         hold = Math.max(hold, longest);
-        if (round < item.repeat - 1) await wait(longest * 0.8);
+        if (round < item.repeat - 1) {
+          await wait(longest * 0.8);
+          if (playId.current !== id) return;
+        }
       }
       // "a > b": the next cue starts before this one ends, so the two overlap and flow together.
       const next = items[index + 1];

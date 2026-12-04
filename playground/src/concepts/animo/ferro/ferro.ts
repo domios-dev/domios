@@ -85,6 +85,12 @@ export class FerroDriver {
     return g.duration / Math.max(0.3, this.mannerTarget.tempo);
   }
 
+  /** The user acted: whatever it was performing fades out at once and any pointing lets go. */
+  interrupt() {
+    for (const active of this.gestures) active.fading = true;
+    this.pointing = null;
+  }
+
   /** Seconds a gesture takes in the manner of the feeling now being targeted. */
   durationOf(g: Gesture) {
     return g.duration / Math.max(0.3, this.mannerTarget.tempo);
