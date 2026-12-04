@@ -983,6 +983,7 @@ source scripts/stable-build-path.sh
 source scripts/nextest-archive.sh
 source scripts/lane-check.sh
 source scripts/release-signing.sh
+source scripts/build-priority.sh
 
 if [ -n "${CODETERM_BUILD_GATEWAY_DIR:-}" ]; then
   echo "ERROR: CODETERM_BUILD_GATEWAY_DIR cannot redirect the machine build gateway" >&2
@@ -2289,7 +2290,7 @@ windows_dev_leftover_cleanup() {
 build_dev_core_apps() {
   local log="/tmp/codeterm-web-watch${CT_SUFFIX}.log"
   echo "Building dev core apps (log $log)..."
-  if ! node scripts/build-core-apps.mjs </dev/null >> "$log" 2>&1; then
+  if ! ct_in_background node scripts/build-core-apps.mjs </dev/null >> "$log" 2>&1; then
     echo "ERROR: dev core apps build failed; see $log" >&2
     return 1
   fi
@@ -2299,7 +2300,7 @@ build_dev_core_apps() {
 build_dev_frontend() {
   local log="/tmp/codeterm-web-watch${CT_SUFFIX}.log"
   echo "Building dev frontend bundle (log $log)..."
-  if ! CODETERM_FRONTEND_DEV=1 node node_modules/vite/bin/vite.js build </dev/null >> "$log" 2>&1; then
+  if ! CODETERM_FRONTEND_DEV=1 ct_in_background node node_modules/vite/bin/vite.js build </dev/null >> "$log" 2>&1; then
     echo "ERROR: dev frontend bundle build failed; see $log" >&2
     return 1
   fi
@@ -2699,6 +2700,8 @@ case "$CMD" in
     peer_dispatch route "${@:2}"
     ;;
 esac
+
+ct_apply_build_priority "$CMD"
 
 case "$CMD" in
   dev-update-installer|process-probe|dev-link-measure|feature-cycle|embedding-parity|fmt-check|check|check-tests|ci-tests|ci-clippy|ci-cli-tests|release-inputs|release-bundle|release-finalize|release-arm64-compile|release-preflight|release-rust|test|test-one|nextest|verify|worktree-check|build|qa-prep|bootstrap|cli|cli-docs|clean|test:all)

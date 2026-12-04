@@ -9,6 +9,7 @@ on a file two runners discover, on an empty test file, on an invalid field, on a
 
 | Id | Kind | Lang | Tier | Instance | Live agent | Budget (s) | Discovery | Runner | Owner doc |
 |---|---|---|---|---|---|---|---|---|---|
+| `build-priority-node` | unit | js | manual | no | no | 10 | glob `scripts/build-priority.test.mjs` | `node --test scripts/build-priority.test.mjs` | `.agents/skills/build/SKILL.md` |
 | `cloud-image-node` | unit | js | manual | no | no | 30 | glob `scripts/docker/cloud-image.test.mjs` | `node --test scripts/docker/cloud-image.test.mjs` | `packaging/docker/README.md` |
 | `cloud-container-python` | unit | python | manual | no | no | 120 | glob `docker/test_cloud_archive.py` `docker/test_fly_entrypoint.py` | `node scripts/test-catalogue.mjs run --entry cloud-container-python` | `packaging/docker/README.md` |
 | `ci-build-cancellation` | integration | js | manual | no | no | 90 | glob `scripts/ci-build-cancellation.test.mjs` | `node --test scripts/ci-build-cancellation.test.mjs` | `.agents/skills/github-release/SKILL.md` |

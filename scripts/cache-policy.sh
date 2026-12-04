@@ -480,7 +480,8 @@ ct_sccache_with_lock() {
 
 ct_configure_sccache() {
   if [ "${CODETERM_USE_SCCACHE:-1}" = 0 ] && [ "${CODETERM_SCCACHE_VERIFY_ONLY:-0}" != 1 ]; then return 0; fi
-  ct_sccache_with_lock ct_configure_sccache_locked
+  ct_sccache_with_lock ct_configure_sccache_locked || return $?
+  if declare -F ct_apply_sccache_priority >/dev/null; then ct_apply_sccache_priority; fi
 }
 
 ct_select_compiler_cache_wrapper() {
@@ -549,7 +550,10 @@ ct_configure_sccache_locked() {
   printf '%s\n' "$stats" | sed -n '/Cache location/,$p'
 }
 
-ct_require_prestarted_sccache() { ct_sccache_with_lock ct_require_prestarted_sccache_locked "$@"; }
+ct_require_prestarted_sccache() {
+  ct_sccache_with_lock ct_require_prestarted_sccache_locked "$@" || return $?
+  if declare -F ct_apply_sccache_priority >/dev/null; then ct_apply_sccache_priority; fi
+}
 
 ct_ensure_shared_sccache_locked() {
   ct_forbid_mutable_cache_dir "${SCCACHE_DIR:-}" || return $?

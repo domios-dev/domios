@@ -41,6 +41,8 @@ finish_build_gateway_logging() {
 complete_build_gateway_before_handoff() {
   local reader_status=0 finish_status=0 outcome=""
   trap - EXIT INT TERM
+  # Everything after the handoff is interactive runtime.
+  if declare -F ct_restore_build_priority >/dev/null; then ct_restore_build_priority; fi
   if [ -n "${CT_BUILD_GATEWAY_LOG_PATH:-}" ]; then
     printf 'Build gateway job %s build exit: 0\n' "$CT_BUILD_JOB_ID"
     finish_build_gateway_logging || reader_status=$?
