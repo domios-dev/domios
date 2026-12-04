@@ -11,6 +11,7 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { TabContent } from "./TabContent";
 import { TerminalTab } from "./TerminalTab";
+import { FIRST_RUN_GA_TAB_MARKER } from "../AgentPicker/constants";
 import { clearTranscriptWindows } from "./transcriptStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { __setChatSendRepositoryForTest, readChatSends } from "./chatSendStore";
@@ -314,4 +315,13 @@ it("never renders PTY readiness alerts or Terminal starting on a chat_backend ta
     __setListenForTest(null);
     clearTranscriptWindows();
   }
+});
+
+it("shows a remote peer's unchosen General as unfinished setup rather than a terminal", async () => {
+  const fixture = await mount(false, true);
+  try {
+    await fixture.patch({ description: FIRST_RUN_GA_TAB_MARKER, remote_peer_id: "peer", remote_peer_name: "Box", pty_id: null, agent_type: null, frozen: false });
+    expect(fixture.host.querySelector('[data-testid="remote-setup-pending"]')?.textContent).toContain("Box");
+    expect(fixture.host.querySelector('[data-testid="terminal-tab"]')).toBeNull();
+  } finally { await fixture.dispose(); }
 });
