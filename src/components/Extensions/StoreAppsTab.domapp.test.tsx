@@ -177,11 +177,9 @@ describe("StoreAppsTab .domapp export and import consent sheet", () => {
 
     const dirCard = host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="saved-dir-1"]')!;
     const coreCard = host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="core:canvas"]')!;
-    const urlCard = host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="saved-url-1"]')!;
 
     expect(dirCard.querySelector('[data-testid="store-app-menu-btn"]')).not.toBeNull();
     expect(coreCard.querySelector('[data-testid="store-app-menu-btn"]')).not.toBeNull();
-    expect(urlCard.querySelector('[data-testid="store-app-menu-btn"]')).toBeNull();
 
     await act(async () => {
       dirCard
@@ -196,6 +194,39 @@ describe("StoreAppsTab .domapp export and import consent sheet", () => {
       exportItem!.click();
     });
     expect(exportDomapp).toHaveBeenCalledExactlyOnceWith("sprint-board");
+  });
+
+  async function openMenu(appId: string) {
+    const button = host.querySelector<HTMLButtonElement>(
+      `[data-testid="store-app-card"][data-app-id="${appId}"] [data-testid="store-app-menu-btn"]`,
+    )!;
+    await act(async () => {
+      button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    });
+  }
+
+  it("offers no Delete on a bundled app", async () => {
+    await renderApps();
+    await openMenu("core:canvas");
+    expect(document.querySelector('[data-testid="store-app-export-item"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="store-app-delete-item"]')).toBeNull();
+  });
+
+  it("deletes a local app with one API call, only after confirmation", async () => {
+    const deleteSaved = vi.fn(async (_slug: string) => undefined);
+    __setWorkspaceAppsClientForTest({ deleteSaved });
+    await renderApps();
+    await openMenu("saved-dir-1");
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="store-app-delete-item"]')!.click();
+    });
+    expect(deleteSaved).not.toHaveBeenCalled();
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="store-app-delete-confirm-confirm"]')!.click();
+    });
+    expect(deleteSaved).toHaveBeenCalledExactlyOnceWith("sprint-board");
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it("opens the consent preview sheet on file pick with commands, secrets, Cancel, and Install", async () => {
@@ -437,7 +468,7 @@ describe("StoreAppsTab .domapp export and import consent sheet", () => {
 
     // Detail Sheet also exposes Add to General while keeping permanent Remove hidden for core apps.
     expect(document.querySelector('[data-testid="store-sheet-app-add-general"]')?.textContent?.trim()).toBe("Add to General");
-    expect(document.querySelector('[data-testid="store-app-remove"]')).toBeNull();
+    expect(document.querySelector('[data-testid="store-app-delete"]')).toBeNull();
 
     await act(async () => {
       canvasAddBtn.click();

@@ -572,7 +572,7 @@ describe("Store Apps tab and card drag for an observed remote peer", () => {
 
     selectedId = coreSaved.id;
     await renderTab();
-    expect(host.querySelector('[data-testid="store-app-remove"]')).toBeNull();
+    expect(host.querySelector('[data-testid="store-app-delete"]')).toBeNull();
     expect(host.textContent).toContain("domios app fork");
   });
 

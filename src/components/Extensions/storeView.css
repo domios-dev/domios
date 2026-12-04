@@ -1001,3 +1001,9 @@
     grid-template-columns: 1fr;
   }
 }
+
+.store-app-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
