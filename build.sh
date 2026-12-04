@@ -851,6 +851,23 @@ refuse_named_dev_rebuild_while_running() {
   node scripts/dev-named-target.mjs refuse-running "$(named_dev_target_dir)" "$HOME" "$CT_INSTANCE" "rebuild ($CMD)"
 }
 
+# An unreadable tab model refuses nothing: only a recorded command timeout does.
+refuse_timed_dev_wait() {
+  local tab="${DEV_NOTIFY_PARENT_CODETERM_TAB_ID:-}" model
+  [ -n "$tab" ] && [ -n "${DEV_NOTIFY_PARENT_CLI:-}" ] || return 0
+  model="$(dev_notify_parent_cli tab inspect --json --tab "$tab" 2>/dev/null)" || return 0
+  printf '%s' "$model" | node scripts/dev-launch-refusals.mjs "$tab"
+}
+
+case "$CMD" in
+  dev|dev-prebuilt)
+    if [ "$CT_DEV_WAIT" = 1 ] && [ "$CT_DEV_BUILD_ONLY" != 1 ] &&
+        [ "${CODETERM_DEV_TARGET_CHILD:-0}${CODETERM_DEV_LAUNCH_CHILD:-0}" = 00 ]; then
+      refuse_timed_dev_wait || exit 2
+    fi
+    ;;
+esac
+
 case "$CMD" in
   dev|dev-prebuilt|dev-server)
     if named_dev_isolated; then
@@ -1506,7 +1523,8 @@ refuse_prebuilt() {
 require_prebuilt_command() {
   local command_name="$1"
   if ! command -v "$command_name" >/dev/null 2>&1; then
-    echo "ERROR: prebuilt dev requires command '$command_name'" >&2
+    echo "ERROR: prebuilt dev requires command '$command_name'; searched PATH entries:" >&2
+    printf '  %s\n' "${PATH//:/$'\n  '}" >&2
     return 1
   fi
 }
