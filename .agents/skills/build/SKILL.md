@@ -673,7 +673,7 @@ default toolchain.
 
 GitHub Actions jobs, hosted and self-hosted, normalize `SCCACHE_BASEDIRS` because
 each job owns one checkout. Linux and macOS release jobs relocate their physical
-clone to `/tmp/domios-ci/checkout` (`/private/tmp/domios-ci/checkout` on macOS),
+clone to `/tmp/domios-ci/checkout` (`~/Library/Caches/domios-ci/checkout` on macOS),
 retain the runner workspace as a symlink, and restore it in an always step.
 An exclusive owner receipt refuses concurrent jobs or abandoned storage; inspect
 the recorded run before recovering a failed restoration. Symlinks alone do not
