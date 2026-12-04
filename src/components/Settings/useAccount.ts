@@ -8,6 +8,7 @@ import { applyAccountPurchaseSwitch } from "../billing/purchaseSwitch";
 import { accountFailure, accountModel, accountLoginPath, type LoginHint, type AccountModel, type AccountStatus, type SignInFailure, type SignInStage } from "./accountModel";
 
 export function signInFailureToastMessage(failure: SignInFailure): string {
+  if (failure.error === "timeout") return "Sign-in timed out. Choose Retry to try again.";
   if (failure.error === "transport") {
     return "Sign-in could not be completed: Domios could not connect to complete sign-in. Check your connection and try again.";
   }

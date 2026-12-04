@@ -33,6 +33,7 @@ export function accountFailure(_error: unknown): AccountModel {
 }
 export function signInFailureMessage(failure: SignInFailure): string {
   if (failure.error === "cancelled") return "Sign-in was canceled. Try signing in again.";
+  if (failure.error === "timeout") return "Sign-in timed out. Try signing in again.";
   if (failure.error === "transport") return "Domios could not connect to complete sign-in. Check your connection and try again.";
   const messages: Record<SignInStage, string> = {
     preparation: "Sign-in is unavailable. Update Domios and try again.",
