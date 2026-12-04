@@ -7,6 +7,9 @@ export function generalAgentProviders(
 ): ProviderDescriptor[] {
   return providers.filter((provider) =>
     provider.agent_runtime?.launchProfiles == null &&
+    // The General Agent runs on the Domios instructions it is handed at launch; a harness that only takes its
+    // instructions from its own files (system prompt delivery "external") cannot be the General Agent.
+    provider.system_prompt_delivery !== "external" &&
     (provider.transport === "pty" ||
       (provider.transport === "chat_backend" && provider.agent_runtime != null)) &&
     (provider.general_agent_offer_when_absent === true || providerAvailability(provider) === "available"),
