@@ -20,6 +20,7 @@ import {
   type AppAskTargetResolution,
   type AppInspectSnapshot,
 } from "./workspaceAppAskModel";
+import { loadPeerAskInventory, type AppAskPeerDeps, type PeerAskInventory } from "./workspaceAppAskPeer";
 
 export type AppAskPhase = "idle" | "selecting" | "capturing" | "composing";
 
@@ -33,11 +34,15 @@ export interface AppAskDraft {
   elementsTruncated: number;
   imageKept: boolean;
   useGeneral: boolean;
+  peer: PeerAskInventory | null;
 }
 
 export interface UseWorkspaceAppAreaAskParams {
   app: ActiveAppInstance;
   peerId: string | null;
+  /** Set for an app on a paired machine: its agents are looked up there, not in `agentTabs`. */
+  askPeerId?: string | null;
+  peerDeps?: AppAskPeerDeps;
   agentTabs: readonly AppAskTabCandidate[];
   generalTab?: AppAskTabCandidate | null;
   iframeRef: RefObject<HTMLIFrameElement | null>;
@@ -83,6 +88,8 @@ function errorMessage(error: unknown): string {
 export function useWorkspaceAppAreaAsk({
   app,
   peerId,
+  askPeerId = null,
+  peerDeps,
   agentTabs,
   generalTab = null,
   iframeRef,
@@ -107,13 +114,20 @@ export function useWorkspaceAppAreaAsk({
   const mountedRef = useRef(true);
   const captureDepsRef = useRef(captureDeps);
   captureDepsRef.current = captureDeps;
+  const peerDepsRef = useRef(peerDeps);
+  peerDepsRef.current = peerDeps;
   const onBeforeToggleRef = useRef(onBeforeToggle);
   onBeforeToggleRef.current = onBeforeToggle;
 
-  const targetResolution = useMemo(
-    () => resolveWorkspaceAppAskTarget(app, agentTabs, { peerId, generalTab }),
-    [app, agentTabs, peerId, generalTab],
-  );
+  const targetResolution = useMemo(() => {
+    if (!askPeerId) return resolveWorkspaceAppAskTarget(app, agentTabs, { peerId, generalTab });
+    if (!draft?.peer) return { status: "unowned" as const, generalFallback: null };
+    return resolveWorkspaceAppAskTarget(app, draft.peer.tabs, {
+      peerId: askPeerId,
+      generalTab: draft.peer.general,
+      completeInventory: true,
+    });
+  }, [app, agentTabs, peerId, generalTab, askPeerId, draft?.peer]);
 
   const activeTarget: AppAskTarget | null = useMemo(() => {
     if (targetResolution.status === "owner") return targetResolution.target;
@@ -214,9 +228,10 @@ export function useWorkspaceAppAreaAsk({
         if (!mountedRef.current || run !== askRunRef.current) return;
 
         const captureEl = captureTargetRef?.current ?? iframeRef.current;
-        const [captureOutcome, inspectSnapshot] = await Promise.all([
+        const [captureOutcome, inspectSnapshot, peer] = await Promise.all([
           captureWorkspaceAppRegion(captureEl, region, captureDepsRef.current),
           requestInspectSnapshot(APP_ASK_INSPECT_TIMEOUT_MS).catch(() => null),
+          askPeerId ? (peerDepsRef.current?.loadPeerInventory ?? loadPeerAskInventory)(askPeerId) : null,
         ]);
         if (!mountedRef.current || run !== askRunRef.current) return;
 
@@ -231,11 +246,12 @@ export function useWorkspaceAppAreaAsk({
           elementsTruncated: filtered.truncatedCount,
           imageKept: Boolean(captureOutcome.screenshot),
           useGeneral: false,
+          peer,
         });
         setPhase("composing");
       })();
     },
-    [captureTargetRef, iframeRef, requestInspectSnapshot],
+    [captureTargetRef, iframeRef, requestInspectSnapshot, askPeerId],
   );
 
   const handleRemoveImage = useCallback(() => {

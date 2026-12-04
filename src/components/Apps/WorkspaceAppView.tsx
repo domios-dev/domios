@@ -39,6 +39,7 @@ import { AppIcon, controllerTabLabel } from "./appIcons";
 import { formatStopAppError } from "./sidebarAppMenu";
 import { useSeamlessAppFrame } from "./useSeamlessAppFrame";
 import { useWorkspaceAppAreaAsk } from "./useWorkspaceAppAreaAsk";
+import type { AppAskPeerDeps } from "./workspaceAppAskPeer";
 import { WorkspaceAppAreaAskLayer, WorkspaceAppAskButton } from "./WorkspaceAppAreaAskLayer";
 import { WorkspaceAppHandlesPopover, WorkspaceAppSavePopover } from "./WorkspaceAppPopovers";
 import { buildMoreMenuEntries, WorkspaceAppHealthControl } from "./WorkspaceAppHeaderMenu";
@@ -83,6 +84,7 @@ export interface WorkspaceAppViewProps {
   agentTabs: readonly WorkspaceAppAgentTab[];
   generalTab?: WorkspaceAppAgentTab | null;
   askCaptureDeps?: AppAskCaptureDeps;
+  askPeerDeps?: AppAskPeerDeps;
   workspaceName?: string;
   mode?: WorkspaceAppWindowMode;
   dockZone?: DockZone | null;
@@ -121,6 +123,7 @@ export function WorkspaceAppView({
   agentTabs,
   generalTab = null,
   askCaptureDeps,
+  askPeerDeps,
   mode = "full",
   dockZone = null,
   zones,
@@ -271,6 +274,8 @@ export function WorkspaceAppView({
   const areaAsk = useWorkspaceAppAreaAsk({
     app,
     peerId: remotePeerId,
+    askPeerId: explicitPeerId,
+    peerDeps: askPeerDeps,
     agentTabs,
     generalTab,
     iframeRef,
