@@ -3,6 +3,7 @@ import { FolderOpen } from "lucide-react";
 import { listen } from "../../lib/bridge";
 import { nativeBridge } from "../../lib/nativeBridge";
 import { BusyState } from "../shared/BusyState";
+import { ConfirmDialog } from "../Extensions/ConfirmDialog";
 import { createAppsFolderApi, type AppsFolderApi } from "./appsFolderApi";
 import {
   APPS_ROOT_CHANGED_EVENT,
@@ -46,6 +47,7 @@ export function AppsFolderCard({
   const [error, setError] = useState<string | null>(null);
   const [editingPath, setEditingPath] = useState(false);
   const [manualPath, setManualPath] = useState("");
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -65,6 +67,7 @@ export function AppsFolderCard({
     setResultMessage(null);
     setError(null);
     setEditingPath(false);
+    setConfirmingDelete(null);
     void refresh();
   }, [refresh]);
 
@@ -172,6 +175,7 @@ export function AppsFolderCard({
   };
 
   const handleDeleteOld = async () => {
+    setConfirmingDelete(null);
     if (!status?.previous_root || moving || deletingOld) return;
     setDeletingOld(true);
     setError(null);
@@ -314,12 +318,24 @@ export function AppsFolderCard({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void handleDeleteOld()}
+            onClick={() => setConfirmingDelete(status.previous_root ?? null)}
             className="ct-settings-link shrink-0 text-[var(--ct-red)] underline-offset-2 hover:underline disabled:opacity-50"
           >
             {deletingOld ? "Deleting…" : "Delete"}
           </button>
         </div>
+      )}
+
+      {confirmingDelete && confirmingDelete === status.previous_root && (
+        <ConfirmDialog
+          title="Delete old apps folder?"
+          message={`${confirmingDelete}\n\nThe saved apps, app data and runtime apps kept in this folder are permanently deleted. The current apps folder is not touched.`}
+          confirmLabel="Delete"
+          destructive
+          testId="apps-folder-delete-confirm"
+          onCancel={() => setConfirmingDelete(null)}
+          onConfirm={() => void handleDeleteOld()}
+        />
       )}
     </SettingsCard>
   );

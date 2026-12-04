@@ -177,6 +177,7 @@ export function DropdownMenu({
   const [pageWidth, setPageWidth] = useState<number | null>(null);
   const ownerRef = useRef(Symbol("dropdown"));
   const [contextPoint, setContextPoint] = useState<{ x: number; y: number } | null>(null);
+  const returnFrameRef = useRef<HTMLIFrameElement | null>(null);
   const descriptionIdBase = useId();
   const menuId = useId();
   const activeSubmenu = submenuKey === null
@@ -258,6 +259,25 @@ export function DropdownMenu({
     menuItems[next]?.focus();
   }, []);
 
+  // Keys typed into an app iframe never reach this document, so an open menu takes focus back from it.
+  useEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    if (active?.tagName !== "IFRAME") {
+      returnFrameRef.current = null;
+      return;
+    }
+    returnFrameRef.current = active as HTMLIFrameElement;
+    menuRef.current?.focus({ preventScroll: true });
+  }, [contextPoint, open]);
+
+  const dismissByEscape = useCallback((restoreFocus: boolean) => {
+    const frame = returnFrameRef.current;
+    returnFrameRef.current = null;
+    closeMenu(restoreFocus && !frame?.isConnected);
+    if (frame?.isConnected) frame.focus();
+  }, [closeMenu]);
+
   useEffect(() => {
     if (!open || !focusOnOpenRef.current) return;
     const focus = focusOnOpenRef.current;
@@ -331,11 +351,11 @@ export function DropdownMenu({
       const active = document.activeElement;
       // A pointer open leaves focus where it was; when that is nowhere, Escape lands on the trigger rather than body.
       const focusLost = !active || active === document.body;
-      closeMenu(focusLost || Boolean(menuRef.current?.contains(active) || triggerRef.current?.contains(active)));
+      dismissByEscape(focusLost || Boolean(menuRef.current?.contains(active) || triggerRef.current?.contains(active)));
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [closeMenu, inSubmenu, leaveSubmenu, open]);
+  }, [dismissByEscape, inSubmenu, leaveSubmenu, open]);
 
   const activate = (item: DropdownMenuItem) => {
     if (item.disabled || item.unavailable) return;
@@ -388,7 +408,7 @@ export function DropdownMenu({
           if (!open || (event.key !== "Escape" && event.key !== "ArrowDown")) return;
           event.preventDefault();
           event.stopPropagation();
-          if (event.key === "Escape") closeMenu(true);
+          if (event.key === "Escape") dismissByEscape(true);
           else moveFocus("Home");
         }}
         className={className}
@@ -401,6 +421,7 @@ export function DropdownMenu({
             ref={menuRef}
             id={menuId}
             role="menu"
+            tabIndex={-1}
             aria-label={menuLabel}
             data-testid={menuTestId}
             onKeyDown={(event) => {
@@ -408,7 +429,7 @@ export function DropdownMenu({
               if (event.key === "Escape") {
                 event.preventDefault();
                 if (inSubmenu) leaveSubmenu();
-                else closeMenu(true);
+                else dismissByEscape(true);
                 return;
               }
               if (event.key === "Tab") {

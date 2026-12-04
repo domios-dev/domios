@@ -9,6 +9,7 @@ import { dreamRefresh } from "./dreamRefresh";
 
 export function useDreams(api: ApiConfig) {
   const [dreamCron, setDreamCron] = useState<CronJob | null>(null);
+  const [cronState, setCronState] = useState<"loading" | "ready" | "failed">("loading");
   const [dreamWorkers, setDreamWorkers] = useState<GraphWorkerInfo[]>([]);
   const [diaryEntries, setDiaryEntries] = useState<DreamDiaryEntry[]>([]);
   const [diaryLoading, setDiaryLoading] = useState(true);
@@ -35,7 +36,11 @@ export function useDreams(api: ApiConfig) {
         if (!isActive()) return;
         setDreamCron(jobs.find((job) => job.name === "mem-dreaming-auto") ?? null);
         setDreamWorkers(workers.filter((worker) => worker.intent.startsWith("dreaming:")).sort((a, b) => b.spawned_at - a.spawned_at));
-      } catch (error) { fail(error); }
+        setCronState("ready");
+      } catch (error) {
+        fail(error);
+        if (isActive()) setCronState((state) => (state === "ready" ? state : "failed"));
+      }
     }, isActive);
     const refreshDiary = dreamRefresh(async () => {
       try {
@@ -58,6 +63,7 @@ export function useDreams(api: ApiConfig) {
     }, isActive);
     refresh.current = refreshWorkers;
     setDiaryLoading(true);
+    setCronState("loading");
     setRunError(null);
     const unlisteners: Array<() => void> = [];
     void (async () => {
@@ -114,5 +120,5 @@ export function useDreams(api: ApiConfig) {
       await refresh.current();
     } catch (error) { if (active.current) setRunError(String(error)); }
   };
-  return { dreamCron, dreamWorkers, diaryEntries, diaryLoading, running, runError, runNow, toggleDreamCron, stop };
+  return { dreamCron, cronState,dreamWorkers, diaryEntries, diaryLoading, running, runError, runNow, toggleDreamCron, stop };
 }

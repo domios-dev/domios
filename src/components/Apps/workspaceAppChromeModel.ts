@@ -19,9 +19,7 @@ export type HeaderAgentPart =
 
 export function resolveHeaderAgentPart(input: {
   controllerLabel: string | null | undefined;
-  mode: WorkspaceAppWindowMode;
 }): HeaderAgentPart {
-  if (input.mode === "docked") return { kind: "none" };
   const label = input.controllerLabel?.trim() ?? "";
   return label ? { kind: "agent", label } : { kind: "none" };
 }

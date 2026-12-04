@@ -139,7 +139,7 @@ it("places Main, General teams and standalone agents inside General before New s
   const view = await mount();
   try {
     const general = view.host.querySelector('[role="region"][aria-label="General workspace contents"]')!;
-    const mainButton = general.querySelector('button[aria-label="General Agent"]')!;
+    const mainButton = general.querySelector('button[aria-description="General Agent"]')!;
     expect(mainButton.closest('[data-testid="tab-item"]')?.querySelector('.sidebar-tab-body__sub--machine')).toBeNull();
     const teamRegion = general.querySelector('section[aria-label="Quartz team"]')!;
     const solo = general.querySelector('button[aria-label="Open tab Solo"]')!;
@@ -172,7 +172,7 @@ it("lists paired General rows alphabetically and selects their composite viewer 
     const remoteIds = [...view.host.querySelectorAll<HTMLElement>('[data-tab-id^="mesh:"]')].map(row => row.dataset.tabId);
     expect(remoteIds).toEqual(["mesh:peer-a/main", "mesh:peer-z/main"]);
     const localMain = view.host.querySelector('[data-testid="tab-item"][data-tab-id="main"]');
-    expect(localMain?.getAttribute("aria-label")).toBe("General Agent");
+    expect(localMain?.querySelector('button[aria-description="General Agent"]')?.getAttribute("aria-label")).toBe("Main");
     const unavailable = view.host.querySelector('[data-testid="tab-item"][data-tab-id="mesh:peer-z/main"]');
     expect(unavailable?.getAttribute("aria-label")).toContain("offline");
     expect(unavailable?.textContent).not.toContain("working");

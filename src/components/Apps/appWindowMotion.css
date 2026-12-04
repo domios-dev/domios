@@ -19,10 +19,13 @@
   animation: app-snap-ghost-in 120ms ease backwards;
 }
 
+/* The reason sits on the pane's top edge, above floating windows and the drag card (999). */
 .workspace-app-snap-ghost[data-snap-kind="refused"] {
+  z-index: 1000;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
+  padding-top: 8px;
 }
 
 .workspace-app-snap-reason {

@@ -683,6 +683,13 @@
   gap: 6px;
 }
 
+/* A narrow split pane truncates the agent name rather than dropping it. */
+.workspace-app-header.is-docked .workspace-app-header-agent {
+  flex: 0 1 auto;
+  gap: 6px;
+  overflow: hidden;
+}
+
 .workspace-app-header-sep {
   color: var(--ct-muted-fg);
   opacity: 0.4;
@@ -734,7 +741,7 @@
 }
 
 @container workspace-app-header (max-width: 419px) {
-  .workspace-app-header:not(.is-compact):not(.is-detached) .workspace-app-header-agent {
+  .workspace-app-header:not(.is-compact):not(.is-detached):not(.is-docked) .workspace-app-header-agent {
     display: none;
   }
 }
