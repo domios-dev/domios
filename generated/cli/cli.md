@@ -773,7 +773,7 @@ Propose, review, apply and undo a machine's appearance
 
 #### `domios appearance apply`
 
-Apply a reviewed proposal on the selected machine
+Apply a stored proposal on the selected machine
 
 - `<id>`
 - `--machine`
@@ -798,6 +798,13 @@ Read a stored proposal and its measured contrast
 
 - `<id>`
 - `--machine`
+
+#### `domios appearance switch`
+
+Switch to a Settings theme and return an undoable receipt
+
+- `--machine`
+- `<name>` — Theme ID from theme list
 
 #### `domios appearance tweak`
 

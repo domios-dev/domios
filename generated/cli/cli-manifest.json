@@ -3647,7 +3647,7 @@
       "subcommands": [
         {
           "name": "apply",
-          "about": "Apply a reviewed proposal on the selected machine",
+          "about": "Apply a stored proposal on the selected machine",
           "aliases": [],
           "args": [
             {
@@ -3752,6 +3752,34 @@
               "possible_values": [],
               "default": "local",
               "help": null,
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "switch",
+          "about": "Switch to a Settings theme and return an undoable receipt",
+          "aliases": [],
+          "args": [
+            {
+              "name": "machine",
+              "positional": false,
+              "required": false,
+              "value_name": "MACHINE",
+              "possible_values": [],
+              "default": "local",
+              "help": null,
+              "aliases": []
+            },
+            {
+              "name": "name",
+              "positional": true,
+              "required": true,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Theme ID from theme list",
               "aliases": []
             }
           ],
