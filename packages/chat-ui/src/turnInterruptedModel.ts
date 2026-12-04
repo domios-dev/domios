@@ -22,7 +22,8 @@ export function turnInterruptedReason(toolInput: unknown): string | undefined {
 export function resolveTurnInterruptedMarker(
   message: Pick<NormalizedChatMessage, "type" | "systemSubtype" | "toolInput">,
 ): TurnInterruptedMarker | null {
-  if (message.type !== "system" || message.systemSubtype !== "turn_interrupted") return null;
+  if (message.type !== "system") return null;
+  if (message.systemSubtype !== "turn_interrupted" && message.systemSubtype !== "turn_aborted") return null;
   const reason = turnInterruptedReason(message.toolInput);
   return {
     kind: "inline_marker",

@@ -658,7 +658,6 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     const isCompactSummary = message.systemSubtype === "compact_summary" || message.isCompactSummary === true;
     const isAgentInstructions = message.systemSubtype === "agent_instructions";
     const isEnvironmentContext = message.systemSubtype === "environment_context";
-    const isTurnAborted = message.systemSubtype === "turn_aborted";
     if (isCompactSummary) {
       return (
         <LongArtifact
@@ -668,19 +667,6 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onToggle={() => setExpandedPersistent(!expanded)}
           markdown
         />
-      );
-    }
-    if (isTurnAborted) {
-      // chat turn. Render as the centered status chip, never the raw XML text.
-      return (
-        <div className="flex w-full min-w-0 justify-center mb-2">
-          <span
-            className="inline-flex items-center gap-1 text-[10px] px-2.5 py-0.5 rounded-full"
-            style={{ color: "var(--ct-muted-fg)", background: "var(--ct-surface)" }}
-          >
-            ⊘ Turn interrupted
-          </span>
-        </div>
       );
     }
     if (isAgentInstructions || isEnvironmentContext) {

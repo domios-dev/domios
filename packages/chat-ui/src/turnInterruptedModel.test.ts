@@ -23,6 +23,13 @@ test("turn_interrupted system subtype maps to an inline marker, with optional re
   );
 });
 
+test("a provider's own aborted-turn record is the same marker and never shows its raw text", () => {
+  assert.deepEqual(
+    resolveTurnInterruptedMarker({ type: "system", systemSubtype: "turn_aborted" }),
+    { kind: "inline_marker", accessibleName: "Turn interrupted", label: "Interrupted" },
+  );
+});
+
 test("malformed or control-character reasons fall back cleanly to the bare marker", () => {
   assert.deepEqual(
     resolveTurnInterruptedMarker({
