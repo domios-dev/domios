@@ -284,17 +284,8 @@ export function stepPtyPromptState(
     state.phase = "startup_waiting";
     state.showTerminalPip = true;
     state.stripKind = "startup_asking";
-    let switchView: PtyPromptView | null = null;
-    if (!state.autoSwitchedToTerminal && state.manualOverride === null) {
-      state.autoSwitchedToTerminal = true;
-      if (input.currentView === "chat") {
-        switchView = "terminal";
-      }
-      state.terminalStripPinned = true;
-    } else if (input.currentView === "terminal") {
-      state.terminalStripPinned = true;
-    }
-    return { state, switchView, nextWakeAtMs: timeoutAtMs };
+    if (input.currentView === "terminal") state.terminalStripPinned = true;
+    return { state, switchView: null, nextWakeAtMs: timeoutAtMs };
   }
 
   // Still starting cleanly (no stable prompt yet).

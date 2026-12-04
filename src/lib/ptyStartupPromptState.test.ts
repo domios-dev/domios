@@ -6,7 +6,6 @@ import {
   formatRunningDuration,
   ptyChatComposerDisabledPlaceholder,
   ptyPromptStatusBadge,
-  ptyStartupReceiptText,
   ptyTerminalStripText,
   recordManualViewSwitch,
   stepPtyPromptState,
@@ -78,120 +77,31 @@ describe("ptyStartupPromptState", () => {
     expect(p4.switchView).toBeNull();
   });
 
-  it("switches to terminal once after 1.5s stable prompt, survives multi-step chains, and switches to chat once on sessionReady", () => {
+  it("keeps startup prompts in chat and preserves the terminal fallback", () => {
     let state = createInitialPtyPromptState();
-    state = stepPtyPromptState(state, baseInput(), 0).state;
+    const input = baseInput({ promptBound: true, knownPrompt: true });
+    state = stepPtyPromptState(state, input, 1_000).state;
+    const waiting = stepPtyPromptState(state, input, 2_500);
+    expect(waiting.state.phase).toBe("startup_waiting");
+    expect(waiting.switchView).toBeNull();
+    expect(waiting.state.terminalStripPinned).toBe(false);
+    expect(ptyChatComposerDisabledPlaceholder(waiting.state)).toBe("Answer Claude Code above to start chatting");
 
-    // Prompt appears at t=2000
-    state = stepPtyPromptState(state, baseInput({ promptBound: true, screenRevision: 2 }), 2_000).state;
-    expect(state.phase).toBe("starting");
+    const unknown = stepPtyPromptState(waiting.state, { ...input, knownPrompt: false, screenRevision: 2 }, 3_000);
+    expect(unknown.switchView).toBeNull();
+    const between = stepPtyPromptState(unknown.state, { ...input, promptBound: false, screenRevision: 3 }, 3_500);
+    expect(between.state.phase).toBe("startup_waiting");
+    expect(between.switchView).toBeNull();
+    expect(ptyChatComposerDisabledPlaceholder(unknown.state)).toBe("Answer Claude Code in the terminal to start chatting");
 
-    // Stable for 1.5s at t=3500 -> switches to terminal ONCE with strip already pinned
-    const trigger = stepPtyPromptState(state, baseInput({ promptBound: true, screenRevision: 2 }), 3_500);
-    state = trigger.state;
-    expect(state.phase).toBe("startup_waiting");
-    expect(trigger.switchView).toBe("terminal");
-    expect(state.terminalStripPinned).toBe(true);
-    expect(state.stripKind).toBe("startup_asking");
-    expect(state.showTerminalPip).toBe(true);
-    expect(ptyPromptStatusBadge(state)).toEqual({ kind: "waiting", label: "Waiting for you" });
-    expect(ptyTerminalStripText(state.stripKind!, state.providerName)).toBe(
-      "Claude Code is asking something: answer here. Chat opens when it's ready.",
-    );
-
-    // Multi-step chain: user answers step 1 (login -> theme -> security -> trust).
-    // Even if promptBound briefly dips false between steps, NEVER switches back to chat or drops the strip!
-    const betweenSteps = stepPtyPromptState(
-      state,
-      baseInput({ currentView: "terminal", promptBound: false, screenRevision: 3 }),
-      10_000,
-    );
-    state = betweenSteps.state;
-    expect(state.phase).toBe("startup_waiting");
-    expect(betweenSteps.switchView).toBeNull();
-    expect(state.terminalStripPinned).toBe(true);
-    expect(state.stripKind).toBe("startup_asking");
-
-    // Step 2 prompt appears
-    const step2 = stepPtyPromptState(
-      state,
-      baseInput({ currentView: "terminal", promptBound: true, screenRevision: 4 }),
-      12_000,
-    );
-    state = step2.state;
-    expect(state.phase).toBe("startup_waiting");
-    expect(step2.switchView).toBeNull();
-
-    // Session start arrives at t=20000 -> switches to chat ONCE and records receipt
-    const ready = stepPtyPromptState(
-      state,
-      baseInput({ currentView: "terminal", sessionReady: true, launching: false, promptBound: false, screenRevision: 5 }),
-      20_000,
-    );
-    state = ready.state;
-    expect(state.phase).toBe("ready");
-    expect(ready.switchView).toBe("chat");
-    expect(state.showTerminalPip).toBe(false);
-    expect(state.stripKind).toBeNull();
-    expect(state.receipt).toEqual({ atMs: 20_000, providerName: "Claude Code" });
-    expect(ptyStartupReceiptText(state.receipt!)).toContain(
-      "Claude Code started after you answered in the terminal · ",
-    );
-
-    // Subsequent ready steps never switch again
-    const later = stepPtyPromptState(
-      state,
-      baseInput({ currentView: "terminal", sessionReady: true, launching: false, screenRevision: 6 }),
-      25_000,
-    );
-    expect(later.switchView).toBeNull();
-  });
-
-  it("respects manual view override during startup and never forces a switch on sessionReady", () => {
-    let state = createInitialPtyPromptState();
-    state = stepPtyPromptState(state, baseInput({ promptBound: true, screenRevision: 2 }), 1_000).state;
-    const autoTerm = stepPtyPromptState(state, baseInput({ promptBound: true, screenRevision: 2 }), 2_500);
-    state = autoTerm.state;
-    expect(autoTerm.switchView).toBe("terminal");
-
-    // Owner manually switches back to chat (D1b)
-    state = recordManualViewSwitch(state, "chat");
-    const inChat = stepPtyPromptState(
-      state,
-      baseInput({ currentView: "chat", promptBound: true, knownPrompt: true, screenRevision: 2 }),
-      3_000,
-    );
-    state = inChat.state;
-    expect(state.phase).toBe("startup_waiting");
-    expect(inChat.switchView).toBeNull();
-    expect(state.showTerminalPip).toBe(true);
-    expect(ptyChatComposerDisabledPlaceholder(state)).toBe(
-      "Answer Claude Code above to start chatting",
-    );
-
-    // Owner switches manually to terminal and stays there when sessionReady arrives
-    state = recordManualViewSwitch(state, "terminal");
-    state = stepPtyPromptState(
-      state,
-      baseInput({ currentView: "terminal", promptBound: true, screenRevision: 2 }),
-      4_000,
-    ).state;
-    expect(state.terminalStripPinned).toBe(true);
-
-    const ready = stepPtyPromptState(
-      state,
-      baseInput({ currentView: "terminal", sessionReady: true, launching: false, promptBound: false, screenRevision: 3 }),
-      5_000,
-    );
+    const terminal = recordManualViewSwitch(unknown.state, "terminal");
+    const opened = stepPtyPromptState(terminal, { ...input, currentView: "terminal" }, 4_000);
+    expect(opened.state.terminalStripPinned).toBe(true);
+    const ready = stepPtyPromptState(opened.state, { ...input, currentView: "terminal", promptBound: false, sessionReady: true }, 5_000);
     expect(ready.switchView).toBeNull();
     expect(ready.state.phase).toBe("ready");
-    expect(ready.state.showTerminalPip).toBe(false);
-    // Strip updates in place to "ready" while terminal stays open -> zero PTY resize!
-    expect(ready.state.terminalStripPinned).toBe(true);
     expect(ready.state.stripKind).toBe("mid_session_ready");
-    expect(ptyTerminalStripText(ready.state.stripKind!, ready.state.providerName)).toBe(
-      "Claude Code is ready.",
-    );
+    expect(ready.state.terminalStripPinned).toBe(true);
   });
 
   it("handles mid-session prompts without auto-switching and updates terminal strip in place", () => {
