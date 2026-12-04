@@ -6,6 +6,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+/// A directory whose entries named like `needle` change when a session's store does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionStoreSignal {
+    pub directory: PathBuf,
+    pub needle: String,
+    pub recursive: bool,
+}
+
 const CAPACITY: usize = 4096;
 
 static INDEX: LazyLock<Mutex<Index>> = LazyLock::new(Mutex::default);

@@ -225,6 +225,8 @@ export interface AgentProvider {
   structuredToolFileDiffs?(part: unknown): FileDiff[] | null;
   usesStructuredChat?(): boolean;
   readStructuredChat?(cwd: string, sessionId: string, cursor?: string | null): unknown;
+  /** The store file every session writes to; the host re-reads when it or a sibling like `-wal` changes. */
+  sessionStorePath?(): string | null;
   checkIntegration?(): unknown;
   installIntegration?(apiPort: number, options: (OptionalWireFields<import("./gen/IntegrationInstallOptions").IntegrationInstallOptions, "repair">)): unknown;
   uninstallIntegration?(): unknown;

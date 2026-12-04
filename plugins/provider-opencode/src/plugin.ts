@@ -498,6 +498,8 @@ const plugin = {
 
   usesStructuredChat(): boolean { return true; },
 
+  sessionStorePath(): string | null { return opencodeDbPath(); },
+
   *readStructuredChat(_cwd: string, sessionId: string, cursor?: string | null): HostIoSteps<unknown> {
     const db = opencodeDbPath();
     if (!db || !(yield* host.io.fs.fileExists(db))) return { messages: [], cursor: cursor || null };
