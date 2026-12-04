@@ -293,7 +293,7 @@ impl WorkspaceAppsRegistry {
         }
         let inner = Arc::clone(&self.inner);
         let lookup = Arc::new(move |app_id: &str| {
-            let (source, scope, backend, spec_mount, runtime_err) = {
+            let (source, scope, backend, spec_mount, runtime_err, core_backend) = {
                 let guard = inner.lock();
                 let entry = guard.active.get(app_id)?;
                 (
@@ -306,6 +306,7 @@ impl WorkspaceAppsRegistry {
                         .backend_runtime
                         .as_ref()
                         .and_then(|r| r.error.clone()),
+                    core_apps::instance_core_backend(&entry.instance),
                 )
             };
             let proxy_target = match backend {
@@ -320,6 +321,8 @@ impl WorkspaceAppsRegistry {
                     root: PathBuf::from(path),
                     entry,
                     backend: proxy_target,
+                    core_backend,
+                    scope,
                 }),
                 WorkspaceAppSource::Backend => Some(AppServerTarget::Backend {
                     backend: proxy_target.unwrap_or_else(|| BackendProxyTarget::Unavailable {

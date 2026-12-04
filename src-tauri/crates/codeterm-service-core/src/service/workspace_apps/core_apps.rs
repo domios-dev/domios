@@ -324,6 +324,25 @@ pub fn is_core_slug(slug: &str) -> bool {
     find_descriptor_by_slug(slug).is_some()
 }
 
+pub fn core_backend_slug<'a>(
+    source: &'a WorkspaceAppSource,
+    upstream: Option<&'a str>,
+) -> Option<&'a str> {
+    match source {
+        WorkspaceAppSource::Core { slug, .. } => Some(slug),
+        WorkspaceAppSource::Dir { .. } => upstream.filter(|slug| is_core_slug(slug)),
+        _ => None,
+    }
+}
+
+pub(super) fn instance_core_backend(instance: &super::types::ActiveAppInstance) -> Option<String> {
+    core_backend_slug(
+        &instance.source,
+        instance.forked_from.as_ref().map(|fork| fork.slug.as_str()),
+    )
+    .map(str::to_owned)
+}
+
 pub fn core_app_exists(slug: &str) -> bool {
     is_core_slug(slug)
 }

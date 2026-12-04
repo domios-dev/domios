@@ -52,6 +52,8 @@ pub enum AppServerTarget {
         root: PathBuf,
         entry: String,
         backend: Option<BackendProxyTarget>,
+        core_backend: Option<String>,
+        scope: AppScope,
     },
     Backend {
         backend: BackendProxyTarget,
@@ -215,11 +217,45 @@ async fn serve_asset(
     let Some(target) = (state.lookup)(&app_id) else {
         return text_status(StatusCode::NOT_FOUND, "Workspace app not found");
     };
+    let canvas_scope = match &target {
+        AppServerTarget::Core { slug, scope, .. }
+            if slug == canvas_boards::storage::CANVAS_APP_SLUG =>
+        {
+            Some(scope.clone())
+        }
+        AppServerTarget::Dir {
+            core_backend: Some(slug),
+            scope,
+            ..
+        } if slug == canvas_boards::storage::CANVAS_APP_SLUG => Some(scope.clone()),
+        _ => None,
+    };
+    if let Some((scope, subpath)) =
+        canvas_scope.zip(rel_path.trim_start_matches('/').strip_prefix("api/"))
+    {
+        let Some(svc) = state.svc.upgrade() else {
+            return text_status(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Canvas service unavailable",
+            );
+        };
+        return canvas_boards::handle_app_api_request(
+            svc,
+            scope,
+            subpath,
+            uri.query(),
+            method,
+            headers,
+            body,
+        )
+        .await;
+    }
     match target {
         AppServerTarget::Dir {
             root,
             entry,
             backend,
+            ..
         } => {
             match backend {
                 Some(BackendProxyTarget::Running { port, mount })
@@ -266,27 +302,7 @@ async fn serve_asset(
             }
         },
         AppServerTarget::Builtin { id } => serve_builtin_content(&id, Some(&rel_path), method),
-        AppServerTarget::Core { slug, entry, scope } => {
-            if slug == canvas_boards::storage::CANVAS_APP_SLUG {
-                if let Some(subpath) = rel_path.trim_start_matches('/').strip_prefix("api/") {
-                    let Some(svc) = state.svc.upgrade() else {
-                        return text_status(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            "Canvas service unavailable",
-                        );
-                    };
-                    return canvas_boards::handle_app_api_request(
-                        svc,
-                        scope,
-                        subpath,
-                        uri.query(),
-                        method,
-                        headers,
-                        body,
-                    )
-                    .await;
-                }
-            }
+        AppServerTarget::Core { slug, entry, .. } => {
             serve_core_content(&slug, &entry, Some(&rel_path), method)
         }
     }

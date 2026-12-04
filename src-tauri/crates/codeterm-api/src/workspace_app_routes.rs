@@ -1003,13 +1003,10 @@ async fn serve_app_content(
         )
             .into_response();
     };
-    let core_backend = match &source {
-        WorkspaceAppSource::Core { slug, .. } => Some(slug.as_str()),
-        WorkspaceAppSource::Dir { .. } => upstream.as_deref().filter(|slug| {
-            codeterm_service_core::service::workspace_apps::core_apps::is_core_slug(slug)
-        }),
-        _ => None,
-    };
+    let core_backend = codeterm_service_core::service::workspace_apps::core_apps::core_backend_slug(
+        &source,
+        upstream.as_deref(),
+    );
     if core_backend
         == Some(
             codeterm_service_core::service::workspace_apps::canvas_boards::storage::CANVAS_APP_SLUG,
