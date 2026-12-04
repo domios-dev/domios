@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Caller: CI release-linux.yml, release-macos-build.yml, release-windows.yml; scripts tests/release-bundle-smoke.test.mjs
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, mkdtempSync, rmSync, appendFileSync, existsSync } from 'node:fs';
 import { tmpdir, platform, arch } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateManifest } from './package-server-component-manifest.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export function machine(bytes) {
@@ -77,6 +79,20 @@ export function packagedExecutables(extracted) {
     server: one(extracted, file => /[/\\](?:MacOS|domios-server)[/\\]domios-server(?:\.exe)?$/.test(file), 'packaged server'),
   };
 }
+export function checkComponentManifest(extracted, executables, kind) {
+  const file = one(extracted, item => path.basename(item) === 'server-component.json', 'component manifest');
+  const manifest = validateManifest(JSON.parse(readFileSync(file, 'utf8')));
+  const digest = executable => createHash('sha256').update(readFileSync(executable)).digest('hex');
+  const expectedServer = kind === 'macos' ? '../MacOS/domios-server' : `domios-server/${path.basename(executables.server)}`;
+  if (manifest.server_executable !== expectedServer || manifest.server_sha256 !== digest(executables.server)) {
+    throw new Error('Packaged server does not match the component manifest');
+  }
+  if (kind === 'macos') {
+    if (manifest.client_identity.kind !== 'macos_designated_requirement') throw new Error('Packaged client lacks its designated requirement');
+  } else if (manifest.client_identity.kind !== 'sha256' || manifest.client_identity.sha256 !== digest(executables.app)) {
+    throw new Error('Packaged client does not match the component manifest');
+  }
+}
 function run(command, args, cwd, timeout = 120000) {
   return execFileSync(command, args, { cwd, encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 });
 }
@@ -133,7 +149,9 @@ export function smoke(kind, directory, sha, expectedArch) {
       if (!['x64', 'arm64'].includes(expectedArch)) throw new Error('Windows target architecture required');
     } else throw new Error(`Unknown platform ${kind}`);
     const extracted = files(scratch);
-    const { app, cli, server } = packagedExecutables(extracted);
+    const executables = packagedExecutables(extracted);
+    const { app, cli, server } = executables;
+    checkComponentManifest(extracted, executables, kind);
     for (const executable of [app, cli, server]) assertMachine(readFileSync(executable), expectedArch, format);
     if (kind === 'windows') {
       for (const executable of [app, cli, server]) {
@@ -151,6 +169,7 @@ export function smoke(kind, directory, sha, expectedArch) {
       run('dpkg-deb', ['--extract', deb, debRoot]);
       const debFiles = files(debRoot);
       const packaged = packagedExecutables(debFiles);
+      checkComponentManifest(debFiles, packaged, kind);
       for (const executable of Object.values(packaged)) assertMachine(readFileSync(executable), expectedArch, format);
       checkContents(readFileSync(packaged.app), readFileSync(packaged.server), sha);
       one(debFiles, file => file.endsWith(`${path.sep}dist${path.sep}index.html`), 'Debian frontend entry point');
@@ -165,7 +184,7 @@ export function smoke(kind, directory, sha, expectedArch) {
       const output = run(cli, ['--version']).trim();
       if (!new RegExp(`^domios ${version.replaceAll('.', '\\.')}$$`, 'i').test(output)) throw new Error(`Embedded CLI version mismatch: ${output}`);
     }
-    const summary = `${kind}/${expectedArch}: artifact architecture, source SHA, plugins, resources and version PASS; CLI execution ${canExecute ? 'PASS' : 'SKIPPED (cross-target)'}\n`;
+    const summary = `${kind}/${expectedArch}: artifact architecture, component digests, source SHA, plugins, resources and version PASS; CLI execution ${canExecute ? 'PASS' : 'SKIPPED (cross-target)'}\n`;
     console.log(summary);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
   } finally { rmSync(scratch, { recursive: true, force: true }); }

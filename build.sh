@@ -2600,11 +2600,14 @@ package_platform() {
   esac
 }
 
+CT_LOCAL_COMPILE_ARGS=() CT_LOCAL_BUNDLE_ARGS=() CT_LOCAL_BUNDLES=
+
 # Compiles the client once, replaces the compile stage with the final pair resources, then bundles from it.
 # Arguments, when given, prefix each Tauri command (local builds add their build config).
 bundle_common_stage() {
   local target="${CARGO_BUILD_TARGET:-$(ct_host_triple)}" client_dir="${CARGO_TARGET_DIR:-src-tauri/target}"
   local platform client=domios-app target_args=() compile_config=() unsigned_config=() run=("$@")
+  local local_compile_args=("${CT_LOCAL_COMPILE_ARGS[@]}") local_bundle_args=("${CT_LOCAL_BUNDLE_ARGS[@]}") bundle_selection=()
   platform="$(package_platform "$target")" || return
   if [ -n "${CARGO_BUILD_TARGET:-}" ]; then
     target_args=(--target "$CARGO_BUILD_TARGET")
@@ -2620,15 +2623,19 @@ bundle_common_stage() {
     [ "$platform" != macos ] || { echo "Unsigned hosted compilation excludes macOS" >&2; return 2; }
     unsigned_config=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
   fi
-  "${run[@]}" pnpm tauri build --no-bundle "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${compile_config[@]}" "${unsigned_config[@]}"
+  "${run[@]}" pnpm tauri build --no-bundle "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${local_compile_args[@]}" "${compile_config[@]}" "${unsigned_config[@]}"
   node scripts/release-stage.mjs stage-full --target "$target" \
     --source-sha "$(git rev-parse HEAD)" \
     --cargo-log "release-artifacts/build-logs/$target/server.jsonl" \
     --tree-log "release-artifacts/build-logs/$target/closure.txt" \
     --client-file "$client_dir/release/$client"
   case "$platform" in
-    windows) "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} --bundles nsis "${unsigned_config[@]}" ;;
-    linux) "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} --bundles deb,appimage "${unsigned_config[@]}" ;;
+    windows)
+      bundle_selection=(--bundles "${CT_LOCAL_BUNDLES:-nsis}")
+      "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${bundle_selection[@]}" "${local_bundle_args[@]}" "${unsigned_config[@]}" ;;
+    linux)
+      bundle_selection=(--bundles "${CT_LOCAL_BUNDLES:-deb,appimage}")
+      NO_STRIP=true "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${bundle_selection[@]}" "${local_bundle_args[@]}" "${unsigned_config[@]}" ;;
     macos) "${run[@]}" node scripts/release-macos-bundle.mjs "$target" ;;
   esac
 }
@@ -3076,6 +3083,32 @@ EOF
       require_release_source
       prepare_release_target
       bundle_args=("${@:3}")
+    fi
+    CT_LOCAL_COMPILE_ARGS=() CT_LOCAL_BUNDLE_ARGS=() CT_LOCAL_BUNDLES=
+    if [ "${CODETERM_RELEASE_COMMON_STAGE:-0}" != 1 ]; then
+      local_platform="$(package_platform "${CARGO_BUILD_TARGET:-$(ct_host_triple)}")"
+      if [ "$local_platform" != macos ]; then
+        while [ "${#bundle_args[@]}" -gt 0 ]; do
+          case "${bundle_args[0]}" in
+            --bundles)
+              [ "${#bundle_args[@]}" -ge 2 ] || { echo "Missing --bundles value" >&2; exit 2; }
+              CT_LOCAL_BUNDLES="${bundle_args[1]}"; bundle_args=("${bundle_args[@]:2}") ;;
+            --config)
+              [ "${#bundle_args[@]}" -ge 2 ] || { echo "Missing --config value" >&2; exit 2; }
+              CT_LOCAL_COMPILE_ARGS+=(--config "${bundle_args[1]}")
+              CT_LOCAL_BUNDLE_ARGS+=(--config "${bundle_args[1]}")
+              bundle_args=("${bundle_args[@]:2}") ;;
+            --ci)
+              CT_LOCAL_COMPILE_ARGS+=(--ci); CT_LOCAL_BUNDLE_ARGS+=(--ci); bundle_args=("${bundle_args[@]:1}") ;;
+            *) echo "Unsupported local release-bundle flag: ${bundle_args[0]}" >&2; exit 2 ;;
+          esac
+        done
+        case "$local_platform:${CT_LOCAL_BUNDLES:-default}" in
+          windows:default|windows:nsis|linux:default|linux:deb|linux:appimage|linux:deb,appimage|linux:appimage,deb) ;;
+          *) echo "Unsupported local package selection: $local_platform:${CT_LOCAL_BUNDLES}" >&2; exit 2 ;;
+        esac
+        export CODETERM_RELEASE_COMMON_STAGE=1 CODETERM_RELEASE_UNSIGNED=1
+      fi
     fi
     ensure_deps
     prepare_release_bundle_inputs bundle
