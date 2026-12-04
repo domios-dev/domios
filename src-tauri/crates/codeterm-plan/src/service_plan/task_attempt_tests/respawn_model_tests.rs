@@ -43,4 +43,3 @@ fn changing_respawn_provider_uses_only_a_matching_task_model() {
         assert_eq!(draft.model.as_deref(), expected);
     }
 }
-
