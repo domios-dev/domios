@@ -744,3 +744,8 @@
   height: auto;
   padding-block: 2px 4px;
 }
+
+/* Teams sit closer together; the workspace name gets a little more air from the tiles above it. */
+.sidebar-workspace-detail .sidebar-team-unit.sidebar-team-unit { margin-bottom: 6px; }
+.sidebar-workspace-detail > .sidebar-workspace-detail-header.sidebar-workspace-detail-header { padding-top: 6px; }
+.sidebar-workspace-detail .sidebar-team-unit.sidebar-team-unit { margin-top: 2px; margin-bottom: 2px; }
