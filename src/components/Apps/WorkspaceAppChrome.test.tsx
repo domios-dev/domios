@@ -333,6 +333,35 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
     expect(surface.getAttribute("data-dragging")).toBeNull();
   });
 
+  it("reveals a running main app when an agent reopens it from chat", async () => {
+    let deliver: ((event: { payload: unknown }) => void) | undefined;
+    __setListenForTest(async (name, handler) => {
+      if (name === "workspace-app-open-link") deliver = (event) => handler(event as never);
+      return () => {};
+    });
+    const app = makeApp({ app_id: "app-canvas", slug: "canvas", title: "Canvas" });
+    __seedAllAppsForTest({ active: [app], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
+    const activateWorkspace = vi.fn();
+    await act(async () => {
+      root.render(
+        <WorkspaceAppHostLayer mainView="workspace" navigationReady workspaces={[makeWorkspace()]}
+          activeWorkspaceId="ws-1" tabs={{ "tab-lumiere": makeTab() }}
+          onActivateWorkspace={activateWorkspace} onClearOverlays={vi.fn()}>
+          <div>Chat</div>
+        </WorkspaceAppHostLayer>,
+      );
+    });
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBeNull();
+    expect(deliver).toBeDefined();
+    await act(async () => {
+      deliver!({ payload: { delivery_id: "", app_id: app.app_id, instance: app } });
+    });
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe(app.app_id);
+    expect(host.querySelectorAll(`[data-testid="workspace-app-surface-${app.app_id}"]`)).toHaveLength(1);
+    expect(activateWorkspace).toHaveBeenCalledWith("ws-1");
+  });
+
   it("focuses existing docked (including hidden), floating, and detached instances on workspace-app-open-link without replacing full caller or spawning duplicates", async () => {
     const openLinkHandlers = new Set<(event: { payload: unknown }) => void>();
     __setListenForTest(async (eventName, handler) => {

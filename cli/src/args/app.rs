@@ -102,7 +102,7 @@ pub enum AppAction {
         #[arg(value_name = "WORDS", required = true)]
         query: Vec<String>,
     },
-    /// Open a registered Workspace App by slug (e.g. `browser`), or open a new app from a directory or local URL
+    /// Open or focus a registered app in its scope, or create an app from a directory or local URL
     Open {
         /// Optional registered Workspace App slug to open directly (e.g. browser)
         #[arg(
@@ -212,7 +212,7 @@ pub enum AppAction {
         #[arg(long = "backend-health", value_name = "PATH", requires = "backend_cmd")]
         backend_health: Option<String>,
     },
-    /// Launch a saved Workspace App by slug into a tab, team, or general scope
+    /// Launch or focus a saved Workspace App in its tab, team, or general scope
     Launch {
         /// Saved Workspace App slug
         slug: String,
