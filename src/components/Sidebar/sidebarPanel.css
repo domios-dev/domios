@@ -769,3 +769,8 @@
 .sidebar-general-apps .scoped-apps-section > .sidebar-team-workers-toggle { display: none; }
 .sidebar-general-apps .scoped-apps-list[hidden] { display: flex !important; }
 .sidebar-general-apps .scoped-apps-list { padding-left: 14px; }
+
+/* Team cards: a lighter fill, closer to the panel, so a card reads as a soft grouping rather than a painted box. */
+.sidebar-team-unit.sidebar-team-unit {
+  --team-surface: color-mix(in srgb, var(--ct-bg) 91%, var(--ct-surface));
+}
