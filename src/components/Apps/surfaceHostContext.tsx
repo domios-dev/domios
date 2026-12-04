@@ -11,6 +11,7 @@ import {
   type SurfaceWindowMode,
 } from "./surfaceWindowModel";
 import {
+  chooseDragOverlaySnap,
   edgeSnapResultsEqual,
   type DockSnapContext,
   type EdgeSnapResult,
@@ -126,7 +127,7 @@ function syncSurfacePointerShieldAttr(): void {
 }
 
 function syncDragOverlaySnapshot(): void {
-  const nextSnap = hostSnap.kind !== "none" ? hostSnap : externalSnap;
+  const nextSnap = chooseDragOverlaySnap(hostSnap, externalSnap);
   const nextActive = hostDragActive || externalDragActive;
   if (
     dragOverlayState.dragActive === nextActive &&
