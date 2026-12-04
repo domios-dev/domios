@@ -526,7 +526,7 @@ Changes to prompt markdown files (`src-tauri/prompts/*.md`, `.md` under `src-tau
 |---|---|
 | `src/**/*.tsx` / `src/**/*.ts` | nothing — Vite HMR picks it up |
 | `src/index.css` or Tailwind | nothing — HMR |
-| `src-tauri/src/**/*.rs` | `./build.sh dev --wait` in a Team dev shell (it replaces the running DEV); use its READY receipt, then verify health once |
+| `src-tauri/src/**/*.rs` | `./build.sh dev --wait` in a Team dev shell (`domios tab new --purpose dev`, no timeout; it replaces the running DEV); use its READY receipt, then verify health once |
 | `src-tauri/prompts/**/*.md` | same as above — included via `include_str!` |
 | `cli/src/**/*.rs` | `./build.sh cli` — no dev restart needed |
 | `src-tauri/Cargo.toml` deps | `./build.sh clean`, then `./build.sh dev --wait` |

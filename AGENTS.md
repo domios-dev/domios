@@ -39,7 +39,7 @@
 ## Build, run, test
 
 - Read the owning skill (`build`, `dev-run`, `testing`, `gates`, `github-release`) and use named `build.sh` operations; `build.ps1` only forwards. Keep recipes and recovery procedures in those skills.
-- Local DEV builds need no keys. DEV on another machine: `dev-run` skill, *DEV on another machine*.
+- Local DEV builds need no keys (without them: local-only, no cloud sign-in). DEV on another machine: `dev-run` skill, *DEV on another machine*.
 - Workers run lightweight tests and scoped QA autonomously. Compilation and heavy builds stay centralized with one build owner; no parallel Worker Cargo/DEV builds or alternate targets to evade the gateway.
 - Merge and finish edits before formatting/generating once. Never change sources while compiling. Batch selectors into one compile per crate/profile; fix reported failures together and recheck only failed or newly affected proof.
 - Run owning focused checks, changed TS/JS tests, formatting and size/boundary guards; run `pnpm check:api-effects` when effects change. Require zero compiler errors/warnings; any unavoidable lint exception must be narrow and justified. Report unrun checks honestly.
