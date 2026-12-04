@@ -10,6 +10,7 @@ import {
   Maximize2,
   PanelRight,
   PictureInPicture2,
+  X,
 } from "lucide-react";
 import type { DockMoveDirection, SurfaceWindowMode } from "../Apps/surfaceWindowModel";
 import "./tabWindow.css";
@@ -25,6 +26,19 @@ export interface TabWindowChromeState {
   onFloat: () => void;
   onReturnToFull: () => void;
   onMoveDocked: (direction: DockMoveDirection) => void;
+  /** Full tab shown beside docked tabs: it offers the same Float and Full-width controls as its neighbour. */
+  splitBeside?: boolean;
+  /** Takes this tab out of the split grid; the tab itself stays open in the tab list. */
+  onRemoveFromSplit?: () => void;
+}
+
+function RemoveFromSplitButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" data-testid="tab-window-remove-btn" className="workspace-app-ico-btn"
+      aria-label="Remove from split" title="Remove from split (the tab stays open)" onClick={onClick}>
+      <X size={14} strokeWidth={1.8} aria-hidden="true" />
+    </button>
+  );
 }
 
 export const TabWindowContext = createContext<TabWindowChromeState | null>(null);
@@ -34,8 +48,19 @@ export function useTabWindowContext(): TabWindowChromeState | null {
 }
 
 export function TabWindowControls({ chrome }: { chrome: TabWindowChromeState }) {
-  const { mode, dockedIndex, dockedCount, onDockRight, onFloat, onReturnToFull, onMoveDocked } =
+  const { mode, dockedIndex, dockedCount, onDockRight, onFloat, onReturnToFull, onMoveDocked, splitBeside, onRemoveFromSplit } =
     chrome;
+  if (mode === "full" && splitBeside && onRemoveFromSplit) {
+    return (
+      <div className="ct-tab-window-controls" onPointerDown={(event) => event.stopPropagation()}>
+        <button type="button" data-testid="tab-window-float-btn" className="workspace-app-ico-btn"
+          aria-label="Float window" title="Float window" onClick={onFloat}>
+          <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+        <RemoveFromSplitButton onClick={onRemoveFromSplit} />
+      </div>
+    );
+  }
   if (mode !== "floating" && mode !== "docked") return null;
 
   const isStackedDock = mode === "docked" && dockedCount > 1;
@@ -110,16 +135,18 @@ export function TabWindowControls({ chrome }: { chrome: TabWindowChromeState }) 
           >
             <PictureInPicture2 size={14} strokeWidth={1.8} aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            data-testid="tab-window-full-btn"
-            className="workspace-app-ico-btn"
-            aria-label="Return to full tab"
-            title="Return to full tab"
-            onClick={onReturnToFull}
-          >
-            <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
-          </button>
+          {onRemoveFromSplit
+            ? <RemoveFromSplitButton onClick={onRemoveFromSplit} />
+            : <button
+              type="button"
+              data-testid="tab-window-full-btn"
+              className="workspace-app-ico-btn"
+              aria-label="Return to full tab"
+              title="Return to full tab"
+              onClick={onReturnToFull}
+            >
+              <Maximize2 size={14} strokeWidth={1.8} aria-hidden="true" />
+            </button>}
         </>
       )}
     </div>

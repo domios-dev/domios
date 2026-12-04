@@ -10,6 +10,21 @@
   border-left: 1px solid var(--ct-border-subtle);
 }
 
+/* In a split, the pane you are working in carries a barely-there accent outline, drawn over its content. */
+[data-tab-surface][data-split-focused]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 22%, transparent);
+  pointer-events: none;
+  transition: box-shadow var(--ct-duration-normal, 160ms) ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-tab-surface][data-split-focused]::after { transition: none; }
+}
+
 .ct-tab-window-surface .ct-tab-top-bar[data-window-header="true"] {
   cursor: grab;
   user-select: none;

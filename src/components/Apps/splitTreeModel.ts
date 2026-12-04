@@ -2,6 +2,8 @@ import { finiteOr, SPLIT_DIVIDER_WIDTH } from "./surfaceWindowGeometry";
 
 export const MAIN_LEAF = "main";
 export const SPLIT_MAX_PANES = 4;
+/** How many times a pane may be split inside another split (alternating directions); same-direction splits flatten. */
+export const SPLIT_MAX_DEPTH = 2;
 export const SPLIT_MIN_PANE_WIDTH = 320;
 export const SPLIT_MIN_PANE_HEIGHT = 180;
 export const SPLIT_DIVIDER_SIZE = SPLIT_DIVIDER_WIDTH;
@@ -65,6 +67,10 @@ export function createMainSplit(): SplitNode {
 
 export function splitLeaves(node: SplitNode): SplitLeaf[] {
   return node.type === "leaf" ? [node] : node.children.flatMap(splitLeaves);
+}
+
+export function splitDepth(node: SplitNode): number {
+  return node.type === "leaf" ? 0 : 1 + Math.max(...node.children.map(splitDepth));
 }
 
 export function splitKeys(node: SplitNode): string[] {
@@ -161,7 +167,9 @@ export function insertSplitLeaf(tree: SplitNode, targetKey: string, key: string,
     ratios: [0.5, 0.5],
     children: before ? [added, target] : [target, added],
   }));
-  return normalizeSplitTree(next);
+  const normalized = normalizeSplitTree(next);
+  // Cells are not split into ever smaller cells: past the depth limit the drop is refused.
+  return splitDepth(normalized) > SPLIT_MAX_DEPTH ? tree : normalized;
 }
 
 /** Smallest subtree holding all of `keys`, or the first of them when they no longer sit together. */
@@ -199,7 +207,8 @@ export function insertSplitBeside(
     }
     return node.type === "leaf" ? node : { ...node, children: node.children.map(wrap) };
   };
-  return normalizeSplitTree(wrap(tree));
+  const normalized = normalizeSplitTree(wrap(tree));
+  return splitDepth(normalized) > SPLIT_MAX_DEPTH ? tree : normalized;
 }
 
 /** Centre drop on a pinned pane: `key` takes the slot and the previous surface leaves the layout. */

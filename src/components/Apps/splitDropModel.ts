@@ -1,5 +1,8 @@
 import {
   insertSplitLeaf,
+  removeSplitLeaf,
+  splitKeys,
+  SPLIT_MAX_PANES,
   MAIN_LEAF,
   solveSplitLayout,
   splitMinSize,
@@ -16,7 +19,12 @@ export const SPLIT_HYSTERESIS = 0.03;
 
 const EDGES: readonly SplitEdge[] = ["left", "right", "top", "bottom"];
 
-export type SplitDropBlock = "max-panes" | "too-small";
+export type SplitDropBlock = "max-panes" | "too-deep" | "too-small";
+
+/** A refused insert is either the pane count or the depth limit; the count is checked first. */
+function refusedInsertReason(tree: SplitNode, key: string): SplitDropBlock {
+  return splitKeys(removeSplitLeaf(tree, key)).length >= SPLIT_MAX_PANES ? "max-panes" : "too-deep";
+}
 
 function regionAt(nx: number, ny: number, previous: SplitDropRegion | null): SplitDropRegion {
   const distance: Record<SplitEdge, number> = { left: nx, right: 1 - nx, top: ny, bottom: 1 - ny };
@@ -55,16 +63,16 @@ export function splitBlockReason(
   edge: SplitEdge,
   liveKeys?: ReadonlySet<string>,
 ): SplitDropBlock | null {
-  if (insertSplitLeaf(tree, targetKey, key, edge) === tree) return "max-panes";
+  if (insertSplitLeaf(tree, targetKey, key, edge) === tree) return refusedInsertReason(tree, key);
   const visible = solveSplitLayout(tree, area, liveKeys).tree;
   const next = insertSplitLeaf(visible, targetKey, key, edge);
-  if (next === visible) return "max-panes";
+  if (next === visible) return refusedInsertReason(visible, key);
   const min = splitMinSize(next);
   return min.width > area.width || min.height > area.height ? "too-small" : null;
 }
 
 export function splitBlockLabel(reason: SplitDropBlock): string {
-  return reason === "max-panes" ? "Pane limit reached" : "Not enough room";
+  return reason === "max-panes" ? "Pane limit reached" : reason === "too-deep" ? "Can't split this pane further" : "Not enough room";
 }
 
 export interface SplitDropPreview extends SplitDrop {

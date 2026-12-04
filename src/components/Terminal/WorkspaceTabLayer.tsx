@@ -13,6 +13,7 @@ import {
   workspacePrewarmInput,
 } from "../../hooks/terminal/workspacePrewarmModel";
 import { invoke } from "../../lib/bridge";
+import { dockedWorkspaceTabIds } from "./tabWindowActions";
 import type {
   ApiConfig,
   FontConfig,
@@ -252,6 +253,29 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
     }
   }, [onFocusTab, onReturnTabToFull, tabId, workspaceId]);
 
+  // Remove from split: the tab leaves the grid but stays open in the tab list (nothing is terminated).
+  // A docked pane simply undocks into the background; the full pane hands the main area to its first docked
+  // neighbour, so the main area never goes blank.
+  const handleRemoveFromSplit = useCallback(() => {
+    if (mode === "docked") {
+      surfaceWindowStore.undockSurfaceToFull(tabSurface(tabId), workspaceId, currentViewport());
+      return;
+    }
+    const [neighbour] = dockedWorkspaceTabIds(workspaceId).filter(id => id !== tabId);
+    if (!neighbour) return;
+    surfaceWindowStore.undockSurfaceToFull(tabSurface(neighbour), workspaceId, currentViewport());
+    if (onReturnTabToFull) onReturnTabToFull(workspaceId, neighbour);
+    else onFocusTab(neighbour);
+  }, [mode, onFocusTab, onReturnTabToFull, tabId, workspaceId]);
+
+  const handleFloatFromSplit = useCallback(() => {
+    const [neighbour] = dockedWorkspaceTabIds(workspaceId).filter(id => id !== tabId);
+    handleFloat();
+    if (!neighbour) return;
+    surfaceWindowStore.undockSurfaceToFull(tabSurface(neighbour), workspaceId, currentViewport());
+    if (onReturnTabToFull) onReturnTabToFull(workspaceId, neighbour);
+  }, [handleFloat, onReturnTabToFull, tabId, workspaceId]);
+
   const handleMoveDocked = useCallback(
     (direction: DockMoveDirection) => {
       surfaceWindowStore.moveDockedSurfaceInZone(tabSurface(tabId), direction, currentViewport());
@@ -290,11 +314,15 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
       dockedCount: mode === "docked" ? (dockedSlot?.count ?? shell.dockedCount) : shell.dockedCount,
       onHeaderPointerDown: drag.handleHeaderPointerDown,
       onDockRight: () => handleDockRight(),
-      onFloat: handleFloat,
+      onFloat: mode === "full" && shell.dockedCount > 0 ? handleFloatFromSplit : handleFloat,
       onReturnToFull: handleReturnToFull,
       onMoveDocked: handleMoveDocked,
+      splitBeside: mode === "full" && shell.dockedCount > 0,
+      onRemoveFromSplit: mode === "docked" || (mode === "full" && shell.dockedCount > 0) ? handleRemoveFromSplit : undefined,
     }),
     [
+      handleRemoveFromSplit,
+      handleFloatFromSplit,
       dockedSlot?.count,
       dockedSlot?.index,
       drag.dragging,
@@ -381,6 +409,7 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
       tabIndex={mode !== "full" ? -1 : undefined}
       data-tab-surface={tabId}
       data-window-mode={mode}
+      data-split-focused={isFocused && (mode === "docked" || (mode === "full" && shell.dockedCount > 0)) ? "" : undefined}
       data-dragging={drag.dragging ? "true" : undefined}
       data-edge-anchor={mode === "floating" && edgeAnchor && !drag.dragging ? edgeAnchor : undefined}
       data-dock-index={dockedSlot ? String(dockedSlot.index) : undefined}
