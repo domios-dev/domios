@@ -374,6 +374,11 @@ pub(super) fn create_router_with_preview_admission(
     let router = tab_agent_routes::mount(router);
     #[cfg(debug_assertions)]
     let router = router.route(
+        "/api/debug/recovery/fail-next",
+        post(debug_routes::fail_next_recovery),
+    );
+    #[cfg(debug_assertions)]
+    let router = router.route(
         "/api/dev/inject-cast",
         post(super::dev_cast_routes::inject_cast),
     );

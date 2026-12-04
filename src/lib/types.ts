@@ -97,6 +97,7 @@ export interface ExpectedChatRecipient {
 }
 export type Tab = Pick<WireSnapshotTab, "id" | "pty_id" | "tab_type" | "title" | "cwd"> & Partial<Omit<LocalTabNullability<WireSnapshotTab>, "agent_runtime_config" | "agent_runtime_questions" | "agent_runtime_state" | "title_pending_local" | "remote_peer_id" | "remote_peer_name" | "remote_tab_id" | "remote_channels" | "provider_signals" | "pending_model_selection" | "pending_model_switch_observation" | "context_epoch_archives" | "watcher" | "agent_state">> & {
   exited_chat_recipient?: { provider_id: string; nonce: string; session_id: string };
+  lost_turn?: { id: string; session_id: string; at_ms: number };
   workspace_id?: import("../../gen/Workspace").Workspace["id"] | null;
   session_bound?: import("../../gen/TabBootStageEvent").TabBootStageEvent["session_bound"];
   watcher?: WatcherSpec | null;

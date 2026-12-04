@@ -182,7 +182,10 @@ impl ServiceContext {
         let mut identity = mux
             .get_tab_mut(tab_id)
             .filter(|tab| matches(tab))
-            .map(clear_exited_agent_identity)
+            .map(|tab| {
+                crate::service::lost_turn::note_provider_exit(tab);
+                clear_exited_agent_identity(tab)
+            })
             .unwrap_or_default();
         if identity.cleared {
             identity.browsers_removed = self.remove_owned_browser_tabs(&mut mux, tab_id);
