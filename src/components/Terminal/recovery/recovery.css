@@ -1,4 +1,6 @@
-.ct-recovery { flex: none; display: none; padding-inline: var(--ct-composer-gutter-x, 0.5rem); }
+/* Positioned above the chat wallpaper, which is absolutely placed over the shell: an unpositioned dock paints
+   beneath it, leaving only the transformed buttons visible. */
+.ct-recovery { position: relative; z-index: 1; flex: none; display: none; padding-inline: var(--ct-composer-gutter-x, 0.5rem); }
 .ct-recovery[data-active] { display: block; }
 .ct-recovery__lane { width: 100%; max-width: var(--ct-chat-readable-width, 800px); margin: 0 auto; }
 .ct-recovery__card {
