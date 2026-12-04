@@ -1188,3 +1188,5 @@
 .scoped-app-row:not(.is-touch):hover { background: color-mix(in srgb, var(--ct-accent) 18%, transparent); }
 .scoped-app-row:not(.is-touch) .scoped-app-icon-tile { color: var(--ct-accent); }
 .scoped-app-row:not(.is-touch) .scoped-app-title { color: var(--ct-fg); }
+.scoped-app-row:not(.is-touch), .scoped-app-row:not(.is-touch) .scoped-app-row-main { min-height: 22px; }
+.scoped-app-row:not(.is-touch) .scoped-app-title { font-size: 11px; }

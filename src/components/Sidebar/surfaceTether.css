@@ -425,3 +425,14 @@
 .sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab {
   background: color-mix(in srgb, var(--ct-accent) 22%, var(--ct-bg));
 }
+
+/* Chips about 10% smaller, by size not by transform. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  height: 23px;
+  min-height: 23px !important;
+  padding: 0 10px 0 7px !important;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon { width: 13px; height: 13px; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon svg { width: 12px; height: 12px; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-body__title, .sidebar-tab-body__title *) { font-size: 11.5px; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body { column-gap: 5px; gap: 5px; }
