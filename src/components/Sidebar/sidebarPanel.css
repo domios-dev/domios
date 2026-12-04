@@ -730,3 +730,9 @@
 .sidebar-workspace-detail .sidebar-team-unit {
   margin-bottom: 10px;
 }
+
+/* Tuning: a little more air above the first line inside each card (Domios, a team's title), and the selected
+   workspace's name sits close to its first card again. */
+.sidebar-team-unit { padding-top: 12px; }
+.sidebar-general-section > .sidebar-team-unit.sidebar-general-unit { padding-top: 10px; }
+.sidebar-workspace-detail .sidebar-workspace-detail-header { margin-bottom: 0; }
