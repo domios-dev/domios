@@ -97,6 +97,31 @@ export class FerroDriver {
     this.swarmEvent = { id: ++this.swarmSeq, kind, t0: this.time };
   }
 
+  /**
+   * Choices that live in its world: liquid-metal pills it pulls out of itself. Positions are normalised to
+   * the surface (u across, v up from the bottom) and sizes to its height, so each surface maps them to its own
+   * world. They are born fast (about a quarter of a second) and are clickable from the first frame.
+   */
+  pills: Array<{ u: number; v: number; w: number; h: number; born: number; target: number; hover: number; hoverTarget: number; chosen: number }> = [];
+
+  setPills(list: Array<{ u: number; v: number; w: number; h: number }>) {
+    const kept = this.pills;
+    this.pills = list.slice(0, 3).map((pill, index) => ({
+      ...pill, born: kept[index]?.target ? kept[index].born : 0, target: 1, hover: 0, hoverTarget: 0, chosen: 0,
+    }));
+  }
+
+  /** The user hovers a choice: it lifts and brightens, and the drop turns towards it. */
+  hoverPill(index: number | null) {
+    this.pills.forEach((pill, i) => { pill.hoverTarget = i === index ? 1 : 0; });
+  }
+
+  /** The user picks a choice: it flashes, the others melt back in, then it follows. */
+  choosePill(index: number) {
+    this.pills.forEach((pill, i) => { pill.chosen = i === index ? 1 : 0; if (i !== index) pill.target = 0; });
+    window.setTimeout(() => this.pills.forEach((pill) => { pill.target = 0; }), 650);
+  }
+
   /** Point at one of the two choices under it: -1 the left one, 1 the right one. */
   pointing: { side: number; t0: number; dur: number } | null = null;
   point(side: number, dur = 2.4) {
@@ -162,6 +187,13 @@ export class FerroDriver {
       if (active.fading) active.fade = Math.max(0, active.fade - dt * 3);
     }
     this.gestures = this.gestures.filter((active) => active.k < 1 && active.fade > 0);
+    // Pills are born and melt quickly, hover lifts faster still; a chosen flash fades on its own.
+    for (const pill of this.pills) {
+      pill.born += (pill.target - pill.born) * Math.min(1, dt * (pill.target ? 9 : 7));
+      pill.hover += (pill.hoverTarget - pill.hover) * Math.min(1, dt * 14);
+      pill.chosen = Math.max(0, pill.chosen - dt * 1.4);
+    }
+    this.pills = this.pills.filter((pill) => pill.target > 0 || pill.born > 0.01);
     if (this.burstRising) {
       this.burst = Math.min(1, this.burst + dt * 9);
       if (this.burst >= 1) this.burstRising = false;
@@ -182,6 +214,7 @@ uniform vec2 uRes; uniform float uPhase; uniform float uTime;
 uniform float uRadius, uSquash, uRise, uLean, uSpike, uSharp, uTremor, uBounce, uSway, uReach, uHesitate, uSplit, uGlow, uBreath, uBurst, uShift, uSides;
 uniform float uQuestion, uExclaim, uTear, uSweat, uBubbles, uSparkle, uRipple, uTilt, uPace;
 uniform vec3 uDrops[48]; uniform float uDropR; uniform float uBodyMix; uniform float uHalfW;
+uniform vec4 uPill[3]; uniform vec3 uPillState[3]; uniform float uPillCount;
 uniform vec2 uReachDir;
 uniform vec3 uBg, uFg, uAccent, uAlt1, uAlt2, uMood;
 
@@ -201,6 +234,31 @@ float taper(vec3 p, vec3 a, vec3 b, float ra, float rb){ vec3 pa = p - a, ba = b
 vec3 bodyCenter(){
   float hop = abs(sin(uPhase * 3.0));
   return vec3(sin(uPhase * 1.3) * uSway + uShift + sin(uPhase * 3.4) * uPace, uRise + hop * uBounce - 0.04, 0.0);
+}
+
+float sdRoundRect(vec2 p, vec2 b, float r){ vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
+
+// Choice pills of the same liquid metal. While being born they are pulled out of the drop on a liquid bridge,
+// and on hover they lift towards the viewer. Returns (distance, hover, chosen) of the nearest pill.
+vec3 pills(vec3 p, vec3 c){
+  vec3 best = vec3(1e3, 0.0, 0.0);
+  for (int i = 0; i < 3; i++) {
+    if (float(i) >= uPillCount) break;
+    vec4 pl = uPill[i];
+    vec3 st = uPillState[i];
+    float e = st.x * st.x * (3.0 - 2.0 * st.x);
+    if (e < 0.01) continue;
+    vec2 center = mix(c.xy, pl.xy, e);
+    vec2 size = pl.zw * mix(0.2, 1.0, e) * (1.0 + 0.04 * st.y + 0.08 * st.z);
+    float d2 = sdRoundRect(p.xy - center, size, min(size.y, 0.18));
+    vec2 w = vec2(d2, abs(p.z - 0.06 * st.y) - 0.035);
+    float d = min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - 0.03;
+    // The bridge to the drop thins away as the pill finishes being born.
+    float bridge = smin(length(p - c) - uRadius * 0.4, d, 0.32 * (1.0 - e) + 0.001);
+    d = mix(bridge, d, e);
+    if (d < best.x) best = vec3(d, st.y, st.z);
+  }
+  return best;
 }
 
 // Distance to an arc of radius R around o (in the xy plane), between angles a0 and a1 (radians, a0 < a1).
@@ -316,6 +374,7 @@ float map(vec3 p){
     }
   }
   if (uBodyMix > 0.5) d = smin(d, symbols(p, c, r), 0.035);
+  if (uPillCount > 0.5) d = min(d, pills(p, c).x);
   // Droplets of the swarm, softly bridged so shapes read as one liquid stroke.
   if (uDropR > 0.002) {
     float dd = 1e3;
@@ -379,7 +438,7 @@ void main(){
   // Skip rays that pass far from the drop and its symbols; most of a wide space is empty.
   vec3 oc = ro - (c + vec3(0.0, 0.3, 0.0));
   float bb = dot(oc, rd);
-  float bound = uDropR > 0.002 ? 1e3 : 1.75;
+  float bound = uDropR > 0.002 || uPillCount > 0.5 ? 1e3 : 1.75;
   if (dot(oc, oc) - bb * bb > bound * bound) t = 99.0;
   for (int i = 0; i < 72; i++) {
     if (t > 4.0) break;
@@ -396,6 +455,11 @@ void main(){
     float fres = 0.06 + 0.94 * pow(1.0 - max(dot(n, -rd), 0.0), 4.0);
     vec3 metal = studio(r) * mix(0.42, 1.0, fres);
     metal += uMood * pow(max(dot(n, -rd), 0.0), 12.0) * 0.06 * uGlow;
+    // A hovered pill lights up in the accent, a chosen one flashes; the drop's own metal is untouched.
+    if (uPillCount > 0.5) {
+      vec3 pill = pills(pos, c);
+      if (pill.x < 0.01) metal += uAccent * (0.22 * pill.y + 0.6 * pill.z) + uAccent * 0.35 * pill.y * pow(1.0 - max(dot(n, -rd), 0.0), 2.0);
+    }
     col = mix(uBg * 0.35, metal, 0.94);
   }
   // Fade at the edges so the drop sits in its space without a frame.
@@ -409,7 +473,7 @@ export class FerroRenderer {
   private program: WebGLProgram;
   private loc = new Map<string, WebGLUniformLocation | null>();
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(private canvas: HTMLCanvasElement, private readonly withPills = false) {
     const gl = canvas.getContext("webgl", { antialias: false, premultipliedAlpha: false });
     if (!gl) throw new Error("WebGL is unavailable");
     this.gl = gl;
@@ -449,17 +513,46 @@ export class FerroRenderer {
     const { gl, canvas } = this;
     const { body: felt, burst } = driver.effective();
     const b = { ...felt };
-    // Pointing knows this surface's shape: the two choices sit under its left and right thirds.
+    // Pills in this surface's world: normalised positions and sizes become world units for its own shape.
+    const aspect = canvas.width / canvas.height;
+    const pills = this.withPills ? driver.pills.map((pill) => ({
+      x: (pill.u - 0.5) * aspect * 2.3, y: (pill.v - 0.5) * 2.3 + 0.08, hx: pill.w * 1.15, hy: pill.h * 1.15, pill,
+    })) : [];
+    // Pointing knows this surface's shape: it reaches for the choice on that side, or that side's third.
     const point = driver.pointFrame();
     if (point.w > 0) {
-      const targetX = point.side * this.halfW * 0.4;
+      const sided = pills.filter((pill) => Math.sign(pill.x) === point.side).sort((a, c) => Math.abs(c.x) - Math.abs(a.x))[0];
+      const targetX = sided ? sided.x : point.side * this.halfW * 0.4;
+      const targetY = sided ? sided.y : -1.2;
       const cx = b.shift + targetX * 0.45 * point.w;
       b.shift = cx;
       b.reach = b.reach + (0.85 - b.reach) * point.w;
       b.reachX = b.reachX + ((targetX - cx) - b.reachX) * point.w;
-      b.reachY = b.reachY + (-1.4 - b.reachY) * point.w;
+      b.reachY = b.reachY + ((targetY - b.rise) * 1.4 - b.reachY) * point.w;
       b.lean = b.lean + (point.side * 0.12 - b.lean) * point.w;
       b.hesitate *= 1 - point.w;
+    }
+    // It feels the user's hover: turns and reaches a little towards the hovered choice, never touching it.
+    const hovered = pills.reduce<(typeof pills)[number] | null>((best, pill) => (pill.pill.hover > (best?.pill.hover ?? 0.02) ? pill : best), null);
+    if (hovered && point.w < 0.5) {
+      const h = hovered.pill.hover;
+      b.lean += Math.sign(hovered.x - b.shift) * 0.1 * h;
+      b.shift += (hovered.x - b.shift) * 0.08 * h;
+      b.reach = b.reach + (0.32 - b.reach) * h;
+      b.reachX = b.reachX + ((hovered.x - b.shift) - b.reachX) * h;
+      b.reachY = b.reachY + ((hovered.y - b.rise) - b.reachY) * h;
+      b.glow += 0.25 * h;
+    }
+    gl.uniform1f(this.u("uPillCount"), pills.length);
+    if (pills.length) {
+      const geometry = new Float32Array(12);
+      const state = new Float32Array(9);
+      pills.forEach((pill, i) => {
+        geometry.set([pill.x, pill.y, pill.hx, pill.hy], i * 4);
+        state.set([pill.pill.born, pill.pill.hover, pill.pill.chosen], i * 3);
+      });
+      gl.uniform4fv(this.u("uPill"), geometry);
+      gl.uniform3fv(this.u("uPillState"), state);
     }
     const dt = Math.min(0.05, Math.max(0, driver.time - this.lastTime));
     this.lastTime = driver.time;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../../../../../src/components/shared/Button";
 import { EMOTIONS, INTENSITIES, bodyFor, type Emotion, type Intensity } from "./emotions";
 import { FerroDriver, FerroRenderer, moodColor, readPalette } from "./ferro";
@@ -13,9 +13,15 @@ const SPACES = [
 ] as const;
 
 const MARK: Record<Intensity, string> = { soft: ".", medium: "", strong: "!" };
+
+/** Where choices sit in its space: across the lower part, spread by how many there are. */
+const PILL_V = 0.1;
+function choiceAt(count: number, index: number) {
+  return count === 1 ? 0.5 : count === 2 ? [0.3, 0.7][index] : [0.2, 0.5, 0.8][index];
+}
 const wait = (seconds: number) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
 
-function FerroSurface({ width, height, driver }: { width: number; height: number; driver: FerroDriver }) {
+function FerroSurface({ width, height, driver, withPills = false }: { width: number; height: number; driver: FerroDriver; withPills?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [failure, setFailure] = useState("");
   useEffect(() => {
@@ -25,7 +31,7 @@ function FerroSurface({ width, height, driver }: { width: number; height: number
     el.width = Math.round(width * dpr);
     el.height = Math.round(height * dpr);
     let renderer: FerroRenderer;
-    try { renderer = new FerroRenderer(el); } catch (error) { setFailure((error as Error).message); return; }
+    try { renderer = new FerroRenderer(el, withPills); } catch (error) { setFailure((error as Error).message); return; }
     let palette = readPalette(el);
     let age = 0;
     let last = performance.now();
@@ -45,7 +51,7 @@ function FerroSurface({ width, height, driver }: { width: number; height: number
     };
     raf = requestAnimationFrame(frame);
     return () => { cancelAnimationFrame(raf); io.disconnect(); };
-  }, [width, height, driver]);
+  }, [width, height, driver, withPills]);
   return failure
     ? <div className="ax-ferro__failure" style={{ width, height }}>{failure}</div>
     : <canvas ref={canvas} className="ax-ferro__canvas" width={width} height={height} style={{ width, height }} aria-hidden="true" />;
@@ -98,27 +104,52 @@ export function FerroLab() {
     driver.feel(bodyFor(next, INTENSITIES[level]), moodColor(palette, next.mood), next.burst, next.manner);
   };
 
-  const [pointed, setPointed] = useState<number>(0);
-  const pointTimer = useRef(0);
-  /** Choices it has pulled out of itself; they live inside its space, not under it. */
-  const [offer, setOffer] = useState<{ key: number; choices: string[] } | null>(null);
+  /** Choices it has pulled out of itself; they live inside its world, not under it. */
+  const [offer, setOffer] = useState<{ key: number; choices: string[]; chosen?: number } | null>(null);
+  const offerRef = useRef<HTMLDivElement>(null);
 
   const offerChoices = (text: string | undefined, level: Intensity) => {
     const choices = (text ?? "Deploy now / Wait for CI").split("/").map((choice) => choice.trim()).filter(Boolean).slice(0, 3);
     setOffer({ key: Date.now(), choices });
     const g = gestureById("offer");
-    return g ? driver.play(g, INTENSITIES[level]) : 1.5;
+    // The script moves on quickly: the choices are already usable, the gesture finishes around them.
+    if (g) driver.play(g, INTENSITIES[level]);
+    return 0.6;
+  };
+
+  // Once the labels are laid out, hand their sizes to the world so the metal pills fit them exactly.
+  useLayoutEffect(() => {
+    const host = offerRef.current;
+    if (!offer || !host) { driver.setPills([]); return; }
+    const height = host.clientHeight || SPACES[0].height;
+    const pills = [...host.querySelectorAll<HTMLElement>(".ax-ferro__pill")].map((el, index) => ({
+      u: choiceAt(offer.choices.length, index), v: PILL_V + el.offsetHeight / 2 / height,
+      w: el.offsetWidth / height, h: el.offsetHeight / height,
+    }));
+    driver.setPills(pills);
+  }, [offer?.key, driver]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const choose = (index: number, choice: string) => {
+    setOffer((current) => (current ? { ...current, chosen: index } : current));
+    driver.choosePill(index);
+    const g = gestureById("yes");
+    if (g) driver.play(g, INTENSITIES.soft);
+    setLine(`${choice}, on it`);
+    window.setTimeout(() => setOffer((current) => (current?.chosen === index ? null : current)), 900);
   };
 
   /** Every gesture-like token: a body gesture, a swarm (figure, splash, swarm) or pointing at a choice. */
   const gesture = (id: string, level: Intensity = intensity, say?: string) => {
     if (say) setLine(say);
     if (id === "left" || id === "right") {
+      // Pointing lights the choice on that side the way a hover does, so the user sees which one it means.
       const side = id === "left" ? -1 : 1;
       driver.point(side, 2.4);
-      setPointed(side);
-      window.clearTimeout(pointTimer.current);
-      pointTimer.current = window.setTimeout(() => setPointed(0), 2400);
+      const target = side < 0 ? 0 : (driver.pills.length || 1) - 1;
+      if (driver.pills.length) {
+        driver.hoverPill(target);
+        window.setTimeout(() => driver.hoverPill(null), 2100);
+      }
       return 2.4;
     }
     if (id in SWARM_DURATION) {
@@ -188,17 +219,18 @@ export function FerroLab() {
         <figcaption>{SPACES[0].label} · in its message</figcaption>
         <div className="ax-ferro__message">
           <div className="ax-ferro__stage" style={{ width: SPACES[0].width, height: SPACES[0].height }}>
-            <FerroSurface width={SPACES[0].width} height={SPACES[0].height} driver={driver} />
+            <FerroSurface width={SPACES[0].width} height={SPACES[0].height} driver={driver} withPills />
             {/* The choices come out of the drop itself and land inside its space; it can point at them. */}
-            {offer && <div key={offer.key} className="ax-ferro__offer">
-              {offer.choices.map((choice, index) => {
-                const at = offer.choices.length === 1 ? 0.5 : offer.choices.length === 2 ? [0.3, 0.7][index] : [0.2, 0.5, 0.8][index];
-                const side = at < 0.5 ? -1 : at > 0.5 ? 1 : 0;
-                return <Button key={choice} size="sm" variant={pointed !== 0 && pointed === side ? "accent" : "ghost"}
-                  className="ax-ferro__offer-choice"
-                  style={{ left: `${at * 100}%`, "--ax-from": `${(0.5 - at) * SPACES[0].width}px`, animationDelay: `${index * 70}ms` } as CSSProperties}
-                  onClick={() => { if (side) gesture(side < 0 ? "left" : "right"); }}>{choice}</Button>;
-              })}
+            {/* The pills themselves are liquid metal in its world; these are their labels and hit areas,
+                clickable from the first frame so nobody waits for the animation. */}
+            {offer && <div key={offer.key} ref={offerRef} className="ax-ferro__offer" data-picked={offer.chosen !== undefined ? "" : undefined}>
+              {offer.choices.map((choice, index) => (
+                <button key={choice} type="button" className="ax-ferro__pill" data-chosen={offer.chosen === index ? "" : undefined}
+                  style={{ left: `${choiceAt(offer.choices.length, index) * 100}%`, bottom: `${PILL_V * 100}%`, animationDelay: `${60 + index * 40}ms` } as CSSProperties}
+                  onMouseEnter={() => driver.hoverPill(index)} onMouseLeave={() => driver.hoverPill(null)}
+                  onFocus={() => driver.hoverPill(index)} onBlur={() => driver.hoverPill(null)}
+                  onClick={() => choose(index, choice)}>{choice}</button>
+              ))}
             </div>}
           </div>
           <p key={line} className="ax-ferro__message-line">{guess && !guess.picked ? "…" : line}</p>
