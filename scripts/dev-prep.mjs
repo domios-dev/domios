@@ -70,6 +70,7 @@ const inputPathspecs = [
   "scripts/dev-instance-inspect.mjs",
   "scripts/unix-dev-instance-processes.py",
   "scripts/dev-launch-owner.mjs",
+  "scripts/dev-launch-refusals.mjs",
   "scripts/dev-launch-file-lock.mjs",
   "scripts/dev-launch-file-lock.py",
   "scripts/windows-dev-launch-file-lock.ps1",
