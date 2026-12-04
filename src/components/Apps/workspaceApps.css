@@ -1059,3 +1059,32 @@
   z-index: 3;
   background: transparent;
 }
+
+/* Desktop app rows share the agent rows' geometry: the icon starts on the titles' left line, the state ends on
+   the glyph lane's right line, and on hover the state gives way to the row kebab in that same lane. */
+.scoped-app-row:not(.is-touch) {
+  position: relative;
+  margin: 0 0 1px;
+  border-radius: 8px;
+}
+.scoped-app-row:not(.is-touch) .scoped-app-row-main {
+  padding: 4px 6px 4px 12px;
+}
+.scoped-app-row:not(.is-touch) .scoped-app-running {
+  transition: opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.scoped-app-row:not(.is-touch) .scoped-app-row-menu {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  padding-right: 0;
+  transform: translateY(-50%);
+}
+.scoped-app-row:not(.is-touch):hover .scoped-app-running,
+.scoped-app-row:not(.is-touch).is-menu-open .scoped-app-running,
+.scoped-app-row:not(.is-touch):has(:focus-visible) .scoped-app-running {
+  opacity: 0;
+}
+.scoped-app-row:not(.is-touch).is-active:not(:hover):not(.is-menu-open) .scoped-app-row-menu {
+  opacity: 0;
+}
