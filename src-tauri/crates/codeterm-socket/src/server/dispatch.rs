@@ -154,6 +154,7 @@ pub(super) fn dispatch(
                 "team.close",
                 "team.adopt_plan",
                 "team.adopt_agent",
+                "team.release_member",
                 "team.add_member",
                 "team.channel",
                 "team.template.list",
@@ -492,6 +493,9 @@ pub(super) fn dispatch_with_post_response(
 ) -> Result<(serde_json::Value, Option<super::PostResponseAction>), JsonRpcError> {
     if method == "cron.complete" {
         return cron::dispatch_complete(&params, svc);
+    }
+    if method == "plan.curator.finish" {
+        return super::plan_curator::dispatch_finish(&params, svc);
     }
     dispatch(method, params, mux, pty, notif, output_buf, svc).map(|result| (result, None))
 }

@@ -429,40 +429,16 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
                 body: Some(body),
             })
         }
-        AppAction::Fork {
-            slug,
-            new_slug,
-            dir,
-            title,
-            scope,
-            team,
-            tab,
-            workspace,
-            launch,
-        } => {
-            let scope_json = build_scope_json(*scope, team.as_deref(), tab.as_deref())?;
-            let resolved_dir = dir
-                .as_deref()
-                .map(str::trim)
-                .filter(|raw| !raw.is_empty())
-                .map(|raw| resolve_dir_path(raw, cwd));
-            let mut body = json!({
-                "slug": slug,
-                "new_slug": new_slug,
-                "dir": resolved_dir,
-                "title": title,
-                "workspace_id": workspace,
-                "launch": launch,
-            });
-            if let Some(scope_val) = scope_json {
-                body["scope"] = scope_val;
-            }
-            Ok(AppRequest {
-                method: "POST",
-                path: "/api/apps/fork".to_string(),
-                body: Some(body),
-            })
-        }
+        AppAction::Fork { slug, launch } => Ok(AppRequest {
+            method: "POST",
+            path: "/api/apps/fork".to_string(),
+            body: Some(json!({ "slug": slug, "launch": launch })),
+        }),
+        AppAction::Unfork { slug } => Ok(AppRequest {
+            method: "POST",
+            path: "/api/apps/unfork".to_string(),
+            body: Some(json!({ "slug": slug })),
+        }),
         AppAction::Export {
             slug,
             out,
@@ -684,6 +660,11 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
         AppAction::Embeds { slug } => Ok(AppRequest {
             method: "GET",
             path: format!("/api/apps/saved/{}/embeds", urlencoding::encode(slug)),
+            body: None,
+        }),
+        AppAction::Delete { slug, .. } => Ok(AppRequest {
+            method: "DELETE",
+            path: format!("/api/apps/saved/{}", urlencoding::encode(slug)),
             body: None,
         }),
         AppAction::Close { app_id } => Ok(AppRequest {

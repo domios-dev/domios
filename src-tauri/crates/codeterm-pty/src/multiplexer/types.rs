@@ -6,6 +6,8 @@ mod activity;
 mod runtime_state;
 mod shell;
 pub use shell::{CloseRestoreTabState, ShellActivity, ShellCommandState, ShellPurpose};
+mod lost_turn;
+pub use lost_turn::LostTurn;
 mod managed_tab;
 mod model_identity;
 mod neighbor;
@@ -635,6 +637,9 @@ pub struct Tab {
     /// survived. Read as a presence marker, never as a clock.
     #[serde(skip, default)]
     pub exit_suspected_at: Option<std::time::Instant>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lost_turn: Option<LostTurn>,
     /// True while launch_agent boots the agent TUI in this tab. A booting
     /// TUI silently swallows bracket-paste input, so sends wait this out.
     /// Published so the UI classifies liveness from the same evidence the

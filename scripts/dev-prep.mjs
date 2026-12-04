@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 const repo = realpathSync.native(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const require = createRequire(import.meta.url);
 const { gitOutput } = require("./build-identity.cjs");
-const { reloadPlan, inputSnapshot, cliSourceRoots } = require("./dev-reload-inputs.cjs");
+const { changeKind, reloadPlan, inputSnapshot, cliSourceRoots } = require("./dev-reload-inputs.cjs");
 const isWin = process.platform === "win32";
 const pnpm = isWin ? "pnpm.cmd" : "pnpm";
 const cargo = isWin ? "cargo.exe" : "cargo";
@@ -232,8 +232,9 @@ function inputFiles() {
     .sort();
 }
 
+// DEV serves src/ and public/ live through Vite, so frontend edits never make a native build stale.
 function inputFingerprint() {
-  const listed = inputFiles();
+  const listed = inputFiles().filter((file) => changeKind(file) !== "frontend");
   if (listed.length === 0) throw new Error("no build inputs were found");
   const hash = sha256();
   for (const path of listed) {

@@ -1131,5 +1131,8 @@ mod launch_artifact_close_tests;
 #[cfg(test)]
 mod tab_title_tests;
 
+#[cfg(test)]
+mod failed_relaunch_tests;
+
 #[path = "tab/runtime_prompt.rs"]
 mod runtime_prompt;

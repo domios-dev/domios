@@ -168,3 +168,25 @@
     animation: none;
   }
 }
+
+/* A dragged tab stays itself: lifted out of the list as the same row, at the same size, with a soft lift shadow;
+   it never morphs into a different card on its way out of the sidebar. */
+.ct-tab-drag-crossfade[data-testid="tab-drag-crossfade-preview"][data-detached="true"] .ct-tab-drag-crossfade__layer--row {
+  opacity: 1;
+}
+.ct-tab-drag-crossfade[data-testid="tab-drag-crossfade-preview"] .ct-tab-drag-crossfade__layer--card {
+  display: none;
+}
+.ct-tab-drag-crossfade[data-testid="tab-drag-crossfade-preview"] .ct-tab-drag-crossfade__layer--row > div {
+  border-radius: 10px !important;
+  box-shadow: var(--ct-shadow-capsule), 0 0 0 1px color-mix(in srgb, var(--ct-border) 70%, transparent) !important;
+  transform: scale(1.02);
+}
+
+/* Apps are chips now: a dragged app lifts as its chip, at its size, and never turns into the old app card. */
+.ct-tab-drag-crossfade[data-testid="app-drag-crossfade-preview"][data-detached="true"] .ct-tab-drag-crossfade__layer--row {
+  opacity: 1;
+}
+.ct-tab-drag-crossfade[data-testid="app-drag-crossfade-preview"] .ct-tab-drag-crossfade__layer--card {
+  display: none;
+}

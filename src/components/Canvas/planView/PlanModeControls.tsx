@@ -13,6 +13,8 @@ export interface PlanModeControlsProps {
   reason?: string;
   /** Explains what pausing does beside the button. */
   hint?: boolean;
+  /** Names the object on the button ("Pause plan", "Resume plan") where the context does not. */
+  noun?: string;
 }
 
 export function isPlanParked(plan: Pick<Plan, "mode"> | null | undefined): boolean {
@@ -21,7 +23,7 @@ export function isPlanParked(plan: Pick<Plan, "mode"> | null | undefined): boole
 
 export const PLAN_PAUSE_HINT = "Pausing stops this plan's heartbeats and dispatch until you or the agent resume it.";
 
-export function PlanModeControls({ plan, api, reason, hint = false }: PlanModeControlsProps) {
+export function PlanModeControls({ plan, api, reason, hint = false, noun }: PlanModeControlsProps) {
   const parked = isPlanParked(plan);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -63,7 +65,7 @@ export function PlanModeControls({ plan, api, reason, hint = false }: PlanModeCo
           title={api ? "Resume the paused plan" : "Connect to Domios to resume"}
         >
           <PlayCircle size={15} />
-          <span>Resume</span>
+          <span>{noun ? `Resume ${noun}` : "Resume"}</span>
         </button>
       ) : (
         <button
@@ -75,7 +77,7 @@ export function PlanModeControls({ plan, api, reason, hint = false }: PlanModeCo
           title={api ? PLAN_PAUSE_HINT : "Connect to Domios to pause"}
         >
           <PauseCircle size={15} />
-          <span>Pause</span>
+          <span>{noun ? `Pause ${noun}` : "Pause"}</span>
         </button>
       )}
       {hint && <span className="plan-mode-hint">{parked ? "Paused: no heartbeats or dispatch until resumed." : PLAN_PAUSE_HINT}</span>}

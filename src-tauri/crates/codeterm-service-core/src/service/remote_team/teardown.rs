@@ -193,6 +193,7 @@ impl ServiceContext {
                 .collect::<Vec<_>>();
             for key in keys {
                 data.members.remove(&key);
+                data.views.remove(&key);
             }
             data.closing_teams.remove(team);
             Ok(())
@@ -219,7 +220,7 @@ impl ServiceContext {
     }
 }
 
-async fn probe_member(
+pub(super) async fn probe_member(
     member: &RemoteTeamMember,
     force: bool,
     check_only: bool,

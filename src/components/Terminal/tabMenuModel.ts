@@ -2,7 +2,6 @@ import { remoteMachineName } from "../../lib/remoteChatState";
 import { tabActivity } from "../../lib/tabActivity";
 import { lockedView, type LockedView } from "../billing/freeLimitModel";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
-import { isGeneralAgent } from "../../lib/roleKind";
 import { pluginTabMenuEntries, type PluginTabMenuEntry, type PluginTabMenuState } from "../../lib/pluginTabMenu";
 import { canMakeOrchestrator } from "../../lib/orchestratorOnboard";
 import { isPlanner } from "../../lib/roleKind";
@@ -22,7 +21,6 @@ import {
 } from "./tabSessionActions";
 import { TELEGRAM_THREAD_LABELS, telegramThreadHint, type TelegramThreadMenuState } from "./telegramThreadActions";
 import type { DockMoveDirection, SurfaceWindowMode } from "../Apps/surfaceWindowModel";
-import { GENERAL_BRING_IN_SESSIONS_LABEL } from "./generalExistingSessionsModel";
 
 export type TabMenuSurface = "sidebar" | "header";
 
@@ -57,7 +55,6 @@ export const TAB_MENU_LABELS = {
   providerHint: "Change the model in place, or continue on another harness through a handoff.",
   plugins: "Plugins",
   liveTranscript: "Live Transcript",
-  bringInSessions: GENERAL_BRING_IN_SESSIONS_LABEL,
   closeSession: "Close session",
   closeTab: "Close Tab",
 } as const;
@@ -85,13 +82,13 @@ export type TabMenuAction =
   | { type: "replaceOrchestrator"; view: OrchestratorRecoveryMenuView; providerId: string }
   | { type: "reconnect" }
   | { type: "restart" }
+  | { type: "compact"; command: string }
   | { type: "stop" }
   | { type: "fork" }
   | { type: "copySessionId"; sessionId: string }
   | { type: "setAutoConfirm"; enabled: boolean }
   | { type: "runPlugin"; entry: PluginTabMenuEntry }
   | { type: "openLiveTranscript" }
-  | { type: "bringInSessions" }
   | { type: "openTelegram" }
   | { type: "closeTelegram" }
   | { type: "close" };
@@ -114,11 +111,11 @@ export type TabMenuGlyph =
   | "provider"
   | "reconnect"
   | "restart"
+  | "compact"
   | "stop"
   | "autoConfirm"
   | "plugins"
   | "liveTranscript"
-  | "bringInSessions"
   | "telegram"
   | "telegramClose"
   | "close";
@@ -161,6 +158,8 @@ export interface TabMenuCheckEntry extends TabMenuEntryBase {
   title?: string;
   description?: string;
   keepOpen?: boolean;
+  /** Render as a setting with a visible on/off switch. */
+  switch?: boolean;
   action: TabMenuAction;
 }
 
@@ -248,7 +247,6 @@ export interface TabMenuInput extends TabMenuContext {
   canRename: boolean;
   canClose: boolean;
   canOpenLiveTranscript?: boolean;
-  canBringInSessions?: boolean;
   pluginTabMenu: PluginTabMenuState;
   telegramThread: TelegramThreadMenuState | null;
   busy?: { reconnecting: boolean; restarting: boolean };
@@ -326,6 +324,20 @@ function sessionItems(input: TabMenuInput, session: TabSessionActionView): TabMe
       action: { type: "reconnect" },
     });
   }
+  // The harness's own context compaction, sent as its command, for agents whose harness has one.
+  const compactCommand = input.descriptor?.compact_command?.trim();
+  if (compactCommand && input.tab.agent_type && session.canRestart) {
+    items.push({
+      kind: "item",
+      id: "compact",
+      testId: "tab-menu-compact",
+      label: TAB_SESSION_LABELS.compact,
+      icon: "compact",
+      title: "Compact this conversation's context to free room",
+      disabled: busy,
+      action: { type: "compact", command: compactCommand },
+    });
+  }
   if (tabActivity(input.tab, input.status).canStop) {
     items.push({
       kind: "item",
@@ -350,9 +362,10 @@ function autoConfirmEntries(input: TabMenuInput): TabMenuLeafEntry[] {
       id: "auto-confirm",
       testId: "tab-permission-auto-confirm",
       label: TAB_SESSION_LABELS.autoConfirm,
-      description: TAB_SESSION_LABELS.autoConfirmHint,
+      title: TAB_SESSION_LABELS.autoConfirmHint,
       icon: "autoConfirm",
       checked: enabled,
+      switch: true,
       keepOpen: true,
       action: { type: "setAutoConfirm", enabled: !enabled },
     },
@@ -629,9 +642,6 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
   }
   const plugins = pluginsSubmenu(input);
   if (plugins) entries.push(plugins);
-  if (input.canBringInSessions && isGeneralAgent(tab) && !tab.remote_peer_id && !tab.ownership && !tab.neighbor_authority && !tab.locked) {
-    entries.push({ kind: "item", id: "bring-in-sessions", testId: "tab-menu-bring-in-sessions", label: TAB_MENU_LABELS.bringInSessions, icon: "bringInSessions", action: { type: "bringInSessions" } });
-  }
   if (input.canOpenLiveTranscript && !tab.remote_peer_id && !tab.ownership && !tab.neighbor_authority && !tab.locked) {
     entries.push({ kind: "item", id: "live-transcript", testId: "tab-menu-live-transcript", label: TAB_MENU_LABELS.liveTranscript, icon: "liveTranscript", action: { type: "openLiveTranscript" } });
   }

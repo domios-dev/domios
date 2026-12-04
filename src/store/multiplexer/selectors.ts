@@ -81,7 +81,7 @@ export function tabFieldsEqual(a: Tab | undefined, b: Tab | undefined): boolean 
       }
       continue;
     }
-    if (key === "pending_prompt") {
+    if (key === "pending_prompt" || key === "lost_turn") {
       if (!shallowRecordEqual(av as Record<string, unknown> | null | undefined, bv as Record<string, unknown> | null | undefined)) {
         return false;
       }

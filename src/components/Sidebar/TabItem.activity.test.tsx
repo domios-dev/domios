@@ -132,7 +132,7 @@ it("names a degraded live session truthfully and offers its restart, which targe
   try {
     await act(async () => root.render(<><AgentStateIndicator tab={tab} activity={tabActivity(tab,"Working")} providerName="Fixture" />
       <ChatTabRecovery tabId={tab.id} tab={tab} activity={tabActivity(tab,"Working")} restartable composerError={null} onDismissError={() => undefined}
-        bindingSessionId={null} canRepair={false} heldElsewhere={0} /></>));
+        bindingSessionId={null} canRepair={false} heldElsewhere={0} messages={[]} providerName="Fixture" /></>));
     expect(host.querySelector('[role="status"][aria-label="Agent Fixture · Runtime needs recovery"]')).not.toBeNull();
     const restart = host.querySelector<HTMLButtonElement>('button[aria-label="Restart the agent"]');
     expect(restart).not.toBeNull();

@@ -4,27 +4,25 @@ import test from 'node:test';
 import { buildPriorityPlan } from './build-priority.mjs';
 
 const plan = (command, platform, env) => buildPriorityPlan({ command, platform, env });
+const background = { CODETERM_BUILD_PRIORITY: 'background' };
 
-test('compile and test operations run below normal on every platform', () => {
+test('builds, tests and launches run at normal priority by default', () => {
   for (const platform of ['win32', 'darwin', 'linux']) {
-    for (const command of ['check-queue', 'lane-check', 'nextest', 'test-one', 'build', 'frontend-build', 'release-rust']) {
-      assert.equal(plan(command, platform), 'shell', `${platform} ${command}`);
+    for (const command of ['nextest', 'test-one', 'build', 'dev', 'dev-server', 'dev-prebuilt', 'release-rust']) {
+      assert.equal(plan(command, platform), 'normal', `${platform} ${command}`);
     }
   }
 });
 
-test('runtime launches stay normal and compile-then-launch operations can give priority back', () => {
-  for (const command of ['dev-prebuilt', 'dev-front', 'e2e', 'kill', 'gateway-status']) {
-    assert.equal(plan(command, 'win32'), 'normal', command);
+test('the background opt-in lowers compile and test trees and gives priority back on launch', () => {
+  for (const command of ['check-queue', 'lane-check', 'nextest', 'test-one', 'build', 'frontend-build', 'release-rust']) {
+    assert.equal(plan(command, 'linux', background), 'shell', command);
   }
   for (const command of ['dev', 'dev-server', 'install-local']) {
-    assert.equal(plan(command, 'win32'), 'shell', command);
-    assert.equal(plan(command, 'linux'), 'wrap', command);
+    assert.equal(plan(command, 'win32', background), 'shell', command);
+    assert.equal(plan(command, 'linux', background), 'wrap', command);
   }
-});
-
-test('the release runner opt-out keeps full priority', () => {
-  for (const command of ['release-bundle', 'dev']) {
-    assert.equal(plan(command, 'win32', { CODETERM_BUILD_PRIORITY: 'normal' }), 'normal', command);
+  for (const command of ['dev-prebuilt', 'dev-front', 'kill']) {
+    assert.equal(plan(command, 'win32', background), 'normal', command);
   }
 });

@@ -9,22 +9,49 @@ fn unbound_or_absent_owner_has_no_timed_wake_and_binding_resumes_once() {
         let clock = codeterm_service_core::cron::clock::MockClock::starting_at(1_000);
         let mut state = ControlLoop::default();
         state.next_at = Some(1_001);
-        reconcile_idle_loop(&mut state, Some(failure), Some(900), 1_000);
+        reconcile_idle_loop(&mut state, Some(failure), Some(900), false, 1_000);
         let waiting = state.clone();
         assert_eq!(waiting.next_at, None);
         for delta in [1_000, 60_000, 86_400_000] {
             let now = clock.advance_ms(delta);
-            reconcile_idle_loop(&mut state, Some(failure), Some(900), now);
+            reconcile_idle_loop(&mut state, Some(failure), Some(900), false, now);
             assert_eq!(state, waiting);
         }
         let now = clock.advance_ms(1);
-        reconcile_idle_loop(&mut state, None, Some(900), now);
+        reconcile_idle_loop(&mut state, None, Some(900), false, now);
         assert_eq!(state.fallback_reason, None);
         assert_eq!(state.next_at, Some(now + 1_000));
         let resumed = state.clone();
-        reconcile_idle_loop(&mut state, None, Some(900), now + 1);
+        reconcile_idle_loop(&mut state, None, Some(900), false, now + 1);
         assert_eq!(state, resumed);
     }
+}
+
+#[test]
+fn occupied_seat_keeps_a_pending_group_close_from_rearming_a_one_second_wake() {
+    const NOW: u64 = 1_700_000_000_000;
+    let clock = codeterm_service_core::cron::clock::MockClock::starting_at(NOW);
+    let deferred = NOW + 2_700_000;
+    let mut state = ControlLoop::default();
+    state.last_synthesis_group_close_at = Some(100);
+    state.next_at = Some(deferred);
+
+    reconcile_idle_loop(&mut state, None, Some(900), true, NOW);
+    assert_eq!(state.next_at, Some(deferred));
+    let waiting = state.clone();
+    for delta in [1_000, 60_000] {
+        let now = clock.advance_ms(delta);
+        reconcile_idle_loop(&mut state, None, Some(900), true, now);
+        assert_eq!(state, waiting, "an occupied seat never re-arms the wake");
+    }
+
+    let now = clock.advance_ms(1);
+    reconcile_idle_loop(&mut state, None, Some(900), false, now);
+    assert_eq!(
+        state.next_at,
+        Some(now + 1_000),
+        "a freed seat runs the group close"
+    );
 }
 
 #[test]
@@ -87,13 +114,13 @@ fn reconcile_idle_loop_recomputes_past_next_at_and_preserves_manual_run() {
     let now = clock.advance_ms(3_600_000);
     let mut state = ControlLoop::default();
     state.next_at = Some(NOW);
-    reconcile_idle_loop(&mut state, None, None, now);
+    reconcile_idle_loop(&mut state, None, None, false, now);
     let next = state.next_at.expect("past-due next_at recomputed");
     assert!(next >= now + CURATOR_MIN_DELAY_SECS * 1000);
     assert!(next <= now + CURATOR_MAX_DELAY_SECS * 1000);
 
     state.manual_run_requested = true;
     state.next_at = Some(now);
-    reconcile_idle_loop(&mut state, None, None, now);
+    reconcile_idle_loop(&mut state, None, None, false, now);
     assert_eq!(state.next_at, Some(now));
 }

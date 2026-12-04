@@ -262,34 +262,26 @@ pub enum AppAction {
         #[arg(long, value_name = "ID")]
         workspace: Option<String>,
     },
-    /// Fork an existing saved or bundled Workspace App into an editable local copy
+    /// Fork a core or plugin-bundled app into a local copy that replaces it everywhere (owner only; from an agent this asks the owner to approve)
     Fork {
-        /// Source saved or bundled Workspace App slug to fork
+        /// Bundled Workspace App slug to fork
         slug: String,
-        /// New slug for the forked app (defaults to `<slug>-fork`)
-        #[arg(long = "slug", value_name = "NEW_SLUG")]
-        new_slug: Option<String>,
-        /// Destination directory for the copied app source files (defaults to `<workspace>/apps/<new-slug>/`)
-        #[arg(long, value_name = "DEST")]
-        dir: Option<String>,
-        /// Optional title override (defaults to "<original title> (fork)")
-        #[arg(long, value_name = "TITLE")]
-        title: Option<String>,
-        /// Target app scope (tab, team, or general)
-        #[arg(long, value_enum, value_name = "SCOPE")]
-        scope: Option<AppScopeArg>,
-        /// Team ID when --scope team (defaults to the calling tab's team)
-        #[arg(long, value_name = "TEAM_ID")]
-        team: Option<String>,
-        /// Tab ID when --scope tab (defaults to the calling tab)
-        #[arg(long, value_name = "TAB_ID")]
-        tab: Option<String>,
-        /// Optional workspace ID
-        #[arg(long, value_name = "ID")]
-        workspace: Option<String>,
-        /// Launch the forked app immediately into the target scope
+        /// Launch the fork into General right away (owner only)
         #[arg(long)]
         launch: bool,
+    },
+    /// Delete the owner's fork of a bundled app and fall back to the bundled app (owner only)
+    Unfork {
+        /// Forked bundled Workspace App slug
+        slug: String,
+    },
+    /// Permanently delete a local saved app, its running instances and data, when the user asks (owner or General; bundled apps are refused)
+    Delete {
+        /// Local saved Workspace App slug
+        slug: String,
+        /// Confirm the permanent deletion
+        #[arg(long, required = true)]
+        confirm: bool,
     },
     /// Export a saved, core, or bundled Workspace App to a portable .domapp archive
     Export {

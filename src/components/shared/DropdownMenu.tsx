@@ -45,6 +45,8 @@ export interface DropdownMenuItem {
   selected?: boolean;
   /** Present ⇒ an independent on/off item: `menuitemcheckbox` + `aria-checked`. */
   checked?: boolean;
+  /** A setting rather than a mark: the on/off item shows a small switch in both states. */
+  switch?: boolean;
   "data-testid"?: string;
 }
 
@@ -571,7 +573,9 @@ function DropdownMenuRow({
         )}
       </span>
       {item.shortcut && <kbd className="ct-menu-row__shortcut">{item.shortcut}</kbd>}
-      {item.checked === true && <Check aria-hidden size={14} className="ct-menu-row__check shrink-0" />}
+      {item.switch && item.checked !== undefined
+        ? <span aria-hidden className="ct-menu-row__switch" data-on={item.checked ? "true" : "false"}><span /></span>
+        : item.checked === true && <Check aria-hidden size={14} className="ct-menu-row__check shrink-0" />}
       {item.submenu && <ChevronRight aria-hidden size={14} className="ct-menu-row__chevron" />}
     </button>
   );

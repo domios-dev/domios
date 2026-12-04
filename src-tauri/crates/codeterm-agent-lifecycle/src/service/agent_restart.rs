@@ -142,10 +142,12 @@ pub(super) fn claim_restart_attempt(
             });
         }
     }
+    // Automatic recovery throttles only itself, so Restart after a failed recovery relaunches.
     if admission == RestartAdmission::AutomaticRecovery {
         state.last_automatic_restart.insert(tab_id.to_string(), now);
+    } else {
+        state.last_restart.insert(tab_id.to_string(), now);
     }
-    state.last_restart.insert(tab_id.to_string(), now);
     state.in_progress.insert(tab_id.to_string());
     Ok(RestartClaim {
         tracker: tracker.clone(),
@@ -989,7 +991,7 @@ impl AgentRestartExt for ServiceContext {
                 outcome.new_pty_id = pty_id;
                 self.log_restart_timeline("failed", &outcome);
                 if let Some(session_id) = outcome.session_id.as_deref() {
-                    self.restore_exited_chat_after_failed_relaunch(
+                    self.keep_session_after_failed_relaunch(
                         &outcome.tab_id,
                         &outcome.provider,
                         session_id,

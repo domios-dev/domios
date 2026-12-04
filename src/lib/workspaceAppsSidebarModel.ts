@@ -95,7 +95,15 @@ export function borrowedSlugsForScope(
   scopeTabIds?: ReadonlySet<string> | readonly string[],
 ): Set<string> {
   const borrowed = new Set<string>();
-  if (!isHomeAppScope(scope) || !scopeTabIds) return borrowed;
+  if (!isHomeAppScope(scope)) return borrowed;
+  // General's apps belong to the whole machine: lent to any agent, they leave General until they come back.
+  if (scope.kind === "general") {
+    for (const app of allActive) {
+      const slug = app.slug?.trim();
+      if (slug && !isSurfaceWorkspaceApp(app) && resolveInstanceScope(app).kind === "tab") borrowed.add(slug);
+    }
+  }
+  if (!scopeTabIds) return borrowed;
   const tabSet = scopeTabIds instanceof Set ? scopeTabIds : new Set(scopeTabIds);
   if (tabSet.size === 0) return borrowed;
   for (const app of allActive) {

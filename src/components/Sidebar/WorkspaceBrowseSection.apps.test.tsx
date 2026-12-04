@@ -519,8 +519,6 @@ describe("Observed remote workspace apps", () => {
         <PairedWorkspaceInventoryContext.Provider value={{ generals: [rogPeer], browse: null, peerWorkspaces: [rogWorkspace] }}>
           <SidebarGeneralSection
             workspace={generalWs}
-            expanded
-            onToggle={noop}
             data={data}
             actions={actions}
             workspaces={[generalWs]}

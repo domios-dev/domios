@@ -14,12 +14,10 @@ import {
   stopTabSession,
 } from "./tabSessionActions";
 import { closeTelegramThread, openTelegramThread } from "./telegramThreadActions";
-import { bringInSessionsToGeneral } from "./localExistingSessionsStore";
 
 export interface TabMenuSurfaceHandlers {
   sessionBindingNonce?: string | null;
   switchProvider?: (providerId: string) => void;
-  bringInSessions?: () => void | Promise<void>;
   rename?: () => void;
   close?: () => void;
   floatTab?: () => void;
@@ -84,6 +82,9 @@ export async function performTabMenuAction(
       return restartTabSession(tabId);
     case "stop":
       return stopTabSession(tabId);
+    case "compact":
+      await invoke("chat_send_text", { tabId, text: action.command });
+      return;
     case "fork":
       await guardFreeLimit(["agent.tabs"], () => invoke("fork_agent_tab",{tabId}));
       return;
@@ -95,13 +96,6 @@ export async function performTabMenuAction(
       return runPluginTabMenuItem(action.entry, tabId);
     case "openTelegram":
       await openTelegramThread(tabId);
-      return;
-    case "bringInSessions":
-      if (handlers.bringInSessions) {
-        await handlers.bringInSessions();
-        return;
-      }
-      await bringInSessionsToGeneral(tabId);
       return;
     case "closeTelegram":
       return closeTelegramThread(tabId);

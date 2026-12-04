@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,6 +13,7 @@ use sha2::{Digest, Sha256};
 use super::app_server::content_type_for_path;
 use super::builtin_apps::{self, LIVE_TRANSCRIPT_SLUG};
 use super::core_prompt::CoreAppPromptEntry;
+use super::fork::model::{merge_catalog, BundledUpstream};
 use super::plugin_apps;
 use super::scope;
 use super::store;
@@ -324,6 +324,25 @@ pub fn is_core_slug(slug: &str) -> bool {
     find_descriptor_by_slug(slug).is_some()
 }
 
+pub fn core_backend_slug<'a>(
+    source: &'a WorkspaceAppSource,
+    upstream: Option<&'a str>,
+) -> Option<&'a str> {
+    match source {
+        WorkspaceAppSource::Core { slug, .. } => Some(slug),
+        WorkspaceAppSource::Dir { .. } => upstream.filter(|slug| is_core_slug(slug)),
+        _ => None,
+    }
+}
+
+pub(super) fn instance_core_backend(instance: &super::types::ActiveAppInstance) -> Option<String> {
+    core_backend_slug(
+        &instance.source,
+        instance.forked_from.as_ref().map(|fork| fork.slug.as_str()),
+    )
+    .map(str::to_owned)
+}
+
 pub fn core_app_exists(slug: &str) -> bool {
     is_core_slug(slug)
 }
@@ -346,6 +365,11 @@ pub fn forbid_protected_mutation(
     verb: &str,
 ) -> Result<(), WorkspaceAppError> {
     builtin_apps::forbid_builtin_mutation(slug, verb)?;
+    // The owner-approved fork is a local app: editing it is allowed and deleting it is the unfork.
+    if matches!(verb, "overwrite" | "delete") && super::fork::find_shadow_fork(svc, slug).is_some()
+    {
+        return Ok(());
+    }
     forbid_core_mutation(slug, verb)?;
     if let Some((_, _, desc)) = plugin_apps::find_plugin_app_by_slug(svc, slug) {
         let message = if verb == "overwrite" {
@@ -355,7 +379,7 @@ pub fn forbid_protected_mutation(
             )
         } else {
             format!(
-                "Cannot {verb} an app bundled with installed plugin '{}'",
+                "Cannot {verb} an app bundled with installed plugin '{}'; to customize it, fork it with `domios app fork {slug}`.",
                 desc.plugin_display_name
             )
         };
@@ -423,7 +447,16 @@ fn descriptor_to_saved_app(
     }
 }
 
-pub fn list_core_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
+/// The bundle hash names the shipped content, so a fork notices upstream edits that kept the revision.
+pub(super) fn core_upstream(desc: &CoreAppDescriptor) -> BundledUpstream {
+    BundledUpstream {
+        slug: desc.slug.clone(),
+        revision: desc.revision,
+        version: (!desc.content_hash.is_empty()).then(|| desc.content_hash.clone()),
+    }
+}
+
+fn list_core_catalog(svc: &ServiceContext) -> Vec<(SavedWorkspaceApp, BundledUpstream)> {
     let descriptors = list_descriptors();
     if descriptors.is_empty() {
         return Vec::new();
@@ -435,45 +468,58 @@ pub fn list_core_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
         .map(|desc| {
             let installed_scopes =
                 super::scope_visibility::resolve_scopes_for_slug(&overrides, &desc.slug);
-            descriptor_to_saved_app(desc, &general_ws_id, installed_scopes)
+            (
+                descriptor_to_saved_app(desc, &general_ws_id, installed_scopes),
+                core_upstream(desc),
+            )
         })
         .collect()
 }
 
-pub fn find_core_app_by_slug(svc: &ServiceContext, slug: &str) -> Option<SavedWorkspaceApp> {
+pub(super) fn find_core_catalog_entry(
+    svc: &ServiceContext,
+    slug: &str,
+) -> Option<(SavedWorkspaceApp, BundledUpstream)> {
     let desc = find_descriptor_by_slug(slug)?;
     let general_ws_id = scope::resolve_general_workspace_id(&svc.mux.read());
     let overrides = super::scope_visibility::load_service_overrides(svc);
     let installed_scopes = super::scope_visibility::resolve_scopes_for_slug(&overrides, &desc.slug);
-    Some(descriptor_to_saved_app(
-        &desc,
-        &general_ws_id,
-        installed_scopes,
+    Some((
+        descriptor_to_saved_app(&desc, &general_ws_id, installed_scopes),
+        core_upstream(&desc),
     ))
 }
 
+pub fn find_core_app_by_slug(svc: &ServiceContext, slug: &str) -> Option<SavedWorkspaceApp> {
+    find_core_catalog_entry(svc, slug).map(|(saved, _)| saved)
+}
+
+/// Every app the catalog shows: local saved apps, then shipped entries, with owner-approved forks
+/// standing in for the bundled apps they shadow.
 pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
-    let builtin_saved = builtin_apps::list_builtin_saved_apps(svc);
-    let core_saved = list_core_saved_apps(svc);
-    let plugin_saved = plugin_apps::list_plugin_saved_apps(svc);
-    let surface_saved = surface_apps::list_surface_saved_apps(svc);
-    let reserved_slugs: HashSet<&str> = builtin_saved
-        .iter()
-        .chain(core_saved.iter())
-        .chain(plugin_saved.iter())
-        .chain(surface_saved.iter())
-        .map(|app| app.slug.as_str())
-        .collect();
+    let mut shipped: Vec<(SavedWorkspaceApp, Option<BundledUpstream>)> = Vec::new();
+    shipped.extend(
+        surface_apps::list_surface_saved_apps(svc)
+            .into_iter()
+            .map(|app| (app, None)),
+    );
+    shipped.extend(
+        plugin_apps::list_plugin_catalog(svc)
+            .into_iter()
+            .map(|(app, upstream)| (app, Some(upstream))),
+    );
+    shipped.extend(
+        list_core_catalog(svc)
+            .into_iter()
+            .map(|(app, upstream)| (app, Some(upstream))),
+    );
+    shipped.extend(
+        builtin_apps::list_builtin_saved_apps(svc)
+            .into_iter()
+            .map(|app| (app, None)),
+    );
     let apps_paths = super::paths::AppsPaths::from_service(svc);
-    let mut combined: Vec<SavedWorkspaceApp> = store::list_all_saved_apps(apps_paths.root())
-        .into_iter()
-        .filter(|app| !reserved_slugs.contains(app.slug.as_str()))
-        .collect();
-    combined.extend(surface_saved);
-    combined.extend(plugin_saved);
-    combined.extend(core_saved);
-    combined.extend(builtin_saved);
-    combined
+    merge_catalog(shipped, store::list_all_saved_apps(apps_paths.root()))
 }
 
 pub fn resolve_core_asset(

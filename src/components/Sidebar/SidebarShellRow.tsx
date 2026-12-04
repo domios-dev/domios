@@ -169,6 +169,9 @@ export const SidebarOwnerTabRow = memo(function SidebarOwnerTabRow({
       startedBy: null, checklistToggle: null,
       ...(isSurfaceTab(tab) ? {
         activeTabId: activeAppId === surfaceAppIdForTab(tab.id) ? tab.id : null,
+        // A surface on screen is shown as an app, not as a workspace tab: like an app chip it is selected by the
+        // open app alone, whatever the workspace view is doing.
+        ...(activeAppId === surfaceAppIdForTab(tab.id) ? { isActiveVisual: true, workspaceCanvasActive: false } : {}),
         onActivateTab: () => openBoundApp(row.workspaceId, surfaceAppIdForTab(tab.id)),
       } : {}),
     })} />;

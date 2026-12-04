@@ -861,6 +861,7 @@ fn install_leaf(
             connected_services: vec![],
             agent_set_at: None,
             exit_suspected_at: None,
+            lost_turn: None,
             agent_booting: false,
             hidden: false,
             audience: *audience,

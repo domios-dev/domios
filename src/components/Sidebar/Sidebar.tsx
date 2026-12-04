@@ -23,6 +23,7 @@ import { anchorsTeam } from "../../lib/roleKind";
 import { bindWorkspaceApp, reorderApps, type AppScope } from "../../lib/workspaceApps";
 import { executeSidebarAppDrop } from "../Apps/sidebarAppDropModel";
 import { MemoryGraphIcon, MeshIcon, NeighborsIcon, SidebarNavButton } from "./SidebarNavButton";
+import { SpinalCordButton } from "./SpinalCord";
 import { SidebarStructuralSection } from "./SidebarStructuralSection";
 import { activateSidebarTab } from "../Terminal/tabWindowActions";
 import { SidebarNeighborsSection } from "../Neighbors/SidebarNeighborsSection";
@@ -85,13 +86,9 @@ import { openNewSessionPicker } from "../../lib/newSessionChoice";
 import { deskWorkspaceMembership, observedGeneralViewers } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { tabAttentionByTab } from "./tabAttention";
 import { readTabCloseBlueprints } from "../Automation/blueprintOwner";
+import { useRemoteMemberClose } from "./useRemoteMemberClose";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
-import {
-  loadWorkspacesSectionExpanded,
-  persistWorkspacesSectionExpanded,
-  toggleWorkspacesSectionExpanded,
-  workspaceSectionBodyVisible,
-} from "./workspacesSectionModel";
+import { workspaceSectionBodyVisible } from "./workspacesSectionModel";
 
 import { useSidebarScrollAnchor } from "./useSidebarScrollAnchor";
 import { useWorkspaceMachineGroups } from "./useWorkspaceMachineGroups";
@@ -260,7 +257,6 @@ export const Sidebar = memo(function Sidebar({
     void spawnAgentTab(workspaceId, agentId, folder).catch(reportFailure);
   }, [spawnAgentTab, state.workspaces, upsertToast]);
 
-
   const handleNewSession = useCallback((workspaceId: string, workspaceCwd: string | null) => {
     if (firstRunActive) return;
     openNewSessionPicker({ workspaceId, workspaceCwd });
@@ -289,7 +285,6 @@ export const Sidebar = memo(function Sidebar({
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(
     () => initialSidebarExpanded(state.workspaces, state.active_workspace_id),
   );
-  const [workspacesSectionExpanded, setWorkspacesSectionExpanded] = useState(loadWorkspacesSectionExpanded);
   const hydratedProtectedWorkspaceIdsRef = useRef<Set<string>>(new Set());
   const [meshEnabledOverride, setMeshEnabledOverride] = useState<boolean | null>(null);
   useEffect(() => {
@@ -344,26 +339,6 @@ export const Sidebar = memo(function Sidebar({
   }, [meshPresence]);
 
   const neighborsSwitch = useNeighborsSwitch(config);
-
-  const toggleExpanded = useCallback((wsId: string) => {
-    setExpandedWorkspaces((prev) => {
-      const next = new Set(prev);
-      if (next.has(wsId)) {
-        next.delete(wsId);
-      } else {
-        next.add(wsId);
-      }
-      return next;
-    });
-  }, []);
-
-  const toggleWorkspacesSection = useCallback(() => {
-    setWorkspacesSectionExpanded((previous) => {
-      const next = toggleWorkspacesSectionExpanded(previous);
-      persistWorkspacesSectionExpanded(next);
-      return next;
-    });
-  }, []);
 
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -493,12 +468,15 @@ export const Sidebar = memo(function Sidebar({
     }, 350);
   }, [closeTab]);
 
+  const memberClose = useRemoteMemberClose(useMemo(() => createNoticePublisher({ upsertToast }), [upsertToast]));
   const animatedCloseTab = useCallback((wsId: string, tabId: string, title?: string, ownerWorkspaceId?: string) => {
     void (async () => {
       let running: string[];
       try {
+        const gate = await memberClose.gate(state.tabs[tabId]);
+        if (gate === "handled") return;
         const resolvedOwner = ownerWorkspaceId ?? state.tabs[tabId]?.remote_workspace_id ?? findObservedTabOwnerWorkspaceId(tabId, peerWorkspaces, generals);
-        running = await readTabCloseBlueprints(wsId, tabId, resolvedOwner);
+        running = gate === "uninspected" ? [] : await readTabCloseBlueprints(wsId, tabId, resolvedOwner);
       } catch (error) {
         createNoticePublisher({ upsertToast })({ kind: "toast", tabId: tabId,
           workspaceId: wsId,
@@ -513,13 +491,13 @@ export const Sidebar = memo(function Sidebar({
       }
       performCloseTab(wsId, tabId);
     })();
-  }, [upsertToast, performCloseTab, state.tabs, peerWorkspaces, generals]);
+  }, [upsertToast, performCloseTab, state.tabs, peerWorkspaces, generals, memberClose.gate]);
 
   // An observed peer tab is closed on that peer, so it needs the peer online; attached rows keep the shared close path.
   const closeObservedTab = useCallback((wsId: string, tabId: string, title?: string, ownerWorkspaceId?: string) => {
     const remote = parseCompositeTabId(tabId);
     const eligibility = remote ? remotePeerActionEligibility(availabilityForPeer(remote.peerId)) : null;
-    if (remote && eligibility && !eligibility.allowed) {
+    if (remote && eligibility && !eligibility.allowed && !state.tabs[tabId]?.remote_team_member) {
       createNoticePublisher({ upsertToast })({
         kind: "toast",
         id: `tab-close-unavailable:${tabId}`,
@@ -532,7 +510,7 @@ export const Sidebar = memo(function Sidebar({
       return;
     }
     animatedCloseTab(wsId, tabId, title, ownerWorkspaceId);
-  }, [animatedCloseTab, availabilityForPeer, machineNameForPeer, upsertToast]);
+  }, [animatedCloseTab, availabilityForPeer, machineNameForPeer, upsertToast, state.tabs]);
 
   const requestTeamClose = useCallback(async (workspaceId: string, teamId: string) => {
     const workspace = state.workspaces.find((candidate) => candidate.id === workspaceId);
@@ -879,6 +857,8 @@ export const Sidebar = memo(function Sidebar({
           aria-label="Sidebar"
           data-testid="sidebar"
           data-touch-mode={touchMode ? "true" : "false"}
+          // While the General agent is the open place, the selected workspace steps back so it does not compete.
+          data-general-active={generalWorkspace && activeWorkspaceId === generalWorkspace.id ? "true" : undefined}
           data-collapsed={isSidebarCollapsed && !isPeeking ? "true" : "false"}
           data-peek={isPeeking || undefined}
           className="ct-sidebar-panel shrink-0 h-full min-h-0 grid select-none overflow-x-hidden overflow-y-hidden relative"
@@ -905,20 +885,18 @@ export const Sidebar = memo(function Sidebar({
               {!isCompact && !restoring && generalWorkspace && (
                 <SidebarGeneralSection
                   workspace={generalWorkspace}
-                  expanded={firstRunActive || expandedWorkspaces.has(generalWorkspace.id)}
-                  onToggle={() => toggleExpanded(generalWorkspace.id)}
                   providerId={config?.general_agent.agent_provider}
-                  api={config?.api}
                   data={workspaceDetailData}
                   actions={workspaceDetailActions}
                   workspaces={state.workspaces}
                   onOpenJobs={onOpenWorkspaceAutomation}
+                  onOpenServices={onOpenMesh}
                 />
               )}
               {!isCompact && !restoring && <SidebarStructuralSection label="WORKSPACES" testId="workspaces-section-toggle"
                 firstRunMuted={firstRunActive}
-                expanded={workspacesSectionExpanded} onToggle={toggleWorkspacesSection}>
-                {workspaceSectionBodyVisible(isCompact, workspacesSectionExpanded) && <>
+>
+                {workspaceSectionBodyVisible(isCompact, true) && <>
                   {workspaceMachineGroups.map((group, index) => {
                     const groupKey = JSON.stringify([group.peerId]);
                     const availability = group.peerId ? availabilityForPeer(group.peerId) ?? "offline" : "online";
@@ -1007,15 +985,20 @@ export const Sidebar = memo(function Sidebar({
               data-first-run-muted={firstRunActive || undefined}
               className={`sidebar-footer ${firstRunActive ? "opacity-70" : ""} ${isCompact ? "px-1 py-2 flex flex-col items-center" : "flex flex-col"}`}
             >
-              <SidebarNavButton
-                testId="nav-memory"
-                label="Memory"
-                title="Memory Graph (Ctrl+Shift+M)"
-                icon={<MemoryGraphIcon size={navIconSize} />}
-                current={mainView === "memory"}
-                onClick={onOpenMemory}
-                {...navButtonLayout}
-              />
+              {/* Memory and the Spinal Cord are the machine's own faculties: the cord sits at Memory's right, in the toggles' column. */}
+              <div className={`flex items-center ${isCompact ? "justify-center" : "gap-1 w-full"}`}>
+                <SidebarNavButton
+                  testId="nav-memory"
+                  label="Memory"
+                  title="Memory Graph (Ctrl+Shift+M)"
+                  icon={<MemoryGraphIcon size={navIconSize} />}
+                  current={mainView === "memory"}
+                  onClick={onOpenMemory}
+                  grow
+                  {...navButtonLayout}
+                />
+                {!isCompact && <SpinalCordButton api={config?.api} />}
+              </div>
               <div className={`flex items-center ${isCompact ? "justify-center" : "gap-1 w-full"}`}>
                 <SidebarNavButton
                   testId="nav-neighbors"
@@ -1159,6 +1142,7 @@ export const Sidebar = memo(function Sidebar({
           blueprints={pending.blueprints} teams={enriched.teams} warnings={pending.warnings}
           onCancel={remoteWorkspaceClose.cancel} onConfirm={() => { void confirmRemoteWorkspaceClose(); }} />;
       })()}
+      {memberClose.dialog}
       {pendingTabClose && (
         <BlueprintOwnerCloseDialog
           owner={pendingTabClose.title}

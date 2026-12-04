@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type MutableRefObject } from "react";
-import { Bot, Download, Folder, Link2, Play, Plus, Puzzle, Shield, Upload, Users } from "lucide-react";
+import { Bot, Download, Folder, GitFork, Link2, Play, Plus, Puzzle, Shield, Trash2, Upload, Users } from "lucide-react";
 import { listen } from "../../lib/bridge";
 import { peerEventRail } from "../../lib/peerEventRail";
 import { webFetch, webJson, WebApiError } from "../../lib/webApi";
@@ -21,7 +21,6 @@ import { storeAppCardSource } from "../Apps/appCardDropModel";
 import { ProviderGlyph } from "../ProviderGlyph";
 import { DropdownSelect, type DropdownMenuEntry } from "../shared/DropdownMenu";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
-import { ConfirmDialog } from "./ConfirmDialog";
 import { HubCard, StopAppButton } from "./HubCard";
 import { HubDetailSheet, type SheetAction } from "./HubDetailSheet";
 import { StoreAppImportSheet, type ImportScopeOption } from "./StoreAppImportSheet";
@@ -33,6 +32,9 @@ import {
   storeAppInstallTargets,
   type StoreInstallTarget,
 } from "./storeAppScopeModel";
+import { canDeleteStoreApp, forkUpstreamUpdated, groupStoreAppsByOrigin, isBundledFork } from "./storeAppOriginModel";
+import { useStoreAppDelete } from "./useStoreAppDelete";
+import { useStoreAppFork } from "./useStoreAppFork";
 import {
   appIconAccent,
   buildStoreAppItems,
@@ -200,6 +202,17 @@ function appOriginMeta(item: StoreAppItem) {
       </>
     );
   }
+  if (isBundledFork(item)) {
+    return (
+      <>
+        <GitFork size={13} strokeWidth={1.8} aria-hidden="true" />
+        <span className="store-meta-text" data-testid="store-app-fork-origin">Fork</span>
+        {forkUpstreamUpdated(item) ? (
+          <span className="store-meta-text" data-testid="store-app-upstream-updated">· Upstream updated</span>
+        ) : null}
+      </>
+    );
+  }
   if (item.savedApp) return null;
   return <span className="store-meta-text">Ephemeral</span>;
 }
@@ -283,7 +296,6 @@ export function StoreAppsTab({
   const [actionError, setActionError] = useState<string | null>(null);
   const [dragError, setDragError] = useState<string | null>(null);
   const [installNotice, setInstallNotice] = useState<string | null>(null);
-  const [confirmRemoveApp, setConfirmRemoveApp] = useState<StoreAppItem | null>(null);
   const [stoppedSnapshots, setStoppedSnapshots] = useState<ReadonlyMap<string, StoreAppItem>>(() => new Map());
   const [stoppedInstanceIds, setStoppedInstanceIds] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -346,12 +358,38 @@ export function StoreAppsTab({
     [items, selectedId],
   );
 
+  const { requestDelete, cancelDelete, dialog: deleteDialog } = useStoreAppDelete({
+    peerId: explicitPeerId,
+    setBusyKey,
+    setActionError,
+    onDeleted: async (item) => {
+      setStoppedSnapshots((prev) => {
+        if (!prev.has(item.id)) return prev;
+        const next = new Map(prev);
+        next.delete(item.id);
+        return next;
+      });
+      onSelectId(null);
+      await data.refresh();
+    },
+  });
+
+  const { forkMenuItems, requestUnfork, cancelForkAction, dialog: forkDialog } = useStoreAppFork({
+    peerId: explicitPeerId,
+    setBusyKey,
+    setActionError,
+    onChanged: async () => {
+      await data.refresh();
+    },
+  });
+
   useEffect(() => {
     setInstallNotice(null);
     setActionError(null);
     setDragError(null);
-    setConfirmRemoveApp(null);
-  }, [selectedId]);
+    cancelDelete();
+    cancelForkAction();
+  }, [cancelDelete, cancelForkAction, selectedId]);
 
   const openInstance = useCallback(
     (workspaceId: string, appId: string) => {
@@ -476,66 +514,6 @@ export function StoreAppsTab({
       }
     },
     [data, explicitPeerId],
-  );
-
-  const removeAppConfirmed = useCallback(
-    async (item: StoreAppItem) => {
-      if (item.core || item.bundledByTeam || item.bundledByPlugin) return;
-      setConfirmRemoveApp(null);
-      setBusyKey(`remove:${item.id}`);
-      setActionError(null);
-      try {
-        if (explicitPeerId) {
-          const client = resolveWorkspaceAppsClient(explicitPeerId);
-          for (const inst of item.instances) {
-            try {
-              await client.close(inst.appId);
-            } catch (err) {
-              if (!(err instanceof WebApiError && err.status === 404)) throw err;
-            }
-          }
-          if (item.savedApp && item.slug) {
-            await client.deleteSaved(item.slug);
-          } else if (item.instances.length === 0 && item.activeInstance) {
-            try {
-              await client.close(item.activeInstance.app_id);
-            } catch (err) {
-              if (!(err instanceof WebApiError && err.status === 404)) throw err;
-            }
-          }
-        } else {
-          for (const inst of item.instances) {
-            const stopPath = `/api/apps/${encodeURIComponent(inst.appId)}`;
-            const stopRes = await webFetch(stopPath, { method: "DELETE" });
-            if (!stopRes.ok && stopRes.status !== 404) {
-              throw new WebApiError(stopRes.status, stopPath, await stopRes.text());
-            }
-          }
-          if (item.savedApp && item.slug) {
-            const path = `/api/apps/saved/${encodeURIComponent(item.slug)}`;
-            const res = await webFetch(path, { method: "DELETE" });
-            if (!res.ok) throw new WebApiError(res.status, path, await res.text());
-          } else if (item.instances.length === 0 && item.activeInstance) {
-            const path = `/api/apps/${encodeURIComponent(item.activeInstance.app_id)}`;
-            const res = await webFetch(path, { method: "DELETE" });
-            if (!res.ok && res.status !== 404) throw new WebApiError(res.status, path, await res.text());
-          }
-        }
-        setStoppedSnapshots((prev) => {
-          if (!prev.has(item.id)) return prev;
-          const next = new Map(prev);
-          next.delete(item.id);
-          return next;
-        });
-        onSelectId(null);
-        await data.refresh();
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusyKey(null);
-      }
-    },
-    [data, explicitPeerId, onSelectId],
   );
 
   const installInTarget = useCallback(
@@ -867,119 +845,137 @@ export function StoreAppsTab({
           )
         ) : null
       ) : (
-        <div className="store-card-grid" data-testid="store-apps-grid">
-          {flatItems.map((item) => {
-            const runningCount = item.instances.length;
-            const singleInstance = runningCount === 1 ? item.instances[0] : null;
-            const canOpen = Boolean(runningCount > 0 || item.slug);
-            const showAddToGeneralOnCard = shouldShowAddToGeneralCardAction(item);
-            const cardMenuItems: DropdownMenuEntry[] = [];
-            if (showAddToGeneralOnCard && canOpen) {
-              cardMenuItems.push({
-                label: "Open",
-                icon: <Play size={14} strokeWidth={1.75} aria-hidden="true" />,
-                "data-testid": "store-app-open-item",
-                disabled: busyKey !== null,
-                onClick: () => void openApp(item, true),
-              });
-            } else if (canAddStoreAppToGeneral(item)) {
-              cardMenuItems.push({
-                label: "Add to General",
-                icon: <Plus size={14} strokeWidth={1.75} aria-hidden="true" />,
-                "data-testid": "store-app-add-general-item",
-                disabled: busyKey !== null,
-                onClick: () => void installInTarget(item, generalTarget),
-              });
-            }
-            if (canExportDomapp(item)) {
-              cardMenuItems.push({
-                label: "Export .domapp",
-                icon: <Download size={14} strokeWidth={1.75} aria-hidden="true" />,
-                "data-testid": "store-app-export-item",
-                disabled: busyKey !== null,
-                onClick: () => void exportApp(item),
-              });
-            }
-            const statusLabel =
-              runningCount >= 2
-                ? `${runningCount} running`
-                : item.status === "running"
-                  ? "running"
-                  : item.status === "stopped"
-                    ? "stopped"
-                    : undefined;
-            const ownerLabels = runningCount >= 1 ? disambiguateInstanceOwnerNames(item.instances) : [];
-            const tooltipItems =
-              runningCount >= 1
-                ? item.instances.map((inst, index) => ({
-                    label: ownerLabels[index] ?? inst.ownerName,
-                    icon: <OwnerGlyph kind={inst.ownerKind} agentType={inst.agentType} size={13} />,
-                  }))
-                : undefined;
+        <div className="store-app-sections" data-testid="store-apps-grid">
+          {groupStoreAppsByOrigin(flatItems).map((section) => (
+            <section key={section.origin} data-testid="store-apps-section" data-app-origin={section.origin} aria-label={`${section.title} apps`}>
+              <h3 className="store-sheet-sec-title">{section.title}</h3>
+              <div className="store-card-grid">
+                {section.items.map((item) => {
+                  const runningCount = item.instances.length;
+                  const singleInstance = runningCount === 1 ? item.instances[0] : null;
+                  const canOpen = Boolean(runningCount > 0 || item.slug);
+                  const showAddToGeneralOnCard = shouldShowAddToGeneralCardAction(item);
+                  const cardMenuItems: DropdownMenuEntry[] = [];
+                  if (showAddToGeneralOnCard && canOpen) {
+                    cardMenuItems.push({
+                      label: "Open",
+                      icon: <Play size={14} strokeWidth={1.75} aria-hidden="true" />,
+                      "data-testid": "store-app-open-item",
+                      disabled: busyKey !== null,
+                      onClick: () => void openApp(item, true),
+                    });
+                  } else if (canAddStoreAppToGeneral(item)) {
+                    cardMenuItems.push({
+                      label: "Add to General",
+                      icon: <Plus size={14} strokeWidth={1.75} aria-hidden="true" />,
+                      "data-testid": "store-app-add-general-item",
+                      disabled: busyKey !== null,
+                      onClick: () => void installInTarget(item, generalTarget),
+                    });
+                  }
+                  if (canExportDomapp(item)) {
+                    cardMenuItems.push({
+                      label: "Export .domapp",
+                      icon: <Download size={14} strokeWidth={1.75} aria-hidden="true" />,
+                      "data-testid": "store-app-export-item",
+                      disabled: busyKey !== null,
+                      onClick: () => void exportApp(item),
+                    });
+                  }
+                  cardMenuItems.push(...forkMenuItems(item, busyKey !== null));
+                  if (canDeleteStoreApp(item)) {
+                    cardMenuItems.push({
+                      label: "Delete…",
+                      icon: <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />,
+                      "data-testid": "store-app-delete-item",
+                      danger: true,
+                      disabled: busyKey !== null,
+                      onClick: () => requestDelete(item),
+                    });
+                  }
+                  const statusLabel =
+                    runningCount >= 2
+                      ? `${runningCount} running`
+                      : item.status === "running"
+                        ? "running"
+                        : item.status === "stopped"
+                          ? "stopped"
+                          : undefined;
+                  const ownerLabels = runningCount >= 1 ? disambiguateInstanceOwnerNames(item.instances) : [];
+                  const tooltipItems =
+                    runningCount >= 1
+                      ? item.instances.map((inst, index) => ({
+                          label: ownerLabels[index] ?? inst.ownerName,
+                          icon: <OwnerGlyph kind={inst.ownerKind} agentType={inst.agentType} size={13} />,
+                        }))
+                      : undefined;
 
-            return (
-              <StoreAppCard
-                key={item.key}
-                item={item}
-                workspaceId={item.workspaceId || generalWorkspaceId}
-                peerId={explicitPeerId}
-                onDragError={setDragError}
-                title={item.title}
-                description={item.description}
-                icon={<AppIcon icon={item.icon} size={22} />}
-                iconAccent={appIconAccent(item.icon)}
-                status={item.status}
-                statusLabel={statusLabel}
-                statusTooltipItems={tooltipItems}
-                selected={selectedId === item.id}
-                onSelect={() => onSelectId(selectedId === item.id ? null : item.id)}
-                dataAttributes={{
-                  "data-testid": "store-app-card",
-                  "data-app-id": item.id,
-                  "data-app-owner-kind": item.ownerKind,
-                  "data-app-core": item.core ? "true" : "false",
-                  "data-app-bundled": item.bundledByTeam || item.bundledByPlugin ? "true" : "false",
-                  "data-app-bundled-plugin": item.bundledByPlugin ?? undefined,
-                  "data-app-status": item.status ?? "idle",
-                  "data-app-running-count": String(runningCount),
-                }}
-                meta={appOriginMeta(item)}
-                stopAction={
-                  singleInstance
-                    ? {
-                        ariaLabel: `Stop ${item.title}`,
-                        title: "Stop app",
-                        testId: "store-app-stop-btn",
-                        busy: busyKey === `stop:${singleInstance.appId}`,
-                        disabled: busyKey !== null && busyKey !== `stop:${singleInstance.appId}`,
-                        onClick: () => void stopInstance(item, singleInstance, true),
+                  return (
+                    <StoreAppCard
+                      key={item.key}
+                      item={item}
+                      workspaceId={item.workspaceId || generalWorkspaceId}
+                      peerId={explicitPeerId}
+                      onDragError={setDragError}
+                      title={item.title}
+                      description={item.description}
+                      icon={<AppIcon icon={item.icon} size={22} />}
+                      iconAccent={appIconAccent(item.icon)}
+                      status={item.status}
+                      statusLabel={statusLabel}
+                      statusTooltipItems={tooltipItems}
+                      selected={selectedId === item.id}
+                      onSelect={() => onSelectId(selectedId === item.id ? null : item.id)}
+                      dataAttributes={{
+                        "data-testid": "store-app-card",
+                        "data-app-id": item.id,
+                        "data-app-owner-kind": item.ownerKind,
+                        "data-app-core": item.core ? "true" : "false",
+                        "data-app-bundled": item.bundledByTeam || item.bundledByPlugin ? "true" : "false",
+                        "data-app-bundled-plugin": item.bundledByPlugin ?? undefined,
+                        "data-app-status": item.status ?? "idle",
+                        "data-app-running-count": String(runningCount),
+                      }}
+                      meta={appOriginMeta(item)}
+                      stopAction={
+                        singleInstance
+                          ? {
+                              ariaLabel: `Stop ${item.title}`,
+                              title: "Stop app",
+                              testId: "store-app-stop-btn",
+                              busy: busyKey === `stop:${singleInstance.appId}`,
+                              disabled: busyKey !== null && busyKey !== `stop:${singleInstance.appId}`,
+                              onClick: () => void stopInstance(item, singleInstance, true),
+                            }
+                          : null
                       }
-                    : null
-                }
-                menuItems={cardMenuItems.length > 0 ? cardMenuItems : undefined}
-                menuLabel={`More actions for ${item.title}`}
-                menuButtonTestId="store-app-menu-btn"
-                menuTestId="store-app-menu"
-                action={
-                  showAddToGeneralOnCard
-                    ? {
-                        label: "Add to General",
-                        disabled: busyKey !== null,
-                        testId: "store-app-add-general-btn",
-                        onClick: () => void installInTarget(item, generalTarget),
+                      menuItems={cardMenuItems.length > 0 ? cardMenuItems : undefined}
+                      menuLabel={`More actions for ${item.title}`}
+                      menuButtonTestId="store-app-menu-btn"
+                      menuTestId="store-app-menu"
+                      action={
+                        showAddToGeneralOnCard
+                          ? {
+                              label: "Add to General",
+                              disabled: busyKey !== null,
+                              testId: "store-app-add-general-btn",
+                              onClick: () => void installInTarget(item, generalTarget),
+                            }
+                          : canOpen
+                            ? {
+                                label: "Open",
+                                disabled: busyKey === `open:${item.id}` || (singleInstance ? busyKey === `stop:${singleInstance.appId}` : false),
+                                testId: "store-app-open-btn",
+                                onClick: () => void openApp(item, true),
+                              }
+                            : null
                       }
-                    : canOpen
-                      ? {
-                          label: "Open",
-                          disabled: busyKey === `open:${item.id}` || (singleInstance ? busyKey === `stop:${singleInstance.appId}` : false),
-                          testId: "store-app-open-btn",
-                          onClick: () => void openApp(item, true),
-                        }
-                      : null
-                }
-              />
-            );
-          })}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          ))}
         </div>
       )}
 
@@ -1123,19 +1119,29 @@ export function StoreAppsTab({
             : null
         }
         footerDangerAction={
-          selected && !selected.core && !selected.bundledByTeam && !selected.bundledByPlugin
+          selected && isBundledFork(selected)
             ? {
-                label: "Remove",
-                testId: "store-app-remove",
+                label: "Unfork",
+                testId: "store-app-unfork",
                 danger: true,
                 disabled: busyKey !== null,
-                onClick: () => setConfirmRemoveApp(selected),
+                onClick: () => requestUnfork(selected),
+              }
+            : selected && canDeleteStoreApp(selected)
+            ? {
+                label: "Delete",
+                testId: "store-app-delete",
+                danger: true,
+                disabled: busyKey !== null,
+                onClick: () => requestDelete(selected),
               }
             : null
         }
         footerNote={
-          selected?.core
-            ? "Core app shipped with Domios — fork with `domios app fork` to customize."
+          selected && isBundledFork(selected)
+            ? "Your fork replaces the bundled app everywhere — Unfork to return to it."
+            : selected?.core
+            ? "Core app shipped with Domios — Fork it from the card menu (`domios app fork`) to customize."
             : selected?.bundledByPlugin
               ? `Bundled with ${selected.bundledByPluginName ?? selected.bundledByPlugin} — uninstall the plugin to remove.`
               : selected?.bundledByTeam
@@ -1159,22 +1165,8 @@ export function StoreAppsTab({
         onCancel={cancelImport}
       />
 
-      {confirmRemoveApp && (
-        <ConfirmDialog
-          title={`Remove ${confirmRemoveApp.title}?`}
-          message={
-            confirmRemoveApp.instances.length > 0
-              ? `This permanently deletes the app and all of its saved data. ${confirmRemoveApp.instances.length === 1 ? "Its running instance" : `All ${confirmRemoveApp.instances.length} running instances`} will also be stopped.`
-              : "This permanently deletes the app and all of its saved data."
-          }
-          confirmLabel="Remove"
-          cancelLabel="Cancel"
-          destructive
-          testId="store-app-remove-confirm"
-          onConfirm={() => void removeAppConfirmed(confirmRemoveApp)}
-          onCancel={() => setConfirmRemoveApp(null)}
-        />
-      )}
+      {deleteDialog}
+      {forkDialog}
     </div>
   );
 }

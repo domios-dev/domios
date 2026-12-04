@@ -241,6 +241,7 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Launch { .. }
         | AppAction::OpenLink { .. }
         | AppAction::Fork { .. }
+        | AppAction::Unfork { .. }
         | AppAction::Export { .. }
         | AppAction::Import { .. }
         | AppAction::Install { .. }
@@ -257,6 +258,7 @@ fn app_transport(action: &crate::args::app::AppAction) -> Transport {
         | AppAction::Docs { .. }
         | AppAction::Embeds { .. }
         | AppAction::Close { .. }
+        | AppAction::Delete { .. }
         | AppAction::Root { .. } => {
             socket_unsupported("workspace apps are local-only; run on the owning machine")
         }
@@ -278,6 +280,7 @@ fn team_transport(action: &TeamAction) -> Transport {
         | TeamAction::Close { .. }
         | TeamAction::AdoptPlan { .. }
         | TeamAction::AdoptAgent { .. }
+        | TeamAction::ReleaseMember { .. }
         | TeamAction::AttachCartographer { .. }
         | TeamAction::Template { .. }
         | TeamAction::Channel { .. }

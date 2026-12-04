@@ -120,6 +120,9 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             if unexpected {
                 let owner = svc.clone();
                 let context = session.context.lock().clone();
+                if let Some(thread) = context.thread_id.as_deref().filter(|_| interrupted) {
+                    svc.record_lost_runtime_turn(&context.tab_id, thread);
+                }
                 let reason = observed
                     .as_ref()
                     .unwrap_or(&RuntimeFailure::PipeEof)

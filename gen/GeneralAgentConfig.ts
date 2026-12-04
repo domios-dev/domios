@@ -4,4 +4,8 @@ export type GeneralAgentConfig = { capability_hints: boolean, enabled: boolean, 
 /**
  * False until the user confirms a provider on the first-run picker.
  */
-first_run_complete: boolean, };
+first_run_complete: boolean,
+/**
+ * The General agent's name, shown as its tab title. Blank falls back to "Domios".
+ */
+name: string, };

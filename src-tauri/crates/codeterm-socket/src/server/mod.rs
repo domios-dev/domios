@@ -474,13 +474,12 @@ fn handle_connection(
                 };
 
                 let after_response = response.after_response.take();
-                if let Ok(keep_open) = write_json_rpc_response(reader.get_mut(), &response) {
-                    if let Some(after_response) = after_response {
-                        after_response();
-                    }
-                    if !keep_open {
-                        break;
-                    }
+                let written = write_json_rpc_response(reader.get_mut(), &response);
+                if let Some(after_response) = after_response {
+                    after_response();
+                }
+                if !matches!(written, Ok(true)) {
+                    break;
                 }
             }
             Err(e) => {

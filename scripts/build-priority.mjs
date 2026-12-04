@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Caller: build-priority.sh; scripts build-priority.test.mjs
-// Compile and test trees run below normal so the desktop stays responsive; DEV runtime stays normal.
+// Builds run at normal priority (owner). CODETERM_BUILD_PRIORITY=background lowers compile and test trees.
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import os from 'node:os';
@@ -19,7 +19,7 @@ const HANDOFF = new Set(['dev', 'dev-server', 'install-local']);
 
 // shell: lower build.sh and its tree. wrap: nice only the compilers, because Unix cannot raise a shell back.
 export function buildPriorityPlan({ command, platform, env = {} }) {
-  if (env.CODETERM_BUILD_PRIORITY === 'normal') return 'normal';
+  if (env.CODETERM_BUILD_PRIORITY !== 'background') return 'normal';
   if (BACKGROUND.has(command)) return 'shell';
   if (HANDOFF.has(command)) return platform === 'win32' ? 'shell' : 'wrap';
   return 'normal';

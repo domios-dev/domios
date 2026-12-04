@@ -5,14 +5,13 @@ import type { ApiConfig } from "../../../lib/types";
 import { Chip } from "../../shared/Chip";
 import { DropdownSelect } from "../../shared/DropdownMenu";
 import { LiquidToggle } from "../../shared/LiquidToggle";
-import { PLAN_PAUSE_HINT, PlanModeControls } from "../planView/PlanModeControls";
+import { PlanModeControls } from "../planView/PlanModeControls";
 
 import { BoardPanel } from "./BoardPanel";
 import {
   HEARTBEAT_INTERVALS,
   oversightLines,
   oversightSummary,
-  pauseHint,
   type OversightMode,
   type OversightTone,
   type PlanOversight,
@@ -77,7 +76,7 @@ function StatusDot({ tone }: { tone: OversightTone }) {
   return <span className="mc-status-dot" data-tone={tone} aria-hidden="true" />;
 }
 
-export function PlanSettingsPanel({ plan, api, oversight, now, onModeChange, onIntervalChange, onOpenGuide, onRunNow, runPending = false, disabled = false, children }: {
+export function PlanSettingsPanel({ plan, api, oversight, now, onModeChange, onIntervalChange, onOpenGuide, disabled = false, children }: {
   plan: Pick<Plan, "id" | "mode" | "status">;
   api?: ApiConfig;
   oversight: PlanOversight;
@@ -94,7 +93,6 @@ export function PlanSettingsPanel({ plan, api, oversight, now, onModeChange, onI
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = () => { setCollapsed(!collapsed); writeCollapsed(!collapsed); };
   const heartbeatPicker = oversight.mode === "heartbeat";
-  const running = oversight.mode !== "off" && !oversight.paused && !oversight.suspended_reason;
   return (
     <BoardPanel
       testId="mc-plan-settings"
@@ -102,7 +100,8 @@ export function PlanSettingsPanel({ plan, api, oversight, now, onModeChange, onI
       className={collapsed ? "mc-plan-settings mc-plan-settings--folded" : "mc-plan-settings"}
       meta={<span className="mc-plan-settings-meta">
         {collapsed && <span data-testid="mc-plan-settings-summary" className="mc-plan-settings-summary">{oversightSummary(oversight, now)}</span>}
-        <Chip variant={running ? "success" : "muted"}><StatusDot tone={running ? "green" : "muted"} />{oversight.mode === "off" ? "Off" : oversight.paused ? "Paused" : running ? "Running" : "Suspended"}</Chip>
+        {/* Pausing the plan is the panel's main action, so it sits in the header and names what it pauses. */}
+        <PlanModeControls plan={plan} api={api} reason="Paused from Mission Control" noun="plan" />
         <button type="button" className="mc-plan-settings-fold" aria-expanded={!collapsed}
           aria-label={collapsed ? "Expand plan settings" : "Collapse plan settings"} onClick={toggle}>
           <ChevronDown size={14} aria-hidden="true" />
@@ -113,15 +112,13 @@ export function PlanSettingsPanel({ plan, api, oversight, now, onModeChange, onI
         <PlanSettingRow
           testId="mc-plan-settings-oversight"
           label="Team oversight"
-          hint={MODE_HINT[oversight.mode]}
+          // The guide is part of the explanation, so it ends the hint as a link rather than standing on its own line.
+          hint={<>{MODE_HINT[oversight.mode]}{onOpenGuide && <>{" "}<button type="button" className="mc-setting-inline-link" onClick={onOpenGuide}>
+            <BookOpen size={12} aria-hidden="true" />How the Curator works</button></>}</>}
+          // Actions live on the title line with the mode, not inside the text.
           control={<DropdownSelect aria-label="Team oversight" prefix="Mode" className="w-auto" value={oversight.mode} onChange={value => onModeChange(value as OversightMode)} disabled={disabled}
             options={[{ value: "curator", label: "Curator · Auto" }, { value: "heartbeat", label: "Heartbeat" }, { value: "off", label: "Off" }]} />}
         >
-          {oversight.mode === "curator" && onRunNow && <button type="button" className="mc-board-more mc-setting-link" onClick={onRunNow}
-            disabled={disabled || !running || Boolean(oversight.fallback_reason) || runPending}>Run now</button>}
-          {onOpenGuide && <button type="button" className="mc-board-more mc-setting-link" onClick={onOpenGuide}>
-            <BookOpen size={12} aria-hidden="true" />How the Curator works
-          </button>}
           <div className="mc-setting-live-group">
             {heartbeatPicker && <DropdownSelect aria-label="Heartbeat interval" className="w-auto" prefix="Every" disabled={disabled}
               value={oversight.heartbeat_interval_ms === null ? "default" : String(oversight.heartbeat_interval_ms)} onChange={value => onIntervalChange(value === "default" ? null : Number(value))}
@@ -133,12 +130,6 @@ export function PlanSettingsPanel({ plan, api, oversight, now, onModeChange, onI
             ))}
           </div>
         </PlanSettingRow>
-        <PlanSettingRow
-          testId="mc-plan-settings-run"
-          label="Run state"
-          hint={pauseHint(oversight, now, PLAN_PAUSE_HINT)}
-          control={<PlanModeControls plan={plan} api={api} reason="Paused from Mission Control" />}
-        />
         {children}
       </div>}
     </BoardPanel>

@@ -63,10 +63,10 @@ pub use types::{
     InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest,
     OpenAppLinkResponse, OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
     SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
-    UndockWorkspaceAppRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
-    WorkspaceAppBackendLogsResponse, WorkspaceAppError, WorkspaceAppPlacementResponse,
-    WorkspaceAppSource, WorkspaceAppStateResponse, WorkspaceAppsSnapshot, DEFAULT_OPEN_LINK_HANDLE,
-    WORKSPACE_APP_PROTOCOL_VERSION,
+    UndockWorkspaceAppRequest, UnforkWorkspaceAppRequest, UninstallWorkspaceAppRequest,
+    UpdateWorkspaceAppStateBody, WorkspaceAppBackendLogsResponse, WorkspaceAppError,
+    WorkspaceAppPlacementResponse, WorkspaceAppSource, WorkspaceAppStateResponse,
+    WorkspaceAppsSnapshot, DEFAULT_OPEN_LINK_HANDLE, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 
 impl super::ServiceContext {

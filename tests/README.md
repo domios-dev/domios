@@ -9,6 +9,7 @@ on a file two runners discover, on an empty test file, on an invalid field, on a
 
 | Id | Kind | Lang | Tier | Instance | Live agent | Budget (s) | Discovery | Runner | Owner doc |
 |---|---|---|---|---|---|---|---|---|---|
+| `dev-server-node` | unit | js | manual | no | no | 60 | glob `scripts/dev-server.test.mjs` | `node --test scripts/dev-server.test.mjs` | `.agents/skills/dev-run/SKILL.md` |
 | `build-caller-guard-node` | unit | js | manual | no | no | 60 | glob `scripts/build-caller-guard.test.mjs` | `node --test scripts/build-caller-guard.test.mjs` | `.agents/skills/build/SKILL.md` |
 | `build-incidents-node` | unit | js | manual | no | no | 10 | glob `scripts/build-incidents.test.mjs` | `node --test scripts/build-incidents.test.mjs` | `.agents/skills/build/SKILL.md` |
 | `build-priority-node` | unit | js | manual | no | no | 10 | glob `scripts/build-priority.test.mjs` | `node --test scripts/build-priority.test.mjs` | `.agents/skills/build/SKILL.md` |

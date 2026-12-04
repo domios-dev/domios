@@ -374,6 +374,11 @@ pub(super) fn create_router_with_preview_admission(
     let router = tab_agent_routes::mount(router);
     #[cfg(debug_assertions)]
     let router = router.route(
+        "/api/debug/recovery/fail-next",
+        post(debug_routes::fail_next_recovery),
+    );
+    #[cfg(debug_assertions)]
+    let router = router.route(
         "/api/dev/inject-cast",
         post(super::dev_cast_routes::inject_cast),
     );
@@ -687,6 +692,10 @@ pub(super) fn create_router_with_preview_admission(
         .route(
             "/api/teams/{team_id}/adopt-remote",
             post(super::remote_team_routes::adopt_remote),
+        )
+        .route(
+            "/api/teams/{team_id}/members/release",
+            post(super::remote_team_routes::release),
         )
         .route(
             "/api/mesh/worker-transfer-info",

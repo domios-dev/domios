@@ -23,7 +23,7 @@ import {
 } from "./tabWindowActions";
 import { ShellPurposeIcon, ShellStatus } from "../shared/ShellStatus";
 import { isUtilityShell } from "../../lib/shellCommandState";
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useCallback, useEffect, useState } from "react";
 import { TabModeSwitch } from "./TabModeSwitch";
 import { TabHeaderTitle } from "./TabHeaderTitle";
 import { TabHeaderOverflow } from "./TabHeaderOverflow";
@@ -51,15 +51,12 @@ import { useTelegramThreadMenu } from "./useTelegramThreadMenu";
 import { ReceiverTargetMarks } from "./ReceiverTargetMark";
 import { BlueprintOwnerCloseDialog } from "../Sidebar/BlueprintOwnerCloseDialog";
 import { readTabCloseBlueprints } from "../Automation/blueprintOwner";
+import { useRemoteMemberClose } from "../Sidebar/useRemoteMemberClose";
 import { classifyTabTarget } from "../../lib/remoteTabTransport";
 import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { UsageMachineContext } from "../../hooks/usageMachine";
 import { directTranscriptAvailable } from "../../lib/transport/liveTranscript";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
-import { isGeneralAgent } from "../../lib/roleKind";
-import { isReadOnlyTab } from "../../lib/tabInputPolicy";
-import { totalLocalSessionCount } from "./generalExistingSessionsModel";
-import { refreshLocalExistingSessions, useLocalExistingSessions } from "./localExistingSessionsStore";
 
 /** Single height rhythm for every control in the bar (switch + pills). */
 export { TAB_BAR_CONTROL_H };
@@ -150,6 +147,7 @@ export function TabTopBar({
   const [closeBlueprints, setCloseBlueprints] = useState<string[] | null>(null);
   const { upsertToast } = useMultiplexer();
   const { generals, peerWorkspaces } = usePairedWorkspaceInventory();
+  const memberClose = useRemoteMemberClose(useMemo(() => createNoticePublisher({ upsertToast }), [upsertToast]));
   const liveTranscript = useLiveTranscriptHost();
   const menuTab = tabMenu?.tab ?? null;
   const titleTab = shellTab ?? menuTab;
@@ -241,10 +239,6 @@ export function TabTopBar({
       }
     : undefined;
 
-  const isLocalGeneral = Boolean(menuTab && isGeneralAgent(menuTab) && !menuTab.remote_peer_id && !isReadOnlyTab(menuTab));
-  const localSessionCounts = useLocalExistingSessions(isLocalGeneral, menuTab?.agent_session_id ?? null);
-  const canBringInSessions = isLocalGeneral && totalLocalSessionCount(localSessionCounts) > 0;
-
   const entries = tabMenu
     ? buildTabMenu({
       ...tabMenu.context,
@@ -253,7 +247,6 @@ export function TabTopBar({
       canRename: Boolean(tabMenu.onRename),
       canClose: Boolean(tabMenu.onClose),
       canOpenLiveTranscript: Boolean(liveTranscript && directTranscriptAvailable()),
-      canBringInSessions,
       pluginTabMenu,
       telegramThread: telegramThread.state,
       busy: { reconnecting, restarting },
@@ -291,10 +284,12 @@ export function TabTopBar({
           return;
         }
         try {
+          const gate = await memberClose.gate(menuTab ?? shellTab);
+          if (gate === "handled") return;
           const ownerWorkspaceId = remote
             ? menuTab?.remote_workspace_id ?? shellTab?.remote_workspace_id ?? findObservedTabOwnerWorkspaceId(tabId, peerWorkspaces, generals)
             : undefined;
-          const running = await readTabCloseBlueprints(workspaceId ?? "", tabId, ownerWorkspaceId);
+          const running = gate === "uninspected" ? [] : await readTabCloseBlueprints(workspaceId ?? "", tabId, ownerWorkspaceId);
           if (running.length > 0) setCloseBlueprints(running);
           else tabMenu.onClose?.();
         } catch (error) {
@@ -435,10 +430,7 @@ export function TabTopBar({
             entries={entries}
             busy={reconnecting || restarting}
             onAction={runMenuAction}
-            onOpen={() => {
-              telegramThread.refresh();
-              if (isLocalGeneral) void refreshLocalExistingSessions(menuTab?.agent_session_id ?? null);
-            }}
+            onOpen={telegramThread.refresh}
           />
         )}
         {(isWindowed || tabWindow?.splitBeside) && tabWindow && (
@@ -449,6 +441,7 @@ export function TabTopBar({
         )}
       </div>
       {providerSwitchDialog}
+      {memberClose.dialog}
       {closeBlueprints && tabMenu && <BlueprintOwnerCloseDialog
         owner={menuTab?.title ?? "Tab"}
         machineName={usagePeerId ? generals.find((general) => general.peerId === usagePeerId)?.name : undefined}

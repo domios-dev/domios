@@ -6,6 +6,8 @@ mod dev_diagnostics;
 mod output_flow;
 mod quit;
 pub(super) mod recovery;
+mod server_update;
+pub(crate) use server_update::recovery_signal_paths;
 mod startup_log;
 pub(super) mod update;
 #[cfg(test)]
@@ -15,7 +17,7 @@ pub(super) use bootstrap::HelperFailure;
 use bootstrap::VerifiedClientInstall;
 pub(crate) use bootstrap::{
     startup_io_error, startup_reached, startup_refused, startup_started, ClientStartupFailure,
-    ClientStartupStage,
+    ClientStartupStage, TransientStart,
 };
 #[cfg(debug_assertions)]
 pub(crate) use dev_diagnostics::attachment_receipt as dev_attachment_receipt;
@@ -352,8 +354,10 @@ pub(crate) async fn initialize_client(
     Ok(initialized)
 }
 
+/// `manual` is the owner's explicit Retry, which may launch even while a server swap is pending.
 pub(crate) async fn retry_initialize_client(
     app: AppHandle,
+    manual: bool,
 ) -> Result<NativeClientInitialization, ClientStartupFailure> {
     let Some(gate) = app
         .try_state::<NativeClientInitializationGate>()
@@ -364,10 +368,17 @@ pub(crate) async fn retry_initialize_client(
     let _permit = gate
         .acquire()
         .ok_or_else(|| "Native client initialization is already active".to_string())?;
-    let inputs = recovery::retry_inputs(gate.inputs.as_ref().clone()).await?;
-    // A dead server leaves the attach "unavailable"; relaunching it is safe unless the user is quitting.
-    let allow_launch = !crate::crash::exit::is_client_exit_pending();
-    let initialized = initialize_client_once(app, Arc::new(inputs), allow_launch).await?;
+    let updating = server_update::pending().await;
+    let attempt = async {
+        let inputs = recovery::retry_inputs(gate.inputs.as_ref().clone()).await?;
+        // A dead server leaves the attach "unavailable"; relaunching it is safe unless a swap owns the launch or the user is quitting.
+        let allow_launch = (manual || !updating) && !crate::crash::exit::is_client_exit_pending();
+        initialize_client_once(app, Arc::new(inputs), allow_launch).await
+    };
+    let initialized = match attempt.await {
+        Ok(initialized) => initialized,
+        Err(error) => return Err(server_update::classify(error, &gate.inputs, updating).await),
+    };
     gate.attached_once.store(true, Ordering::Release);
     Ok(initialized)
 }

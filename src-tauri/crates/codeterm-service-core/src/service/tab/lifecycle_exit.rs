@@ -122,11 +122,13 @@ fn clear_exited_agent_identity(tab: &mut crate::multiplexer::types::Tab) -> Clea
     clear_agent_identity_with_prompt(tab)
 }
 
-fn restore_exited_chat(
+/// A failed relaunch of the Tab's exited session keeps that session bound and
+/// the launch failure visible; only an explicit new session clears it.
+pub(crate) fn keep_session_after_failed_relaunch(
     tab: &mut crate::multiplexer::types::Tab,
     provider_id: &str,
     session_id: &str,
-) -> Option<ClearedAgentIdentity> {
+) -> bool {
     let failed_relaunch = tab.boot_stage == Some(codeterm_types::pty::BootStage::SpawnFailed)
         && tab.agent_type.as_deref() == Some(provider_id)
         && !tab.launch_session_authenticated()
@@ -140,37 +142,36 @@ fn restore_exited_chat(
             .as_ref()
             .is_some_and(|exit| exit.provider_id == provider_id && exit.session_id == session_id);
     if !failed_relaunch {
-        return None;
+        return false;
     }
-    let failed_provider = tab.restorable_launch.failed_provider.clone();
-    let identity = clear_agent_identity_with_prompt(tab);
-    tab.restorable_launch.failed_provider = failed_provider;
-    Some(identity)
+    tab.agent_booting = false;
+    tab.agent_session_id = Some(session_id.to_string());
+    tab.restorable_launch.failed_provider = Some(provider_id.to_string());
+    true
 }
 
 impl ServiceContext {
-    /// A relaunch of an exited session that failed returns the Tab to that exited,
-    /// resumable state instead of an unbound launch failure.
-    pub fn restore_exited_chat_after_failed_relaunch(
+    /// A failed relaunch of an exited session leaves the Tab on that session
+    /// with its launch failure, so Restart resumes it and the transcript stays.
+    pub fn keep_session_after_failed_relaunch(
         &self,
         tab_id: &str,
         provider_id: &str,
         session_id: &str,
     ) -> bool {
-        let identity = self
-            .mux
-            .write()
-            .get_tab_mut(tab_id)
-            .and_then(|tab| restore_exited_chat(tab, provider_id, session_id));
-        identity.is_some_and(|identity| {
-            self.finish_agent_identity_clear(
-                tab_id,
-                "failed relaunch restored the exited session",
-                identity,
-                "relaunch-rollback",
-                "relaunch_failed_before_authentication",
-            )
-        })
+        let kept =
+            self.mux.write().get_tab_mut(tab_id).is_some_and(|tab| {
+                keep_session_after_failed_relaunch(tab, provider_id, session_id)
+            });
+        if kept {
+            log::warn!(
+                "[agent-lifecycle] failed relaunch kept the session: tab={tab_id} provider={provider_id} session={session_id}"
+            );
+            crate::service::boot_wait::notify_boot_changed();
+            self.schedule_session_persist_debounced();
+            self.emit_state_changed(MuxEmitCause::AgentIdentity);
+        }
+        kept
     }
 
     fn clear_exited_agent_and_browsers(
@@ -182,7 +183,10 @@ impl ServiceContext {
         let mut identity = mux
             .get_tab_mut(tab_id)
             .filter(|tab| matches(tab))
-            .map(clear_exited_agent_identity)
+            .map(|tab| {
+                crate::service::lost_turn::note_provider_exit(tab);
+                clear_exited_agent_identity(tab)
+            })
             .unwrap_or_default();
         if identity.cleared {
             identity.browsers_removed = self.remove_owned_browser_tabs(&mut mux, tab_id);

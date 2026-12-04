@@ -623,14 +623,16 @@ impl WorkspaceAppsRegistry {
 
             let saved_meta = if row.saved {
                 row.slug.as_deref().and_then(|slug| {
-                    core_apps::find_core_app_by_slug(svc, slug).or_else(|| {
-                        store::load_saved_app_by_slug(
-                            apps_root,
-                            slug,
-                            (!row.workspace_id.is_empty()).then_some(row.workspace_id.as_str()),
-                        )
-                        .ok()
-                    })
+                    super::super::fork::find_bundled_or_fork(svc, slug)
+                        .map(|(_, saved)| saved)
+                        .or_else(|| {
+                            store::load_saved_app_by_slug(
+                                apps_root,
+                                slug,
+                                (!row.workspace_id.is_empty()).then_some(row.workspace_id.as_str()),
+                            )
+                            .ok()
+                        })
                 })
             } else {
                 None

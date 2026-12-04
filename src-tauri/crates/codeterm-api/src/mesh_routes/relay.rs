@@ -401,6 +401,15 @@ pub async fn mesh_relay_to_peer(
             req.body,
         )
         .await?;
+        member_hooks::note(
+            &state,
+            &peer_id,
+            &req.method,
+            &req.path,
+            &analytics_body,
+            &resp,
+        )
+        .await;
         analytics::record_remote_spawn(&state, &req.method, &req.path, &analytics_body, &resp);
         return Ok(answered_by(
             super::chat_segments::hydrate_if_needed(&req.path, resp).await,
@@ -535,32 +544,8 @@ pub async fn mesh_relay_to_peer(
         return Ok(answered_by(held));
     }
 
-    // sidebar ghosts it under the report target immediately (no report yet).
-    if let Some((report_to, remote_tab, title, model)) =
-        spawn_registration_from_relay(&cmd.method, &cmd.path, &cmd.body, &resp)
-    {
-        if let Ok(orchestrator) = crate::routes::resolve_tab_async(&state, &report_to).await {
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            let workers = state.svc.remote_workers.clone();
-            let orchestrator_tab = orchestrator.clone();
-            let peer_label = peer_name.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                workers.record_spawn(
-                    &orchestrator_tab,
-                    &peer_label,
-                    &remote_tab,
-                    &title,
-                    model,
-                    now_ms,
-                );
-            })
-            .await;
-            state.svc.emit_remote_workers_changed(&orchestrator);
-        }
-    }
+    member_hooks::register_spawn(&state, &peer_name, &cmd, &resp).await;
+    member_hooks::note(&state, &peer_id, &cmd.method, &cmd.path, &cmd.body, &resp).await;
 
     analytics::record_remote_spawn(&state, &cmd.method, &cmd.path, &cmd.body, &resp);
 
@@ -1156,6 +1141,7 @@ fn copy_content_type(from: &reqwest::Response, fallback: &'static str) -> Header
         .unwrap_or_else(|| HeaderValue::from_static(fallback))
 }
 
+mod member_hooks;
 mod path_guard;
 mod peer_authorization;
 mod peer_resolution;

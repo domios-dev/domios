@@ -236,7 +236,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     const remote = remoteTabsFromOrdinaryProjection(ordinary);
     const retained = Object.values(stateRef.current.tabs).filter(tab => {
       const presence = remoteChatPeer(tab.remote_peer_id)?.presence;
-      return tab.remote_peer_id && presence && presence !== "online" && !remote[tab.id];
+      return !tab.remote_team_member && tab.remote_peer_id && presence && presence !== "online" && !remote[tab.id];
     });
     const attached = attachedRemoteTabsRef.current;
     const starting = { ...Object.fromEntries(retained.map(tab => [tab.id, tab])), ...attached };

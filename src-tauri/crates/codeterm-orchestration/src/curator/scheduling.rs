@@ -161,10 +161,30 @@ fn waits_for_orchestrator(reason: Option<CuratorFailure>) -> bool {
     )
 }
 
+/// A Team holds one Curator seat; a live Curator tab blocks a new round until it leaves.
+pub(super) fn curator_seat_occupied(service: &ServiceContext, team_id: &Option<String>) -> bool {
+    let Some(plan_id) = team_id
+        .as_deref()
+        .and_then(|team| service.plan_store.plan_id_for_team(team))
+    else {
+        return false;
+    };
+    let Ok(plan) = service.plan_store.curator_authority_projection(&plan_id) else {
+        return true;
+    };
+    service.mux.read().all_tabs().any(|tab| {
+        &tab.team_id == team_id
+            && tab.role_profile.as_deref() == Some("curator")
+            && (tab.agent_type.is_some() || tab.agent_booting)
+            && !super::recovery::is_orphan(plan.running.as_ref(), &tab.id)
+    })
+}
+
 fn reconcile_idle_loop(
     state: &mut ControlLoop,
     mirror_failure: Option<CuratorFailure>,
     group_close: Option<u64>,
+    seat_occupied: bool,
     now: u64,
 ) {
     match mirror_failure {
@@ -176,11 +196,14 @@ fn reconcile_idle_loop(
         state.next_at = None;
         return;
     }
-    if group_close.is_some_and(|at| {
-        state
-            .last_synthesis_group_close_at
-            .is_none_or(|prior| at > prior)
-    }) {
+    // An occupied seat only re-defers the round; the seat's tab events re-run this reconcile.
+    if !seat_occupied
+        && group_close.is_some_and(|at| {
+            state
+                .last_synthesis_group_close_at
+                .is_none_or(|prior| at > prior)
+        })
+    {
         let wake = now.saturating_add(1000);
         state.next_at = Some(state.next_at.map_or(wake, |next| next.min(wake)));
     }
@@ -442,6 +465,13 @@ impl CuratorSchedulingExt for ServiceContext {
                         }
                     }
                 }
+                if let Some(tab) = round.tab_id.as_deref() {
+                    let present = self.mux.read().get_tab(tab).is_some();
+                    if present {
+                        super::recovery::recover_pad(self, &plan.id, tab, now)?;
+                        super::recovery::close_orphan(self, &plan.id, tab)?;
+                    }
+                }
                 self.journal_curator(&plan.id, &round);
                 self.emit_committed_plan_changed(&plan.id);
                 self.events
@@ -469,7 +499,13 @@ impl CuratorSchedulingExt for ServiceContext {
                     Some(refusal.reason)
                 }
             };
-            reconcile_idle_loop(&mut loop_state, failure, read.group_close(), now);
+            reconcile_idle_loop(
+                &mut loop_state,
+                failure,
+                read.group_close(),
+                curator_seat_occupied(self, &plan.team_id),
+                now,
+            );
         }
         if !eligible || waits_for_orchestrator(loop_state.fallback_reason) {
             loop_state.next_at = None;
@@ -628,12 +664,7 @@ impl CuratorSchedulingExt for ServiceContext {
         {
             return Ok(None);
         }
-        let occupied = self.mux.read().all_tabs().any(|tab| {
-            tab.team_id == plan.team_id
-                && tab.role_profile.as_deref() == Some("curator")
-                && (tab.agent_type.is_some() || tab.agent_booting)
-        });
-        if occupied {
+        if curator_seat_occupied(self, &plan.team_id) {
             self.plan_store
                 .edit_curator_state(&plan.id, now, |plan| {
                     let delay = plan.control_loop.delay(None);

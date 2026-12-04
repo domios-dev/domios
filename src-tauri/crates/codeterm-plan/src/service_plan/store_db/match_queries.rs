@@ -26,6 +26,18 @@ pub(super) const ROOT: &str = "CASE WHEN json_type(header_json,'$.canonical_proj
     ELSE json('invalid canonical project path') END";
 
 impl PlanDatabase {
+    pub(in crate::service_plan) fn curator_recovery_exists(
+        &self,
+        plan: &str,
+        marker: &str,
+    ) -> Result<bool, PlanError> {
+        let connection = self.connection.lock();
+        connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM plan_strides WHERE plan_id=?1 AND json_extract(row_json,'$.id')=?2)",
+            rusqlite::params![plan, marker], |row| row.get(0),
+        ).map_err(db_error)
+    }
+
     pub(in crate::service_plan) fn curator_bootstrap_plan_ids(
         &self,
     ) -> Result<Vec<String>, PlanError> {

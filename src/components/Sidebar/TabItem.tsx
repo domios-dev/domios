@@ -18,8 +18,6 @@ import { buildTabMenu, unavailableTabMenu, type TabMenuAction } from "../Termina
 import { splitBesideMainIfRoom, splitCapBlock } from "../Apps/splitDropActions";
 import { tabSurface } from "../Apps/surfaceWindowModel";
 import { performTabMenuAction } from "../Terminal/tabMenuActions";
-import { totalLocalSessionCount } from "../Terminal/generalExistingSessionsModel";
-import { useLocalExistingSessions } from "../Terminal/localExistingSessionsStore";
 import { useProviderSwitchDialog } from "./ProviderSwitchDialog";
 import { useTelegramThreadMenu } from "../Terminal/useTelegramThreadMenu";
 import { ActivityDots } from "../shared/ActivityDots";
@@ -222,18 +220,24 @@ function TabBackgroundActivity({ label }: { label: string }) {
 /** Set under the General section header, which already says what its General rows are. */
 export const GeneralListContext = createContext(false);
 
-function TabSubline({ role, generalAgent }: { role: string | null; generalAgent: boolean }) {
+function TabSubline({ role, generalAgent, local = false }: { role: string | null; generalAgent: boolean; local?: boolean }) {
   if (!role) return null;
   return (
     <span data-testid="tab-subline" className="flex min-w-0 items-center gap-1 truncate text-[10px] leading-3 text-[var(--ct-muted-fg)]">
-      {generalAgent ? <span className="min-w-0 truncate" data-testid="general-agent-subtitle">{role}</span> : <span><RoleBadge label={role} /></span>}
+      {generalAgent
+        // This machine's General reads as its role, in the role-label blue; a remote General names its machine.
+        ? <span className={`min-w-0 truncate ${local ? "text-[var(--ct-accent)]" : ""}`} data-testid="general-agent-subtitle">{role}</span>
+        : <span><RoleBadge label={role} /></span>}
     </span>
   );
 }
 
+/** A machine handle such as `curator:pl_0i8g3c` is an internal id, not a description a person can read. */
+const MACHINE_HANDLE = /^[a-z][a-z0-9_-]*:[a-z0-9]+_[a-z0-9]+$/i;
+
 function TabDescriptionSubtitle({ description }: { description: string | null }) {
   const text = description?.trim() ?? "";
-  if (!text) return null;
+  if (!text || MACHINE_HANDLE.test(text)) return null;
   return (
     <span
       data-testid="tab-description-subtitle"
@@ -332,7 +336,8 @@ function TabItemInner({
     ? (observedMachine || tab.remote_peer_id ? null : "Choose your General Agent")
     : tab.description ?? null;
   const canonicalTitle = displayTitleForTab(tab);
-  const rowTitle = tabRowLabel(tab, canonicalTitle, ownerTitle);
+  // Under its owner a surface needs no owner prefix ("Browser", not "Lumiere's Browser"); elsewhere it keeps it.
+  const rowTitle = tabRowLabel(tab, canonicalTitle, attachment ? null : ownerTitle);
   const displayTitle = hasAgent ? rowTitle.replace(/^[✻✳✴✵✶✷✸✹✺✻✼✽✾✿❀❁❂❃❇❈❉❊❋*]\s*/u, "") : rowTitle;
   const isGeneralAgent = isGeneralAgentTab(tab);
   const utilityShell = isUtilityShell(tab);
@@ -355,12 +360,15 @@ function TabItemInner({
   const backgroundActive = Boolean(backgroundLabel);
   // A Team worker reads as name and role label; its description stays in the row's tooltip.
   const labelledWorker = tab.role === "Worker" && Boolean(tab.role_label?.trim());
-  const activityDescription = hasAgent && tabState.phase === "compacting"
+  const offlineMember = Boolean(tab.remote_team_member) && remote?.connection === "offline";
+  const activityDescription = offlineMember
+    ? ["Offline", description?.trim()].filter(Boolean).join(" · ")
+    : hasAgent && tabState.phase === "compacting"
     ? tabState.label
     : backgroundLabel
       ? `Idle · ${backgroundLabel}`
       : labelledWorker ? null : description;
-  const rowText = tabRowText({ title: displayTitle, description: activityDescription, typeLabel: listedGeneral ? machine ?? null : roleShield });
+  const rowText = tabRowText({ title: displayTitle, description: activityDescription && MACHINE_HANDLE.test(activityDescription.trim()) ? null : activityDescription, typeLabel: listedGeneral ? (remote ? machine ?? null : "General agent") : roleShield });
   const isSubTab =
     !anchorsTeam(tab) && (Boolean(tab.parent_tab_id) || (tab.depth ?? 0) > 0);
   const [editing, setEditing] = useState(false);
@@ -386,9 +394,6 @@ function TabItemInner({
   const telegramThread = useTelegramThreadMenu(tab.id, !readOnly && !tab.remote_peer_id);
   const observedPeerId = observedMachine?.peerId;
   const observedName = remote?.name;
-  const isLocalGeneralForMenu = isGeneralAgentTab(tab) && !tab.remote_peer_id && !observedPeerId && !readOnly;
-  const localSessionCounts = useLocalExistingSessions(isLocalGeneralForMenu, tab.agent_session_id ?? null);
-  const canBringInSessions = isLocalGeneralForMenu && totalLocalSessionCount(localSessionCounts) > 0;
   const liveTranscript = useLiveTranscriptHost();
   const canOpenLiveTranscript = Boolean(liveTranscript && !readOnly && directTranscriptAvailable());
   const standardMenu = useMemo(() => buildTabMenu({
@@ -404,7 +409,6 @@ function TabItemInner({
     orchestrators,
     canRename: true,
     canClose,
-    canBringInSessions,
     canOpenLiveTranscript,
     pluginTabMenu,
     telegramThread: telegramThread.state,
@@ -416,7 +420,7 @@ function TabItemInner({
           dockedCount: tabDockedCount,
           splitBlock: splitCapBlock(tabSurface(tab.id)),
         },
-  }), [activity, canBringInSessions, canOpenLiveTranscript, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabDockedCount, tabDockedIndex, tabState.status, tab, tabWindowMode, telegramThread.state]);
+  }), [activity, canOpenLiveTranscript, canClose, descriptor, lock, observedName, observedPeerId, orchestrators, pluginTabMenu, readOnly, tabDockedCount, tabDockedIndex, tabState.status, tab, tabWindowMode, telegramThread.state]);
 
   // Only an observed peer row closes on the peer; an attached remote row keeps its shared close even offline.
   const remoteClose = remote && readOnly
@@ -650,8 +654,9 @@ function TabItemInner({
                 <span className="truncate">{ptyPromptBadge.label}</span>
               </span>
             ) : !attachment && (rowText.typeLabel || rowText.description?.trim()) ? (
-              <span className="min-w-0">
-                <TabSubline role={rowText.typeLabel} generalAgent={isGeneralAgent} />
+              // Role and description share one line ("Director · Video Studio Orchestrator"), so a row stays two lines tall.
+              <span className="sidebar-tab-subline min-w-0">
+                <TabSubline role={rowText.typeLabel} generalAgent={isGeneralAgent} local={!remote} />
                 <TabDescriptionSubtitle description={rowText.description} />
               </span>
             ) : remote?.name ? (

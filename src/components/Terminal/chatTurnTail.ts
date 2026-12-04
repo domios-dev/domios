@@ -38,9 +38,21 @@ export function submitTurnContinuation(
   observeChatSendStatus: (status: ChatSendStatus) => void,
   showComposerError: (message: string) => void,
 ): void {
+  submitUserText(tabId, "Continue", followSentMessage, addOptimistic, observeChatSendStatus, showComposerError);
+}
+
+/** A send the owner asked for with one explicit click. */
+export function submitUserText(
+  tabId: string,
+  text: string,
+  followSentMessage: () => void,
+  addOptimistic: (content: string) => string,
+  observeChatSendStatus: (status: ChatSendStatus) => void,
+  showComposerError: (message: string) => void,
+): void {
   followSentMessage();
-  const messageId = addOptimistic("Continue");
-  void sendTrackedChatMessage(tabId, messageId, "Continue")
+  const messageId = addOptimistic(text);
+  void sendTrackedChatMessage(tabId, messageId, text)
     .then(observeChatSendStatus)
     .catch((error: unknown) => showComposerError(error instanceof Error ? error.message : String(error)));
 }

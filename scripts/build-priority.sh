@@ -13,7 +13,7 @@ ct_apply_build_priority() {
   case "$CT_BUILD_PRIORITY_PLAN" in
     shell)
       CT_BUILD_PRIORITY_LOWERED="$(node "$CT_BUILD_PRIORITY_SCRIPT" lower "$(ct_build_priority_pid)")" || CT_BUILD_PRIORITY_LOWERED=""
-      echo "[build-priority] below normal (CODETERM_BUILD_PRIORITY=normal opts out)"
+      echo "[build-priority] below normal (CODETERM_BUILD_PRIORITY=background)"
       ;;
     wrap)
       cargo() { nice -n 10 cargo "$@"; }
@@ -40,7 +40,7 @@ ct_apply_sccache_priority() {
   local priority=background
   case "${CT_BUILD_PRIORITY_PLAN:-}" in
     shell|wrap) ;;
-    *) [ "${CODETERM_BUILD_PRIORITY:-}" = normal ] || return 0; priority=normal ;;
+    *) priority=normal ;;
   esac
   node "$CT_BUILD_PRIORITY_SCRIPT" sccache "$priority" || true
 }

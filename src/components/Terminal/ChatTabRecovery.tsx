@@ -8,9 +8,10 @@ import { useRestartTab } from "./useRestartTab";
 import { useStartNewSession } from "./useStartNewSession";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { restartRecovery } from "./recovery/restartRecovery";
+import { LostTurnRecovery } from "./recovery/LostTurnRecovery";
 
 /** The chat tab's problems that no other surface owns. */
-export function ChatTabRecovery({ tabId, tab, activity, restartable, composerError, onDismissError, bindingSessionId, canRepair, heldElsewhere, lastMessage }: {
+export function ChatTabRecovery({ tabId, tab, activity, restartable, composerError, onDismissError, bindingSessionId, canRepair, heldElsewhere, messages, providerName, onResend }: {
   tabId: string;
   tab: Tab | null | undefined;
   activity: TabActivity;
@@ -20,12 +21,16 @@ export function ChatTabRecovery({ tabId, tab, activity, restartable, composerErr
   bindingSessionId: string | null;
   canRepair: boolean;
   heldElsewhere: number;
-  lastMessage?: NormalizedChatMessage;
+  messages: readonly NormalizedChatMessage[];
+  providerName: string;
+  onResend?: (text: string) => void;
 }) {
+  const lastMessage: NormalizedChatMessage | undefined = messages[messages.length - 1];
   const refusedModel = lastMessage?.systemSubtype === "model_unavailable" ? lastMessage : null;
   const model = (refusedModel?.toolInput as { model?: unknown } | undefined)?.model;
   return <>
     {restartable && activity.failure?.recovery === "restart" && <StripFailureRecovery tabId={tabId} label={activity.failure.label} />}
+    <LostTurnRecovery tab={tab} messages={messages} working={activity.kind === "working"} providerName={providerName} onResend={onResend} />
     {canRepair && <BindingRepair tabId={tabId} sessionId={bindingSessionId} />}
     {refusedModel && <ModelUnavailableCard tab={tab ?? undefined} model={typeof model === "string" ? model : undefined} detail={refusedModel.content} />}
     {composerError && <RecoveryNotice key={composerError.raw} cause="composer" severity="grey" testId="chat-composer-error"

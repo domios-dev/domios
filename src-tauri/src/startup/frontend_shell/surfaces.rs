@@ -91,6 +91,23 @@ pub(super) fn show_start_failure_recorded(window: &WebviewWindow, detail: &str) 
 pub(super) fn show_reconnecting(
     app: &codeterm_client_shell::app_runtime::AppHandle,
 ) -> Result<(), String> {
+    show_recovery_page(app, unavailable_url().map_err(|error| error.to_string())?)
+}
+
+/// A transient failure reads "Reconnecting… the server is being updated", never "could not start".
+pub(super) fn show_waiting(
+    app: &codeterm_client_shell::app_runtime::AppHandle,
+) -> Result<(), String> {
+    show_recovery_page(
+        app,
+        brand_page_url(BrandFallback::ServerUpdating).map_err(|error| error.to_string())?,
+    )
+}
+
+fn show_recovery_page(
+    app: &codeterm_client_shell::app_runtime::AppHandle,
+    page: Url,
+) -> Result<(), String> {
     ON_RECOVERY_SURFACE.store(true, Ordering::Release);
     ON_START_FAILURE.store(false, Ordering::Release);
     if app.get_webview_window("starting").is_none() {
@@ -99,9 +116,7 @@ pub(super) fn show_reconnecting(
     let starting = app
         .get_webview_window("starting")
         .ok_or("Starting window is unavailable")?;
-    starting
-        .navigate(unavailable_url().map_err(|error| error.to_string())?)
-        .map_err(|error| error.to_string())
+    starting.navigate(page).map_err(|error| error.to_string())
 }
 
 fn show_navigation_failure(window: &WebviewWindow, code: FailureCode, reason: &str) {

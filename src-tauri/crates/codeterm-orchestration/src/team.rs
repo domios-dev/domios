@@ -635,31 +635,11 @@ async fn close_team_inner(
     })
 }
 
-fn delete_team_crons(svc: &ServiceContext, team_id: &str) {
-    let Some(cron) = svc.try_ext::<codeterm_service_core::CronState>() else {
-        return;
-    };
-    let Some(wake) = svc.try_ext::<codeterm_service_core::CronWake>() else {
-        return;
-    };
-    let job_ids: Vec<String> = cron
-        .lock()
-        .list_for_team(team_id)
-        .into_iter()
-        .map(|job| job.id.clone())
-        .collect();
-    for job_id in job_ids {
-        if let Err(error) = svc.cron_delete(cron, wake, &job_id) {
-            log::error!("Failed to delete Team cron {job_id}: {error}");
-        }
-    }
-}
-
 async fn finish_team_teardown(svc: &ServiceContext, team_id: &str) -> Result<(), String> {
     let service = svc.clone();
     let team_id = team_id.to_string();
     tokio::task::spawn_blocking(move || {
-        delete_team_crons(&service, &team_id);
+        storage_teardown::delete_team_crons(&service, &team_id);
         if let Some(ports) =
             service.try_ext::<codeterm_service_core::ports::sentinel::SentinelPorts>()
         {

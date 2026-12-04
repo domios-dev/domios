@@ -37,3 +37,15 @@ fn cron_complete_carries_explicit_human_confirmation() {
         serde_json::json!({ "run_id": "run-token", "human_confirmed": true })
     );
 }
+
+#[test]
+fn curator_list_shows_team_and_plan() {
+    let rows = super::curator_list_labels(&serde_json::json!([
+        {"name":"curator:pl_a", "team_id":"team_a", "curator_team_name":"Team A", "curator_plan_name":"Plan A"},
+        {"name":"curator:pl_b", "curator_plan_name":"Plan B"},
+        {"name":"ordinary", "description":"unchanged"}
+    ]));
+    assert_eq!(rows[0]["description"], "Team Team A · plan Plan A");
+    assert_eq!(rows[1]["description"], "Plan Plan B");
+    assert_eq!(rows[2]["description"], "unchanged");
+}

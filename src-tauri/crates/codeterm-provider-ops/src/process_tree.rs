@@ -35,6 +35,19 @@ pub fn has_named_process(root: u32, expected_name: &str) -> bool {
     tree_has_named_process(root, &entries, platform::start_time, expected_name)
 }
 
+/// The shallowest process named `expected_name` under `root`.
+pub fn named_process_pid(root: u32, expected_name: &str) -> Option<u32> {
+    let entries = platform::snapshot();
+    launch_tree(root, &entries, platform::start_time)
+        .into_iter()
+        .map(|process| process.pid)
+        .find(|pid| {
+            entries
+                .iter()
+                .any(|entry| entry.pid == *pid && process_name_matches(entry, expected_name))
+        })
+}
+
 fn tree_has_named_process(
     root: u32,
     entries: &[ProcessEntry],

@@ -172,7 +172,7 @@ fn relaunch_links_its_new_pty_while_the_dead_provider_pty_is_still_registered() 
 }
 
 #[test]
-fn failed_relaunch_restores_the_exited_session_and_its_lineage() {
+fn failed_relaunch_keeps_the_exited_session_bound_with_its_failure_and_lineage() {
     let (mut mux, tab_id) = crate::multiplexer::state::MultiplexerState::new();
     {
         let tab = mux.get_tab_mut(&tab_id).unwrap();
@@ -189,25 +189,23 @@ fn failed_relaunch_restores_the_exited_session_and_its_lineage() {
     }
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
     let svc = &fixture.service;
-    assert!(!svc.restore_exited_chat_after_failed_relaunch(
-        &tab_id,
-        "fixture-provider",
-        "other-session"
-    ));
-    assert!(svc.restore_exited_chat_after_failed_relaunch(
-        &tab_id,
-        "fixture-provider",
-        "own-session"
-    ));
+    assert!(!svc.keep_session_after_failed_relaunch(&tab_id, "fixture-provider", "other-session"));
+    assert_eq!(
+        svc.mux.read().get_tab(&tab_id).unwrap().agent_session_id,
+        None
+    );
+    assert!(svc.keep_session_after_failed_relaunch(&tab_id, "fixture-provider", "own-session"));
     let mux = svc.mux.read();
     let tab = mux.get_tab(&tab_id).unwrap();
+    assert_eq!(tab.agent_session_id.as_deref(), Some("own-session"));
+    assert_eq!(tab.agent_type.as_deref(), Some("fixture-provider"));
     assert_eq!(
-        tab.exited_chat_recipient()
-            .map(|exit| exit.session_id.as_str()),
-        Some("own-session")
+        tab.restorable_launch.failed_provider.as_deref(),
+        Some("fixture-provider")
     );
-    assert_ne!(tab.boot_stage, Some(BootStage::SpawnFailed));
+    assert_eq!(tab.boot_stage, Some(BootStage::SpawnFailed));
     assert!(!tab.agent_booting);
+    assert!(!tab.launch_session_authenticated());
     assert_eq!(
         tab.prior_session_binding_nonces
             .last()
@@ -251,9 +249,11 @@ fn direct_provider_death_is_recovered_without_any_reader_eof() {
     assert!(!DIRECT_LAUNCHES.lock().contains_key(&pty_id));
     let mux = svc.mux.read();
     let tab = mux.get_tab(&tab_id).unwrap();
-    assert_eq!(tab.agent_type, None);
+    assert_eq!(tab.agent_type.as_deref(), Some("fixture-provider"));
     assert_eq!(
-        tab.exited_chat_recipient()
+        tab.restorable_launch
+            .exited_chat_binding
+            .as_ref()
             .map(|exit| exit.session_id.as_str()),
         Some("own-session")
     );

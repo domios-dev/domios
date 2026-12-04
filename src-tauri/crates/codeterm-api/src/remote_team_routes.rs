@@ -49,6 +49,26 @@ pub async fn adopt_remote(
         .map_err(|error| (StatusCode::CONFLICT, error))
 }
 
+#[derive(Deserialize)]
+pub struct ReleaseBody {
+    member: String,
+}
+
+pub async fn release(
+    State(state): State<AppState>,
+    headers: crate::auth::ActorHeaders,
+    Path(team): Path<String>,
+    Json(body): Json<ReleaseBody>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let caller = local_caller(&state, &headers)?;
+    state
+        .svc
+        .release_remote_team_member(caller, &team, &body.member)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::CONFLICT, error))
+}
+
 pub async fn reparent(
     State(state): State<AppState>,
     headers: crate::auth::ActorHeaders,
@@ -68,6 +88,9 @@ pub async fn inventory(
     _headers: HeaderMap,
     Path(team): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    if let Err(error) = state.svc.refresh_remote_team_members(&team).await {
+        log::debug!("remote Team {team} not refreshed before listing: {error}");
+    }
     let service = state.svc.clone();
     tokio::task::spawn_blocking(move || {
         service

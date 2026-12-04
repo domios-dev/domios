@@ -1,5 +1,6 @@
 use super::super::core_apps;
 use super::super::paths::AppsPaths;
+use super::super::scope;
 use super::super::store;
 use super::super::types::WorkspaceAppError;
 use super::super::validation::{validate_path_segment, validate_slug};
@@ -14,9 +15,9 @@ impl WorkspaceAppsRegistry {
         workspace_id: Option<&str>,
         slug: &str,
     ) -> Result<(), WorkspaceAppError> {
-        if caller_tab_id.is_some() {
+        if caller_tab_id.is_some_and(|tab| !scope::is_general_tab(&svc.mux.read(), tab)) {
             return Err(WorkspaceAppError::OwnerOnly(
-                "Only the owner UI may delete saved workspace apps".into(),
+                "Only the owner or General may delete saved workspace apps".into(),
             ));
         }
         if let Some(ws) = workspace_id.filter(|s| !s.is_empty()) {
@@ -25,6 +26,10 @@ impl WorkspaceAppsRegistry {
         validate_slug(slug)?;
 
         core_apps::forbid_protected_mutation(svc, slug, "delete")?;
+        // Unforking keeps the slug's data: the bundled app it falls back to owns it too.
+        let unforking =
+            store::load_saved_app_by_slug(AppsPaths::from_service(svc).root(), slug, workspace_id)
+                .is_ok_and(|app| app.forked_from.is_some());
 
         let apps_paths = AppsPaths::from_service(svc);
         let saved_opt = store::load_saved_app_by_slug(apps_paths.root(), slug, workspace_id).ok();
@@ -37,7 +42,7 @@ impl WorkspaceAppsRegistry {
             }
         }
 
-        let (closed_ids, removed_backends) = {
+        let (closed_ids, removed_backends, slug_still_running) = {
             let mut guard = self.inner.lock();
             let matching: Vec<String> = guard
                 .active
@@ -59,7 +64,11 @@ impl WorkspaceAppsRegistry {
                 }
                 guard.order.retain(|item| item != id);
             }
-            (matching, backends)
+            let still_running = guard
+                .active
+                .values()
+                .any(|entry| entry.instance.slug.as_deref() == Some(slug));
+            (matching, backends, still_running)
         };
         let closed_any = !closed_ids.is_empty();
         for id in &closed_ids {
@@ -72,6 +81,16 @@ impl WorkspaceAppsRegistry {
         }
         for id in &closed_ids {
             self.persist_delete(svc, id);
+        }
+
+        // Data goes before the manifest, so a failed removal leaves the app listed and retryable.
+        if saved_opt.is_some() || closed_any {
+            let mut owned_ids: Vec<&str> = closed_ids.iter().map(String::as_str).collect();
+            if let Some(saved) = &saved_opt {
+                owned_ids.push(&saved.id);
+            }
+            let data_slug = (!slug_still_running && !unforking).then_some(slug);
+            store::delete_app_runtime_dirs(apps_paths.root(), data_slug, &owned_ids)?;
         }
 
         let deleted_disk = store::delete_saved_app_by_slug(apps_paths.root(), slug, workspace_id)?;

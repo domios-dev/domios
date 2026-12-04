@@ -29,8 +29,11 @@ pub mod chat_wallpaper;
 mod image_attachments;
 pub mod lazy_restore;
 pub mod live_transcript;
+mod lost_turn;
 pub mod provider_accounts;
+pub mod recovery_fault;
 pub mod tab_mutation_authority;
+mod tab_processes;
 pub mod tab_todos;
 pub use ai_helper_spawn::AiHelperRequest;
 pub mod analytics;
@@ -465,6 +468,8 @@ pub struct ServiceContext {
     pub gateway: Arc<crate::service::message_gateway::MessageGateway>,
     pub extensions: Arc<Extensions>,
     host_extensions: Arc<host_extensions::HostExtensions>,
+    #[cfg(any(test, feature = "test-support"))]
+    _fixture_temp: Option<Arc<tempfile::TempDir>>,
 }
 
 pub type ServiceState = Arc<ServiceContext>;

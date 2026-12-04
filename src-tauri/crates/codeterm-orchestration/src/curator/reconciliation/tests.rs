@@ -857,3 +857,210 @@ fn restart_reconcile_cancel_keeps_curator_enabled_without_failure_fallback() {
     assert_eq!(job.next_occurrence_at, Some(expected_next));
     assert_eq!(job.schedule, expected_next.to_string());
 }
+
+#[test]
+fn owner_lifecycle_removes_curator_job_and_resources() {
+    for transition in ["archive", "complete", "delete", "team"] {
+        let (fixture, id, cron) = fixture(false);
+        let service = &fixture.service;
+        let wake = codeterm_service_core::CronWake::default();
+        assert!(service.set_ext(wake.clone()).is_ok());
+        let job_id = service.control_loop_show(&id).unwrap().cron_id.unwrap();
+        assert!(
+            service.cron_delete(&cron, &wake, &job_id).is_err(),
+            "live job is protected"
+        );
+        let team_id = service.plan_store.get(&id).unwrap().team_id.unwrap();
+        let tab = {
+            let mut mux = service.mux.write();
+            let workspace = mux.team_workspace(&team_id).unwrap();
+            mux.create_tab(&workspace).unwrap()
+        };
+        cron.lock().register_tab(&tab, &job_id, "round");
+        let logs = cron.lock().job_logs_dir(&job_id).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("round.log"), "opaque").unwrap();
+        match transition {
+            "archive" => service.plan_store.archive(&id, NOW + 1).unwrap(),
+            "complete" => service
+                .plan_store
+                .set_mode(&id, PlanMode::Complete, NOW + 1)
+                .unwrap(),
+            "delete" => service.plan_store.delete(&id).unwrap(),
+            "team" => {
+                service.mux.write().remove_team(&team_id);
+            }
+            _ => unreachable!(),
+        }
+        service.emit_committed_plan_changed(&id);
+        assert!(cron.lock().get(&job_id).is_none(), "{transition}: job");
+        assert!(
+            cron.lock().get_tab_owner(&tab).is_none(),
+            "{transition}: ownership"
+        );
+        assert!(
+            service.mux.read().get_tab(&tab).is_none(),
+            "{transition}: tab"
+        );
+        assert!(!logs.exists(), "{transition}: logs");
+    }
+}
+
+#[test]
+fn orphan_sweep_keeps_live_curator() {
+    let (fixture, id, cron) = fixture(false);
+    let service = &fixture.service;
+    assert!(service
+        .set_ext(codeterm_service_core::CronWake::default())
+        .is_ok());
+    let live_id = service.control_loop_show(&id).unwrap().cron_id.unwrap();
+    let mut orphan = cron.lock().get(&live_id).unwrap().clone();
+    orphan.id = "orphan-job".into();
+    orphan.name = "curator:missing-plan".into();
+    orphan.task = "missing-plan".into();
+    commit(&cron, |_| {
+        Ok(Prepared::new(CronChange::Create(orphan.clone()), ()))
+    })
+    .unwrap();
+    service.remove_orphan_curator_crons(None).unwrap();
+    assert!(cron.lock().get("orphan-job").is_none());
+    assert!(cron.lock().get(&live_id).unwrap().protected);
+}
+#[test]
+fn restart_reaps_curator_orphan_and_preserves_its_note() {
+    let (fixture, id, _) = fixture(false);
+    let service = &fixture.service;
+    assert!(service.set_ext(CuratorTabs::default()).is_ok());
+    let team = service.plan_store.get(&id).unwrap().team_id.unwrap();
+    let tab = {
+        let mut mux = service.mux.write();
+        let workspace = mux.team_workspace(&team).unwrap();
+        let id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.team_id = Some(team.clone());
+        tab.role_profile = Some("curator".into());
+        tab.agent_type = Some("provider-neutral".into());
+        id
+    };
+    assert!(!super::super::scheduling::curator_seat_occupied(
+        service,
+        &Some(team.clone())
+    ));
+    let pad = service.ensure_agent_pad(&tab).unwrap();
+    std::fs::write(pad.path().join("note.md"), "unfinished retro").unwrap();
+    service.reconcile_curator_for_test(&id, NOW);
+    assert!(service.mux.read().get_tab(&tab).is_none());
+    let plan = service.plan_store.get(&id).unwrap();
+    let recovered: Vec<_> = plan
+        .strides
+        .iter()
+        .filter(|s| s.kind == "curator_recovery")
+        .collect();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].text, "unfinished retro");
+    assert!(!super::super::scheduling::curator_seat_occupied(
+        service,
+        &Some(team)
+    ));
+}
+
+#[test]
+fn finish_without_round_records_note_and_closes_authenticated_tab() {
+    let (fixture, id, _) = fixture(false);
+    let service = &fixture.service;
+    assert!(service.set_ext(CuratorTabs::default()).is_ok());
+    let team = service.plan_store.get(&id).unwrap().team_id.unwrap();
+    let tab = {
+        let mut mux = service.mux.write();
+        let workspace = mux.team_workspace(&team).unwrap();
+        let id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.team_id = Some(team.clone());
+        tab.role_profile = Some("curator".into());
+        tab.agent_type = Some("provider-neutral".into());
+        tab.agent_session_id = Some("session".into());
+        tab.session_binding_nonce = Some("nonce".into());
+        tab.reported_session_binding_nonce = Some("nonce".into());
+        id
+    };
+    let caller = AuthenticatedPlanCaller {
+        tab_id: Some(tab.clone()),
+        session_id: Some("session".into()),
+        binding_nonce: Some("nonce".into()),
+    };
+    let (round, pending) = service
+        .curator_finish_prepare(&caller, "malformed retro survives", 7200, NOW)
+        .unwrap();
+    assert_eq!(
+        round.reason,
+        "round was no longer active; retro recorded, tab closed"
+    );
+    service.reconcile_curator_for_test(&id, NOW);
+    assert!(service.mux.read().get_tab(&tab).is_some());
+    let (plan_id, tab_id, close) = pending.unwrap();
+    super::super::recovery::record_note(
+        service,
+        &plan_id,
+        &tab_id,
+        "malformed retro survives",
+        NOW,
+    )
+    .unwrap();
+    service
+        .curator_finish_close(&plan_id, &tab_id, close)
+        .unwrap();
+    assert!(service.mux.read().get_tab(&tab).is_none());
+    let plan = service.plan_store.get(&id).unwrap();
+    assert!(
+        plan.strides
+            .iter()
+            .filter(|s| s.kind == "curator_recovery" && s.text == "malformed retro survives")
+            .count()
+            == 1
+    );
+    assert!(!super::super::scheduling::curator_seat_occupied(
+        service,
+        &Some(team)
+    ));
+}
+
+#[test]
+fn expired_round_closes_its_tab_and_preserves_note() {
+    let (fixture, id, _) = fixture(false);
+    let service = &fixture.service;
+    assert!(service.set_ext(CuratorTabs::default()).is_ok());
+    let team = service.plan_store.get(&id).unwrap().team_id.unwrap();
+    let tab = {
+        let mut mux = service.mux.write();
+        let workspace = mux.team_workspace(&team).unwrap();
+        let tab_id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.team_id = Some(team);
+        tab.role_profile = Some("curator".into());
+        tab.agent_type = Some("provider-neutral".into());
+        tab_id
+    };
+    let pad = service.ensure_agent_pad(&tab).unwrap();
+    std::fs::write(pad.path().join("note.md"), "deadline retro").unwrap();
+    service
+        .plan_store
+        .edit_plan_fixture(&id, NOW, |plan| {
+            plan.control_loop.running = Some(CuratorRun {
+                number: 1,
+                tab_id: Some(tab.clone()),
+                started_at: NOW,
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+    service.reconcile_curator_for_test(&id, NOW + CURATOR_TIMEOUT_MS);
+    assert!(service.mux.read().get_tab(&tab).is_none());
+    let plan = service.plan_store.get(&id).unwrap();
+    assert!(plan.control_loop.running.is_none());
+    assert_eq!(plan.control_loop.last_round.unwrap().reason, "deadline");
+    assert!(plan
+        .strides
+        .iter()
+        .any(|s| s.kind == "curator_recovery" && s.text == "deadline retro"));
+}

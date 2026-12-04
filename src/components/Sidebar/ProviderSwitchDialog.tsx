@@ -4,7 +4,7 @@ import type { Tab } from "../../lib/types";
 import { isProviderSelectable } from "../../lib/providerAvailability";
 import { launchProviderInstaller } from "../../lib/providerInstall";
 import { useProviderSwitch } from "./useProviderSwitch";
-import { OrchestrationRoleRow } from "./OrchestrationPairForm";
+import { HarnessPicker } from "./HarnessPicker";
 import { usePickerNavigation } from "../AgentPicker/pickerNavigation";
 import { Button } from "../shared/Button";
 import { SELECT_TRIGGER } from "../shared/DropdownMenu";
@@ -68,17 +68,16 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
         : `${tabName} continues on another harness, using recent messages and task context. The full history stays here.`}
       {statusView?.kind === "busy" && " You can close this dialog while the switch continues."}
     </p>}
-    {phase !== "complete" && <OrchestrationRoleRow
-      label="Agent"
+    {phase !== "complete" && <HarnessPicker
       providers={switchingTarget ? [switchingTarget.provider] : ordered}
       providerId={providerId}
       modelId={(switchingTarget ? switchingTarget.model : model) ?? ""}
       effortId={switchingTarget ? switchingTarget.effort : effort}
+      currentProviderId={tab.agent_type}
+      currentModelId={tab.agent_session_model}
       disabledProviderIds={switchingTarget ? undefined : unavailableIds}
       disabled={locked}
-      showCurrentModel={false}
-      showEffortLabel
-      providerDescribedBy={failure ? errorId : undefined}
+      describedBy={failure ? errorId : undefined}
       modelSlot={freeModel}
       onProviderChange={(id) => { setInstallError(null); setProviderId(id); setModel(id === tab.agent_type ? tab.agent_session_model ?? undefined : undefined); setEffort(undefined); }}
       onModelChange={(next) => { setModel(next); setEffort(undefined); }}

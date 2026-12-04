@@ -6,10 +6,11 @@ export const TAB_SESSION_LABELS = {
   reconnect: "Reconnect",
   reconnecting: "Reconnecting…",
   restart: "Restart",
+  compact: "Compact",
   restarting: "Restarting…",
   stop: "Stop agent",
   copy: "Copy session ID",
-  autoConfirm: "Auto-confirm permissions",
+  autoConfirm: "Auto-confirm",
   autoConfirmHint:
     "Answers Yes once to tool permission prompts the harness recognizes. Questions, trust dialogs and anything unrecognized stay for you.",
 } as const;

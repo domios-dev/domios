@@ -1,14 +1,28 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { DragOverlay, useDndContext } from "@dnd-kit/core";
+import { DragOverlay, useDndContext, type Modifier } from "@dnd-kit/core";
+import { getEventCoordinates } from "@dnd-kit/utilities";
 import { isAppCardDrag } from "../Apps/appCardDropModel";
 import { AppIcon } from "../Apps/appIcons";
 import { useAppCardDropAnimation } from "../Apps/useAppCardDropAnimation";
 import "../Apps/appCardDrag.css";
 import "../Terminal/tabWindow.css";
-import { useAppSidebarDragOut } from "./appSidebarDragOut";
+import { appSidebarDragOutStore, useAppSidebarDragOut } from "./appSidebarDragOut";
 import { APP_PREFIX, STOPPED_APP_PREFIX, TAB_PREFIX, type SortableGroupData } from "./sidebarReorderModel";
-import { useTabSidebarDragOut } from "./tabSidebarDragOut";
+import { tabSidebarDragOutStore, useTabSidebarDragOut } from "./tabSidebarDragOut";
+
+/** A carried row or chip rides centred on the pointer, wherever it was grabbed. In the sidebar list it keeps its
+ *  column (only its height follows the pointer); out of the sidebar it follows the pointer freely. */
+const centerOnPointer: Modifier = ({ active, activatorEvent, draggingNodeRect, transform }) => {
+  const start = activatorEvent ? getEventCoordinates(activatorEvent) : null;
+  if (!start || !draggingNodeRect || isAppCardDrag(active?.data.current)) return transform;
+  const out = tabSidebarDragOutStore.get().detachedFromSidebar || appSidebarDragOutStore.get().detachedFromSidebar;
+  const group = (active?.data.current as SortableGroupData | undefined)?.group;
+  const y = transform.y + start.y - draggingNodeRect.top - draggingNodeRect.height / 2;
+  if (out) return { ...transform, x: transform.x + start.x - draggingNodeRect.left - draggingNodeRect.width / 2, y };
+  return group === "workspace" ? transform : { ...transform, x: 0, y };
+};
+const OVERLAY_MODIFIERS = [centerOnPointer];
 
 export function SidebarDragPreview() {
   const { active, activatorEvent } = useDndContext();
@@ -32,7 +46,7 @@ export function SidebarDragPreview() {
   );
 
   const overlay = (
-    <DragOverlay dropAnimation={dropAnimation}>
+    <DragOverlay dropAnimation={dropAnimation} modifiers={OVERLAY_MODIFIERS}>
       {isAppCardDrag(data) ? (
         <div className="app-card-drag-preview" aria-hidden="true">
           <span className="app-card-drag-preview-icon">
@@ -53,12 +67,15 @@ export function SidebarDragPreview() {
           <span>{sortData?.appTitle ?? "App"}</span>
         </div>
       ) : isTabDrag && activeId ? (
-        <RowDragCrossfadePreview
-          kind="tab"
-          id={activeId}
-          detached={tabDragOut.detachedFromSidebar}
-          tearOffArmed={false}
-        />
+        // A surface chip drags through the app drag-out, so its lift follows that store.
+        sortData?.surfaceAppId && appDragOut.tornOff ? null : (
+          <RowDragCrossfadePreview
+            kind="tab"
+            id={activeId}
+            detached={sortData?.surfaceAppId ? appDragOut.detachedFromSidebar : tabDragOut.detachedFromSidebar}
+            tearOffArmed={sortData?.surfaceAppId ? appDragOut.tearOffArmed : false}
+          />
+        )
       ) : isAppRowDrag && activeId ? (
         appDragOut.tornOff ? null : (
           <RowDragCrossfadePreview
@@ -73,8 +90,9 @@ export function SidebarDragPreview() {
       ) : null}
     </DragOverlay>
   );
-  // The phone drawer is transformed, which would offset a fixed overlay inside it below the row.
-  return byTouch ? createPortal(<div data-touch-mode="true">{overlay}</div>, document.body) : overlay;
+  // The overlay is position:fixed; any transformed or contained sidebar ancestor (the phone drawer, a row's size
+  // container) would become its containing block and throw it off the pointer, so it always lives on the body.
+  return createPortal(byTouch ? <div data-touch-mode="true">{overlay}</div> : overlay, document.body);
 }
 
 function RowDragCrossfadePreview({
@@ -157,7 +175,7 @@ function DragSnapshot({ id }: { id: string }) {
     container.replaceChildren(clone);
     return () => container.replaceChildren();
   }, [id]);
-  return <div ref={host} aria-hidden="true" inert style={{
+  return <div ref={host} className="sidebar-drag-snapshot" aria-hidden="true" inert style={{
     pointerEvents: "none", background: "var(--ct-bg)", borderRadius: 6, boxShadow: "var(--ct-shadow-md)",
   }} />;
 }

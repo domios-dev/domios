@@ -1,12 +1,11 @@
 import { useState, useEffect, useCallback, useId, useRef, useMemo, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { FolderInput, FolderPlus, Palette, PanelLeft, Search, Settings as SettingsIcon, SquarePlus, SquareTerminal, X } from "lucide-react";
+import { FolderPlus, Palette, PanelLeft, Search, Settings as SettingsIcon, SquarePlus, SquareTerminal, X } from "lucide-react";
 import { isMac } from "../../lib/keybindings";
 import { appShortcutBinding, type AppShortcutAction, type AppShortcutBindings } from "../../lib/appShortcuts";
 import { defaultSpawnProviderId, getAgentDescriptor } from "../../lib/agentDescriptorCache";
 import { AgentIcon } from "../AgentIcon";
 import { SECTION_ICONS } from "../Settings/sections";
-import { GENERAL_BRING_IN_SESSIONS_LABEL } from "../Terminal/generalExistingSessionsModel";
 import type { PaletteTabTarget } from "./paletteTabs";
 
 const Bell = SECTION_ICONS.notifications;
@@ -41,7 +40,6 @@ export function filterCommands(commands: readonly CommandItem[], query: string):
 interface CommandPaletteProps {
   commands: CommandItem[];
   disabled?: boolean;
-  onOpen?: () => void;
 }
 
 const ICON_SIZE = 16;
@@ -54,7 +52,6 @@ const ICONS = {
   theme: <Palette size={ICON_SIZE} />,
   bell: <Bell size={ICON_SIZE} />,
   goToTab: <SquareTerminal size={ICON_SIZE} />,
-  bringInSessions: <FolderInput size={ICON_SIZE} />,
 };
 
 // Helpers
@@ -72,15 +69,13 @@ function formatShortcut(shortcut: string): string {
 
 // Component
 
-export function CommandPalette({ commands, disabled = false, onOpen }: CommandPaletteProps) {
+export function CommandPalette({ commands, disabled = false }: CommandPaletteProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [animState, setAnimState] = useState<"entering" | "visible" | "exiting" | "hidden">("hidden");
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const onOpenRef = useRef(onOpen);
-  onOpenRef.current = onOpen;
   const listId = useId();
   const animTimeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -91,7 +86,6 @@ export function CommandPalette({ commands, disabled = false, onOpen }: CommandPa
   }, [query]);
 
   const doOpen = useCallback(() => {
-    onOpenRef.current?.();
     setQuery("");
     setSelectedIndex(0);
     setOpen(true);
@@ -460,8 +454,6 @@ interface CommandActions {
   spawnClaude: () => void;
   /** Absent while the surface it opens is hidden, so the palette never lists a dead command. */
   openNotifications?: () => void;
-  /** Present whenever local provider sessions exist and a local General tab is available. */
-  bringInSessions?: () => void;
 }
 
 interface CommandContext {
@@ -531,16 +523,6 @@ export function buildDefaultCommands(actions: CommandActions, context: CommandCo
       action: actions.spawnClaude,
     },
   ];
-  if (actions.bringInSessions) {
-    commands.push({
-      id: "bring-in-sessions",
-      label: GENERAL_BRING_IN_SESSIONS_LABEL,
-      keywords: "import existing sessions general workspaces teams",
-      icon: ICONS.bringInSessions,
-      section: "Agents",
-      action: actions.bringInSessions,
-    });
-  }
   if (actions.openNotifications) {
     commands.push({
       id: "notifications",
