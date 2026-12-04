@@ -97,7 +97,8 @@ export function AgentStateIndicator({
   // One fixed-width slot: still dots beside a resting label, moving dots while working, the clock while starting.
   // With nothing to say there is no label to keep in place, so the slot goes too.
   // A failed tab is not resting: nothing will run until the owner acts, so it keeps no activity slot either.
-  const restingWithoutLabel = (!animated && activity.kind !== "starting" && !status) || activity.kind === "failed";
+  // In the composer's dim strip, still dots beside "Last turn" read as busy, so a resting strip shows the label alone.
+  const restingWithoutLabel = (!animated && activity.kind !== "starting" && (!status || identityElsewhere)) || activity.kind === "failed";
   const dots = channelLoadingLabel
     ? <BusyState inline hideLabel label={channelLoadingLabel} phase="work" />
     : !showActivity || compacting || restingWithoutLabel ? null : (

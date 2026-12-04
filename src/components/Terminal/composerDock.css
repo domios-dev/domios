@@ -6,6 +6,9 @@
   --ct-composer-control-size: var(--ct-control-height);
   --ct-composer-card-border: 1px;
   --ct-composer-inner-inset: 0.25rem;
+  /* One left edge for the bottom stack: context header, status strip and message text. */
+  --ct-composer-stack-gutter: var(--ct-composer-gutter-x);
+  --ct-composer-text-inset: calc(var(--ct-composer-card-border) + 0.875rem);
   --ct-composer-inner-control-size: calc(var(--ct-composer-control-size) - 2 * var(--ct-composer-card-border) - 2 * var(--ct-composer-inner-inset));
 }
 @media (pointer: coarse), (max-width: 768px) {
@@ -204,6 +207,8 @@
 }
 .ct-composer-toolbar .ct-status-identity-wrap { align-items: center; font-size: 0.8125rem; color: var(--ct-muted-fg); }
 .ct-composer-toolbar button.ct-status-identity { border-color: transparent; background: transparent; }
+.ct-composer-toolbar .ct-status-identity__sep { display: none; }
+.ct-composer-toolbar .ct-status-identity__meta { margin-inline-start: 0.3em; color: color-mix(in srgb, var(--ct-muted-fg) 70%, transparent); }
 .ct-composer-toolbar button.ct-status-identity:hover,
 .ct-composer-toolbar button.ct-status-identity:focus-visible,
 .ct-composer-toolbar button.ct-status-identity[aria-expanded="true"] { background: color-mix(in srgb, var(--ct-hover) 70%, transparent); }
@@ -233,7 +238,11 @@
   transition: opacity var(--ct-duration-normal) var(--ct-ease-liquid-settle),
     transform var(--ct-duration-smooth) var(--ct-ease-hover-swell);
 }
-.ct-send-glyph--mic { color: var(--ct-fg); }
+.ct-send-glyph--mic { color: inherit; }
+.ct-composer-voice-bubble[data-send="false"]:not(.is-active):is(:hover, :focus-visible) {
+  --ct-voice-rest-bg: color-mix(in srgb, var(--ct-hover) 70%, transparent);
+  --ct-voice-rest-fg: var(--ct-fg);
+}
 .ct-send-glyph--send { color: var(--ct-on-accent); opacity: 0; transform: scale(0.6); }
 [data-send="true"] > .ct-send-bloom { clip-path: circle(72% at 50% 50%); }
 [data-send="true"] > .ct-send-glyph--mic { opacity: 0; transform: scale(0.8); }
@@ -242,11 +251,13 @@
   .ct-composer-dock, .ct-composer-card, .ct-send-bloom, .ct-send-glyph, .ct-chat-bottom-bar { transition: none; }
 }
 
-.ct-composer-readonly, .ct-composer-status { padding-inline: var(--ct-composer-gutter-x); }
+.ct-composer-readonly { padding-inline: var(--ct-composer-gutter-x); }
+.ct-composer-status { padding-inline: var(--ct-composer-stack-gutter); }
+.ct-chat-bottom-bar:has(.ct-composer-dock[data-composer-mode="docked"]) { --ct-composer-stack-gutter: 0.5rem; }
 /* The strip keeps one fixed thin height in every state, so a turn starting or ending never moves the transcript. */
 .ct-composer-status .ct-agent-row--strip {
   min-height: 1.5rem;
-  padding: 0 0.5rem;
+  padding: 0 0.5rem 0 var(--ct-composer-text-inset);
   margin-bottom: 0.25rem;
   border-bottom: 1px solid transparent;
 }
@@ -257,7 +268,7 @@
   transition: padding-inline-start var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle);
 }
 .ct-chat-bottom-bar:has(.ct-composer-issue[data-active="true"]) .ct-composer-status {
-  padding-inline-start: calc(var(--ct-composer-gutter-x) + 2rem);
+  padding-inline-start: calc(var(--ct-composer-stack-gutter) + 2rem);
 }
 .ct-composer-issue {
   opacity: 0;
@@ -278,9 +289,7 @@
   position: relative;
   margin: 0 max(0.5rem, calc((100% - var(--ct-chat-readable-width) - 2rem) / 2)) 0.5rem;
   padding-block: 0.5rem 0.375rem;
-  border-radius: calc(1.575rem * var(--ct-roundness, 1));
-  background-color: var(--ct-bg);
-  box-shadow: var(--ct-shadow-capsule);
+  /* No surface of its own: the composer card is the one box. */
   transition: margin var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle),
     padding var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle);
 }

@@ -456,12 +456,13 @@ function actionButtonStyle(
   bubblePose: { x: number; y: number; sx: number; sy: number },
 ): CSSProperties & { "--ct-liquid-base-transform": string } {
   const accent = voiceActive || mainIsSend || isLocked;
+  // At rest the mic is a ghost like the clock beside it; only Send (the bloom) and recording fill.
   return {
-    background: voiceActive || isLocked ? "var(--ct-accent)" : "var(--ct-surface, #161b22)",
+    background: voiceActive || isLocked ? "var(--ct-accent)" : "var(--ct-voice-rest-bg, transparent)",
     border: accent
       ? "1px solid color-mix(in srgb, var(--ct-on-accent, #fff) 22%, var(--ct-accent))"
-      : "1px solid var(--ct-border)",
-    color: accent ? accentFg : "var(--ct-fg, #c9d1d9)",
+      : "1px solid transparent",
+    color: accent ? accentFg : "var(--ct-voice-rest-fg, var(--ct-muted-fg, #8b949e))",
     height: voiceActive ? "5.5rem" : undefined,
     width: voiceActive ? "5.5rem" : undefined,
     "--ct-liquid-base-transform": voiceActive

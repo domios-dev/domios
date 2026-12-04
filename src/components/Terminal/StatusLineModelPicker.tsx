@@ -244,7 +244,13 @@ export function StatusLineModelPicker({
   const identity = account ? accountIdentity(account, providerName) : null;
   const accountTitle = identity ? `Account: ${identity}` : null;
   const avatar = account && <AccountAvatar account={account} other size={16} />;
-  const displayedLabel = tabMetaParts(confirmedModelName || providerName, tierLabel, selection.effort, selectionStatus).join(" · ");
+  const labelParts = tabMetaParts(confirmedModelName || providerName, tierLabel, selection.effort, selectionStatus);
+  const displayedLabel = labelParts.join(" · ");
+  // The name and its qualifiers stay separate spans so the composer can show "Name effort" with a quieter effort.
+  const labelText = labelParts.length < 2 ? displayedLabel : <>
+    <span className="ct-status-identity__name">{labelParts[0]}</span>
+    <span className="ct-status-identity__meta"><span className="ct-status-identity__sep"> · </span>{labelParts.slice(1).join(" · ")}</span>
+  </>;
   const harnessTitle = (tab ? runtimeAgentLabel(tab) : null) ?? runtimeAgentTooltip(runtimeIdentity) ?? providerName;
   const glyph = descriptor ? (
     <span aria-hidden="true" className="ct-status-identity__glyph" data-testid="status-harness-glyph" title={harnessTitle}>
@@ -260,7 +266,7 @@ export function StatusLineModelPicker({
       <span className="ct-status-identity-wrap">
         <span className="ct-status-identity ct-status-identity--static" title={[gate.interactive ? harnessTitle : gate.reason, visibleFallback?.detail, accountTitle].filter(Boolean).join("\n")}>
           {glyph}
-          <span className="ct-status-identity__text">{displayedLabel}</span>
+          <span className="ct-status-identity__text">{labelText}</span>
           {avatar}
         </span>
         {visibleFallback && (
@@ -286,7 +292,7 @@ export function StatusLineModelPicker({
         onClick={() => setOpen((value) => !value)}
       >
         {glyph}
-        <span className="ct-status-identity__text">{triggerLabel ?? displayedLabel}</span>
+        <span className="ct-status-identity__text">{triggerLabel ?? labelText}</span>
         {avatar}
         <ChevronDown size={12} strokeWidth={2.25} aria-hidden className="ct-status-identity__chevron" />
       </button>
