@@ -100,12 +100,19 @@ async fn run<R: AsyncRead + Unpin>(
         tokio::time::timeout(Duration::from_secs(15), readiness(&mut stdout, &launch))
             .await
             .map_err(|_| RuntimeFailure::Deadline)??;
-    let http = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(Policy::none())
-        .retry(reqwest::retry::never())
-        .connect_timeout(Duration::from_secs(5))
+    let builder = || {
+        reqwest::Client::builder()
+            .no_proxy()
+            .redirect(Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(5))
+    };
+    let http = builder()
         .read_timeout(Duration::from_secs(45))
+        .build()
+        .map_err(|_| failure("HTTP client unavailable"))?;
+    // Calls carry their own total deadline; a cold first prompt may send no byte for longer.
+    let calls = builder()
         .build()
         .map_err(|_| failure("HTTP client unavailable"))?;
     let endpoint = route_url(&launch.url, &launch.declaration.event_path, &Value::Null)?;
@@ -145,7 +152,7 @@ async fn run<R: AsyncRead + Unpin>(
             }
             message = messages.recv(), if requests.len() < REQUEST_LIMIT => {
                 let Some(message) = message else { return Err(RuntimeFailure::PipeEof); };
-                let (http, client, origin, declaration, password) = (http.clone(), client.clone(), launch.url.clone(), launch.declaration.clone(), launch.password.clone());
+                let (http, client, origin, declaration, password) = (calls.clone(), client.clone(), launch.url.clone(), launch.declaration.clone(), launch.password.clone());
                 let pending_requests = pending_requests.clone();
                 requests.spawn(async move { execute(&client, &http, &origin, &declaration, &password, &pending_requests, message).await });
             }
@@ -332,7 +339,7 @@ async fn execute(
         let mut request = http
             .request(method, url)
             .basic_auth(&declaration.username, Some(password))
-            .timeout(Duration::from_secs(30));
+            .timeout(call_timeout(write.turn_write.is_some()));
         if let Some(body) = call["params"].get("body") {
             request = request.json(body);
         }
@@ -355,15 +362,22 @@ async fn execute(
             return Ok(());
         }
     }
+    write.hand_off();
     let response = match http.execute(request).await {
         Ok(response) => response,
         Err(_) => {
-            let reason = failure("HTTP request outcome uncertain; replay refused");
-            write.finish(Err(reason.clone()));
-            return Err(reason);
+            return lost_after_handoff(
+                client,
+                &frame,
+                write,
+                failure("HTTP request outcome uncertain; replay refused"),
+            )
         }
     };
     let status = response.status();
+    if let Some(witness) = write.turn_write.as_ref().filter(|_| status.is_success()) {
+        witness.finish(Ok(()));
+    }
     if reply {
         finish_reply(write, status);
         return Ok(());
@@ -398,8 +412,7 @@ async fn execute(
             .and_then(|value| value.to_str().ok())
         {
             if value.len() > 4096 {
-                write.finish(Err(failure("HTTP header limit")));
-                return Err(failure("HTTP header limit"));
+                return lost_after_handoff(client, &frame, write, failure("HTTP header limit"));
             }
             headers.insert(name.clone(), json!(value.replace(password, "[redacted]")));
         }
@@ -407,15 +420,55 @@ async fn execute(
     let result = match read_response(response, headers, fields, password).await {
         Ok(RpcReply::Success { value }) => Ok(value),
         Ok(RpcReply::Error { error }) => Err(error),
-        Err(reason) => {
-            write.finish(Err(reason.clone()));
-            return Err(reason);
-        }
+        Err(reason) => return lost_after_handoff(client, &frame, write, reason),
     };
     write.finish(Ok(()));
     client.ingest(WireFrame::Response { id, result });
     Ok(())
 }
+
+fn call_timeout(turn: bool) -> Duration {
+    if turn {
+        super::admission::COLD_ADMISSION_BOUND
+    } else {
+        Duration::from_secs(30)
+    }
+}
+
+/// A transport failure after the request left the host. Once an own-session echo or a 2xx status
+/// admitted the turn, the late failure is a no-op: its reply settles without closing the runtime.
+fn lost_after_handoff(
+    client: &Client,
+    frame: &Value,
+    write: Write,
+    reason: RuntimeFailure,
+) -> Result<(), RuntimeFailure> {
+    let admitted = write
+        .turn_write
+        .as_ref()
+        .is_some_and(|witness| witness.written());
+    let id = frame
+        .get("id")
+        .and_then(|id| serde_json::from_value::<RpcId>(id.clone()).ok());
+    write.finish(Err(reason.clone()));
+    match id.filter(|_| admitted) {
+        Some(id) => {
+            log::debug!("[runtime-http] late reply lost after own-session evidence: {reason}");
+            client.ingest(WireFrame::Response {
+                id,
+                result: Err(RpcFailure {
+                    code: REPLY_LOST_AFTER_EVIDENCE,
+                    message: "Runtime reply lost after the prompt was admitted".into(),
+                    data: Some(json!({"kind":"reply_lost_after_evidence"})),
+                }),
+            });
+            Ok(())
+        }
+        None => Err(reason),
+    }
+}
+
+pub(in crate::service::agent_runtime) const REPLY_LOST_AFTER_EVIDENCE: i64 = -32011;
 
 fn response_fields(
     method: &reqwest::Method,
