@@ -1045,7 +1045,7 @@ fn expired_round_closes_its_tab_and_preserves_note() {
     service
         .plan_store
         .edit_plan_fixture(&id, NOW, |plan| {
-            plan.control_loop.running = Some(CuratorRun {
+            plan.control_loop.running = Some(codeterm_service_core::plan::CuratorRun {
                 number: 1,
                 tab_id: Some(tab.clone()),
                 started_at: NOW,
@@ -1054,7 +1054,7 @@ fn expired_round_closes_its_tab_and_preserves_note() {
             Ok(())
         })
         .unwrap();
-    service.reconcile_curator_for_test(&id, NOW + CURATOR_TIMEOUT_MS);
+    service.reconcile_curator_for_test(&id, NOW + codeterm_service_core::plan::CURATOR_TIMEOUT_MS);
     assert!(service.mux.read().get_tab(&tab).is_none());
     let plan = service.plan_store.get(&id).unwrap();
     assert!(plan.control_loop.running.is_none());
