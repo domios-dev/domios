@@ -291,6 +291,14 @@ pub enum AppAction {
         #[arg(long)]
         launch: bool,
     },
+    /// Permanently delete a local saved app, its running instances and data, when the user asks (owner or General; bundled apps are refused)
+    Delete {
+        /// Local saved Workspace App slug
+        slug: String,
+        /// Confirm the permanent deletion
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
     /// Export a saved, core, or bundled Workspace App to a portable .domapp archive
     Export {
         /// Workspace App slug to export
