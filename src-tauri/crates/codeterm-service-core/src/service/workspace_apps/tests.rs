@@ -577,8 +577,8 @@ fn exclusive_control_singleton_launch_bind_and_events() {
             },
             7686,
         )
-        .expect("one agent can control multiple running instances simultaneously");
-    assert_ne!(alpha_second.app_id, opened.app_id);
+        .expect("reopening a saved app reuses the tab's existing instance");
+    assert_eq!(alpha_second.app_id, opened.app_id);
     assert_ne!(alpha_second.app_id, second.app_id);
     assert_eq!(
         alpha_second.controller_tab_id.as_deref(),
