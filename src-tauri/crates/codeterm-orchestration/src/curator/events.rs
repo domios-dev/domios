@@ -44,6 +44,18 @@ impl CuratorEventsExt for ServiceContext {
                             .collect::<Vec<_>>()
                     }),
             );
+            let teams: Vec<String> = service
+                .mux
+                .read()
+                .all_tabs()
+                .filter(|tab| tab.role_profile.as_deref() == Some("curator"))
+                .filter_map(|tab| tab.team_id.clone())
+                .collect();
+            plans.extend(
+                teams
+                    .iter()
+                    .filter_map(|team| service.plan_store.plan_id_for_team(team)),
+            );
             let mut pending = plans.clone();
             loop {
                 if !pending.is_empty() {
@@ -167,6 +179,29 @@ impl CuratorEventsExt for ServiceContext {
             Err(error) => return Err(error),
         };
         let plan = read.metadata();
+        let orphans: Vec<String> = self
+            .mux
+            .read()
+            .all_tabs()
+            .filter(|tab| {
+                tab.role_profile.as_deref() == Some("curator")
+                    && tab.team_id == plan.team_id
+                    && tab.team_id.is_some()
+                    && !self
+                        .ext_or_init(super::recovery::PendingFinish::default)
+                        .0
+                        .lock()
+                        .contains(&tab.id)
+                    && super::recovery::is_orphan(plan.control_loop.running.as_ref(), &tab.id)
+            })
+            .map(|tab| tab.id.clone())
+            .collect();
+        for tab in orphans {
+            super::recovery::recover_pad(self, id, &tab, now)
+                .map_err(codeterm_service_core::service::plan::PlanError::Io)?;
+            super::recovery::close_orphan(self, id, &tab)
+                .map_err(codeterm_service_core::service::plan::PlanError::Io)?;
+        }
         #[cfg(test)]
         super::reconciliation::test_boundary::observe(self, id, true);
         if let Some(index) = self.try_ext::<CuratorTabs>() {

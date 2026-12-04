@@ -180,7 +180,7 @@ impl OrchestrationPort for OrchestrationPortImpl {
         now: u64,
     ) -> Result<Option<CronLaunch>, String> {
         let service = self.svc();
-        match service.prepare_curator_fire(job, now) {
+        match service.with_curator_plan_gate(&job.task, || service.prepare_curator_fire(job, now)) {
             Ok(Some((mirror, task))) => Ok(Some(CronLaunch {
                 provider: mirror.provider,
                 launch_profile: mirror.launch_profile,

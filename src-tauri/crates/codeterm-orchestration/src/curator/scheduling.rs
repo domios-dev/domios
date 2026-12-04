@@ -162,11 +162,21 @@ fn waits_for_orchestrator(reason: Option<CuratorFailure>) -> bool {
 }
 
 /// A Team holds one Curator seat; a live Curator tab blocks a new round until it leaves.
-fn curator_seat_occupied(service: &ServiceContext, team_id: &Option<String>) -> bool {
+pub(super) fn curator_seat_occupied(service: &ServiceContext, team_id: &Option<String>) -> bool {
+    let Some(plan_id) = team_id
+        .as_deref()
+        .and_then(|team| service.plan_store.plan_id_for_team(team))
+    else {
+        return false;
+    };
+    let Ok(plan) = service.plan_store.curator_authority_projection(&plan_id) else {
+        return true;
+    };
     service.mux.read().all_tabs().any(|tab| {
         &tab.team_id == team_id
             && tab.role_profile.as_deref() == Some("curator")
             && (tab.agent_type.is_some() || tab.agent_booting)
+            && !super::recovery::is_orphan(plan.running.as_ref(), &tab.id)
     })
 }
 
@@ -453,6 +463,13 @@ impl CuratorSchedulingExt for ServiceContext {
                                 self.wake_curator_schedule();
                             }
                         }
+                    }
+                }
+                if let Some(tab) = round.tab_id.as_deref() {
+                    let present = self.mux.read().get_tab(tab).is_some();
+                    if present {
+                        super::recovery::recover_pad(self, &plan.id, tab, now)?;
+                        super::recovery::close_orphan(self, &plan.id, tab)?;
                     }
                 }
                 self.journal_curator(&plan.id, &round);

@@ -926,3 +926,141 @@ fn orphan_sweep_keeps_live_curator() {
     assert!(cron.lock().get("orphan-job").is_none());
     assert!(cron.lock().get(&live_id).unwrap().protected);
 }
+#[test]
+fn restart_reaps_curator_orphan_and_preserves_its_note() {
+    let (fixture, id, _) = fixture(false);
+    let service = &fixture.service;
+    assert!(service.set_ext(CuratorTabs::default()).is_ok());
+    let team = service.plan_store.get(&id).unwrap().team_id.unwrap();
+    let tab = {
+        let mut mux = service.mux.write();
+        let workspace = mux.team_workspace(&team).unwrap();
+        let id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.team_id = Some(team.clone());
+        tab.role_profile = Some("curator".into());
+        tab.agent_type = Some("provider-neutral".into());
+        id
+    };
+    assert!(!super::super::scheduling::curator_seat_occupied(
+        service,
+        &Some(team.clone())
+    ));
+    let pad = service.ensure_agent_pad(&tab).unwrap();
+    std::fs::write(pad.path().join("note.md"), "unfinished retro").unwrap();
+    service.reconcile_curator_for_test(&id, NOW);
+    assert!(service.mux.read().get_tab(&tab).is_none());
+    let plan = service.plan_store.get(&id).unwrap();
+    let recovered: Vec<_> = plan
+        .strides
+        .iter()
+        .filter(|s| s.kind == "curator_recovery")
+        .collect();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].text, "unfinished retro");
+    assert!(!super::super::scheduling::curator_seat_occupied(
+        service,
+        &Some(team)
+    ));
+}
+
+#[test]
+fn finish_without_round_records_note_and_closes_authenticated_tab() {
+    let (fixture, id, _) = fixture(false);
+    let service = &fixture.service;
+    assert!(service.set_ext(CuratorTabs::default()).is_ok());
+    let team = service.plan_store.get(&id).unwrap().team_id.unwrap();
+    let tab = {
+        let mut mux = service.mux.write();
+        let workspace = mux.team_workspace(&team).unwrap();
+        let id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.team_id = Some(team.clone());
+        tab.role_profile = Some("curator".into());
+        tab.agent_type = Some("provider-neutral".into());
+        tab.agent_session_id = Some("session".into());
+        tab.session_binding_nonce = Some("nonce".into());
+        tab.reported_session_binding_nonce = Some("nonce".into());
+        id
+    };
+    let caller = AuthenticatedPlanCaller {
+        tab_id: Some(tab.clone()),
+        session_id: Some("session".into()),
+        binding_nonce: Some("nonce".into()),
+    };
+    let (round, pending) = service
+        .curator_finish_prepare(&caller, "malformed retro survives", 7200, NOW)
+        .unwrap();
+    assert_eq!(
+        round.reason,
+        "round was no longer active; retro recorded, tab closed"
+    );
+    service.reconcile_curator_for_test(&id, NOW);
+    assert!(service.mux.read().get_tab(&tab).is_some());
+    let (plan_id, tab_id, close) = pending.unwrap();
+    super::super::recovery::record_note(
+        service,
+        &plan_id,
+        &tab_id,
+        "malformed retro survives",
+        NOW,
+    )
+    .unwrap();
+    service
+        .curator_finish_close(&plan_id, &tab_id, close)
+        .unwrap();
+    assert!(service.mux.read().get_tab(&tab).is_none());
+    let plan = service.plan_store.get(&id).unwrap();
+    assert!(
+        plan.strides
+            .iter()
+            .filter(|s| s.kind == "curator_recovery" && s.text == "malformed retro survives")
+            .count()
+            == 1
+    );
+    assert!(!super::super::scheduling::curator_seat_occupied(
+        service,
+        &Some(team)
+    ));
+}
+
+#[test]
+fn expired_round_closes_its_tab_and_preserves_note() {
+    let (fixture, id, _) = fixture(false);
+    let service = &fixture.service;
+    assert!(service.set_ext(CuratorTabs::default()).is_ok());
+    let team = service.plan_store.get(&id).unwrap().team_id.unwrap();
+    let tab = {
+        let mut mux = service.mux.write();
+        let workspace = mux.team_workspace(&team).unwrap();
+        let tab_id = mux.create_tab(&workspace).unwrap();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.team_id = Some(team);
+        tab.role_profile = Some("curator".into());
+        tab.agent_type = Some("provider-neutral".into());
+        tab_id
+    };
+    let pad = service.ensure_agent_pad(&tab).unwrap();
+    std::fs::write(pad.path().join("note.md"), "deadline retro").unwrap();
+    service
+        .plan_store
+        .edit_plan_fixture(&id, NOW, |plan| {
+            plan.control_loop.running = Some(CuratorRun {
+                number: 1,
+                tab_id: Some(tab.clone()),
+                started_at: NOW,
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+    service.reconcile_curator_for_test(&id, NOW + CURATOR_TIMEOUT_MS);
+    assert!(service.mux.read().get_tab(&tab).is_none());
+    let plan = service.plan_store.get(&id).unwrap();
+    assert!(plan.control_loop.running.is_none());
+    assert_eq!(plan.control_loop.last_round.unwrap().reason, "deadline");
+    assert!(plan
+        .strides
+        .iter()
+        .any(|s| s.kind == "curator_recovery" && s.text == "deadline retro"));
+}
