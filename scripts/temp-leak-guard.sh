@@ -12,7 +12,7 @@ with_temp_leak_guard() {
   for entry in "$root"/*/ "$root"/.[!.]*/; do
     [ -d "$entry" ] || continue
     leaked=$((leaked + 1))
-    if [ "$leaked" -le 20 ]; then echo "temp-leak: $(basename "$entry")" >&2; fi
+    if [ "$leaked" -le 20 ]; then echo "temp-leak: $(basename "$entry")" >&2; find "$entry" -maxdepth 5 | sed -n '1,40s/^/temp-leak:   /p' >&2; fi
   done
   rm -rf "$root" 2>/dev/null || echo "temp-leak: could not remove $root" >&2
   if [ "$leaked" -gt 0 ]; then

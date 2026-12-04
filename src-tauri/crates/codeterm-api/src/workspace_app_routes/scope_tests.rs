@@ -25,8 +25,6 @@ use crate::test_support::app_state;
 const OWNER_TOKEN: &str = "owner-secret-token";
 
 struct ScopedHarness {
-    _fixture: ServiceFixture,
-    data_dir: tempfile::TempDir,
     state: AppState,
     ws_project: String,
     team_a: String,
@@ -37,6 +35,9 @@ struct ScopedHarness {
     tab_b1_token: String,
     tab_solo_token: String,
     owner_mesh_token: String,
+    // Dropped after state, which holds files open under data_dir.
+    _fixture: ServiceFixture,
+    data_dir: tempfile::TempDir,
 }
 
 fn setup_scoped() -> ScopedHarness {
