@@ -174,7 +174,39 @@ impl InputMode {
     }
 }
 
-pub fn encode_action_key(key: &str, windows: bool, win32: bool) -> Option<Vec<u8>> {
+/// Who consumes a Ctrl chord's character on the other side of ConPTY.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyReader {
+    /// A shell line editor, which looks the chord up by its base letter.
+    LineEditor,
+    /// A program reading characters, which expects the control character itself.
+    Program,
+}
+
+/// Re-encode a raw one-key control frame; ConPTY in win32 input mode needs a key event.
+pub fn encode_key_frame(
+    frame: &[u8],
+    windows: bool,
+    win32: bool,
+    reader: KeyReader,
+) -> Option<Vec<u8>> {
+    let key = match frame {
+        b"\x03" => "ctrl-c",
+        b"\x1b" => "esc",
+        _ => return None,
+    };
+    if !windows || !win32 {
+        return None;
+    }
+    encode_action_key(key, windows, win32, reader)
+}
+
+pub fn encode_action_key(
+    key: &str,
+    windows: bool,
+    win32: bool,
+    reader: KeyReader,
+) -> Option<Vec<u8>> {
     let bytes = action_key_bytes(key)?;
     if !windows || !win32 || key.chars().count() == 1 {
         return Some(bytes);
@@ -191,8 +223,11 @@ pub fn encode_action_key(key: &str, windows: bool, win32: bool) -> Option<Vec<u8
             } else {
                 u16::from(ctrl.as_bytes()[0].to_ascii_uppercase())
             },
-            // PSReadLine remaps control characters through the active keyboard layout.
-            u16::from(ctrl.as_bytes()[0]),
+            // PSReadLine remaps control characters by keyboard layout; others type a base letter.
+            u16::from(match reader {
+                KeyReader::LineEditor => ctrl.as_bytes()[0],
+                KeyReader::Program => bytes[0],
+            }),
             8,
         )
     } else {
