@@ -603,8 +603,10 @@
   gap: 10px;
   height: 36px;
   padding: 0 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--ct-fg) 9%, transparent);
-  background: var(--ct-surface, var(--ct-titlebar-bg, var(--ct-bg)));
+  border-bottom: 1px solid color-mix(in srgb, var(--ct-fg) 7%, transparent);
+  /* The app's header sits in the window chrome: the same ground as the titlebar, sidebar and the app's own
+     toolbar below it, not a separate tinted band. */
+  background: var(--ct-bg);
   flex-shrink: 0;
   overflow: hidden;
 }
