@@ -1,4 +1,5 @@
 import { formatEmbedActionMessage } from "@codeterm/chat-core";
+import type { EmbedAppScope } from "./chatEmbedResolver";
 
 export interface EmbedUserGestureIntent {
   shown: boolean;
@@ -26,6 +27,8 @@ export type EmbedOpenAppOutcome =
   | { ok: false; error: string; message: string; installHint?: string };
 
 export interface EmbedOpenAppRequest {
+  /** Overrides the chat's own scope when the object lives elsewhere. */
+  scope?: EmbedAppScope;
   slug: string;
   object: string;
   handle?: string;

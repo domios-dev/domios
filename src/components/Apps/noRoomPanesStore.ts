@@ -26,3 +26,9 @@ export function usePaneHiddenState(key: string): PaneHiddenState | null {
   const read = (): PaneHiddenState | null => paneHiddenState(workspaceAppWindowStore.get(), key, keys);
   return useSyncExternalStore(noRoomPanesStore.subscribe, read, read);
 }
+
+/** The hidden state every running app row shows. */
+export function usePaneHint(key: string): { state: PaneHiddenState | null; hint: string | undefined } {
+  const state = usePaneHiddenState(key);
+  return { state, hint: state === "hidden" ? "Pane hidden" : state ? "Pane hidden: no room" : undefined };
+}

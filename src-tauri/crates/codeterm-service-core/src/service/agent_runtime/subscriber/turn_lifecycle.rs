@@ -1,3 +1,4 @@
+use super::super::chat_markers::{self, Marker};
 use super::super::engine::{self, Session};
 use super::super::events::{self, RuntimeEvent};
 use crate::service::ServiceContext;
@@ -82,6 +83,7 @@ pub(super) fn prepare(
         thread_id,
         turn_id,
         state,
+        detail,
         ..
     } = event
     else {
@@ -117,6 +119,14 @@ pub(super) fn prepare(
         }
     } else if root {
         settle_tools(svc, session, turn_id.as_deref(), "interrupted", at);
+        // Only a turn seen running: a replayed past outcome must not mark the tail.
+        let running = current.is_some() && current == turn_id.as_deref();
+        if running && matches!(detail, Some(RuntimeTurnDetail::Interrupted)) {
+            let marker = Marker::Interrupted {
+                turn: turn_id.as_deref(),
+            };
+            chat_markers::append(svc, session, marker, at);
+        }
     }
     true
 }

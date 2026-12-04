@@ -179,6 +179,18 @@ function resolveOpenObject(view: AppEmbedSpec, params: Record<string, unknown>):
   return null;
 }
 
+/** The board a canvas board embed names; such an embed must run on that board's owner scope. */
+export function embedBoardId(appSlug: string, viewId: string, params: Record<string, unknown>): string | null {
+  const boardId = appSlug === "canvas" && viewId === "board" ? params.boardId : null;
+  return typeof boardId === "string" && boardId.trim() ? boardId.trim() : null;
+}
+
+function sameScope(a: EmbedAppScope | null | undefined, b: EmbedAppScope): boolean {
+  if (a?.kind === "tab") return b.kind === "tab" && a.tab_id === b.tab_id;
+  if (a?.kind === "team") return b.kind === "team" && a.team_id === b.team_id;
+  return a?.kind === "general" && b.kind === "general";
+}
+
 /**
  * Builds the isolated origin URL for a declared embed route, preserving any query params
  * declared on `route` and working identically locally and over Owner Mesh.
@@ -243,8 +255,10 @@ export function resolveChatEmbed(input: {
   cacheKey?: string;
   tabScope: EmbedTabScope;
   catalog: EmbedAppsCatalogSnapshot;
+  /** The only scope whose instance may serve this embed; `null` while the host is still looking it up. */
+  ownerScope?: EmbedAppScope | null;
 }): ResolvedChatEmbed {
-  const { appSlug, viewId, params, titleOverride, cacheKey, tabScope, catalog } = input;
+  const { appSlug, viewId, params, titleOverride, cacheKey, tabScope, catalog, ownerScope } = input;
   const readOnly = tabScope.readOnly === true;
   const fallbackSummary = formatHumanEmbedSummary(params);
   const defaultBounds = resolveEmbedHeightBounds(null);
@@ -254,7 +268,7 @@ export function resolveChatEmbed(input: {
   let bestActiveRank = 0;
   for (const inst of catalog.active) {
     if (inst.slug !== appSlug) continue;
-    const rank = scopeRank(inst.scope, tabScope);
+    const rank = ownerScope ? Number(sameScope(inst.scope, ownerScope)) : scopeRank(inst.scope, tabScope);
     if (rank > bestActiveRank) {
       bestActiveRank = rank;
       bestActive = inst;
@@ -265,15 +279,16 @@ export function resolveChatEmbed(input: {
   let bestSavedRank = 0;
   for (const saved of catalog.saved) {
     if (saved.slug !== appSlug) continue;
-    const rank = savedAppVisibilityRank(saved, tabScope);
+    // The owner scope may be another tab's, which this tab's visibility ranking would hide.
+    const rank = ownerScope ? 1 : savedAppVisibilityRank(saved, tabScope);
     if (rank > bestSavedRank) {
       bestSavedRank = rank;
       bestSaved = saved;
     }
   }
 
-  if (!bestActive && !bestSaved) {
-    if (!catalog.loaded) {
+  if (ownerScope === null || (!bestActive && !bestSaved)) {
+    if (ownerScope === null || !catalog.loaded) {
       return {
         status: "loading",
         appSlug,
@@ -342,7 +357,7 @@ export function resolveChatEmbed(input: {
       view,
       title,
       paramSummary,
-      launchScope: preferredLaunchScope(bestSaved!, tabScope),
+      launchScope: ownerScope ?? preferredLaunchScope(bestSaved!, tabScope),
       readOnly,
       bounds,
       openObject,

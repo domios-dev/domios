@@ -205,6 +205,9 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
 
   activeBoardIdRef.current = activeBoardId;
   revisionRef.current = revision;
+  // An embed names its board, which may live outside this instance's list.
+  const pinnedBoardRef = useRef<string | null>(null);
+  pinnedBoardRef.current = embedConfig.isEmbed ? embedConfig.boardId : null;
 
   useLayoutEffect(() => installCanvasAppPorts(() => activeBoardIdRef.current, fetchImpl), [fetchImpl]);
 
@@ -231,6 +234,7 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
       .then((list) => {
         if (controller.signal.aborted) return;
         setBoards(list);
+        if (pinnedBoardRef.current) return;
         setActiveBoardId((current) => {
           if (current && list.some((entry) => entry.id === current)) return current;
           return list[0]?.id ?? current;
@@ -249,6 +253,7 @@ export function CanvasApp({ fetchImpl = fetch, EventSourceCtor }: CanvasAppProps
       void listCanvasBoards(controller.signal, fetchImpl).then((list) => {
         if (controller.signal.aborted) return;
         setBoards(list);
+        if (pinnedBoardRef.current) return;
         setActiveBoardId((current) => current && list.some((entry) => entry.id === current) ? current : list[0]?.id ?? null);
         if (list.length === 0) {
           setBoard(null);

@@ -381,6 +381,20 @@ fn interrupt_pressed(
             }
         }
         drop(permit);
+        let ended = interrupted.is_ok() || (background && process.terminated());
+        if had_turn && ended && session.context.lock().epoch == target.epoch {
+            let root = target
+                .turns
+                .iter()
+                .find(|turn| turn.thread_id == target.thread);
+            let marker = super::super::chat_markers::Marker::Interrupted {
+                turn: root.map(|turn| turn.turn_id.as_str()),
+            };
+            let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
+            if super::super::chat_markers::append(svc, &session, marker, at) {
+                super::super::transcript::persist(&session).await;
+            }
+        }
         let outcome = if had_turn {
             InterruptOutcome::Stopped {
                 session_binding_nonce: target.nonce,

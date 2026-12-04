@@ -24,26 +24,17 @@ function loadTomlTheme(relativePath: string): ThemeConfig {
 
 describe("workspaceAppChromeModel", () => {
   describe("resolveHeaderAgentPart (title second part)", () => {
-    it("shows the connected agent in full, floating, and detached modes", () => {
-      expect(resolveHeaderAgentPart({ controllerLabel: "Lumiere", mode: "full" })).toEqual({
+    it("shows the connected agent", () => {
+      expect(resolveHeaderAgentPart({ controllerLabel: "  Lumiere  " })).toEqual({
         kind: "agent",
         label: "Lumiere",
-      });
-      expect(resolveHeaderAgentPart({ controllerLabel: "  Lumiere  ", mode: "floating" })).toEqual({
-        kind: "agent",
-        label: "Lumiere",
-      });
-      expect(resolveHeaderAgentPart({ controllerLabel: "Dante", mode: "detached" })).toEqual({
-        kind: "agent",
-        label: "Dante",
       });
     });
 
-    it("returns nothing when unbound (never workspace or project) or when docked", () => {
-      expect(resolveHeaderAgentPart({ controllerLabel: null, mode: "full" })).toEqual({ kind: "none" });
-      expect(resolveHeaderAgentPart({ controllerLabel: undefined, mode: "detached" })).toEqual({ kind: "none" });
-      expect(resolveHeaderAgentPart({ controllerLabel: "   ", mode: "floating" })).toEqual({ kind: "none" });
-      expect(resolveHeaderAgentPart({ controllerLabel: "Lumiere", mode: "docked" })).toEqual({ kind: "none" });
+    it("returns nothing when unbound (never workspace or project)", () => {
+      expect(resolveHeaderAgentPart({ controllerLabel: null })).toEqual({ kind: "none" });
+      expect(resolveHeaderAgentPart({ controllerLabel: undefined })).toEqual({ kind: "none" });
+      expect(resolveHeaderAgentPart({ controllerLabel: "   " })).toEqual({ kind: "none" });
     });
   });
 

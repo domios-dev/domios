@@ -751,3 +751,45 @@ fn delete_board_requires_owner_scope_or_owner() {
         .delete_board(svc, &CanvasCaller::Owner, "tab-delete", None)
         .unwrap();
 }
+
+#[tokio::test]
+async fn an_instance_cannot_reach_another_scopes_board_whatever_its_query_says() {
+    let env = setup_env();
+    let svc = env
+        .fixture
+        .service
+        .weak_self()
+        .upgrade()
+        .expect("live service arc");
+    svc.canvas_boards()
+        .create_board(
+            &svc,
+            &CanvasCaller::Owner,
+            CreateBoardRequest {
+                id: Some("tab-embed".into()),
+                scope: Some(AppScope::Tab {
+                    tab_id: env.tab_a1.clone(),
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let query = format!("board_scope=owner&scope=tab&tab_id={}", env.tab_a1);
+    for (method, path) in [
+        (Method::GET, "boards/tab-embed"),
+        (Method::GET, "boards/tab-embed/export"),
+        (Method::POST, "boards/tab-embed/ops"),
+    ] {
+        let resp = handle_app_api_request(
+            Arc::clone(&svc),
+            AppScope::General,
+            path,
+            Some(&query),
+            method,
+            HeaderMap::new(),
+            axum::body::Body::from(r#"{"expected_revision":0,"ops":[]}"#),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+}

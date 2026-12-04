@@ -18,6 +18,8 @@ import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
 import type { ApiConfig, AppConfig } from "../../lib/types";
 import { UI_TEXT } from "../shared/design";
 import { Loader } from "../shared/Loader";
+import { BusyState } from "../shared/BusyState";
+import { DeferredLoader } from "@codeterm/chat-ui/DeferredLoader";
 import { LiquidTabRail } from "../shared/LiquidTabRail";
 import "./memoryPanelChrome.css";
 import { memoryStatsSummary } from "./memoryStatsSummary";
@@ -137,10 +139,12 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
   );
 
   const [memStats, setMemStats] = useState<MemStats | null>(null);
+  const [statsFailed, setStatsFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
-    const load = () => fetchStats(api).then((s) => { if (active) setMemStats(s); }).catch(() => {});
+    setStatsFailed(false);
+    const load = () => fetchStats(api).then((s) => { if (active) setMemStats(s); }).catch(() => { if (active) setStatsFailed(true); });
     load();
     let unlisten: (() => void) | null = null;
     listen<{ op: string }>("mem-activity", (ev) => {
@@ -211,11 +215,10 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
         >
           <h1>Memory</h1>
           <span className="memory-panel-stats" data-testid="memory-stats-summary">
-            {memoryStatsSummary(
-              memStats ? memStats.total_entities + memStats.total_items : (snapshot.stats?.node_count ?? 0),
-              memStats ? memStats.total_relations : (snapshot.stats?.edge_count ?? 0),
-              memStats?.total_vectors ?? 0,
-            )}
+            {memStats
+              ? memoryStatsSummary(memStats.total_entities + memStats.total_items, memStats.total_relations, memStats.total_vectors)
+              : statsFailed ? "Stats unavailable"
+              : <DeferredLoader state="present" aria-busy="true"><BusyState inline label="Loading memory stats" phase="work" /></DeferredLoader>}
           </span>
 
           <div className="memory-panel-tabs">

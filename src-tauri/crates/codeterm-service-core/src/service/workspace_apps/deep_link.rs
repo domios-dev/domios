@@ -132,6 +132,20 @@ fn find_saved_app_by_slug(
     store::load_saved_app_by_slug(apps_paths.root(), slug, workspace_id).ok()
 }
 
+pub(super) fn emit_app_focus(svc: &ServiceContext, instance: &ActiveAppInstance) {
+    svc.ui.emit(
+        "workspace-app-open-link",
+        json!({
+            "delivery_id": "",
+            "app_id": instance.app_id,
+            "workspace_id": instance.workspace_id,
+            "slug": instance.slug,
+            "reused": true,
+            "instance": instance,
+        }),
+    );
+}
+
 fn new_delivery_id() -> String {
     let hex = uuid::Uuid::new_v4().simple().to_string();
     format!("lnk_{}", &hex[..12])

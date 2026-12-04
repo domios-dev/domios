@@ -13,6 +13,7 @@ use super::app_server::{
 use super::backend::{start_backend_for_app, ManagedBackend};
 use super::builtin_apps;
 use super::core_apps;
+use super::deep_link::emit_app_focus;
 use super::paths::AppsPaths;
 use super::plugin_apps;
 use super::scope;
@@ -50,6 +51,7 @@ pub(super) struct RegistryInner {
 #[derive(Default)]
 pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
+    launch_lock: Mutex<()>,
     ended_tab_scopes: Mutex<Vec<String>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
@@ -890,6 +892,7 @@ impl WorkspaceAppsRegistry {
                 "url is only supported when launching a native surface app".into(),
             ));
         }
+        let _launch_guard = self.launch_lock.lock();
         let apps_paths = AppsPaths::from_service(svc);
         let mut builtin_desc: Option<&'static builtin_apps::BuiltinAppDescriptor> = None;
         let (saved_dir, saved) = match builtin_apps::find_builtin_app_by_slug(svc, &req.slug) {
@@ -933,15 +936,15 @@ impl WorkspaceAppsRegistry {
                 if let Some(moved) =
                     self.reuse_or_move_singleton_builtin(svc, desc.id, &saved.slug, &target)
                 {
+                    emit_app_focus(svc, &moved);
                     return Ok(moved);
                 }
             }
         }
-        if saved.core {
-            if let Some(mut running) = self.running_instance(&saved.slug, &target.scope) {
-                refresh_controller_title(svc, &mut running);
-                return Ok(running);
-            }
+        if let Some(mut running) = self.running_instance(&saved.slug, &target.scope) {
+            refresh_controller_title(svc, &mut running);
+            emit_app_focus(svc, &running);
+            return Ok(running);
         }
         let backend_spec = saved
             .backend

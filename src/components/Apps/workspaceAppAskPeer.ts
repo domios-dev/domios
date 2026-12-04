@@ -1,7 +1,7 @@
 import { invoke } from "../../lib/bridge";
 import { isGeneralAgent } from "../../lib/roleKind";
 import type { MeshPeersResponse, MultiplexerState, Tab } from "../../lib/types";
-import { pairedPeerIdentity, projectPairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
+import { isPairedMainTab, pairedPeerIdentity, projectPairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { displayTitleForTab } from "../../store/multiplexer/tree";
 import { toWorkspaceAppAgentTab, type AppAskTabCandidate } from "./workspaceAppAskModel";
 
@@ -29,7 +29,7 @@ export function peerAskInventoryFromSnapshot(
   snapshot: MultiplexerState,
 ): PeerAskInventory {
   const agents = Object.values(snapshot.tabs).filter(isOwnAgentTab);
-  const main = projectPairedGeneral(peerId, snapshot).find(({ tab }) => isOwnAgentTab(tab))?.tab;
+  const main = projectPairedGeneral(peerId, snapshot).find(({ tab }) => isPairedMainTab(tab) && isOwnAgentTab(tab))?.tab;
   const general = agents.find((tab) => isGeneralAgent(tab)) ?? main;
   const candidate = (tab: Tab) => toWorkspaceAppAgentTab(tab, displayTitleForTab(tab));
   return {
