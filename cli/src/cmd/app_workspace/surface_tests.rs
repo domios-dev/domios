@@ -30,6 +30,7 @@ fn open_by_slug_dispatches_to_launch_with_optional_url() {
     assert_eq!(req.path, "/api/apps/launch");
     let body = req.body.unwrap();
     assert_eq!(body["slug"], "browser");
+    assert_eq!(body["reveal"], true);
     assert_eq!(body["url"], "https://example.com");
 
     let bare = parse_action(&["domios", "app", "open", "browser"]);
@@ -58,6 +59,7 @@ fn launch_supports_url_and_rejects_blank_url() {
     assert_eq!(req.path, "/api/apps/launch");
     let body = req.body.unwrap();
     assert_eq!(body["slug"], "browser");
+    assert!(body.get("reveal").is_none());
     assert_eq!(body["url"], "https://example.com/docs");
     assert_eq!(body["workspace_id"], "ws_1");
 

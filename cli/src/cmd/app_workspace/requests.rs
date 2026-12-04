@@ -152,6 +152,7 @@ fn build_launch_request(
     team: Option<&str>,
     tab: Option<&str>,
     workspace: Option<&str>,
+    reveal: bool,
 ) -> Result<AppRequest, CliError> {
     refuse_file_url(url)?;
     let trimmed_slug = slug.trim();
@@ -166,6 +167,9 @@ fn build_launch_request(
         "workspace_id": workspace,
         "slug": trimmed_slug,
     });
+    if reveal {
+        body["reveal"] = json!(true);
+    }
     if let Some(raw_url) = url {
         let trimmed_url = raw_url.trim();
         if trimmed_url.is_empty() {
@@ -269,6 +273,7 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
                     team.as_deref(),
                     tab.as_deref(),
                     workspace.as_deref(),
+                    true,
                 );
             }
             let title = title.as_deref().ok_or_else(|| {
@@ -384,6 +389,7 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
             team.as_deref(),
             tab.as_deref(),
             workspace.as_deref(),
+            false,
         ),
         AppAction::OpenLink {
             slug,

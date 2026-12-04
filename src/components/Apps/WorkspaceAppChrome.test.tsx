@@ -18,6 +18,7 @@ import {
   type NativeAppWindowsAdapter,
 } from "./workspaceAppNativeWindows";
 import { workspaceAppWindowStore } from "./workspaceAppWindowStore";
+import { appSurface } from "./surfaceWindowModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -331,6 +332,55 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
       dispatchPointer(window, "pointerup", { clientX: 500, clientY: 20 });
     });
     expect(surface.getAttribute("data-dragging")).toBeNull();
+  });
+
+  it("shows a newly registered app when a creating open event arrives", async () => {
+    let deliver: ((event: { payload: unknown }) => void) | undefined;
+    __setListenForTest(async (name, handler) => {
+      if (name === "workspace-app-open-link") deliver = (event) => handler(event as never);
+      return () => {};
+    });
+    __seedAllAppsForTest({ active: [], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [], saved: [] });
+    await act(async () => {
+      root.render(<WorkspaceAppHostLayer mainView="workspace" navigationReady workspaces={[makeWorkspace()]}
+        activeWorkspaceId="ws-1" tabs={{ "tab-lumiere": makeTab() }}
+        onActivateWorkspace={vi.fn()} onClearOverlays={vi.fn()}><div>Chat</div></WorkspaceAppHostLayer>);
+    });
+    const app = makeApp({ app_id: "new-canvas", slug: "canvas", title: "Canvas" });
+    expect(deliver).toBeDefined();
+    await act(async () => { deliver!({ payload: { delivery_id: "", app_id: app.app_id, instance: app } }); });
+    expect(workspaceAppsSelectionStore.get().activeAppId).toBe(app.app_id);
+    const surface = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${app.app_id}"]`);
+    expect(surface).not.toBeNull();
+    expect(surface?.closest<HTMLElement>('[style*="display: none"]')).toBeNull();
+  });
+
+  it("restores and displays a remembered pane on a CLI open event", async () => {
+    let deliver: ((event: { payload: unknown }) => void) | undefined;
+    __setListenForTest(async (name, handler) => {
+      if (name === "workspace-app-open-link") deliver = (event) => handler(event as never);
+      return () => {};
+    });
+    const old = makeApp({ app_id: "old-canvas", slug: "canvas", title: "Canvas" });
+    workspaceAppWindowStore.setActiveWorkspace("ws-1");
+    workspaceAppWindowStore.dockApp(old.app_id, "ws-1", "right", { viewport: { width: 1280, height: 800 } });
+    workspaceAppWindowStore.rememberIdentity(appSurface(old.app_id), "slug:canvas");
+    workspaceAppWindowStore.removeSurface(appSurface(old.app_id));
+    __seedAllAppsForTest({ active: [], saved: [] });
+    __seedWorkspaceAppsForTest("ws-1", { active: [], saved: [] });
+    await act(async () => {
+      root.render(<WorkspaceAppHostLayer mainView="workspace" navigationReady workspaces={[makeWorkspace()]}
+        activeWorkspaceId="ws-1" tabs={{ "tab-lumiere": makeTab() }}
+        onActivateWorkspace={vi.fn()} onClearOverlays={vi.fn()}><div>Chat</div></WorkspaceAppHostLayer>);
+    });
+    const app = makeApp({ app_id: "reopened-canvas", slug: "canvas", title: "Canvas" });
+    expect(deliver).toBeDefined();
+    await act(async () => { deliver!({ payload: { delivery_id: "", app_id: app.app_id, instance: app } }); });
+    expect(workspaceAppWindowStore.get().entries[app.app_id]?.mode).toBe("docked");
+    const surface = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${app.app_id}"]`);
+    expect(surface).not.toBeNull();
+    expect(surface?.closest<HTMLElement>('[style*="display: none"]')).toBeNull();
   });
 
   it("reveals a running main app when an agent reopens it from chat", async () => {
