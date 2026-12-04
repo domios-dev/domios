@@ -17,11 +17,13 @@
     header a.close:hover { background: #c42b1c; color: #fff; }
     .stage { position: relative; display: grid; place-items: center; padding: 2rem; }
     canvas { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--accent); pointer-events: none; }
-    main { position: relative; width: min(100%, 30rem); display: grid; justify-items: center; gap: 1rem; text-align: center; }
+    main { position: relative; width: min(100%, 34rem); display: grid; justify-items: center; gap: 1rem; text-align: center; }
     svg { width: 4.75rem; height: 4.75rem; color: var(--accent); }
     main[data-pulse] svg { animation: pulse 2.6s ease-in-out infinite; }
     h1 { margin: .5rem 0 0; font-size: 1.2rem; font-weight: 600; }
-    p { max-width: 28rem; margin: 0; color: var(--muted); font-size: .9rem; line-height: 1.6; }
+    /* Balanced lines: a sentence never leaves one word alone on its last line. */
+    h1 { text-wrap: balance; }
+    p { max-width: 32rem; margin: 0; color: var(--muted); font-size: .9rem; line-height: 1.6; text-wrap: balance; }
     .detail { max-width: 100%; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: 8px; color: inherit; font: .8rem/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; text-align: left; overflow-wrap: anywhere; user-select: text; }
     .detail[hidden] { display: none; }
     .retry { margin-top: .5rem; display: inline-flex; align-items: center; gap: .5rem; padding: .45rem .9rem; border: 1px solid var(--border); border-radius: 8px; color: #f0f6fc; text-decoration: none; font-size: .85rem; }

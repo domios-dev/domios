@@ -106,7 +106,7 @@ pub fn brand_fallback_page(kind: BrandFallback) -> String {
         BrandFallback::ServerUpdating => (
             "Reconnecting",
             "Reconnecting…",
-            "The server is being updated. This window reconnects as soon as it is back.",
+            "The server is being updated. This window reconnects on its own.",
             "status",
             " data-pulse",
             NATIVE_CHROME,
