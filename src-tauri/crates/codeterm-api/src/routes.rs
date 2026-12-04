@@ -689,6 +689,10 @@ pub(super) fn create_router_with_preview_admission(
             post(super::remote_team_routes::adopt_remote),
         )
         .route(
+            "/api/teams/{team_id}/members/release",
+            post(super::remote_team_routes::release),
+        )
+        .route(
             "/api/mesh/worker-transfer-info",
             post(mesh_routes::worker_transfer::mesh_worker_transfer_info),
         )

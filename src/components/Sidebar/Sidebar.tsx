@@ -85,6 +85,7 @@ import { openNewSessionPicker } from "../../lib/newSessionChoice";
 import { deskWorkspaceMembership, observedGeneralViewers } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { tabAttentionByTab } from "./tabAttention";
 import { readTabCloseBlueprints } from "../Automation/blueprintOwner";
+import { useRemoteMemberClose } from "./useRemoteMemberClose";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import {
   loadWorkspacesSectionExpanded,
@@ -493,12 +494,15 @@ export const Sidebar = memo(function Sidebar({
     }, 350);
   }, [closeTab]);
 
+  const memberClose = useRemoteMemberClose(useMemo(() => createNoticePublisher({ upsertToast }), [upsertToast]));
   const animatedCloseTab = useCallback((wsId: string, tabId: string, title?: string, ownerWorkspaceId?: string) => {
     void (async () => {
       let running: string[];
       try {
+        const gate = await memberClose.gate(state.tabs[tabId]);
+        if (gate === "handled") return;
         const resolvedOwner = ownerWorkspaceId ?? state.tabs[tabId]?.remote_workspace_id ?? findObservedTabOwnerWorkspaceId(tabId, peerWorkspaces, generals);
-        running = await readTabCloseBlueprints(wsId, tabId, resolvedOwner);
+        running = gate === "uninspected" ? [] : await readTabCloseBlueprints(wsId, tabId, resolvedOwner);
       } catch (error) {
         createNoticePublisher({ upsertToast })({ kind: "toast", tabId: tabId,
           workspaceId: wsId,
@@ -513,13 +517,13 @@ export const Sidebar = memo(function Sidebar({
       }
       performCloseTab(wsId, tabId);
     })();
-  }, [upsertToast, performCloseTab, state.tabs, peerWorkspaces, generals]);
+  }, [upsertToast, performCloseTab, state.tabs, peerWorkspaces, generals, memberClose.gate]);
 
   // An observed peer tab is closed on that peer, so it needs the peer online; attached rows keep the shared close path.
   const closeObservedTab = useCallback((wsId: string, tabId: string, title?: string, ownerWorkspaceId?: string) => {
     const remote = parseCompositeTabId(tabId);
     const eligibility = remote ? remotePeerActionEligibility(availabilityForPeer(remote.peerId)) : null;
-    if (remote && eligibility && !eligibility.allowed) {
+    if (remote && eligibility && !eligibility.allowed && !state.tabs[tabId]?.remote_team_member) {
       createNoticePublisher({ upsertToast })({
         kind: "toast",
         id: `tab-close-unavailable:${tabId}`,
@@ -532,7 +536,7 @@ export const Sidebar = memo(function Sidebar({
       return;
     }
     animatedCloseTab(wsId, tabId, title, ownerWorkspaceId);
-  }, [animatedCloseTab, availabilityForPeer, machineNameForPeer, upsertToast]);
+  }, [animatedCloseTab, availabilityForPeer, machineNameForPeer, upsertToast, state.tabs]);
 
   const requestTeamClose = useCallback(async (workspaceId: string, teamId: string) => {
     const workspace = state.workspaces.find((candidate) => candidate.id === workspaceId);
@@ -1159,6 +1163,7 @@ export const Sidebar = memo(function Sidebar({
           blueprints={pending.blueprints} teams={enriched.teams} warnings={pending.warnings}
           onCancel={remoteWorkspaceClose.cancel} onConfirm={() => { void confirmRemoteWorkspaceClose(); }} />;
       })()}
+      {memberClose.dialog}
       {pendingTabClose && (
         <BlueprintOwnerCloseDialog
           owner={pendingTabClose.title}

@@ -21,6 +21,7 @@ import {
 } from "./tree";
 import type { RemoteTransportAvailability, RemoteTransportChannel } from "../../lib/remoteTabTransportState";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
+import { remoteMemberStatuses } from "./remoteTabProjection";
 import { shareSnapshotState } from "./structuralShare";
 import { applyStatusDelta, type MuxStatusDelta } from "./statusDelta";
 
@@ -168,7 +169,7 @@ export function reducer(state: ExtendedState, action: Action): ExtendedState {
       for (const id of Object.keys(state.tabStatuses)) {
         if (state.tabs[id]?.remote_peer_id && !merged.tabs[id]) setRemoteStatus(id, null);
       }
-      for (const [id, status] of Object.entries(action.remoteStatuses ?? {})) {
+      for (const [id, status] of Object.entries({ ...remoteMemberStatuses(merged.tabs), ...action.remoteStatuses })) {
         const identity = parseCompositeTabId(id);
         const tab = merged.tabs[id];
         if (!identity || tab?.remote_peer_id !== identity.peerId || tab.remote_tab_id !== identity.remoteTabId) continue;

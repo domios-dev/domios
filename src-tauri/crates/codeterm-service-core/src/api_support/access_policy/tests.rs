@@ -51,6 +51,7 @@ fn local_only_paths_are_denied_at_every_peer_access_level() {
         "/api/dictation/opaque/cancel",
         "/api/agents/reparent",
         "/api/teams/team/adopt-remote",
+        "/api/teams/team/members/release",
         "/api/account/status",
         "/api/account/logout",
         "/api/cli/rpc",

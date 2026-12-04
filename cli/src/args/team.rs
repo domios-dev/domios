@@ -52,6 +52,13 @@ pub enum TeamAction {
         #[arg(long)]
         peer: Option<String>,
     },
+    /// Remove a remote member record from a Team without contacting its peer (Orchestrator only)
+    ReleaseMember {
+        /// Team ID
+        team_id: String,
+        /// Member as `team show` lists it: mesh:<peer>/<tab>, remote tab ID, or title
+        member: String,
+    },
     /// Attach the one optional Cartographer Manager to a Team
     AttachCartographer {
         /// Team ID

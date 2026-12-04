@@ -110,6 +110,9 @@ export type Tab = Pick<WireSnapshotTab, "id" | "pty_id" | "tab_type" | "title" |
   remote_peer_name?: string;
   remote_tab_id?: string;
   remote_team_id?: string;
+  /** Set by the daemon on a remote Team member row, with the peer's own status label. */
+  remote_team_member?: { tab_id: string };
+  status?: string;
   remote_workspace_id?: string | null;
   /** The peer's own PTY for a remote tab; `pty_id` stays the composite id this machine routes by. */
   remote_pty_id?: string | null;

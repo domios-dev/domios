@@ -41,6 +41,7 @@ pub(crate) fn start_background_tasks(
         let cfg = states.config.clone();
         let ui = service.ui.clone();
         let events = service.events.clone();
+        let roster = service.weak_self();
         codeterm_util::named_thread::spawn("mesh-health", move || {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -139,6 +140,10 @@ pub(crate) fn start_background_tasks(
                         }
                     }
                     last_sync_secs.retain(|id, _| paired_ids.contains(id));
+                    // Backstop for tabs closed on a peer while no client was listing them.
+                    if let Some(service) = roster.upgrade() {
+                        service.refresh_all_remote_team_members().await;
+                    }
                     if changed {
                         ui.emit("mesh-state-changed", serde_json::Value::Null);
                     }

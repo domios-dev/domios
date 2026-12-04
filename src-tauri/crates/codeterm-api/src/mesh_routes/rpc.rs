@@ -103,7 +103,7 @@ fn response_cache() -> &'static Mutex<ResponseCache> {
 }
 
 fn method_allowed(method: &str) -> bool {
-    if method == "team.adopt_agent" {
+    if matches!(method, "team.adopt_agent" | "team.release_member") {
         return false;
     }
     matches!(

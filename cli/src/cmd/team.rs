@@ -84,6 +84,11 @@ pub fn handle(client: &mut dyn RpcClient, json_output: bool, action: TeamAction)
                 .map_err(SocketCallError::Transport)
                 .and_then(|params| client.call_detailed("team.adopt_plan", Some(params)))
         }
+        TeamAction::ReleaseMember { team_id, member } => super::remote_team::call(
+            client,
+            "team.release_member",
+            json!({ "team_id": team_id, "member": member, "caller_tab_id": caller_tab_id }),
+        ),
         TeamAction::AdoptAgent {
             team_id,
             tab_id,

@@ -299,7 +299,8 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
                 if force {
                     path.push_str("?force=true");
                 }
-                handle_result(json, Ok(relay_tab_json(&peer, "POST", &path, None)));
+                let closed = relay_tab_json(&peer, "POST", &path, None);
+                handle_result(json, Ok(acknowledged_remote_close(closed, &remote_tab)));
                 return;
             }
             let mut params = close_tab_params(id, force);
@@ -946,6 +947,17 @@ fn tab_rpc(
 
 fn focus_tab(client: &mut dyn RpcClient, id: &str) -> Result<serde_json::Value, CliError> {
     tab_rpc(client, "tab.focus", serde_json::json!({ "tab_id": id }))
+}
+
+/// The relay exits on refusal or failure, so a returned body is an accepted close.
+fn acknowledged_remote_close(mut body: serde_json::Value, tab_id: &str) -> serde_json::Value {
+    if !body.is_object() {
+        body = serde_json::json!({ "tab_id": tab_id });
+    }
+    if body.get("ok").is_none() {
+        body["ok"] = serde_json::json!(true);
+    }
+    body
 }
 
 fn close_tab_params(id: &str, force: bool) -> serde_json::Value {
