@@ -531,6 +531,7 @@
   "src/components/Apps/WorkspaceApps.test.tsx",
   "src/components/Apps/workspaceAppAskModel.test.ts",
   "src/components/Apps/workspaceAppAskPeer.test.ts",
+  "src/components/Apps/detachedAppPeer.test.ts",
   "src/components/Apps/WorkspaceAppAreaAsk.test.tsx",
   "src/components/Apps/workspaceAppChromeModel.test.ts",
   "src/components/Apps/WorkspaceAppChrome.test.tsx",

@@ -15,6 +15,7 @@ import {
   WindowControls,
   type WindowFrameState,
 } from "../Titlebar/WindowControls";
+import { readDetachedAppPeer } from "./detachedAppPeer";
 import { WorkspaceAppView, type WorkspaceAppAgentTab } from "./WorkspaceAppView";
 import type { SurfaceHostTestHooks } from "./WorkspaceAppNativeSurfaceBody";
 import { findLocalGeneralAgentTab, toWorkspaceAppAgentTab } from "./workspaceAppAskModel";
@@ -66,7 +67,8 @@ export function DetachedAppWindow({
   surfaceTestHooks,
 }: DetachedAppWindowProps) {
   const { config } = useConfig(true);
-  const allAppsFeed = useAllApps(true);
+  const [peerId] = useState(() => readDetachedAppPeer(appId));
+  const allAppsFeed = useAllApps(true, peerId);
   const liveFrameState = useWindowFrameState();
   const [muxSnapshot, setMuxSnapshot] = useState<MuxStateSnapshot | null>(null);
   const [appOverride, setAppOverride] = useState<ActiveAppInstance | null>(null);
@@ -128,7 +130,10 @@ export function DetachedAppWindow({
 
   useEffect(() => {
     let cancelled = false;
-    void invoke<MuxStateSnapshot>("mux_get_state")
+    const read = peerId
+      ? invoke<MuxStateSnapshot>("mesh_peer_mux_state", { peerId })
+      : invoke<MuxStateSnapshot>("mux_get_state");
+    void read
       .then((snapshot) => {
         if (!cancelled && snapshot && typeof snapshot === "object") {
           setMuxSnapshot(snapshot);
@@ -140,7 +145,7 @@ export function DetachedAppWindow({
     return () => {
       cancelled = true;
     };
-  }, [appId]);
+  }, [appId, peerId]);
 
   const feedApp = useMemo(
     () => allAppsFeed.active.find((item) => item.app_id === appId) ?? null,
@@ -289,6 +294,7 @@ export function DetachedAppWindow({
       {app ? (
         <WorkspaceAppView
           app={app}
+          peerId={peerId}
           workspaceName={workspaceName}
           agentTabs={agentTabs}
           generalTab={generalTab}
