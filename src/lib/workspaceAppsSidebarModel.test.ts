@@ -152,6 +152,13 @@ describe("workspaceAppsSidebarModel", () => {
     expect(team1AfterStop.saved.map((app) => app.slug)).toEqual(["office"]);
   });
 
+  it("hides a General app while any agent holds it, and shows it again once it returns", () => {
+    const studio = makeSaved({ slug: "studio", scope: general, installed_scopes: [general] });
+    const heldByTeamAgent = makeActive({ app_id: "app-studio", slug: "studio", controller_tab_id: "tab-team-agent", scope: { kind: "tab", tab_id: "tab-team-agent" } });
+    expect(filterAppsForSidebarScope({ active: [heldByTeamAgent], saved: [studio], scope: general, scopeTabIds: new Set(["tab-main"]) }).saved).toEqual([]);
+    expect(filterAppsForSidebarScope({ active: [], saved: [studio], scope: general, scopeTabIds: new Set(["tab-main"]) }).saved.map((app) => app.slug)).toEqual(["studio"]);
+  });
+
   it("shows running-only for observed remote scopes and agent scopes, and installed+running for local General and Team", () => {
     const genSaved = makeSaved({ id: "s-gen", slug: "notes", scope: general, installed_scopes: [general] });
     const teamBundled = makeSaved({
