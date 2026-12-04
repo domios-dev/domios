@@ -20,6 +20,11 @@ impl Completions {
             .iter()
             .any(|(known_thread, known_turn)| known_thread == thread && known_turn == turn)
     }
+    pub fn latest_is(&self, thread: &str, turn: &str) -> bool {
+        self.turns
+            .back()
+            .is_some_and(|(known_thread, known_turn)| known_thread == thread && known_turn == turn)
+    }
     pub fn sequence(&self) -> u64 {
         self.sequence
     }

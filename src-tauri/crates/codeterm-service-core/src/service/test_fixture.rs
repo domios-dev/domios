@@ -167,9 +167,18 @@ pub struct RecordedAgentDeliveries {
     _boundary: super::agent_delivery_outbox::test_boundary::Boundary,
     pub texts: Arc<Mutex<Vec<String>>>,
     finished: Mutex<std::sync::mpsc::Receiver<()>>,
+    submitted: Mutex<std::sync::mpsc::Receiver<()>>,
 }
 
 impl RecordedAgentDeliveries {
+    /// For direct submissions, which never run an outbox flush.
+    pub fn wait_for_submit(&self) {
+        self.submitted
+            .lock()
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("agent submission arrives before the failure deadline");
+    }
+
     pub fn wait_for_flush(&self) {
         self.finished
             .lock()
@@ -268,11 +277,13 @@ impl ServiceFixture {
         let texts = Arc::new(Mutex::new(Vec::new()));
         let captured = Arc::clone(&texts);
         let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+        let (submitted_tx, submitted_rx) = std::sync::mpsc::channel();
         let boundary = super::agent_delivery_outbox::test_boundary::Boundary::install(
             tab_id,
             Arc::new(move |payload| {
                 let text = payload.transport.body().to_string();
                 captured.lock().push(text);
+                let _ = submitted_tx.send(());
                 Ok(())
             }),
             Arc::new(move || {
@@ -283,6 +294,7 @@ impl ServiceFixture {
             _boundary: boundary,
             texts,
             finished: Mutex::new(finished_rx),
+            submitted: Mutex::new(submitted_rx),
         }
     }
 

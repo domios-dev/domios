@@ -165,6 +165,8 @@ async fn publish_with_origin(
         }
         events::observe(&mut session.context.lock(), &runtime);
         super::super::projections::observe_rate_limit_reset(svc, session, &runtime, at);
+        // Reads the turn before anything below records its completion.
+        let stall = super::super::parent_push::candidate(svc, session, &runtime);
         let retry = super::super::capacity_retry::observe(svc, session, &runtime, at).await;
         super::super::controls::observe_event(session, &runtime);
         let send_id = match &runtime {
@@ -265,6 +267,9 @@ async fn publish_with_origin(
             }
         }
         apply(svc, session, epoch, at, runtime, live);
+        if let Some(stall) = stall {
+            super::super::parent_push::dispatch(svc, session, stall);
+        }
         if let Some((thread, turn, suggestable)) = completed_turn {
             if session.completions.lock().contains(&thread, &turn) {
                 run_completed = true;
