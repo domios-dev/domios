@@ -711,9 +711,20 @@ fn bundled_protection_install_uninstall_and_global_catalog_with_legacy_manifests
         }]
     );
 
-    // Deleting standalone app succeeds cleanly.
+    // A non-General agent is refused.
+    assert!(matches!(
+        apps.delete_saved(&s.fixture.service, Some(&s.tab_b1), None, "standalone-tool"),
+        Err(WorkspaceAppError::OwnerOnly(_))
+    ));
+
+    // Deleting a local app succeeds and leaves no data behind.
+    let data = super::paths::AppsPaths::at(&s.fixture.service.agent_pad_data_dir)
+        .apps_data_root()
+        .join("standalone-tool");
+    std::fs::create_dir_all(&data).unwrap();
     apps.delete_saved(&s.fixture.service, None, None, "standalone-tool")
         .expect("delete standalone saved app");
+    assert!(!data.exists());
     let after = apps
         .list(&s.fixture.service, &ListAppsFilter::default())
         .unwrap();

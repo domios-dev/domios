@@ -520,6 +520,7 @@ pub(super) fn human_lines(action: &AppAction, value: &Value) -> Vec<String> {
             );
             lines
         }
+        AppAction::Delete { slug, .. } => vec![format!("Deleted {slug}")],
         AppAction::Close { app_id } => {
             let id = str_field(value, "app_id").unwrap_or(app_id);
             vec![format!("Closed {id}")]

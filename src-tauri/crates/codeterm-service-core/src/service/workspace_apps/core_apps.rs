@@ -355,7 +355,7 @@ pub fn forbid_protected_mutation(
             )
         } else {
             format!(
-                "Cannot {verb} an app bundled with installed plugin '{}'",
+                "Cannot {verb} an app bundled with installed plugin '{}'; to customize it, fork it with `domios app fork {slug}`.",
                 desc.plugin_display_name
             )
         };

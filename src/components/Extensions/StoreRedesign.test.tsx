@@ -717,7 +717,7 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
     );
 
     // Bundled app hides Remove and shows clear muted protection note.
-    assert(view.host.querySelector('[data-testid="store-app-remove"]') === null, "Remove must be hidden on bundled_by_team app");
+    assert(view.host.querySelector('[data-testid="store-app-delete"]') === null, "Remove must be hidden on bundled_by_team app");
     const note = view.host.querySelector('[data-testid="store-sheet-note"]')?.textContent ?? "";
     assert(
       note.includes("Bundled with Atlas — cannot be removed separately."),
@@ -762,17 +762,17 @@ test("Apps tab renders flat grid, aggregates multi-instance apps, protects bundl
     const unbundledCard = view.host.querySelector<HTMLElement>('[data-testid="store-app-card"][data-app-id="saved_synth"]');
     assert(unbundledCard?.querySelector('[data-testid="store-app-origin"]') === null, "a plain saved app has no origin caption");
     await act(async () => unbundledCard!.click());
-    const removeBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-app-remove"]');
+    const removeBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-app-delete"]');
     assert(removeBtn, "Remove should appear at bottom of Overview on non-bundled app");
     await act(async () => removeBtn.click());
     assert(
       !view.fetchCalls.some((call) => call.method === "DELETE" && call.url.includes("beat-synth")),
       "clicking Remove alone must NOT delete before confirmation",
     );
-    const confirmDialog = document.querySelector('[data-testid="store-app-remove-confirm"]');
-    assert(confirmDialog && confirmDialog.textContent?.includes("Remove Beat Synth Studio?"), "ConfirmDialog asks before deleting app");
+    const confirmDialog = document.querySelector('[data-testid="store-app-delete-confirm"]');
+    assert(confirmDialog && confirmDialog.textContent?.includes("Delete Beat Synth Studio?"), "ConfirmDialog asks before deleting app");
     await act(async () => {
-      confirmDialog.querySelector<HTMLButtonElement>('[data-testid="store-app-remove-confirm-confirm"]')?.click();
+      confirmDialog.querySelector<HTMLButtonElement>('[data-testid="store-app-delete-confirm-confirm"]')?.click();
     });
     await flush();
     assert(
@@ -1058,7 +1058,7 @@ test("plugin-bundled app named like its plugin has no caption, hides Remove with
     assert(card.querySelector('[data-testid="store-app-origin"]') === null, "a source named like the app adds no caption");
 
     await act(async () => card.click());
-    const removeBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-app-remove"]');
+    const removeBtn = view.host.querySelector<HTMLButtonElement>('[data-testid="store-app-delete"]');
     assert(removeBtn === null, "Remove button must be hidden for plugin-bundled apps");
     const sheetText = view.host.textContent ?? "";
     assert(
@@ -1117,7 +1117,7 @@ test("core app shows Core badge, hides Remove with fork note, and launches into 
     assert(card.querySelector('[data-testid="store-app-core-badge"]')?.textContent === "Core", "Core badge missing");
 
     await act(async () => card.click());
-    assert(view.host.querySelector('[data-testid="store-app-remove"]') === null, "Remove button must be hidden for core apps");
+    assert(view.host.querySelector('[data-testid="store-app-delete"]') === null, "Remove button must be hidden for core apps");
     assert(
       (view.host.textContent ?? "").includes("domios app fork"),
       "Detail sheet footer note should point to domios app fork",

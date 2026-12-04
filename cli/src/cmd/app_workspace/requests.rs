@@ -686,6 +686,11 @@ pub(super) fn build_request(action: &AppAction, cwd: &Path) -> Result<AppRequest
             path: format!("/api/apps/saved/{}/embeds", urlencoding::encode(slug)),
             body: None,
         }),
+        AppAction::Delete { slug, .. } => Ok(AppRequest {
+            method: "DELETE",
+            path: format!("/api/apps/saved/{}", urlencoding::encode(slug)),
+            body: None,
+        }),
         AppAction::Close { app_id } => Ok(AppRequest {
             method: "DELETE",
             path: format!("/api/apps/{}", urlencoding::encode(app_id)),
