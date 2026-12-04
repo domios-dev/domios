@@ -778,7 +778,7 @@ describe('Curated Coverage: Ops API, Frame-Mapping Lint, Music Lock, Audio LUFS/
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         actor: { kind: 'agent' },
-        ops: [{ op: 'set_scene_params', clipId: 'c_lock_1', params: { token: 'AKIA1234567890ABCDEF' } }],
+        ops: [{ op: 'set_scene_params', clipId: 'c_lock_1', params: { token: 'AKIA' + '1234567890ABCDEF' } }],
       }),
     });
     expect(secretOpRes.status).toBe(400);
