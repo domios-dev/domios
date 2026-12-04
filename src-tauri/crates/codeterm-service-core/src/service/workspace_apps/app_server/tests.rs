@@ -87,6 +87,8 @@ async fn crashed_backend_returns_502_on_mount_and_backend_mode_with_error_detail
         "dir-app" => Some(AppServerTarget::Dir {
             root: root.clone(),
             entry: "index.html".into(),
+            core_backend: None,
+            scope: AppScope::General,
             backend: Some(BackendProxyTarget::Unavailable {
                 mount: "/api".into(),
                 error: Some("Fatal: database exploded".into()),
