@@ -232,8 +232,9 @@ function inputFiles() {
     .sort();
 }
 
-function inputFingerprint(include = () => true) {
-  const listed = inputFiles().filter(include);
+// DEV serves src/ and public/ live through Vite, so frontend edits never make a native build stale.
+function inputFingerprint() {
+  const listed = inputFiles().filter((file) => changeKind(file) !== "frontend");
   if (listed.length === 0) throw new Error("no build inputs were found");
   const hash = sha256();
   for (const path of listed) {
@@ -372,9 +373,7 @@ function checkProvenance(options, serverReload = false) {
   validateArtifact(data.artifacts.resources, paths.resources, "runtime-resources", "resources");
   if (serverReload) {
     const plan = reloadPlan(reload?.inputs, inputSnapshot(repo, inputFiles()), reload?.cliRoots ?? []);
-    // Frontend edits hot-reload on their own, so they never invalidate a server swap in flight.
-    const serverInputs = inputFingerprint((file) => changeKind(file) !== "frontend");
-    console.log(`${plan.cli ? 'cli' : 'server'}:${serverInputs}`);
+    console.log(`${plan.cli ? 'cli' : 'server'}:${fingerprint}`);
   } else console.log(`[dev-provenance] matched ${record} at ${data.buildSha}`);
 }
 
