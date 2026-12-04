@@ -1115,6 +1115,13 @@ fn executor_close_releases_binding_when_plan_disappears_during_termination() {
 #[test]
 fn absent_unacknowledged_respawn_source_can_be_replaced() {
     let (fixture, mut draft) = fixture();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&draft.source_attempt.executor_tab_id)
+        .unwrap()
+        .task_binding = None;
     draft.source_attempt.acknowledged_at = None;
     draft.source_attempt.executor_tab_id = "never-created".into();
     assert!(fixture
