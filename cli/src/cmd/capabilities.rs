@@ -168,7 +168,9 @@ fn render_apps(value: &Value) -> String {
             .and_then(|v| {
                 let orig = v.get("slug").and_then(Value::as_str)?;
                 let rev = v.get("revision").and_then(Value::as_u64).unwrap_or(1);
-                Some(format!("{orig}@r{rev}"))
+                let moved = v.get("upstream_updated").and_then(Value::as_bool) == Some(true);
+                let note = if moved { " (upstream updated)" } else { "" };
+                Some(format!("{orig}@r{rev}{note}"))
             });
         let default_launch = format!("domios app launch {slug} --scope team|general|tab");
         let launch = app
