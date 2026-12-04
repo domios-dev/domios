@@ -241,20 +241,15 @@ configured compile-time project values, rebuilding mesh and server consumers.
 Firebase keys remain scoped to server compilation; release configuration and
 the entitlement verification policy retain their existing behavior.
 
-Local `dev` and `dev-server` read build secrets from the main checkout's ignored
-`.env`, resolved through Git's common directory. Lanes read that same local file;
-never copy it into a lane, CI job, archive or artifact. Values remain private to
-the launcher until their existing compiler phase needs them. Release and CI keep
-their existing secure sources and never load this file.
+**A local DEV build needs no keys.** Without `.env` or any key, `dev` builds
+local-only: no cloud sign-in, no remote cache. A clean machine just runs `dev`.
 
-Run `./build.sh dev-env` once to create it from the configured vault, and rerun
-after rotating a build key. The operation preserves unrelated entries, atomically
-updates the build entries, refuses CI or a Git-tracked path, and limits access to
-the current user (mode 0600 on Unix, protected user-only ACL on Windows). It prints
-key names only. Verify exclusion with `git check-ignore .env` in the main
-checkout. Every key is optional: without `.env` or a key, `dev` builds local-only
-(no cloud sign-in, no remote cache), so a clean machine needs no keys.
-The keys are `DOMIOS_FIREBASE_API_KEY`, `DOMIOS_FIREBASE_PROJECT_ID`,
+Optional keys live in the main checkout's ignored `.env` (resolved through Git's
+common directory; lanes read the same file; never copy it into a lane, CI job,
+archive or artifact). Release and CI use their own secret sources and never load
+it. `./build.sh dev-env` fills it from the vault (rerun after rotating a key): it
+keeps unrelated entries, refuses CI or a Git-tracked path, restricts access to the
+current user, and prints key names only. The optional keys are `DOMIOS_FIREBASE_API_KEY`, `DOMIOS_FIREBASE_PROJECT_ID`,
 `DOMIOS_FIREBASE_APP_ID`, `DOMIOS_ACCOUNT_REDEEM_URL`, `DOMIOS_QA_PROJECT_ID`,
 `DOMIOS_QA_FIREBASE_API_KEY`, `DOMIOS_QA_FIREBASE_APP_ID`,
 `DOMIOS_BILLING_FUNCTIONS_URL`, `DOMIOS_SCCACHE_S3_ACCESS_KEY`,
