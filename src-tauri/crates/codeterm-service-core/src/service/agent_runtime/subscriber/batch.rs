@@ -173,6 +173,9 @@ pub(super) async fn handle(
         return Step::Break;
     };
     let mut context = session.context.lock().clone();
+    if let Some(capability) = adapter.agent_runtime() {
+        super::super::limit_message::attach(&mut context, &capability);
+    }
     if adapter
         .agent_runtime()
         .is_some_and(|cap| !cap.turn_scoped_requests.is_empty())

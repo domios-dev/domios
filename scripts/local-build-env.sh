@@ -18,9 +18,9 @@ ct_load_local_build_env() {
 
 ct_local_build_env_value() {
   local variable="CT_LOCAL_BUILD_ENV_$1"
+  # An absent key is normal for local builds; callers fall back to local-only behaviour.
   if [ "${CT_LOCAL_BUILD_ENV_LOADED:-0}" != 1 ] || [ -z "${!variable:-}" ]; then
-    printf 'Missing local build key %s; run ./build.sh dev-env once\n' "$1" >&2
-    return 2
+    return 1
   fi
   printf '%s' "${!variable}"
 }

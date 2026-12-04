@@ -5,7 +5,7 @@ import { classifyAttachmentPaths, useWebFileDrop } from "./composerFiles";
 import type { InlineAttachment, InlineAttachmentSink } from "./useComposerCapsules";
 import { useAttachmentUploads } from "./useAttachmentUploads";
 import { needsAsyncClipboardImageRead } from "./composerAttachmentPlan";
-import { clipboardFileName, extractTransferFiles } from "./composerTransferModel";
+import { clipboardFileName, extractTransferFiles, unreadablePaste } from "./composerTransferModel";
 
 const IMAGE_EXT: Record<string, string> = {
   "image/png": "png",
@@ -127,7 +127,11 @@ export function useAttachments({
       await Promise.all(files.map((file, index) => upload(file, names[index])));
       return;
     }
-    if (IS_WEB) return;
+    if (IS_WEB) {
+      const refusal = cd ? unreadablePaste(cd) : null;
+      if (refusal) onError(refusal);
+      return;
+    }
 
     const image = needsAsyncClipboardImageRead(Array.from(cd?.types ?? []), false)
       ? await readClipboardImage(null)

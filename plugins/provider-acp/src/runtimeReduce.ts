@@ -3,6 +3,7 @@ import { object, text, reduceTool, validToolCallId, fileUriToPath } from "./runt
 import { planRow, contextUsage, usageFromPayload } from "./runtimeReducePlan";
 import { parseStatusLineQuota } from "./limits";
 import { methods } from "./runtimeProtocol";
+import { classifyLimitMessage, type LimitMessageContract } from "./runtimeQuota";
 import { commands, sessionSettings } from "./runtimeControls";
 import { copyAccounting, clearEntries, putEntry, removeEntry, mapBytes, mapKeys, utf8Length } from "./runtimeReduceAccounting";
 import { evictedMayInclude, recordEvicted } from "./runtimeReduceSeen";
@@ -16,6 +17,7 @@ const OFFSET_BUDGET=16384;
 const TOOL_ROW_BUDGET=32768;
 interface StreamState {
   epoch:number; nonce:string; sessionId:string; replay:number; prompt:number;
+  finalAssistant?:string;
   turn:number; ordinal:number; seq:number; chunk?:TextCursor & {kind:string; id:string}; turnUsage?:TokenUsage;
   items:Record<string,ChatMsg>; offsetById:Record<string,TextCursor>; warnings:Record<string,number>; controls:Record<string,JsonValue>;
   evidenced:string[]; compacted:string[]; seenItems:string[]; evictedMessages?:string; lastTitle?:string; loading:boolean; settled:boolean; started:boolean;
@@ -150,9 +152,9 @@ function initial(ctx:RuntimeContext, raw:JsonValue, cursor:StreamCursor):StreamS
     evidenced:[...state.evidenced],compacted:[...state.compacted],seenItems:[...state.seenItems],...(state.chunk ? {chunk:{...state.chunk}} : {}),...(state.turnUsage ? {turnUsage:{...state.turnUsage}} : {})};
   copyAccounting(state,copy);
   if (copy.replay !== cursor.replay) {
-    copy.replay=cursor.replay;copy.turn=1;copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;copy.settled=false;copy.started=false;
+    copy.replay=cursor.replay;copy.turn=1;copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
   } else if (copy.prompt !== cursor.prompt) {
-    copy.turn=Math.max(copy.turn+1,cursor.prompt);copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;copy.settled=false;copy.started=false;
+    copy.turn=Math.max(copy.turn+1,cursor.prompt);copy.ordinal=0;copy.seenItems=[];clearEntries(copy,"offsetById");delete copy.evictedMessages;delete copy.chunk;delete copy.turnUsage;delete copy.finalAssistant;copy.settled=false;copy.started=false;
   }
   copy.prompt=cursor.prompt;copy.loading=cursor.loading;
   return copy;
@@ -260,10 +262,11 @@ export function settleStream(
   raw:JsonValue,
   reason:string,
   apiError?:{content:string; toolInput:JsonValue},
+  nowMs?:number,
 ):RuntimeReduction {
   const source=object(raw);
   if (!ctx.threadId) return {state:raw,events:[]};
-  const detail=reason === "cancelled" ? {detail:"interrupted" as const} : reason === "failed" ? {detail:"failed" as const} : {};
+  let detail=reason === "cancelled" ? {detail:"interrupted" as const} : reason === "failed" ? {detail:"failed" as const} : {};
   if (source.sessionId !== ctx.threadId || source.epoch !== ctx.epoch || source.nonce !== ctx.bindingNonce)
     return {state:raw,events:[{kind:"turnState",threadId:ctx.threadId,state:"idle",...detail}]};
   const state=source as unknown as StreamState;
@@ -276,6 +279,14 @@ export function settleStream(
   for (const row of Object.values(next.items)) if (row.toolStatus === "running")
     emit(next,events,{id:row.id,seq:row.seq,type:row.type,content:"",...(row.toolId ? {toolId:row.toolId} : {}),toolStatus:"interrupted",toolInterrupted:true},true);
   const turnId=`${state.sessionId}:turn:${state.turn}`;
+  const contract=object(ctx.providerSettings).limitMessage as unknown as LimitMessageContract | undefined;
+  const signal=reason === "end_turn" && typeof next.finalAssistant === "string"
+    ? classifyLimitMessage(next.finalAssistant,contract,nowMs) : null;
+  delete next.finalAssistant;
+  if (!apiError && signal) {
+    apiError={content:state.finalAssistant ?? "Rate limit reached",toolInput:signal as unknown as JsonValue};
+    detail={detail:"failed"};
+  }
   if (apiError) {
     emit(next,events,{
       id:`${turnId}:error`,
@@ -377,6 +388,7 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
         } else if (kind === "agent_message_chunk" && content.type === "image") {
           const image=inlineImage(content.mimeType,content.data);
           if (image) {
+            delete state.finalAssistant;
             closeChunk(ctx,state,events);
             emitImage(state,events,image,admitImage);
             if (!cursor.unattributed && !state.loading && !state.started)
@@ -394,6 +406,7 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
           const resource=object(content.resource);
           const image=inlineImage(resource.mimeType,resource.blob);
           if (image) {
+            delete state.finalAssistant;
             closeChunk(ctx,state,events);
             emitImage(state,events,image,admitImage);
             continue;
@@ -416,6 +429,7 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
         const explicit=messageId ? `${kind}:${messageId}` : undefined;
         const base=explicit ? `${state.sessionId}:turn:${state.turn}:message:${explicit}` : undefined;
         if (!state.chunk || state.chunk.kind !== kind || base && state.chunk.id !== (state.offsetById[base]?.row ?? base)) {
+          delete state.finalAssistant;
           closeChunk(ctx,state,events);
           if (kind === "user_message_chunk" && state.loading && state.ordinal > 0) {
             // Message identities embed the turn, so a replayed turn's offsets can never match again.
@@ -430,6 +444,10 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
           state.chunk={kind,id,offset:known?.offset ?? 0,chars:known?.chars ?? 0,...(known?.echo ? {echo:known.echo} : {})};
         }
         const chunk=state.chunk;
+        if (kind === "agent_message_chunk" && !state.loading && !cursor.unattributed && object(ctx.providerSettings).limitMessage) {
+          const previous=state.finalAssistant ?? "";
+          state.finalAssistant=previous.length + chunkText.length <= 8192 ? previous+chunkText : "\u0000";
+        }
         if (kind === "user_message_chunk" && !state.loading) {
           const claim=ctx.claimedSends.find(claim=>claim.threadId === ctx.threadId && !state.evidenced.includes(claim.sendId)
             && claim.input.attachments.length === 0 && (chunk.chars === 0 || claim.sendId === chunk.echo)
@@ -451,6 +469,7 @@ export function reduceStream(ctx:RuntimeContext, raw:JsonValue, frames:readonly 
         continue;
       }
       if (kind === "tool_call" || kind === "tool_call_update") {
+        delete state.finalAssistant;
         if (state.settled && !state.loading) continue;
         closeChunk(ctx,state,events);
         const rawId=text(update.toolCallId);

@@ -411,3 +411,7 @@ mod turn_lifecycle_tests;
 #[cfg(test)]
 #[path = "subscriber/capacity_retry_tests.rs"]
 mod capacity_retry_tests;
+
+#[cfg(test)]
+#[path = "subscriber/parent_push_tests.rs"]
+mod parent_push_tests;

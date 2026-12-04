@@ -526,10 +526,30 @@ Changes to prompt markdown files (`src-tauri/prompts/*.md`, `.md` under `src-tau
 |---|---|
 | `src/**/*.tsx` / `src/**/*.ts` | nothing — Vite HMR picks it up |
 | `src/index.css` or Tailwind | nothing — HMR |
-| `src-tauri/src/**/*.rs` | `./build.sh kill && ./build.sh dev` in a Team dev shell; use its READY receipt, then verify health once |
+| `src-tauri/src/**/*.rs` | `./build.sh dev --wait` in a Team dev shell (`domios tab new --purpose dev`, no timeout; it replaces the running DEV); use its READY receipt, then verify health once |
 | `src-tauri/prompts/**/*.md` | same as above — included via `include_str!` |
 | `cli/src/**/*.rs` | `./build.sh cli` — no dev restart needed |
-| `src-tauri/Cargo.toml` deps | `./build.sh clean && ./build.sh dev` |
+| `src-tauri/Cargo.toml` deps | `./build.sh clean`, then `./build.sh dev --wait` |
+
+Windows Team shells run Windows PowerShell 5.1, which rejects `&&`: send one
+command per line or chain with `;` (`./build.ps1 kill; ./build.ps1 dev --wait`).
+
+## DEV on another machine (mesh peer)
+
+You cannot open a shell on a peer (`tab new --mesh` is refused). Put an agent there:
+
+1. Push the SHA to a remote branch; the peer fetches, it never sees your files.
+2. Find the peer's checkout: `domios tab list --mesh PEER --json` (tab `cwd`s).
+3. `domios agent spawn codex --mesh PEER --cwd <peer checkout> --task-file <brief>`
+   (Windows path form), then `domios team adopt-agent <team> <tab> --peer PEER`.
+4. The brief tells the hand: no modified tracked files (untracked files such as the
+   spawned `.codeterm/*.ct-task.md` brief are fine; only Tauri-generated
+   `src-tauri/gen/**` may be restored), `git fetch origin`,
+   `git checkout --detach <SHA>`, `./build.sh dev --wait` in the canonical
+   checkout, report `/api/health` build and port. Peer checkouts are usually
+   stale: skills a brief names exist only after the fetch.
+5. Never stop a peer's prod (7685) or another agent's named DEV; if `dev`
+   refuses because of one, report it instead of working around it.
 | `package.json` deps | `bun install` (or npm), then dev restart |
 
 ## Restart an existing build safely
@@ -636,7 +656,7 @@ well as the immediate environment before declaring recovery complete.
 ### macOS
 
 - **`build.sh dev` hangs during link, then SIGKILL** — usually not enough RAM (linker eats a lot). Close other heavy apps, retry. If it repeats, `./build.sh clean && ./build.sh dev`.
-- **Health endpoint returns empty after `kill && dev`** — Rust is still linking. Poll the health endpoint for up to 40s before concluding the restart failed.
+- **Health endpoint returns empty right after a restart** — Rust is still linking. Wait for `dev --wait`'s READY receipt instead of polling health.
 - **`caffeinate` stays running after dev crashes** — if a session used `domios keepawake start`, the caffeinate child is owned by the dev process and should die with it. If it doesn't: `pkill -x caffeinate` (safe — targets only the literal binary name).
 - **Port 7686 already in use but no dev window** — stale process from a previous crash. `./build.sh kill` then start. If still occupied, `lsof -nP -iTCP:7686 -sTCP:LISTEN -t | xargs kill` and retry.
 - **2026-09-30: first named `dev --wait` exits 1 silently after bundle preparation** — `record_dev_target` ran `cd` into `<instance>/target/debug`, which a fresh named target does not have yet (only `release/`), and `set -e` aborted without a message. `record_dev_target` now creates the directory; on an older checkout, `mkdir -p ~/.domios-dev-<name>/target/debug` and rerun.

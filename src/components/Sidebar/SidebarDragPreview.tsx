@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { DragOverlay, useDndContext } from "@dnd-kit/core";
 import { isAppCardDrag } from "../Apps/appCardDropModel";
 import { AppIcon } from "../Apps/appIcons";
@@ -10,7 +11,10 @@ import { APP_PREFIX, STOPPED_APP_PREFIX, TAB_PREFIX, type SortableGroupData } fr
 import { useTabSidebarDragOut } from "./tabSidebarDragOut";
 
 export function SidebarDragPreview() {
-  const { active } = useDndContext();
+  const { active, activatorEvent } = useDndContext();
+  // Sticky, so the overlay is not remounted before its drop animation.
+  const [byTouch, setByTouch] = useState(false);
+  if (activatorEvent && (activatorEvent.type === "touchstart") !== byTouch) setByTouch(!byTouch);
   const dropAnimation = useAppCardDropAnimation();
   const tabDragOut = useTabSidebarDragOut();
   const appDragOut = useAppSidebarDragOut();
@@ -27,7 +31,7 @@ export function SidebarDragPreview() {
     activeId && !isAppCardDrag(data) && !isStoppedAppRowDrag && activeId.startsWith(APP_PREFIX),
   );
 
-  return (
+  const overlay = (
     <DragOverlay dropAnimation={dropAnimation}>
       {isAppCardDrag(data) ? (
         <div className="app-card-drag-preview" aria-hidden="true">
@@ -69,6 +73,8 @@ export function SidebarDragPreview() {
       ) : null}
     </DragOverlay>
   );
+  // The phone drawer is transformed, which would offset a fixed overlay inside it below the row.
+  return byTouch ? createPortal(<div data-touch-mode="true">{overlay}</div>, document.body) : overlay;
 }
 
 function RowDragCrossfadePreview({

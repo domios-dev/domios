@@ -274,6 +274,18 @@ describe("workspaceAppEdgeSnapModel", () => {
     expect(rect).toEqual({ x: 880, y: 106, width: 480, height: 360 });
   });
 
+  it("targets an occupied docked zone anywhere over its panel, stacking by pointer half", () => {
+    let state = createInitialWindowState();
+    state = dockSurface(state, appSurface("browser"), "ws-1", "right", { viewport: DEFAULT_VP });
+    const dock = dockContextFromState(state, "a2");
+    const snapAt = (x: number, y: number) =>
+      resolveEdgeSnap({ pointer: { x, y }, windowRect: CENTER_WINDOW, shellRect: OFFSET_SHELL, dock });
+
+    expect(snapAt(950, 650)).toMatchObject({ kind: "dock", zone: "right", insertIndex: 1 });
+    expect(snapAt(950, 200)).toMatchObject({ kind: "dock", zone: "right", insertIndex: 0 });
+    expect(snapAt(600, 650)).not.toMatchObject({ kind: "dock", zone: "right" });
+  });
+
   it("marks preview as full when a 3-app right zone is already at capacity", () => {
     let state = createInitialWindowState();
     state = dockSurface(state, appSurface("a1"), "ws-1", "right", { viewport: DEFAULT_VP });

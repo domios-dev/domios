@@ -748,7 +748,7 @@ suite.test("two differently sized viewers send no automatic resize or ownership 
   await phone.unmount();
 });
 
-suite.test("only Take control claims size, including when the viewer already owns it", async () => {
+suite.test("only Take control claims size; while in control the page follows the pane size", async () => {
   const { host, fake, unmount } = await mount();
   await resizeStages(640, 480);
   await act(async () => fake.emitState({ ...state, viewportOwner: fake.viewer() }));
@@ -765,9 +765,13 @@ suite.test("only Take control claims size, including when the viewer already own
   await resizeStages(900, 650);
   await act(async () => fake.emitOpen());
   assert.equal(fake.callsTo("viewport.claim").length, 1);
-  assert.deepEqual(fake.callsTo(SURFACE_METHOD.resize), []);
+  assert.deepEqual(fake.callsTo(SURFACE_METHOD.resize).map(call => call.args), [
+    { ...resizeArgs({ w: 900, h: 650, dpr: window.devicePixelRatio }), viewer: fake.viewer() },
+  ]);
   await act(async () => getByRole(host, "button", "Take control").click());
   assert.deepEqual(fake.callsTo("control.release").map(call => call.args), [{ viewer: fake.viewer() }]);
+  await resizeStages(500, 400);
+  assert.equal(fake.callsTo(SURFACE_METHOD.resize).length, 1, "released viewer keeps the shared size");
   await unmount();
 });
 

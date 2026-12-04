@@ -18,6 +18,11 @@
         "limitsSource": {
           "kind": "quota",
           "reader": "statusline-quota"
+        },
+        "limitMessage": {
+          "prefix": "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ",
+          "suffix": ".",
+          "reset": "duration"
         }
       },
       "deepseek-harness": {

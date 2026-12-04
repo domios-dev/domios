@@ -50,6 +50,7 @@ impl std::fmt::Display for LaunchProfileRefusal {
 pub enum SpawnTargetRefusal {
     LaunchProfile(LaunchProfileRefusal),
     ExecutionSandbox { provider: String, message: String },
+    Model(Box<crate::service::spawn::InvalidModelError>),
     Other(String),
 }
 
@@ -61,6 +62,11 @@ impl SpawnTargetRefusal {
                 "type":"execution_sandbox_unsupported", "code":"execution_sandbox_unsupported",
                 "provider":provider, "message":message,
             })),
+            Self::Model(error) => {
+                let mut data = error.rpc_data();
+                data["code"] = data["type"].clone();
+                Some(data)
+            }
             Self::Other(_) => None,
         }
     }
@@ -71,6 +77,7 @@ impl std::fmt::Display for SpawnTargetRefusal {
         match self {
             Self::LaunchProfile(error) => std::fmt::Display::fmt(error, f),
             Self::ExecutionSandbox { message, .. } | Self::Other(message) => f.write_str(message),
+            Self::Model(error) => std::fmt::Display::fmt(error, f),
         }
     }
 }
@@ -145,6 +152,12 @@ impl ServiceContext {
         provider: &str,
         params: &crate::service::SpawnAgentParams,
     ) -> Result<(), SpawnTargetRefusal> {
+        crate::service::spawn::validate_agent_model(
+            &self.agent_registry,
+            provider,
+            params.model.as_deref(),
+        )
+        .map_err(|error| SpawnTargetRefusal::Model(Box::new(error)))?;
         self.validate_launch_profile(provider, params.launch_profile.as_deref())?;
         self.resolve_spawn_profile_options(provider, &mut params.clone())?;
         crate::service::execution_sandbox::preflight(

@@ -21,7 +21,6 @@ export const buildSecretNames = {
   DOMIOS_SCCACHE_S3_SECRET_KEY: 'domios-sccache-s3-secret-key',
   DOMIOS_CI_STORE_ENDPOINT: 'domios-ci-store-endpoint',
 };
-const firebaseKeys = Object.keys(buildSecretNames).slice(0, 8);
 
 export function localBuildEnvPath(cwd = process.cwd()) {
   const common = gitOutput(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd });
@@ -42,13 +41,11 @@ function readRegular(file) {
 export function readLocalBuildEnv(cwd = process.cwd()) {
   const file = localBuildEnvPath(cwd);
   let values;
+  // Keys are optional for local builds: without them the build is local-only (no cloud sign-in).
   try { values = parseEnv(readRegular(file)); }
   catch (error) {
-    if (error.code === 'ENOENT') throw Error('Missing local build .env; run ./build.sh dev-env once');
+    if (error.code === 'ENOENT') return {};
     throw error;
-  }
-  for (const key of firebaseKeys) {
-    if (!values[key]?.trim()) throw Error(`Missing local build key ${key}; run ./build.sh dev-env once`);
   }
   return Object.fromEntries(Object.keys(buildSecretNames).filter(key => key in values).map(key => [key, values[key]]));
 }
@@ -86,9 +83,6 @@ export async function createLocalBuildEnv({ cwd = process.cwd(), env = process.e
   const previous = parseEnv(original);
   const entries = await Promise.all(Object.entries(buildSecretNames).map(async ([key, name]) =>
     [key, await readVault(env.CODETERM_ENV_VAULT_CLI || 'codeterm', name, env)]));
-  for (const [key, value] of entries) {
-    if (firebaseKeys.includes(key) && !value.trim()) throw Error(`Missing vault key ${key}`);
-  }
   const retained = Object.entries(previous).filter(([key]) => !(key in buildSecretNames));
   const content = [...retained, ...entries].map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n';
   const parsed = parseEnv(content);

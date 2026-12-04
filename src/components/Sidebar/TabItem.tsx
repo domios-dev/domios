@@ -468,7 +468,7 @@ function TabItemInner({
       onOpenChange={(open) => {
         if (open && !readOnly) telegramThread.refresh();
       }}
-      contextMenuTargetRef={remote && touchMode ? undefined : tabRef}
+      contextMenuTargetRef={tabRef}
       className={touchMode ? remote ? "shrink-0" : "sr-only" : "sidebar-tab-kebab"}
       provenance={remote && <RemoteMachineSummary machine={remote} />}
       trigger={<RowMenuButton label="Tab actions" touchMode={touchMode} />}

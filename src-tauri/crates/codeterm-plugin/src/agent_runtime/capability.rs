@@ -65,6 +65,9 @@ pub struct RuntimeLaunchProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limits_source: Option<super::RuntimeProfileLimitsSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit_message: Option<RuntimeLimitMessage>,
     /// The agent's own session mode that approves every action, applied to full-access launches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -73,6 +76,34 @@ pub struct RuntimeLaunchProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub ask_scope: Option<RuntimeAskScope>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeLimitMessage {
+    pub prefix: String,
+    pub suffix: String,
+    pub reset: RuntimeLimitReset,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+pub enum RuntimeLimitReset {
+    Duration,
+    Time,
+}
+
+impl RuntimeLimitMessage {
+    pub fn valid(&self) -> bool {
+        !self.prefix.is_empty()
+            && self.prefix.chars().count() <= 512
+            && self.suffix.chars().count() <= 512
+            && !self
+                .prefix
+                .chars()
+                .chain(self.suffix.chars())
+                .any(char::is_control)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

@@ -81,7 +81,8 @@ import { ManagedTabBar } from "./ManagedTabBar";
 import { managedTabPresentation } from "../../lib/managedTab";
 import { ChatHistoryTopSentinel } from "./ChatHistoryTopSentinel";
 import { PendingPromptCard } from "./PendingPromptCard";
-import { AgentStateIndicator } from "./AgentStateIndicator";
+import { agentIdentity, AgentStateIndicator } from "./AgentStateIndicator";
+import { ComposerToolbarProvider } from "./composerToolbar";
 import { TabStatusLineModelPicker } from "./StatusLineModelPicker";
 import { useTabActivity } from "../../lib/useTabActivity";
 import { ComposerBackgroundWorkProvider } from "./ComposerBackgroundWorkContext";
@@ -252,6 +253,8 @@ function TabSessionChatBody({
     ? tabActivity(promptLifecycle.tab, agentActivity.status === "Waiting" ? null : agentActivity.status)
     : agentActivity);
   const descriptor = getAgentDescriptor(tabProvider);
+  const identityLabel = descriptor?.agent_runtime && !descriptor.available_models.length
+    ? runtimeStatusLineIdentity(tab?.agent_runtime_state) || descriptor.display_name : undefined;
   const promptAnswers = !readOnly && descriptor?.supports_prompt_answers === true;
   const structuredPrompts = runtimePrompt !== null || descriptor?.supports_structured_prompts === true;
   const isActive = isVisible;
@@ -1116,12 +1119,12 @@ function TabSessionChatBody({
           channelLoadingLabel={chatChannelLoadingRow(chatLoading, setupView, snapshotReady, hasHeldWindow) === "model"
             ? `${provider?.displayName ?? tabProvider} loading chat` : undefined}
           providerName={provider?.displayName ?? tabProvider}
-          identityLabel={descriptor?.agent_runtime && !descriptor.available_models.length
-            ? runtimeStatusLineIdentity(tab?.agent_runtime_state) || descriptor.display_name : undefined}
+          identityLabel={identityLabel}
+          identityElsewhere={showChatComposer}
           model={workingModelBadge}
           reasoningEffort={tab?.reasoning_effort_identity}
           className="ct-composer-lane mx-auto w-full"
-          onStop={canInterrupt ? handleStopAgent : undefined}
+          onStop={canInterrupt && !showChatComposer ? handleStopAgent : undefined}
           onCancel={effectiveChatBackend || !currentPtyId ? undefined : handleStopAgent}
           onOpenTerminal={effectiveChatBackend ? undefined : onOpenTerminalFallback}
           onRebind={sessionBindingSurface.showRecoveryAction
@@ -1152,7 +1155,9 @@ function TabSessionChatBody({
       />}
         {tab && !signInState && <AccountTransitionActions tab={tab}/>}
         {conciergeHint && <ConciergeChatHint friendship={conciergeHint.friendship_id} />}
-        {showChatComposer && <ChatComposer
+        {showChatComposer && <ComposerToolbarProvider tab={tab}
+          label={identityLabel ?? agentIdentity(provider?.displayName ?? tabProvider, workingModelBadge, tab?.reasoning_effort_identity)}
+          onStop={canInterrupt && composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user" ? handleStopAgent : undefined}><ChatComposer
           idlePlaceholder={ptyComposerPlaceholder ?? (signInState ? "Sign in to start" : undefined)}
           tabId={tabId}
           tabProvider={tabProvider}
@@ -1176,7 +1181,7 @@ function TabSessionChatBody({
           observeChatSendStatus={observeChatSendStatus}
           showComposerError={showComposerError}
           sendUnavailableReason={remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder}
-        />}
+        /></ComposerToolbarProvider>}
       </>
       )}
       </ChatComposerSurface>

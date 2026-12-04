@@ -98,7 +98,7 @@ describe("ExpandedComposer layout bounds and dictation presence", () => {
       await act(async () => root.render(<Harness phase="idle" />));
       let dialog = document.body.querySelector<HTMLFormElement>('[role="dialog"].ct-expanded-composer')!;
       expect(dialog.querySelector('[data-testid="expanded-dictation-status"]')).toBeNull();
-      expect(dialog.querySelector('.ct-expanded-composer__dictation')).toBeNull();
+      expect(dialog.querySelector('[data-testid="dictation-waveform"]')).toBeNull();
       expect(dialog.querySelector('[data-testid="composer-attach-button"]')).not.toBeNull();
       expect(dialog.querySelector('[data-testid="composer-voice-button"]')).not.toBeNull();
 
@@ -109,7 +109,7 @@ describe("ExpandedComposer layout bounds and dictation presence", () => {
       expect(headerStatus.textContent).toBe("Listening");
       expect(headerStatus.querySelector(".ct-expanded-dictation-dot")).not.toBeNull();
 
-      const bottomDictation = dialog.querySelector<HTMLElement>(".ct-expanded-composer__dictation")!;
+      const bottomDictation = dialog.querySelector<HTMLElement>(".ct-composer-toolbar")!;
       expect(bottomDictation).not.toBeNull();
       expect(bottomDictation.querySelector('[data-testid="dictation-waveform"]')).not.toBeNull();
       const cancelBtn = bottomDictation.querySelector<HTMLButtonElement>('button[aria-label="Cancel dictation"]')!;

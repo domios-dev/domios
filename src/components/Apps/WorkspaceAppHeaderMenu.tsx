@@ -84,6 +84,8 @@ export function buildMoreMenuEntries({
   onStop,
 }: BuildMoreMenuEntriesInput): DropdownMenuEntry[] {
   const entries: DropdownMenuEntry[] = [];
+  // Close sits last, apart from layout actions, so it is never hit by accident.
+  let closeEntry: DropdownMenuEntry | null = null;
 
   for (const item of model.windowGroup) {
     switch (item.id) {
@@ -135,13 +137,13 @@ export function buildMoreMenuEntries({
         });
         break;
       case "close":
-        entries.push({
+        closeEntry = {
           label: item.label,
           title: item.title,
           icon: <X size={14} aria-hidden="true" />,
           "data-testid": `dock-menu-close-${appId}`,
           onClick: onClose,
-        });
+        };
         break;
       case "dock-right-in-domios":
         entries.push({
@@ -266,6 +268,10 @@ export function buildMoreMenuEntries({
         });
         break;
     }
+  }
+
+  if (closeEntry) {
+    entries.push({ separator: true, key: "sep-close" }, closeEntry);
   }
 
   return entries;
