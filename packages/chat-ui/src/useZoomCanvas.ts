@@ -3,6 +3,7 @@ import { computeFitTransform, type ViewportBox, type ViewportTransform } from "@
 import { swipeDirection } from "./galleryModel";
 import { type InitialCanvasFit } from "./imageCanvasCamera";
 import { useCanvasStage } from "./useCanvasStage";
+import { isHandheldViewport } from "./canvasCameraPolicy";
 import { canvasGrid } from "./canvasGrid";
 import { nextCameraRest, type CameraRest, type CameraRestEvent } from "./canvasRest";
 import { canvasPanDecision, canvasPanMode } from "./canvasPanModel";
@@ -37,6 +38,7 @@ export function useZoomCanvas({
   bounds,
   focus,
   cameraKey,
+  memoryKey,
   initialFit,
   wheelBehavior,
   onNavigate,
@@ -56,6 +58,8 @@ export function useZoomCanvas({
   fitBottomPadding?: number;
   focus?: CanvasFocus | null;
   cameraKey?: string;
+  /** Names a board whose camera a handheld keeps across remounts and reloads. */
+  memoryKey?: string;
   initialFit: InitialCanvasFit;
   wheelBehavior: "pan" | "zoom";
   onNavigate?: (direction: number) => void;
@@ -81,15 +85,19 @@ export function useZoomCanvas({
     restRef.current = next;
     setRest(next);
   };
+  const [handheld] = useState(() => panGestures && isHandheldViewport());
+  const boardMemory = handheld && memoryKey !== undefined ? `board:${memoryKey}` : undefined;
   const stage = useCanvasStage({
     minScale: 0.0001,
     maxScale: 8,
     wheelBehavior,
     constrainToFit: false,
-    memoryKey: cameraKey === undefined ? undefined : `image:${cameraKey}`,
+    memoryKey: boardMemory ?? (cameraKey === undefined ? undefined : `image:${cameraKey}`),
+    persistMemory: boardMemory !== undefined,
+    fitOnResize: !handheld,
     ready: initialFit === "ready",
     cancelled: initialFit === "cancelled",
-    followFit: !imageCamera,
+    followFit: handheld || !imageCamera,
     fitRevision: followContent ? `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}` : "",
     fit: (camera, viewportSize, initial) => {
       const target = initial ? focus?.bounds ?? bounds : bounds;
@@ -131,7 +139,7 @@ export function useZoomCanvas({
   const { animateToView } = camera;
   const previousSize = useRef(size);
   useLayoutEffect(() => moveRest({ kind: "settle", scale: camera.transform.scale }), [camera.transform]);
-  useLayoutEffect(() => { if (imageCamera && stage.restored) setMode("custom"); }, [imageCamera, stage.restored]);
+  useLayoutEffect(() => { if ((imageCamera && stage.restored) || stage.restoredMoved) setMode("custom"); }, [imageCamera, stage.restored, stage.restoredMoved]);
   useLayoutEffect(() => {
     const previous = previousSize.current;
     if (imageCamera && mode === "fit" && previous.width > 0 && (previous.width !== size.width || previous.height !== size.height)) setMode("custom");
@@ -187,16 +195,24 @@ export function useZoomCanvas({
     const usableHeight = Math.max(1, size.height - fitBottomPaddingRef.current);
     camera.setTransform({ x: size.width / 2 - bounds.x - bounds.width / 2, y: usableHeight / 2 - bounds.y - bounds.height / 2, scale: 1 });
   };
-  const finishPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const releasePan = () => {
     clearTouchLongPress();
     const active = activePan.current;
-    if (!active || active.pointerId !== event.pointerId) return;
+    if (!active) return;
     activePan.current = null;
     setPanning(false);
-    if (active.target.hasPointerCapture(event.pointerId)) active.target.releasePointerCapture(event.pointerId);
+    if (active.target.hasPointerCapture(active.pointerId)) active.target.releasePointerCapture(active.pointerId);
+  };
+  const finishPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+    clearTouchLongPress();
+    if (activePan.current?.pointerId === event.pointerId) releasePan();
   };
   const onPanPointerDown: NonNullable<HTMLAttributes<HTMLDivElement>["onPointerDownCapture"]> = (event) => {
-    if (!panGestures || activePan.current) return;
+    if (!panGestures) return;
+    const pinching = event.pointerType === "touch" && activePan.current?.isTouch && activePan.current.pointerId !== event.pointerId;
+    // A second finger makes it a pinch: the one-finger pan lets go so it cannot fight the zoom.
+    if (pinching) { releasePan(); return; }
+    if (activePan.current) return;
     panClick.current = false;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("[data-graph-toolbar]")) return;
@@ -266,7 +282,10 @@ export function useZoomCanvas({
   };
   useLayoutEffect(() => {
     if (imageCamera || size.width <= 0 || size.height <= 0 || !focus || focus.request === focusRequest.current) return;
+    const opening = focusRequest.current === null;
     focusRequest.current = focus.request;
+    // The view a board opens on never overrides a camera the user left there.
+    if (opening && stage.restoredMoved) return;
     changeMode("focus");
     const bottomPad = fitBottomPaddingRef.current;
     const usableHeight = bottomPad > 0 && size.height > bottomPad ? size.height - bottomPad : size.height;

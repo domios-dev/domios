@@ -1,6 +1,8 @@
-import { useRef, type RefObject } from "react";
+import { useContext, useRef, type RefObject } from "react";
 import type { DsCanvas } from "@codeterm/chat-core";
 import { FullscreenOverlay } from "../FullscreenOverlay";
+import { useChatRowUiScope } from "../chatRowUiState";
+import { CanvasSourceContext } from "./canvasItems";
 import type { CanvasLayout } from "./canvasBlockModel";
 import { CanvasBoardSurface } from "./CanvasBoardSurface";
 
@@ -16,6 +18,8 @@ export function CanvasViewer({ canvas, layout, title, view, notice, anchorRef, o
   onClose: () => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const row = useChatRowUiScope();
+  const src = useContext(CanvasSourceContext);
   return (
     <FullscreenOverlay panelRef={panelRef} closeButton={false} label={`Canvas ${title}`} onClose={onClose} returnFocusRef={anchorRef}>
       <CanvasBoardSurface
@@ -23,6 +27,7 @@ export function CanvasViewer({ canvas, layout, title, view, notice, anchorRef, o
         layout={layout}
         title={title}
         view={view}
+        memoryKey={src === undefined ? undefined : [row ?? "", src, view ?? ""].join("\0")}
         notice={notice}
         mode="modal"
         onClose={onClose}
