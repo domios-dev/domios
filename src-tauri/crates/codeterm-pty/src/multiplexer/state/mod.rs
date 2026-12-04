@@ -33,7 +33,7 @@ pub use closed::{
     RECENTLY_CLOSED_CAP, RECENTLY_CLOSED_VIEW_LIMIT,
 };
 pub use locks::{LimitGateChange, MuxLocks};
-pub use snapshot::SnapshotMergeReport;
+pub use snapshot::{is_shutdown_failure, SnapshotMergeReport};
 pub use status_view::{
     effective_tab_status, resolved_tab_status, snapshot_with_status_until, tab_status_label,
 };

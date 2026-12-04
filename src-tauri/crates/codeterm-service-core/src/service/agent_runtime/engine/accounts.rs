@@ -140,6 +140,19 @@ pub(crate) fn expected_launch_commit(svc: &ServiceContext, stage: &str) {
     }
 }
 
+/// `ensure` for a request that opens or addresses the tab: a sleeping tab wakes first.
+pub(in crate::service::agent_runtime) async fn ensure_addressed(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<Arc<Session>, RuntimeFailure> {
+    let (owner, target) = (svc.clone(), tab.to_owned());
+    codeterm_plugin::js_runtime::spawn_blocking(move || owner.wake_addressed_tab(&target))
+        .await
+        .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?
+        .map_err(RuntimeFailure::Refused)?;
+    super::ensure(svc, tab).await
+}
+
 pub(super) async fn ensure(
     svc: &ServiceContext,
     tab: &str,

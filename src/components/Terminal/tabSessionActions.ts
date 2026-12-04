@@ -39,7 +39,7 @@ export function tabSessionActionView(tab: Tab): TabSessionActionView {
   return {
     sessionId: tab.agent_session_id ?? chatBacking?.session_id ?? null,
     canReconnect: tab.agent_type != null || chatBacking !== null,
-    canRestart: tab.agent_type != null && chatBacking === null,
+    canRestart: tab.agent_type != null,
   };
 }
 
