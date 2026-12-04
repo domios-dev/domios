@@ -1192,3 +1192,7 @@
 .scoped-app-row:not(.is-touch) .scoped-app-title { color: var(--ct-fg); }
 .scoped-app-row:not(.is-touch), .scoped-app-row:not(.is-touch) .scoped-app-row-main { min-height: 22px; }
 .scoped-app-row:not(.is-touch) .scoped-app-title { font-size: 11px; }
+/* The refresh icon turns while the app reloads. */
+.workspace-app-ico-btn[data-busy="true"] svg { animation: ct-spin 0.8s linear infinite; }
+@keyframes ct-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .workspace-app-ico-btn[data-busy="true"] svg { animation: none; } }

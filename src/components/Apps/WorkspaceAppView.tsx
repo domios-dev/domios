@@ -16,6 +16,7 @@ import {
   Minus,
   PanelRight,
   PictureInPicture2,
+  RotateCw,
   X,
 } from "lucide-react";
 import {
@@ -651,6 +652,20 @@ export function WorkspaceAppView({
         )}
 
         <div className="workspace-app-header-right">
+          {!isSurface && (
+            <button
+              type="button"
+              data-testid="workspace-app-refresh-btn"
+              className="workspace-app-ico-btn"
+              aria-label={`Refresh ${app.title}`}
+              title="Refresh"
+              disabled={busyAction === "reload"}
+              data-busy={busyAction === "reload" || undefined}
+              onClick={() => { closeAllMenus(); void handleReload(); }}
+            >
+              <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          )}
           {canAreaAsk && (
             <>
               <WorkspaceAppAskButton
