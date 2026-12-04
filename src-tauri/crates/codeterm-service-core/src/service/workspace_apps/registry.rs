@@ -14,7 +14,6 @@ use super::backend::{start_backend_for_app, ManagedBackend};
 use super::builtin_apps;
 use super::core_apps;
 use super::paths::AppsPaths;
-use super::plugin_apps;
 use super::scope;
 use super::store;
 use super::surface_apps;
@@ -240,8 +239,12 @@ impl WorkspaceAppsRegistry {
     pub fn resolve_content_target(
         &self,
         app_id: &str,
-    ) -> Option<(WorkspaceAppSource, Option<BackendProxyTarget>)> {
-        let (source, backend, spec_mount, runtime_err) = {
+    ) -> Option<(
+        WorkspaceAppSource,
+        Option<BackendProxyTarget>,
+        Option<String>,
+    )> {
+        let (source, backend, spec_mount, runtime_err, upstream) = {
             let guard = self.inner.lock();
             let entry = guard.active.get(app_id)?;
             (
@@ -253,6 +256,11 @@ impl WorkspaceAppsRegistry {
                     .backend_runtime
                     .as_ref()
                     .and_then(|r| r.error.clone()),
+                entry
+                    .instance
+                    .forked_from
+                    .as_ref()
+                    .map(|fork| fork.slug.clone()),
             )
         };
         let target = match backend {
@@ -262,7 +270,7 @@ impl WorkspaceAppsRegistry {
                 error: runtime_err,
             }),
         };
-        Some((source, target))
+        Some((source, target, upstream))
     }
 
     pub fn forbidden_ports(&self, svc: &ServiceContext, api_port: u16) -> Vec<u16> {
@@ -899,16 +907,13 @@ impl WorkspaceAppsRegistry {
                 builtin_desc = Some(desc);
                 (PathBuf::new(), saved)
             }
-            None => match core_apps::find_core_app_by_slug(svc, &req.slug) {
-                Some(saved) => (PathBuf::new(), saved),
-                None => match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
-                    Some((dir, saved, _)) => (dir, saved),
-                    None => store::load_saved_app_with_dir(
-                        apps_paths.root(),
-                        &req.slug,
-                        req.workspace_id.as_deref(),
-                    )?,
-                },
+            None => match super::fork::find_bundled_or_fork(svc, &req.slug) {
+                Some(resolved) => resolved,
+                None => store::load_saved_app_with_dir(
+                    apps_paths.root(),
+                    &req.slug,
+                    req.workspace_id.as_deref(),
+                )?,
             },
         };
         let target = scope::resolve_launch_target(

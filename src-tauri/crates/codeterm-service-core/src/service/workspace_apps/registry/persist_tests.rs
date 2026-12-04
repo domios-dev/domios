@@ -328,6 +328,7 @@ fn restored_plugin_app_reconciles_idempotently_and_deletes_on_uninstall() {
         let desc = PluginBundledAppDescriptor {
             plugin_id: "vault".into(),
             plugin_display_name: "Vault".into(),
+            plugin_version: "1.0.0".into(),
             slug: "vault".into(),
             title: "Vault".into(),
             description: "Plugin bundled vault".into(),

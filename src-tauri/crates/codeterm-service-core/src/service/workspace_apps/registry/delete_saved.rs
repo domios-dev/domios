@@ -26,6 +26,10 @@ impl WorkspaceAppsRegistry {
         validate_slug(slug)?;
 
         core_apps::forbid_protected_mutation(svc, slug, "delete")?;
+        // Unforking keeps the slug's data: the bundled app it falls back to owns it too.
+        let unforking =
+            store::load_saved_app_by_slug(AppsPaths::from_service(svc).root(), slug, workspace_id)
+                .is_ok_and(|app| app.forked_from.is_some());
 
         let apps_paths = AppsPaths::from_service(svc);
         let saved_opt = store::load_saved_app_by_slug(apps_paths.root(), slug, workspace_id).ok();
@@ -85,7 +89,7 @@ impl WorkspaceAppsRegistry {
             if let Some(saved) = &saved_opt {
                 owned_ids.push(&saved.id);
             }
-            let data_slug = (!slug_still_running).then_some(slug);
+            let data_slug = (!slug_still_running && !unforking).then_some(slug);
             store::delete_app_runtime_dirs(apps_paths.root(), data_slug, &owned_ids)?;
         }
 

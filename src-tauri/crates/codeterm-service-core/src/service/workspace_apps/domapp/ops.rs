@@ -245,15 +245,12 @@ impl WorkspaceAppsRegistry {
             );
         }
 
-        let source_saved = match core_apps::find_core_app_by_slug(svc, slug) {
-            Some(saved) => saved,
-            None => match plugin_apps::find_plugin_app_by_slug(svc, slug) {
-                Some((_, saved, _)) => saved,
-                None => {
-                    let apps_paths = super::super::paths::AppsPaths::from_service(svc);
-                    store::load_saved_app_with_dir(apps_paths.root(), slug, workspace_id)?.1
-                }
-            },
+        let source_saved = match super::super::fork::find_bundled_or_fork(svc, slug) {
+            Some((_, saved)) => saved,
+            None => {
+                let apps_paths = super::super::paths::AppsPaths::from_service(svc);
+                store::load_saved_app_with_dir(apps_paths.root(), slug, workspace_id)?.1
+            }
         };
 
         let visibility = caller_visibility(svc, caller_tab_id);
@@ -323,9 +320,17 @@ impl WorkspaceAppsRegistry {
             Some(AppForkProvenance {
                 slug: source_saved.slug.clone(),
                 revision: source_saved.revision.max(1),
+                version: None,
+                upstream_updated: false,
             })
         } else {
-            source_saved.forked_from.clone()
+            source_saved
+                .forked_from
+                .clone()
+                .map(|upstream| AppForkProvenance {
+                    upstream_updated: false,
+                    ..upstream
+                })
         };
 
         let manifest = DomappManifest {
@@ -646,7 +651,11 @@ impl WorkspaceAppsRegistry {
             when: pkg.manifest.when,
             cli: pkg.manifest.cli,
             skill: pkg.manifest.skill,
-            forked_from: pkg.manifest.forked_from,
+            // An import never arrives as a shadow fork: only the owner's fork may shadow a bundled slug.
+            forked_from: pkg
+                .manifest
+                .forked_from
+                .filter(|upstream| upstream.slug != effective_slug),
             imported_from: Some(AppImportProvenance {
                 file_hash: pkg.file_hash,
                 exported_by: pkg.manifest.exported_by,
