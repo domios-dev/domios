@@ -227,6 +227,9 @@
   transition: opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
 }
 .sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment) .sidebar-tab-kebab {
+  /* On the title line, exactly where the harness glyph sits, not centred on the whole two-line row. */
+  align-self: flex-start;
+  margin-top: -1px;
   transform: translateX(-6px);
 }
 .sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment):hover .sidebar-tab-body__icon,
