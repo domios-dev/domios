@@ -353,3 +353,57 @@
 .sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab button {
   height: 18px;
 }
+
+/* ===== One chip, whatever it holds (a surface tab or an app) ===== */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  position: relative;
+  box-sizing: border-box;
+  height: 26px;
+  min-height: 26px !important;
+  padding: 0 11px 0 8px !important;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 9%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-activation, .sidebar-tab-body) {
+  min-height: 0 !important;
+  height: 100%;
+  padding: 0 !important;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body { column-gap: 6px; gap: 6px; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon {
+  width: 14px;
+  height: 14px;
+  background: transparent;
+  display: inline-grid;
+  place-items: center;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon svg { width: 13px; height: 13px; }
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment :is(.sidebar-tab-body__title, .sidebar-tab-body__title *) {
+  font-size: 12.5px;
+  font-weight: 450;
+  line-height: 1;
+  color: var(--ct-fg);
+}
+
+/* The menu overlays the chip's end instead of widening it: it fades in over the last letters on its own small
+   fill in the chip's colour. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  max-width: none;
+  margin: 0;
+  padding: 0 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 14%, var(--ct-bg));
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(:hover, :focus-within, .is-menu-open) .sidebar-tab-kebab,
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab:has([aria-expanded="true"]) {
+  max-width: none;
+  margin: 0;
+  opacity: 1;
+  pointer-events: auto;
+}

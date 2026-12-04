@@ -664,11 +664,6 @@
   color: var(--ct-fg);
 }
 
-/* The General agent is the machine's main agent: when it is open, its row selects in a soft accent rather than
-   the neutral pill other rows use. */
-.sidebar-general-unit .sidebar-tab > .active-tab-pill {
-  background: color-mix(in srgb, var(--ct-accent) 11%, var(--ct-sidebar-selected, transparent));
-}
 
 /* The sticky workspace name covers what scrolls beneath it completely: no gap above it for rows to show through. */
 .sidebar-workspace-detail .sidebar-workspace-detail-header {
