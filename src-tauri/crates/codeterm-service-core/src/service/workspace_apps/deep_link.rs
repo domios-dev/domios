@@ -132,7 +132,7 @@ fn find_saved_app_by_slug(
     store::load_saved_app_by_slug(apps_paths.root(), slug, workspace_id).ok()
 }
 
-pub(super) fn emit_app_focus(svc: &ServiceContext, instance: &ActiveAppInstance) {
+pub fn emit_app_focus(svc: &ServiceContext, instance: &ActiveAppInstance) {
     svc.ui.emit(
         "workspace-app-open-link",
         json!({
