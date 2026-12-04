@@ -13,6 +13,7 @@ struct ExecutorSource<'a> {
     task_id: &'a str,
     source_attempt: ExecutorSourceFields<'a>,
     allow_incomplete_binding: bool,
+    unacknowledged: bool,
     /// The attempt is closed or retired, or its task is terminal: no live writer
     /// remains whose session identity must be proven before termination.
     settled: bool,
@@ -25,6 +26,7 @@ impl<'a> From<&'a TaskRespawnDraft> for ExecutorSource<'a> {
             task_id: &draft.task_id,
             source_attempt: (&draft.source_attempt).into(),
             allow_incomplete_binding: false,
+            unacknowledged: draft.source_attempt.acknowledged_at.is_none(),
             settled: false,
         }
     }
@@ -230,6 +232,7 @@ impl ServiceContext {
                     task_id: &candidate.1,
                     source_attempt: (&candidate.2).into(),
                     allow_incomplete_binding: true,
+                    unacknowledged: false,
                     settled: false,
                 },
                 reason,
@@ -248,6 +251,7 @@ impl ServiceContext {
                 task_id: &task_id,
                 source_attempt: (&attempt).into(),
                 allow_incomplete_binding: false,
+                unacknowledged: false,
                 settled,
             },
             reason,
@@ -355,6 +359,7 @@ impl ServiceContext {
                 task_id,
                 source_attempt: (&candidate.attempt).into(),
                 allow_incomplete_binding: true,
+                unacknowledged: false,
                 settled: true,
             },
             reason,
@@ -467,6 +472,9 @@ impl ServiceContext {
                 .transpose()?
         };
         let Some(tabs) = tabs else {
+            if draft.unacknowledged {
+                return Ok(());
+            }
             return if self
                 .plan_store
                 .task_executor_termination_confirmed(

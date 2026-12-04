@@ -1111,3 +1111,19 @@ fn executor_close_releases_binding_when_plan_disappears_during_termination() {
         .as_ref()
         .is_some_and(|binding| binding.plan_id.as_deref() == Some("plan"))));
 }
+
+#[test]
+fn absent_unacknowledged_respawn_source_can_be_replaced() {
+    let (fixture, mut draft) = fixture();
+    draft.source_attempt.acknowledged_at = None;
+    draft.source_attempt.executor_tab_id = "never-created".into();
+    assert!(fixture
+        .service
+        .retire_respawn_executor_with(&draft, |_| panic!("no tab to terminate"))
+        .is_ok());
+    draft.source_attempt.acknowledged_at = Some(1);
+    assert!(fixture
+        .service
+        .retire_respawn_executor_with(&draft, |_| panic!("no tab to terminate"))
+        .is_err());
+}

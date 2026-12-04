@@ -145,6 +145,12 @@ impl ServiceContext {
         provider: &str,
         params: &crate::service::SpawnAgentParams,
     ) -> Result<(), SpawnTargetRefusal> {
+        crate::service::spawn::validate_agent_model(
+            &self.agent_registry,
+            provider,
+            params.model.as_deref(),
+        )
+        .map_err(|error| SpawnTargetRefusal::Other(error.to_string()))?;
         self.validate_launch_profile(provider, params.launch_profile.as_deref())?;
         self.resolve_spawn_profile_options(provider, &mut params.clone())?;
         crate::service::execution_sandbox::preflight(
