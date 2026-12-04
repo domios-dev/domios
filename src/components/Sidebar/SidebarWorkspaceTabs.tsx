@@ -638,6 +638,8 @@ export function SidebarWorkspaceTabs({
               onClick={onNewSession}
               disabled={newSessionDisabled}
               aria-disabled={newSessionDisabled}
+              // An empty workspace makes its first session the one clear action: a wide dashed tile.
+              data-empty={rows.length === 0 && !observedRows ? "true" : undefined}
               className={`sidebar-new-session flex min-w-0 flex-1 items-center gap-2 px-3 ${touchMode ? "min-h-[44px] py-2" : "py-1"} rounded-md text-[var(--ct-muted)] hover:text-[var(--ct-muted-fg)] hover:bg-[var(--ct-hover)] disabled:opacity-40 disabled:hover:bg-transparent transition-colors`}
               // The cursor tip is the visual affordance; the control still carries
               // its own explanation, which is what a reader and a test can see.

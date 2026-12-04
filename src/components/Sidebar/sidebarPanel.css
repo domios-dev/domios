@@ -607,3 +607,15 @@
   background: transparent;
   color: var(--ct-fg);
 }
+
+/* An empty workspace's first session: a full-width dashed tile in the workspace create tile's material. */
+.sidebar-new-session[data-empty="true"] {
+  justify-content: center;
+  min-height: 40px;
+  margin-top: 6px;
+  border: 1px dashed color-mix(in srgb, var(--ct-muted-fg) 35%, transparent);
+  border-radius: 10px;
+  color: var(--ct-muted-fg);
+}
+.sidebar-new-session[data-empty="true"] > span { font-size: 13px; }
+.sidebar-new-session[data-empty="true"] > svg { width: 14px; height: 14px; }
