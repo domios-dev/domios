@@ -10,6 +10,8 @@ mod navigation_guard;
 mod readiness;
 mod reconnect;
 mod recovery;
+mod server_signals;
+mod start_recovery;
 mod surfaces;
 use main_thread::run_on_main_thread;
 use navigation_guard::{
@@ -689,30 +691,40 @@ pub(super) const SHELL_ACTION_SCHEME: &str = "domios-shell";
 
 /// The recovery page has no IPC, so its titlebar and Retry button navigate to `domios-shell://<action>`.
 pub(super) fn run_shell_action(app: &codeterm_client_shell::app_runtime::AppHandle, url: &Url) {
-    let Some(window) = app
-        .get_webview_window("main")
-        .filter(|window| window.is_visible().unwrap_or(false))
-        .or_else(|| app.get_webview_window("starting"))
-    else {
+    use start_recovery::ShellAction;
+    let Some(action) = ShellAction::from_url(url) else {
+        log::debug!(
+            "[frontend-shell] unknown shell action {}",
+            url.host_str().unwrap_or_default()
+        );
         return;
     };
-    let outcome = match url.host_str().unwrap_or_default() {
-        "drag" => window.start_dragging().map_err(|error| error.to_string()),
-        "minimize" => window.minimize().map_err(|error| error.to_string()),
-        "maximize" => match window.is_maximized() {
+    // Retry and Quit act on the application, so no window lookup can swallow the click.
+    let window = app
+        .get_webview_window("main")
+        .filter(|window| window.is_visible().unwrap_or(false))
+        .or_else(|| app.get_webview_window("starting"));
+    let outcome = match (action, window) {
+        (ShellAction::Retry, _) => {
+            retry(app);
+            Ok(())
+        }
+        (ShellAction::Quit, _) => {
+            crate::run::request_client_quit_exact(app, None).map_err(|error| format!("{error:?}"))
+        }
+        (_, None) => Err("no window for the shell action".into()),
+        (ShellAction::Drag, Some(window)) => {
+            window.start_dragging().map_err(|error| error.to_string())
+        }
+        (ShellAction::Minimize, Some(window)) => {
+            window.minimize().map_err(|error| error.to_string())
+        }
+        (ShellAction::Maximize, Some(window)) => match window.is_maximized() {
             Ok(true) => window.unmaximize().map_err(|error| error.to_string()),
             Ok(false) => window.maximize().map_err(|error| error.to_string()),
             Err(error) => Err(error.to_string()),
         },
-        "close" => window.close().map_err(|error| error.to_string()),
-        "retry" => {
-            retry(app);
-            Ok(())
-        }
-        "quit" => {
-            crate::run::request_client_quit_exact(app, None).map_err(|error| format!("{error:?}"))
-        }
-        other => Err(format!("unknown shell action {other}")),
+        (ShellAction::Close, Some(window)) => window.close().map_err(|error| error.to_string()),
     };
     if let Err(error) = outcome {
         log::debug!("[frontend-shell] shell action failed: {error}");

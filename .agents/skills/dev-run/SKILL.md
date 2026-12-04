@@ -293,10 +293,14 @@ A shutdown uncertainty refuses; it never force-kills or retries the swap.
 Windows publishes server replacements by rename; pinned old images remain as
 `.retired` artifacts under the target directory until target cleanup.
 
-The native window shows branded Reconnecting while detached. Its existing
-10-second recovery verifies the current DEV inventory, reattaches to the new
-epoch and navigates the same window to the interface. Recovery never replays
-input or launches an old server while a server swap is in progress.
+The native window shows branded Reconnecting while detached. `dev-server.mjs stop`
+writes `server-update.pending` in the DEV data directory and `start` removes it
+after READY (or failure); while it exists the window shows "Reconnecting… the
+server is being updated", never launches a server itself, and reattaches on the
+marker's removal (a file event, no polling). Only the owner's Retry launches
+during a pending swap. A stale marker after an aborted swap only bounds the wait
+(about three minutes) before the failure page; Retry launches despite it and the
+next `start` removes it. Recovery never replays input.
 Server READY is authenticated server proof; confirm the actual native UI and
 restored tab IDs separately. Frontend paint is not implied by public health.
 

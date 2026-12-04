@@ -2094,7 +2094,7 @@ swap_dev_server_keep_window() {
   release_stable_build_path
   complete_build_gateway_before_handoff
   export CODETERM_CLI_PATH="$(dev_cli_path)"
-  # The retained window relaunches its server on detachment, so a refused start may only mean it won the race.
+  # The retained window waits on the swap marker, but the owner's Retry may still launch first; inspect proves that case.
   if ! node scripts/dev-server.mjs start "$(dev_provenance_record)" "$CT_DATA_DIR" "$CT_PORT"; then
     node scripts/dev-server.mjs inspect "$(dev_provenance_record)" "$CT_DATA_DIR" "$CT_PORT" "$receipt"
     echo "The retained window already relaunched the recorded DEV server build."

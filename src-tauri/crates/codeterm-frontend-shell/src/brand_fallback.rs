@@ -5,6 +5,8 @@ pub enum BrandFallback {
     Starting,
     /// The native client lost its interface.
     Reconnecting,
+    /// The server is missing or being replaced; the client reattaches when it returns.
+    ServerUpdating,
     /// Startup failed; the URL fragment carries the reason.
     StartFailed,
     /// The server is running but has no frontend files to serve.
@@ -94,6 +96,17 @@ pub fn brand_fallback_page(kind: BrandFallback) -> String {
             "Reconnecting",
             "Reconnecting…",
             "Your sessions keep running.",
+            "status",
+            " data-pulse",
+            NATIVE_CHROME,
+            r#"<canvas aria-hidden="true"></canvas>"#,
+            RETRY_ACTION,
+            DOT_WAVES,
+        ),
+        BrandFallback::ServerUpdating => (
+            "Reconnecting",
+            "Reconnecting…",
+            "The server is being updated. This window reconnects as soon as it is back.",
             "status",
             " data-pulse",
             NATIVE_CHROME,

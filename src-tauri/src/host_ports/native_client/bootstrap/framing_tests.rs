@@ -43,6 +43,62 @@ fn startup_recovery_retries_only_typed_availability_failures() {
     );
 }
 
+#[test]
+fn start_failures_name_a_transient_server_cause_or_none() {
+    let exit = |code| HelperFailure::Exit {
+        code: Some(code),
+        request_forwarded: true,
+        detail: Some("opaque-detail-5".into()),
+    };
+    let absent = exit(codeterm_types::server_bootstrap::BOOTSTRAP_ATTACH_UNAVAILABLE_EXIT_CODE);
+    assert_eq!(
+        ClientStartupFailure::attach(&absent).transient(),
+        Some(TransientStart::ConnectionRefused)
+    );
+    assert_eq!(
+        ClientStartupFailure::launch(&exit(3)).transient(),
+        Some(TransientStart::ServerRestarting)
+    );
+    let stalled = HelperFailure::Deadline {
+        request_forwarded: true,
+        last_step: None,
+    };
+    assert_eq!(
+        ClientStartupFailure::attach(&stalled).transient(),
+        Some(TransientStart::Deadline)
+    );
+    for refused in [
+        exit(1),
+        HelperFailure::PreDispatch(ExactServerShutdownRefusal::HelperArtifactInvalid),
+        HelperFailure::Io {
+            message: "opaque-transport-6".into(),
+            request_forwarded: true,
+        },
+    ] {
+        assert_eq!(ClientStartupFailure::launch(&refused).transient(), None);
+    }
+    assert_eq!(ClientStartupFailure::from("opaque-7").transient(), None);
+    assert_eq!(
+        ClientStartupFailure::from("opaque-8")
+            .with_transient(TransientStart::HelperMissing)
+            .transient(),
+        Some(TransientStart::HelperMissing)
+    );
+    for (kind, cause) in [
+        (
+            io::ErrorKind::NotFound,
+            Some(TransientStart::ConnectionRefused),
+        ),
+        (io::ErrorKind::TimedOut, Some(TransientStart::Deadline)),
+        (io::ErrorKind::PermissionDenied, None),
+    ] {
+        assert_eq!(
+            ClientStartupFailure::native_connection(kind.into()).transient(),
+            cause
+        );
+    }
+}
+
 #[tokio::test]
 async fn newline_observation_never_replaces_exact_eof_validation() {
     let (mut writer, stream) = tokio::io::duplex(64);
