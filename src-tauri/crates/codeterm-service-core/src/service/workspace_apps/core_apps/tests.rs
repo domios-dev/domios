@@ -6,8 +6,8 @@ use super::*;
 use crate::multiplexer::state::MultiplexerState;
 use crate::service::test_fixture::ServiceFixture;
 use crate::service::workspace_apps::types::{
-    ForkWorkspaceAppRequest, InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter,
-    OpenWorkspaceAppRequest, SaveWorkspaceAppRequest, UninstallWorkspaceAppRequest,
+    InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter, OpenWorkspaceAppRequest,
+    SaveWorkspaceAppRequest, UninstallWorkspaceAppRequest,
 };
 use codeterm_types::team::Team;
 
@@ -275,7 +275,7 @@ fn core_apps_catalog_launch_all_scopes_and_live_transcript_preserved() {
 }
 
 #[test]
-fn core_apps_refuse_in_place_mutations_and_fork_extracts_editable_local_copy() {
+fn core_apps_refuse_in_place_mutations_and_serve_their_skill_doc() {
     let _guard = install_for_test(CORE_HASHES, &CORE_BUNDLE_ROOT);
     let (fixture, general_tab, team_tab, _team_id) = setup_fixture_with_team();
     let registry = fixture.service.workspace_apps();
@@ -375,44 +375,7 @@ fn core_apps_refuse_in_place_mutations_and_fork_extracts_editable_local_copy() {
         .expect("owner re-adds canvas to general");
     assert_eq!(restored.installed_scopes, vec![AppScope::General]);
 
-    // Fork extracts into <data_dir>/apps/<new-slug>/ even without workspace cwd.
-    let forked = registry
-        .fork(
-            &fixture.service,
-            None,
-            ForkWorkspaceAppRequest {
-                slug: "canvas".into(),
-                new_slug: Some("my-canvas".into()),
-                ..Default::default()
-            },
-            0,
-        )
-        .expect("fork core app");
-    assert_eq!(forked.saved_app.slug, "my-canvas");
-    assert!(!forked.saved_app.core);
-    assert_eq!(forked.saved_app.audience, None);
-    assert_eq!(
-        forked.saved_app.forked_from,
-        Some(super::super::types::AppForkProvenance {
-            slug: "canvas".into(),
-            revision: 2,
-        })
-    );
-    let expected_dir =
-        store::global_saved_app_dir(&fixture.service.agent_pad_data_dir, "my-canvas")
-            .unwrap()
-            .canonicalize()
-            .unwrap();
-    assert_eq!(
-        PathBuf::from(&forked.dir).canonicalize().unwrap(),
-        expected_dir
-    );
-    assert!(expected_dir.join("index.html").is_file());
-    assert!(expected_dir.join("assets/board.js").is_file());
-    assert!(expected_dir.join("SKILL.md").is_file());
-    assert!(expected_dir.join(store::MANIFEST_FILE).is_file());
-
-    // Both the embedded core app and the forked copy serve their bundled SKILL.md via read_app_docs.
+    // Both read paths serve the embedded SKILL.md without launching the app.
     let core_doc = registry
         .read_app_docs(&fixture.service, None, "canvas")
         .expect("read core app SKILL.md");
@@ -421,19 +384,6 @@ fn core_apps_refuse_in_place_mutations_and_fork_extracts_editable_local_copy() {
         .as_str()
         .unwrap()
         .contains("# Canvas Skill"));
-    let fork_doc = registry
-        .read_app_docs(&fixture.service, None, "my-canvas")
-        .expect("read forked app SKILL.md");
-    assert_eq!(fork_doc["slug"], "my-canvas");
-    assert!(fork_doc["content"]
-        .as_str()
-        .unwrap()
-        .contains("# Canvas Skill"));
-
-    // Forked local copy is editable and deletable.
-    registry
-        .delete_saved(&fixture.service, None, None, "my-canvas")
-        .expect("delete forked copy");
 }
 
 #[test]

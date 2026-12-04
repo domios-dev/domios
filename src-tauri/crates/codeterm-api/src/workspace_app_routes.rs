@@ -17,9 +17,9 @@ use codeterm_service_core::{
         LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest,
         PostWorkspaceAppBody, RevealPathError, SaveWorkspaceAppRequest,
         SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest, UndockWorkspaceAppRequest,
-        UninstallWorkspaceAppRequest, UpdateInspectFrameRequest, UpdateWorkspaceAppStateBody,
-        WorkspaceAppError, WorkspaceAppSource, DOMAPP_MAX_UPLOAD_BODY_BYTES,
-        MAX_INSPECT_RESULT_BODY_BYTES,
+        UnforkWorkspaceAppRequest, UninstallWorkspaceAppRequest, UpdateInspectFrameRequest,
+        UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
+        DOMAPP_MAX_UPLOAD_BODY_BYTES, MAX_INSPECT_RESULT_BODY_BYTES,
     },
 };
 
@@ -58,6 +58,7 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/api/apps/{app_id}/ask", post(ask_app))
         .route("/api/apps/{app_id}/bind", post(bind_app))
+        .route("/api/apps/unfork", post(unfork_app))
         .route("/api/apps/saved/{slug}", delete(delete_saved_app_by_slug))
         .route(
             "/api/apps/saved/{workspace_id}/{slug}",
@@ -496,6 +497,17 @@ async fn fork_app(
             .fork(&svc, tab_id.as_deref(), req, api_port)
     })
     .await
+}
+
+async fn unfork_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Json(req): Json<UnforkWorkspaceAppRequest>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || svc.workspace_apps().unfork(&svc, tab_id.as_deref(), req)).await
 }
 
 async fn install_app(

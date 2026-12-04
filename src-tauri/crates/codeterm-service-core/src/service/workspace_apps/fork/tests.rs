@@ -1,50 +1,355 @@
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use codeterm_plugin::bundled_apps::{BundledAppRegistryHandle, PluginBundledAppDescriptor};
+use include_dir::{Dir, DirEntry, File};
+use serde_json::Value;
 
 use super::*;
 use crate::multiplexer::state::MultiplexerState;
+use crate::ports::daemon_question::{DaemonQuestionHandler, DaemonQuestions};
 use crate::service::team_template_payload::TeamBundledAppSpec;
 use crate::service::test_fixture::ServiceFixture;
-use crate::service::workspace_apps::types::{
-    AppCliSpec, OpenWorkspaceAppRequest, SaveWorkspaceAppRequest,
-};
+use crate::service::workspace_apps::paths::AppsPaths;
+use crate::service::workspace_apps::types::{ListAppsFilter, SaveWorkspaceAppRequest};
 use codeterm_types::team::Team;
 
-fn setup_workspace_fixture() -> (
-    tempfile::TempDir,
-    ServiceFixture,
-    String,
-    String,
-    String,
-    String,
-) {
-    let ws_dir = tempfile::tempdir().unwrap();
+static BOARD_ENTRIES: &[DirEntry<'static>] = &[
+    DirEntry::File(File::new(
+        "board/domios-app.json",
+        br#"{
+            "title": "Board",
+            "description": "Shared board",
+            "icon": "layout",
+            "when": ["draw a board"],
+            "cli": { "command": "domios board" },
+            "revision": 2
+        }"#,
+    )),
+    DirEntry::File(File::new("board/index.html", b"<h1>Bundled Board</h1>")),
+    DirEntry::File(File::new("board/SKILL.md", b"# Bundled board skill\n")),
+];
+
+static CORE_ROOT: Dir<'static> = Dir::new("", &[DirEntry::Dir(Dir::new("board", BOARD_ENTRIES))]);
+static CORE_HASHES: &[(&str, &str)] = &[("board", "hash-v2")];
+
+struct NoOtherQuestions;
+impl DaemonQuestionHandler for NoOtherQuestions {
+    fn answer(&self, _: &str, _: &str) -> Option<Result<Value, String>> {
+        None
+    }
+}
+
+/// General workspace plus one Team agent tab, with owner questions answerable.
+fn fixture() -> (ServiceFixture, String, String) {
     let mut mux = MultiplexerState::empty();
-    let ws = mux.create_workspace(
-        "Studio".into(),
-        Some(ws_dir.path().to_string_lossy().into_owned()),
-    );
-    let team_a = Team::new(&ws.id, 1);
-    let team_b = Team::new(&ws.id, 2);
-    mux.upsert_team(team_a.clone());
-    mux.upsert_team(team_b.clone());
-    let tab_a = mux.create_tab(&ws.id).unwrap();
-    let tab_b = mux.create_tab(&ws.id).unwrap();
-    mux.get_tab_mut(&tab_a).unwrap().team_id = Some(team_a.id.clone());
-    mux.get_tab_mut(&tab_b).unwrap().team_id = Some(team_b.id.clone());
+    let general = mux.create_workspace("General".into(), None);
+    mux.set_workspace_protected(&general.id, true);
+    let project = mux.create_workspace("Project".into(), None);
+    let agent_tab = mux.create_tab(&project.id).expect("agent tab");
+    let team = Team::new(&project.id, 1);
+    let team_id = team.id.clone();
+    mux.upsert_team(team);
+    mux.get_tab_mut(&agent_tab).unwrap().team_id = Some(team_id.clone());
     let fixture = ServiceFixture::new(mux);
-    (ws_dir, fixture, ws.id, team_a.id, tab_a, tab_b)
+    assert!(fixture
+        .service
+        .register_host_extension(Arc::new(DaemonQuestions::new(Arc::new(NoOtherQuestions))))
+        .is_ok());
+    (fixture, agent_tab, team_id)
+}
+
+fn catalog_entry(svc: &ServiceContext, slug: &str) -> SavedWorkspaceApp {
+    let matching: Vec<SavedWorkspaceApp> = core_apps::collect_all_saved_apps(svc)
+        .into_iter()
+        .filter(|app| app.slug == slug)
+        .collect();
+    assert_eq!(matching.len(), 1, "exactly one catalog entry for {slug}");
+    matching.into_iter().next().unwrap()
+}
+
+/// The open owner question whose request binds exactly this slug and agent tab.
+fn owner_question(svc: &ServiceContext, slug: &str, tab_id: &str) -> String {
+    let request = format!("{}{slug}:{tab_id}", model::APP_FORK_REQUEST);
+    let store = svc.notif.lock();
+    store
+        .list(false)
+        .into_iter()
+        .find(|record| {
+            store
+                .answer_slot(&record.id)
+                .is_some_and(|slot| slot.daemon_request.as_deref() == Some(request.as_str()))
+        })
+        .map(|record| record.id.clone())
+        .expect("owner question bound to slug and caller")
+}
+
+fn owner_fork(svc: &ServiceContext, slug: &str) -> ForkWorkspaceAppResponse {
+    svc.workspace_apps()
+        .fork(
+            svc,
+            None,
+            ForkWorkspaceAppRequest {
+                slug: slug.into(),
+                launch: false,
+            },
+            0,
+        )
+        .expect("owner fork")
 }
 
 #[test]
-fn bundled_team_app_refuses_agent_inplace_mutation_and_fork_creates_editable_stripped_copy() {
-    let (ws_dir, fixture, _ws_id, team_a, tab_a, tab_b) = setup_workspace_fixture();
-    let apps = fixture.service.workspace_apps();
+fn owner_fork_shadows_core_slug_everywhere_and_unfork_falls_back_keeping_data() {
+    let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let (fixture, agent_tab, _team) = fixture();
+    let svc = &fixture.service;
+    let apps = svc.workspace_apps();
+    let data_dir = AppsPaths::from_service(svc).apps_data_root().join("board");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::write(data_dir.join("board.json"), "{}").unwrap();
 
+    let forked = owner_fork(svc, "board");
+    let fork_dir = PathBuf::from(&forked.dir);
+    assert_eq!(forked.saved_app.slug, "board");
+    assert!(!forked.saved_app.core);
+    let recorded = forked.saved_app.forked_from.clone().unwrap();
+    assert_eq!(
+        (
+            recorded.slug.as_str(),
+            recorded.revision,
+            recorded.version.as_deref()
+        ),
+        ("board", 2, Some("hash-v2"))
+    );
+    assert!(!recorded.upstream_updated);
+    fs::write(fork_dir.join("SKILL.md"), "# Forked board skill\n").unwrap();
+
+    // List, docs, capabilities, deep-link lookup and launch all resolve to the fork.
+    let listed = catalog_entry(svc, "board");
+    assert!(matches!(listed.source, WorkspaceAppSource::Dir { .. }));
+    let snapshot = apps.list(svc, &ListAppsFilter::default()).unwrap();
+    assert_eq!(
+        snapshot
+            .saved
+            .iter()
+            .filter(|app| app.slug == "board")
+            .count(),
+        1
+    );
+    let doc = apps.read_app_docs(svc, None, "board").unwrap();
+    assert!(doc["content"]
+        .as_str()
+        .unwrap()
+        .contains("Forked board skill"));
+    let caps = apps.capabilities_projection(svc, Some(&agent_tab));
+    let cap = caps.iter().find(|entry| entry.slug == "board").unwrap();
+    assert!(cap.editable && cap.fork_hint.is_none() && cap.forked_from.is_some());
+    let (resolved_dir, resolved) = find_bundled_or_fork(svc, "board").unwrap();
+    assert_eq!(
+        resolved_dir.canonicalize().unwrap(),
+        fork_dir.canonicalize().unwrap()
+    );
+    assert!(!resolved.core);
+    let instance = apps
+        .launch(
+            svc,
+            None,
+            LaunchWorkspaceAppRequest {
+                workspace_id: None,
+                scope: Some(AppScope::General),
+                slug: "board".into(),
+                url: None,
+            },
+            0,
+        )
+        .expect("launch the fork");
+    assert!(matches!(instance.source, WorkspaceAppSource::Dir { .. }));
+    apps.close(svc, None, &instance.app_id).unwrap();
+
+    // Forking twice is refused, and only the owner unforks.
+    assert!(matches!(
+        apps.fork(
+            svc,
+            None,
+            ForkWorkspaceAppRequest {
+                slug: "board".into(),
+                launch: false
+            },
+            0
+        ),
+        Err(WorkspaceAppError::BadRequest(_))
+    ));
+    assert!(matches!(
+        apps.unfork(
+            svc,
+            Some(&agent_tab),
+            UnforkWorkspaceAppRequest {
+                slug: "board".into()
+            }
+        ),
+        Err(WorkspaceAppError::OwnerOnly(_))
+    ));
+
+    let restored = apps
+        .unfork(
+            svc,
+            None,
+            UnforkWorkspaceAppRequest {
+                slug: "board".into(),
+            },
+        )
+        .expect("owner unforks");
+    assert!(restored.core);
+    assert!(catalog_entry(svc, "board").core);
+    assert!(!fork_dir.exists());
+    assert!(
+        data_dir.join("board.json").is_file(),
+        "unfork keeps the slug's data"
+    );
+    assert!(matches!(
+        apps.unfork(
+            svc,
+            None,
+            UnforkWorkspaceAppRequest {
+                slug: "board".into()
+            }
+        ),
+        Err(WorkspaceAppError::NotFound(_))
+    ));
+}
+
+#[test]
+fn agent_fork_without_owner_approval_is_refused_and_the_owner_tap_creates_it() {
+    let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let (fixture, agent_tab, _team) = fixture();
+    let svc = &fixture.service;
+    let apps = svc.workspace_apps();
+    let agent_request = || {
+        apps.fork(
+            svc,
+            Some(&agent_tab),
+            ForkWorkspaceAppRequest {
+                slug: "board".into(),
+                launch: true,
+            },
+            0,
+        )
+    };
+
+    let Err(WorkspaceAppError::ConsentRequired { reasons, message }) = agent_request() else {
+        panic!("an agent fork without approval must be refused");
+    };
+    assert_eq!(reasons, vec!["owner_approval".to_string()]);
+    assert!(find_shadow_fork(svc, "board").is_none());
+    assert!(catalog_entry(svc, "board").core);
+
+    let question = owner_question(svc, "board", &agent_tab);
+    assert!(message.contains(&question));
+    let Err(WorkspaceAppError::ConsentRequired { message: again, .. }) = agent_request() else {
+        panic!("a repeated request is still refused");
+    };
+    assert!(again.contains(&question), "the open question is reused");
+
+    // The agent cannot approve its own fork; only the owner's tap counts.
+    assert!(svc
+        .answer_notification(&question, model::APPROVE_FORK_CHOICE)
+        .is_err());
+    assert!(find_shadow_fork(svc, "board").is_none());
+    let answered = svc
+        .answer_notification_as_owner(&question, model::APPROVE_FORK_CHOICE)
+        .expect("owner approves");
+    assert_eq!(answered["state"], "forked");
+    let (_, fork) = find_shadow_fork(svc, "board").expect("approved fork exists");
+    assert_eq!(fork.forked_from.unwrap().slug, "board");
+    assert!(!catalog_entry(svc, "board").core);
+}
+
+#[test]
+fn owner_denial_leaves_the_bundled_app_in_place() {
+    let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let (fixture, agent_tab, _team) = fixture();
+    let svc = &fixture.service;
+    let Err(WorkspaceAppError::ConsentRequired { .. }) = svc.workspace_apps().fork(
+        svc,
+        Some(&agent_tab),
+        ForkWorkspaceAppRequest {
+            slug: "board".into(),
+            launch: false,
+        },
+        0,
+    ) else {
+        panic!("agent fork must ask the owner");
+    };
+    let id = owner_question(svc, "board", &agent_tab);
+    let denied = svc
+        .answer_notification_as_owner(&id, model::DENY_FORK_CHOICE)
+        .unwrap();
+    assert_eq!(denied["state"], "denied");
+    assert!(find_shadow_fork(svc, "board").is_none());
+    assert!(catalog_entry(svc, "board").core);
+}
+
+#[test]
+fn plugin_fork_reports_upstream_updated_when_the_plugin_version_moves() {
+    let (fixture, _agent_tab, _team) = fixture();
+    let svc = &fixture.service;
+    let plugin_dir = tempfile::tempdir().unwrap();
+    fs::write(plugin_dir.path().join("index.html"), "<h1>Plugin UI</h1>").unwrap();
+    fs::create_dir_all(plugin_dir.path().join("node_modules/dep")).unwrap();
+    fs::write(plugin_dir.path().join("node_modules/dep/x.js"), "dep").unwrap();
+    let register = |version: &str| {
+        svc.ext::<BundledAppRegistryHandle>().register(
+            "demo-plugin",
+            Arc::new(vec![PluginBundledAppDescriptor {
+                plugin_id: "demo-plugin".into(),
+                plugin_display_name: "Demo Plugin".into(),
+                plugin_version: version.into(),
+                slug: "demo-viewer".into(),
+                title: "Demo Viewer".into(),
+                description: "Bundled plugin viewer".into(),
+                icon: "sparkles".into(),
+                dir: plugin_dir.path().canonicalize().unwrap(),
+                entry: "index.html".into(),
+                open_handles: vec![],
+                opens: vec![],
+                backend: None,
+            }]),
+        );
+    };
+    register("1.0.0");
+
+    let forked = owner_fork(svc, "demo-viewer");
+    let fork_dir = PathBuf::from(&forked.dir);
+    assert!(fork_dir.join("index.html").is_file());
+    assert!(!fork_dir.join("node_modules").exists());
+    let listed = catalog_entry(svc, "demo-viewer");
+    assert!(listed.bundled_by_plugin.is_none());
+    assert!(!listed.forked_from.unwrap().upstream_updated);
+
+    // The owner's agents may now edit the fork in place; the bundled files stay untouched.
+    core_apps::forbid_protected_mutation(svc, "demo-viewer", "overwrite")
+        .expect("the fork is editable");
+
+    register("1.1.0");
+    assert!(
+        catalog_entry(svc, "demo-viewer")
+            .forked_from
+            .unwrap()
+            .upstream_updated
+    );
+    assert_eq!(
+        fs::read_to_string(plugin_dir.path().join("index.html")).unwrap(),
+        "<h1>Plugin UI</h1>"
+    );
+}
+
+#[test]
+fn only_bundled_apps_fork_and_bundled_slugs_stay_protected_without_a_fork() {
+    let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let (fixture, agent_tab, team_id) = fixture();
+    let svc = &fixture.service;
+    let apps = svc.workspace_apps();
     let spec = TeamBundledAppSpec {
         slug: "sprint-board".into(),
         title: "Sprint Board".into(),
@@ -53,355 +358,72 @@ fn bundled_team_app_refuses_agent_inplace_mutation_and_fork_creates_editable_str
         dir: "apps/sprint-board".into(),
         entry: "index.html".into(),
         auto_open: false,
-        open_handles: vec!["checkin".into()],
+        open_handles: vec![],
         opens: Vec::new(),
-        when: vec!["track team sprints".into()],
-        cli: Some(AppCliSpec {
-            command: "sb".into(),
-            help: Some("sb --help".into()),
-        }),
-        skill: Some("sprint-board".into()),
-        backend: Some(AppBackendSpec {
-            command: "node".into(),
-            args: vec!["server.mjs".into()],
-            cwd: Some(".".into()),
-            env: BTreeMap::from([
-                ("NODE_ENV".into(), "production".into()),
-                ("OPENAI_API_KEY".into(), "sk-proj-secret1234567890".into()),
-            ]),
-            mount: "/api".into(),
-            health_path: None,
-            startup_timeout_ms: None,
-        }),
+        when: vec![],
+        cli: None,
+        skill: None,
+        backend: None,
         setup: None,
     };
-    let files = vec![
-        (
-            "index.html".into(),
-            b"<h1>Original Sprint Board</h1>".to_vec(),
-        ),
-        ("app.js".into(), b"console.log('v1');".to_vec()),
-    ];
-    let saved_orig = apps
-        .register_team_bundled_app(&fixture.service, &team_a, &spec, &files)
-        .expect("register team bundled app");
-    assert_eq!(saved_orig.revision, 1);
-
-    // Plant stripped artifacts inside the original saved directory to prove fork strips them.
-    let orig_dir = match &saved_orig.source {
-        WorkspaceAppSource::Dir { path, .. } => PathBuf::from(path),
-        other => panic!("expected Dir source, got {other:?}"),
-    };
-    fs::create_dir_all(orig_dir.join("node_modules/pkg")).unwrap();
-    fs::write(orig_dir.join("node_modules/pkg/index.js"), "dep").unwrap();
-    fs::write(orig_dir.join(".env"), "SECRET=1").unwrap();
-    fs::write(orig_dir.join(".env.local"), "SECRET2=2").unwrap();
-    fs::write(orig_dir.join("state.db"), "sqlite-bytes").unwrap();
-    fs::write(orig_dir.join("data.sqlite"), "sqlite-bytes").unwrap();
-    fs::write(orig_dir.join("tls.key"), "private-key").unwrap();
-
-    // Agent in the SAME team cannot hot-upgrade bundled app in place via open --save --slug.
-    let alt_dir = ws_dir.path().join("edit-attempt");
-    fs::create_dir_all(&alt_dir).unwrap();
-    fs::write(alt_dir.join("index.html"), "<h1>Hacked</h1>").unwrap();
-    let err_open = apps
-        .open(
-            &fixture.service,
-            Some(&tab_a),
-            OpenWorkspaceAppRequest {
-                title: Some("Sprint Board".into()),
-                icon: Some("layout".into()),
-                description: Some("Attempted in-place overwrite".into()),
-                scope: Some(AppScope::Team {
-                    team_id: team_a.clone(),
-                }),
-                dir: Some(alt_dir.to_string_lossy().into_owned()),
-                save: true,
-                slug: Some("sprint-board".into()),
-                ..Default::default()
-            },
-            7686,
-        )
-        .unwrap_err();
-    match err_open {
-        WorkspaceAppError::AppBundledWithTeam { message, .. } => {
-            assert!(
-                message.contains("domios app fork sprint-board"),
-                "expected fork hint, got: {message}"
-            );
-        }
-        other => panic!("expected AppBundledWithTeam, got {other:?}"),
-    }
-
-    // Launch an ephemeral app and try `save --slug sprint-board` as an agent: also refused!
-    let eph = apps
-        .open(
-            &fixture.service,
-            Some(&tab_a),
-            OpenWorkspaceAppRequest {
-                title: Some("Temp".into()),
-                icon: Some("layout".into()),
-                description: Some("Temp app".into()),
-                scope: Some(AppScope::Team {
-                    team_id: team_a.clone(),
-                }),
-                html: Some("<h1>Temp</h1>".into()),
-                ..Default::default()
-            },
-            7686,
-        )
-        .expect("open ephemeral");
-    let err_save = apps
-        .save(
-            &fixture.service,
-            Some(&tab_a),
-            &eph.app_id,
-            SaveWorkspaceAppRequest {
-                slug: "sprint-board".into(),
-                ..Default::default()
-            },
-        )
-        .unwrap_err();
-    match err_save {
-        WorkspaceAppError::AppBundledWithTeam { message, .. } => {
-            assert!(
-                message.contains("domios app fork sprint-board"),
-                "expected fork hint, got: {message}"
-            );
-        }
-        other => panic!("expected AppBundledWithTeam, got {other:?}"),
-    }
-    apps.close(&fixture.service, Some(&tab_a), &eph.app_id)
-        .unwrap();
-
-    // Agent in another team cannot fork Team A's private app.
-    let err_foreign = apps.fork(
-        &fixture.service,
-        Some(&tab_b),
-        ForkWorkspaceAppRequest {
-            slug: "sprint-board".into(),
-            ..Default::default()
-        },
-        7686,
-    );
-    assert!(matches!(err_foreign, Err(WorkspaceAppError::Forbidden(_))));
-
-    // Agent in Team A forks `sprint-board` with default slug/dest/title (and no backend launch needed).
-    let forked = apps
-        .fork(
-            &fixture.service,
-            Some(&tab_a),
-            ForkWorkspaceAppRequest {
-                slug: "sprint-board".into(),
-                scope: Some(AppScope::Team {
-                    team_id: team_a.clone(),
-                }),
-                launch: false,
-                ..Default::default()
-            },
-            7686,
-        )
-        .expect("fork bundled app");
-
-    assert!(forked.instance.is_none());
-    let saved_fork = &forked.saved_app;
-    assert_eq!(saved_fork.slug, "sprint-board-fork");
-    assert_eq!(saved_fork.title, "Sprint Board (fork)");
-    assert!(saved_fork.bundled_by_team.is_none());
-    assert!(saved_fork.bundled_by_plugin.is_none());
-    assert_eq!(saved_fork.when, vec!["track team sprints"]);
-    assert_eq!(saved_fork.cli, spec.cli);
-    assert_eq!(saved_fork.skill.as_deref(), Some("sprint-board"));
-    assert_eq!(
-        saved_fork.forked_from,
-        Some(AppForkProvenance {
-            slug: "sprint-board".into(),
-            revision: 1,
-        })
-    );
-
-    // Default dest is `<workspace>/apps/sprint-board-fork/`, and stripped artifacts are excluded.
-    let expected_dest = ws_dir
-        .path()
-        .join("apps")
-        .join("sprint-board-fork")
-        .canonicalize()
-        .unwrap();
-    let actual_dest = PathBuf::from(&forked.dir).canonicalize().unwrap();
-    assert_eq!(actual_dest, expected_dest);
-    assert!(actual_dest.join("index.html").is_file());
-    assert!(actual_dest.join("app.js").is_file());
-    assert!(!actual_dest.join("node_modules").exists());
-    assert!(!actual_dest.join(".env").exists());
-    assert!(!actual_dest.join(".env.local").exists());
-    assert!(!actual_dest.join("state.db").exists());
-    assert!(!actual_dest.join("data.sqlite").exists());
-    assert!(!actual_dest.join("tls.key").exists());
-    assert!(!actual_dest.join(store::MANIFEST_FILE).exists());
-
-    // Backend env kept safe NODE_ENV and stripped secret OPENAI_API_KEY.
-    let fork_env = &saved_fork.backend.as_ref().unwrap().env;
-    assert_eq!(
-        fork_env.get("NODE_ENV").map(String::as_str),
-        Some("production")
-    );
-    assert!(!fork_env.contains_key("OPENAI_API_KEY"));
-
-    // Capabilities projection marks original bundled (with fork hint) and fork editable with forked_from!
-    let caps = apps.capabilities_projection(&fixture.service, Some(&tab_a));
-    let orig_cap = caps.iter().find(|e| e.slug == "sprint-board").unwrap();
-    assert!(!orig_cap.editable);
-    assert_eq!(
-        orig_cap.fork_hint.as_deref(),
-        Some("domios app fork sprint-board")
-    );
-    assert!(orig_cap.forked_from.is_none());
-
-    let fork_cap = caps.iter().find(|e| e.slug == "sprint-board-fork").unwrap();
-    assert!(fork_cap.editable);
-    assert!(fork_cap.fork_hint.is_none());
-    assert_eq!(
-        fork_cap.forked_from,
-        Some(AppForkProvenance {
-            slug: "sprint-board".into(),
-            revision: 1,
-        })
-    );
-
-    // Fork is editable: agent can edit `<dest>` and save/upgrade the fork while original stays untouched!
-    fs::write(actual_dest.join("index.html"), "<h1>Custom Fork v2</h1>").unwrap();
-    let upgraded_fork = apps
-        .open(
-            &fixture.service,
-            Some(&tab_a),
-            OpenWorkspaceAppRequest {
-                title: Some("Sprint Board Custom".into()),
-                icon: Some("layout".into()),
-                description: Some("Customized sprint board".into()),
-                scope: Some(AppScope::Team {
-                    team_id: team_a.clone(),
-                }),
-                dir: Some(actual_dest.to_string_lossy().into_owned()),
-                save: true,
-                slug: Some("sprint-board-fork".into()),
-                ..Default::default()
-            },
-            7686,
-        )
-        .expect("agent can edit and save fork");
-    assert_eq!(
-        upgraded_fork.forked_from,
-        Some(AppForkProvenance {
-            slug: "sprint-board".into(),
-            revision: 1,
-        })
-    );
-
-    // Original stays untouched on disk.
-    assert_eq!(
-        fs::read_to_string(orig_dir.join("index.html")).unwrap(),
-        "<h1>Original Sprint Board</h1>"
-    );
-}
-
-#[test]
-fn plugin_bundled_app_refuses_overwrite_with_fork_hint_and_forks_with_launch() {
-    let (ws_dir, fixture, _ws_id, team_a, tab_a, _tab_b) = setup_workspace_fixture();
-    let plugin_app_dir = tempfile::tempdir().unwrap();
-    fs::write(
-        plugin_app_dir.path().join("index.html"),
-        "<h1>Plugin UI</h1>",
+    apps.register_team_bundled_app(
+        svc,
+        &team_id,
+        &spec,
+        &[("index.html".into(), b"<h1>Sprint</h1>".to_vec())],
     )
     .unwrap();
+    assert!(matches!(
+        apps.fork(
+            svc,
+            None,
+            ForkWorkspaceAppRequest {
+                slug: "sprint-board".into(),
+                launch: false
+            },
+            0
+        ),
+        Err(WorkspaceAppError::BadRequest(_))
+    ));
+    assert!(matches!(
+        apps.fork(
+            svc,
+            None,
+            ForkWorkspaceAppRequest {
+                slug: "missing".into(),
+                launch: false
+            },
+            0
+        ),
+        Err(WorkspaceAppError::NotFound(_))
+    ));
 
-    let desc = PluginBundledAppDescriptor {
-        plugin_id: "demo-plugin".into(),
-        plugin_display_name: "Demo Plugin".into(),
-        slug: "demo-viewer".into(),
-        title: "Demo Viewer".into(),
-        description: "Bundled plugin viewer".into(),
-        icon: "sparkles".into(),
-        dir: plugin_app_dir.path().canonicalize().unwrap(),
-        entry: "index.html".into(),
-        open_handles: vec![],
-        opens: vec![],
-        backend: None,
-    };
-    fixture
-        .service
-        .ext::<BundledAppRegistryHandle>()
-        .register("demo-plugin", Arc::new(vec![desc]));
-
-    let apps = fixture.service.workspace_apps();
-    let err = apps
+    // Without a fork an agent still cannot write the bundled slug.
+    let eph = apps
         .open(
-            &fixture.service,
-            Some(&tab_a),
-            OpenWorkspaceAppRequest {
-                title: Some("Demo Viewer".into()),
-                icon: Some("sparkles".into()),
-                description: Some("Attempt overwrite".into()),
-                scope: Some(AppScope::Team {
-                    team_id: team_a.clone(),
-                }),
-                html: Some("<h1>No</h1>".into()),
-                save: true,
-                slug: Some("demo-viewer".into()),
+            svc,
+            Some(&agent_tab),
+            crate::service::workspace_apps::types::OpenWorkspaceAppRequest {
+                title: Some("Temp".into()),
+                icon: Some("box".into()),
+                description: Some("Temp".into()),
+                html: Some("<h1>t</h1>".into()),
                 ..Default::default()
             },
-            7686,
+            0,
         )
-        .unwrap_err();
-    match err {
-        WorkspaceAppError::AppBundledWithPlugin { message, .. } => {
-            assert!(
-                message.contains("domios app fork demo-viewer"),
-                "expected fork hint, got: {message}"
-            );
-        }
-        other => panic!("expected AppBundledWithPlugin, got {other:?}"),
-    }
-
-    let custom_dest = ws_dir.path().join("custom-fork");
-    let forked = apps
-        .fork(
-            &fixture.service,
-            Some(&tab_a),
-            ForkWorkspaceAppRequest {
-                slug: "demo-viewer".into(),
-                new_slug: Some("my-viewer".into()),
-                dir: Some(custom_dest.to_string_lossy().into_owned()),
-                title: Some("My Viewer".into()),
-                scope: Some(AppScope::Team {
-                    team_id: team_a.clone(),
-                }),
-                workspace_id: None,
-                launch: true,
+        .unwrap();
+    assert!(matches!(
+        apps.save(
+            svc,
+            Some(&agent_tab),
+            &eph.app_id,
+            SaveWorkspaceAppRequest {
+                slug: "board".into(),
+                ..Default::default()
             },
-            7686,
-        )
-        .expect("fork plugin app with launch");
-
-    assert_eq!(forked.saved_app.slug, "my-viewer");
-    assert_eq!(forked.saved_app.title, "My Viewer");
-    assert!(forked.saved_app.bundled_by_plugin.is_none());
-    let inst = forked.instance.expect("launched instance");
-    assert_eq!(inst.slug.as_deref(), Some("my-viewer"));
-    assert_eq!(
-        inst.forked_from,
-        Some(AppForkProvenance {
-            slug: "demo-viewer".into(),
-            revision: 1,
-        })
-    );
-    match &inst.source {
-        WorkspaceAppSource::Dir { path, entry } => {
-            assert_eq!(
-                PathBuf::from(path).canonicalize().unwrap(),
-                custom_dest.canonicalize().unwrap()
-            );
-            assert_eq!(entry, "index.html");
-        }
-        other => panic!("expected Dir source pointing to fork dest, got {other:?}"),
-    }
+        ),
+        Err(WorkspaceAppError::AppIsCore { .. })
+    ));
+    assert!(core_apps::forbid_protected_mutation(svc, "board", "delete").is_err());
 }
