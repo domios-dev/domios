@@ -3,7 +3,7 @@ import { Button } from "../../../../../src/components/shared/Button";
 import { EMOTIONS, INTENSITIES, bodyFor, type Emotion, type Intensity } from "./emotions";
 import { FerroDriver, FerroRenderer, moodColor, readPalette } from "./ferro";
 import { gestureById } from "./gestures";
-import { PHRASES, VOCABULARY, parseScript } from "./script";
+import { PHRASES, VOCABULARY, parseScript, type ScriptStep } from "./script";
 import { SWARM_DURATION } from "./swarm";
 import "./ferro.css";
 
@@ -108,13 +108,19 @@ export function FerroLab() {
   const [offer, setOffer] = useState<{ key: number; choices: string[]; chosen?: number } | null>(null);
   const offerRef = useRef<HTMLDivElement>(null);
 
-  const offerChoices = (text: string | undefined, level: Intensity) => {
+  const offerChoices = (text: string | undefined, level: Intensity, withGesture = true) => {
     const choices = (text ?? "Deploy now / Wait for CI").split("/").map((choice) => choice.trim()).filter(Boolean).slice(0, 3);
     // The choices are there at once; only then does the drop react to them, so nobody waits.
     setOffer({ key: Date.now(), choices });
     const g = gestureById("offer");
-    if (g) window.setTimeout(() => driver.play(g, INTENSITIES[level]), 80);
+    if (g && withGesture) window.setTimeout(() => driver.play(g, INTENSITIES[level]), 80);
     return 0.4;
+  };
+
+  /** The 🫴 cue inside a strip: the choices are already out, so it only presents them with the gesture. */
+  const presentChoices = (level: Intensity) => {
+    const g = gestureById("offer");
+    return g ? Math.min(0.6, driver.play(g, INTENSITIES[level])) : 0.4;
   };
 
   // Once the labels are laid out, hand their sizes to the world so the metal pills fit them exactly.
@@ -170,8 +176,11 @@ export function FerroLab() {
   const play = async (source = script) => {
     const id = ++playId.current;
     const { items, warnings } = parseScript(source);
-    // A new strip starts with an empty stage: earlier choices fold back in.
-    setOffer(null);
+    // Choices never wait for the animation: if the strip offers any, they are on the stage from its first
+    // frame, and the 🫴 cue later only plays the gesture over them. Otherwise earlier choices fold back in.
+    const offered = items.find((item): item is ScriptStep => item.kind === "cue" && item.gestures.includes("offer"));
+    if (offered) offerChoices(offered.say, offered.level, false);
+    else setOffer(null);
     setError(warnings.join(" · "));
     setPlaying(true);
     for (let index = 0; index < items.length; index++) {
@@ -191,7 +200,7 @@ export function FerroLab() {
       let hold = item.gestures.length ? 0 : 1.4;
       for (let round = 0; round < item.repeat; round++) {
         // Gestures written together (a+b) start together, each on its own channel.
-        const longest = Math.max(0, ...item.gestures.map((g) => (g === "offer" ? offerChoices(item.say, item.level) : gesture(g, item.level))));
+        const longest = Math.max(0, ...item.gestures.map((g) => (g === "offer" ? presentChoices(item.level) : gesture(g, item.level))));
         hold = Math.max(hold, longest);
         if (round < item.repeat - 1) await wait(longest * 0.8);
       }
