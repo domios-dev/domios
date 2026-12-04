@@ -595,3 +595,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The base disclosure centres its content and paints a hover pill; the folded inventory line reads left to
+   right and, like the section headers, answers hover with colour only. */
+.sidebar-general-fold > .sidebar-disclosure.sidebar-general-fold__toggle {
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+}
+.sidebar-general-fold > .sidebar-disclosure.sidebar-general-fold__toggle:hover {
+  background: transparent;
+  color: var(--ct-fg);
+}

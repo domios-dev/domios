@@ -205,3 +205,36 @@
 .sidebar-tab .truncate {
   overflow: clip;
 }
+
+/* The harness glyph trails the row: the title leads at the left edge, the glyph sits centred on the title
+   line in the overflow lane, and on hover or keyboard focus it gives way to the row kebab in the same spot.
+   Touch rows and attachments keep their leading icon. */
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment) .sidebar-tab-body {
+  grid-template-columns: minmax(0, 1fr) auto 1rem;
+}
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment) .sidebar-tab-body__title,
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment) .sidebar-tab-body__sub {
+  grid-column: 1;
+}
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment) .sidebar-tab-body__trailing {
+  grid-column: 2;
+}
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment) .sidebar-tab-body__icon {
+  grid-column: 3;
+  justify-content: center;
+  align-self: center;
+  transform: translateX(0.625rem);
+  transition: opacity var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment) .sidebar-tab-kebab {
+  transform: translateX(-6px);
+}
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment):hover .sidebar-tab-body__icon,
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment):has(:focus-visible) .sidebar-tab-body__icon,
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment):has(.sidebar-tab-kebab [aria-expanded="true"]) .sidebar-tab-body__icon {
+  opacity: 0;
+}
+/* A clicked (selected) row keeps focus; only hover, keyboard focus or an open menu shows the kebab. */
+.sidebar-tab:not(.sidebar-tab-touch):not(.sidebar-tab--attachment):focus-within:not(:hover):not(:has(:focus-visible)):not(:has(.sidebar-tab-kebab [aria-expanded="true"])) .sidebar-tab-kebab {
+  opacity: 0;
+}
