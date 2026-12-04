@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use std::time::Instant;
 
 /// The launch and prompt occurrence one answer is written for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AnswerFence {
     pub pty_id: String,
     pub binding_nonce: Option<String>,
