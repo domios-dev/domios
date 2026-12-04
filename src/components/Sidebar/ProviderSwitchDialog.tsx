@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import type { Tab } from "../../lib/types";
 import { isProviderSelectable } from "../../lib/providerAvailability";
@@ -50,7 +50,10 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
   const target = phase === "choosing" || phase === "waiting" ? null : submittedTarget;
   const targetName = target?.provider.display_name ?? visibleProvider?.display_name ?? "the new provider";
   const modelName = target?.provider.available_models.find((entry) => entry.id === target.model)?.display_name;
-  const statusView = sameHarness && phase === "complete"
+  // After a harness switch the tab already reports the new harness, so judge "same harness" as it was when chosen.
+  const chosenSameHarness = useRef(sameHarness);
+  if (phase === "choosing") chosenSameHarness.current = sameHarness;
+  const statusView = chosenSameHarness.current && phase === "complete"
     ? { kind: "complete" as const, label: `${tabName} now uses ${provider?.available_models.find((entry) => entry.id === model)?.display_name ?? model ?? "the new model"}.` }
     : providerSwitchStatusView(switchStatus, targetName, tabName, modelName);
   // On the same harness there is nothing to switch until the model or effort differs from what runs now.
