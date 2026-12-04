@@ -180,3 +180,36 @@ fn failure_tail_keeps_the_powershell_cause_above_its_position_lines() {
     assert!(!tail.contains("CategoryInfo"), "{tail}");
     assert!(!tail.contains("At line:1"), "{tail}");
 }
+
+#[test]
+fn install_prerequisites_refuse_only_proven_missing_unconditional_tools() {
+    let missing = codeterm_plugin::provider_cli::CommandPrerequisite {
+        binary: "curl".into(),
+        installed: Some(false),
+        hint: "install curl".into(),
+    };
+    let error = check_install_prerequisites(
+        "curl https://example.invalid | bash",
+        &[missing.clone()],
+        "linux",
+    )
+    .unwrap_err();
+    assert!(error.contains("curl is required"));
+    assert!(error.contains("sudo apt install curl"));
+    assert!(check_install_prerequisites(
+        "if command -v curl; then curl; else wget; fi",
+        &[missing.clone()],
+        "linux"
+    )
+    .is_ok());
+    let unknown = codeterm_plugin::provider_cli::CommandPrerequisite {
+        installed: None,
+        ..missing
+    };
+    assert!(check_install_prerequisites(
+        "curl https://example.invalid | bash",
+        &[unknown],
+        "linux"
+    )
+    .is_ok());
+}
