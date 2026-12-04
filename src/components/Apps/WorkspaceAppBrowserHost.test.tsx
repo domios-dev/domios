@@ -331,7 +331,7 @@ describe("Browser hosted in Workspace App frame", () => {
 
     // 3. Hide docked panel: stream disconnects cleanly; unhide reconnects.
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-hide-btn"]')!.click();
+      workspaceAppWindowStore.toggleAppHidden(browserApp.app_id);
     });
     expect(surfaceEl.getAttribute("data-dock-hidden")).toBe("true");
     expect(instances[0].fake.connected()).toBe(false);

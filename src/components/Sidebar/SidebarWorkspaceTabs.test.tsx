@@ -832,8 +832,7 @@ test("tab rich menu opens from right click and exposes session actions", async (
   assert(menu, "right click opens the same accessible tab actions menu");
   const labels = Array.from(menu.querySelectorAll('[role="menuitem"]')).map((item) => item.textContent?.trim());
   assert(labels.includes("Rename"), "rename remains available");
-  assert(labels.includes("Reconnect"), "reconnect is available");
-  assert(labels.includes("Restart session"), "restart is available");
+  assert(labels.filter((label) => label === "Restart").length === 1 && !labels.includes("Reconnect"), "one recovery action is available");
   assert(labels.includes(TAB_MENU_LABELS.closeSession), "close remains available");
   assert(!menu.textContent?.includes("Remove Role"), "legacy role removal is gone");
   assert(!menu.textContent?.includes("Open Terminal"), "legacy terminal toggle is gone");
@@ -843,12 +842,10 @@ test("tab rich menu opens from right click and exposes session actions", async (
   await act(async () => copy.click());
   assert(copied === "session-42", "copy icon writes the session ID");
 
-  const reconnect = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
-    .find((item) => item.textContent?.trim() === "Reconnect");
-  assert(reconnect, "reconnect menu item found");
-  await act(async () => reconnect.click());
-  assert(!commands.includes("chat_stop"), "reconnect never releases another view's shared chat lease");
+  await act(async () => menu.querySelector<HTMLButtonElement>('[data-testid="tab-menu-restart-session"]')!.click());
+  assert(!commands.includes("chat_stop"), "restart never releases another view's shared chat lease");
 
+  commands.length = 0;
   await openTabActionsMenu(row);
   const restart = document.querySelector('[data-testid="tab-menu-restart-session"]') as HTMLButtonElement;
   assert(restart, "three-dot trigger opens the same restart action");

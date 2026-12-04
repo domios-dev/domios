@@ -281,18 +281,12 @@ for (const surface of SURFACES) {
     expect(entries.map(entry => entry.id)).toEqual(["close"]);
   });
 }
-it("seeds the harness switch with an installed, catalogued target first on both menu surfaces", () => {
-  const third = descriptor("third-provider");
+it("seeds the harness switch with the current harness whatever else is installed, on both menu surfaces", () => {
   for (const surface of SURFACES) {
-    const seeded = (descriptors: ProviderDescriptor[]) => {
+    for (const descriptors of [[CURRENT, { ...OTHER, availability: "unavailable" as const }], [CURRENT, descriptor("third-provider")]]) {
       const entry = buildTabMenu(input(surface, { descriptors })).find((candidate) => candidate.id === "provider");
-      return entry?.kind === "item" ? entry.action : null;
-    };
-    expect(seeded([CURRENT, { ...OTHER, availability: "unavailable" }, third])).toEqual({ type: "switchProvider", providerId: third.id });
-    expect(seeded([CURRENT, { ...OTHER, availability: "unavailable" }])).toEqual({ type: "switchProvider", providerId: OTHER.id });
-    const uncatalogued = { ...descriptor("uncatalogued-provider"), available_models: [] };
-    expect(seeded([CURRENT, uncatalogued, third])).toEqual({ type: "switchProvider", providerId: third.id });
-    expect(seeded([CURRENT, uncatalogued])).toEqual({ type: "switchProvider", providerId: uncatalogued.id });
+      expect(entry?.kind === "item" ? entry.action : null).toEqual({ type: "switchProvider", providerId: CURRENT.id });
+    }
   }
 });
 
