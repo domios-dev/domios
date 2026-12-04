@@ -17,6 +17,16 @@
 
 .ax-ferro__caption { display: grid; gap: 2px; padding: 0.5rem 0.875rem 0.625rem; }
 
+/* In the chat: no frame. The drop, its line and its choices sit straight on the transcript. */
+.ax-ferro__message { display: grid; gap: 0.375rem; }
+.ax-ferro__message-line { margin: 0; padding: 0 0.25rem; font-size: 0.875rem; line-height: 1.5; }
+
+/* The two choices sit under the left and right thirds, where the drop knows to point. */
+.ax-ferro__choices { position: relative; height: 2.25rem; }
+.ax-ferro__choices > * { position: absolute; top: 0; transform: translateX(-50%); }
+.ax-ferro__choices > :first-child { left: 30%; }
+.ax-ferro__choices > :last-child { left: 70%; }
+
 .ax-ferro__line {
   color: var(--ct-muted-fg);
   font-size: var(--ct-font-size-meta, 10.5px);
@@ -139,3 +149,7 @@
 
 .ax-ferro__legend code { color: var(--ct-fg); }
 .ax-ferro__error { color: var(--ct-red); font-size: 0.75rem; }
+
+.ax-ferro__guess { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-height: 2rem; }
+.ax-ferro__guess-ask { font-size: 0.875rem; font-weight: 600; }
+.ax-ferro__guess-score { color: var(--ct-muted-fg); font-size: 0.75rem; font-variant-numeric: tabular-nums; }

@@ -1,5 +1,3 @@
-import { EMOTIONS } from "./emotions";
-import { GESTURES } from "./gestures";
 
 /**
  * The Animo script: a one-line strip an agent can write without being taught, because it is made of emoji and
@@ -41,7 +39,7 @@ export const VOCABULARY: Array<{ id: string; kind: "feeling" | "gesture"; emoji:
   { id: "bye", kind: "gesture", emoji: ["✌️"], words: ["bye", "later"] },
   { id: "night", kind: "gesture", emoji: ["🌙"], words: ["night", "goodnight"] },
   { id: "listen", kind: "gesture", emoji: ["☝️"], words: ["listen", "psst"] },
-  { id: "yes", kind: "gesture", emoji: ["👍"], words: ["yes", "nod", "ok"] },
+  { id: "yes", kind: "gesture", emoji: ["🙆"], words: ["yes", "nod", "ok"] },
   { id: "no", kind: "gesture", emoji: ["🙅", "👎"], words: ["no", "nope"] },
   { id: "shrug", kind: "gesture", emoji: ["🤷"], words: ["shrug", "dunno"] },
   { id: "celebrate", kind: "gesture", emoji: ["🎉", "🥳"], words: ["celebrate", "yay", "done"] },
@@ -49,6 +47,16 @@ export const VOCABULARY: Array<{ id: string; kind: "feeling" | "gesture"; emoji:
   { id: "idea", kind: "gesture", emoji: ["💡"], words: ["idea", "aha"] },
   { id: "thanks", kind: "gesture", emoji: ["🙏"], words: ["thanks", "please"] },
   { id: "yawn", kind: "gesture", emoji: ["🥱"], words: ["yawn"] },
+  // It comes apart into droplets and forms a figure, or spills, or swarms.
+  { id: "like", kind: "gesture", emoji: ["👍"], words: ["like", "thumbsup"] },
+  { id: "heart", kind: "gesture", emoji: ["❤️", "💙", "💜"], words: ["heart", "love"] },
+  { id: "check", kind: "gesture", emoji: ["✅", "✔️"], words: ["check", "tick"] },
+  { id: "star", kind: "gesture", emoji: ["⭐", "🌟"], words: ["star"] },
+  { id: "splash", kind: "gesture", emoji: ["💦", "🫠"], words: ["splash", "spill"] },
+  { id: "swarm", kind: "gesture", emoji: ["🐝", "✨"], words: ["swarm", "buzz"] },
+  // It points at one of the two choices under it.
+  { id: "left", kind: "gesture", emoji: ["👈"], words: ["this", "left"] },
+  { id: "right", kind: "gesture", emoji: ["👉"], words: ["that", "right"] },
 ];
 
 const strip = (value: string) => value.replace(/️/g, "");
@@ -56,7 +64,6 @@ const LOOKUP = new Map<string, { id: string; kind: "feeling" | "gesture" }>();
 for (const entry of VOCABULARY) {
   for (const key of [...entry.emoji.map(strip), ...entry.words]) LOOKUP.set(key.toLowerCase(), { id: entry.id, kind: entry.kind });
 }
-if (EMOTIONS.length + GESTURES.length !== VOCABULARY.length) console.warn("Animo vocabulary and bodies are out of step");
 
 export function lookup(token: string) {
   return LOOKUP.get(strip(token).toLowerCase());
@@ -96,6 +103,9 @@ export function parseScript(source: string): ScriptItem[] {
 }
 
 export const EXAMPLES: Array<{ name: string; script: string }> = [
+  { name: "This or that", script: "@animo 1\n|🤔. \"Two ways to ship\" -0.4- 👈 \"Deploy now\" -0.5- 👉 \"Or wait for CI\" -0.3- 🙋.|" },
+  { name: "Like", script: "@animo 1\n|😊 -0.2- 👍! \"Nice one\" -0.4- 😌.|" },
+  { name: "Splash", script: "@animo 1\n|🤩 \"Merged!\" -0.2- 💦! -0.4- 😊.|" },
   { name: "Greeting", script: "@animo 1\n|👋 \"Hey Andrey\" -0.3- 😊.|" },
   { name: "Listen", script: "@animo 1\n|☝️! \"One thing before you merge\" -0.4- 😟.|" },
   { name: "Ask", script: "@animo 1\n|🧐. -0.5- 🙋 \"Can I ask about the deploy order?\"|" },

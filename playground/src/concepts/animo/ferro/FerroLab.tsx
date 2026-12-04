@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "../../../../../src/components/shared/Button";
 import { EMOTIONS, INTENSITIES, bodyFor, type Emotion, type Intensity } from "./emotions";
 import { FerroDriver, FerroRenderer, moodColor, readPalette } from "./ferro";
-import { GESTURES, gestureById } from "./gestures";
+import { gestureById } from "./gestures";
 import { EXAMPLES, VOCABULARY, parseScript } from "./script";
+import { SWARM_DURATION } from "./swarm";
 import "./ferro.css";
 
 const SPACES = [
@@ -77,7 +78,17 @@ export function FerroLab() {
   const [script, setScript] = useState(EXAMPLES[3].script);
   const [error, setError] = useState("");
   const [playing, setPlaying] = useState(false);
+  const [guess, setGuess] = useState<{ answer: Emotion; options: Emotion[]; picked?: string; score: number; rounds: number } | null>(null);
   const host = useRef<HTMLDivElement>(null);
+
+  /** Legibility check: a random feeling plays with its line hidden, and you pick what it is. */
+  const nextGuess = (score = guess?.score ?? 0, rounds = guess?.rounds ?? 0) => {
+    const answer = EMOTIONS[Math.floor(Math.random() * EMOTIONS.length)];
+    const others = EMOTIONS.filter((e) => e.id !== answer.id).sort(() => Math.random() - 0.5).slice(0, 3);
+    const options = [answer, ...others].sort(() => Math.random() - 0.5);
+    setGuess({ answer, options, score, rounds });
+    feel(answer, "medium");
+  };
 
   const feel = (next: Emotion, level: Intensity, say = next.line) => {
     setEmotion(next);
@@ -87,11 +98,27 @@ export function FerroLab() {
     driver.feel(bodyFor(next, INTENSITIES[level]), moodColor(palette, next.mood), next.burst);
   };
 
+  const [pointed, setPointed] = useState<number>(0);
+  const pointTimer = useRef(0);
+
+  /** Every gesture-like token: a body gesture, a swarm (figure, splash, swarm) or pointing at a choice. */
   const gesture = (id: string, level: Intensity = intensity, say?: string) => {
+    if (say) setLine(say);
+    if (id === "left" || id === "right") {
+      const side = id === "left" ? -1 : 1;
+      driver.point(side, 2.4);
+      setPointed(side);
+      window.clearTimeout(pointTimer.current);
+      pointTimer.current = window.setTimeout(() => setPointed(0), 2400);
+      return 2.4;
+    }
+    if (id in SWARM_DURATION) {
+      driver.swarm(id);
+      return SWARM_DURATION[id];
+    }
     const g = gestureById(id);
     if (!g) return 0;
     driver.play(g, INTENSITIES[level]);
-    if (say) setLine(say);
     return g.duration;
   };
 
@@ -128,19 +155,52 @@ export function FerroLab() {
 
   return <div className="ax-ferro" ref={host}>
     <div className="ax-ferro__spaces">
-      {SPACES.map((space) => (
-        <figure key={space.id} className="ax-ferro__space" style={{ width: space.width }}>
-          <figcaption>{space.label}</figcaption>
-          <div className="sidebar-team-unit ax-ferro__card">
-            <FerroSurface width={space.width} height={space.height} driver={driver} />
-            <div className="ax-ferro__caption">
-              <span className="sidebar-team-name">Rollo</span>
-              <span key={line} className="ax-ferro__line">{line}</span>
-            </div>
+      {/* In the chat it lives inside its own message, with no frame: the drop, its line, and the choices it can point at. */}
+      <figure className="ax-ferro__space" style={{ width: SPACES[0].width }}>
+        <figcaption>{SPACES[0].label} · in its message</figcaption>
+        <div className="ax-ferro__message">
+          <FerroSurface width={SPACES[0].width} height={SPACES[0].height} driver={driver} />
+          <p key={line} className="ax-ferro__message-line">{guess && !guess.picked ? "…" : line}</p>
+          <div className="ax-ferro__choices">
+            <Button size="sm" variant={pointed === -1 ? "accent" : "ghost"} onClick={() => gesture("left")}>Deploy now</Button>
+            <Button size="sm" variant={pointed === 1 ? "accent" : "ghost"} onClick={() => gesture("right")}>Wait for CI</Button>
           </div>
-        </figure>
-      ))}
+        </div>
+      </figure>
+      <figure className="ax-ferro__space" style={{ width: SPACES[1].width }}>
+        <figcaption>{SPACES[1].label}</figcaption>
+        <div className="sidebar-team-unit ax-ferro__card">
+          <FerroSurface width={SPACES[1].width} height={SPACES[1].height} driver={driver} />
+          <div className="ax-ferro__caption">
+            <span className="sidebar-team-name">Rollo</span>
+            <span key={line} className="ax-ferro__line">{guess && !guess.picked ? "…" : line}</span>
+          </div>
+        </div>
+      </figure>
     </div>
+
+    <section className="ax-ferro__guess" aria-label="Guess the feeling">
+      {!guess ? (
+        <Button size="sm" variant="primary" onClick={() => nextGuess(0, 0)}>Guess the feeling</Button>
+      ) : (
+        <>
+          <span className="ax-ferro__guess-ask">{guess.picked ? (guess.picked === guess.answer.id ? `Yes, ${guess.answer.name.toLowerCase()}` : `It was ${guess.answer.name.toLowerCase()}`) : "What does it feel?"}</span>
+          <div className="ax-ferro__group">
+            {guess.options.map((option) => (
+              <Button key={option.id} size="sm"
+                variant={guess.picked ? (option.id === guess.answer.id ? "accent" : option.id === guess.picked ? "danger" : "ghost") : "ghost"}
+                disabled={Boolean(guess.picked)}
+                onClick={() => setGuess({ ...guess, picked: option.id, score: guess.score + (option.id === guess.answer.id ? 1 : 0), rounds: guess.rounds + 1 })}>
+                {option.name}
+              </Button>
+            ))}
+          </div>
+          <span className="ax-ferro__guess-score">{guess.score} of {guess.rounds}</span>
+          {guess.picked && <Button size="sm" variant="primary" onClick={() => nextGuess()}>Next</Button>}
+          <Button size="sm" variant="ghost" onClick={() => setGuess(null)}>Stop</Button>
+        </>
+      )}
+    </section>
 
     <div className="ax-ferro__controls">
       <section className="ax-ferro__panel" aria-label="Feelings">
@@ -157,10 +217,9 @@ export function FerroLab() {
       <section className="ax-ferro__panel" aria-label="Gestures">
         <h3>Gestures <span>play once, over the feeling</span></h3>
         <div className="ax-ferro__chips">
-          {GESTURES.map((g) => {
-            const entry = VOCABULARY.find((v) => v.id === g.id)!;
-            return <Button key={g.id} size="sm" variant="ghost" onClick={() => gesture(g.id)}>{entry.emoji[0]} {g.name}</Button>;
-          })}
+          {VOCABULARY.filter((entry) => entry.kind === "gesture").map((entry) => (
+            <Button key={entry.id} size="sm" variant="ghost" onClick={() => gesture(entry.id)}>{entry.emoji[0]} {entry.words[0]}</Button>
+          ))}
         </div>
       </section>
 

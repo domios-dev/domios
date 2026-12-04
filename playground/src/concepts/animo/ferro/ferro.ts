@@ -1,10 +1,11 @@
 import { REST, type Body, type MoodColor } from "./emotions";
 import type { Gesture } from "./gestures";
+import { Swarm } from "./swarm";
 
 type RGB = [number, number, number];
 
 /** The palette, read from the live Domios tokens so the metal reflects the active theme. */
-export interface Palette { bg: RGB; fg: RGB; accent: RGB; alt1: RGB; alt2: RGB; warm: RGB; good: RGB }
+export interface Palette { bg: RGB; fg: RGB; accent: RGB; alt1: RGB; alt2: RGB; warm: RGB; good: RGB; red: RGB; blue: RGB }
 
 function parse(value: string, fallback: RGB): RGB {
   const ctx = document.createElement("canvas").getContext("2d");
@@ -23,18 +24,26 @@ export function readPalette(el: Element): Palette {
   return {
     bg: v("--ct-bg", [0.05, 0.07, 0.09]), fg: v("--ct-fg", [0.8, 0.82, 0.85]), accent: v("--ct-accent", [0.35, 0.65, 1]),
     alt1: v("--ct-magenta", [0.74, 0.55, 1]), alt2: v("--ct-cyan", [0.34, 0.83, 0.87]), warm: v("--ct-yellow", [0.82, 0.6, 0.13]), good: v("--ct-green", [0.25, 0.73, 0.31]),
+    red: v("--ct-red", [0.97, 0.32, 0.29]), blue: v("--ct-blue", [0.35, 0.55, 1]),
   };
 }
 
 const mixRGB = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 
+/** Common emotion-colour associations (joy yellow, sadness blue, worry orange…), each from the theme's palette. */
 export function moodColor(p: Palette, mood: MoodColor): RGB {
   switch (mood) {
-    case "joy": return mixRGB(p.warm, p.alt1, 0.45);
-    case "good": return mixRGB(p.good, p.fg, 0.2);
-    case "warm": return p.warm;
-    case "cool": return mixRGB(p.alt2, p.accent, 0.5);
-    case "muted": return mixRGB(p.accent, p.bg, 0.55);
+    case "joy": return p.warm;
+    case "excite": return mixRGB(p.warm, p.red, 0.35);
+    case "good": return p.good;
+    case "play": return p.alt1;
+    case "calm": return p.alt2;
+    case "focus": return p.blue;
+    case "surprise": return mixRGB(p.alt2, p.fg, 0.35);
+    case "unsure": return mixRGB(p.alt1, p.bg, 0.4);
+    case "worry": return mixRGB(p.warm, p.red, 0.55);
+    case "sad": return mixRGB(p.blue, p.bg, 0.15);
+    case "sleep": return mixRGB(p.blue, p.bg, 0.55);
     default: return p.accent;
   }
 }
@@ -53,14 +62,38 @@ export class FerroDriver {
 
   private gesture: { g: Gesture; t0: number; a: number } | null = null;
 
+  private burstRising = false;
+
   feel(body: Body, mood: RGB, burst = false) {
     this.target = body;
     this.moodTarget = mood;
-    if (burst) this.burst = 1;
+    // A burst rises over a tenth of a second rather than appearing in one frame.
+    if (burst) this.burstRising = true;
   }
 
   play(g: Gesture, amount: number) {
     this.gesture = { g, t0: this.time, a: amount };
+  }
+
+  /** Come apart into droplets: a figure (like, heart, check, star), a splash on the floor, or a buzzing swarm. */
+  swarmEvent: { id: number; kind: string; t0: number } | null = null;
+  private swarmSeq = 0;
+  swarm(kind: string) {
+    this.swarmEvent = { id: ++this.swarmSeq, kind, t0: this.time };
+  }
+
+  /** Point at one of the two choices under it: -1 the left one, 1 the right one. */
+  pointing: { side: number; t0: number; dur: number } | null = null;
+  point(side: number, dur = 2.4) {
+    this.pointing = { side, t0: this.time, dur };
+  }
+  pointFrame(): { w: number; side: number } {
+    if (!this.pointing) return { w: 0, side: 0 };
+    const t = this.time - this.pointing.t0;
+    if (t > this.pointing.dur) { this.pointing = null; return { w: 0, side: 0 }; }
+    const s = (x: number) => x * x * (3 - 2 * x);
+    const w = s(Math.min(1, t / 0.45)) * s(Math.min(1, (this.pointing.dur - t) / 0.5));
+    return { w, side: this.pointing.side };
   }
 
   /** The felt posture with the current gesture blended over it. */
@@ -88,7 +121,12 @@ export class FerroDriver {
       this.body[key] += next * dt;
     }
     this.mood = mixRGB(this.mood, this.moodTarget, Math.min(1, dt * 3));
-    this.burst = Math.max(0, this.burst - dt * 2.2);
+    if (this.burstRising) {
+      this.burst = Math.min(1, this.burst + dt * 9);
+      if (this.burst >= 1) this.burstRising = false;
+    } else {
+      this.burst = Math.max(0, this.burst - dt * 2.2);
+    }
     this.phase += dt * this.body.speed;
   }
 }
@@ -101,6 +139,8 @@ const FRAGMENT = `
 precision highp float;
 uniform vec2 uRes; uniform float uPhase; uniform float uTime;
 uniform float uRadius, uSquash, uRise, uLean, uSpike, uSharp, uTremor, uBounce, uSway, uReach, uHesitate, uSplit, uGlow, uBreath, uBurst, uShift, uSides;
+uniform float uQuestion, uExclaim, uTear, uSweat, uBubbles, uSparkle, uRipple, uTilt, uPace;
+uniform vec3 uDrops[48]; uniform float uDropR; uniform float uBodyMix; uniform float uHalfW;
 uniform vec2 uReachDir;
 uniform vec3 uBg, uFg, uAccent, uAlt1, uAlt2, uMood;
 
@@ -113,12 +153,82 @@ vec3 spikeDir(int i){
   return normalize(vec3(cos(a) * r, y, sin(a) * r * 0.6 + 0.55));
 }
 float smin(float a, float b, float k){ float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }
+float sdSeg2(vec2 p, vec2 a, vec2 b){ vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return length(pa - ba * h); }
 // A segment whose radius tapers from ra to rb: tendrils and arms.
 float taper(vec3 p, vec3 a, vec3 b, float ra, float rb){ vec3 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return length(pa - ba * h) - mix(ra, rb, h); }
 
 vec3 bodyCenter(){
   float hop = abs(sin(uPhase * 3.0));
-  return vec3(sin(uPhase * 1.3) * uSway + uShift, uRise + hop * uBounce - 0.04, 0.0);
+  return vec3(sin(uPhase * 1.3) * uSway + uShift + sin(uPhase * 3.4) * uPace, uRise + hop * uBounce - 0.04, 0.0);
+}
+
+// Distance to an arc of radius R around o (in the xy plane), between angles a0 and a1 (radians, a0 < a1).
+float arc2(vec2 p, vec2 o, float R, float a0, float a1){
+  vec2 d = p - o;
+  float a = atan(d.y, d.x);
+  if (a >= a0 && a <= a1) return abs(length(d) - R);
+  vec2 e0 = o + R * vec2(cos(a0), sin(a0));
+  vec2 e1 = o + R * vec2(cos(a1), sin(a1));
+  return min(length(p - e0), length(p - e1));
+}
+
+// Symbols made of the same liquid, floating above the drop, which becomes their dot.
+float symbols(vec3 p, vec3 c, float r){
+  float d = 1e3;
+  float top = c.y + r * uSquash;
+  if (uQuestion > 0.01) {
+    float s = 0.35 + 0.65 * uQuestion;
+    float wob = sin(uPhase * 2.2) * 0.08 * (1.0 - uQuestion * 0.5);
+    vec3 q = p - vec3(c.x, top + 0.14, 0.0);
+    q.xy = mat2(cos(wob), -sin(wob), sin(wob), cos(wob)) * q.xy;
+    q /= s;
+    // The hook: an arc over the top, a short curve back to the middle, then the stem down.
+    vec2 o = vec2(0.0, 0.62);
+    float hook = arc2(q.xy, o, 0.27, -0.75, 2.75);
+    vec2 e = o + 0.27 * vec2(cos(-0.75), sin(-0.75));
+    float neck = sdSeg2(q.xy, e, vec2(0.0, 0.2));
+    float stem = sdSeg2(q.xy, vec2(0.0, 0.2), vec2(0.0, 0.06));
+    float curve = min(hook, min(neck, stem));
+    d = min(d, (length(vec2(curve, q.z)) - 0.075) * s);
+  }
+  if (uExclaim > 0.01) {
+    float h = 0.75 * uExclaim;
+    vec3 a = vec3(c.x, top + 0.16, 0.0);
+    d = min(d, taper(p, a, a + vec3(0.0, h, 0.0), 0.06 * uExclaim, 0.11 * uExclaim));
+  }
+  if (uTear > 0.01) {
+    float t = fract(uTime * 0.42);
+    vec3 anchor = c + vec3(-r * 0.62, -r * 0.4 * uSquash, r * 0.55);
+    float fall = max(0.0, t - 0.45);
+    vec3 drop = anchor + vec3(-0.02, -fall * fall * 7.0, 0.0);
+    float size = (t < 0.45 ? t / 0.45 : 1.0) * 0.09 * uTear;
+    d = min(d, length(p - drop) - size);
+  }
+  if (uSweat > 0.01) {
+    float t = fract(uTime * 0.38);
+    float ang = mix(1.15, 0.15, min(1.0, t / 0.75));
+    vec3 bead = c + vec3(cos(ang) * r * 1.02, sin(ang) * r * uSquash * 1.02, 0.28);
+    if (t > 0.75) bead.y -= (t - 0.75) * (t - 0.75) * 9.0;
+    d = min(d, length(p - bead) - 0.055 * uSweat);
+  }
+  if (uBubbles > 0.01) {
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i);
+      float t = fract(uTime * 0.22 + fi / 3.0);
+      vec3 b = c + vec3(0.18 + sin(t * 6.0 + fi * 2.0) * 0.08, r * uSquash + 0.05 + t * 0.85, 0.0);
+      d = min(d, length(p - b) - (0.03 + 0.06 * t) * (1.0 - smoothstep(0.75, 1.0, t)) * uBubbles);
+    }
+  }
+  if (uSparkle > 0.01) {
+    for (int i = 0; i < 5; i++) {
+      float fi = float(i);
+      float t = fract(uTime * 0.75 + fi * 0.21);
+      float dir = (fi - 2.0) * 0.42;
+      vec3 s = c + vec3(dir * t * 0.9, top - 0.05 + t * 1.5 - t * t * 1.6, 0.15);
+      d = min(d, length(p - s) - 0.045 * (1.0 - t) * uSparkle);
+    }
+  }
+  return d;
 }
 
 float map(vec3 p){
@@ -128,22 +238,22 @@ float map(vec3 p){
   vec3 q = p - c;
   q.y /= squash;
   q.xz *= sqrt(squash);
-  q.x -= q.y * (uLean + cos(uPhase * 1.3) * uSway * 0.25);
-  float r = uRadius * (1.0 + 0.03 * sin(uTime * 1.1) * uBreath);
+  q.x -= q.y * (uLean + cos(uPhase * 1.3) * uSway * 0.25 + sin(uPhase * 1.4) * uTilt);
+  float r = uRadius * (1.0 + 0.03 * sin(uTime * 1.1) * uBreath) * max(uBodyMix, 0.001);
   vec3 n = normalize(q);
   float s = 0.0;
   float sharp = max(uSharp, mix(uSharp, 90.0, uBurst));
   float spike = uSpike + uBurst * 0.42;
   for (int i = 0; i < SPIKES; i++) {
     float fi = float(i);
-    float a = spike * (0.55 + 0.45 * sin(uPhase * (2.0 + fract(fi * 0.37) * 3.0) + fi * 1.7));
+    float a = spike * uBodyMix * (0.55 + 0.45 * sin(uPhase * (2.0 + fract(fi * 0.37) * 3.0) + fi * 1.7));
     s += a * pow(max(dot(n, spikeDir(i)), 0.0), sharp);
   }
   float d = length(q) - r - s;
   // Trembling is a fast, small shiver of the whole surface, never a fine pattern on it.
   d += uTremor * 0.012 * sin(uTime * 38.0 + q.y * 5.0 + q.x * 3.0);
   // One tendril reaching out, thin and tapering, with a soft curl; while hesitant it extends and pulls back.
-  float reach = uReach * mix(1.0, 0.25 + 0.75 * (0.5 + 0.5 * sin(uPhase * 1.6)), uHesitate) * (0.92 + 0.08 * sin(uPhase * 4.0));
+  float reach = uReach * uBodyMix * mix(1.0, 0.25 + 0.75 * (0.5 + 0.5 * sin(uPhase * 1.6)), uHesitate) * (0.92 + 0.08 * sin(uPhase * 4.0));
   if (reach > 0.01) {
     vec3 dir = normalize(vec3(uReachDir.x + sin(uPhase * 1.7) * 0.1, uReachDir.y + sin(uPhase * 2.3) * 0.06, 0.35));
     vec3 side = normalize(cross(dir, vec3(0.0, 0.0, 1.0)));
@@ -164,6 +274,13 @@ float map(vec3 p){
       d = smin(d, taper(p, base, tip, 0.13, 0.045), 0.12);
     }
   }
+  if (uBodyMix > 0.5) d = smin(d, symbols(p, c, r), 0.035);
+  // Droplets of the swarm, softly bridged so shapes read as one liquid stroke.
+  if (uDropR > 0.002) {
+    float dd = 1e3;
+    for (int i = 0; i < 48; i++) dd = smin(dd, length(p - uDrops[i]) - uDropR, 0.08);
+    d = smin(d, dd, 0.09);
+  }
   if (uSplit > 0.01) {
     vec3 c2 = c + vec3(cos(uPhase * 1.2) * 0.95, 0.12 + sin(uPhase * 2.4) * 0.12, sin(uPhase * 1.2) * 0.35) * uSplit;
     d = smin(d, length(p - c2) - 0.2 * uSplit, 0.28);
@@ -181,10 +298,16 @@ vec3 studio(vec3 d){
   // Lights are directions, not angles, so the reflection has no seam anywhere on the drop.
   vec3 col = mix(uBg * 0.5, mix(uAccent, uAlt1, 0.5) * 0.22, smoothstep(-0.3, 0.8, d.y));
   col += mix(uFg, uAccent, 0.25) * 1.5 * pow(max(dot(d, normalize(vec3(0.55, 0.65, 0.5))), 0.0), 18.0);
-  col += uAlt2 * 0.85 * pow(max(dot(d, normalize(vec3(-0.9, 0.15, -0.3))), 0.0), 5.0);
-  col += uAlt1 * 0.7 * pow(max(dot(d, normalize(vec3(0.75, 0.05, -0.65))), 0.0), 5.0);
+  // The side lights drift slowly through the theme's hues, so the metal is never quite the same colour twice.
+  float drift = uTime * 0.12;
+  vec3 left = mix(mix(uAlt2, uAlt1, 0.5 + 0.5 * sin(drift)), uAccent, 0.5 + 0.5 * sin(drift * 0.7 + 2.0));
+  vec3 right = mix(mix(uAlt1, uAccent, 0.5 + 0.5 * sin(drift + 1.7)), uAlt2, 0.5 + 0.5 * sin(drift * 0.6 + 4.0));
+  col += left * 0.85 * pow(max(dot(d, normalize(vec3(-0.9, 0.15, -0.3))), 0.0), 5.0);
+  col += right * 0.7 * pow(max(dot(d, normalize(vec3(0.75, 0.05, -0.65))), 0.0), 5.0);
   col += uFg * 1.8 * pow(max(dot(d, normalize(vec3(-0.25, 1.0, 0.35))), 0.0), 70.0);
   col += uMood * (0.25 + uGlow * 0.6) * exp(-pow(d.y * 1.8 + 0.15, 2.0)) * (0.7 + 0.3 * d.x);
+  // The mood also lights the room from behind, so the metal's rim carries its colour.
+  col += uMood * (0.3 + uGlow * 0.9) * pow(max(dot(d, normalize(vec3(0.0, 0.2, -1.0))), 0.0), 2.0);
   return col;
 }
 
@@ -196,7 +319,15 @@ void main(){
   vec3 c = bodyCenter();
   vec2 cp = vec2(c.x, c.y - 0.08) / 2.3;
   float aura = exp(-dot(p - cp, p - cp) * 5.0) * uGlow;
-  vec3 col = uBg + uMood * aura * 0.45;
+  vec3 col = uBg + uMood * aura * 0.6;
+  // Calm: rings spread slowly on the floor under the drop.
+  if (uRipple > 0.01) {
+    vec2 fp = (p - vec2(cp.x, (-uRadius * uSquash - 0.12) / 2.3)) * vec2(1.0, 4.5);
+    for (int i = 0; i < 2; i++) {
+      float rt = fract(uTime * 0.3 + float(i) * 0.5);
+      col += uMood * exp(-pow((length(fp) - rt * 0.55) * 40.0, 2.0)) * (1.0 - rt) * 0.5 * uRipple;
+    }
+  }
   float floorY = (-uRadius * 1.02 - 0.04 - 0.08) / 2.3;
   float lift = max(0.0, c.y + 0.04);
   float shadow = exp(-pow((p.x - cp.x) * 2.4 / (1.0 + lift * 2.0), 2.0) - pow((p.y - floorY) * 16.0, 2.0)) * 0.55 / (1.0 + lift * 4.0);
@@ -204,7 +335,13 @@ void main(){
   // March only rays that can reach the drop.
   float t = 1.0;
   bool hit = false;
-  for (int i = 0; i < 80; i++) {
+  // Skip rays that pass far from the drop and its symbols; most of a wide space is empty.
+  vec3 oc = ro - (c + vec3(0.0, 0.3, 0.0));
+  float bb = dot(oc, rd);
+  float bound = uDropR > 0.002 ? 1e3 : 1.75;
+  if (dot(oc, oc) - bb * bb > bound * bound) t = 99.0;
+  for (int i = 0; i < 72; i++) {
+    if (t > 4.0) break;
     vec3 pos = ro + rd * t;
     float d = map(pos);
     if (d < 0.0008) { hit = true; break; }
@@ -253,6 +390,9 @@ export class FerroRenderer {
     const at = gl.getAttribLocation(prog, "p");
     gl.enableVertexAttribArray(at);
     gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+    gl.useProgram(prog);
+    this.halfW = 1.15 * (canvas.width / canvas.height);
+    this.swarm = new Swarm(this.halfW);
   }
 
   private u(name: string) {
@@ -260,9 +400,34 @@ export class FerroRenderer {
     return this.loc.get(name) ?? null;
   }
 
+  readonly swarm: Swarm;
+  private readonly halfW: number;
+  private lastTime = 0;
+
   draw(driver: FerroDriver, palette: Palette) {
     const { gl, canvas } = this;
-    const { body: b, burst } = driver.effective();
+    const { body: felt, burst } = driver.effective();
+    const b = { ...felt };
+    // Pointing knows this surface's shape: the two choices sit under its left and right thirds.
+    const point = driver.pointFrame();
+    if (point.w > 0) {
+      const targetX = point.side * this.halfW * 0.4;
+      const cx = b.shift + targetX * 0.45 * point.w;
+      b.shift = cx;
+      b.reach = b.reach + (0.85 - b.reach) * point.w;
+      b.reachX = b.reachX + ((targetX - cx) - b.reachX) * point.w;
+      b.reachY = b.reachY + (-1.4 - b.reachY) * point.w;
+      b.lean = b.lean + (point.side * 0.12 - b.lean) * point.w;
+      b.hesitate *= 1 - point.w;
+    }
+    const dt = Math.min(0.05, Math.max(0, driver.time - this.lastTime));
+    this.lastTime = driver.time;
+    const cx = b.shift + Math.sin(driver.phase * 1.3) * b.sway + Math.sin(driver.phase * 3.4) * b.pace;
+    this.swarm.step(dt, driver, cx, b.rise - 0.04, b.radius);
+    gl.uniform3fv(this.u("uDrops"), this.swarm.positions);
+    gl.uniform1f(this.u("uDropR"), this.swarm.dropR);
+    gl.uniform1f(this.u("uBodyMix"), this.swarm.bodyMix);
+    gl.uniform1f(this.u("uHalfW"), this.halfW);
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.useProgram(this.program);
     gl.uniform2f(this.u("uRes"), canvas.width, canvas.height);
@@ -274,6 +439,9 @@ export class FerroRenderer {
     f("uSway", b.sway); f("uReach", Math.max(0, b.reach)); f("uHesitate", Math.max(0, b.hesitate)); f("uSplit", Math.max(0, b.split));
     f("uGlow", Math.max(0, b.glow)); f("uBreath", b.breath); f("uBurst", burst);
     f("uShift", b.shift); f("uSides", Math.max(0, b.sides));
+    f("uQuestion", Math.max(0, b.question)); f("uExclaim", Math.max(0, b.exclaim)); f("uTear", Math.max(0, b.tear));
+    f("uSweat", Math.max(0, b.sweat)); f("uBubbles", Math.max(0, b.bubbles)); f("uSparkle", Math.max(0, b.sparkle));
+    f("uRipple", Math.max(0, b.ripple)); f("uTilt", b.tilt); f("uPace", b.pace);
     gl.uniform2f(this.u("uReachDir"), b.reachX, b.reachY);
     gl.uniform3fv(this.u("uBg"), palette.bg);
     gl.uniform3fv(this.u("uFg"), palette.fg);
