@@ -857,3 +857,72 @@ fn restart_reconcile_cancel_keeps_curator_enabled_without_failure_fallback() {
     assert_eq!(job.next_occurrence_at, Some(expected_next));
     assert_eq!(job.schedule, expected_next.to_string());
 }
+
+#[test]
+fn owner_lifecycle_removes_curator_job_and_resources() {
+    for transition in ["archive", "complete", "delete", "team"] {
+        let (fixture, id, cron) = fixture(false);
+        let service = &fixture.service;
+        let wake = codeterm_service_core::CronWake::default();
+        assert!(service.set_ext(wake.clone()).is_ok());
+        let job_id = service.control_loop_show(&id).unwrap().cron_id.unwrap();
+        assert!(
+            service.cron_delete(&cron, &wake, &job_id).is_err(),
+            "live job is protected"
+        );
+        let team_id = service.plan_store.get(&id).unwrap().team_id.unwrap();
+        let tab = {
+            let mut mux = service.mux.write();
+            let workspace = mux.team_workspace(&team_id).unwrap();
+            mux.create_tab(&workspace).unwrap()
+        };
+        cron.lock().register_tab(&tab, &job_id, "round");
+        let logs = cron.lock().job_logs_dir(&job_id).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("round.log"), "opaque").unwrap();
+        match transition {
+            "archive" => service.plan_store.archive(&id, NOW + 1).unwrap(),
+            "complete" => service
+                .plan_store
+                .set_mode(&id, PlanMode::Complete, NOW + 1)
+                .unwrap(),
+            "delete" => service.plan_store.delete(&id).unwrap(),
+            "team" => {
+                service.mux.write().remove_team(&team_id);
+            }
+            _ => unreachable!(),
+        }
+        service.emit_committed_plan_changed(&id);
+        assert!(cron.lock().get(&job_id).is_none(), "{transition}: job");
+        assert!(
+            cron.lock().get_tab_owner(&tab).is_none(),
+            "{transition}: ownership"
+        );
+        assert!(
+            service.mux.read().get_tab(&tab).is_none(),
+            "{transition}: tab"
+        );
+        assert!(!logs.exists(), "{transition}: logs");
+    }
+}
+
+#[test]
+fn orphan_sweep_keeps_live_curator() {
+    let (fixture, id, cron) = fixture(false);
+    let service = &fixture.service;
+    assert!(service
+        .set_ext(codeterm_service_core::CronWake::default())
+        .is_ok());
+    let live_id = service.control_loop_show(&id).unwrap().cron_id.unwrap();
+    let mut orphan = cron.lock().get(&live_id).unwrap().clone();
+    orphan.id = "orphan-job".into();
+    orphan.name = "curator:missing-plan".into();
+    orphan.task = "missing-plan".into();
+    commit(&cron, |_| {
+        Ok(Prepared::new(CronChange::Create(orphan.clone()), ()))
+    })
+    .unwrap();
+    service.remove_orphan_curator_crons(None).unwrap();
+    assert!(cron.lock().get("orphan-job").is_none());
+    assert!(cron.lock().get(&live_id).unwrap().protected);
+}

@@ -58,7 +58,7 @@ export function mergeJobs(filter: JobsFilter, crons: readonly CronJob[], sentine
     ...crons.filter((job) => matchesJobsFilter(filter, job.workspace_id, job.team_id)).map((cron): MergedJob => ({
       kind: "cron",
       cron,
-      title: cron.role === "curator" ? `Curator rounds · ${(cron.team_id && teamNames.get(cron.team_id)) || cron.task}` : cron.name,
+      title: cron.role === "curator" ? `Curator rounds · ${(cron.team_id && teamNames.get(cron.team_id)) || cron.curator_team_name || cron.curator_plan_name || cron.task}` : cron.name,
       active: cron.enabled || cronState(cron) === "Running",
       state: cronState(cron),
     })),

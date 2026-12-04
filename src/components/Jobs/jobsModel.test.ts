@@ -33,8 +33,10 @@ const all = mergeJobs({ workspaceId: "workspace-a", teamId: null }, [cron("team-
 const curator = { ...cron("curator:plan-a", "team-a", "workspace-a", false), role: "curator", protected: true, oneshot: true };
 const curatorJobs = mergeJobs(NO_JOBS_FILTER, [curator], [], [], new Map([["team-a", "Example Team"]]));
 assert.equal(curatorJobs[0].title, "Curator rounds · Example Team");
+assert.equal(mergeJobs(NO_JOBS_FILTER, [{ ...curator, curator_plan_name: "Plan A" }], [])[0].title, "Curator rounds · Plan A");
 assert.equal(mergeJobs(NO_JOBS_FILTER, [curator], [])[0].title, "Curator rounds · curator:plan-a");
-assert.equal(clearableJobs(curatorJobs).length, 0, "system-owned rounds cannot be cleared manually");
+assert.equal(clearableJobs(curatorJobs).length, 0, "live system-owned rounds cannot be cleared manually");
+assert.equal(clearableJobs(mergeJobs(NO_JOBS_FILTER, [{ ...curator, protected: false }], [])).length, 1, "orphan rounds can be cleared");
 assert.deepEqual(all.map((job) => job.title).sort(), ["first-completed", "no-team-cron", "question: inspect workspace", "team-cron", "Blueprint no team", "Blueprint scenario A"].sort());
 assert.equal(mergeJobs({ workspaceId: "workspace-a", teamId: "team-a" }, [cron("team-cron", "team-a"), cron("no-team-cron", null)], sentinelEntries).length, 2);
 assert.deepEqual(mergeJobs({ workspaceId: null, teamId: "team-b" }, [cron("team-cron", "team-a"), cron("foreign-team-cron", "team-b", "workspace-b")], sentinelEntries).map((job) => job.title), ["foreign-team-cron", "question: inspect workspace"]);

@@ -3,6 +3,16 @@ use crate::service_plan::paths;
 use serde_json::Value;
 
 impl PlanStore {
+    /// Keep a lifecycle decision stable until its dependent storage commit settles.
+    pub fn with_owner_lifecycle_guard<T>(&self, work: impl FnOnce() -> T) -> T {
+        let _turn = self.mutation_writer.enter();
+        work()
+    }
+
+    pub fn plan_title(&self, id: &str) -> Option<String> {
+        self.index.read().get(id).map(|row| row.title.clone())
+    }
+
     /// codeterm-releases#56: a freshly minted Team never owns a plan, so the
     /// existence check must scope to the project instead, not the team.
     pub fn active_plan_for_project(&self, project_path: &str) -> Option<(String, String)> {
