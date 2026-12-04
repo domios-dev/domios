@@ -2363,6 +2363,34 @@
           "subcommands": []
         },
         {
+          "name": "delete",
+          "about": "Permanently delete a local saved app, its running instances and data, when the user asks (owner or General; bundled apps are refused)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "confirm",
+              "positional": false,
+              "required": true,
+              "value_name": "CONFIRM",
+              "possible_values": [],
+              "default": null,
+              "help": "Confirm the permanent deletion",
+              "aliases": []
+            },
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Local saved Workspace App slug",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "dock",
           "about": "Dock a running Workspace App into a layout zone (top, right, bottom, or bottom-right)",
           "aliases": [],
@@ -2489,19 +2517,9 @@
         },
         {
           "name": "fork",
-          "about": "Fork an existing saved or bundled Workspace App into an editable local copy",
+          "about": "Fork a core or plugin-bundled app into a local copy that replaces it everywhere (owner only; from an agent this asks the owner to approve)",
           "aliases": [],
           "args": [
-            {
-              "name": "dir",
-              "positional": false,
-              "required": false,
-              "value_name": "DEST",
-              "possible_values": [],
-              "default": null,
-              "help": "Destination directory for the copied app source files (defaults to `<workspace>/apps/<new-slug>/`)",
-              "aliases": []
-            },
             {
               "name": "launch",
               "positional": false,
@@ -2509,21 +2527,7 @@
               "value_name": "LAUNCH",
               "possible_values": [],
               "default": null,
-              "help": "Launch the forked app immediately into the target scope",
-              "aliases": []
-            },
-            {
-              "name": "scope",
-              "positional": false,
-              "required": false,
-              "value_name": "SCOPE",
-              "possible_values": [
-                "tab",
-                "team",
-                "general"
-              ],
-              "default": null,
-              "help": "Target app scope (tab, team, or general)",
+              "help": "Launch the fork into General right away (owner only)",
               "aliases": []
             },
             {
@@ -2533,57 +2537,7 @@
               "value_name": "SLUG",
               "possible_values": [],
               "default": null,
-              "help": "Source saved or bundled Workspace App slug to fork",
-              "aliases": []
-            },
-            {
-              "name": "slug",
-              "positional": false,
-              "required": false,
-              "value_name": "NEW_SLUG",
-              "possible_values": [],
-              "default": null,
-              "help": "New slug for the forked app (defaults to `<slug>-fork`)",
-              "aliases": []
-            },
-            {
-              "name": "tab",
-              "positional": false,
-              "required": false,
-              "value_name": "TAB_ID",
-              "possible_values": [],
-              "default": null,
-              "help": "Tab ID when --scope tab (defaults to the calling tab)",
-              "aliases": []
-            },
-            {
-              "name": "team",
-              "positional": false,
-              "required": false,
-              "value_name": "TEAM_ID",
-              "possible_values": [],
-              "default": null,
-              "help": "Team ID when --scope team (defaults to the calling tab's team)",
-              "aliases": []
-            },
-            {
-              "name": "title",
-              "positional": false,
-              "required": false,
-              "value_name": "TITLE",
-              "possible_values": [],
-              "default": null,
-              "help": "Optional title override (defaults to \"<original title> (fork)\")",
-              "aliases": []
-            },
-            {
-              "name": "workspace",
-              "positional": false,
-              "required": false,
-              "value_name": "ID",
-              "possible_values": [],
-              "default": null,
-              "help": "Optional workspace ID",
+              "help": "Bundled Workspace App slug to fork",
               "aliases": []
             }
           ],
@@ -3632,6 +3586,24 @@
               ],
               "default": "tab",
               "help": "Destination mode after undocking (tab or floating)",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "unfork",
+          "about": "Delete the owner's fork of a bundled app and fall back to the bundled app (owner only)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "slug",
+              "positional": true,
+              "required": true,
+              "value_name": "SLUG",
+              "possible_values": [],
+              "default": null,
+              "help": "Forked bundled Workspace App slug",
               "aliases": []
             }
           ],
@@ -23040,6 +23012,34 @@
               "possible_values": [],
               "default": null,
               "help": "What the Team should do, in plain words",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "name": "release-member",
+          "about": "Remove a remote member record from a Team without contacting its peer (Orchestrator only)",
+          "aliases": [],
+          "args": [
+            {
+              "name": "member",
+              "positional": true,
+              "required": true,
+              "value_name": "MEMBER",
+              "possible_values": [],
+              "default": null,
+              "help": "Member as `team show` lists it: mesh:<peer>/<tab>, remote tab ID, or title",
+              "aliases": []
+            },
+            {
+              "name": "team_id",
+              "positional": true,
+              "required": true,
+              "value_name": "TEAM_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Team ID",
               "aliases": []
             }
           ],
