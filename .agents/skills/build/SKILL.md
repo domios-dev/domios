@@ -12,6 +12,8 @@ and infrastructure failures still block; never hide diagnostics or inflate basel
 
 Shared Workers use `./build.sh fmt --paths <owned-files>` after declaring edit paths; repository-wide formatting belongs to the integrator. Local mutating dispatch shares canonical by default, selecting a lane for overlap or `build-breaking` work. Stage and commit only owned paths. Shared compile failures identify foreign source paths without changing their nonzero exit. Remaining lanes retain the serialized shared intermediate cache and separate final targets. Sccache's Rust cwd hashing is not normalized by `SCCACHE_BASEDIRS`; do not claim equal worktree keys from that setting. DEV policy remains incremental without sccache.
 
+`build.sh` and the gateway exit 77 for Rust compiles from task-bound Worker/reviewer tabs and their utility shells (`scripts/build-caller-guard.mjs` lists the operations; add new compiling ones there).
+
 ## Prerequisites
 
 ### Windows
