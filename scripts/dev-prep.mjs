@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 const repo = realpathSync.native(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const require = createRequire(import.meta.url);
 const { gitOutput } = require("./build-identity.cjs");
-const { reloadPlan, inputSnapshot, cliSourceRoots } = require("./dev-reload-inputs.cjs");
+const { changeKind, reloadPlan, inputSnapshot, cliSourceRoots } = require("./dev-reload-inputs.cjs");
 const isWin = process.platform === "win32";
 const pnpm = isWin ? "pnpm.cmd" : "pnpm";
 const cargo = isWin ? "cargo.exe" : "cargo";
@@ -232,8 +232,8 @@ function inputFiles() {
     .sort();
 }
 
-function inputFingerprint() {
-  const listed = inputFiles();
+function inputFingerprint(include = () => true) {
+  const listed = inputFiles().filter(include);
   if (listed.length === 0) throw new Error("no build inputs were found");
   const hash = sha256();
   for (const path of listed) {
@@ -372,7 +372,9 @@ function checkProvenance(options, serverReload = false) {
   validateArtifact(data.artifacts.resources, paths.resources, "runtime-resources", "resources");
   if (serverReload) {
     const plan = reloadPlan(reload?.inputs, inputSnapshot(repo, inputFiles()), reload?.cliRoots ?? []);
-    console.log(`${plan.cli ? 'cli' : 'server'}:${fingerprint}`);
+    // Frontend edits hot-reload on their own, so they never invalidate a server swap in flight.
+    const serverInputs = inputFingerprint((file) => changeKind(file) !== "frontend");
+    console.log(`${plan.cli ? 'cli' : 'server'}:${serverInputs}`);
   } else console.log(`[dev-provenance] matched ${record} at ${data.buildSha}`);
 }
 
