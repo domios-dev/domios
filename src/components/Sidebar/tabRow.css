@@ -324,3 +324,9 @@
   background: color-mix(in srgb, var(--ct-accent) 11%, var(--ct-sidebar-selected, transparent));
   box-shadow: none;
 }
+
+/* On a selected row the description keeps readable contrast against the tinted pill. */
+.sidebar-tab:has(> .active-tab-pill) [data-testid="tab-description-subtitle"] {
+  color: color-mix(in srgb, var(--ct-fg) 72%, transparent);
+  opacity: 1;
+}

@@ -1184,3 +1184,7 @@
 .scoped-app-row:not(.is-touch) .scoped-app-title { color: color-mix(in srgb, var(--ct-fg) 86%, var(--ct-bg)); }
 .scoped-app-row:not(.is-touch) .scoped-app-icon-tile { color: color-mix(in srgb, var(--ct-fg) 72%, var(--ct-bg)); }
 .scoped-app-row:not(.is-touch) { background: color-mix(in srgb, var(--ct-fg) 8%, transparent); }
+.scoped-app-row:not(.is-touch) { background: color-mix(in srgb, var(--ct-accent) 12%, transparent); }
+.scoped-app-row:not(.is-touch):hover { background: color-mix(in srgb, var(--ct-accent) 18%, transparent); }
+.scoped-app-row:not(.is-touch) .scoped-app-icon-tile { color: var(--ct-accent); }
+.scoped-app-row:not(.is-touch) .scoped-app-title { color: var(--ct-fg); }

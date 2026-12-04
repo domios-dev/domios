@@ -407,3 +407,21 @@
   opacity: 1;
   pointer-events: auto;
 }
+
+/* Chips are tools, not disabled controls: a soft accent tint and an accent icon; the one on screen is stronger. */
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment {
+  background: color-mix(in srgb, var(--ct-accent) 12%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:hover {
+  background: color-mix(in srgb, var(--ct-accent) 18%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-body__icon {
+  color: var(--ct-accent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill)) {
+  background: color-mix(in srgb, var(--ct-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 55%, transparent);
+}
+.sidebar-surface-attachments:not([data-touch-mode="true"] *) .sidebar-tab--attachment .sidebar-tab-kebab {
+  background: color-mix(in srgb, var(--ct-accent) 22%, var(--ct-bg));
+}
