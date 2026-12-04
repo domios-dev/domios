@@ -21,11 +21,32 @@
 .ax-ferro__message { display: grid; gap: 0.375rem; }
 .ax-ferro__message-line { margin: 0; padding: 0 0.25rem; font-size: 0.875rem; line-height: 1.5; }
 
-/* The two choices sit under the left and right thirds, where the drop knows to point. */
-.ax-ferro__choices { position: relative; height: 2.25rem; }
-.ax-ferro__choices > * { position: absolute; top: 0; transform: translateX(-50%); }
-.ax-ferro__choices > :first-child { left: 30%; }
-.ax-ferro__choices > :last-child { left: 70%; }
+/* Choices live inside its space: they pop out of the drop and land in the lower left and right thirds. */
+.ax-ferro__stage { position: relative; }
+.ax-ferro__offer { position: absolute; inset: 0; pointer-events: none; }
+
+.ax-ferro__offer-choice {
+  position: absolute;
+  bottom: 10%;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--ct-bg) 70%, transparent);
+  backdrop-filter: blur(6px);
+  box-shadow: var(--ct-shadow-capsule);
+  transform: translateX(-50%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ax-ferro__offer-choice {
+    animation: ax-offer-pop 620ms cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  }
+}
+
+/* From the drop's centre, small and blurred, out to its place with a little overshoot. */
+@keyframes ax-offer-pop {
+  from { opacity: 0; filter: blur(6px); transform: translate(calc(-50% + var(--ax-from, 0px)), -46px) scale(0.2); }
+  60% { opacity: 1; filter: blur(0); }
+  to { opacity: 1; transform: translateX(-50%) scale(1); }
+}
 
 .ax-ferro__line {
   color: var(--ct-muted-fg);
@@ -38,9 +59,9 @@
 /* The emotion map: Russell's circumplex, pleasant to the right and activated to the top. */
 .ax-ferro__map {
   position: relative;
-  width: 26rem;
+  width: 28rem;
   max-width: 100%;
-  height: 15rem;
+  height: 19rem;
   border-radius: calc(12px * var(--ct-roundness, 1));
   background: color-mix(in srgb, var(--ct-surface) 55%, var(--ct-bg));
 }

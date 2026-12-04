@@ -1,5 +1,5 @@
-import { REST, type Body, type MoodColor } from "./emotions";
-import type { Gesture } from "./gestures";
+import { NEUTRAL_MANNER, REST, type Body, type Manner, type MoodColor } from "./emotions";
+import { ADDITIVE, MULTIPLY, type Gesture } from "./gestures";
 import { Swarm } from "./swarm";
 
 type RGB = [number, number, number];
@@ -44,6 +44,7 @@ export function moodColor(p: Palette, mood: MoodColor): RGB {
     case "worry": return mixRGB(p.warm, p.red, 0.55);
     case "sad": return mixRGB(p.blue, p.bg, 0.15);
     case "sleep": return mixRGB(p.blue, p.bg, 0.55);
+    case "fire": return mixRGB(p.red, p.warm, 0.3);
     default: return p.accent;
   }
 }
@@ -60,19 +61,33 @@ export class FerroDriver {
   burst = 0;
   private last = 0;
 
-  private gesture: { g: Gesture; t0: number; a: number } | null = null;
+  /** Gestures in flight. A new one does not cut the previous one: the old fades out under it. */
+  private gestures: Array<{ g: Gesture; k: number; a: number; fade: number; fading: boolean }> = [];
+  /** The feeling's manner, sprung like the body so a change of mood re-times gestures smoothly. */
+  manner: Manner = { ...NEUTRAL_MANNER };
+  private mannerTarget: Manner = { ...NEUTRAL_MANNER };
 
   private burstRising = false;
 
-  feel(body: Body, mood: RGB, burst = false) {
+  feel(body: Body, mood: RGB, burst = false, manner: Manner = NEUTRAL_MANNER) {
     this.target = body;
     this.moodTarget = mood;
+    this.mannerTarget = { ...manner };
     // A burst rises over a tenth of a second rather than appearing in one frame.
     if (burst) this.burstRising = true;
   }
 
-  play(g: Gesture, amount: number) {
-    this.gesture = { g, t0: this.time, a: amount };
+  /** Plays a gesture in the current feeling's manner; returns how long it will take at that tempo. */
+  play(g: Gesture, intensity: number): number {
+    for (const active of this.gestures) active.fading = true;
+    this.gestures.push({ g, k: 0, a: intensity, fade: 1, fading: false });
+    if (this.gestures.length > 3) this.gestures.shift();
+    return g.duration / Math.max(0.3, this.mannerTarget.tempo);
+  }
+
+  /** Seconds a gesture takes in the manner of the feeling now being targeted. */
+  durationOf(g: Gesture) {
+    return g.duration / Math.max(0.3, this.mannerTarget.tempo);
   }
 
   /** Come apart into droplets: a figure (like, heart, check, star), a splash on the floor, or a buzzing swarm. */
@@ -96,15 +111,31 @@ export class FerroDriver {
     return { w, side: this.pointing.side };
   }
 
-  /** The felt posture with the current gesture blended over it. */
+  /**
+   * The felt posture with every gesture in flight layered over it, in the feeling's manner:
+   * positions add to the posture, proportions multiply it, the rest blends towards the gesture.
+   */
   effective(): { body: Body; burst: number } {
-    if (!this.gesture) return { body: this.body, burst: this.burst };
-    const k = (this.time - this.gesture.t0) / this.gesture.g.duration;
-    if (k >= 1) { this.gesture = null; return { body: this.body, burst: this.burst }; }
-    const frame = this.gesture.g.frame(k, this.gesture.a, this.body);
+    let burst = this.burst;
+    if (!this.gestures.length) return { body: this.body, burst };
     const body = { ...this.body };
-    for (const key of Object.keys(frame.set) as (keyof Body)[]) body[key] = body[key] + (frame.set[key]! - body[key]) * frame.w;
-    return { body, burst: Math.max(this.burst, frame.burst ?? 0) };
+    const amp = this.manner.amp;
+    for (const active of this.gestures) {
+      const frame = active.g.frame(Math.min(1, active.k), Math.min(1.6, active.a * amp));
+      const w = frame.w * active.fade;
+      if (w <= 0) continue;
+      for (const key of Object.keys(frame.set) as (keyof Body)[]) {
+        const value = frame.set[key]!;
+        if (ADDITIVE.includes(key)) body[key] += value * w;
+        else if (MULTIPLY.includes(key)) body[key] *= 1 + (value - 1) * w;
+        else body[key] += (value - body[key]) * w;
+      }
+      // A nervous manner makes every gesture shiver a little.
+      body.tremor += this.manner.shake * 0.6 * w;
+      body.shift += Math.sin(this.time * 37) * 0.01 * this.manner.shake * w;
+      burst = Math.max(burst, (frame.burst ?? 0) * active.fade);
+    }
+    return { body, burst };
   }
 
   advance(now: number) {
@@ -121,6 +152,16 @@ export class FerroDriver {
       this.body[key] += next * dt;
     }
     this.mood = mixRGB(this.mood, this.moodTarget, Math.min(1, dt * 3));
+    const ease = Math.min(1, dt * 4);
+    this.manner.tempo += (this.mannerTarget.tempo - this.manner.tempo) * ease;
+    this.manner.amp += (this.mannerTarget.amp - this.manner.amp) * ease;
+    this.manner.shake += (this.mannerTarget.shake - this.manner.shake) * ease;
+    // Gestures advance at the feeling's tempo; superseded ones fade out over a third of a second.
+    for (const active of this.gestures) {
+      active.k += (dt * this.manner.tempo) / active.g.duration;
+      if (active.fading) active.fade = Math.max(0, active.fade - dt * 3);
+    }
+    this.gestures = this.gestures.filter((active) => active.k < 1 && active.fade > 0);
     if (this.burstRising) {
       this.burst = Math.min(1, this.burst + dt * 9);
       if (this.burst >= 1) this.burstRising = false;

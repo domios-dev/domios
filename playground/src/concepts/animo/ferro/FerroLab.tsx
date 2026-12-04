@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../../../../../src/components/shared/Button";
 import { EMOTIONS, INTENSITIES, bodyFor, type Emotion, type Intensity } from "./emotions";
 import { FerroDriver, FerroRenderer, moodColor, readPalette } from "./ferro";
 import { gestureById } from "./gestures";
-import { EXAMPLES, VOCABULARY, parseScript } from "./script";
+import { PHRASES, VOCABULARY, parseScript } from "./script";
 import { SWARM_DURATION } from "./swarm";
 import "./ferro.css";
 
@@ -75,7 +75,7 @@ export function FerroLab() {
   const [emotion, setEmotion] = useState<Emotion>(EMOTIONS.find((e) => e.id === "calm")!);
   const [intensity, setIntensity] = useState<Intensity>("medium");
   const [line, setLine] = useState(emotion.line);
-  const [script, setScript] = useState(EXAMPLES[3].script);
+  const [script, setScript] = useState(PHRASES[1].script);
   const [error, setError] = useState("");
   const [playing, setPlaying] = useState(false);
   const [guess, setGuess] = useState<{ answer: Emotion; options: Emotion[]; picked?: string; score: number; rounds: number } | null>(null);
@@ -95,11 +95,20 @@ export function FerroLab() {
     setIntensity(level);
     setLine(say);
     const palette = readPalette(host.current ?? document.documentElement);
-    driver.feel(bodyFor(next, INTENSITIES[level]), moodColor(palette, next.mood), next.burst);
+    driver.feel(bodyFor(next, INTENSITIES[level]), moodColor(palette, next.mood), next.burst, next.manner);
   };
 
   const [pointed, setPointed] = useState<number>(0);
   const pointTimer = useRef(0);
+  /** Choices it has pulled out of itself; they live inside its space, not under it. */
+  const [offer, setOffer] = useState<{ key: number; choices: string[] } | null>(null);
+
+  const offerChoices = (text: string | undefined, level: Intensity) => {
+    const choices = (text ?? "Deploy now / Wait for CI").split("/").map((choice) => choice.trim()).filter(Boolean).slice(0, 3);
+    setOffer({ key: Date.now(), choices });
+    const g = gestureById("offer");
+    return g ? driver.play(g, INTENSITIES[level]) : 1.5;
+  };
 
   /** Every gesture-like token: a body gesture, a swarm (figure, splash, swarm) or pointing at a choice. */
   const gesture = (id: string, level: Intensity = intensity, say?: string) => {
@@ -118,30 +127,49 @@ export function FerroLab() {
     }
     const g = gestureById(id);
     if (!g) return 0;
-    driver.play(g, INTENSITIES[level]);
-    return g.duration;
+    // Played in the manner of the feeling underneath; the returned time is at that feeling's tempo.
+    return driver.play(g, INTENSITIES[level]);
   };
 
   useEffect(() => { feel(emotion, intensity); // first posture
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const playId = useRef(0);
   const play = async (source = script) => {
-    setError("");
-    let items;
-    try { items = parseScript(source); } catch (failure) { setError((failure as Error).message); return; }
+    const id = ++playId.current;
+    const { items, warnings } = parseScript(source);
+    // A new strip starts with an empty stage: earlier choices fold back in.
+    setOffer(null);
+    setError(warnings.join(" · "));
     setPlaying(true);
-    for (const item of items) {
+    for (let index = 0; index < items.length; index++) {
+      if (playId.current !== id) return; // a newer strip took over
+      const item = items[index];
       if (item.kind === "gap") { await wait(item.seconds); continue; }
-      let hold = 1.4;
+      // The feeling goes first, so every gesture in this cue is performed in its manner.
+      const offering = item.gestures.includes("offer");
+      // When it offers, the quoted text is the choices, not a line to say.
+      const say = offering ? undefined : item.say;
       if (item.feeling) {
         const next = EMOTIONS.find((e) => e.id === item.feeling)!;
-        feel(next, item.level, item.say ?? next.line);
+        feel(next, item.level, say ?? next.line);
+      } else if (say) {
+        setLine(say);
       }
-      if (item.gesture) hold = Math.max(hold, gesture(item.gesture, item.level, item.say));
-      await wait(item.seconds ?? hold);
+      let hold = item.gestures.length ? 0 : 1.4;
+      for (let round = 0; round < item.repeat; round++) {
+        // Gestures written together (a+b) start together, each on its own channel.
+        const longest = Math.max(0, ...item.gestures.map((g) => (g === "offer" ? offerChoices(item.say, item.level) : gesture(g, item.level))));
+        hold = Math.max(hold, longest);
+        if (round < item.repeat - 1) await wait(longest * 0.8);
+      }
+      // "a > b": the next cue starts before this one ends, so the two overlap and flow together.
+      const next = items[index + 1];
+      const flowing = next?.kind === "cue" && next.flow;
+      await wait(item.seconds ?? (flowing ? hold * 0.55 : hold));
     }
-    setPlaying(false);
+    if (playId.current === id) setPlaying(false);
   };
 
   /** The constructor: every chip appends its token, at the chosen intensity, to the strip. */
@@ -159,12 +187,21 @@ export function FerroLab() {
       <figure className="ax-ferro__space" style={{ width: SPACES[0].width }}>
         <figcaption>{SPACES[0].label} · in its message</figcaption>
         <div className="ax-ferro__message">
-          <FerroSurface width={SPACES[0].width} height={SPACES[0].height} driver={driver} />
-          <p key={line} className="ax-ferro__message-line">{guess && !guess.picked ? "…" : line}</p>
-          <div className="ax-ferro__choices">
-            <Button size="sm" variant={pointed === -1 ? "accent" : "ghost"} onClick={() => gesture("left")}>Deploy now</Button>
-            <Button size="sm" variant={pointed === 1 ? "accent" : "ghost"} onClick={() => gesture("right")}>Wait for CI</Button>
+          <div className="ax-ferro__stage" style={{ width: SPACES[0].width, height: SPACES[0].height }}>
+            <FerroSurface width={SPACES[0].width} height={SPACES[0].height} driver={driver} />
+            {/* The choices come out of the drop itself and land inside its space; it can point at them. */}
+            {offer && <div key={offer.key} className="ax-ferro__offer">
+              {offer.choices.map((choice, index) => {
+                const at = offer.choices.length === 1 ? 0.5 : offer.choices.length === 2 ? [0.3, 0.7][index] : [0.2, 0.5, 0.8][index];
+                const side = at < 0.5 ? -1 : at > 0.5 ? 1 : 0;
+                return <Button key={choice} size="sm" variant={pointed !== 0 && pointed === side ? "accent" : "ghost"}
+                  className="ax-ferro__offer-choice"
+                  style={{ left: `${at * 100}%`, "--ax-from": `${(0.5 - at) * SPACES[0].width}px`, animationDelay: `${index * 70}ms` } as CSSProperties}
+                  onClick={() => { if (side) gesture(side < 0 ? "left" : "right"); }}>{choice}</Button>;
+              })}
+            </div>}
           </div>
+          <p key={line} className="ax-ferro__message-line">{guess && !guess.picked ? "…" : line}</p>
         </div>
       </figure>
       <figure className="ax-ferro__space" style={{ width: SPACES[1].width }}>
@@ -217,17 +254,18 @@ export function FerroLab() {
       <section className="ax-ferro__panel" aria-label="Gestures">
         <h3>Gestures <span>play once, over the feeling</span></h3>
         <div className="ax-ferro__chips">
-          {VOCABULARY.filter((entry) => entry.kind === "gesture").map((entry) => (
-            <Button key={entry.id} size="sm" variant="ghost" onClick={() => gesture(entry.id)}>{entry.emoji[0]} {entry.words[0]}</Button>
+          {VOCABULARY.filter((entry) => entry.gesture && !entry.feeling).map((entry) => (
+            <Button key={entry.id} size="sm" variant="ghost"
+              onClick={() => (entry.id === "offer" ? offerChoices(undefined, intensity) : gesture(entry.id))}>{entry.emoji[0]} {entry.words[0]}</Button>
           ))}
         </div>
       </section>
 
       <section className="ax-ferro__panel ax-ferro__panel--script" aria-label="Script">
-        <h3>Script <span>what an agent writes</span></h3>
+        <h3>Phrasebook <span>everyday moments, written as strips</span></h3>
         <div className="ax-ferro__chips">
-          {EXAMPLES.map((example) => (
-            <Button key={example.name} size="sm" variant="ghost" onClick={() => { setScript(example.script); void play(example.script); }}>{example.name}</Button>
+          {PHRASES.map((phrase) => (
+            <Button key={phrase.name} size="sm" variant="ghost" onClick={() => { setScript(phrase.script); void play(phrase.script); }}>{phrase.name}</Button>
           ))}
         </div>
         <textarea className="ax-ferro__script" rows={3} spellCheck={false} value={script} onChange={(event) => setScript(event.target.value)} aria-label="Animo script" />
@@ -239,13 +277,15 @@ export function FerroLab() {
         </div>
         <div className="ax-ferro__chips ax-ferro__chips--tokens" aria-label="Add to the script">
           {VOCABULARY.map((entry) => (
-            <button key={entry.id} type="button" className="ax-ferro__token" title={`${entry.words[0]} · ${entry.kind}`}
+            <button key={entry.id} type="button" className="ax-ferro__token"
+              title={`${entry.words[0]} · ${entry.feeling && entry.gesture ? "feeling + gesture" : entry.feeling ? "feeling" : "gesture"}`}
               onClick={() => append(`${entry.emoji[0]}${MARK[intensity]}`)}>{entry.emoji[0]}</button>
           ))}
         </div>
         <p className="ax-ferro__legend">
-          <code>.</code> soft, <code>!</code> strong, <code>2s</code> hold, <code>"…"</code> says, <code>-0.4-</code> pause, <code>😊+👋</code> together.
-          Words work too: <code>hi</code>, <code>think</code>, <code>sorry</code>.
+          <code>😟+☝️</code> together: the feeling is how, the gesture is what. <code>&gt;</code> flows on without a seam,
+          <code>.</code> soft, <code>!</code> strong, <code>×2</code> repeat, <code>2s</code> hold, <code>"…"</code> says, <code>-0.4-</code> pause,
+          <code>🫴 "A / B"</code> offers choices. Some emoji carry both layers: <code>🥳 🙇 🤗 🤦 😅</code>. Words work too.
         </p>
       </section>
     </div>
