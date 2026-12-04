@@ -6,20 +6,16 @@ export function ComposerScheduleButton({ onSchedule }: { onSchedule: () => void 
     <button
       type="button"
       data-testid="composer-schedule-button"
-      title="Schedule send"
+      title="Schedule send: deliver a message later or on a repeat"
       aria-label="Schedule send"
       onMouseDown={(e) => e.preventDefault()}
       onClick={(e) => {
         e.preventDefault();
         onSchedule();
       }}
-      className={`${COMPOSER_BUTTON_BASE} ct-composer-round-button ct-composer-inner-button ct-composer-inner-control rounded-full border shadow-none text-[var(--ct-muted-fg)] hover:text-[var(--ct-fg)]`}
-      style={{
-        background: "var(--ct-surface, #161b22)",
-        border: "1px solid color-mix(in srgb, var(--ct-muted-fg, #8b949e) 18%, transparent)",
-      }}
+      className={`${COMPOSER_BUTTON_BASE} ct-composer-round-button ct-composer-control ct-composer-ghost-button rounded-full`}
     >
-      <Clock3 size={15} strokeWidth={2.2} />
+      <Clock3 size={16} strokeWidth={2} aria-hidden />
     </button>
   );
 }
