@@ -11,7 +11,6 @@ import { generalInventorySections, generalWorkspaceJobs, projectUtilityShells } 
 import { ServiceDrawer, type DrawerState } from "../MeshPanel/ServiceDrawer";
 import { useMeshData, type MeshDataResult } from "../MeshPanel/useMeshData";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
-import { SidebarDisclosure } from "./SidebarDisclosure";
 import { groupAttention, type GroupAttention } from "./tabAttention";
 import { tabActivity } from "../../lib/tabActivity";
 import { inventoryGroupVisibility } from "./generalInventoryModel";
@@ -79,8 +78,10 @@ export interface GeneralInventoryProps {
   onCloseTab: (workspaceId: string, tabId: string) => void;
   onRenameTab: (workspaceId: string, tabId: string, title: string) => void;
   rowState?: Pick<SidebarOwnerTabRowProps, "tabStatuses" | "tabAttentionByTab" | "planIndex" | "closingTabIds" | "appearingTabIds" | "orchestrators" | "uiFontScale">;
-  /** One summary row ("Apps 2 · Jobs 1 · …") that opens into the sections. */
+  /** Under the General agent: apps as chips, then Jobs, Services and Utilities as small tiles. */
   folded?: boolean;
+  /** Opens the machine's services in the main area. */
+  onShowServices?: () => void;
 }
 
 export interface GeneralInventoryAppsProp {
@@ -89,7 +90,7 @@ export interface GeneralInventoryAppsProp {
   allActive?: readonly ActiveAppInstance[];
 }
 
-export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, apps, folded = false, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
+export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, workspaces, teams, tabs, onNavigate, touchMode = false, onCloseTab, onRenameTab, rowState, inventory, jobs, apps, folded = false, onShowServices, onOpenJob = openTabJob, onJobsChanged = () => {} }: GeneralInventoryProps & {
   inventory: MeshDataResult;
   jobs: readonly MergedJob[];
   apps?: GeneralInventoryAppsProp;
@@ -113,7 +114,7 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
   </li>);
   const liveTabIds = useMemo(() => new Set(Object.keys(tabs)), [tabs]);
   const generalAgentTabIds = scopeAgentTabIds({ kind: "general" }, tabs);
-  const groups = <>
+  const appsSection = <>
     <ScopedAppsSidebarSection
       scope={{ kind: "general" }}
       workspaceId={generalWorkspaceId}
@@ -126,19 +127,8 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
       touchMode={touchMode}
       testId="general-apps-section"
     />
-    <InventoryGroup name="Jobs" count={localJobs.length} working={localJobs.filter(isJobRunning).length} touchMode={touchMode} onShowAll={onShowAllJobs}>
-      {localJobs.map((job) => <li key={`${job.kind}:${mergedJobId(job)}`}>
-        {job.kind === "cron" ? <SidebarCronRow job={job.cron} tabs={tabs} onDeleted={onJobsChanged} />
-          : <SidebarResourceRow name={job.title} state={jobStateLabel(job.state)} icon={<Clock3 size={11} aria-hidden="true" />}
-            accessibleName={`Open job ${job.title}`} onOpen={() => onOpenJob(job)}
-            actions={<DropdownMenu className="sidebar-team-cron-menu" menuLabel="Job actions"
-              items={[{ label: "System job cannot be changed", disabled: true, title: "System job cannot be changed" }]}
-              trigger={<RowMenuButton label={`Job actions for ${job.title}`} title="Job actions" />} />} />}
-      </li>)}
-    </InventoryGroup>
-    <InventoryGroup name="Services" count={sections.services.rows.length} working={sections.services.rows.filter(row => row.state === "running").length} touchMode={touchMode}>{resourceRows(sections.services.rows)}</InventoryGroup>
-    <InventoryGroup name="Utility shells" count={shells.length} working={shells.filter(shell => tabActivity(shell.tab, rowState?.tabStatuses[shell.tab.id]).active).length}
-      attention={groupAttention(shells.map((shell) => shell.tab.id), rowState?.tabAttentionByTab ?? {})} touchMode={touchMode}>
+  </>;
+  const shellRows = <>
       {shells.map((shell, index) => <li key={shell.tab.id}>
         <SidebarShellRow tab={shell.tab} index={index} tabs={tabs}
           attachments={attachmentsByOwner.get(shell.tab.id) ?? []}
@@ -155,20 +145,41 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
           onCloseTab={(tabId) => onCloseTab(shell.workspace.id, tabId)}
           onRenameTab={(tabId, title) => onRenameTab(shell.workspace.id, tabId, title)} />
       </li>)}
+  </>;
+  const groups = <>
+    {appsSection}
+    <InventoryGroup name="Jobs" count={localJobs.length} working={localJobs.filter(isJobRunning).length} touchMode={touchMode} onShowAll={onShowAllJobs}>
+      {localJobs.map((job) => <li key={`${job.kind}:${mergedJobId(job)}`}>
+        {job.kind === "cron" ? <SidebarCronRow job={job.cron} tabs={tabs} onDeleted={onJobsChanged} />
+          : <SidebarResourceRow name={job.title} state={jobStateLabel(job.state)} icon={<Clock3 size={11} aria-hidden="true" />}
+            accessibleName={`Open job ${job.title}`} onOpen={() => onOpenJob(job)}
+            actions={<DropdownMenu className="sidebar-team-cron-menu" menuLabel="Job actions"
+              items={[{ label: "System job cannot be changed", disabled: true, title: "System job cannot be changed" }]}
+              trigger={<RowMenuButton label={`Job actions for ${job.title}`} title="Job actions" />} />} />}
+      </li>)}
+    </InventoryGroup>
+    <InventoryGroup name="Services" count={sections.services.rows.length} working={sections.services.rows.filter(row => row.state === "running").length} touchMode={touchMode}>{resourceRows(sections.services.rows)}</InventoryGroup>
+    <InventoryGroup name="Utility shells" count={shells.length} working={shells.filter(shell => tabActivity(shell.tab, rowState?.tabStatuses[shell.tab.id]).active).length}
+      attention={groupAttention(shells.map((shell) => shell.tab.id), rowState?.tabAttentionByTab ?? {})} touchMode={touchMode}>
+      {shellRows}
     </InventoryGroup>
   </>;
-  // Folded, the machine's inventory reads as one quiet row under the General agent and opens into its sections.
-  const summary = [["Apps", apps?.active.length ?? 0], ["Jobs", localJobs.length], ["Services", sections.services.rows.length], ["Utilities", shells.length]]
-    .filter(([, count]) => Number(count) > 0)
-    .map(([label, count]) => `${label} ${count}`)
-    .join(" · ");
+  // Folded under the General agent, the machine's inventory is a row of small tiles: Jobs and Services open their
+  // full views in the main area; Utilities are terminals, so they open in place as ordinary rows.
+  const tiles = [
+    { key: "jobs", label: "Jobs", count: localJobs.length, onOpen: onShowAllJobs },
+    { key: "services", label: "Services", count: sections.services.rows.length, onOpen: onShowServices },
+  ].filter((tile) => tile.count > 0);
   return <div className="min-w-0">
-    {folded ? summary && <div className="sidebar-general-fold min-w-0">
-      <SidebarDisclosure data-testid="general-inventory-fold" className="sidebar-team-workers-toggle sidebar-general-fold__toggle" expanded={foldOpen} touchMode={touchMode}
-        aria-controls={foldId} onClick={() => setFoldOpen((open) => { writeFoldOpen(!open); return !open; })}>
-        <span className="sidebar-general-fold__label">{summary}</span>
-      </SidebarDisclosure>
-      <div id={foldId} hidden={!foldOpen} className="sidebar-general-fold__body min-w-0">{groups}</div>
+    {folded ? <div className="sidebar-general-fold min-w-0">
+      {appsSection}
+      {(tiles.length > 0 || shells.length > 0) && <div className="sidebar-general-tiles" role="group" aria-label="This machine">
+        {tiles.map((tile) => <button key={tile.key} type="button" data-testid={`general-tile-${tile.key}`} className="sidebar-general-tile"
+          disabled={!tile.onOpen} onClick={tile.onOpen}>{tile.label}<span className="sidebar-general-tile__count">{tile.count}</span></button>)}
+        {shells.length > 0 && <button type="button" data-testid="general-inventory-fold" className="sidebar-general-tile" aria-expanded={foldOpen} aria-controls={foldId}
+          onClick={() => setFoldOpen((open) => { writeFoldOpen(!open); return !open; })}>Utilities<span className="sidebar-general-tile__count">{shells.length}</span></button>}
+      </div>}
+      <ul id={foldId} aria-label="Utility shells" hidden={!foldOpen} className="sidebar-team-member-list min-w-0">{shellRows}</ul>
     </div> : groups}
     {drawer && createPortal(<div className="[&_[role=dialog]]:max-w-[calc(100vw-2rem)]"><ServiceDrawer state={drawer} services={inventory.services} peers={inventory.peers} thisMachineName={inventory.thisMachine.name} thisMachineIp={inventory.thisMachine.ip} onClose={() => setDrawer(null)} onActionDone={inventory.refresh} /></div>, document.body)}
   </div>;

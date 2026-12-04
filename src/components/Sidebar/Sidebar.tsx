@@ -890,6 +890,7 @@ export const Sidebar = memo(function Sidebar({
                   actions={workspaceDetailActions}
                   workspaces={state.workspaces}
                   onOpenJobs={onOpenWorkspaceAutomation}
+                  onOpenServices={onOpenMesh}
                 />
               )}
               {!isCompact && !restoring && <SidebarStructuralSection label="WORKSPACES" testId="workspaces-section-toggle"

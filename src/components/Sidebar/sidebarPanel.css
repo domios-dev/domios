@@ -676,3 +676,34 @@
   padding-top: 4px;
   box-shadow: 0 -8px 0 var(--ct-bg);
 }
+
+/* The machine's inventory under the General agent: small tiles in one row, each a name and a count. */
+.sidebar-general-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 18px 8px;
+}
+.sidebar-general-tile {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
+  color: var(--ct-muted-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle), color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.sidebar-general-tile:hover:not(:disabled),
+.sidebar-general-tile[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ct-fg) 11%, transparent);
+  color: var(--ct-fg);
+}
+.sidebar-general-tile:disabled { cursor: default; opacity: 0.6; }
+.sidebar-general-tile:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 1px; }
+.sidebar-general-tile__count { color: var(--ct-muted-fg); font-variant-numeric: tabular-nums; }

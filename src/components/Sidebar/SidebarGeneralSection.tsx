@@ -43,13 +43,15 @@ import { surfaceFocusTabId } from "../../lib/surfaceAppOpenDecision";
 const EMPTY_SAVED_APPS: readonly SavedWorkspaceApp[] = [];
 
 /** The protected General workspace: its agents and the machine-wide inventory below them. */
-export function SidebarGeneralSection({ workspace, providerId, data, actions, workspaces, onOpenJobs }: {
+export function SidebarGeneralSection({ workspace, providerId, data, actions, workspaces, onOpenJobs, onOpenServices }: {
   workspace: Workspace;
   providerId?: string;
   data: SidebarWorkspaceDetailData;
   actions: SidebarWorkspaceDetailActions;
   workspaces: Workspace[];
   onOpenJobs?: (workspaceId: string, target?: JobsTarget, scope?: JobsOpenScope) => void;
+  /** Opens the machine's services (the Mesh view). */
+  onOpenServices?: () => void;
 }) {
   const { generals } = usePairedWorkspaceInventory();
   const machineFilter = useSidebarMachineFilter();
@@ -272,6 +274,7 @@ export function SidebarGeneralSection({ workspace, providerId, data, actions, wo
       )}
       <div hidden={typeof machineFilter === "object"}><GeneralInventory
         folded
+        onShowServices={onOpenServices}
         generalWorkspaceId={workspaceId}
         onShowAllJobs={() => onOpenJobs?.(workspaceId, undefined, "machine")}
         workspaces={workspaces}
