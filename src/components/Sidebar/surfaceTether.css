@@ -294,3 +294,17 @@
 .sidebar-surface-owner:not([data-touch-mode="true"] *):has(> .sidebar-surface-attachments .sidebar-tab--attachment:is(.is-active, :has(> .active-tab-pill))) {
   background: color-mix(in srgb, var(--ct-fg) 3.5%, transparent);
 }
+/* A dragged app row from an Apps list lifts as a chip too. */
+.sidebar-drag-snapshot:has(.scoped-app-row) { width: max-content; border-radius: 999px !important; }
+.sidebar-drag-snapshot .scoped-app-row {
+  width: max-content;
+  min-height: 24px;
+  margin: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 9%, var(--ct-bg));
+}
+.sidebar-drag-snapshot .scoped-app-row .scoped-app-row-main { min-height: 24px; gap: 6px; padding: 2px 10px 2px 6px; }
+.sidebar-drag-snapshot .scoped-app-row .scoped-app-icon-tile { width: 14px; height: 14px; background: transparent; }
+.sidebar-drag-snapshot .scoped-app-row .scoped-app-title { flex: 0 1 auto; font-size: 12px; }
+.sidebar-drag-snapshot .scoped-app-row .scoped-app-running { font-size: 0; gap: 0; margin-left: 0; }
+.sidebar-drag-snapshot .scoped-app-row .scoped-app-row-menu { display: none; }
