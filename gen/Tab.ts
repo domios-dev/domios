@@ -5,6 +5,7 @@ import type { AutoConfirmedPrompt } from "./AutoConfirmedPrompt";
 import type { BootStage } from "./BootStage";
 import type { CloseRestoreTabState } from "./CloseRestoreTabState";
 import type { ContextEpochArchive } from "./ContextEpochArchive";
+import type { LostTurn } from "./LostTurn";
 import type { ManagedTab } from "./ManagedTab";
 import type { ModelFallbackNotice } from "./ModelFallbackNotice";
 import type { ModelIdentityMismatch } from "./ModelIdentityMismatch";
@@ -72,7 +73,7 @@ agent_type?: string,
  * Set by spawn paths and input-parsed launch commands; blocks output-based
  * re-detection so a user-launched provider can't be flipped by stray banners.
  */
-agent_type_locked: boolean,
+agent_type_locked: boolean, lost_turn?: LostTurn,
 /**
  * True while launch_agent boots the agent TUI in this tab. A booting
  * TUI silently swallows bracket-paste input, so sends wait this out.

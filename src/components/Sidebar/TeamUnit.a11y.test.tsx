@@ -92,6 +92,7 @@ async function main() {
       groups.join("|") === [
         "Release train managers",
         "Release train workers",
+        "Release train utilities and jobs",
         "Release train utility shells",
         "Release train jobs",
       ].join("|"),

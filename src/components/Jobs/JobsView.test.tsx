@@ -143,6 +143,7 @@ async function main() {
     teamCron.protected = true;
     const view = await mount(jobsView(workspaceTransport()));
     try {
+      await settle(() => entry(view.host, `cron:${teamCron.id}`) !== null);
       const row = entry(view.host, `cron:${teamCron.id}`);
       assert.ok(row, "Curator job is visible");
       assert.ok(row.getAttribute("aria-label")?.includes("Curator"));
@@ -607,7 +608,7 @@ async function main() {
     const failed = await mount(<TeamJobsUnit {...props} cronCount={0} crons={null} sentinelScope={{ workspace_id: attachment.workspace_id, team_id: attachment.team_id }} sentinelAdapter={unavailable} onOpenSentinel={() => {}} />);
     try {
       await settle(() => toggleOf(failed.host) !== null);
-      assert.equal(toggleOf(failed.host)?.getAttribute("aria-label"), "JOBS 0", "an unavailable message is not a job");
+      assert.equal(toggleOf(failed.host)?.getAttribute("aria-label"), "Jobs, 0", "an unavailable message is not a job");
       await act(async () => toggleOf(failed.host)!.click());
       assert.ok(failed.host.querySelector('[data-testid="sidebar-sentinels-unavailable"]'), "unknown Blueprint state is shown as unavailable");
     } finally { await failed.close(); }

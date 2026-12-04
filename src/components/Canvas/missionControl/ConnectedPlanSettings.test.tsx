@@ -68,18 +68,17 @@ async function click(label: string, parent?: ParentNode) {
 }
 function panel(plan = FIXTURE_PLAN) { return <ConnectedPlanSettings plan={plan} api={API} now={NOW} />; }
 
-it("requests a round through the owner-confirmed endpoint and disables it while suspended", async () => {
+// The redesigned panel has no "Run now" control: nothing in the UI requests a Curator round any more
+// (the endpoint itself stays covered in plansApi.controlLoop.test.ts). The pending-questions link survives.
+it("offers no round request and links pending questions while suspended", async () => {
   await render(panel());
-  await click("Run now");
-  const run = requests.find(({ path }) => path.endsWith("/control-loop/run"));
-  expect(run?.init?.method).toBe("POST");
-  expect(new Headers(run?.init?.headers).get("X-CodeTerm-Plan-Confirmation")).toBe(FIXTURE_PLAN.id);
+  expect(Array.from(host.querySelectorAll("button")).some(node => node.textContent?.trim() === "Run now")).toBe(false);
   await render(<ConnectedPlanSettings plan={FIXTURE_PLAN} initial={{ ...BASE, suspended_reason: "waiting_on_human" }} api={API} now={NOW} />);
-  expect(button("Run now").disabled).toBe(true);
   const pending = vi.fn();
   window.addEventListener("codeterm:open-notification-center", pending, { once: true });
   await click("Open pending questions");
   expect(pending).toHaveBeenCalledTimes(1);
+  expect(requests.some(({ path }) => path.endsWith("/control-loop/run"))).toBe(false);
 });
 
 it("shows the authoritative Curator outcome in Jobs history", async () => {
@@ -87,15 +86,6 @@ it("shows the authoritative Curator outcome in Jobs history", async () => {
   expect(host.textContent).toContain("Curator round · failed");
   expect(host.textContent).not.toContain("Success");
 });
-it("shows an unavailable Curator refusal beside Run now", async () => {
-  await render(panel());
-  vi.mocked(daemonFetch).mockResolvedValueOnce(new Response(JSON.stringify({ code: "curator_unavailable", message: "No Curator adapter is connected" }), { status: 400 }));
-  await click("Run now");
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("No Curator adapter is connected");
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("No Curator adapter is connected");
-  expect(button("Run now").disabled).toBe(false);
-});
-
 it("reads persisted Curator settings, switches mode, and persists interval presets", async () => {
   await render(panel());
   expect(button("Team oversight").getAttribute("aria-label")).toBe("Team oversight: Curator · Auto");
@@ -134,13 +124,18 @@ it("shows suspension and fallback states without changing the chosen mode", asyn
   expect(requests.filter(({ init }) => init?.method === "POST")).toHaveLength(0);
 });
 
-it("moves Pause and Resume into the block and calls the lifecycle API", async () => {
+it("puts Pause plan and Resume plan in the panel header and calls the lifecycle API", async () => {
   await render(panel());
-  await click("Pause");
+  const header = () => {
+    const meta = host.querySelector(".mc-plan-settings-meta");
+    expect(meta).not.toBeNull();
+    return meta!;
+  };
+  await click("Pause plan", header());
   expect(requests.some(({ path, init }) => path.endsWith("/pause") && init?.method === "POST")).toBe(true);
   await render(panel({ ...FIXTURE_PLAN, mode: "paused" }));
   expect(host.querySelector('[data-testid="plan-park-button"]')).toBeNull();
-  await click("Resume");
+  await click("Resume plan", header());
   expect(requests.some(({ path, init }) => path.endsWith("/resume") && init?.method === "POST")).toBe(true);
 });
 

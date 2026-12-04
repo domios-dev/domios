@@ -59,6 +59,31 @@ function button(label: string) {
   return button;
 }
 
+function harnessGroup() {
+  return document.querySelector<HTMLElement>('[role="radiogroup"][aria-label="Harness"]');
+}
+
+function harnesses() {
+  return Array.from(harnessGroup()?.querySelectorAll<HTMLButtonElement>(':scope > div > [role="radio"]') ?? []);
+}
+
+function harness(name: string) {
+  return harnesses().find((radio) => radio.querySelector(".harness-picker__name")?.textContent === name);
+}
+
+function models(harnessName: string) {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>(`[role="radiogroup"][aria-label="${harnessName} model"] > [role="radio"]`));
+}
+
+function model(harnessName: string, name: string) {
+  return models(harnessName).find((radio) => radio.querySelector(".harness-picker__model-name")?.textContent === name);
+}
+
+function effort(name: string) {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Effort"] [role="tab"]'))
+    .find((option) => option.textContent === name);
+}
+
 const completedSentence = "Baton now continues on Target · Sonnet 5.5.";
 
 function expectCompletion() {
@@ -114,16 +139,19 @@ it("confirmation sends one target selection and shows its result", async () => {
     expect(document.getElementById(dialog?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Switch harness");
     expect(document.getElementById(dialog?.getAttribute("aria-describedby") ?? "")?.textContent)
       .toBe("Baton continues on another harness, using recent messages and task context. The full history stays here.");
-    expect(document.querySelector('[aria-label="Agent provider: Target"]')).not.toBeNull();
-    expect(document.querySelector('[aria-label="Agent model: Sonnet 5.5"]')).not.toBeNull();
-    expect(document.querySelector('[aria-label="Agent effort: Effort"]')).not.toBeNull();
+    expect(harness("Target")?.getAttribute("aria-checked")).toBe("true");
+    expect(model("Target", "Sonnet 5.5")?.getAttribute("aria-checked")).toBe("true");
+    expect(effort("Effort")?.getAttribute("aria-selected")).toBe("true");
     expect(send).not.toHaveBeenCalled();
     await act(async () => { const confirm = button("Switch"); confirm.click(); confirm.click(); });
     expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", force: false });
     await act(async () => root.render(<ProviderSwitchDialog tab={{ ...tab, agent_type: "target" }} initialProviderId="target" onClose={() => {}} />));
-    for (const name of ["Agent provider: Target", "Agent model: Sonnet 5.5", "Agent effort: Effort"]) {
-      expect(document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.disabled).toBe(true);
-    }
+    // While switching, only the submitted target is shown and nothing in the picker can change it.
+    expect(harnesses().map((radio) => radio.querySelector(".harness-picker__name")?.textContent)).toEqual(["Target"]);
+    expect(harness("Target")?.disabled).toBe(true);
+    expect(model("Target", "Sonnet 5.5")?.disabled).toBe(true);
+    expect(model("Target", "Sonnet 5.5")?.getAttribute("aria-checked")).toBe("true");
+    expect(effort("Effort")?.disabled).toBe(true);
     expect(dialog?.textContent).not.toContain("No models published");
     await act(async () => finish(result));
     expectCompletion();
@@ -137,67 +165,56 @@ it("keeps the default selected without marking it current on a different provide
   try {
     const runningTab = { ...tab, agent_session_model: "model-token" };
     await act(async () => root.render(<ProviderSwitchDialog tab={runningTab} initialProviderId="grouped" onClose={() => {}} />));
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Agent model: Shared Model"]');
-    expect(trigger).not.toBeNull();
-    await act(async () => trigger?.click());
-
-    const options = Array.from(document.querySelectorAll('[role="option"]'));
-    expect(options.map((option) => option.getAttribute("aria-label"))).toEqual(["Shared Model", "Other Model"]);
-    expect(options.find((option) => option.getAttribute("aria-selected") === "true")?.getAttribute("aria-label")).toBe("Shared Model");
+    const options = models("Grouped Target");
+    expect(options.map((option) => option.querySelector(".harness-picker__model-name")?.textContent)).toEqual(["Shared Model", "Other Model"]);
+    expect(options.filter((option) => option.getAttribute("aria-checked") === "true")).toEqual([model("Grouped Target", "Shared Model")]);
+    // The running model id matches, but it runs on Source, so nothing under Grouped Target is "Current".
+    expect(options.some((option) => option.textContent?.includes("Current"))).toBe(false);
+    expect(harness("Grouped Target")?.textContent).not.toContain("Current");
+    expect(harness("Source")?.textContent).toContain("Current");
   } finally {
     await act(async () => root.unmount());
     host.remove();
   }
 });
 
-it("exposes the selected value and menu state, and changes selection by keyboard", async () => {
+it("exposes the selected harness and model as radios, and changes the model in place", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
+  const send = vi.fn(async () => result);
+  __setTabProviderApiForTest({ switchProvider: send });
   try {
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Agent model: Sonnet 5.5"]');
-    expect(trigger).not.toBeNull();
-    expect(trigger?.getAttribute("aria-haspopup")).toBe("menu");
-    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
-    const menuId = trigger?.getAttribute("aria-controls");
-    expect(menuId).toBeTruthy();
-    expect(document.getElementById(menuId!)?.hidden).toBe(true);
-
-    await act(async () => trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
-    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
-    const menu = document.getElementById(menuId!);
-    expect(menu?.getAttribute("role")).toBe("menu");
-    expect(menu?.closest('[aria-modal="true"]')).toBe(document.querySelector('[role="dialog"]'));
-    const sonnet = Array.from(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])
-      .find((item) => item.textContent?.includes("Sonnet 5.5"));
-    const haiku = Array.from(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])
-      .find((item) => item.textContent?.includes("Haiku 5.5"));
+    const group = harnessGroup();
+    expect(group?.closest('[aria-modal="true"]')).toBe(document.querySelector('[role="dialog"]'));
+    expect(harnesses().filter((radio) => radio.getAttribute("aria-checked") === "true")).toEqual([harness("Target")]);
+    const sonnet = model("Target", "Sonnet 5.5");
+    const haiku = model("Target", "Haiku 5.5");
     expect(sonnet?.getAttribute("aria-checked")).toBe("true");
     expect(haiku?.getAttribute("aria-checked")).toBe("false");
-    expect(document.activeElement).toBe(sonnet);
+    // Native, focusable buttons: Tab reaches each choice and Enter/Space activates it.
+    for (const radio of [harness("Target"), sonnet, haiku]) {
+      expect(radio?.tagName).toBe("BUTTON");
+      expect(radio?.disabled).toBe(false);
+      expect(radio?.tabIndex).toBe(0);
+    }
 
-    await act(async () => {
-      sonnet?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-      expect(document.activeElement).toBe(haiku);
-      haiku?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    });
-    const updatedTrigger = document.querySelector<HTMLButtonElement>('button[aria-label="Agent model: Haiku 5.5"]');
-    expect(updatedTrigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(updatedTrigger);
+    await act(async () => { haiku?.focus(); haiku?.click(); });
+    expect(model("Target", "Haiku 5.5")?.getAttribute("aria-checked")).toBe("true");
+    expect(model("Target", "Sonnet 5.5")?.getAttribute("aria-checked")).toBe("false");
+    expect(document.activeElement).toBe(model("Target", "Haiku 5.5"));
+    // Haiku publishes no reasoning efforts, so the effort control goes away with the old model.
+    expect(effort("Effort")).toBeUndefined();
 
-    await act(async () => updatedTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })));
-    expect(updatedTrigger?.getAttribute("aria-expanded")).toBe("true");
-    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(updatedTrigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(updatedTrigger);
-
-    await act(async () => updatedTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
-    const selectedHaiku = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
-      .find((item) => item.textContent?.includes("Haiku 5.5"));
-    expect(selectedHaiku?.getAttribute("aria-checked")).toBe("true");
-    await act(async () => selectedHaiku?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(updatedTrigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(updatedTrigger);
+    await act(async () => harness("Other")?.click());
+    expect(harness("Other")?.getAttribute("aria-checked")).toBe("true");
+    expect(harness("Target")?.getAttribute("aria-checked")).toBe("false");
+    expect(models("Target")).toEqual([]);
+    await act(async () => harness("Target")?.click());
+    expect(model("Target", "Sonnet 5.5")?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => model("Target", "Haiku 5.5")?.click());
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "haiku-token", reasoningEffort: undefined, force: false });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -212,8 +229,8 @@ it("waiting follows the idle event and never submits while working", async () =>
     await act(async () => render());
     await act(async () => button("Wait for idle").click());
     expect(send).not.toHaveBeenCalled();
-    for (const name of ["Agent provider: Target", "Agent model: Sonnet 5.5", "Agent effort: Effort"]) {
-      expect(document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.disabled).toBe(true);
+    for (const control of [...harnesses(), model("Target", "Sonnet 5.5"), effort("Effort")]) {
+      expect(control?.disabled).toBe(true);
     }
     state.status = "Idle";
     await act(async () => render());
@@ -577,11 +594,10 @@ it("disables unavailable targets with a reason and refuses submission from a sta
   try {
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="unavailable" onClose={() => {}} />));
     expect(button("Switch").disabled).toBe(true);
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label^="Agent provider:"]');
-    await act(async () => trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
-    const unavailable = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find(item => item.textContent?.includes("Unavailable target"));
+    const unavailable = harness("Unavailable target");
     expect(unavailable?.disabled).toBe(true);
-    expect(unavailable?.textContent).toContain("not installed");
+    expect(harness("Target")?.disabled).toBe(false);
+    expect(unavailable?.textContent).toContain("Not installed");
     await act(async () => { unavailable?.click(); button("Switch").click(); });
     expect(send).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); host.remove(); }
@@ -598,7 +614,7 @@ it("installs an unavailable target in its terminal tab and leaves the dialog", a
   });
   try {
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="unavailable" onClose={onClose} />));
-    await act(async () => button("Install in terminal").click());
+    await act(async () => button("Install").click());
     expect(install).toHaveBeenCalledExactlyOnceWith({ providerId: "unavailable" });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(navigation.show).toHaveBeenCalledExactlyOnceWith({ workspaceId: "installer-workspace", tabId: "installer-tab" });
@@ -632,7 +648,7 @@ it("keeps technical details collapsed and copies them without the Error prefix",
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
     await act(async () => button("Switch").click());
     const disclosure = button("Details");
-    const picker = document.querySelector('[aria-label="Agent provider: Target"]');
+    const picker = harnessGroup();
     const sentence = document.getElementById(picker?.getAttribute("aria-describedby") ?? "");
     expect(sentence).not.toBeNull();
     expect(sentence?.closest('[aria-live="polite"]')).not.toBeNull();
@@ -689,13 +705,11 @@ it("keeps the tab restart cooldown when the target harness changes", async () =>
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
     await act(async () => button("Switch").click());
     expect(button("Switch in 19 s").disabled).toBe(true);
-    const picker = document.querySelector<HTMLButtonElement>('button[aria-label="Agent provider: Target"]');
-    await act(async () => picker?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
-    const other = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
-      .find((item) => item.textContent?.includes("Other"));
+    const other = harness("Other");
     expect(other).not.toBeUndefined();
     await act(async () => other?.click());
-    expect(document.querySelector('button[aria-label="Agent provider: Other"]')).not.toBeNull();
+    expect(harness("Other")?.getAttribute("aria-checked")).toBe("true");
+    expect(harness("Target")?.getAttribute("aria-checked")).toBe("false");
     expect(button("Switch in 19 s").disabled).toBe(true);
     expect(send).toHaveBeenCalledTimes(1);
   } finally { await act(async () => root.unmount()); host.remove(); }

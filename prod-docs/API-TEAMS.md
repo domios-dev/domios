@@ -66,6 +66,7 @@ A remote member shows its peer's live title, description and activity, or `offli
 
 | Method | Path | Body | Description |
 |--------|------|------|-------------|
+| POST | `/api/teams/{team_id}/members/release` | `{member}` | Release a recorded remote member without contacting its peer; local Team Orchestrator or owner authority is required. |
 | POST | `/api/teams/{team_id}/adopt-remote` | `{tab_id, peer}` | Adopt an exact remote Worker into this local Team; caller identity comes from Domios identity headers. |
 | POST | `/api/agents/reparent` | `{tab_id, to, peer?}` | Re-parent an unbound Worker to a live local Orchestrator, preserving its session. |
 | GET | `/api/teams/{team_id}/member-inventory` | — | Local and durable remote member rows, pending remote transfers and the remote close reservation. |
@@ -165,4 +166,4 @@ Team staffing and closing use the authority and confirmation rules above.
 
 Exchange errors are HTTP 400 (bad request), 404 (unknown template) or 422 (refused package) with `{code, message, diagnostics?}`.
 
-<!-- revision: 19 -->
+<!-- revision: 20 -->

@@ -61,6 +61,11 @@
   },
   {
     "method": "POST",
+    "path": "/api/debug/recovery/fail-next",
+    "reason": "Debug-build-only recovery failure injection; not a public automation contract."
+  },
+  {
+    "method": "POST",
     "path": "/api/debug/shutdown/clean-restart",
     "reason": "Internal diagnostic or test-clock control; not a public automation contract."
   },
