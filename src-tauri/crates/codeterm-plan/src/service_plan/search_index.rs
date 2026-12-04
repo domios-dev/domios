@@ -292,6 +292,26 @@ fn index_queue() -> Arc<IndexQueue> {
     TEST_INDEX_QUEUE.with(|queue| queue.borrow().clone())
 }
 
+#[cfg(all(feature = "test-support", not(test)))]
+pub fn wait_for_fixture_index_idle(deadline: std::time::Duration) -> bool {
+    let queue = index_queue();
+    let Some(until) = std::time::Instant::now().checked_add(deadline) else {
+        return false;
+    };
+    let mut state = queue.state.lock();
+    while !state.order.is_empty() || state.in_flight != 0 {
+        let Some(remaining) = until.checked_duration_since(std::time::Instant::now()) else {
+            return false;
+        };
+        if queue.ready.wait_for(&mut state, remaining).timed_out()
+            && (!state.order.is_empty() || state.in_flight != 0)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 fn run_job(job: &IndexJob) -> Result<(), String> {
     match job {
         IndexJob::MovePlan { id, old, new } => location::move_plan_units(id, old, new),

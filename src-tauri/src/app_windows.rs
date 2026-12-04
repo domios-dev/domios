@@ -16,6 +16,7 @@ const SURFACE_APP_ID_PREFIX: &str = "surface:";
 const SURFACE_LABEL_PREFIX: &str = "surface__";
 pub(crate) const EVENT_APP_WINDOW_BOUNDS: &str = "workspace-app-window-bounds";
 pub(crate) const EVENT_APP_WINDOW_CLOSED: &str = "workspace-app-window-closed";
+#[cfg(windows)]
 pub(crate) const EVENT_APP_WINDOW_DRAG: &str = "workspace-app-window-drag";
 
 pub(crate) const DEFAULT_WIDTH: f64 = 960.0;

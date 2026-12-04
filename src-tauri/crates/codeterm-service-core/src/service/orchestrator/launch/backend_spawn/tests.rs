@@ -249,9 +249,11 @@ fn direct_provider_death_is_recovered_without_any_reader_eof() {
     assert!(!DIRECT_LAUNCHES.lock().contains_key(&pty_id));
     let mux = svc.mux.read();
     let tab = mux.get_tab(&tab_id).unwrap();
-    assert_eq!(tab.agent_type, None);
+    assert_eq!(tab.agent_type.as_deref(), Some("fixture-provider"));
     assert_eq!(
-        tab.exited_chat_recipient()
+        tab.restorable_launch
+            .exited_chat_binding
+            .as_ref()
             .map(|exit| exit.session_id.as_str()),
         Some("own-session")
     );

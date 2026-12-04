@@ -2094,11 +2094,8 @@ swap_dev_server_keep_window() {
   release_stable_build_path
   complete_build_gateway_before_handoff
   export CODETERM_CLI_PATH="$(dev_cli_path)"
-  # The retained window waits on the swap marker, but the owner's Retry may still launch first; inspect proves that case.
-  if ! node scripts/dev-server.mjs start "$(dev_provenance_record)" "$CT_DATA_DIR" "$CT_PORT"; then
-    node scripts/dev-server.mjs inspect "$(dev_provenance_record)" "$CT_DATA_DIR" "$CT_PORT" "$receipt"
-    echo "The retained window already relaunched the recorded DEV server build."
-  fi
+  # Start verifies the selected server after releasing the retained window's swap marker.
+  node scripts/dev-server.mjs start "$(dev_provenance_record)" "$CT_DATA_DIR" "$CT_PORT" || return
   listener="$(dev_listener_pid)"
   echo "DEV server swapped; native client/window retained."
   if [ -n "$DEV_NOTIFY_TAB" ]; then

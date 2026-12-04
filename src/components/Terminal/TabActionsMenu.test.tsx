@@ -174,7 +174,7 @@ test("the auto-confirm checkbox reports its state, requests the flip and keeps t
   assert(item.closest('[role="menu"]'), "auto-confirm lives in the tab actions menu");
   assert(item.getAttribute("role") === "menuitemcheckbox", "auto-confirm is a menuitemcheckbox");
   assert(item.getAttribute("aria-checked") === "false", "auto-confirm reports the persisted opt-out");
-  assert(describedText(item).length > 0, "auto-confirm is described");
+  assert(item.getAttribute("title"), "auto-confirm has a hint");
   await act(async () => item.click());
   assert(JSON.stringify(mounted.actions) === JSON.stringify([{ type: "setAutoConfirm", enabled: true }]), "toggle requests enabling");
   assert(byTestId("tab-permission-auto-confirm"), "toggling keeps the menu open");

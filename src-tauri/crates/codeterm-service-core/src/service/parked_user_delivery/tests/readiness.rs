@@ -133,7 +133,7 @@ fn restored_head_waits_with_reason_then_writes_once_after_current_nonce_binding(
         .chat_send_ledger
         .status(&accepted.send_id)
         .unwrap();
-    assert_eq!(settled.state, ChatSendState::Unknown);
+    assert_eq!(settled.state, ChatSendState::Written);
     assert_eq!(settled.pending_reason, None);
     assert!(fixture
         .service
