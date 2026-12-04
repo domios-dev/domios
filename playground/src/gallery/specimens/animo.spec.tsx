@@ -1,15 +1,13 @@
-import { PresenceBoard } from "../../concepts/animo/presence/PresenceLab";
+import { FerroLab } from "../../concepts/animo/ferro/FerroLab";
 import { defineSpecimen } from "../types";
 
-export default defineSpecimen<{ size: "sidebar" | "chat" }>({
+export default defineSpecimen<Record<string, never>>({
   id: "animo",
-  title: "Animo · assistant presence",
+  title: "Animo · ferrofluid feelings",
   category: "Concepts",
-  where: "playground/src/concepts/animo/presence/",
+  where: "playground/src/concepts/animo/ferro/",
   stage: "full",
-  notes: "Living materials for the General assistant's presence: no face, no mascot. All four concepts react together to one set of states and gestures, so they compare side by side. Each fills a space as wide as the sidebar or the chat and takes every colour from the active theme. Every state also forms a sign people already know: dots for thinking, a filling line for working, a check for done, an arrow for needs you.",
-  Component: PresenceBoard,
-  states: [
-    { id: "sidebar", label: "All four · sidebar width", props: { size: "sidebar" } },
-  ],
+  notes: "The assistant's presence as a drop of ferrofluid: black liquid metal that reflects the active theme. It has no face; like the animators' flour-sack exercise, every feeling is posture, weight and timing. Emotions sit on Russell's circumplex (pleasant to the right, activated to the top), each at three intensities. The same body plays at chat width and sidebar width.",
+  Component: FerroLab,
+  states: [{ id: "lab", label: "Feelings", props: {} }],
 });
