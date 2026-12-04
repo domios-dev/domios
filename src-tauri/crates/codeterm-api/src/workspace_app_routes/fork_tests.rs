@@ -179,6 +179,42 @@ async fn core_app_routes_expose_core_origin_refuse_mutations_403_and_fork_extrac
     let (status, launched_fork) = send_json(
         &h.state,
         Method::POST,
+        "/api/apps/open",
+        Some(OWNER_TOKEN),
+        Some(json!({ "slug": "canvas", "scope": { "kind": "general" },
+            "save": true, "title": "Canvas", "description": "Collaborative board",
+            "icon": "layout", "html": "<html>Fork Canvas</html>" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "open fork: {launched_fork}");
+    assert_eq!(launched_fork["forked_from"]["slug"], "canvas");
+    let opened_id = launched_fork["app_id"].as_str().unwrap();
+    let (status, boards) = send_json(
+        &h.state,
+        Method::GET,
+        &format!("/api/apps/{opened_id}/content/api/boards"),
+        Some(OWNER_TOKEN),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        boards["boards"].is_array(),
+        "opened fork must serve Canvas API: {boards}"
+    );
+    let (status, _, _) = send_raw(
+        &h.state,
+        Method::DELETE,
+        &format!("/api/apps/{opened_id}"),
+        Some(OWNER_TOKEN),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, launched_fork) = send_json(
+        &h.state,
+        Method::POST,
         "/api/apps/launch",
         Some(OWNER_TOKEN),
         Some(json!({ "slug": "canvas", "scope": { "kind": "general" } })),
