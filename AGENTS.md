@@ -42,7 +42,7 @@
 
 - Read the owning skill (`build`, `dev-run`, `testing`, `gates`, `github-release`) and use named `build.sh` operations; `build.ps1` only forwards. Keep recipes and recovery procedures in those skills.
 - Local DEV builds need no keys (without them: local-only, no cloud sign-in). DEV on another machine: `dev-run` skill, *DEV on another machine*.
-- Workers run lightweight tests and scoped QA autonomously. Compilation and heavy builds stay centralized with one build owner; no parallel Worker Cargo/DEV builds or alternate targets to evade the gateway.
+- Workers never compile Rust: no `cargo`, `test-one`, `nextest`, `lane-check` or DEV builds, even if a brief seems to allow it. They write code, may run focused TS/JS tests and `tsc`, commit, and report the exact Rust selectors. The QA/build owner compiles once per wave in canonical.
 - Merge and finish edits before formatting/generating once. Never change sources while compiling. Batch selectors into one compile per crate/profile; fix reported failures together and recheck only failed or newly affected proof.
 - Run owning focused checks, changed TS/JS tests, formatting and size/boundary guards; run `pnpm check:api-effects` when effects change. Require zero compiler errors/warnings; any unavoidable lint exception must be narrow and justified. Report unrun checks honestly.
 - No git hooks: never add hook scripts or set `core.hooksPath`; checks run through explicit gates and CI.
