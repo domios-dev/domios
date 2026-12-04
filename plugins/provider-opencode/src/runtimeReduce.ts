@@ -13,14 +13,14 @@ interface Echo {text:boolean;files:number[];itemId?:string}
 interface State {
   epoch:number;nonce:string;thread:string;seq:number;turn?:string;
   messages:Record<string,Record<string,unknown>>;parts:Record<string,Part>;echoes:Record<string,Echo>;
-  evidenced:string[];completed:string[];usage:string[];
+  evidenced:string[];completed:string[];usage:string[];errors:string[];
 }
 function stateFor(ctx:RuntimeContext, raw:JsonValue):State {
   const previous=object(raw);
   if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.thread !== ctx.threadId)
-    return {epoch:ctx.epoch,nonce:ctx.bindingNonce,thread:ctx.threadId!,seq:ctx.restoredRowOrdinal ?? 0,messages:Object.create(null),parts:Object.create(null),echoes:Object.create(null),evidenced:[],completed:[],usage:[]};
+    return {epoch:ctx.epoch,nonce:ctx.bindingNonce,thread:ctx.threadId!,seq:ctx.restoredRowOrdinal ?? 0,messages:Object.create(null),parts:Object.create(null),echoes:Object.create(null),evidenced:[],completed:[],usage:[],errors:[]};
   const state=previous as unknown as State;
-  return {...state,messages:Object.assign(Object.create(null),state.messages),parts:Object.fromEntries(Object.entries(state.parts).map(([id,part])=>[id,{...part}])),echoes:Object.fromEntries(Object.entries(state.echoes).map(([id,echo])=>[id,{...echo,files:[...echo.files]}])),evidenced:[...state.evidenced],completed:[...state.completed],usage:[...state.usage]};
+  return {...state,messages:Object.assign(Object.create(null),state.messages),parts:Object.fromEntries(Object.entries(state.parts).map(([id,part])=>[id,{...part}])),echoes:Object.fromEntries(Object.entries(state.echoes).map(([id,echo])=>[id,{...echo,files:[...echo.files]}])),evidenced:[...state.evidenced],completed:[...state.completed],usage:[...state.usage],errors:[...(state.errors ?? [])]};
 }
 function bounded<T>(map:Record<string,T>, limit:number):void {
   const keys=Object.keys(map);
@@ -31,9 +31,22 @@ function ownSession(event:Record<string,unknown>):string|undefined {
   return text(params.sessionID) ?? text(object(params.part).sessionID) ?? text(object(params.info).sessionID)
     ?? (String(event.type).startsWith("session.") ? text(object(params.info).id) : undefined);
 }
+function admitted(state:State, request:{sendId:string;written?:boolean;handedOff?:boolean}):boolean {
+  return request.written === true || request.handedOff === true && state.evidenced.includes(request.sendId);
+}
 function currentTurn(ctx:RuntimeContext, state:State, index:number):string|undefined {
   const sequence=ctx.streamWindow?.frameSequences?.[index];
-  return state.turn ?? ctx.activeTurnId ?? ctx.streamWindow?.turnRequests?.find(request=>request.written && request.afterSequence !== undefined && sequence !== undefined && sequence > request.afterSequence)?.turnId;
+  return state.turn ?? ctx.activeTurnId ?? ctx.streamWindow?.turnRequests?.find(request=>admitted(state,request) && request.afterSequence !== undefined && sequence !== undefined && sequence > request.afterSequence)?.turnId;
+}
+function failTurn(ctx:RuntimeContext, state:State, turn:string|undefined, error:Record<string,unknown>, fallback:string, events:AgentEvent[]):void {
+  const interrupted=error.name === "MessageAbortedError";
+  if (!interrupted) {
+    const {content,remediation}=classifiedTurnError(error,ctx.settings.model,fallback);
+    events.push(...runtimeTurnErrorEvents(ctx.threadId!,turn,turn ? ++state.seq : state.seq,content,remediation));
+  }
+  if (turn) completeTurn(state,turn);
+  events.push({kind:"turnState",threadId:ctx.threadId!,...(turn ? {turnId:turn} : {}),state:"idle",detail:interrupted ? "interrupted" : "failed"});
+  if (error.name === "ProviderAuthError") events.push({kind:"auth",state:"signedOut"},{kind:"authentication",authentication:{state:"needs_auth",methods:binding(ctx).methods}});
 }
 function completeTurn(state:State, turn:string):void {
   state.completed.push(turn);state.completed=state.completed.slice(-256);
@@ -44,7 +57,7 @@ function evidence(ctx:RuntimeContext, state:State, part:Record<string,unknown>, 
   if (!planned || state.evidenced.includes(planned.sendId)) return;
   const claim=ctx.claimedSends.find(claim=>claim.sendId === planned.sendId && claim.threadId === ctx.threadId);
   const witness=ctx.streamWindow?.turnRequests?.find(request=>request.sendId === planned.sendId);
-  if (!claim || !witness?.written || witness.afterSequence === undefined || sequence === undefined || sequence <= witness.afterSequence) return;
+  if (!claim || !witness || !witness.written && witness.handedOff !== true || witness.afterSequence === undefined || sequence === undefined || sequence <= witness.afterSequence) return;
   const echo=state.echoes[planned.sendId] ?? {text:false,files:[]};
   if (part.type === "text" && part.text === claim.input.text && part.synthetic !== true) {echo.text=true;echo.itemId=String(part.id);}
   if (part.type === "file") {
@@ -87,6 +100,13 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
           events.push({kind:"usage",threadId:ctx.threadId,usage:{response_id:id,input_tokens:usage.tokens.input,output_tokens:usage.tokens.output,...(count(cache.read) !== undefined ? {cache_read_tokens:Number(cache.read)} : {}),...(count(cache.write) !== undefined ? {cache_write_tokens:Number(cache.write)} : {}),...(typeof info.cost === "number" && Number.isFinite(info.cost) && info.cost >= 0 ? {cost_micros:Math.round(info.cost*1e6)} : {})}});
         }
         if (typeof info.modelID === "string" && typeof info.providerID === "string") events.push({kind:"controlsConfirmed",threadId:ctx.threadId,settings:{model:`${info.providerID}/${info.modelID}`}});
+        const error=object(info.error);
+        if (Object.keys(error).length && !state.errors.includes(id)) {
+          const turn=currentTurn(ctx,state,index);
+          if (turn && state.completed.includes(turn)) continue;
+          state.errors.push(id);state.errors=state.errors.slice(-64);
+          failTurn(ctx,state,turn,error,"OpenCode reported a model error",events);
+        }
       }
       continue;
     }
@@ -132,14 +152,7 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     if (type === "session.error") {
       const error=object(params.error), turn=currentTurn(ctx,state,index);
       if (turn && state.completed.includes(turn)) continue;
-      const interrupted=error.name === "MessageAbortedError";
-      if (!interrupted) {
-        const {content,remediation}=classifiedTurnError(error,ctx.settings.model,"OpenCode reported a session error");
-        events.push(...runtimeTurnErrorEvents(ctx.threadId,turn,turn ? ++state.seq : state.seq,content,remediation));
-      }
-      if (turn) completeTurn(state,turn);
-      events.push({kind:"turnState",threadId:ctx.threadId,...(turn ? {turnId:turn} : {}),state:"idle",detail:interrupted ? "interrupted" : "failed"});
-      if (error.name === "ProviderAuthError") events.push({kind:"auth",state:"signedOut"},{kind:"authentication",authentication:{state:"needs_auth",methods:binding(ctx).methods}});
+      failTurn(ctx,state,turn,error,"OpenCode reported a session error",events);
     }
   }
   bounded(state.echoes,32);

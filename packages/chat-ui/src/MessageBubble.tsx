@@ -589,6 +589,28 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         </div>
       );
     }
+    if (message.systemSubtype === "recovery_stopped") {
+      return (
+        <div
+          role="status"
+          data-testid="chat-recovery-stopped"
+          className="mb-2 flex w-full min-w-0 items-center gap-2 text-xs"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          <span
+            aria-hidden="true"
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ background: "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))" }}
+          />
+          <span className="min-w-0 flex-1 break-words">{message.content}</span>
+          {onContinueTurn && (
+            <button type="button" className="ct-btn ct-btn-ghost ct-btn-compact" onClick={onContinueTurn}>
+              Retry
+            </button>
+          )}
+        </div>
+      );
+    }
     if (message.systemSubtype === "archived_session_unavailable") {
       // The owner reads one calm line; the daemon's code and error chain stay in Details for diagnosis.
       return (

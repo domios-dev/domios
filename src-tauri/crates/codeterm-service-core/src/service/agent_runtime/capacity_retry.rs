@@ -264,7 +264,6 @@ pub(super) async fn observe(
             let line = tokio::task::spawn_blocking(move || {
                 let mut retry = owned_session.capacity_retry.lock();
                 let decision = retry.finish(&turn, detail.as_ref(), at);
-                let stopped = decision == Decision::Stopped;
                 let unavailable = match &decision {
                     Decision::ModelUnavailable(refusal) => Some(refusal.clone()),
                     _ => None,
@@ -290,27 +289,59 @@ pub(super) async fn observe(
                         refusal.to_string(),
                     );
                 }
-                Ok::<_, String>((line, stopped))
+                Ok::<_, String>(line)
             })
             .await
             .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?
             .map_err(RuntimeFailure::HookFailed)?;
             crate::delayed_send::emit_changed(svc, &tab);
-            if line.1 {
-                notice::stopped(
-                    svc,
-                    &tab,
-                    &nonce,
-                    line.0.as_deref().unwrap_or("Turn failed"),
-                );
-            }
-            if let Some(line) = line.0 {
-                publish_line(svc, session, line, at);
+            if let Some(line) = line {
+                if line.stopped() {
+                    notice::stopped(svc, &tab, &nonce, &line.content());
+                }
+                publish_line(svc, session, &line, at);
             }
         }
         _ => {}
     }
     Ok(())
+}
+
+/// A chat line the retry owner publishes. A stopped recovery is typed so Chat offers a Retry action
+/// that sends a new explicit turn; it never carries a CLI instruction or replays the original.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RecoveryLine {
+    Retrying { attempt: u8 },
+    Stopped { reason: String },
+}
+
+pub(crate) const RECOVERY_STOPPED_SUBTYPE: &str = "recovery_stopped";
+
+impl RecoveryLine {
+    pub(crate) fn content(&self) -> String {
+        match self {
+            Self::Retrying { attempt } => {
+                format!("Automatic retry: attempt {attempt}/{MAX_ATTEMPTS}")
+            }
+            Self::Stopped { reason } => format!("Automatic recovery stopped: {reason}."),
+        }
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        matches!(self, Self::Stopped { .. })
+    }
+
+    pub(crate) fn chat_item(&self) -> codeterm_types::agent::chat_types::ChatMsg {
+        let continuation = self.stopped();
+        codeterm_types::agent::chat_types::ChatMsg {
+            id: format!("capacity-retry:{}", uuid::Uuid::new_v4().simple()),
+            kind: "system".into(),
+            content: self.content(),
+            system_subtype: continuation.then(|| RECOVERY_STOPPED_SUBTYPE.into()),
+            tool_input: continuation.then(|| serde_json::json!({"continuation":"retry"})),
+            ..Default::default()
+        }
+    }
 }
 
 fn apply_decision(
@@ -319,20 +350,18 @@ fn apply_decision(
     session: Option<String>,
     retry: &mut RetryState,
     decision: Decision,
-) -> Result<Option<String>, String> {
+) -> Result<Option<RecoveryLine>, String> {
     match decision {
         Decision::Ignore => Ok(None),
-        Decision::Reset => {
-            remove_pending(svc, tab, retry)?;
-            Ok(None)
-        }
-        Decision::ModelUnavailable(_) => {
+        Decision::Reset | Decision::ModelUnavailable(_) => {
             remove_pending(svc, tab, retry)?;
             Ok(None)
         }
         Decision::Stopped => {
             remove_pending(svc, tab, retry)?;
-            Ok(Some(format!("Automatic recovery stopped: {}. Recover with: domios send --tab {tab} \"continue\"", retry.reason.as_deref().unwrap_or("turn failed"))))
+            Ok(Some(RecoveryLine::Stopped {
+                reason: retry.reason.as_deref().unwrap_or("turn failed").into(),
+            }))
         }
         Decision::Schedule { attempt, at } => {
             remove_pending(svc, tab, retry)?;
@@ -345,22 +374,14 @@ fn apply_decision(
                 ReminderCreator::default(),
             )?;
             retry.pending = Some(message.id);
-            Ok(Some(format!(
-                "Automatic retry: attempt {attempt}/{MAX_ATTEMPTS}"
-            )))
+            Ok(Some(RecoveryLine::Retrying { attempt }))
         }
     }
 }
 
-fn publish_line(svc: &ServiceContext, session: &engine::Session, content: String, at: u64) {
+fn publish_line(svc: &ServiceContext, session: &engine::Session, line: &RecoveryLine, at: u64) {
     let context = session.context.lock().clone();
-    let item = codeterm_types::agent::chat_types::ChatMsg {
-        id: format!("capacity-retry:{}", uuid::Uuid::new_v4().simple()),
-        kind: "system".into(),
-        content,
-        ..Default::default()
-    };
-    let item = session.cache.lock().reconcile_live(item, at);
+    let item = session.cache.lock().reconcile_live(line.chat_item(), at);
     crate::service::tab_chat::structured_sink::emit_chat_msgs(
         svc.ui.as_ref(),
         &context.tab_id,

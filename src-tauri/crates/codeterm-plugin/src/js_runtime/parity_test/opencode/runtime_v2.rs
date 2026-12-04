@@ -142,6 +142,7 @@ async fn opencode_v2_recorded_tool_permission_text_and_history_match_quickjs() {
             turn_id: message.into(),
             after_sequence: Some(100),
             written: true,
+            handed_off: false,
         }],
     });
     let reduction = provider
