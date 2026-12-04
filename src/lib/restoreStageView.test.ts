@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { headerRestoreStageView, restoreActivityVisible, restorePanelOwnsBody, restoreStageView, transcriptLoadingStageView } from "./restoreStageView";
+import { dockedTabFailure, headerRestoreStageView, restoreActivityVisible, restorePanelOwnsBody, restoreStageView, transcriptLoadingStageView } from "./restoreStageView";
+import { chatSessionId } from "./tabActivity";
 import type { Tab } from "./types";
 
 const tab: Partial<Tab> = { agent_type: "fixture", agent_session_id: "saved", frozen: true,
@@ -98,4 +99,10 @@ assert.equal(headerRestoreStageView(awake, { pending: true }, restoreStageView(a
 assert.equal(headerRestoreStageView(awake, {}, restoreStageView(awake)), null);
 assert.equal(headerRestoreStageView(awake, {}, failed), null);
 assert.equal(headerRestoreStageView(signInTab, {}, signInView), null);
+// A failed automatic recovery keeps its session: the transcript stays and the failure docks with Restart.
+const failedRecovery: Partial<Tab> = { backing: { kind: "pty" } as Tab["backing"], agent_type: "fixture", agent_session_id: "kept",
+  boot_stage: "spawn_failed", boot_failure_reason: "opaque-cause", agent_booting: false };
+assert.equal(chatSessionId(failedRecovery), "kept");
+assert.equal(dockedTabFailure(failedRecovery)?.recovery, "restart");
+assert.equal(restorePanelOwnsBody(failedRecovery, {}, restoreStageView(failedRecovery)), false);
 console.log("restore stages: sleeping, requested, backend, session, connection, readiness, prompt and failure passed");

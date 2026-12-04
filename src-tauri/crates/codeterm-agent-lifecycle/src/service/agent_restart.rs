@@ -989,7 +989,7 @@ impl AgentRestartExt for ServiceContext {
                 outcome.new_pty_id = pty_id;
                 self.log_restart_timeline("failed", &outcome);
                 if let Some(session_id) = outcome.session_id.as_deref() {
-                    self.restore_exited_chat_after_failed_relaunch(
+                    self.keep_session_after_failed_relaunch(
                         &outcome.tab_id,
                         &outcome.provider,
                         session_id,
