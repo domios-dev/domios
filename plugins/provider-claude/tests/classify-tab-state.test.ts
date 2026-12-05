@@ -86,6 +86,13 @@ function assertSingleInputSurface(r: any, kind: string, name: string) {
 
 const plugin = loadClaude();
 
+for (const name of ["completed-background-shell.txt", "active-foreground-background-shell.txt"]) {
+  const result = classify(plugin, fixture(name));
+  eq(result?.state, "working", `${name}: provider hook leaves display classification to the detector`);
+  eq(result?.confidence, 0, `${name}: provider hook cannot promote display to working`);
+  assert(!result?.action, `${name}: provider hook has no action`);
+}
+
 for (const [file, count] of [["theme.txt", 7], ["theme-separated.txt", 7], ["login.txt", 3], ["login-separated-wrapped.txt", 3], ["security.txt", 1], ["bypass.txt", 2], ["bypass-separated.txt", 2]] as const) {
   const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", file), "utf8");
   const prompt = plugin.parsePrompt(screen);

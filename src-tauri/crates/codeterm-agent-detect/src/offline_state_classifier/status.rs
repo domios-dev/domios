@@ -323,6 +323,54 @@ pub fn extract_completion_summary(screen_lines: &[String]) -> Option<StatusLine>
     None
 }
 
+pub(super) fn completed_foreground_at_composer(screen_lines: &[String]) -> bool {
+    let rows: Vec<&str> = screen_lines
+        .iter()
+        .map(|row| row.trim_end())
+        .filter(|row| !row.trim().is_empty())
+        .collect();
+    let Some(composer) = rows.iter().rposition(|row| matches!(row.trim(), "❯" | "›")) else {
+        return false;
+    };
+    if composer < 2
+        || !is_composer_divider(rows[composer - 1])
+        || !rows
+            .get(composer + 1)
+            .is_some_and(|row| is_composer_divider(row))
+        || completion_summary_from_row(rows[composer - 2]).is_none()
+    {
+        return false;
+    }
+    let footer = &rows[composer + 2..];
+    let Some(mode) = footer.first() else {
+        return false;
+    };
+    let controls = mode.to_lowercase();
+    if !mode.trim_start().starts_with("⏵⏵")
+        || controls.contains("esc to interrupt")
+        || controls.contains("esc interrupt")
+        || controls.contains("ctrl+c to stop")
+    {
+        return false;
+    }
+    let suffix: Vec<String> = footer.iter().map(|row| (*row).to_string()).collect();
+    !active_turn_footer(&suffix)
+        && extract_status_line(&suffix).is_none()
+        && footer[1..].iter().enumerate().all(|(index, row)| {
+            let marker = if index == 0 { "  ● " } else { "  ◯ " };
+            row.strip_prefix(marker).is_some_and(|label| {
+                !label.trim().is_empty()
+                    && !label.contains(['(', ')', '…'])
+                    && !label.contains("...")
+            })
+        })
+}
+
+fn is_composer_divider(row: &str) -> bool {
+    let row = row.trim();
+    row.chars().count() >= 8 && row.chars().all(|ch| matches!(ch, '─' | '━' | '═' | '-'))
+}
+
 pub(super) fn completion_summary_immediately_precedes_status_repaint(
     screen_lines: &[String],
 ) -> bool {
