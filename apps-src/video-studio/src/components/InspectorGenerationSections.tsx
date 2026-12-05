@@ -1,14 +1,47 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { IconCheck, IconCopy, IconFile, IconLock, IconMovie, IconMusic, IconPhoto, IconRefresh, IconRoute } from '@tabler/icons-react';
+import { formatGenerationStatus } from './inspector-format';
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  IconCheck,
+  IconCopy,
+  IconFile,
+  IconLock,
+  IconMovie,
+  IconMusic,
+  IconPhoto,
+  IconRefresh,
+  IconRoute,
+} from '@tabler/icons-react';
 import { normalizeGateVerdictLabel } from '../features/slots/SlotInspectorSection';
 import {
-  buildCalmGenerationFailureSentence, buildGenerationBoxDisplay, buildGenerationSettingsJson,
-  formatRecipeShortName, hasOriginalRefHashMismatch, resolveActiveRecipe, resolveClipReferences,
-  resolveEngineLabel, resolveGenerationParameters, resolveGenerationPromptBlocks,
-  type GenerationEngineManifest, type ResolvedClipRefItem, type ResolvedShotCardDisplay,
+  buildCalmGenerationFailureSentence,
+  buildGenerationBoxDisplay,
+  buildGenerationSettingsJson,
+  formatRecipeShortName,
+  hasOriginalRefHashMismatch,
+  resolveActiveRecipe,
+  resolveClipReferences,
+  resolveEngineLabel,
+  resolveGenerationParameters,
+  resolveGenerationPromptBlocks,
+  type GenerationEngineManifest,
+  type ResolvedClipRefItem,
+  type ResolvedShotCardDisplay,
 } from '../features/generation/generation-adapter';
 import type { LintIssue } from '../shared/api-contract';
-import type { ClipRef, FrameIndexing, Generation, MediaAsset, RenderNodeConfig, ShotCard, TimelineClip } from '../shared/schema';
+import type {
+  ClipRef,
+  FrameIndexing,
+  Generation,
+  MediaAsset,
+  RenderNodeConfig,
+  ShotCard,
+  TimelineClip,
+} from '../shared/schema';
 
 function copyTextSafe(text: string): Promise<void> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
