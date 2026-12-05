@@ -49,6 +49,7 @@ pub(super) struct RegistryInner {
 pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
     pub(super) launch_lock: Mutex<()>,
+    pub(super) source_override_lock: Mutex<()>,
     launch_reservations: Mutex<HashSet<String>>,
     launch_ready: Condvar,
     ended_tab_scopes: Mutex<Vec<String>>,

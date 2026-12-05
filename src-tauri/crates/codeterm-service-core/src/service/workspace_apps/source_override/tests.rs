@@ -42,7 +42,9 @@ fn stale_source_map_is_refused_without_overwriting_newer_state() {
     save(paths.root(), &newer).unwrap();
     let team_ids = scope::app_team_ids(svc, Some(&app), &app.scope).unwrap();
     let identities = scope::capture_app_team_identities(svc, &team_ids).unwrap();
+    let registry = WorkspaceAppsRegistry::new();
     let result = commit_source_map(
+        &registry,
         svc,
         paths.root(),
         &app,

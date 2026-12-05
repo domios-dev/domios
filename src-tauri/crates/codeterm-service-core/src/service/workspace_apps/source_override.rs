@@ -47,6 +47,7 @@ fn save(
 }
 
 fn commit_source_map(
+    registry: &WorkspaceAppsRegistry,
     svc: &ServiceContext,
     root: &Path,
     app: &SavedWorkspaceApp,
@@ -62,12 +63,13 @@ fn commit_source_map(
         {
             return Err(WorkspaceAppError::Forbidden("App target changed".into()));
         }
+        super::registry_ops::validate_upgrade_authority(svc, current.root(), app)?;
+        let _map_guard = registry.source_override_lock.lock();
         if &load(current.root())? != original {
             return Err(WorkspaceAppError::Forbidden(
                 "App source overrides changed".into(),
             ));
         }
-        super::registry_ops::validate_upgrade_authority(svc, current.root(), app)?;
         save(current.root(), updated)
     })
 }
@@ -199,6 +201,7 @@ impl WorkspaceAppsRegistry {
             overrides.remove(&req.slug);
         }
         commit_source_map(
+            self,
             svc,
             paths.root(),
             &app,
