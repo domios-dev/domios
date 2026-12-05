@@ -486,7 +486,7 @@ fn archived_session_messages_scoped(
             if let Some(visit) = &archive.visit {
                 let end = visit
                     .end_offset
-                    .ok_or("Recorded runtime visit has no history cursor");
+                    .ok_or_else(|| "Recorded runtime visit has no history cursor".to_owned());
                 end.and_then(|end| {
                     super::runtime_stored::visit_window(
                         svc,
