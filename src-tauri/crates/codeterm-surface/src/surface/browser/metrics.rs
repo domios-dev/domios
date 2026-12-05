@@ -172,6 +172,7 @@ impl BrowserRuntime {
             }
             _ => {
                 owner.agent(viewport);
+                self.control.lock().set_canonical(viewport);
                 self.shared.update(|state| state.viewport_owner = None);
                 Ok(())
             }

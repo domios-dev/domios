@@ -53,8 +53,27 @@ pub(super) fn find_bundled(svc: &ServiceContext, slug: &str) -> Option<BundledAp
 
 fn load_shadow(svc: &ServiceContext, bundled: &BundledApp) -> Option<(PathBuf, SavedWorkspaceApp)> {
     let apps_paths = super::paths::AppsPaths::from_service(svc);
-    let (dir, local) =
+    let (dir, mut local) =
         store::load_saved_app_with_dir(apps_paths.root(), &bundled.saved.slug, None).ok()?;
+    if bundled.saved.core
+        && local.forked_from.is_none()
+        && !local.core
+        && local.bundled_by_plugin.is_none()
+        && local.bundled_by_team.is_none()
+    {
+        local.forked_from = Some(super::types::AppForkProvenance {
+            slug: local.slug.clone(),
+            revision: 0,
+            version: None,
+            upstream_updated: false,
+        });
+        if let Err(error) = store::write_manifest(&dir, &local) {
+            log::warn!(
+                "[workspace-apps] cannot mark existing app '{}' as a core fork: {error}",
+                local.slug
+            );
+        }
+    }
     is_shadow_fork(&local).then(|| (dir, shadow(&bundled.saved, &bundled.upstream, local)))
 }
 

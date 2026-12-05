@@ -1,0 +1,146 @@
+{
+  "board": {
+    "format": "domios.canvas/2",
+    "items": [
+      {
+        "id": "a",
+        "kind": "note",
+        "markdown": "fixed",
+        "x": 100,
+        "y": 200
+      },
+      {
+        "id": "b",
+        "kind": "image",
+        "src": "/image.png",
+        "x": -50,
+        "y": 20
+      },
+      {
+        "id": "c",
+        "kind": "html",
+        "html": "flow"
+      },
+      {
+        "id": "d",
+        "kind": "page",
+        "src": "/page.html"
+      },
+      {
+        "id": "e",
+        "kind": "document",
+        "src": "/document.pdf"
+      },
+      {
+        "id": "f",
+        "kind": "note",
+        "markdown": "partial coordinate",
+        "x": 999
+      },
+      {
+        "kind": "note",
+        "markdown": "implicit id"
+      },
+      {
+        "id": "g",
+        "kind": "audio",
+        "src": "/audio.mp3"
+      },
+      {
+        "id": "h",
+        "kind": "video",
+        "src": "/video.mp4"
+      },
+      {
+        "id": "i",
+        "kind": "model3d",
+        "src": "/model.glb"
+      },
+      {
+        "id": "j",
+        "kind": "compare",
+        "before": "/before.png",
+        "after": "/after.png"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "id": "a",
+      "x": 100.0,
+      "y": 200.0,
+      "w": 320.0,
+      "h": 180.0
+    },
+    {
+      "id": "b",
+      "x": -50.0,
+      "y": 20.0,
+      "w": 480.0,
+      "h": 320.0
+    },
+    {
+      "id": "c",
+      "x": -50.0,
+      "y": 420.0,
+      "w": 480.0,
+      "h": 360.0
+    },
+    {
+      "id": "d",
+      "x": 470.0,
+      "y": 420.0,
+      "w": 640.0,
+      "h": 480.0
+    },
+    {
+      "id": "e",
+      "x": -50.0,
+      "y": 940.0,
+      "w": 480.0,
+      "h": 400.0
+    },
+    {
+      "id": "f",
+      "x": 470.0,
+      "y": 940.0,
+      "w": 320.0,
+      "h": 180.0
+    },
+    {
+      "id": "item-7",
+      "x": 830.0,
+      "y": 940.0,
+      "w": 320.0,
+      "h": 180.0
+    },
+    {
+      "id": "g",
+      "x": -50.0,
+      "y": 1380.0,
+      "w": 420.0,
+      "h": 110.0
+    },
+    {
+      "id": "h",
+      "x": 410.0,
+      "y": 1380.0,
+      "w": 520.0,
+      "h": 340.0
+    },
+    {
+      "id": "i",
+      "x": 970.0,
+      "y": 1380.0,
+      "w": 480.0,
+      "h": 360.0
+    },
+    {
+      "id": "j",
+      "x": -50.0,
+      "y": 1780.0,
+      "w": 520.0,
+      "h": 360.0
+    }
+  ]
+}

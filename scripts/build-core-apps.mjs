@@ -1,11 +1,56 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { build as viteBuild } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { syncBuildDirectory } from "./build-artifacts.cjs";
+
+function runPnpm(dir, args) {
+  const command = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+  const result = spawnSync(command, args, { cwd: dir, stdio: "inherit", shell: process.platform === "win32" });
+  if (result.status !== 0) throw new Error(`pnpm ${args.join(" ")} failed in ${dir}: ${result.error ?? result.status}`);
+}
+
+function copyRuntime(source, target) {
+  fs.cpSync(source, target, {
+    recursive: true,
+    dereference: true,
+    filter: (file) => !/(?:^|[\\/])(?:__tests__|tests?|__mocks__)$|\.map$|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file),
+  });
+}
+
+async function buildStudios(root, slugs) {
+  for (const slug of slugs) {
+    const dir = path.join(root, "apps-src", slug);
+    runPnpm(dir, ["install", "--ignore-workspace", "--frozen-lockfile"]);
+    runPnpm(dir, ["--ignore-workspace", "build"]);
+    const output = path.join(dir, "core-dist");
+    fs.rmSync(output, { recursive: true, force: true });
+    if (slug === "audio-studio") {
+      const { stageBundle } = await import(pathToFileURL(path.join(dir, "scripts", "stage-bundle.mjs")).href);
+      stageBundle({ rootDir: dir, outDir: output });
+    } else if (slug === "video-studio") {
+      fs.mkdirSync(output, { recursive: true });
+      for (const name of ["index.html", "assets"]) copyRuntime(path.join(dir, "dist", name), path.join(output, name));
+      copyRuntime(path.join(dir, "dist", "server"), path.join(output, "dist", "server"));
+      for (const starter of ["clean-bottom-caption", "karaoke-word-highlight", "title-lower-third"]) {
+        for (const name of ["overlay.html", "overlay.json"]) {
+          copyRuntime(path.join(dir, "starters", "overlays", starter, name), path.join(output, "dist", "starters", "overlays", starter, name));
+        }
+      }
+      copyRuntime(path.join(dir, "docs", "TIMELINE-FORMAT.md"), path.join(output, "docs", "TIMELINE-FORMAT.md"));
+      for (const name of ["domios-app.json", "SKILL.md", "bin"]) copyRuntime(path.join(dir, name), path.join(output, name));
+      copyRuntime(path.join(dir, "src", "cli"), path.join(output, "src", "cli"));
+      copyRuntime(path.join(dir, "node_modules", "playwright-core"), path.join(output, "node_modules", "playwright-core"));
+    } else {
+      throw new Error(`No runtime packaging recipe for core app ${slug}`);
+    }
+    console.log(`built core app ${slug} -> apps-src/${slug}/core-dist/`);
+  }
+}
 
 /** Discovers every preinstalled core app under `apps/<slug>/` with a `domios-app.json` + `index.html`. */
 function discoverCoreApps(root) {
@@ -25,7 +70,11 @@ function discoverCoreApps(root) {
 
 export async function buildCoreApps({ root = process.cwd() } = {}) {
   const apps = discoverCoreApps(root);
-  if (apps.length === 0) return 0;
+  const declared = JSON.parse(fs.readFileSync(path.join(root, "core-apps.json"), "utf8"));
+  const actual = apps.map((app) => app.slug);
+  if (JSON.stringify([...actual].sort()) !== JSON.stringify([...declared.apps].sort())) {
+    throw new Error(`Core app sources differ from core-apps.json: ${actual.join(", ")}`);
+  }
 
   const require = createRequire(path.join(root, "package.json"));
   const htmlTailwindRuntime = fs.readFileSync(require.resolve("@tailwindcss/browser"), "utf8");
@@ -55,6 +104,7 @@ export async function buildCoreApps({ root = process.cwd() } = {}) {
       fs.rmSync(staging, { recursive: true, force: true });
     }
   }
+  await buildStudios(root, declared.studios);
   return 0;
 }
 

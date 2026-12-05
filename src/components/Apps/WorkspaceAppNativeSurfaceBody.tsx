@@ -53,6 +53,7 @@ function StreamSurfaceFrame({
   );
   return (
     <StreamSurfaceView
+      peerId={peerId}
       visible={visible}
       transport={transport}
       chrome={chrome}

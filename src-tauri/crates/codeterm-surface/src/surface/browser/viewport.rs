@@ -1,4 +1,4 @@
-use codeterm_browser::viewport::{clamp, Viewport, ViewportRequest};
+use codeterm_browser::viewport::{clamp, Viewport, ViewportDecision, ViewportRequest};
 
 use super::BrowserRuntime;
 
@@ -25,14 +25,10 @@ impl ViewportOwner {
         if recursive {
             return None;
         }
-        let viewport = clamp(viewport)?;
+        clamp(viewport)?;
         self.generation += 1;
         self.viewers.retain(|(id, ..)| id != &viewer);
         self.viewers.push((viewer.clone(), self.generation));
-        if self.fixed.is_none() {
-            self.owner = Some(viewer);
-            self.fixed = Some(viewport);
-        }
         Some(self.generation)
     }
 
@@ -59,7 +55,9 @@ impl ViewportOwner {
         request: ViewportRequest,
         claim: bool,
     ) -> Option<Viewport> {
-        if !claim || !self.viewers.iter().any(|(id, _)| id == viewer) {
+        if (!claim && self.owner.as_deref() != Some(viewer))
+            || !self.viewers.iter().any(|(id, _)| id == viewer)
+        {
             return None;
         }
         let viewport = clamp(request)?;
@@ -79,7 +77,16 @@ impl ViewportOwner {
         let before = self.viewers.len();
         self.viewers
             .retain(|(id, lease)| id != viewer || *lease != generation);
-        before != self.viewers.len()
+        let removed = before != self.viewers.len();
+        if removed && self.owner.as_deref() == Some(viewer) {
+            self.owner = None;
+        }
+        removed
+    }
+
+    pub fn restore(&mut self, viewport: Viewport) {
+        self.fixed = Some(viewport);
+        self.owner = None;
     }
 
     pub fn agent(&mut self, viewport: Viewport) {
@@ -103,6 +110,10 @@ impl BrowserRuntime {
         self.shared
             .update(|state| state.viewport_owner = model.owner());
         if let Some(viewport) = model.next_resize() {
+            if self.host.viewport() == viewport {
+                self.control.lock().set_current(viewport);
+                return Ok(());
+            }
             log::debug!(
                 "[browser-viewport] apply css={}x{} dpr={} owner={:?}",
                 viewport.width,
@@ -110,20 +121,44 @@ impl BrowserRuntime {
                 viewport.dpr,
                 model.owner()
             );
-            if let Err(error) = self
+            self.control.lock().invalidate_viewport();
+            let result = self
                 .host
-                .set_viewport(ViewportRequest {
-                    width: viewport.width as f64,
-                    height: viewport.height as f64,
-                    dpr: viewport.dpr,
-                })
-                .await
-            {
-                model.emitted = None;
-                return Err(error);
+                .set_device_viewport(
+                    ViewportRequest {
+                        width: viewport.width as f64,
+                        height: viewport.height as f64,
+                        dpr: viewport.dpr,
+                    },
+                    viewport.mobile,
+                )
+                .await;
+            match result {
+                Ok(ViewportDecision::Resize(_) | ViewportDecision::Unchanged) => {}
+                Ok(ViewportDecision::Invalid) => {
+                    model.emitted = None;
+                    return Err("invalid_viewport".into());
+                }
+                Ok(ViewportDecision::RefusedAttached) => {
+                    model.emitted = None;
+                    return Err("refused_attached".into());
+                }
+                Err(error) => {
+                    model.emitted = None;
+                    return Err(error);
+                }
             }
+            self.control.lock().set_current(viewport);
         }
         Ok(())
+    }
+
+    pub(super) async fn restore_agent_viewport(&self) -> Result<(), String> {
+        let _guard = self.action_gate.lock().await;
+        let mut model = self.viewport.lock().await;
+        let viewport = self.control.lock().canonical();
+        model.restore(viewport);
+        self.apply_viewer_viewport(&mut model).await
     }
 }
 

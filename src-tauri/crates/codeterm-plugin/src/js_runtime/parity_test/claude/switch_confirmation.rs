@@ -21,8 +21,14 @@ fn during_turn_command_capability_native_js_parity() {
     let picker_336 = provider_fixture(&provider_id, "model-switch/live-2.1.336-picker.txt");
     let picker_336_ascii =
         provider_fixture(&provider_id, "model-switch/live-2.1.336-picker-ascii.txt");
+    let picker: crate::provider::ModelSwitchPicker = serde_json::from_str(&provider_fixture(
+        &provider_id,
+        "model-switch/picker-declaration.json",
+    ))
+    .unwrap();
     for commands in [&native, &js] {
-        let picker = commands.model.picker.as_ref().unwrap();
+        assert_eq!(commands.model.command, "/model {model}");
+        assert!(commands.model.picker.is_none());
         let screen_regex = regex::Regex::new(&picker.screen_regex).unwrap();
         assert!(screen_regex.is_match(&current_picker));
         assert!(screen_regex.is_match(&picker_336));

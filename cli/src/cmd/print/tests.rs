@@ -25,6 +25,18 @@ fn rendered(json: bool, error: &CliError) -> (String, String) {
 }
 
 #[test]
+fn missing_browser_refusal_keeps_machine_code_and_remediation() {
+    let error = CliError::new("browser_runtime_missing: Ask the owner to install a browser.");
+    let (output, _) = rendered(true, &error);
+    let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(value["error"]["code"], "browser_runtime_missing");
+    assert_eq!(
+        value["error"]["hint"],
+        "Ask the owner to install a browser."
+    );
+}
+
+#[test]
 fn refusal_detection_covers_false_results_and_typed_refusal_discriminants() {
     assert!(is_cli_refusal(&json!({"ok": false, "error": "refused"})));
     assert!(is_cli_refusal(&json!({

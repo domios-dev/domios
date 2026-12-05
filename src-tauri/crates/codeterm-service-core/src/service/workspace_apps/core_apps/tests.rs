@@ -38,6 +38,16 @@ static CANVAS_ENTRIES: &[DirEntry<'static>] = &[
             b"console.log('canvas');",
         ))],
     )),
+    DirEntry::Dir(Dir::new(
+        "canvas/node_modules",
+        &[DirEntry::Dir(Dir::new(
+            "canvas/node_modules/runtime",
+            &[DirEntry::File(File::new(
+                "canvas/node_modules/runtime/index.js",
+                b"dependency",
+            ))],
+        ))],
+    )),
     DirEntry::File(File::new(
         "canvas/SKILL.md",
         b"# Canvas Skill\nUse board.\n",
@@ -140,6 +150,40 @@ fn core_apps_parse_defaults_metadata_and_serve_embedded_assets() {
 
     assert!(resolve_core_asset("canvas", "index.html", Some("../secret")).is_none());
     assert!(resolve_core_asset("canvas", "index.html", Some("assets/../index.html")).is_none());
+}
+
+#[test]
+fn core_descriptor_validates_managed_backend_metadata() {
+    static ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new("studio/index.html", b"studio")),
+        DirEntry::File(File::new(
+            "studio/domios-app.json",
+            br#"{
+            "title": "Studio", "description": "Studio", "icon": "music",
+            "backend": {"cmd": "node", "args": ["dist/server/index.mjs"],
+                "mount": "/api", "health": "/api/health"}
+        }"#,
+        )),
+    ];
+    let desc = parse_descriptor("studio", &Dir::new("studio", ENTRIES), "hash").unwrap();
+    let saved = descriptor_to_saved_app(&desc, "general", vec![AppScope::General]);
+    assert_eq!(saved.backend, desc.backend);
+    let backend = desc.backend.unwrap();
+    assert_eq!(backend.command, "node");
+    assert_eq!(backend.args, vec!["dist/server/index.mjs"]);
+    assert_eq!(backend.health_path.as_deref(), Some("/api/health"));
+
+    static INVALID: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new("studio/index.html", b"studio")),
+        DirEntry::File(File::new(
+            "studio/domios-app.json",
+            br#"{
+            "title": "Studio", "description": "Studio", "icon": "music",
+            "backend": {"cmd": "", "mount": "/api"}
+        }"#,
+        )),
+    ];
+    assert!(parse_descriptor("studio", &Dir::new("studio", INVALID), "hash").is_none());
 }
 
 #[test]
@@ -409,4 +453,23 @@ fn reconcile_disk_catalog_removes_stale_core_copies_and_keeps_user_apps() {
     assert_eq!(removed, 1);
     assert!(!stale_core.exists());
     assert!(user_app.exists());
+}
+
+#[test]
+fn core_runtime_materialization_keeps_dependencies_and_reuses_version() {
+    let _bundle = install_for_test(CORE_HASHES, &CORE_BUNDLE_ROOT);
+    let root = tempfile::tempdir().unwrap();
+    let target = materialize_core_runtime("canvas", root.path()).unwrap();
+    assert_eq!(
+        fs::read(target.join("node_modules/runtime/index.js")).unwrap(),
+        b"dependency"
+    );
+    assert!(target.join("domios-app.json").is_file());
+    fs::write(target.join("sentinel"), b"kept").unwrap();
+    assert_eq!(
+        materialize_core_runtime("canvas", root.path()).unwrap(),
+        target
+    );
+    assert_eq!(fs::read(target.join("sentinel")).unwrap(), b"kept");
+    assert!(materialize_core_runtime("missing", root.path()).is_err());
 }

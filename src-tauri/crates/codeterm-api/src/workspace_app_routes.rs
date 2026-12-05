@@ -23,6 +23,7 @@ use codeterm_service_core::{
     },
 };
 
+mod browser_runtime;
 mod domapp;
 pub(crate) mod root;
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,24 @@ pub(crate) fn router() -> Router<AppState> {
         .route_layer(middleware::from_fn(local_owner_only));
 
     let owner_routes = Router::new()
+        .route("/api/browser/runtime", get(browser_runtime::get))
+        .route("/api/browser/runtime/choice", post(browser_runtime::choice))
+        .route(
+            "/api/browser/runtime/install",
+            post(browser_runtime::install),
+        )
+        .route(
+            "/api/browser/runtime/install/cancel",
+            post(browser_runtime::cancel),
+        )
+        .route(
+            "/api/browser/runtime/recheck",
+            post(browser_runtime::recheck),
+        )
+        .route(
+            "/api/apps/{app_id}/runtime/install",
+            post(install_app_runtime),
+        )
         .route(
             "/api/apps/root/previous",
             delete(root::delete_previous_apps_root),
@@ -116,6 +135,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/{app_id}/inspect", get(inspect_app))
         .route("/api/apps/{app_id}/backend-logs", get(get_backend_logs))
         .route("/api/apps/{app_id}/reload", post(reload_app))
+        .route(
+            "/api/apps/{app_id}/runtime/recheck",
+            post(recheck_app_runtime),
+        )
         .route("/api/apps/{app_id}/dock", post(dock_app))
         .route("/api/apps/{app_id}/undock", post(undock_app))
         .route("/api/apps/{app_id}/focus", post(focus_app))
@@ -727,6 +750,42 @@ async fn get_backend_logs(
     run_blocking(move || {
         svc.workspace_apps()
             .backend_logs_for_caller(&svc, tab_id.as_deref(), &app_id, tail)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct InstallRuntimeBody {
+    runtime: String,
+}
+
+async fn install_app_runtime(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+    Json(body): Json<InstallRuntimeBody>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        svc.workspace_apps()
+            .install_runtime(&svc, tab_id.as_deref(), &app_id, &body.runtime)
+    })
+    .await
+}
+
+async fn recheck_app_runtime(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        svc.workspace_apps()
+            .recheck_runtime(&svc, tab_id.as_deref(), &app_id)
     })
     .await
 }

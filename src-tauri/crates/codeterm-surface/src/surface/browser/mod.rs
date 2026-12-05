@@ -4,6 +4,7 @@ mod blueprint_origins;
 mod blueprint_read;
 mod calls;
 mod completion;
+mod control;
 mod diagnostics;
 mod dialog;
 mod domios_instance;
@@ -23,6 +24,7 @@ mod overlay;
 mod page;
 mod redaction;
 mod resume;
+mod runtime_admission;
 mod screenshot;
 mod sessions;
 mod snapshots;
@@ -37,7 +39,7 @@ mod viewport;
 pub use blueprint_origins::allows_page_origin;
 pub use blueprint_read::{NamedPageRead, NamedPageResult, PageCapture};
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,6 +73,8 @@ type BrowserSweep = tokio::sync::OnceCell<Shared<BoxFuture<'static, ()>>>;
 pub struct BrowserRuntimeFactory {
     data_dir: PathBuf,
     swept: Arc<BrowserSweep>,
+    runtime_recheck: tokio::sync::watch::Sender<()>,
+    settings: Arc<codeterm_browser::runtime_settings::RuntimeSettings>,
 }
 
 impl BrowserRuntimeFactory {
@@ -78,11 +82,19 @@ impl BrowserRuntimeFactory {
         Self {
             data_dir: data_dir.to_path_buf(),
             swept: Arc::new(tokio::sync::OnceCell::new()),
+            runtime_recheck: tokio::sync::watch::channel(()).0,
+            settings: Arc::new(codeterm_browser::runtime_settings::RuntimeSettings::new(
+                data_dir,
+            )),
         }
     }
 
     pub async fn sweep(&self) {
         sweep_browsers(&self.swept, ProfileLayout::under_data_dir(&self.data_dir)).await;
+    }
+
+    pub fn settings(&self) -> Arc<codeterm_browser::runtime_settings::RuntimeSettings> {
+        self.settings.clone()
     }
 }
 
@@ -110,13 +122,16 @@ impl SurfaceRuntimeFactory for BrowserRuntimeFactory {
         owner_scope: &str,
         resume: Option<SurfaceResume>,
     ) -> Arc<dyn SurfaceRuntime> {
-        Arc::new(BrowserRuntime::new(
+        let mut runtime = BrowserRuntime::new(
             BrowserHostConfig::under_data_dir(&self.data_dir),
             owner_name,
             owner_scope,
             self.swept.clone(),
             resume.unwrap_or_default(),
-        ))
+        );
+        runtime.runtime_recheck = self.runtime_recheck.clone();
+        runtime.settings = Some(self.settings.clone());
+        Arc::new(runtime)
     }
 }
 
@@ -130,9 +145,12 @@ struct GrabStore {
 pub struct BrowserRuntime {
     host: BrowserHost,
     viewport: tokio::sync::Mutex<viewport::ViewportOwner>,
-    take_control: Mutex<HashMap<String, u64>>,
+    control: Mutex<control::ControlLease>,
+    admission: tokio::sync::Mutex<()>,
     layout: ProfileLayout,
     swept: Arc<BrowserSweep>,
+    runtime_recheck: tokio::sync::watch::Sender<()>,
+    settings: Option<Arc<codeterm_browser::runtime_settings::RuntimeSettings>>,
     shared: Arc<PageShared>,
     launch_gate: tokio::sync::Mutex<()>,
     profile_request: Mutex<String>,
@@ -170,12 +188,16 @@ impl BrowserRuntime {
         log::debug!("[browser] owner scope {owner_scope}, default temporary session");
         let shared = PageShared::new_with_profile(owner, resume.profile.as_deref());
         shared.seed_resume(resume.clone());
+        let initial_viewport = config.initial_viewport;
         Self {
             layout: config.layout.clone(),
             host: BrowserHost::new(config),
             viewport: tokio::sync::Mutex::new(viewport::ViewportOwner::default()),
-            take_control: Mutex::new(HashMap::new()),
+            control: Mutex::new(control::ControlLease::new(initial_viewport)),
+            admission: tokio::sync::Mutex::new(()),
             swept,
+            runtime_recheck: tokio::sync::watch::channel(()).0,
+            settings: None,
             shared,
             launch_gate: tokio::sync::Mutex::new(()),
             profile_request: Mutex::new(String::new()),
@@ -272,10 +294,13 @@ impl BrowserRuntime {
                 height: viewport.height as f64,
                 dpr: viewport.dpr,
             };
-            let opened = match exclusive_profile {
-                Some(_) => self.host.open_exclusive(options).await?,
-                None => self.host.open(options).await?,
-            };
+            let opened_result = self
+                .host
+                .open_with_admission(options, exclusive_profile.is_some(), || {
+                    self.admit_browser(false)
+                })
+                .await;
+            let opened = self.mark_launch_failure(opened_result).await?;
             let page = self.host.page().ok_or("the browser has no page")?;
             if !opened.reused {
                 self.shared.unbind();
@@ -287,6 +312,7 @@ impl BrowserRuntime {
                 self.shared.remember_profile(&opened.profile);
             }
             self.shared.bind(&page);
+            self.shared.update(|state| state.needs_browser = None);
             self.ensure_page_domains(&page).await?;
             page
         };
@@ -444,7 +470,12 @@ impl BrowserRuntime {
         self.shared
             .notice(SurfaceNotice::info(format!("Switching to {label}…")));
         self.cancel_resume().await;
-        let opened = self.host.use_profile(&wanted).await?;
+        let opened_result = self
+            .host
+            .use_profile_with_admission(&wanted, || self.admit_browser(false))
+            .await;
+        let opened = self.mark_launch_failure(opened_result).await?;
+        self.shared.update(|state| state.needs_browser = None);
         *self.profile_request.lock() = wanted;
         if !opened.reused {
             self.shared.unbind();
@@ -489,25 +520,22 @@ impl BrowserRuntime {
         }
     }
 
-    pub(super) fn claim_control(&self, viewer: &str, generation: u64) {
-        self.take_control
-            .lock()
-            .insert(viewer.to_string(), generation);
-    }
-
     pub(super) fn release_control(&self, viewer: &str) {
-        self.take_control.lock().remove(viewer);
-    }
-
-    pub(super) fn release_control_if_generation(&self, viewer: &str, generation: u64) {
-        let mut holders = self.take_control.lock();
-        if holders.get(viewer).copied() == Some(generation) {
-            holders.remove(viewer);
+        let mut control = self.control.lock();
+        if let Some(holder) = control.holder().cloned() {
+            if holder.viewer == viewer {
+                control.release(viewer, holder.stream, holder.lease);
+            }
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn release_control_if_generation(&self, viewer: &str, generation: u64) {
+        self.control.lock().disconnect(viewer, generation);
+    }
+
     pub(super) fn owner_holds_control(&self) -> bool {
-        !self.take_control.lock().is_empty()
+        self.control.lock().holder().is_some()
     }
 
     fn take_grab(&self, id: &str) -> Option<(GrabTarget, Option<String>)> {
@@ -529,9 +557,12 @@ impl SurfaceRuntime for BrowserRuntime {
         &[
             "profiles.create",
             "profiles.delete",
-            "viewport.claim",
-            "control.claim",
+            "viewer.info",
+            "input",
+            "nav",
+            "resize",
             "control.release",
+            "runtime.recheck",
         ]
     }
 
@@ -559,6 +590,7 @@ impl SurfaceRuntime for BrowserRuntime {
         method: &str,
         args: Value,
     ) -> Result<SurfaceCallOutcome, String> {
+        let _admission = self.admission.lock().await;
         self.view_call(ctx, method, args)
             .await
             .map(|outcome| self.redact_outcome(outcome))
@@ -571,6 +603,51 @@ impl SurfaceRuntime for BrowserRuntime {
         verb: &str,
         args: &[String],
     ) -> Result<String, String> {
+        let _admission = self.admission.lock().await;
+        let mut words = args.to_vec();
+        let coordinate = matches!(
+            verb,
+            "click" | "double-click" | "triple-click" | "right-click" | "drag"
+        );
+        let generation = if let Some(index) = words
+            .iter()
+            .position(|word| coordinate && word == "--viewport-generation")
+        {
+            if index + 1 >= words.len() {
+                return Err("viewport_generation_required".into());
+            }
+            let generation = words[index + 1]
+                .parse::<u64>()
+                .map_err(|_| "invalid_viewport_generation")?;
+            words.drain(index..=index + 1);
+            Some(generation)
+        } else {
+            None
+        };
+        let args = words.as_slice();
+        let reads = matches!(
+            verb,
+            "status"
+                | "profiles"
+                | "inbox"
+                | "endpoint"
+                | "help"
+                | "snapshot"
+                | "text"
+                | "wait"
+                | "console"
+                | "network"
+        ) || (verb == "screenshot" && !args.iter().any(|arg| arg == "--viewport"));
+        let caller = ctx.caller_tab_id.as_deref().unwrap_or("owner");
+        if !reads {
+            self.control
+                .lock()
+                .admit_agent(caller, coordinate, generation)?;
+            self.restore_agent_viewport().await?;
+            self.control
+                .lock()
+                .admit_agent(caller, coordinate, generation)?;
+        }
         if matches!(verb, "type-secret" | "connect-secret") {
             let secret = args
                 .last()
@@ -580,9 +657,39 @@ impl SurfaceRuntime for BrowserRuntime {
             }
             self.remember_secret(secret)?;
         }
-        self.run_verb(ctx, verb, args)
-            .await
-            .map(|result| self.redact_text(&result))
+        if verb == "viewport"
+            || (verb == "screenshot" && args.iter().any(|arg| arg == "--viewport"))
+        {
+            self.control.lock().invalidate_viewport();
+        }
+        let outcome = self.run_verb(ctx, verb, args).await;
+        let mut screenshot_generation = None;
+        if outcome.is_ok() && matches!(verb, "snapshot" | "screenshot") {
+            let mut control = self.control.lock();
+            if verb == "screenshot"
+                && args.iter().any(|arg| arg == "--restore")
+                && args.iter().any(|arg| arg == "--viewport")
+            {
+                screenshot_generation = Some(control.observe_temporary(caller));
+            } else {
+                control.observe(caller);
+                screenshot_generation = Some(control.generation());
+            }
+        }
+        outcome
+            .map(|result| {
+                if verb != "screenshot" {
+                    return self.redact_text(&result);
+                }
+                let generation = screenshot_generation.unwrap_or_default();
+                if let Ok(mut json) = serde_json::from_str::<Value>(&result) {
+                    if let Some(object) = json.as_object_mut() {
+                        object.insert("viewportGeneration".into(), json!(generation));
+                        return self.redact_text(&json.to_string());
+                    }
+                }
+                self.redact_text(&format!("{result}\nviewport generation: {generation}"))
+            })
             .map_err(|error| {
                 let error = if (error.starts_with("stale:") || error.contains("re-snapshot"))
                     && !error.contains("domios plugin browser snapshot")
@@ -600,6 +707,7 @@ impl SurfaceRuntime for BrowserRuntime {
         ctx: &SurfaceCallCtx,
         args: &[String],
     ) -> Result<SurfaceCallOutcome, String> {
+        let _admission = self.admission.lock().await;
         self.run_annotate(ctx, args)
             .await
             .map(|outcome| self.redact_outcome(outcome))
@@ -615,9 +723,22 @@ impl SurfaceRuntime for BrowserRuntime {
     }
 
     fn browser_status(&self) -> BrowserStatus {
+        if self.shared.state().needs_browser.is_some() {
+            return BrowserStatus::NeedsBrowser;
+        }
         match self.host.status() {
             BrowserStatus::Error(reason) => BrowserStatus::Error(self.redact_text(&reason)),
             status => status,
+        }
+    }
+
+    async fn recheck_browser(self: Arc<Self>) {
+        if runtime_admission::waiting_after_admission(&self.launch_gate, || {
+            self.shared.state().needs_browser.is_some()
+        })
+        .await
+        {
+            let _ = self.ensure_page().await;
         }
     }
 

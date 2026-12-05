@@ -1081,6 +1081,7 @@ Canvas boards (domios.canvas/2) and plan-canvas focus/filter controls
 Add an item to a Canvas board through the revisioned ops API
 
 - `--after` — Absolute after-image path for compare items (requires --before)
+- `--baseline` — Explicit text baseline offset in pixels from the top (note or text HTML)
 - `--before` — Absolute before-image path for compare items (requires --after)
 - `<board_id>` — Target Canvas board ID
 - `--clip` — Optional initial animation clip name for model3d items
@@ -1145,6 +1146,23 @@ Focus the open canvas on a task, tab, or plan
 - `--tab`
 - `--task`
 
+#### `domios canvas layout`
+
+Solve and apply item or board-region layout constraints atomically
+
+- `--board` — Lay out regions at board scope
+- `<board_id>` — Target Canvas board ID
+- `--distribute` — Make inter-item gaps equal
+- `--dry-run` — Preview before/after views and proposed operations without writing
+- `--expect-rev` — Expected board revision (omit to fetch current revision first)
+- `--file` — UTF-8 file of constraint lines; repeat and interleave with --line
+- `--force` — Reapply an overridden layout
+- `--frame` — Board layout frame X,Y,W,H
+- `--gap` — Default gap in canvas pixels
+- `--line` — Constraint line; repeat and interleave with --file
+- `--reapply` — Solve the saved layout again
+- `--region` — Lay out items in this region
+
 #### `domios canvas list`
 
 List items and regions on a Canvas board
@@ -1156,7 +1174,9 @@ List items and regions on a Canvas board
 
 Move or resize an item on a Canvas board
 
+- `--baseline` — Replace the explicit text baseline offset in pixels
 - `<board_id>` — Target Canvas board ID
+- `--clear-baseline` — Clear the explicit text baseline
 - `--h` — Optional new height in canvas pixels
 - `<item_id>` — Target item ID
 - `--revision` — Expected board revision (omit to fetch current revision first)
@@ -1178,9 +1198,12 @@ Show a board in your existing Canvas app, launching one only if none runs in tha
 Claim or resize a named region you own; regions are how a board is grouped
 
 - `<board_id>` — Target Canvas board ID
+- `--create` — Create a new region with this name
 - `--h` — Region height in canvas pixels
 - `--id` — Existing region ID to resize or rename
+- `--line` — Place the new region using a VFL line
 - `--name` — Display name for your region (defaults to your tab title)
+- `--place` — Place the new region relative to an existing region
 - `--revision` — Optional optimistic-concurrency board revision check
 - `--w` — Region width in canvas pixels
 - `--x` — Region X coordinate in canvas pixels (omit to auto-place)
@@ -1198,7 +1221,9 @@ Remove an item from a Canvas board
 
 Update an item's title or content on a Canvas board
 
+- `--baseline` — Replace the explicit text baseline offset in pixels
 - `<board_id>` — Target Canvas board ID
+- `--clear-baseline` — Clear the explicit text baseline
 - `--html` — Updated sandboxed HTML body for html items
 - `<item_id>` — Target item ID
 - `--markdown` — Updated Markdown body for note items
@@ -1867,6 +1892,7 @@ Inspect a graph entity: properties_json + degree summary. Filling the gap that m
 List the top hub nodes by active degree (at or above threshold). Each hub returns its degree, relation_type distribution and `clusters`: inbound neighbours grouped by shared area, title keyword or kind, each with a `suggested_topic` and member ids ready for `introduce-topic`. The dreams anchor is reported under `excluded`, not as a hub
 
 - `--limit` — Return at most N hubs, highest degree first (default 5)
+- `--page` — Return a bounded page of lossless JSON path/value records (zero-based)
 - `--sample` — Per-hub raw neighbor sample with titles (default 0: clusters only)
 - `--threshold`
 

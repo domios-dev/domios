@@ -33,6 +33,26 @@ struct Application {
     exited: bool,
 }
 
+enum BeginLaunchError {
+    Before(SpawnFailure),
+    Uncertain(String),
+}
+
+impl BeginLaunchError {
+    fn into_spawn_error(self) -> SpawnError {
+        match self {
+            Self::Before(cause) => SpawnError {
+                cause,
+                process_may_be_running: false,
+            },
+            Self::Uncertain(detail) => SpawnError {
+                cause: SpawnFailure::Setup(detail),
+                process_may_be_running: true,
+            },
+        }
+    }
+}
+
 impl Application {
     fn verified_pid(&self) -> Option<u32> {
         let pid = self.verified.load(Ordering::Acquire);
@@ -115,10 +135,7 @@ async fn spawn_inner(
             cause: SpawnFailure::Setup(format!("browser app launch callback stopped: {error}")),
             process_may_be_running: true,
         })?
-        .map_err(|detail| SpawnError {
-            cause: SpawnFailure::Setup(detail),
-            process_may_be_running: true,
-        })?;
+        .map_err(BeginLaunchError::into_spawn_error)?;
     let pid = application.app.processIdentifier() as u32;
     let queue = application.exit_queue.take().ok_or_else(|| SpawnError {
         cause: SpawnFailure::Setup("browser app has no exit observation".into()),
@@ -179,7 +196,7 @@ fn begin_launch(
     binary: &Path,
     args: &[String],
     spec: &MacOsAppLaunch,
-    reply: oneshot::Sender<Result<Application, String>>,
+    reply: oneshot::Sender<Result<Application, BeginLaunchError>>,
 ) {
     autoreleasepool(|_| {
         let reply = Mutex::new(Some(reply));
@@ -187,17 +204,36 @@ fn begin_launch(
             &NSString::from_str(&spec.bundle.to_string_lossy()),
             true,
         );
+        let expected_binary = match std::fs::canonicalize(binary) {
+            Ok(path) => path,
+            Err(error) => {
+                if let Some(reply) = reply.lock().take() {
+                    let _ = reply.send(Err(BeginLaunchError::Before(
+                        SpawnError::from_spawn_error(binary, error).cause,
+                    )));
+                }
+                return;
+            }
+        };
         let valid_binary = NSBundle::bundleWithURL(&bundle_url)
             .and_then(|bundle| bundle.executableURL())
             .and_then(|url| url.path())
             .and_then(|path| std::fs::canonicalize(path.to_string()).ok());
-        if valid_binary.as_deref() != std::fs::canonicalize(binary).ok().as_deref()
-            || valid_binary.is_none()
-        {
+        if valid_binary.is_none() {
             if let Some(reply) = reply.lock().take() {
-                let _ = reply.send(Err(
+                let _ = reply.send(Err(BeginLaunchError::Before(
+                    SpawnFailure::ExecutableUnavailable(
+                        "browser application bundle is unavailable".into(),
+                    ),
+                )));
+            }
+            return;
+        }
+        if valid_binary.as_deref() != Some(expected_binary.as_path()) {
+            if let Some(reply) = reply.lock().take() {
+                let _ = reply.send(Err(BeginLaunchError::Before(SpawnFailure::Setup(
                     "configured browser is not the app bundle's main executable".into(),
-                ));
+                ))));
             }
             return;
         }
@@ -239,7 +275,8 @@ fn begin_launch(
                         })?,
                     );
                     Ok(application)
-                });
+                })
+                .map_err(BeginLaunchError::Uncertain);
             if let Some(reply) = reply.lock().take() {
                 let _ = reply.send(result);
             }

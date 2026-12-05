@@ -11,7 +11,6 @@ use super::{
     emit_apps_changed, forbidden_ports, refresh_controller_title, scope_can_register, ActiveEntry,
     WorkspaceAppsRegistry,
 };
-use crate::service::workspace_apps::backend::start_backend_for_app;
 use crate::service::workspace_apps::builtin_apps;
 use crate::service::workspace_apps::core_apps;
 use crate::service::workspace_apps::paths::AppsPaths;
@@ -320,7 +319,7 @@ impl WorkspaceAppsRegistry {
             if self.inner.lock().active.contains_key(&row.app_id) {
                 continue;
             }
-            let decoded = match decode_row(&row) {
+            let mut decoded = match decode_row(&row) {
                 Ok(decoded) => decoded,
                 Err(reason) => {
                     drop_unrestorable_row(svc, &storage, &row.app_id, &reason);
@@ -552,6 +551,23 @@ impl WorkspaceAppsRegistry {
                         );
                         continue;
                     }
+                    let Some(desc) = core_apps::find_descriptor_by_slug(&slug) else {
+                        continue;
+                    };
+                    decoded.backend_spec = desc.backend;
+                    let base = if decoded.backend_spec.is_some() {
+                        match core_apps::materialize_core_runtime(&slug, &svc.agent_pad_data_dir) {
+                            Ok(base) => Some(base),
+                            Err(err) => {
+                                log::warn!(
+                                    "[workspace-apps] cannot materialize core app '{slug}': {err}"
+                                );
+                                continue;
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     let port = match self.ensure_server_port(svc) {
                         Ok(port) => port,
                         Err(err) => {
@@ -567,7 +583,7 @@ impl WorkspaceAppsRegistry {
                         WorkspaceAppSource::Core { slug, entry },
                         serve_url,
                         None,
-                        None,
+                        base,
                         None,
                     )
                 }
@@ -584,11 +600,38 @@ impl WorkspaceAppsRegistry {
 
             let (source, serve_url, ephemeral_dir, app_dir_opt, fallback_base) = resolved_source;
 
-            let (managed_backend, backend_runtime, resolved_base_dir) = if let Some(spec) =
-                decoded.backend_spec.as_ref()
+            let runtime_admission = decoded.backend_spec.as_ref().and_then(|spec| {
+                super::super::node_runtime::is_node_core_backend(&source, &spec.command)
+                    .then(super::super::node_runtime::admission)
+            });
+            let (managed_backend, backend_runtime, resolved_base_dir) = if let Some(Ok(Some(
+                requirement,
+            ))) =
+                runtime_admission.as_ref()
             {
-                match start_backend_for_app(
+                (
+                    None,
+                    Some(super::super::node_runtime::runtime_info(
+                        requirement.clone(),
+                    )),
+                    app_dir_opt.or(fallback_base),
+                )
+            } else if let Some(Err(message)) = runtime_admission {
+                (
+                    None,
+                    Some(AppBackendRuntimeInfo {
+                        status: AppBackendStatus::Failed,
+                        requirement: None,
+                        port: None,
+                        exit_code: None,
+                        error: Some(message),
+                    }),
+                    app_dir_opt.or(fallback_base),
+                )
+            } else if let Some(spec) = decoded.backend_spec.as_ref() {
+                match super::super::backend::start_admitted_backend_for_app(
                     spec,
+                    &source,
                     &row.app_id,
                     row.slug.as_deref(),
                     app_dir_opt.as_deref(),
@@ -609,6 +652,7 @@ impl WorkspaceAppsRegistry {
                             None,
                             Some(AppBackendRuntimeInfo {
                                 status: AppBackendStatus::Failed,
+                                requirement: None,
                                 port: None,
                                 exit_code: None,
                                 error: Some(message),

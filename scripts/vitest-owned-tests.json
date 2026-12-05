@@ -573,5 +573,7 @@
   "src/lib/ptyStartupPromptState.test.ts",
   "src/components/Terminal/PtyPromptFlow.test.tsx",
   "src/components/Terminal/PtyPromptTextEntry.test.tsx",
-  "src/components/Apps/placementMemoryModel.test.ts"
+  "src/components/Apps/placementMemoryModel.test.ts",
+  "src/components/Apps/AppRuntimeNeededCard.test.tsx",
+  "src/components/Surface/BrowserNeededCard.test.tsx"
 ]

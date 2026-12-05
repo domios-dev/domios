@@ -21,7 +21,7 @@ public static class DevDesktop {
         "CODETERM_DEV_WORKSPACE_ROOT", "CODETERM_WEB_DIST", "CODETERM_CLI_PATH", "CODETERM_CDP_PORT",
         "CODETERM_VITE_PORT", "CODETERM_DEV_IDENTIFIER", "CODETERM_EMBED_CACHE_DIR",
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-        "CLAUDE_CONFIG_DIR", "CODEX_HOME", "DOMIOS_CHAT_TRACE"
+        "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "DOMIOS_CHAT_TRACE"
     };
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);

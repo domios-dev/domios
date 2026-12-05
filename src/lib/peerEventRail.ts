@@ -1,3 +1,5 @@
+import type { BrowserRuntimeInstallEvent } from "./browserRuntime";
+import type { AppRuntimeInstallEvent } from "./appRuntimeInstall";
 import { baseDaemonTransport } from "./daemonBootstrap";
 import { createPeerStreamBackoff, type PeerStreamBackoffOptions } from "./peerStreamBackoff";
 import { createRemoteChannelRecovery, createSilenceDeadline, streamResponseFailureReason, type SilenceDeadlineScheduler } from "./remoteChannelRecovery";
@@ -28,6 +30,8 @@ export type PeerEvent =
   | { type: "workspace-app-message"; data: WorkspaceAppMessageEvent }
   | { type: "workspace-app-placement"; data: WorkspaceAppPlacementEvent }
   | { type: "workspace-app-open-link"; data: WorkspaceAppOpenLinkEvent }
+  | { type: "app-runtime-install"; data: AppRuntimeInstallEvent }
+  | { type: "browser-runtime-install"; data: BrowserRuntimeInstallEvent }
   | {
       type: "provider-cli-started" | "provider-cli-completed" | "provider-cli-update-available";
       data: { provider: string; tab_id?: string; operation?: string; summary?: string; success?: boolean };
@@ -258,6 +262,18 @@ function openPeerLink(
               instance: data.instance,
             },
           });
+        }
+      }
+      if (frame.event_type === "browser-runtime-install") {
+        const data = frame.data as Partial<BrowserRuntimeInstallEvent> | null;
+        if (typeof data?.operation_id === "string" && typeof data.phase === "string") {
+          publish({ type: "browser-runtime-install", data: data as BrowserRuntimeInstallEvent });
+        }
+      }
+      if (frame.event_type === "app-runtime-install") {
+        const data = frame.data as Partial<AppRuntimeInstallEvent> | null;
+        if (typeof data?.operation_id === "string" && typeof data.phase === "string" && data.runtime === "node") {
+          publish({ type: "app-runtime-install", data: data as AppRuntimeInstallEvent });
         }
       }
       if (

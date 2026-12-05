@@ -127,6 +127,7 @@ class StreamSession {
     while (!this.closed) {
       const step = nextReconnect(this.reconnect, await this.attempt());
       if (this.closed) return;
+      this.handlers.closed?.();
       this.reconnect = step.state;
       this.notify(step.notice);
       if (step.action !== "retry") return;

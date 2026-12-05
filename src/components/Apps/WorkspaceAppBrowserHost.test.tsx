@@ -304,14 +304,14 @@ describe("Browser hosted in Workspace App frame", () => {
     expect(host.querySelector('[data-testid="workspace-app-popout-btn"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="workspace-app-more-trigger"]')).not.toBeNull();
 
-    // Browser's own toolbar stays inside the frame (Back, Forward, Reload, Address, Profile, Take control),
+    // Browser's own toolbar stays inside the frame (Back, Forward, Reload, Address, Profile),
     // while duplicate inner Ask controls (Pick element / Snip and ask) are stripped.
     expect(host.querySelector('button[aria-label="Back"]')).not.toBeNull();
     expect(host.querySelector('button[aria-label="Forward"]')).not.toBeNull();
     expect(host.querySelector('button[aria-label="Reload"]')).not.toBeNull();
     expect(host.querySelector('input[aria-label="Address"]')).not.toBeNull();
     expect(host.querySelector('select[aria-label="Browser profile"]')).not.toBeNull();
-    expect(host.querySelector('button[aria-label="Take control"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Take control"]')).toBeNull();
     expect(host.querySelector('button[aria-label="Snip and ask"]')).toBeNull();
     expect(host.querySelector('button[aria-label="Pick element"]')).toBeNull();
 

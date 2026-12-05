@@ -5,7 +5,15 @@ import { describe, expect, it } from 'vitest';
 
 const WORKSPACE_ROOT = process.cwd();
 const SKILL_PATH = path.join(WORKSPACE_ROOT, 'SKILL.md');
-const CLI_SRC_PATH = path.join(WORKSPACE_ROOT, 'src', 'cli', 'vs-cli.mjs');
+const CLI_SOURCE_FILES = [
+  'vs-cli.mjs',
+  'cli-global-commands.mjs',
+  'cli-project-commands.mjs',
+  'cli-clip-commands.mjs',
+  'cli-timeline-commands.mjs',
+  'cli-render-commands.mjs',
+  'cli-inspect-commands.mjs',
+];
 const BIN_PATH = path.join(WORKSPACE_ROOT, 'bin', 'vs.mjs');
 
 // Commands that take a subcommand token as their second positional argument
@@ -188,7 +196,7 @@ function extractSkillVsCommands(markdown) {
 }
 
 /**
- * Inspect `src/cli/vs-cli.mjs` to collect every implemented top-level command
+ * Inspect the CLI entry point and command modules to collect every implemented top-level command
  * and subcommand, plus validate against `COMMAND_HELP`.
  */
 function extractCliRegistry(cliSource) {
@@ -285,7 +293,8 @@ describe('SKILL.md <-> vs CLI Synchronization & Structure', () => {
   it('every vs verb and subcommand named in SKILL.md exists in src/cli/vs-cli.mjs and responds to --help', async () => {
     const [skillMd, cliSource] = await Promise.all([
       fsp.readFile(SKILL_PATH, 'utf8'),
-      fsp.readFile(CLI_SRC_PATH, 'utf8'),
+      Promise.all(CLI_SOURCE_FILES.map((file) => fsp.readFile(path.join(WORKSPACE_ROOT, 'src', 'cli', file), 'utf8')))
+        .then((sources) => sources.join('\n')),
     ]);
 
     const skillVerbs = extractSkillVsCommands(skillMd);

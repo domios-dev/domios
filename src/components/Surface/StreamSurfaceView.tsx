@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { TextPromptDialog } from "../shared/TextPromptDialog";
 import { writeAsyncViewerClipboardText } from "../../lib/clipboardWrite";
-import { useSurfaceTakeControl } from "../../lib/surfaceControlStore";
+import { surfaceControlStore } from "../../lib/surfaceControlStore";
 import { registerTabClipboard } from "../../lib/tabClipboardRegistry";
 import type { FrameDecoder } from "./frameFeed";
 import { createLatestWins, type LatestWins } from "./latestWins";
@@ -41,9 +41,10 @@ import {
 import { SurfaceFlowLine } from "./SurfaceFlowLine";
 import { useSurfaceNotices } from "./useSurfaceNotices";
 import { SurfacePreviewPaused } from "./SurfacePreviewPaused";
-import { inputArgs, SURFACE_METHOD, type SurfaceStreamTransport } from "./surfaceStreamTransport";
+import { SURFACE_METHOD, type SurfaceStreamTransport } from "./surfaceStreamTransport";
 import { SurfaceToolbar } from "./SurfaceToolbar";
 import { useSurfaceStream } from "./useSurfaceStream";
+import { BrowserNeededCard, useBrowserInstall } from "./BrowserNeededCard";
 
 export interface StreamSurfaceViewProps {
   visible?: boolean;
@@ -54,6 +55,8 @@ export interface StreamSurfaceViewProps {
   ownerName?: string | null;
   /** Shares Take control with the sidebar tether and drives the flow line. */
   surfaceTabId?: string;
+  /** The machine that owns this browser, for its install and choice routes; absent = this machine. */
+  peerId?: string | null;
   decode?: FrameDecoder;
   /** Opens the page in the user's own browser; the desktop host routes it through `open_url`. */
   openExternal?(url: string): void;
@@ -82,9 +85,20 @@ const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable='true']";
 
 type ProfilesResult = import("../../../gen/ProfilesResult").ProfilesResult;
 
-export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTitle, initialState, ownerName, surfaceTabId, decode, openExternal = openInNewTab, clipboard, onStateChange }: StreamSurfaceViewProps) {
-  const [interactive, setInteractive] = useSurfaceTakeControl(surfaceTabId);
-  const stream = useSurfaceStream(transport, initialState, visible, interactive);
+export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTitle, initialState, ownerName, surfaceTabId, peerId, decode, openExternal = openInNewTab, clipboard, onStateChange }: StreamSurfaceViewProps) {
+  const [interactive, setInteractive] = useState(false);
+  useEffect(() => {
+    if (!surfaceTabId) return;
+    surfaceControlStore.set(surfaceTabId, interactive);
+    return () => surfaceControlStore.set(surfaceTabId, false);
+  }, [surfaceTabId, interactive]);
+  const stream = useSurfaceStream(transport, initialState, visible, interactive, () => setInteractive(false));
+  const browserGate = useBrowserInstall(stream.state.needsBrowser ?? null, peerId);
+  useEffect(() => {
+    if (!browserGate.needs) return;
+    stream.releaseControl();
+    setInteractive(false);
+  }, [browserGate.needs, stream.releaseControl]);
   const { notice, setNotice } = stream;
   const state = withOwner(stream.state, ownerName);
   const onStateChangeRef = useRef(onStateChange);
@@ -92,6 +106,15 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   useEffect(() => {
     onStateChangeRef.current?.(state);
   }, [state]);
+  const previousState = useRef(stream.state);
+  useEffect(() => {
+    const changed = previousState.current !== stream.state;
+    previousState.current = stream.state;
+    if (changed && interactive && stream.state.viewportOwner !== stream.viewer) {
+      setInteractive(false);
+    }
+  }, [stream.state, stream.viewer, interactive, setInteractive]);
+  useEffect(() => { if (!visible) setInteractive(false); }, [visible, setInteractive]);
   const [inputFailure, setInputFailure] = useState<string | null>(null);
   const wasInteractive = useRef(interactive);
   useEffect(() => {
@@ -134,11 +157,12 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   const report = (action: string, error: unknown) => setNotice({ text: failureNotice(action, error), tone: "error" });
 
   // Bind each queue to its original target, including its final pointer release.
-  const invokeInput = useMemo(() => transport.invoke.bind(transport), [transport]);
+  const invokeInput = stream.invokeInput;
   useEffect(() => {
     const queue = createInputQueue(
-      (input) => invokeInput(SURFACE_METHOD.input, inputArgs(input)),
-      (error) => {
+      (input) => invokeInput(input),
+      (error, input) => {
+        if (!stream.isCurrentInput(input)) return;
         const text = failureNotice("Browser input", error);
         setInputFailure(text);
         setInteractive(false);
@@ -147,7 +171,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     );
     inputQueue.current = queue;
     return () => { queue.dispose(); inputQueue.current = null; };
-  }, [invokeInput, setNotice, setInteractive]);
+  }, [invokeInput, setNotice, setInteractive, stream.isCurrentInput]);
 
   const markBusy = (id: string, on: boolean) => setBusy((current) => {
     const next = new Set(current);
@@ -169,7 +193,10 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
 
   const runDeclared = <T,>(spec: ToolbarItemSpec, value?: string): Promise<T | undefined> => {
     const { method, args } = toolbarInvocation(spec, value);
-    return runBusy<T>(spec.id, method, args).catch((error: unknown) => {
+    const operation = method === "nav"
+      ? stream.invokeInput(stream.prepareInput({ kind: "text", text: "" }), method, args) as Promise<T>
+      : runBusy<T>(spec.id, method, args);
+    return operation.catch((error: unknown) => {
       if (method === "nav") {
         const text = navigationFailureNotice(typeof args.target === "string" ? args.target : undefined, error);
         if (text) setNotice({ text, tone: "error" });
@@ -295,7 +322,11 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   };
 
   const onInput = (input: StreamInput) => {
-    inputQueue.current?.push(input);
+    if (stream.unavailable) return;
+    if (!interactive && input.kind === "pointer" && input.phase !== "down") return;
+    setInputFailure(null);
+    if (!interactive) setInteractive(true);
+    inputQueue.current?.push(stream.prepareInput(input));
   };
 
   const copySelection = () => {
@@ -311,7 +342,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     if (!source) { report("Paste", new Error("Clipboard is unavailable")); return; }
     void source.readText().then((text) => {
       if (text.length > 1_048_576) throw new Error("Clipboard text exceeds the browser's 1 MiB character limit");
-      if (text) inputQueue.current?.push({ kind: "text", text });
+      if (text) onInput({ kind: "text", text });
     }).catch((error: unknown) => report("Paste", error));
   };
 
@@ -358,11 +389,17 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
         }}
         onSelect={onSelect}
       />
+      {state.viewportOwner && state.viewportOwner !== stream.viewer && <p role="status">{state.viewportOwner.split(" · ")[0]} has control</p>}
       {surfaceTabId && <SurfaceFlowLine surfaceTabId={surfaceTabId} />}
       {(stream.unavailable || inputFailure) && (
-        <p role="alert">{stream.unavailable?.text ?? `${inputFailure}. Take control again to try new input; the failed action will not be replayed.`}</p>
+        <p role="alert">{stream.unavailable?.text ?? `${inputFailure}. Interact again to retry; the failed action will not be replayed.`}</p>
       )}
-      <StreamCanvas
+      {browserGate.view && browserGate.needs ? (
+        <div className="ct-surface-runtime-gate" data-testid="browser-runtime-gate">
+          <BrowserNeededCard needs={browserGate.needs} view={browserGate.view} onInstall={browserGate.install}
+            onRecheck={browserGate.recheck} onUseAutomatic={browserGate.useAutomatic} onCancel={browserGate.cancel} />
+        </div>
+      ) : <StreamCanvas
         visible={visible}
         label={label}
         pageTitle={state.title}
@@ -373,14 +410,13 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
         subscribeCursor={stream.subscribeCursor}
         decode={decode}
         onViewport={stream.onViewport}
-        onHidden={stream.onHidden}
+        onHidden={() => { stream.onHidden(); setInteractive(false); }}
         onInput={onInput}
         onCopy={chrome.clipboard ? copySelection : undefined}
         onPaste={chrome.clipboard ? pasteText : undefined}
         onPick={onPick}
         onHover={(point) => { if (!picked) hover.current?.push(point); }}
         onBlocked={() => {
-          // The canvas hint already says "Press Take control"; only real failures get a toast.
           const failure = stream.unavailable ?? (inputFailure ? { text: inputFailure } : null);
           if (failure) setNotice(failure);
         }}
@@ -419,7 +455,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
             onError={(message) => report("Voice note", new Error(message))}
           />
         )}
-      </StreamCanvas>
+      </StreamCanvas>}
       {naming && (
         <TextPromptDialog
           title="New profile"

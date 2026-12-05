@@ -77,13 +77,13 @@ const ids = (state: SurfaceState, interactive: boolean, picking = false) =>
 assert.deepEqual(ids(page, false), [
   ["back", true], ["forward", true], ["reload", true], ["address", true], [CHROME_ITEM.openExternal, false],
   [CHROME_ITEM.copy, true], [CHROME_ITEM.paste, true],
-  [CHROME_ITEM.pick, false], [CHROME_ITEM.snip, false], ["profile", false], [CHROME_ITEM.takeControl, false],
+  [CHROME_ITEM.pick, false], [CHROME_ITEM.snip, false], ["profile", false],
 ], "watch-only disables page input only: open, pick and snip stay usable beside the agent, in the owner's order");
 assert.deepEqual(ids(page, true).filter(([, disabled]) => disabled), [], "interaction enables every item");
 assert.deepEqual(ids(base, true).filter(([, disabled]) => disabled), [[CHROME_ITEM.openExternal, true]], "no page url, nothing to open");
 
 const toggles = resolveToolbar(BROWSER_SURFACE_CHROME, { interactive: false, picking: true, snipping: false, state: page }).filter((item) => item.kind === "toggle");
-assert.deepEqual(toggles.map((item) => [item.id, item.kind === "toggle" && item.pressed]), [[CHROME_ITEM.pick, true], [CHROME_ITEM.snip, false], [CHROME_ITEM.takeControl, false]]);
+assert.deepEqual(toggles.map((item) => [item.id, item.kind === "toggle" && item.pressed]), [[CHROME_ITEM.pick, true], [CHROME_ITEM.snip, false]]);
 const snipping = resolveToolbar(BROWSER_SURFACE_CHROME, { interactive: false, picking: false, snipping: true, state: page }).find((item) => item.id === CHROME_ITEM.snip);
 assert.deepEqual(snipping, { id: CHROME_ITEM.snip, kind: "toggle", label: "Snip and ask", icon: "camera", pressed: true, disabled: false });
 const external = resolveToolbar({ toolbar: [{ id: "x", kind: "button", label: "X" }], openExternal: true }, { interactive: false, picking: false, state: page });

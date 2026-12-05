@@ -16,7 +16,11 @@ fn commands() -> crate::agent::provider::ModelSwitchCommands {
         "/../../../plugins/provider-claude/plugin.json"
     )))
     .unwrap();
-    serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap()
+    let mut commands: crate::agent::provider::ModelSwitchCommands =
+        serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
+    commands.model.picker =
+        Some(serde_json::from_str(captured_picker!("picker-declaration.json")).unwrap());
+    commands
 }
 
 fn column_picker() -> crate::agent::provider::ModelSwitchPicker {
@@ -51,7 +55,7 @@ const MODEL_SCREEN: &str = captured_picker!("model-picker.txt");
 const EFFORT_SCREEN: &str = captured_picker!("effort-picker.txt");
 
 #[test]
-fn idle_model_and_effort_switch_uses_current_session_only_picker() {
+fn model_and_effort_commands_and_session_only_picker() {
     let commands = commands();
     let plan = planned_commands(&commands, true, Some("medium"), Some("low"));
     let mut target = target();
@@ -62,7 +66,7 @@ fn idle_model_and_effort_switch_uses_current_session_only_picker() {
     };
     assert_eq!(
         render_command(&model.command, &target.model, *model_effort).unwrap(),
-        "/model"
+        "/model sonnet"
     );
     assert_eq!(
         render_command(&effort.command, &target.model, *requested_effort).unwrap(),
