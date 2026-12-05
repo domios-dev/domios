@@ -77,6 +77,34 @@ pub(crate) fn render_human(action: &CanvasAction, value: &Value) -> Vec<String> 
         CanvasAction::Focus { .. } | CanvasAction::Filter { .. } | CanvasAction::View { .. } => {
             Vec::new()
         }
+        CanvasAction::Layout { dry_run, .. } => {
+            if *dry_run {
+                let mut lines = vec!["BEFORE:".to_string()];
+                for key in ["before_view", "after_view"] {
+                    if key == "after_view" {
+                        lines.push("AFTER:".to_string());
+                    }
+                    if let Some(rows) = value
+                        .get(key)
+                        .and_then(|v| v.get("lines"))
+                        .and_then(Value::as_array)
+                    {
+                        lines.extend(rows.iter().filter_map(Value::as_str).map(str::to_owned));
+                    }
+                }
+                lines.push(format!(
+                    "PROPOSED OPS: {}",
+                    value.get("ops").unwrap_or(&Value::Null)
+                ));
+                lines
+            } else {
+                vec![format!(
+                    "layout applied  board_id: {}  revision: {}",
+                    str_field(value, "id").unwrap_or("-"),
+                    value.get("revision").and_then(Value::as_u64).unwrap_or(0)
+                )]
+            }
+        }
         CanvasAction::Create { .. } => {
             let board_id = str_field(value, "id").unwrap_or("-");
             let revision = value.get("revision").and_then(Value::as_u64).unwrap_or(0);
