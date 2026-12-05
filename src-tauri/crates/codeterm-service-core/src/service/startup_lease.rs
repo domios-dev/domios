@@ -224,10 +224,10 @@ pub enum TeamReapOutcome {
     NotForming,
     MemberStillLive,
     UnownedMember,
+    StoresUnverified,
 }
 
-/// Remove the exact reserved Team only while it is forming, empty and free of
-/// any member the reservation never claimed. Every other state is a no-op.
+/// Keep the reserved Team until all protected stores can be checked atomically.
 pub(crate) fn reap_owned_forming_team(
     mux: &mut MultiplexerState,
     team_id: &str,
@@ -249,8 +249,7 @@ pub(crate) fn reap_owned_forming_team(
     if !members.is_empty() {
         return TeamReapOutcome::MemberStillLive;
     }
-    mux.remove_team(team_id);
-    TeamReapOutcome::Reaped
+    TeamReapOutcome::StoresUnverified
 }
 
 /// Roll back a failed launch: detach the reserved tabs, then apply the same
