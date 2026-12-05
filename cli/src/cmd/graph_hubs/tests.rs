@@ -4,7 +4,7 @@ use codeterm_mem_store::hubs::HubQuery;
 use rusqlite::{params, Connection};
 use serde_json::Value;
 
-use super::hubs_json;
+use super::{collect_records, hub_page, hubs_json};
 
 fn fixture() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
@@ -282,4 +282,38 @@ fn graph_hubs_json_shape_is_stable() {
         keys(&value["existing_anchors"][0]),
         set(&["id", "entity_type"])
     );
+}
+
+#[test]
+fn paged_hub_report_preserves_every_record_and_detects_changes() {
+    let conn = fixture();
+    clustered_hub(&conn);
+    for index in 0..200 {
+        entity(&conn, &format!("topic_extra_{index}"), "Topic");
+    }
+    let value = report(&conn, 5, 5, 2);
+    let mut expected = Vec::new();
+    collect_records(&value, "", &mut expected);
+    let first = hub_page(&value, 0).unwrap();
+    let count = first["total_pages"].as_u64().unwrap() as usize;
+    assert!(count > 1);
+    let mut actual = Vec::new();
+    for index in 0..count {
+        let page = hub_page(&value, index).unwrap();
+        assert_eq!(page["fingerprint"], first["fingerprint"]);
+        assert_eq!(page["page"], index);
+        assert_eq!(
+            page["next_page"].as_u64(),
+            (index + 1 < count).then_some((index + 1) as u64)
+        );
+        actual.extend(page["records"].as_array().unwrap().iter().cloned());
+    }
+    assert_eq!(actual, expected);
+    assert!(hub_page(&value, count).is_err());
+    entity(&conn, "topic_new", "Topic");
+    assert_ne!(
+        hub_page(&report(&conn, 5, 5, 2), 0).unwrap()["fingerprint"],
+        first["fingerprint"]
+    );
+    assert!(hub_page(&serde_json::json!({"oversize": "x".repeat(3_000)}), 0).is_err());
 }
