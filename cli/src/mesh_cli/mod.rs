@@ -166,6 +166,14 @@ pub fn run_via_mesh(cli: super::Cli, target: &str) {
             }
         };
         match cli.command {
+            Commands::Capabilities => {
+                use crate::client::RpcClient;
+                match client.call("system.capabilities", None) {
+                    Ok(value) if cli.json => crate::cmd::print::print_json(&value),
+                    Ok(value) => print!("{}", crate::cmd::capabilities::render(&value)),
+                    Err(error) => crate::cmd::print::fail(1, error),
+                }
+            }
             Commands::Plan { action } => {
                 crate::cmd::plan::handle_plan(&mut client, cli.json, action)
             }

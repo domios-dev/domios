@@ -90,7 +90,7 @@ Missing `protocol_version` is refused, including relayed reports. Update peer CL
 | Method | Params | Description |
 |--------|--------|-------------|
 | `system.identify` | — | Version, platform, features |
-| `system.capabilities` | — | List all methods. Socket-only, not over mesh relay. |
+| `system.capabilities` | — | Local capability inventory. Over mesh RPC, Full-access peers receive granted plugin catalogs, General-scope apps, and the admitted discovery method. Foreign tab and Team scopes are not inferred. |
 | `rest_api.status` | — | Local listener state and bind error; works while HTTP is down. |
 | `rest_api.restart` | — | Local restart; health-proven state or RPC error with failed state in data. |
 | `workspace.list` | — | List workspaces |
@@ -223,4 +223,4 @@ For `team.rename`, the host credential without selected tab context uses the tru
 
 Plan writes require the live bound session of the Plan owner or Planner. They, and a Planner-authored `plan.create` from a live launch presenting its own nonce, wait on the binding event through the startup deadline without blocking the HTTP runtime. On expiry HTTP returns `503` with `{ "type": "session_binding_pending", "retryable": true }`; the socket error carries the same type and retryability in `data`. A settled launch without a registered session remains the distinct `plan_binding_session_unregistered` error on both transports. Pending status never authorizes the mutation.
 
-<!-- revision: 66 -->
+<!-- revision: 67 -->

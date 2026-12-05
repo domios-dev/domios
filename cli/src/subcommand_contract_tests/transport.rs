@@ -53,8 +53,8 @@ const FROZEN: &[(&str, &[&str], Local, MeshRelay, ApiVerdict)] = &[
         "capabilities",
         &["codeterm", "capabilities"],
         Local::Socket,
-        MeshRelay::Fallthrough,
-        ApiVerdict::Unsupported("capabilities is socket-only; run it on the target machine"),
+        MeshRelay::SocketRpc,
+        ApiVerdict::Unsupported("capabilities is relayed through mesh RPC"),
     ),
     (
         "curator",

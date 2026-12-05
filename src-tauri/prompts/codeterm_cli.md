@@ -55,7 +55,7 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 
 ## Mesh (remote peers)
 
-Same-account machines connect automatically: `domios mesh peers` → `domios tab list --mesh PEER` → act on remote IDs (`--tab main --mesh PEER` reaches a peer's General Agent; say "report back" for a reply). `mesh status` is read-only for local agents; `mesh offline`/`online` toggles visibility without touching Tailscale; `mesh remove` is owner-only; `mesh identity set` asks owner approval. Mesh spawn requires an absolute peer `--cwd`. Transfer unbound Workers via `team adopt-agent` / `agent reparent` from origin; release stale control locally with `tab release-ownership`. Depth: `domios docs MESH`.
+Same-account machines connect automatically: `domios capabilities --mesh PEER` discovers granted plugins and General-scope apps on a Full-access peer; app control remains local. `domios mesh peers` → `domios tab list --mesh PEER` → act on remote IDs (`--tab main --mesh PEER` reaches a peer's General Agent; say "report back" for a reply). `mesh status` is read-only for local agents; `mesh offline`/`online` toggles visibility without touching Tailscale; `mesh remove` is owner-only; `mesh identity set` asks owner approval. Mesh spawn requires an absolute peer `--cwd`. Transfer unbound Workers via `team adopt-agent` / `agent reparent` from origin; release stale control locally with `tab release-ownership`. Depth: `domios docs MESH`.
 
 ## Memory (mem)
 
