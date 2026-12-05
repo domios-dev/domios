@@ -36,7 +36,7 @@ import { deriveWebUiView } from "./meshWebUi";
 import { WebNodeCard } from "./WebNodeCard";
 import { generateWebQr, type WebUiAction } from "./WebAccessPanel";
 import { UI_PANEL, UI_TEXT } from "../shared/design";
-import { LiquidTabRail } from "../shared/LiquidTabRail";
+import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import {
   startWebAccessSetupHelper,
   type ServeStatus,
@@ -51,7 +51,11 @@ const WEB_ACTIONS = {
 
 const openPeerWebUi = (url: string) => { void nativeBridge.openUrl(url); };
 
-const TABS: MeshTab[] = ["inventory", "activity", "network"];
+const TABS: readonly SegmentedOption<MeshTab>[] = [
+  { value: "inventory", label: "Inventory", testId: "mesh-tab-inventory" },
+  { value: "activity", label: "Activity", testId: "mesh-tab-activity" },
+  { value: "network", label: "Network", testId: "mesh-tab-network" },
+];
 
 type ServeResult = import("../../../gen/ServeResult").ServeResult;
 
@@ -463,14 +467,14 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
             <BusySpinner icon={RefreshCw} size={touchUi ? 16 : 13} spinning={data.loading} />
           </button>}
         </div>
-        <div className="ct-section-toolbar__tabs border-l border-[var(--ct-border)] pl-3">
-          <LiquidTabRail
+        <div className="ct-section-toolbar__tabs max-sm:pb-2">
+          <Segmented
             value={activeTab}
             options={TABS}
             onChange={setActiveTab}
-            label="Mesh sections"
-            touch={touchUi}
-            testIdPrefix="mesh-tab"
+            aria-label="Mesh sections"
+            height={touchUi ? 36 : 32}
+            className="max-sm:w-full"
           />
         </div>
       </div>

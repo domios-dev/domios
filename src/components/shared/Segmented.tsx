@@ -15,6 +15,10 @@ export interface SegmentedOption<T extends string> {
   count?: ReactNode;
   disabled?: boolean;
   pip?: boolean;
+  id?: string;
+  controls?: string;
+  testId?: string;
+  data?: Record<`data-${string}`, string>;
 }
 
 interface SegmentedProps<T extends string> {
@@ -157,12 +161,16 @@ export function Segmented<T extends string>({
       )}
       {options.map((option, index) => (
         <button
+          {...option.data}
           key={option.value}
           type="button"
           role="tab"
+          id={option.id}
           className="ct-liquid-segmented__option"
           data-value={option.value}
+          data-testid={option.testId}
           aria-label={iconOnly ? option.label : undefined}
+          aria-controls={option.controls}
           aria-selected={hasSelection && index === activeIndex}
           tabIndex={hasSelection ? (index === activeIndex ? 0 : -1) : index === 0 ? 0 : -1}
           disabled={option.disabled}

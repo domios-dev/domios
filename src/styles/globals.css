@@ -342,8 +342,6 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .plan-view-modes__thumb,
-  .ct-liquid-tab-rail__indicator,
-  .ct-liquid-tab-rail__tab,
   .ct-liquid-toggle,
   .ct-liquid-toggle__knob,
   .ct-liquid-flip,
@@ -1588,52 +1586,6 @@ button {
   }
 }
 
-.ct-liquid-tab-rail {
-  --rail-count: 1;
-  --rail-index: 0;
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(var(--rail-count), minmax(0, 1fr));
-  min-width: calc(var(--rail-count) * 4.75rem);
-  overflow: hidden;
-}
-.ct-liquid-tab-rail__indicator {
-  position: absolute;
-  bottom: 3px;
-  left: 0;
-  width: calc(100% / var(--rail-count));
-  height: 2px;
-  border-radius: 999px;
-  background: var(--ct-accent);
-  box-shadow: 0 -1px 8px color-mix(in srgb, var(--ct-accent) 45%, transparent);
-  transform: translateX(calc(var(--rail-index) * 100%));
-  transform-origin: center bottom;
-  pointer-events: none;
-}
-.ct-liquid-tab-rail__indicator--travel {
-  animation: ct-liquid-control-x var(--ct-duration-liquid-segmented) both;
-}
-.ct-liquid-tab-rail__tab {
-  position: relative;
-  z-index: 1;
-  min-height: 2.25rem;
-  padding: 0.375rem 0.625rem 0.5rem;
-  border: 0;
-  background: transparent;
-  color: var(--ct-muted-fg);
-  font-size: 0.75rem;
-  text-transform: capitalize;
-  cursor: pointer;
-  transition: color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
-}
-.ct-liquid-tab-rail__tab[aria-selected="true"] {
-  color: var(--ct-fg);
-  font-weight: 600;
-}
-.ct-liquid-tab-rail__tab--touch {
-  min-height: 2.5rem;
-}
-
 @media (max-width: 640px) {
   .ct-section-toolbar {
     height: auto;
@@ -1656,15 +1608,6 @@ button {
     width: 100%;
     padding-left: 0;
     border-left: 0;
-  }
-  .ct-liquid-tab-rail {
-    width: 100%;
-    min-width: 0;
-  }
-  .ct-liquid-tab-rail__tab {
-    min-height: 2.125rem;
-    padding: 0.25rem 0.25rem 0.375rem;
-    font-size: 0.6875rem;
   }
 }
 
@@ -1834,7 +1777,6 @@ button {
   gap: 0.4375rem;
 }
 
-.ct-liquid-tab-rail__tab:focus-visible,
 .ct-liquid-toggle:focus-visible,
 .ct-liquid-flip:focus-visible {
   outline: none;
