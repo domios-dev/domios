@@ -119,7 +119,8 @@ interface AttachmentCapsuleProps {
 }
 
 function CapsuleContent({ attachment, labelContent, decoration, spanProps }: AttachmentCapsuleProps) {
-  const label = attachment.label ?? fileName(attachment.path);
+  // An image is named like the draft names it: the file's name without its extension ("image", not "image.png").
+  const label = attachment.label ?? (attachment.kind === "image" ? fileName(attachment.path).replace(/\.[a-z0-9]{2,5}$/i, "") : fileName(attachment.path));
   const { name, detail } = capsuleLabelParts(label);
   const displayName = ["file", "folder", "image", "document"].includes(attachment.kind) ? truncateChipTitle(name, 24) : name;
   const accessibleName = attachmentAccessibleName(attachment.kind, attachment.path, label);
