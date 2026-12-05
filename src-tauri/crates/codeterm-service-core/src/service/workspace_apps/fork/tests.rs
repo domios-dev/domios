@@ -487,6 +487,14 @@ fn existing_core_slug_is_marked_and_keeps_saved_team_visibility() {
     };
     store::save_url_app(paths.root(), existing.clone()).unwrap();
 
+    let manifest = paths
+        .saved_app_dir("board")
+        .unwrap()
+        .join(store::MANIFEST_FILE);
+    let before = fs::read(&manifest).unwrap();
+    let data = paths.apps_data_root().join("board");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("state.json"), "keep").unwrap();
     let listed = catalog_entry(svc, "board");
     assert_eq!(listed.id, existing.id);
     assert_eq!(listed.workspace_id, existing.workspace_id);
@@ -494,11 +502,23 @@ fn existing_core_slug_is_marked_and_keeps_saved_team_visibility() {
     assert_eq!(listed.installed_scopes, existing.installed_scopes);
     assert_eq!(listed.source, existing.source);
     let persisted = store::load_saved_app_by_slug(paths.root(), "board", None).unwrap();
-    assert_eq!(persisted.forked_from.unwrap().revision, 0);
+    assert!(persisted.forked_from.is_none());
+    assert_eq!(fs::read(&manifest).unwrap(), before);
+    assert_eq!(listed.forked_from.as_ref().unwrap().revision, 0);
     assert_eq!(
         find_bundled_or_fork(svc, "board").unwrap().1.scope,
         existing.scope
     );
+    svc.workspace_apps()
+        .unfork(
+            svc,
+            None,
+            UnforkWorkspaceAppRequest {
+                slug: "board".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(fs::read_to_string(data.join("state.json")).unwrap(), "keep");
 }
 #[test]
 fn official_newer_channel_shadows_core_and_falls_back_without_losing_instance() {
