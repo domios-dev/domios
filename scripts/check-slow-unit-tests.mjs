@@ -54,7 +54,7 @@ function main() {
   const candidates = timings.filter(entry => entry.measuredSeconds >= thresholdSeconds);
   if (options.candidates) {
     writeFileSync(options.candidates, JSON.stringify({
-      entries: candidates.map(({ binary, test }) => ({ binary, test })),
+      entries: candidates.map(({ binary, test, measuredSeconds }) => ({ binary, test, measuredSeconds })),
       filter: candidateFilter(candidates),
     }, null, 2) + '\n');
   }

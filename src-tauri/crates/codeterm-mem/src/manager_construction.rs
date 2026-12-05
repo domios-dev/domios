@@ -62,14 +62,19 @@ impl MemManager {
         let tmp = codeterm_paths::remove_at_exit(
             std::env::temp_dir().join(format!("mem-test-{}", ulid::Ulid::new())),
         );
+        Self::open_in_memory_at(&tmp)
+    }
+    /// An in-memory store whose blob directory lives under `root`, so the owner of `root`
+    /// removes it deterministically.
+    pub fn open_in_memory_at(root: &Path) -> Result<Arc<Self>, String> {
         #[cfg(feature = "test-support")]
-        let store = Arc::new(SqliteMemStore::open_fixture_memory(&tmp.join("blobs"))?);
+        let store = Arc::new(SqliteMemStore::open_fixture_memory(&root.join("blobs"))?);
         #[cfg(not(feature = "test-support"))]
-        let store = Arc::new(SqliteMemStore::open_in_memory(&tmp.join("blobs"))?);
+        let store = Arc::new(SqliteMemStore::open_in_memory(&root.join("blobs"))?);
         Self::construct(
             store,
-            &tmp,
-            &tmp,
+            root,
+            root,
             Self::offline_embedder(true),
             Arc::new(embedder::SystemClock),
             None,

@@ -61,13 +61,43 @@ impl Drop for FixtureDir {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) if !std::thread::panicking() => {
                 panic!(
-                    "fixture data dir {} was not removed: {error}",
-                    path.display()
+                    "fixture data dir {} was not removed: {error}; still present: {:?}",
+                    path.display(),
+                    surviving_entries(&path)
                 )
             }
             Err(_) => {}
         }
     }
+}
+
+/// Names what a failed removal left behind, so the panic identifies the handle's owner.
+fn surviving_entries(root: &std::path::Path) -> Vec<String> {
+    const SHOWN: usize = 24;
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path.clone());
+            }
+            if found.len() == SHOWN {
+                found.push("...".to_owned());
+                return found;
+            }
+            found.push(
+                path.strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    found
 }
 
 type UiListener = Arc<dyn Fn(&serde_json::Value) + Send + Sync>;
@@ -462,7 +492,7 @@ impl ServiceFixture {
             }
             crate::mem::MemManager::open_offline(&data_dir.join("mem")).unwrap()
         } else {
-            crate::mem::MemManager::open_in_memory().unwrap()
+            crate::mem::MemManager::open_in_memory_at(&data_dir.join("mem")).unwrap()
         };
         let mem_supervisor = Arc::new(crate::mem::supervisor::Supervisor::new(
             data_dir.join("codeterm"),
