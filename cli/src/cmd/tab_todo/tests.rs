@@ -216,3 +216,28 @@ fn todo_write_forwards_id_only_status_updates() {
         })
     );
 }
+
+#[test]
+fn todo_write_help_json_examples_use_the_real_input_schema() {
+    use crate::Cli;
+    use clap::CommandFactory;
+    let help = Cli::command()
+        .find_subcommand_mut("todo")
+        .unwrap()
+        .find_subcommand_mut("write")
+        .unwrap()
+        .render_long_help()
+        .to_string();
+    let examples: Vec<serde_json::Value> = help
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("[{"))
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(examples.len(), 2);
+    for example in &examples {
+        write_entries(parse_write_items(example.clone()).unwrap()).unwrap();
+    }
+    assert!(examples[0][0].get("id").is_none());
+    assert!(examples[1][0].get("content").is_none());
+}

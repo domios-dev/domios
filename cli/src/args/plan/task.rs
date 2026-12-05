@@ -30,8 +30,13 @@ pub enum PlanTaskAction {
         all: bool,
     },
     /// Show one task in the plan with full detail (body, criteria, test_plan, correctness, executor_role, sections)
+    #[command(
+        after_help = "Pass the plan id first and the task id second as positional arguments:\n  domios plan task show pl_example task_example\n  domios plan task show pl_example task_example --siblings\nUse ids from domios plan list and domios plan task list <PLAN_ID>.\nThere is no --plan option on this command."
+    )]
     Show {
+        /// Plan containing the task (first positional argument).
         plan_id: String,
+        /// Task to inspect (second positional argument).
         task_id: String,
         #[arg(long, help = "List sibling tasks (open-only unless --all)")]
         siblings: bool,

@@ -188,20 +188,42 @@ fn seeded_locked_items_survive_agent_writes() {
 #[test]
 fn a_second_in_progress_item_is_refused_by_name_and_foreign_writes_are_refused() {
     let pair = pair();
-    pair.write(&pair.worker, &[entry("First", TabTodoState::InProgress)])
-        .unwrap();
-    let error = pair
+    let before = pair
         .write(
             &pair.worker,
             &[
                 entry("First", TabTodoState::InProgress),
-                entry("Second", TabTodoState::InProgress),
+                entry("Second", TabTodoState::Open),
+                entry("Keep omitted step", TabTodoState::Open),
             ],
         )
-        .unwrap_err();
-    assert!(
-        error.contains("First") && error.contains("Second"),
-        "{error}"
+        .unwrap()
+        .checklist;
+    let updates: Vec<_> = before.items[..2]
+        .iter()
+        .map(|item| TabTodoWriteEntry {
+            id: Some(item.id.clone()),
+            ..entry("", TabTodoState::InProgress)
+        })
+        .chain(std::iter::once(entry("New step", TabTodoState::Open)))
+        .collect();
+    let error = pair.write(&pair.worker, &updates).unwrap_err();
+    for item in &before.items[..2] {
+        assert!(
+            error.contains(&format!("{}: \"{}\"", item.id, item.title)),
+            "{error}"
+        );
+    }
+    let after = block_on(
+        pair.fixture
+            .service
+            .tab_todo_list(&pair.worker, Some(&pair.worker)),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        after, before,
+        "refusal must preserve items, revisions and history"
     );
 
     let foreign = block_on(pair.fixture.service.tab_todo_write(
