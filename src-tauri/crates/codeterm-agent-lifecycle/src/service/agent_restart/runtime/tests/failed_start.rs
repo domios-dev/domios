@@ -291,6 +291,13 @@ fn resume_replay_cannot_replace_the_requested_effort() {
         let tab = mux.get_tab_mut(&fixture.tab).unwrap();
         tab.agent_runtime_config.as_mut().unwrap()["effort"] = json!("selected-effort");
     }
+    fixture.service.ensure_agent_pad(&fixture.tab).unwrap();
+    agent_runtime::authority::record_spawn_for_test(
+        &fixture.service,
+        &fixture.tab,
+        PROVIDER,
+        "own-nonce",
+    );
     let snapshot =
         crate::async_runtime::block_on(agent_runtime::retry(&fixture.service, &fixture.tab))
             .unwrap();

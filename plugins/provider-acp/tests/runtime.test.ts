@@ -287,7 +287,7 @@ const ctx = {...fixture.context,tabId:"authority-tab"};
   assert.deepEqual(plain(uncertain),{kind:"refused",reason:{code:"provider_refused",message:"opaque compact failure"},beforeAcceptance:false});
   const lateContext={...own,restoredRowOrdinal:9,streamWindow:{frameSequences:[1],turnRequests:[]}};
   const late=runtime.runtimeReduce(lateContext,null,[{kind:"notification",method:"session/update",params:{sessionId:own.threadId,update:{sessionUpdate:"compaction_update",compactionId:"late-native-completion",status:"completed"}}}]);
-  assert.deepEqual(late.events.filter(event=>event.kind === "contextCompacted"),[{kind:"contextCompacted",threadId:own.threadId,itemId:"late-native-completion"}],"a failed request acknowledgement cannot discard later native lifecycle evidence");
+  assert.deepEqual(plain(late.events.filter(event=>event.kind === "contextCompacted")),[{kind:"contextCompacted",threadId:own.threadId,itemId:"late-native-completion"}],"a failed request acknowledgement cannot discard later native lifecycle evidence");
   runtime.runtimeReduce(own,null,[commands([])]);
   assert.equal(runtime.runtimePlan(own,compact).action.kind,"refused");
   assert.throws(()=>runtime.runtimePlan(own,{...compact,threadId:"foreign"}));
@@ -295,7 +295,7 @@ const ctx = {...fixture.context,tabId:"authority-tab"};
   const next:Operation={kind:"submitTurn",threadId:own.threadId,sendId:"after-compact",input:{text:"opaque next input",attachments:[]},settings:{}};
   const nextPlan=runtime.runtimePlan(own,next);
   assert.ok(nextPlan.action.kind === "request");
-  if(nextPlan.action.kind === "request") assert.deepEqual((nextPlan.action.call.params as {prompt:JsonValue[]}).prompt,[{type:"text",text:"opaque bootstrap must not prefix commands"},{type:"text",text:"opaque next input"}]);
+  if(nextPlan.action.kind === "request") assert.deepEqual(plain((nextPlan.action.call.params as {prompt:JsonValue[]}).prompt),[{type:"text",text:"opaque bootstrap must not prefix commands"},{type:"text",text:"opaque next input"}]);
 }
 const init:Operation = {kind:"initialize"};
 const initPlan = hooks.runtimePlan(ctx,init);

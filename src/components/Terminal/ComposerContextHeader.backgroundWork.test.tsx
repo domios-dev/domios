@@ -458,6 +458,9 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     expect(view.host.querySelector('button[aria-label="2 background processes"]')).not.toBeNull();
+    const replacementDetails = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for build.sh check"]');
+    expect(replacementDetails).not.toBeNull();
+    await act(async () => replacementDetails!.click());
     expect(panel.querySelector(".ct-background-command__proc--more")?.textContent).toBe("+2 more");
 
     // Unknown shell item riding beside a live command shows "No live evidence for this process." inside details.
