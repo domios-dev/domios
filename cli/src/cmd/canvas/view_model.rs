@@ -116,6 +116,7 @@ pub struct NormalizedRegion {
     pub bounds: Rect,
     pub color: Option<String>,
     pub item_count: usize,
+    pub layout: Option<Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -216,6 +217,7 @@ pub struct NormalizedBoard {
     pub views: Vec<NormalizedView>,
     pub all_bounds: Rect,
     pub problems: Vec<BoardProblem>,
+    pub layout: Option<Value>,
 }
 
 pub fn default_item_size(kind: &str) -> (f64, f64) {
@@ -585,6 +587,7 @@ pub fn normalize_board(envelope: &Value) -> Result<NormalizedBoard, CliError> {
                 bounds: Rect::new(x, y, w, h),
                 color,
                 item_count: 0,
+                layout: r.get("layout").filter(|v| !v.is_null()).cloned(),
             });
         }
     }
@@ -749,6 +752,7 @@ pub fn normalize_board(envelope: &Value) -> Result<NormalizedBoard, CliError> {
         views,
         all_bounds,
         problems,
+        layout: board.get("layout").filter(|v| !v.is_null()).cloned(),
     })
 }
 

@@ -102,6 +102,29 @@ fn format_views_line(board: &NormalizedBoard) -> Option<String> {
     Some(format!("VIEWS: {}", truncate_chars(&rendered, 110)))
 }
 
+fn format_saved_layouts(board: &NormalizedBoard, regions: &[NormalizedRegion]) -> String {
+    let mut layouts = serde_json::Map::new();
+    if let Some(layout) = &board.layout {
+        layouts.insert("board".to_string(), layout.clone());
+    }
+    let region_layouts: serde_json::Map<String, Value> = regions
+        .iter()
+        .filter_map(|r| {
+            r.layout
+                .as_ref()
+                .map(|layout| (r.id.clone(), layout.clone()))
+        })
+        .collect();
+    if !region_layouts.is_empty() {
+        layouts.insert("regions".to_string(), Value::Object(region_layouts));
+    }
+    if layouts.is_empty() {
+        String::new()
+    } else {
+        format!(" | saved layouts: {}", Value::Object(layouts))
+    }
+}
+
 fn format_regions_compact_line(regions: &[NormalizedRegion]) -> Option<String> {
     if regions.is_empty() {
         return None;
@@ -312,7 +335,7 @@ pub(super) fn render_overview(
 
     let mut lines = Vec::with_capacity(opts.max_lines);
     lines.push(format!(
-        "BOARD {} \"{}\" | rev {} | scope {} | regions {} | items {} | views {}",
+        "BOARD {} \"{}\" | rev {} | scope {} | regions {} | items {} | views {}{}",
         board.board_id,
         board.title,
         board.revision,
@@ -320,6 +343,7 @@ pub(super) fn render_overview(
         board.regions.len(),
         board.items.len(),
         board.views.len(),
+        format_saved_layouts(board, &window.regions),
     ));
     let window_line_idx = lines.len();
     lines.push(String::new());
@@ -474,7 +498,7 @@ pub(super) fn render_items_view(
 
     let mut lines = Vec::with_capacity(opts.max_lines);
     lines.push(format!(
-        "BOARD {} \"{}\" | rev {} | scope {} | regions {} | items {} | views {}",
+        "BOARD {} \"{}\" | rev {} | scope {} | regions {} | items {} | views {}{}",
         board.board_id,
         board.title,
         board.revision,
@@ -482,6 +506,7 @@ pub(super) fn render_items_view(
         board.regions.len(),
         board.items.len(),
         board.views.len(),
+        format_saved_layouts(board, &window.regions),
     ));
     let window_line_idx = lines.len();
     lines.push(String::new());
@@ -683,6 +708,9 @@ fn build_json_payload(
                 "bounds": r.bounds.to_json(),
                 "item_count": r.item_count,
             });
+            if let Some(layout) = &r.layout {
+                obj["layout"] = layout.clone();
+            }
             if let Some(color) = r.color.as_deref() {
                 obj["color"] = json!(color);
             }
@@ -731,7 +759,7 @@ fn build_json_payload(
         .collect();
     let problems_json: Vec<Value> = problems.iter().map(|p| p.to_json()).collect();
 
-    json!({
+    let mut result = json!({
         "board_id": board.board_id,
         "title": board.title,
         "revision": board.revision,
@@ -772,5 +800,9 @@ fn build_json_payload(
         "clusters": clusters_json,
         "views": views_json,
         "problems": problems_json,
-    })
+    });
+    if let Some(layout) = &board.layout {
+        result["layout"] = layout.clone();
+    }
+    result
 }

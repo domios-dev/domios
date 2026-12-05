@@ -30,13 +30,15 @@ Run `domios canvas --help` (or `domios canvas <verb> --help`) for every flag and
 - `domios canvas open <BOARD_ID>` — Show a board in your existing Canvas app; earlier boards stay in its board selector.
 - `domios canvas boards --scope team` — List boards visible in your scope.
 - `domios canvas delete <BOARD_ID>` — Delete a board in your scope; the owner can delete any board.
-- `domios canvas region <BOARD_ID> --name Backend --w 960 --h 640` — Claim or resize a named region. A new name adds another region, so groups are regions (`add --region <NAME>`).
+- `domios canvas region <BOARD_ID> --name Backend --w 960 --h 640` — Claim or resize a named region. A new name adds another region, so groups are regions (`add --region <NAME>`). Use `--create NAME --place 'right-of:design gap:80'` or `--create NAME --line 'H:[design]-80-[media]'` for atomic placement.
 - `domios canvas add <BOARD_ID> --kind image --src /abs/hero.png --region backend` — Add an item (`image`, `html`, `page`, `document`, `note`, `audio`, `video`, `model3d`, `compare`).
 - `domios canvas move <BOARD_ID> <ITEM_ID> --x 120 --y 80 --w 640 --h 400` — Move or resize an item.
 - `domios canvas update <BOARD_ID> <ITEM_ID> --title "Revised" --markdown "Updated"` — Update an item's title, markdown, HTML, or `src`.
 - `domios canvas remove <BOARD_ID> <ITEM_ID>` — Remove an item.
 - `domios canvas list <BOARD_ID> --region backend` — List regions and items on a board.
 - `domios canvas view <BOARD_ID> --detail overview` — See a spatial text map of regions, items, overlaps, and bounds within a bounded line budget (`--detail overview|layout|full`, `--region`, `--around`, `--rect`, `--page`, `--expand`, `--max-lines`, `--mesh`, `--json`).
+- `domios canvas layout <BOARD_ID> --region backend --line 'grid(cols=2 gap=16 [a][b])' --dry-run` — Preview item layout and proposed operations; omit `--dry-run` to apply. Use `--board --frame X,Y,W,H` for regions.
+- `domios canvas update <BOARD_ID> <ITEM_ID> --baseline 24` — Set a measured text baseline on a note or text HTML item; use `--clear-baseline` to clear it.
 - `domios canvas export <BOARD_ID> --out /abs/design-review.canvas.json` — Export a standalone read-only `domios.canvas/2` snapshot for `<ds-canvas>`.
 
 Plan-canvas viewport helpers live under the same command group:
@@ -69,6 +71,30 @@ Use the **read → act-by-id → read** loop when coordinating multi-agent board
 
 To show a board in chat, embed it live with `<ds-app app="canvas" view="board" params='{"boardId":"brd_1a2b3c4d"}' />` (optional `"region"`), or embed the exported read-only snapshot with `<ds-canvas src="/abs/landing-review.canvas.json" />`.
 
+### Constraint layout
+
+On a fresh board, the example names below produce IDs `design` and `media`; use the actual IDs printed by `canvas view` on an existing board. The layout input accepts repeated `--line` and UTF-8 `--file` arguments in their stated order. Horizontal and vertical lines use region edges (`|`), gaps (`-16-` or `-` for the default), size predicates such as `[a(==b)]` and `[a(>=320,<=640)]`, and optional alignment; `grid(cols=2 gap=16 [a][b])` arranges named items in input order. See `domios docs CANVAS` for the complete grammar and diagnostics.
+
+```bash
+domios canvas region brd_1a2b3c4d --create design --w 960 --h 640
+domios canvas region brd_1a2b3c4d --create media --place 'right-of:design gap:80'
+domios canvas add brd_1a2b3c4d --kind note --id a --markdown 'First' --region design
+domios canvas add brd_1a2b3c4d --kind note --id b --markdown 'Second' --region design
+domios canvas view brd_1a2b3c4d --detail layout --region design
+domios canvas layout brd_1a2b3c4d --region design --line 'grid(cols=2 gap=16 [a][b])' --dry-run
+domios canvas layout brd_1a2b3c4d --region design --line 'grid(cols=2 gap=16 [a][b])'
+domios canvas view brd_1a2b3c4d --detail layout --region design
+domios canvas layout brd_1a2b3c4d --region design --reapply
+# The owner may arrange both 960x640 region frames within a 2160x800 frame
+domios canvas layout brd_1a2b3c4d --board --frame 0,0,2160,800 --line 'H:|-[design]-80-[media]-|' --line 'V:|-[design]' --line 'V:|-[media]' --dry-run
+domios canvas update brd_1a2b3c4d a --baseline 24
+domios canvas update brd_1a2b3c4d a --clear-baseline
+```
+
+Dry-run uses the same service solve and operation conversion as apply and prints before/after views and proposed operations without writing. An owner drag can mark a saved layout overridden; `--reapply --force` explicitly replaces that override without bypassing authority, revision, or constraint checks. A note or text HTML baseline is an explicit distance from its top, exactly representable in 1/1024 px and no greater than its height; alignment refuses missing metrics. Set it with `--baseline N` on add, update, or move; `--clear-baseline` on update or move clears it. An invalidating resize must clear or replace it in the same move.
+
+For board-level region layout use `--board` and an explicit `--frame` when using edges or grid. The owner can arrange regions and translate their contents. Only the authenticated Team-anchoring Orchestrator can arrange foreign region frames as a manager, and only if foreign item geometry, content, attribution, and containment stay unchanged. Ordinary agents retain own-region authority. For region creation, `--place` and `--line` position only the new region; conflicts and overlaps refuse atomically. Region creation retries revision conflicts only when no explicit revision was supplied.
+
 ## 6. Data model essentials
 
 - **Format:** `"format": "domios.canvas/2"` exclusively as the first JSON field. Legacy `domios.canvas/1` files are never migrated.
@@ -90,3 +116,5 @@ Limits per board: 64 items, 32 regions, 16 named views, and 200,000 bytes serial
 - **403 Scope forbidden** (`Caller does not have access to this canvas board scope.`): Check visible boards with `domios canvas boards` and work only in your Tab, Team, or General scope.
 - **404 Not found** (`Canvas board '<id>' not found.` or `Item '<id>' not found.`): Verify the ID with `domios canvas boards` or `domios canvas list <BOARD_ID>`.
 - **400 Invalid request / old format** (`This board uses an old format and cannot be shown.`): Ensure paths are absolute, required kind flags are provided, and files start with `"format": "domios.canvas/2"`.
+
+<!-- revision: 1 -->

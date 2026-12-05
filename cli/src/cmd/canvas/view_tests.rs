@@ -642,3 +642,19 @@ fn view_action_is_strictly_read_only_and_surfaces_calm_old_format_http_error() {
         .expect_err("422 old_format returns calm notice");
     assert_eq!(err.message, CANVAS_OLD_FORMAT_NOTICE);
 }
+
+#[test]
+fn view_exposes_saved_board_and_region_layout_with_override_state() {
+    let mut envelope = all_kinds_board();
+    let layout = json!({"sources":[{"label":"--line 1","line":1,"text":"H:|-[a]"}],"default_gap":24,"distribute_equal":false,"overridden":true});
+    envelope["board"]["layout"] = layout.clone();
+    envelope["board"]["regions"][0]["layout"] = layout.clone();
+    let rendered = render_board_view(&envelope, &ViewOptions::default()).unwrap();
+    assert_eq!(rendered.json["layout"], layout);
+    assert_eq!(rendered.json["regions"][0]["layout"]["overridden"], true);
+    assert!(rendered
+        .lines
+        .iter()
+        .any(|line| line.contains("saved layouts:") && line.contains("overridden")));
+    assert!(rendered.lines.len() <= ViewOptions::default().max_lines);
+}
