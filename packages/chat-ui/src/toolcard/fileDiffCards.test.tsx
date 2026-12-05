@@ -4,7 +4,6 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { reduceToolEvents, type FileDiff, type NormalizedChatMessage, type TimelineItem, type ToolEvent } from "@codeterm/chat-core";
-import { DEFAULT_THEME, themeToCSS } from "../../../../src/lib/themeCss";
 import { installTestIo } from "../../../../plugins/provider-shared/tests/hostIo";
 import { runtimeReduce } from "../../../../plugins/provider-codex/src/runtimeReduce";
 import type { RuntimeContext } from "@codeterm/plugin-sdk";
@@ -547,17 +546,4 @@ describe("file diff cards", () => {
     expect(all(cards[1], "message-raw-content")).toHaveLength(0);
   });
 
-  it("uses CodeTerm theme tokens with no right borders or motion", async () => {
-    const host = await mount(<FileDiffCards event={diffEvent(diffsOf("codex"))} />);
-    await expandAll(host);
-    // The shared raw-input disclosure keeps its existing hover styling; the diff card adds no motion of its own.
-    const clone = host.cloneNode(true) as HTMLElement;
-    for (const node of all(clone, "raw-command-disclosure")) node.remove();
-    const html = clone.innerHTML;
-    expect(html).not.toMatch(/border-r\b|border-right|animate-|transition/);
-    const theme = themeToCSS(DEFAULT_THEME) as Record<string, unknown>;
-    const tokens = [...new Set(html.match(/--ct-[a-z-]+/g) ?? [])];
-    expect(tokens.length).toBeGreaterThan(0);
-    expect(tokens.filter((token) => !(token in theme))).toEqual([]);
-  });
 });

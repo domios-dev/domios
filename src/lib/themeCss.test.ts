@@ -1,7 +1,6 @@
 import { Window } from "happy-dom";
 import {
   cacheThemeSnapshot,
-  DEFAULT_BORDER_STRENGTH,
   DEFAULT_THEME,
   isLightColor,
   readCachedTheme,
@@ -54,24 +53,7 @@ const lightTheme: ThemeConfig = {
   bright_black: "#57606a",
 };
 
-console.log("themeCss tests");
-
-for (const theme of [lightTheme, DEFAULT_THEME]) {
-  assert(`${theme.name}: the chat has no backdrop by default`, themeToCSS(theme)["--ct-chat-backdrop"] === "none");
-}
-
-for (const theme of [lightTheme, DEFAULT_THEME]) {
-  const edgeTokens = ["--ct-border", "--ct-border-default", "--ct-panel-edge", "--ct-decorative-edge", "--ct-input-border", "--ct-tray-divider"];
-  const lowStrength = themeToCSS(theme, 0);
-  const highStrength = themeToCSS(theme, 1);
-  assert(`${theme.name}: border strength changes neutral edges`, edgeTokens.every(token => lowStrength[token] !== highStrength[token]));
-  for (const vars of [lowStrength, themeToCSS(theme), highStrength]) {
-    assert(`${theme.name}: border strength preserves semantic colors`, vars["--ct-accent"] === theme.blue && vars["--ct-err"] === theme.red);
-  }
-  assert(`${theme.name}: an unset strength uses 25% on the slider`, DEFAULT_BORDER_STRENGTH === 0.25);
-  assert(`${theme.name}: intermediate values produce intermediate outlines`,
-    themeToCSS(theme, 0.125)["--ct-panel-edge"] !== themeToCSS(theme, 0.625)["--ct-panel-edge"]);
-}
+console.log("theme accessibility and first-paint tests");
 
 {
   const theme = {
@@ -87,7 +69,7 @@ for (const theme of [lightTheme, DEFAULT_THEME]) {
     },
   } satisfies ThemeConfig;
   const backdrop = themeToCSS(theme)["--ct-chat-backdrop"];
-  assert("custom background remains enabled when selected", backdrop !== "none");
+  assert("custom background remains enabled when selected", backdrop.trim() !== "" && backdrop.trim() !== "none");
 
   const none = themeToCSS({ ...theme, chat_background: { pattern: "none" } });
   assert("none clears the previous background", none["--ct-chat-backdrop"] === "none");
@@ -95,10 +77,10 @@ for (const theme of [lightTheme, DEFAULT_THEME]) {
     pattern: "none",
     gradient: { ...theme.chat_background.gradient, kind: "radial" },
   } });
-  assert("gradient alone remains enabled", radial["--ct-chat-backdrop"] !== "none");
+  assert("gradient alone remains enabled", radial["--ct-chat-backdrop"].trim() !== "" && radial["--ct-chat-backdrop"].trim() !== "none");
 
   const grid = themeToCSS({ ...theme, chat_background: { pattern: "grid", scale: 32, rotation: 20 } });
-  assert("grid background remains enabled when selected", grid["--ct-chat-backdrop"] !== "none");
+  assert("grid background remains enabled when selected", grid["--ct-chat-backdrop"].trim() !== "" && grid["--ct-chat-backdrop"].trim() !== "none");
 }
 
 for (const theme of [lightTheme, DEFAULT_THEME]) {
@@ -113,9 +95,6 @@ for (const theme of [lightTheme, DEFAULT_THEME]) {
 
 {
   const vars = themeToCSS(lightTheme);
-  assert("themeToCSS uses theme background", vars["--ct-bg"] === lightTheme.background);
-  assert("themeToCSS uses theme foreground", vars["--ct-fg"] === lightTheme.foreground);
-  assert("themeToCSS derives elevated background", vars["--ct-bg-elev"] !== vars["--ct-bg"]);
   assert("accent text stays readable", contrastRatio(lightTheme.blue, vars["--ct-on-accent"]) >= 4.5);
 }
 

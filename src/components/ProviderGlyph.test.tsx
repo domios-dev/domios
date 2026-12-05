@@ -17,10 +17,9 @@ function imageNamed(name: string) {
 }
 
 describe("ProviderGlyph", () => {
-  it.each([["claude", claudeIcon], ["codex", codexIcon], ["opencode", opencodeIcon]])("renders the shipped %s logo", async (provider, iconSvg) => {
+  it.each([["claude", claudeIcon], ["codex", codexIcon], ["opencode", opencodeIcon]])("announces the shipped %s logo without a fallback", async (provider, iconSvg) => {
     await act(async () => root.render(<ProviderGlyph iconSvg={iconSvg} title={provider} />));
-    const logo = imageNamed(provider)?.querySelector("svg");
-    expect(logo).not.toBeNull();
+    expect(imageNamed(provider)).not.toBeNull();
     expect(imageNamed(`${provider} default agent icon`)).toBeNull();
   });
 

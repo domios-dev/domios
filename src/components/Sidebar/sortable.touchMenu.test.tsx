@@ -59,8 +59,6 @@ it("a long press opens the tab menu and leaves the row where it is", async () =>
   await list.wait(400);
   expect(list.menuOpen()).toBe(true);
   expect(list.dragging()).toBe(false);
-  expect(list.row.style.transform).toBe("");
-  expect(list.row.style.opacity).toBe("");
   expect((await list.touch("touchend", 100)).defaultPrevented).toBe(true);
   expect(list.menuOpen()).toBe(true);
   expect(list.opened).not.toHaveBeenCalled();

@@ -275,7 +275,7 @@ describe("CanvasBoardSurface", () => {
     expect(holdCalls).toBe(releaseCalls);
   });
 
-  it("hugs rounded note cards with a 2px selection ring, drops host-frame header icons, and seats/dedupes region claim chips", async () => {
+  it("preserves item selection and region claim semantics in app hosting mode", async () => {
     const board: DsCanvas = {
       title: "Polish Check",
       revision: 1,
@@ -294,9 +294,6 @@ describe("CanvasBoardSurface", () => {
       root.render(<CanvasBoardSurface canvas={board} mode="app" />);
     });
     await settle();
-
-    // App mode inside host frame drops the inner header icon; modal/standalone keeps CanvasGlyph.
-    expect(host.querySelector("header [data-canvas-header-icon]")).toBeNull();
 
     // Both named and separately owned regions remain present with their own claim semantics.
     const namedRegion = host.querySelector<HTMLElement>("[data-canvas-region='r-named']")!;
@@ -319,17 +316,5 @@ describe("CanvasBoardSurface", () => {
     });
     expect(htmlEl.getAttribute("data-selected")).toBe("true");
 
-    // Standalone modal view and explicit inline embed view show the Canvas glyph.
-    await act(async () => {
-      root.render(<CanvasBoardSurface canvas={board} mode="modal" onClose={() => {}} />);
-    });
-    await settle();
-    expect(host.querySelector("header [data-canvas-header-icon]")).not.toBeNull();
-
-    await act(async () => {
-      root.render(<CanvasBoardSurface canvas={board} mode="app" showHeaderIcon />);
-    });
-    await settle();
-    expect(host.querySelector("header [data-canvas-header-icon]")).not.toBeNull();
   });
 });

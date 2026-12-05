@@ -627,6 +627,7 @@ it("saves a cleared daily message limit as no limit", async () => {
 });
 
 it("grows the scope field by its corner grip, height only, and remembers it for this friend", async () => {
+  localStorage.setItem("domios.neighbors.scope-height:pair", "120");
   await render();
   await act(async () => button("Ada, connected").click());
   const scope = document.querySelector<HTMLTextAreaElement>(".neighbor-permissions textarea")!;

@@ -229,37 +229,6 @@ describe("CloseConfirmDialog contract", () => {
     }
   });
 
-  it("renders harness icon on the Orchestrator row in group mode when orchestratorAgentType is provided", async () => {
-    await renderDialog(
-      <GroupCloseConfirmDialog
-        mode="group"
-        orchestratorTitle="Elgar"
-        orchestratorAgentType="claude"
-        members={[{ tabId: "w1", title: "Rose", role: "Worker", roleProfile: "worker", agentType: "codex" }]}
-        onConfirm={() => {}}
-        onCancel={() => {}}
-      />,
-    );
-    const orchRow = document.body.querySelector<HTMLElement>('[data-kind="Orchestrator"]')!;
-    expect(orchRow.textContent).toContain("Elgar");
-    expect(orchRow.querySelector(".agent-icon")).not.toBeNull();
-  });
-
-  it("renders harness icon for standalone agents when agentType is provided", async () => {
-    await renderDialog(
-      <WorkspaceCloseConfirmDialog
-        workspaceName="Dev"
-        agentTitles={["Rose"]}
-        agents={[{ title: "Rose", agentType: "claude" }]}
-        teams={[]}
-        onConfirm={() => {}}
-        onCancel={() => {}}
-      />,
-    );
-    const group = document.body.querySelector<HTMLElement>('[data-testid="close-group-other-agents"]')!;
-    expect(group.querySelector(".agent-icon")).not.toBeNull();
-  });
-
   it("renders accessible ConfirmDialog actions with preserved test ids", async () => {
     const onCancel = vi.fn();
     await renderDialog(

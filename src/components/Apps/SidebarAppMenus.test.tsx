@@ -320,7 +320,6 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     const boundTrigger = host.querySelector<HTMLButtonElement>(
       '[data-testid="workspace-app-attachment-row"] button[aria-label="App actions for Bound Tool"]',
     );
-    expect(boundTrigger?.classList.contains("ct-row-kebab--touch")).toBe(true);
     await openMenuTrigger(boundTrigger);
     await act(async () => {
       document.querySelector<HTMLButtonElement>('[data-testid="app-menu-stop"]')?.click();

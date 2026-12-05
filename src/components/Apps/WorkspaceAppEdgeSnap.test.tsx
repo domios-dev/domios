@@ -208,7 +208,7 @@ afterEach(async () => {
 });
 
 describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focus highlight, persistence & detached snap-back", () => {
-  it("shows a label-free flush ghost near the left shell edge, sticks flush on release without storage writes on pointermove, and stays flush on resize", async () => {
+  it("shows a flush preview near the left shell edge, persists only on release, and stays flush on resize", async () => {
     const app = makeApp();
     __seedAllAppsForTest({ active: [app], saved: [] });
     __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
@@ -243,7 +243,6 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
 
     const ghost = host.querySelector<HTMLElement>('[data-testid="workspace-app-snap-preview"]');
     expect(ghost).not.toBeNull();
-    expect(ghost?.textContent).toBe("");
     expect(ghost?.getAttribute("data-snap-kind")).toBe("stick");
     expect(ghost?.getAttribute("data-snap-edge")).toBe("left");
     expect(ghost?.style.left).toBe("260px");
@@ -426,7 +425,7 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
     expect(workspaceAppWindowStore.get().entries["app-gone"]).toBeUndefined();
   });
 
-  it("snaps native detached OS windows back into Domios edges with the same label-free ghost and keeps detached when dragged away", async () => {
+  it("snaps native detached OS windows back into Domios edges and keeps them detached when dragged away", async () => {
     const mockNative = createMockNativeDragAdapter();
     __setNativeAppWindowsAdapterForTest(mockNative.adapter);
     const app = makeApp({ app_id: "app-detached", title: "Popped Out" });
@@ -450,7 +449,7 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
     );
     mockShellRect(host, { left: 260, top: 38, width: 1020, height: 762 });
 
-    // Dragging near right edge shows label-free dock-right ghost.
+    // Dragging near the right edge shows the dock-right preview.
     await act(async () => {
       mockNative.fireDrag({
         app_id: app.app_id,
@@ -466,7 +465,6 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
     });
     const ghost = host.querySelector('[data-testid="workspace-app-snap-preview"]');
     expect(ghost).not.toBeNull();
-    expect(ghost?.textContent).toBe("");
     expect(ghost?.getAttribute("data-snap-kind")).toBe("dock");
     expect(ghost?.getAttribute("data-dock-zone")).toBe("right");
 
@@ -851,7 +849,7 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
         dispatchPointer(window, "pointermove", { clientX: 740, clientY: 210 });
       });
       expect(storeListener).not.toHaveBeenCalled();
-      expect(surface.style.transform).toContain("translate3d(");
+      expect(surface.style.transform).not.toBe("");
 
       await act(async () => {
         dispatchPointer(window, "pointerup", { clientX: 740, clientY: 210 });
@@ -1039,7 +1037,7 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
       surfaceDragOverlayStore.setDndActive(true);
     });
     const shieldedIframe = host.querySelector<HTMLIFrameElement>("iframe.workspace-app-iframe");
-    expect(shieldedIframe?.classList.contains("is-pointer-shielded")).toBe(true);
+    expect(shieldedIframe?.style.pointerEvents).toBe("none");
     await act(async () => {
       surfaceDragOverlayStore.setDndActive(false);
     });

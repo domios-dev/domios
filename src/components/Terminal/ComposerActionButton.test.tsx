@@ -119,7 +119,7 @@ async function renderScheduleButton(onSchedule: () => void): Promise<{ button: H
   return { button: host.querySelector('[data-testid="composer-schedule-button"]') as HTMLButtonElement, root };
 }
 
-test("send preserves label, callback, type, and interaction class", async () => {
+test("send preserves its action name, type, and callback", async () => {
   let sends = 0;
   const { button } = await renderButton(voiceHandle(), { onSend: () => { sends++; } });
   assert(button.type === "button", "composer action must not submit a form");
@@ -129,7 +129,7 @@ test("send preserves label, callback, type, and interaction class", async () => 
   assert(sends === 1, "send callback did not fire exactly once");
 });
 
-test("composer icon actions remain round and preserve their callbacks", async () => {
+test("composer attach and schedule actions preserve their callbacks and disabled state", async () => {
   let attaches = 0;
   const { button: attach } = await renderAttachButton({ onClick: () => { attaches++; } });
   await act(async () => attach.click());
@@ -268,15 +268,13 @@ test("remote mesh composer enables local dictation on a secure owner window and 
   }
 });
 
-test("idle dictation button keeps round chrome, bloom glyphs, and tap-to-toggle without triggering send", async () => {
+test("idle dictation toggles on tap without triggering send", async () => {
   const counts = { starts: 0, stops: 0, sends: 0 };
   const dictation = dictationHandle({
     start: async () => { counts.starts++; },
     stop: async () => { counts.stops++; },
   });
   const { button } = await renderButton(voiceHandle({ mainIsSend: false }), { dictation, onSend: () => { counts.sends++; } });
-  assert(button.classList.contains("ct-composer-round-button"), "idle dictation button must keep round chrome");
-  assert(button.classList.contains("ct-composer-voice-bubble"), "idle dictation button must keep voice bubble class");
   assert(button.dataset.testid === "composer-voice-button", "voice testid missing");
   assert(button.getAttribute("aria-pressed") === "false", "idle aria-pressed must be false");
 

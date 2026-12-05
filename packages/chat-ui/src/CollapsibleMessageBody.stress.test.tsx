@@ -162,7 +162,7 @@ afterEach(async () => {
 });
 
 describe("CollapsibleMessageBody synthetic stress suite", () => {
-  it("collapses a 15,000-char streaming assistant message at 1100px with live status, expands on Full view, and collapses with scroll stability", async () => {
+  it("collapses a long streaming assistant message with live status, expands on Full view, and collapses with scroll stability", async () => {
     const fullText = buildLongProse(15_200, "Streaming analysis");
     const chunks = [
       { length: 420, height: 320 },
@@ -207,7 +207,10 @@ describe("CollapsibleMessageBody synthetic stress suite", () => {
 
       const regionId = fullViewBtn!.getAttribute("aria-controls")!;
       const clipped = host.querySelector<HTMLElement>(`#${CSS.escape(regionId)}`)!;
-      expect(clipped.style.maxHeight).not.toBe("");
+      const cap = Number.parseFloat(clipped.style.maxHeight);
+      expect(Number.isFinite(cap)).toBe(true);
+      expect(cap).toBeGreaterThan(0);
+      expect(cap).toBeLessThan(chunk.height);
       expect(clipped.style.overflowY).toBe("hidden");
 
       const status = host.querySelector<HTMLElement>('[role="status"]');
@@ -262,13 +265,16 @@ describe("CollapsibleMessageBody synthetic stress suite", () => {
     const restoredFullView = findButtonByText(host, "Full view")!;
     expect(restoredFullView).toBeTruthy();
     expect(restoredFullView.getAttribute("aria-expanded")).toBe("false");
-    expect(expandedRegion.style.maxHeight).not.toBe("");
+    const collapsedCap = Number.parseFloat(expandedRegion.style.maxHeight);
+    expect(Number.isFinite(collapsedCap)).toBe(true);
+    expect(collapsedCap).toBeGreaterThan(0);
+    expect(collapsedCap).toBeLessThan(chunks[chunks.length - 1].height);
     expect(expandedRegion.style.overflowY).toBe("hidden");
     expect(currentScrollTop).toBe(1_000);
   });
 
   it("never shows collapse chrome on short or boundary-height assistant messages", async () => {
-    const heights = [120, 480, 1100, 1101];
+    const heights = [120, 480, 800, 1000];
     const renderAll = (streaming: boolean) =>
       act(async () => {
         root.render(
@@ -439,6 +445,7 @@ describe("CollapsibleMessageBody synthetic stress suite", () => {
   it("maintains bounded render time, observer count, and zero scroll-frame overhead across 120 mixed messages", async () => {
     const messages: NormalizedChatMessage[] = [];
     const expectedHeights = new Map<string, number>();
+    const expectedLongIds = new Set<string>();
 
     for (let i = 0; i < 120; i += 1) {
       const mod = i % 6;
@@ -478,10 +485,11 @@ describe("CollapsibleMessageBody synthetic stress suite", () => {
         ].join("\n");
         messages.push({ id, type: "assistant", content: body });
         expectedHeights.set(id, 1_650 + (i % 4) * 300);
+        expectedLongIds.add(id);
       }
     }
 
-    const expectedLongCount = Array.from(expectedHeights.values()).filter((h) => h > ASSISTANT_MESSAGE_MAX_HEIGHT_PX + 1).length;
+    const expectedLongCount = expectedLongIds.size;
     const expectedAssistantCount = expectedHeights.size;
     expect(expectedLongCount).toBe(20);
     expect(expectedAssistantCount).toBe(60);

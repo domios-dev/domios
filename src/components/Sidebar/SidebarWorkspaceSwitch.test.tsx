@@ -380,8 +380,8 @@ it("selecting Team tabs retains General, Utilities and workspace cards without r
     const utilities = pinned.querySelector('[data-testid="general-inventory-fold"][aria-label="Utilities, 1"]')!;
     expect(pinned).not.toBeNull();
     expect(utilities?.getAttribute("aria-expanded")).toBe("false");
-    expect(grid.children).toHaveLength(9);
-    const cards = [...grid.children];
+    const cards = Array.from(grid.querySelectorAll<HTMLElement>('[data-testid="workspace-card"]'));
+    expect(cards).toHaveLength(workspaces.filter((workspace) => workspace.id !== "general").length);
     const measured = width.mock.calls.length;
     for (const tabId of ["Pasteur", "Lattice", "Pasteur", "Lattice"]) {
       const button = row(view.host, tabId)?.querySelector<HTMLButtonElement>(`button[aria-label="Open tab ${tabId}"]`);
@@ -390,7 +390,7 @@ it("selecting Team tabs retains General, Utilities and workspace cards without r
       expect(button!.getAttribute("aria-current")).toBe("page");
       expect(view.host.querySelector('[data-testid="general-section"]')).toBe(pinned);
       expect(view.host.querySelector('[data-testid="workspace-card-grid"]')).toBe(grid);
-      expect([...grid.children]).toEqual(cards);
+      expect(Array.from(grid.querySelectorAll('[data-testid="workspace-card"]'))).toEqual(cards);
       expect(width.mock.calls.length).toBe(measured);
     }
   } finally { width.mockRestore(); }

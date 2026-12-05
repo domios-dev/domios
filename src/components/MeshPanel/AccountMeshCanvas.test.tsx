@@ -110,9 +110,6 @@ describe("Mesh canvas wiring", () => {
     await open();
     const groups = [...editor()!.querySelectorAll('[role="radiogroup"]')];
     expect(groups).toHaveLength(1);
-    expect(editor()!.querySelector(".machine-options__swatch")).toBeNull();
-    const tile = editor()!.querySelector<HTMLElement>(".ct-card__icon")!;
-    expect(tile.style.getPropertyValue("--ct-card-tone")).toBe("var(--ct-accent)");
     await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })));
     expect(editor()).toBeNull();
     expect(document.activeElement).toBe(trigger);

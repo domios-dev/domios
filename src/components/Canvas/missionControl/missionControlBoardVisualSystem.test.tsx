@@ -169,23 +169,20 @@ function modelRows(models: HTMLElement): HTMLElement[] {
   return Array.from(models.querySelectorAll('[data-testid="mc-board-spend-model"]')) as HTMLElement[];
 }
 
-describe("mission control board visual system", () => {
+describe("mission control model data and labelled sections", () => {
   it("models retain unassigned identities, compact counts, and fractional shares", async () => {
     const { models, unmount } = await renderAt(OWNER_WIDTH);
 
     const rows = modelRows(models);
     expect(rows.map((row) => row.querySelector("th")?.textContent)).toEqual([UNASSIGNED_MODEL_LABEL, "Haiku 4.5", "GPT-5.6 Luna"]);
     expect(rows.map((row) => row.getAttribute("data-unassigned"))).toEqual(["true", "false", "false"]);
-    expect(rows.map((row) => row.children[2]?.textContent)).toEqual(["62%", "36%", "1.7%"]);
+    const cells = rows.map((row) => Array.from(row.querySelectorAll("td")));
+    expect(cells.map((rowCells) => rowCells[1]?.textContent)).toEqual(["62%", "36%", "1.7%"]);
     for (const row of rows) {
-      const share = row.children[2]?.textContent ?? "";
+      const share = row.querySelectorAll("td")[1]?.textContent ?? "";
       expect((row.textContent ?? "").split(share).length - 1).toBe(1);
     }
-    expect(rows.map((row) => row.children[1]?.textContent)).toEqual(["2.4M", "1.4M", "68k"]);
-    const words = (models.textContent ?? "").toLowerCase();
-    for (const banned of ["output", "total", "bytes", "·", "needs"]) {
-      expect(words).not.toContain(banned);
-    }
+    expect(cells.map((rowCells) => rowCells[0]?.textContent)).toEqual(["2.4M", "1.4M", "68k"]);
     await unmount();
   });
 

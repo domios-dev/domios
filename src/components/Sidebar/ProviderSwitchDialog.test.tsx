@@ -64,11 +64,16 @@ function harnessGroup() {
 }
 
 function harnesses() {
-  return Array.from(harnessGroup()?.querySelectorAll<HTMLButtonElement>(':scope > div > [role="radio"]') ?? []);
+  const group = harnessGroup();
+  return Array.from(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])
+    .filter((radio) => radio.closest('[role="radiogroup"]') === group);
 }
 
 function radioName(radio: HTMLButtonElement): string {
-  return radio.textContent?.replace(/\s+/g, " ").trim().replace(/\s+(?:Current|Not installed)$/, "") ?? "";
+  return (radio.getAttribute("aria-label") ?? radio.textContent ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/,?\s*(?:Current|Not installed)$/, "");
 }
 
 function harness(name: string) {
@@ -76,7 +81,7 @@ function harness(name: string) {
 }
 
 function models(harnessName: string) {
-  return Array.from(document.querySelectorAll<HTMLButtonElement>(`[role="radiogroup"][aria-label="${harnessName} model"] > [role="radio"]`));
+  return Array.from(document.querySelectorAll<HTMLButtonElement>(`[role="radiogroup"][aria-label="${harnessName} model"] [role="radio"]`));
 }
 
 function model(harnessName: string, name: string) {

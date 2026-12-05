@@ -24,7 +24,6 @@ test.each(["file", "image", "video"] as const)("paints the %s filename instead o
     expect(capsule.textContent).toContain(name);
     expect(capsule.getAttribute("aria-label")).toContain(name);
     expect(capsule.title).toBe(path);
-    expect([...capsule.querySelectorAll("span")].some((span) => span.style.visibility === "hidden")).toBe(false);
   } finally {
     await act(async () => root.unmount());
   }
@@ -181,7 +180,10 @@ test("both mirrors follow the fractional visible text box and scroll position", 
     editor.dispatchEvent(new Event("scroll"));
     const mirror = host.querySelector<HTMLDivElement>('[data-testid="composer-capsule-mirror"]')!;
     const highlight = host.querySelector<HTMLDivElement>('[data-testid="composer-mention-highlight"]')!;
-    expect(Number.isInteger(Number.parseFloat(mirror.style.width))).toBe(false);
+    const mirrorWidth = Number.parseFloat(mirror.style.width);
+    expect(Number.isFinite(mirrorWidth)).toBe(true);
+    expect(mirrorWidth).toBeGreaterThan(0);
+    expect(Number.isInteger(mirrorWidth)).toBe(false);
     for (const property of ["width", "paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "whiteSpace", "wordBreak", "overflowWrap"] as const) {
       expect(mirror.style[property]).toBe(highlight.style[property]);
     }

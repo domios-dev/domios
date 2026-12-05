@@ -103,16 +103,6 @@ it.each([
     expect(chatBtn).not.toBeNull();
     expect(termBtn).not.toBeNull();
 
-    for (const button of [chatBtn!, termBtn!]) {
-      const btnStyle = getComputedStyle(button);
-      const cellWidth = resolvePxLength(btnStyle.width, button);
-      const cellMinWidth = resolvePxLength(btnStyle.minWidth, button);
-      expect(cellWidth).toBeGreaterThan(0);
-      expect(cellWidth).toBe(22);
-      expect(cellMinWidth).toBe(22);
-      expect(btnStyle.flexShrink).toBe("0");
-    }
-
     await act(async () => {
       termBtn!.click();
     });

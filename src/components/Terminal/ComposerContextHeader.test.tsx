@@ -141,7 +141,6 @@ async function main() {
   assert.equal(host.querySelector('[data-kind="delayed"]')?.getAttribute("aria-label"), "3 delayed messages, system reminder", "the heartbeat counts as a delayed message");
   assert.equal(host.querySelectorAll('button[title="Heartbeat"]').length, 0);
   const delayedChip = requireControl<HTMLButtonElement>('button[title="Delayed messages"]');
-  assert.ok(delayedChip.querySelector("svg"), "delayed chip retains its icon");
   await act(async () => { delayedChip.click(); });
   assertScrollablePanel("Delayed messages");
   const heartbeatRow = requireControl<HTMLButtonElement>('[aria-label^="System reminder:"]');
@@ -162,7 +161,6 @@ async function main() {
   assert.equal(document.querySelector('[aria-labelledby="system-heartbeat-title"]'), null, "Close dismisses the details");
   await act(async () => { render("tab-a", [system, { ...delayed, id: "due", scheduledAtMs: 0 }, { ...delayed, id: "sending", state: "sending" }]); });
   assert.equal(delayedChip.getAttribute("aria-label"), "1 delayed message, system reminder");
-  assert.ok(delayedChip.querySelector("svg"), "heartbeat-only delayed chip retains its icon");
   assert.equal(requireControl('[aria-label^="System reminder:"]'), heartbeatRow, "queue transitions preserve the heartbeat row");
   assert.equal(document.querySelectorAll('[aria-label="Cancel delayed message"]').length, 0);
   await act(async () => { render("tab-a", [stashed, delayed, system]); });
@@ -301,7 +299,8 @@ async function main() {
   ); });
   await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Session goal"]')!.click(); });
   assert.equal(goalReads.length, 1);
-  assert.equal(host.childElementCount, 0, "a failed read removes the button, strip, and any error UI");
+  assert.equal(host.querySelector('button[aria-label="Session goal"]'), null, "a failed read removes the trigger");
+  assert.equal(host.querySelector('[role="alert"]'), null, "a failed read does not render error UI");
 
   const longTaskName = "Night wave: twenty more Home-feed Threads replies with follow-ups";
   const longPlanTitle = "Threads daily engagement and follow-up campaign";

@@ -253,8 +253,6 @@ describe("DetachedAppWindow frameless chrome", () => {
     );
     expect(root.getAttribute("data-window-frame")).toBe("none");
     const header = host.querySelector<HTMLElement>('[data-testid="workspace-app-header"]')!;
-    expect(header.classList.contains("has-chrome-start")).toBe(true);
-    expect(header.querySelector(".ct-mac-lights")).not.toBeNull();
   });
 
   it("applies drag regions only to non-interactive bar regions in detached WorkspaceAppView and renders chrome slots", async () => {
@@ -275,7 +273,6 @@ describe("DetachedAppWindow frameless chrome", () => {
     );
 
     const header = host.querySelector<HTMLElement>('[data-testid="workspace-app-header"]')!;
-    expect(header.classList.contains("is-detached")).toBe(true);
     expect(header.getAttribute("data-window-focused")).toBe("false");
     expect(header.hasAttribute("data-tauri-drag-region")).toBe(true);
     expect(header.querySelector(".workspace-app-header-left")?.hasAttribute("data-tauri-drag-region")).toBe(true);

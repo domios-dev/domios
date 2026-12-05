@@ -258,7 +258,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
         />,
       );
     });
-    expect(host.querySelector('[data-testid="workspace-app-header"]')?.textContent).toContain("Canvas");
+    expect(host.querySelector<HTMLElement>('[data-testid="workspace-app-header"] [title="Canvas"]')?.textContent).toBe("Canvas");
   });
 
   it("shows frame health via line/action/Details and never renders app domain state", async () => {
@@ -292,7 +292,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
     expect(popover.querySelector("pre")?.textContent).toContain("Out of memory");
   });
 
-  it("treats the whole header except its buttons as the drag region in floating and docked modes", async () => {
+  it("ignores button pointer down and starts dragging from the header action region", async () => {
     const app = makeApp();
     __seedAllAppsForTest({ active: [app], saved: [] });
     __seedWorkspaceAppsForTest("ws-1", { active: [app], saved: [] });
@@ -314,7 +314,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
       );
     });
 
-    const rightRegion = host.querySelector<HTMLElement>('[data-testid="workspace-app-header"]')!;
+    const rightRegion = host.querySelector<HTMLElement>(".workspace-app-header-right")!;
     const dockBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-dock-btn"]')!;
     const surface = host.querySelector<HTMLElement>(`[data-testid="workspace-app-surface-${app.app_id}"]`)!;
 

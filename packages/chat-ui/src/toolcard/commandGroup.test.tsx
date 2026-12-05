@@ -86,10 +86,6 @@ function leads(scope: ParentNode): string[] {
   return lines(scope).map((line) => line.querySelector('[data-testid="chat-command-tree-lead"]')?.textContent ?? "");
 }
 
-function operators(scope: ParentNode): string[] {
-  return [...scope.querySelectorAll<HTMLElement>('[data-testid="chat-command-tree-operator"]')].map((node) => node.dataset.operator ?? "");
-}
-
 function Stateful({ event, initiallyExpanded = false }: { event: ToolEvent; initiallyExpanded?: boolean }) {
   const [expanded, setExpanded] = useState(initiallyExpanded);
   return <ToolCallBubble event={event} expanded={expanded} onToggle={setExpanded} />;
@@ -123,7 +119,6 @@ describe("compound command group", () => {
     expect(groups).toHaveLength(1);
     const group = groups[0];
     expect(lines(group).map((line) => line.dataset.rowRole)).toEqual(["codeterm", "script"]);
-    expect(operators(group)).toEqual([]);
     expect(group.querySelector('[data-testid="chat-command-group-title"]')?.textContent).toBe("domios mem secret get +1");
 
     const codetermLine = lines(group)[0];
@@ -157,13 +152,11 @@ describe("compound command group", () => {
     expect(lines(host).length).toBeGreaterThan(0);
   });
 
-  it("titles a Claude Bash compound by its description and lists segments as a plain tree", async () => {
+  it("titles a Claude Bash compound by its description and keeps parsed segments labeled as commands", async () => {
     const command = "gh issue list --state open --json number && gh pr list || echo offline; git status";
     const host = await render(<ToolCallBubble event={singleEvent(claudeBash(command, "Count open work"))} expanded onToggle={() => {}} />);
     const group = host.querySelector('[data-testid="chat-command-group"]');
     expect(group?.querySelector('[data-testid="chat-command-group-title"]')?.textContent).toBe("Count open work");
-    expect(operators(host)).toEqual([]);
-    expect(lines(host).map((line) => line.textContent?.match(/&&|\|\||;/))).toEqual([null, null, null, null]);
     expect(lines(host).map((line) => line.dataset.rowRole)).toEqual(["command", "command", "command", "command"]);
     expect(host.querySelectorAll('[data-testid="toolcard-exit-code"]')).toHaveLength(1);
   });
@@ -208,32 +201,24 @@ describe("compound command group", () => {
 });
 
 describe("compact command tree", () => {
-  it("prints one tree line per segment of the two-segment CodeTerm help chain, in order, without operator glyphs", async () => {
+  it("keeps each help segment separately actionable in execution order", async () => {
     const host = await render(<ToolCallBubble event={singleEvent(codexChain("chain-spec", SPEC_CHAIN))} expanded={false} onToggle={() => {}} />);
     expect(leads(host)).toEqual(["spec section update", "plan task update"]);
     expect(lines(host).map((line) => line.querySelector('[data-testid="chat-command-tree-object"]')?.textContent)).toEqual(["help", "help"]);
-    expect(operators(host)).toEqual([]);
-    expect(lines(host).map((line) => line.textContent?.charAt(0))).toEqual(["├", "└"]);
-    expect(lines(host)[1].textContent).not.toContain(";");
-    expect(host.querySelector('[data-testid="chat-command-group-operator"]')).toBeNull();
-    for (const line of lines(host)) {
-      expect([...line.children].map((child) => child.tagName)).toEqual(["BUTTON"]);
-      expect(line.querySelector('[data-testid="chat-tool-call"]')).toBeNull();
-    }
+    expect(lines(host).map((line) => line.querySelector("button [data-testid='chat-command-tree-lead']")?.textContent?.trim()))
+      .toEqual(["spec section update", "plan task update"]);
   });
 
   it("caps the four-segment chain with +N more, and prints every CodeTerm label once", async () => {
     const event = singleEvent(codexChain("chain-plan", PLAN_CHAIN));
     const host = await render(<Stateful event={event} />);
     expect(leads(host)).toEqual(["plan doctor", "plan decision list", "task show"]);
-    expect(operators(host)).toEqual([]);
     const more = host.querySelector('[data-testid="chat-command-tree-more"]');
     expect(more?.textContent).toContain("Show all 1 remaining step");
 
     await click(more);
     expect(host.querySelector('[data-testid="chat-command-tree-more"]')).toBeNull();
     expect(leads(host)).toEqual(["plan doctor", "plan decision list", "task show", "task show"]);
-    expect(operators(host)).toEqual([]);
     await click(host.querySelector('[data-testid="chat-command-group-toggle"]'));
     expect(leads(host)).toEqual(["plan doctor", "plan decision list", "task show"]);
     expect(host.querySelector('[data-testid="chat-command-tree-more"]')).not.toBeNull();

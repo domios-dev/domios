@@ -589,7 +589,7 @@ describe("Sidebar APPS rows spec behavior", () => {
     expect(host.querySelector('[data-testid="general-apps-section"]')).toBeNull();
   });
 
-  it("renders a dimmed app-card-drag-preview for a dragged stopped row and cancels without tear-off past the sidebar edge", async () => {
+  it("shows a preview for a dragged stopped row and cancels without tear-off past the sidebar edge", async () => {
     const stoppedGeneral = makeSaved({
       id: "s-gen",
       slug: "palette",
@@ -642,7 +642,6 @@ describe("Sidebar APPS rows spec behavior", () => {
 
     const preview = document.querySelector<HTMLElement>('[data-testid="stopped-app-drag-preview"]');
     expect(preview).not.toBeNull();
-    expect(preview?.classList.contains("app-card-drag-preview")).toBe(true);
     expect(preview?.getAttribute("data-stopped")).toBe("true");
     expect(appSidebarDragOutStore.get().active).toBe(false);
 

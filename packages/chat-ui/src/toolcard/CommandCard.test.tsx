@@ -10,7 +10,7 @@ if (!rawButton) throw new Error("command details action is missing");
 await act(async () => rawButton?.click());
 if (host.querySelector('[data-testid="message-raw-content"]')?.textContent !== "echo hi") throw new Error("raw command card must show the full invocation");
 if (host.querySelector('[data-testid="toolcard-command-open"]')) throw new Error("per-card command opener must not render");
-if (!host.querySelector("svg") || !host.querySelector('[data-testid="toolcard-spinner"]')) throw new Error("command card state regression");
+if (!host.querySelector('[data-testid="toolcard-spinner"]')) throw new Error("command card state regression");
 assertThemeTokens(["--ct-fg", "--ct-muted-fg", "--ct-blue", "--ct-border", "--ct-surface", "--ct-green", "--ct-yellow", "--ct-red"]);
 const collapsed = await render(<CommandCard event={event({ kind: "command", result: "first line\n\nlast output", phase: "result", status: "success" })} expanded={false} onToggle={() => {}} />);
 const tail = collapsed.querySelector('[data-testid="toolcard-result-tail"]');

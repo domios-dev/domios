@@ -181,7 +181,18 @@ describe("concise thoughts", () => {
     const shared = thought("shared-think", "**Check the plan**\n\nDetails");
     const claude = await render([{ ...shared, provider: "claude", sourceSessionId: CLAUDE }]);
     const codex = await render([{ ...shared, provider: "codex", sourceSessionId: CODEX }]);
-    expect(neutralMarkup(claude)).toBe(neutralMarkup(codex));
+    const semanticContent = (host: HTMLElement) => {
+      const line = host.querySelector('[data-testid="chat-thought-line"]');
+      const region = host.querySelector('[role="region"]');
+      return {
+        lines: [...host.querySelectorAll('[data-testid="chat-thought-line"]')].map((item) => item.textContent),
+        paragraphs: [...(line?.querySelectorAll("p") ?? [])].map((paragraph) => paragraph.textContent),
+        expanded: host.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded"),
+        regionLabel: region?.getAttribute("aria-label"),
+        regionHidden: region?.hasAttribute("hidden"),
+      };
+    };
+    expect(semanticContent(claude)).toEqual(semanticContent(codex));
     expect(claude.querySelector('[data-testid="chat-thought-line"] strong')?.textContent).toBe("Check the plan");
     expect([...claude.querySelectorAll('[data-testid="chat-thought-line"] p')].map(p => p.textContent)).toEqual(["Check the plan", "Details"]);
   });

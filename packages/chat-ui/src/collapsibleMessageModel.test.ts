@@ -23,7 +23,9 @@ describe("collapsibleMessageModel", () => {
 
   it("caps and clips content only while collapsed", () => {
     const collapsed = collapsibleBodyLayout(1100, true);
-    expect(collapsed.maxHeight).toBeTruthy();
+    const collapsedCap = Number.parseFloat(collapsed.maxHeight ?? "");
+    expect(Number.isFinite(collapsedCap)).toBe(true);
+    expect(collapsedCap).toBeGreaterThan(0);
     expect(collapsed.overflowY).toBe("hidden");
 
     const expanded = collapsibleBodyLayout(1100, false);
@@ -31,7 +33,9 @@ describe("collapsibleMessageModel", () => {
     expect(expanded.overflowY).toBeUndefined();
 
     const preMeasureCap = collapsibleBodyLayout(1100, false, true);
-    expect(preMeasureCap.maxHeight).toBeTruthy();
+    const preMeasureHeight = Number.parseFloat(preMeasureCap.maxHeight ?? "");
+    expect(Number.isFinite(preMeasureHeight)).toBe(true);
+    expect(preMeasureHeight).toBeGreaterThan(0);
     expect(preMeasureCap.overflowY).toBe("hidden");
   });
 
