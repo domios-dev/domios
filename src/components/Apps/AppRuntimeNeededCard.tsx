@@ -6,6 +6,7 @@ import {
   recheckAppRuntime,
   runtimeDisplayName,
   startAppRuntimeInstall,
+  type AppRuntimeInstallEvent,
   type AppRuntimeInstallPhase,
 } from "../../lib/appRuntimeInstall";
 import type { AppBackendRuntimeInfo, AppRuntimeRequirement } from "../../lib/workspaceAppsTypes";
@@ -108,7 +109,7 @@ export function pendingRuntime(runtime: AppBackendRuntimeInfo | null | undefined
  * Drives the card from the daemon: starts the install, follows its events, and hands over to "starting" once the
  * runtime is in; the app's own backend status then takes the card away when it runs.
  */
-export function useAppRuntimeInstall(appId: string, runtime: AppBackendRuntimeInfo | null | undefined): {
+export function useAppRuntimeInstall(appId: string, runtime: AppBackendRuntimeInfo | null | undefined, peerId?: string | null): {
   view: AppRuntimeCardView | null;
   requirement: AppRuntimeRequirement | null;
   install: () => void;
@@ -118,33 +119,44 @@ export function useAppRuntimeInstall(appId: string, runtime: AppBackendRuntimeIn
   const [view, setView] = useState<AppRuntimeCardView>({ kind: "needed" });
   const [installed, setInstalled] = useState(false);
   const operation = useRef<string | null>(null);
+  // Events can arrive before the install POST answers (a fast install finishes at once): keep the latest per
+  // operation so the answer can catch up with what already happened.
+  const seen = useRef(new Map<string, AppRuntimeInstallEvent>());
   const lastRequirement = useRef<AppRuntimeRequirement | null>(null);
   if (requirement) lastRequirement.current = requirement;
+
+  const apply = (event: AppRuntimeInstallEvent) => {
+    if (event.phase === "completed") { operation.current = null; setInstalled(true); setView({ kind: "starting" }); }
+    else if (event.phase === "failed") { operation.current = null; setView({ kind: "failed", reason: event.error?.trim() || "The installer stopped before it finished.", detail: event.detail }); }
+    else setView({ kind: "installing", phase: event.phase, outputTabId: event.tab_id });
+  };
 
   useEffect(() => {
     let stop: (() => void) | null = null;
     let live = true;
     void onAppRuntimeInstall((event) => {
-      if (event.operation_id !== operation.current) return;
-      if (event.phase === "completed") { operation.current = null; setInstalled(true); setView({ kind: "starting" }); }
-      else if (event.phase === "failed") { operation.current = null; setView({ kind: "failed", reason: event.error?.trim() || "The installer stopped before it finished.", detail: event.detail }); }
-      else setView({ kind: "installing", phase: event.phase, outputTabId: event.tab_id });
-    }).then((unlisten) => { if (live) stop = unlisten; else unlisten(); });
+      seen.current.set(event.operation_id, event);
+      if (event.operation_id === operation.current) apply(event);
+    }, peerId).then((unlisten) => { if (live) stop = unlisten; else unlisten(); });
     return () => { live = false; stop?.(); };
-  }, []);
+  }, [peerId]);
 
   const install = () => {
     if (!requirement || operation.current) return;
     setView({ kind: "installing", phase: "downloading" });
-    void startAppRuntimeInstall(appId, requirement.runtime)
-      .then((started) => { operation.current = started.operation_id; setView({ kind: "installing", phase: "downloading", outputTabId: started.tab_id }); })
+    void startAppRuntimeInstall(appId, requirement.runtime, peerId)
+      .then((started) => {
+        operation.current = started.operation_id;
+        const early = seen.current.get(started.operation_id);
+        if (early) apply(early);
+        else setView({ kind: "installing", phase: "downloading", outputTabId: started.tab_id });
+      })
       .catch((failure) => setView({ kind: "failed", reason: failure instanceof Error ? failure.message : String(failure) }));
   };
-  const recheck = () => { void recheckAppRuntime(appId).catch(() => undefined); };
+  const recheck = () => { void recheckAppRuntime(appId, peerId).catch(() => undefined); };
 
   // Once installed, the card stays as "starting" while the backend comes up; it leaves when the backend runs.
-  const backendUp = runtime?.status === "running";
-  if (backendUp) return { view: null, requirement: null, install, recheck };
+  if (runtime?.status === "running") return { view: null, requirement: null, install, recheck };
   if (!requirement && !(installed && runtime?.status === "starting")) return { view: null, requirement: null, install, recheck };
   return { view, requirement: requirement ?? lastRequirement.current, install, recheck };
 }

@@ -1,5 +1,6 @@
 import { listen } from "./bridge";
 import { daemonTransportForPeer } from "./daemonBootstrap";
+import { peerEventRail } from "./peerEventRail";
 import { webJson } from "./webApi";
 import type { ActiveAppInstance } from "./workspaceAppsTypes";
 import type { AppRuntimeRequirement } from "./workspaceAppsTypes";
@@ -44,7 +45,10 @@ export async function recheckAppRuntime(appId: string, peerId?: string | null): 
   return post<ActiveAppInstance>(appRuntimePath(appId, "recheck"), {}, peerId);
 }
 
-export function onAppRuntimeInstall(handler: (event: AppRuntimeInstallEvent) => void): Promise<() => void> {
+/** Install progress from this machine, or from the peer that owns the app (over its event rail). */
+export async function onAppRuntimeInstall(handler: (event: AppRuntimeInstallEvent) => void, peerId?: string | null): Promise<() => void> {
+  const peer = peerId?.trim();
+  if (peer) return peerEventRail.observe(peer, (event) => { if (event.type === "app-runtime-install") handler(event.data); });
   return listen<AppRuntimeInstallEvent>(INSTALL_EVENT, ({ payload }) => handler(payload));
 }
 

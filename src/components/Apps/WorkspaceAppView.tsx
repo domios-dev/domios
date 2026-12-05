@@ -329,7 +329,7 @@ export function WorkspaceAppView({
   activeReadyRef.current = handleActiveReady;
 
   // A backend waiting for Node.js shows one calm card in the window instead of a frame that cannot load.
-  const runtimeGate = useAppRuntimeInstall(app.app_id, app.backend_runtime);
+  const runtimeGate = useAppRuntimeInstall(app.app_id, app.backend_runtime, remotePeerId);
   const healthIndicator = resolveFrameHealthIndicator({
     appTitle: app.title,
     failedReload,
