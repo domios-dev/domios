@@ -1024,7 +1024,7 @@ describe('Shell family alignment (items 1, 3, 9, 11, 15, 16, 17, 18)', () => {
     expect(screen.queryByLabelText('Project library')).toBeNull();
     expect(screen.queryByTestId('right-panel')).toBeNull();
     expect(screen.queryByTestId('centre-split-divider')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Stop', exact: true })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Stop$/ })).toBeNull();
     const clip = container.querySelector<HTMLElement>('[data-agent-id="clip:clip1"]')!;
     fireEvent.click(clip);
     expect(useSelection.getState().selection).toEqual({ kind: 'clip', clipId: 'clip1' });

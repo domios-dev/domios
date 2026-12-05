@@ -197,7 +197,10 @@ describe("the usage bubble for a harness without quota", () => {
     expect(bubble.getAttribute("aria-label")).toBe("usage 1,500 tokens");
     await act(async () => bubble.click());
     const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
-    expect(popover.textContent).toContain("Session input: 1000; cached input: 400; cache write: 0; output: 500");
+    const breakdown = popover.querySelector('[aria-label="Token breakdown"]');
+    expect(breakdown).not.toBeNull();
+    expect(Array.from(breakdown!.querySelectorAll("dt")).map(row => row.textContent)).toEqual(["Input", "Output", "Cached"]);
+    expect(Array.from(breakdown!.querySelectorAll("dd")).map(row => row.textContent)).toEqual(["1,000", "500", "400"]);
     expect(popover.textContent).toContain("Opaque reason");
   });
 });
