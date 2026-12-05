@@ -331,9 +331,12 @@ impl WorkspaceAppsRegistry {
                     }),
                 }),
                 WorkspaceAppSource::Builtin { id } => Some(AppServerTarget::Builtin { id }),
-                WorkspaceAppSource::Core { slug, entry } => {
-                    Some(AppServerTarget::Core { slug, entry, scope })
-                }
+                WorkspaceAppSource::Core { slug, entry } => Some(AppServerTarget::Core {
+                    slug,
+                    entry,
+                    scope,
+                    backend: proxy_target,
+                }),
                 WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Surface { .. } => None,
             }
         });
@@ -742,7 +745,6 @@ impl WorkspaceAppsRegistry {
                 },
             );
         }
-
         let (managed_backend, backend_base_dir) = if let Some(spec) = backend_spec.as_ref() {
             match start_backend_for_app(
                 spec,
@@ -764,7 +766,6 @@ impl WorkspaceAppsRegistry {
             (None, app_dir_opt)
         };
         let backend_runtime = managed_backend.as_ref().map(|b| b.runtime_info());
-
         let instance = ActiveAppInstance {
             app_id: app_id.clone(),
             slug: None,
@@ -1007,12 +1008,14 @@ impl WorkspaceAppsRegistry {
                 let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/index.html");
                 (WorkspaceAppSource::Builtin { id }, serve_url, None)
             }
-            WorkspaceAppSource::Core { slug, entry } => {
-                let entry = validate_entry(&entry)?;
-                let port = self.ensure_server_port(svc)?;
-                let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
-                (WorkspaceAppSource::Core { slug, entry }, serve_url, None)
-            }
+            WorkspaceAppSource::Core { slug, entry } => core_apps::core_launch_source(
+                slug,
+                entry,
+                &app_id,
+                self.ensure_server_port(svc)?,
+                &svc.agent_pad_data_dir,
+                backend_spec.is_some(),
+            )?,
             WorkspaceAppSource::Surface {
                 plugin_id,
                 surface_id,

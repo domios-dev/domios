@@ -35,13 +35,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "txt", "yml", "yaml", "toml", "svg",
 ];
 
-const SKIP_NAMES: &[&str] = &[
-    ".DS_Store",
-    "Thumbs.db",
-    "desktop.ini",
-    "node_modules",
-    "target",
-];
+const SKIP_NAMES: &[&str] = &[".DS_Store", "Thumbs.db", "desktop.ini", "target"];
 
 #[derive(Clone, Copy)]
 pub struct BundledCoreApps {
@@ -476,7 +470,7 @@ fn descriptor_to_saved_app(
             slug: desc.slug.clone(),
             entry: desc.entry.clone(),
         },
-        backend: None,
+        backend: desc.backend.clone(),
         protocol_version: desc.protocol_version,
         created_at: 0,
         updated_at: 0,
@@ -555,7 +549,19 @@ pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
             .map(|app| (app, None)),
     );
     let apps_paths = super::paths::AppsPaths::from_service(svc);
-    merge_catalog(shipped, store::list_all_saved_apps(apps_paths.root()))
+    let local = store::list_all_saved_apps(apps_paths.root())
+        .into_iter()
+        .map(|app| {
+            if is_core_slug(&app.slug) {
+                super::fork::find_shadow_fork(svc, &app.slug)
+                    .map(|(_, fork)| fork)
+                    .unwrap_or(app)
+            } else {
+                app
+            }
+        })
+        .collect();
+    merge_catalog(shipped, local)
 }
 
 pub fn resolve_core_asset(
@@ -645,6 +651,60 @@ fn extract_embedded_tree(
         })?;
     }
     Ok(())
+}
+
+pub(super) fn core_launch_source(
+    slug: String,
+    entry: String,
+    app_id: &str,
+    port: u16,
+    data_dir: &Path,
+    has_backend: bool,
+) -> Result<(WorkspaceAppSource, String, Option<PathBuf>), WorkspaceAppError> {
+    let entry = validate_entry(&entry)?;
+    let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
+    let base = has_backend
+        .then(|| materialize_core_runtime(&slug, data_dir))
+        .transpose()?;
+    Ok((WorkspaceAppSource::Core { slug, entry }, serve_url, base))
+}
+
+pub fn materialize_core_runtime(slug: &str, data_dir: &Path) -> Result<PathBuf, WorkspaceAppError> {
+    let descriptor = find_descriptor_by_slug(slug)
+        .ok_or_else(|| WorkspaceAppError::NotFound(format!("Core app '{slug}' not found")))?;
+    let hash = &descriptor.content_hash;
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(WorkspaceAppError::Internal(format!(
+            "Core app '{slug}' has no valid bundle hash"
+        )));
+    }
+    let bundle = current_bundle().ok_or_else(|| {
+        WorkspaceAppError::NotFound(format!("Core app '{slug}' bundle is not installed"))
+    })?;
+    let app = find_child_dir(bundle.files, slug)
+        .ok_or_else(|| WorkspaceAppError::NotFound(format!("Core app '{slug}' not found")))?;
+    let parent = data_dir.join("runtime").join("core-apps").join(slug);
+    let target = parent.join(hash);
+    if target.is_dir() {
+        return Ok(target);
+    }
+    fs::create_dir_all(&parent)
+        .map_err(|e| WorkspaceAppError::Internal(format!("create core runtime directory: {e}")))?;
+    let staging = tempfile::Builder::new()
+        .prefix(".install-")
+        .tempdir_in(&parent)
+        .map_err(|e| {
+            WorkspaceAppError::Internal(format!("create core runtime staging directory: {e}"))
+        })?;
+    app.extract(staging.path())
+        .map_err(|e| WorkspaceAppError::Internal(format!("extract core runtime: {e}")))?;
+    match fs::rename(staging.path(), &target) {
+        Ok(()) => Ok(target),
+        Err(_) if target.is_dir() => Ok(target),
+        Err(e) => Err(WorkspaceAppError::Internal(format!(
+            "publish core runtime: {e}"
+        ))),
+    }
 }
 
 pub fn extract_core_app_files(slug: &str, dst_dir: &Path) -> Result<(), WorkspaceAppError> {

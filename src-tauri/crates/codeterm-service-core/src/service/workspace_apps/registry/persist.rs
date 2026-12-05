@@ -320,7 +320,7 @@ impl WorkspaceAppsRegistry {
             if self.inner.lock().active.contains_key(&row.app_id) {
                 continue;
             }
-            let decoded = match decode_row(&row) {
+            let mut decoded = match decode_row(&row) {
                 Ok(decoded) => decoded,
                 Err(reason) => {
                     drop_unrestorable_row(svc, &storage, &row.app_id, &reason);
@@ -552,6 +552,23 @@ impl WorkspaceAppsRegistry {
                         );
                         continue;
                     }
+                    let Some(desc) = core_apps::find_descriptor_by_slug(&slug) else {
+                        continue;
+                    };
+                    decoded.backend_spec = desc.backend;
+                    let base = if decoded.backend_spec.is_some() {
+                        match core_apps::materialize_core_runtime(&slug, &svc.agent_pad_data_dir) {
+                            Ok(base) => Some(base),
+                            Err(err) => {
+                                log::warn!(
+                                    "[workspace-apps] cannot materialize core app '{slug}': {err}"
+                                );
+                                continue;
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     let port = match self.ensure_server_port(svc) {
                         Ok(port) => port,
                         Err(err) => {
@@ -567,7 +584,7 @@ impl WorkspaceAppsRegistry {
                         WorkspaceAppSource::Core { slug, entry },
                         serve_url,
                         None,
-                        None,
+                        base,
                         None,
                     )
                 }
