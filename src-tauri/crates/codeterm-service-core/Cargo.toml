@@ -80,6 +80,10 @@ bytes = "1"
 base64 = "0.23"
 interprocess = "2"
 sha2 = "0.10"
+flate2 = "1"
+tar = "0.4"
+zip = { version = "9.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
 # Embedded bundled-plugin bytes for the first-launch bootstrap. The
 # Dir struct is built at compile time from <repo>/plugins/ so a fresh
 # binary on an air-gapped machine still has working providers.

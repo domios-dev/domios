@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod archive;
 mod binding;
 mod distribution;
 mod npm;
@@ -150,9 +151,52 @@ fn read_receipt_mode(
         .as_ref()
         .is_some_and(|spec| spec.distribution.as_deref() == Some("binary"))
     {
-        let bytes = distribution::read_executable(Path::new(&receipt.command.binary))?;
-        if receipt.sha256.as_deref() != Some(format!("{:x}", Sha256::digest(&bytes)).as_str()) {
-            return Err("Installed binary checksum mismatch".into());
+        let executable = profile
+            .install
+            .as_ref()
+            .and_then(|spec| spec.executable.as_deref())
+            .ok_or("Invalid binary executable path")?
+            .trim_start_matches("./");
+        let binary = Path::new(&receipt.command.binary);
+        if !binary.ends_with(executable) {
+            return Err("Installed binary identity mismatch".into());
+        }
+        let mut tree = binary;
+        for _ in Path::new(executable).components() {
+            tree = tree.parent().ok_or("Invalid installed binary path")?;
+        }
+        let profile_dir = root.join(id);
+        if std::fs::symlink_metadata(&profile_dir)
+            .map_err(|_| "Installed tree unavailable")?
+            .file_type()
+            .is_symlink()
+        {
+            return Err("Installed profile directory is a link".into());
+        }
+        let expected_parent = profile_dir
+            .canonicalize()
+            .map_err(|_| "Installed tree unavailable")?;
+        let stage = tree.parent().ok_or("Invalid installed tree")?;
+        if [stage, tree].iter().any(|path| {
+            std::fs::symlink_metadata(path)
+                .map_or(true, |metadata| metadata.file_type().is_symlink())
+        }) {
+            return Err("Installed tree contains a linked directory".into());
+        }
+        let canonical_tree = tree
+            .canonicalize()
+            .map_err(|_| "Installed tree unavailable")?;
+        if tree.file_name().is_none_or(|name| name != "tree")
+            || canonical_tree.parent().and_then(Path::parent) != Some(expected_parent.as_path())
+            || binary
+                .canonicalize()
+                .map_err(|_| "Installed binary unavailable")?
+                != canonical_tree.join(executable)
+        {
+            return Err("Installed binary escapes its managed tree".into());
+        }
+        if receipt.sha256.as_deref() != Some(archive::tree_hash(&canonical_tree)?.as_str()) {
+            return Err("Installed binary tree checksum mismatch".into());
         }
     }
     if bound == Binding::LegacyDeclaration && allow_rebind {
@@ -367,10 +411,19 @@ pub async fn install(
         return Err("Invalid package registry URL".into());
     }
     let target = root.join(id).join(uuid::Uuid::new_v4().to_string());
-    let (mut command, sha256) = match kind {
-        "npx" => npm::install(&target, package, version).await?,
-        "uvx" => distribution::python(&target, &spec.package).await?,
-        "binary" => distribution::binary(&target, spec).await?,
+    let (mut command, sha256, staged) = match kind {
+        "npx" => {
+            let (command, sha) = npm::install(&target, package, version).await?;
+            (command, sha, None)
+        }
+        "uvx" => {
+            let (command, sha) = distribution::python(&target, &spec.package).await?;
+            (command, sha, None)
+        }
+        "binary" => {
+            let (command, sha, stage) = distribution::binary(&root.join(id), spec).await?;
+            (command, sha, Some(stage))
+        }
         _ => return Err("Unsupported install distribution".into()),
     };
     command.args.extend(
@@ -380,7 +433,7 @@ pub async fn install(
             .skip(usize::from(kind != "binary"))
             .cloned(),
     );
-    receipt(
+    let saved = receipt(
         root,
         id,
         profile,
@@ -388,7 +441,11 @@ pub async fn install(
         version.into(),
         Some(sha256),
         command,
-    )
+    )?;
+    if let Some(stage) = staged {
+        let _ = stage.keep();
+    }
+    Ok(saved)
 }
 pub(crate) fn exact_package(spec: &str) -> Result<(&str, &str), String> {
     let (package, version) = spec

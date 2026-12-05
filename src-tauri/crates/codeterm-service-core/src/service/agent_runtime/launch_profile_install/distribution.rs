@@ -1,8 +1,8 @@
-use super::{resolve_binary, AgentRuntimeCommand, MAX_ARCHIVE_BYTES};
+use super::{archive, resolve_binary, AgentRuntimeCommand};
 use codeterm_plugin::agent_runtime::{install_validation, RuntimeProfileInstall};
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::{path::Path, process::Stdio, time::Duration};
-use tokio::io::AsyncReadExt;
 
 const MAX_EXECUTABLE: u64 = 128 * 1024 * 1024;
 
@@ -127,20 +127,64 @@ pub(super) async fn python(
     ))
 }
 
+const MAX_BINARY_DOWNLOAD: u64 = 512 * 1024 * 1024;
+
+#[cfg(test)]
 pub(super) fn verify(bytes: &[u8], expected: &str) -> Result<(), String> {
-    if bytes.len() > MAX_ARCHIVE_BYTES
-        || !install_validation::sha256(expected)
+    if !install_validation::sha256(expected)
         || !expected.eq_ignore_ascii_case(&format!("{:x}", Sha256::digest(bytes)))
     {
-        return Err("Binary distribution checksum mismatch or size limit exceeded".into());
+        return Err("Binary distribution checksum mismatch".into());
     }
     Ok(())
 }
 
+fn check_download_size(declared: Option<u64>, observed: Option<u64>) -> Result<(), String> {
+    if let Some(size) = observed.filter(|size| *size > MAX_BINARY_DOWNLOAD) {
+        let declared = declared.map_or_else(
+            || "unknown content length".to_string(),
+            |len| format!("declared {len} bytes"),
+        );
+        return Err(format!("Binary download observed {size} bytes ({declared}) exceeds limit {MAX_BINARY_DOWNLOAD} bytes"));
+    }
+    if let Some(size) = declared.filter(|size| *size > MAX_BINARY_DOWNLOAD) {
+        return Err(format!(
+            "Binary download declared {size} bytes exceeds limit {MAX_BINARY_DOWNLOAD} bytes"
+        ));
+    }
+    Ok(())
+}
+
+fn reject_disguised_archive(path: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|_| "Binary unavailable")?;
+    let mut header = [0u8; 263];
+    let count = file.read(&mut header).map_err(|_| "Binary unavailable")?;
+    let header = &header[..count];
+    if header.starts_with(b"PK\x03\x04")
+        || header.starts_with(b"PK\x05\x06")
+        || header.starts_with(b"\x1f\x8b")
+        || header.starts_with(b"\xfd7zXZ\x00")
+        || header.starts_with(b"BZh")
+        || header.starts_with(b"\x28\xb5\x2f\xfd")
+        || (header.len() >= 262 && &header[257..262] == b"ustar")
+    {
+        return Err("Archive format does not match its download URL".into());
+    }
+    Ok(())
+}
+
+struct CancelOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub(super) async fn binary(
-    target: &Path,
+    profile_dir: &Path,
     spec: &RuntimeProfileInstall,
-) -> Result<(AgentRuntimeCommand, String), String> {
+) -> Result<(AgentRuntimeCommand, String, tempfile::TempDir), String> {
     let url = spec
         .url
         .as_deref()
@@ -155,7 +199,9 @@ pub(super) async fn binary(
         .executable
         .as_deref()
         .filter(|name| install_validation::relative_executable(name))
-        .ok_or("Invalid binary executable path")?;
+        .ok_or("Invalid binary executable path")?
+        .trim_start_matches("./")
+        .to_owned();
     let redirects = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 5 || !install_validation::https(attempt.url().as_str()) {
             attempt.error("Unsafe binary download redirect")
@@ -175,91 +221,119 @@ pub(super) async fn binary(
         .map_err(|_| "Binary download failed")?
         .error_for_status()
         .map_err(|_| "Binary download failed")?;
-    if response
-        .content_length()
-        .is_some_and(|len| len > MAX_ARCHIVE_BYTES as u64)
+    let length = response.content_length();
+    check_download_size(length, None)?;
+    std::fs::create_dir_all(profile_dir).map_err(|_| "Install directory unavailable")?;
+    let parent = profile_dir
+        .parent()
+        .ok_or("Install directory unavailable")?
+        .canonicalize()
+        .map_err(|_| "Install directory unavailable")?;
+    if std::fs::symlink_metadata(profile_dir)
+        .map_err(|_| "Install directory unavailable")?
+        .file_type()
+        .is_symlink()
     {
-        return Err("Oversized binary archive".into());
+        return Err("Install directory is a link".into());
     }
-    let mut bytes = Vec::new();
+    let profile_dir = profile_dir
+        .canonicalize()
+        .map_err(|_| "Install directory unavailable")?;
+    if profile_dir.parent() != Some(parent.as_path()) {
+        return Err("Install directory escapes profile root".into());
+    }
+    let stage = tempfile::Builder::new()
+        .prefix("install-")
+        .tempdir_in(&profile_dir)
+        .map_err(|_| "Install staging unavailable")?;
+    let download = stage.path().join("download.archive");
+    let mut output =
+        std::fs::File::create(&download).map_err(|_| "Binary archive could not be saved")?;
+    let mut sha = Sha256::new();
+    let mut observed = 0u64;
     while let Some(chunk) = response
         .chunk()
         .await
         .map_err(|_| "Binary download failed")?
     {
-        if chunk.len() > MAX_ARCHIVE_BYTES.saturating_sub(bytes.len()) {
-            return Err("Oversized binary archive".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    verify(&bytes, expected)?;
-    tokio::fs::create_dir_all(target)
-        .await
-        .map_err(|_| "Install directory unavailable")?;
-    let target = target
-        .canonicalize()
-        .map_err(|_| "Install directory unavailable")?;
-    let output = target.join(if cfg!(windows) { "agent.exe" } else { "agent" });
-    let archive_url = url::Url::parse(url).map_err(|_| "Invalid binary URL")?;
-    if [
-        ".zip", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar",
-    ]
-    .iter()
-    .any(|suffix| archive_url.path().ends_with(suffix))
-    {
-        let archive = target.join("download.archive");
-        tokio::fs::write(&archive, &bytes)
-            .await
+        observed = observed
+            .checked_add(chunk.len() as u64)
+            .ok_or("Binary download size overflow")?;
+        check_download_size(length, Some(observed))?;
+        output
+            .write_all(&chunk)
             .map_err(|_| "Binary archive could not be saved")?;
-        let tar =
-            resolve_binary("tar", &[])?.ok_or("tar is required to read this binary archive")?;
-        let mut extract = command(&tar);
-        extract
-            .arg("-xOf")
-            .arg(&archive)
-            .arg("--")
-            .arg(executable)
-            .stdout(Stdio::piped())
-            .current_dir(&target);
-        let mut child = extract.spawn().map_err(|_| "Archive reader unavailable")?;
-        let stdout = child.stdout.take().ok_or("Archive reader unavailable")?;
-        bytes.clear();
-        let extracted = tokio::time::timeout(Duration::from_secs(30), async {
-            stdout
-                .take(MAX_EXECUTABLE + 1)
-                .read_to_end(&mut bytes)
-                .await
-                .map_err(|_| "Archive reader failed")?;
-            if bytes.len() as u64 > MAX_EXECUTABLE {
-                return Err("Oversized binary executable");
-            }
-            let status = child.wait().await.map_err(|_| "Archive reader failed")?;
-            if !status.success() || bytes.is_empty() {
-                return Err("Declared executable unavailable in archive");
-            }
-            Ok(())
-        })
-        .await
-        .map_err(|_| "Archive reader deadline exceeded")?;
-        extracted?;
+        sha.update(&chunk);
     }
-    tokio::fs::write(&output, &bytes)
-        .await
-        .map_err(|_| "Binary could not be saved")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o700))
-            .await
-            .map_err(|_| "Executable permissions could not be set")?;
+    output
+        .flush()
+        .map_err(|_| "Binary archive could not be saved")?;
+    drop(output);
+    if !expected.eq_ignore_ascii_case(&format!("{:x}", sha.finalize())) {
+        return Err("Binary distribution checksum mismatch".into());
     }
-    Ok((
-        AgentRuntimeCommand {
-            binary: output.to_string_lossy().into_owned(),
-            args: vec![],
-        },
-        format!("{:x}", Sha256::digest(&bytes)),
-    ))
+    let url_path = url::Url::parse(url)
+        .map_err(|_| "Invalid binary URL")?
+        .path()
+        .to_owned();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let guard = CancelOnDrop(cancelled.clone());
+    let task = tokio::task::spawn_blocking(move || {
+        let tree = stage.path().join("tree");
+        std::fs::create_dir(&tree).map_err(|_| "Install directory unavailable")?;
+        if [".tar.xz", ".tar.bz2", ".tar.zst"]
+            .iter()
+            .any(|suffix| url_path.ends_with(suffix))
+        {
+            return Err("Unsupported binary archive format".into());
+        }
+        if [".zip", ".tar.gz", ".tgz", ".tar"]
+            .iter()
+            .any(|suffix| url_path.ends_with(suffix))
+        {
+            archive::extract(&download, &tree, &url_path, &cancelled)?;
+        } else {
+            reject_disguised_archive(&download)?;
+            let dest = tree.join(&executable);
+            std::fs::create_dir_all(dest.parent().ok_or("Invalid executable path")?)
+                .map_err(|_| "Install directory unavailable")?;
+            if observed > archive::MAX_ENTRY {
+                return Err(format!(
+                    "Binary entry size {observed} bytes exceeds limit {} bytes",
+                    archive::MAX_ENTRY
+                ));
+            }
+            std::fs::copy(&download, dest).map_err(|_| "Binary could not be saved")?;
+        }
+        std::fs::remove_file(download).map_err(|_| "Binary archive cleanup failed")?;
+        let binary = tree.join(&executable);
+        let meta = std::fs::symlink_metadata(&binary)
+            .map_err(|_| "Declared executable unavailable in archive")?;
+        if !meta.is_file() || meta.len() == 0 {
+            return Err("Declared executable unavailable in archive".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
+                .map_err(|_| "Executable permissions could not be set")?;
+        }
+        let hash = archive::tree_hash_cancellable(&tree, &cancelled)?;
+        Ok((
+            AgentRuntimeCommand {
+                binary: binary.to_string_lossy().into_owned(),
+                args: vec![],
+            },
+            hash,
+            stage,
+        ))
+    });
+    let result = tokio::time::timeout(Duration::from_secs(30), task)
+        .await
+        .map_err(|_| "Archive reader deadline exceeded")?
+        .map_err(|_| "Archive reader failed")?;
+    drop(guard);
+    result
 }
 
 #[cfg(test)]

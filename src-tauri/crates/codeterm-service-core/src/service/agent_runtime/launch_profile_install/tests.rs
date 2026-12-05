@@ -173,8 +173,11 @@ async fn unconfirmed_install_never_starts_download_or_package_manager() {
 #[test]
 fn binary_receipt_rechecks_executable_and_ignores_host_icon_projection() {
     let root = tempfile::tempdir().unwrap();
-    let binary = root.path().join("agent");
+    let tree = root.path().join("fixture/install-test/tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let binary = tree.join("agent");
     std::fs::write(&binary, b"fixture executable").unwrap();
+    std::fs::write(tree.join("resource"), b"fixture resource").unwrap();
     let mut profile: RuntimeLaunchProfile = serde_json::from_value(json!({
         "binary":"agent","args":[],"ownerConfigured":true,
         "install":{"distribution":"binary","package":"fixture@1.2.3","url":"https://example.test/agent","sha256":"a".repeat(64),"executable":"agent"}
@@ -185,7 +188,7 @@ fn binary_receipt_rechecks_executable_and_ignores_host_icon_projection() {
         &profile,
         "fixture@1.2.3".into(),
         "1.2.3".into(),
-        Some(format!("{:x}", Sha256::digest(b"fixture executable"))),
+        Some(archive::tree_hash(&tree).unwrap()),
         AgentRuntimeCommand {
             binary: binary.to_string_lossy().into_owned(),
             args: vec![],
@@ -199,6 +202,9 @@ fn binary_receipt_rechecks_executable_and_ignores_host_icon_projection() {
     assert!(read_receipt(root.path(), "fixture", &profile)
         .unwrap()
         .is_some());
+    std::fs::write(tree.join("resource"), b"tampered resource").unwrap();
+    assert!(read_receipt(root.path(), "fixture", &profile).is_err());
+    std::fs::write(tree.join("resource"), b"fixture resource").unwrap();
     std::fs::write(&binary, b"tampered executable").unwrap();
     assert!(read_receipt(root.path(), "fixture", &profile).is_err());
 }
