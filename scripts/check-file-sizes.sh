@@ -2,7 +2,7 @@
 # Caller: build.sh release-preflight/verify/install-local; CI file-sizes.yml; scripts qa-gates.lib.sh, task.mjs, tests/check-file-sizes.test.mjs; skill gates
 # Source-file size discipline check.
 #
-# Walks the tree and flags files >1200 lines among .rs / .ts / .tsx / .py / .swift.
+# Walks the tree and flags files >1200 lines among .rs / .ts / .tsx / .py / .swift, plus studio JS sources.
 # There is NO allowlist: a file over the limit is a bug to fix by splitting, not
 # to baseline away. Every code file stays under the limit, no exceptions.
 #
@@ -65,7 +65,7 @@ while read -r lines file; do
     if [ "$lines" -gt "$LIMIT" ]; then
         violations+=("${rel}|${lines}")
     fi
-done < <(find "$ROOT" \( -type d \( \
+done < <(find "$ROOT" "$ROOT/apps-src/audio-studio" "$ROOT/apps-src/video-studio" \( -type d \( \
         -name target -o -name node_modules -o -name dist -o -name build -o \
         -name gen -o -name references -o -name vendor -o -name pty-fork -o \
         -name .git -o -name .claude -o -path "$ROOT/refs" -o -path "$ROOT/apps-src" -o \
@@ -75,7 +75,8 @@ done < <(find "$ROOT" \( -type d \( \
         -name '*.ts' -o \
         -name '*.tsx' -o \
         -name '*.py' -o \
-        -name '*.swift' \
+        -name '*.swift' -o \
+        \( -path "$ROOT/apps-src/*" \( -name '*.js' -o -name '*.jsx' -o -name '*.mjs' -o -name '*.cjs' \) \) \
     \) -print0 \) | xargs -0 wc -l 2>/dev/null
 )
 
