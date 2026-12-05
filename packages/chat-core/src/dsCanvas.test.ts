@@ -180,3 +180,14 @@ test("canvas baseline validates text geometry and survives parsing", () => {
   }
   assert.equal(parseDsCanvasFile(file({ items: [{ id: "i", kind: "image", src: "/a.png", h: 100, baseline: 10 }] })).ok, false);
 });
+
+test("canvas preserves validated saved layouts at board and region scope", () => {
+  const layout = { sources: [{ label: "file.vfl", line: 2, text: "H:|-[a]" }], default_gap: 24, distribute_equal: false, overridden: true };
+  const region = { id: "r", name: "Region", x: 0, y: 0, w: 200, h: 200, layout };
+  const parsed = parseDsCanvasFile(file({ layout, regions: [region], items: [] }));
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.canvas.layout, layout);
+  assert.deepEqual(parsed.canvas.regions[0].layout, layout);
+  assert.equal(parseDsCanvasFile(file({ layout: { ...layout, default_gap: 0.0001 }, items: [] })).ok, false);
+  assert.equal(parseDsCanvasFile(file({ regions: [{ ...region, layout: { ...layout, sources: [] } }], items: [] })).ok, false);
+});

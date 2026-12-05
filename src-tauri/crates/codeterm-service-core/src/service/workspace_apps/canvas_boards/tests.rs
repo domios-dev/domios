@@ -831,3 +831,182 @@ fn baseline_persists_and_resize_requires_valid_replacement() {
         assert!(apply_ops_to_document(&board, &CanvasCaller::Owner, &[op]).is_err());
     }
 }
+
+#[test]
+fn layout_dry_run_stale_revision_and_region_placement_are_atomic() {
+    let env = setup_env();
+    let svc = &env.fixture.service;
+    let alice = CanvasBoardsService::resolve_caller(svc, Some(&env.tab_a1)).unwrap();
+    let bob = CanvasBoardsService::resolve_caller(svc, Some(&env.tab_a2)).unwrap();
+    svc.canvas_boards()
+        .create_board(
+            svc,
+            &alice,
+            CreateBoardRequest {
+                id: Some("layout-test".into()),
+                title: None,
+                scope: Some(AppScope::Team {
+                    team_id: env.team_a_id.clone(),
+                }),
+            },
+        )
+        .unwrap();
+    let create: PlaceRegionRequest =
+        serde_json::from_value(json!({"expected_revision":0,"id":"r","name":"R","w":500,"h":400}))
+            .unwrap();
+    let placed = svc
+        .canvas_boards()
+        .place_region(svc, &alice, "layout-test", None, None, create.clone())
+        .unwrap();
+    assert_eq!(placed.revision, 1);
+    assert!(matches!(
+        svc.canvas_boards()
+            .place_region(svc, &alice, "layout-test", None, None, create),
+        Err(CanvasBoardError::RevisionConflict {
+            current_revision: 1,
+            ..
+        })
+    ));
+    let added = svc.canvas_boards().apply_ops(svc, &alice, "layout-test", None, None, ApplyOpsRequest { expected_revision: Some(1), ops: vec![CanvasBoardOp::AddItem { item: json!({"id":"a","kind":"note","markdown":"a","x":10,"y":10,"w":100,"h":100}), index: None, region: Some("r".into()) }] }).unwrap();
+    let mut req: LayoutRequest = serde_json::from_value(json!({"expected_revision":2,"region_id":"r","dry_run":true,"sources":[{"label":"h","line":1,"text":"H:|-24-[a(100)]"},{"label":"v","line":1,"text":"V:|-24-[a]"}]})).unwrap();
+    assert!(svc
+        .canvas_boards()
+        .apply_layout(svc, &bob, "layout-test", None, None, req.clone())
+        .is_err());
+    let preview = svc
+        .canvas_boards()
+        .apply_layout(svc, &alice, "layout-test", None, None, req.clone())
+        .unwrap();
+    assert_eq!(preview.before, added.board);
+    assert_eq!(preview.revision, 3);
+    assert_eq!(
+        svc.canvas_boards()
+            .get_board(svc, &alice, "layout-test", None)
+            .unwrap()
+            .board,
+        added.board
+    );
+    req.dry_run = false;
+    let applied = svc
+        .canvas_boards()
+        .apply_layout(svc, &alice, "layout-test", None, None, req.clone())
+        .unwrap();
+    assert_eq!(applied.board, preview.board);
+    assert_eq!(
+        svc.canvas_boards()
+            .get_board(svc, &alice, "layout-test", None)
+            .unwrap()
+            .board,
+        applied.board
+    );
+    assert!(matches!(
+        svc.canvas_boards()
+            .apply_layout(svc, &alice, "layout-test", None, None, req),
+        Err(CanvasBoardError::RevisionConflict {
+            current_revision: 3,
+            ..
+        })
+    ));
+    let board_req: LayoutRequest = serde_json::from_value(json!({"expected_revision":3,"dry_run":true,"frame":{"x":0,"y":0,"w":1000,"h":1000},"sources":[{"label":"h","line":1,"text":"H:|-10-[r(500)]"},{"label":"v","line":1,"text":"V:|-10-[r]"}]})).unwrap();
+    assert!(matches!(
+        svc.canvas_boards()
+            .apply_layout(svc, &bob, "layout-test", None, None, board_req.clone()),
+        Err(CanvasBoardError::Forbidden(_))
+    ));
+    {
+        let mut mux = svc.mux.write();
+        let tab = mux.get_tab_mut(&env.tab_a2).unwrap();
+        tab.role = Some(crate::multiplexer::types::AgentRole::Manager);
+        tab.role_profile = Some("orchestrator".into());
+    }
+    let preview = svc
+        .canvas_boards()
+        .apply_layout(svc, &bob, "layout-test", None, None, board_req)
+        .unwrap();
+    assert_eq!(preview.before.items, preview.board.items);
+    assert_eq!(
+        preview.board.regions[0].owner_tab_id.as_deref(),
+        Some(env.tab_a1.as_str())
+    );
+    let source_create: PlaceRegionRequest = serde_json::from_value(json!({"expected_revision":3,"id":"new","name":"New","source":{"label":"--line 1","line":1,"text":"H:[r]-80-[new]"}})).unwrap();
+    let created = svc
+        .canvas_boards()
+        .place_region(svc, &bob, "layout-test", None, None, source_create)
+        .unwrap();
+    assert_eq!(created.region.x, 580.0);
+    assert_eq!(created.board.regions[0], applied.board.regions[0]);
+    assert_eq!(created.board.items, applied.board.items);
+}
+
+#[test]
+fn concurrent_region_placement_conflicts_then_replans_without_overlap() {
+    let env = setup_env();
+    let svc = &env.fixture.service;
+    let alice = CanvasBoardsService::resolve_caller(svc, Some(&env.tab_a1)).unwrap();
+    let bob = CanvasBoardsService::resolve_caller(svc, Some(&env.tab_a2)).unwrap();
+    svc.canvas_boards()
+        .create_board(
+            svc,
+            &alice,
+            CreateBoardRequest {
+                id: Some("place-race".into()),
+                title: None,
+                scope: Some(AppScope::Team {
+                    team_id: env.team_a_id.clone(),
+                }),
+            },
+        )
+        .unwrap();
+    let svc_a = svc.weak_self().upgrade().unwrap();
+    let svc_b = Arc::clone(&svc_a);
+    let first = std::thread::spawn(move || {
+        let req: PlaceRegionRequest =
+            serde_json::from_value(json!({"expected_revision":0,"name":"A"})).unwrap();
+        svc_a
+            .canvas_boards()
+            .place_region(&svc_a, &alice, "place-race", None, None, req)
+    });
+    let second = std::thread::spawn(move || {
+        let req: PlaceRegionRequest =
+            serde_json::from_value(json!({"expected_revision":0,"name":"B"})).unwrap();
+        svc_b
+            .canvas_boards()
+            .place_region(&svc_b, &bob, "place-race", None, None, req)
+    });
+    let results = [first.join().unwrap(), second.join().unwrap()];
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|r| matches!(
+                r,
+                Err(CanvasBoardError::RevisionConflict {
+                    current_revision: 1,
+                    ..
+                })
+            ))
+            .count(),
+        1
+    );
+    let retry_caller = CanvasBoardsService::resolve_caller(
+        svc,
+        Some(if results[0].is_err() {
+            &env.tab_a1
+        } else {
+            &env.tab_a2
+        }),
+    )
+    .unwrap();
+    let retry: PlaceRegionRequest =
+        serde_json::from_value(json!({"expected_revision":1,"name":"retry"})).unwrap();
+    let placed = svc
+        .canvas_boards()
+        .place_region(svc, &retry_caller, "place-race", None, None, retry)
+        .unwrap();
+    assert_eq!(placed.revision, 2);
+    assert_eq!(placed.board.regions.len(), 2);
+    assert!(!regions::regions_overlap(
+        &placed.board.regions[0],
+        &placed.board.regions[1]
+    ));
+}

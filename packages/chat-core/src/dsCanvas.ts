@@ -24,6 +24,14 @@ export interface DsCanvasAuthor {
   label: string;
 }
 
+export interface DsCanvasLayout {
+  sources: { label: string; line: number; text: string }[];
+  frame?: { x: number; y: number; w: number; h: number };
+  default_gap: number;
+  distribute_equal: boolean;
+  overridden: boolean;
+}
+
 export interface DsCanvasRegion {
   id: string;
   name: string;
@@ -34,6 +42,7 @@ export interface DsCanvasRegion {
   w: number;
   h: number;
   color?: string;
+  layout?: DsCanvasLayout;
 }
 
 interface DsCanvasItemFrame {
@@ -62,6 +71,7 @@ export interface DsCanvas {
   regions: DsCanvasRegion[];
   items: DsCanvasItem[];
   views: DsCanvasView[];
+  layout?: DsCanvasLayout;
 }
 export type DsCanvasParseErrorKind = "old_format" | "malformed" | "invalid";
 export type DsCanvasParse =
@@ -124,10 +134,20 @@ function readAuthor(value: unknown, label: string): DsCanvasAuthor | undefined {
   };
 }
 
+function readLayout(value: unknown): DsCanvasLayout | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || unknownField(value, ["sources", "frame", "default_gap", "distribute_equal", "overridden"]) !== undefined) fail("Invalid layout.");
+  if (!Array.isArray(value.sources) || value.sources.length === 0 || value.sources.length > 64 || !value.sources.every((s: unknown) => isRecord(s) && unknownField(s, ["label", "line", "text"]) === undefined && typeof s.label === "string" && bytes(s.label) > 0 && bytes(s.label) <= 1024 && typeof s.line === "number" && Number.isSafeInteger(s.line) && s.line > 0 && typeof s.text === "string" && bytes(s.text) <= 8192)) fail("Invalid layout sources.");
+  if (typeof value.default_gap !== "number" || !Number.isFinite(value.default_gap) || value.default_gap < 0 || value.default_gap > 100_000 || !Number.isInteger(value.default_gap * 1024) || typeof value.distribute_equal !== "boolean" || typeof value.overridden !== "boolean") fail("Invalid layout settings.");
+  const frame = value.frame;
+  if (frame !== undefined && (!isRecord(frame) || unknownField(frame, ["x", "y", "w", "h"]) !== undefined || !position(frame.x) || !position(frame.y) || !extent(frame.w) || !extent(frame.h) || ![frame.x, frame.y, frame.w, frame.h].every((n) => typeof n === "number" && Number.isInteger(n * 1024)))) fail("Invalid layout frame.");
+  return value as unknown as DsCanvasLayout;
+}
+
 function readRegion(value: unknown, index: number, ids: Set<string>): DsCanvasRegion {
   const label = `Region ${index + 1}`;
   if (!isRecord(value)) fail(`${label} is not an object.`);
-  const extra = unknownField(value, ["id", "name", "owner_tab_id", "owner_label", "x", "y", "w", "h", "color"]);
+  const extra = unknownField(value, ["id", "name", "owner_tab_id", "owner_label", "x", "y", "w", "h", "color", "layout"]);
   if (extra !== undefined) fail(`${label} has an unknown field "${extra}".`);
   if (typeof value.id !== "string" || !IDENTIFIER_PATTERN.test(value.id)) {
     fail(`${label} has an id that is not 1 to 64 letters, digits, "_" or "-".`);
@@ -156,6 +176,7 @@ function readRegion(value: unknown, index: number, ids: Set<string>): DsCanvasRe
     w: value.w as number,
     h: value.h as number,
     ...(color !== undefined ? { color } : {}),
+    ...(value.layout !== undefined ? { layout: readLayout(value.layout) } : {}),
   };
 }
 
@@ -262,7 +283,7 @@ export function parseDsCanvasFile(text: string): DsCanvasParse {
 function readCanvas(document: unknown): DsCanvasParse {
   try {
     if (!isRecord(document)) fail("The canvas must be a JSON object.");
-    const extra = unknownField(document, ["title", "revision", "regions", "items", "views"]);
+    const extra = unknownField(document, ["title", "revision", "regions", "items", "views", "layout"]);
     if (extra !== undefined) fail(`The canvas has an unknown field "${extra}".`);
     if (document.title !== undefined && typeof document.title !== "string") fail("The canvas title is not text.");
     let revision = 0;
@@ -298,6 +319,7 @@ function readCanvas(document: unknown): DsCanvasParse {
         regions,
         items,
         views,
+        ...(document.layout !== undefined ? { layout: readLayout(document.layout) } : {}),
       },
     };
   } catch (error) {
@@ -328,10 +350,11 @@ export function reconcileDsCanvas(previous: DsCanvas | null, next: DsCanvas): Ds
   const regions = JSON.stringify(previous.regions) === JSON.stringify(next.regions) ? previous.regions : next.regions;
   const unchanged =
     previous.title === next.title &&
+    JSON.stringify(previous.layout) === JSON.stringify(next.layout) &&
     previous.revision === next.revision &&
     regions === previous.regions &&
     views === previous.views &&
     items.length === previous.items.length &&
     items.every((item, index) => item === previous.items[index]);
-  return unchanged ? previous : { ...(next.title !== undefined ? { title: next.title } : {}), revision: next.revision, regions, items, views };
+  return unchanged ? previous : { ...(next.title !== undefined ? { title: next.title } : {}), revision: next.revision, regions, items, views, ...(next.layout !== undefined ? { layout: next.layout } : {}) };
 }

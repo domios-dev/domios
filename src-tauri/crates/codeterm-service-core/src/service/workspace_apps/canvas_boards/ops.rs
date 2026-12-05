@@ -191,7 +191,7 @@ fn item_denied(
     }
 }
 
-fn check_region_write_authority(
+pub(super) fn check_region_write_authority(
     caller: &CanvasCaller,
     region: &CanvasRegion,
 ) -> Result<(), CanvasBoardError> {
@@ -207,7 +207,7 @@ fn check_region_write_authority(
     }
 }
 
-fn check_item_write_authority(
+pub(super) fn check_item_write_authority(
     doc: &CanvasBoardDocument,
     caller: &CanvasCaller,
     item: &Value,
@@ -273,6 +273,7 @@ fn ensure_agent_region<'a>(
         w: DEFAULT_REGION_W,
         h: DEFAULT_REGION_H,
         color: None,
+        layout: None,
     });
     Ok(doc.regions.last().expect("pushed region"))
 }
@@ -669,6 +670,7 @@ fn apply_single_op(
                 w: region.w,
                 h: region.h,
                 color: region.color.clone(),
+                layout: None,
             });
             Ok(())
         }
@@ -730,8 +732,85 @@ pub fn apply_ops_to_document(
     }
     let mut next = current.clone();
     for op in ops {
+        let owner = matches!(caller, CanvasCaller::Owner);
+        let old_item = if owner {
+            match op {
+                CanvasBoardOp::MoveItem { id, .. } => next
+                    .items
+                    .iter()
+                    .find(|i| i.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                    .map(|i| {
+                        (
+                            ["x", "y", "w", "h", "region"].map(|key| i.get(key).cloned()),
+                            i.get("region").and_then(Value::as_str).map(str::to_owned),
+                        )
+                    }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let old_region = if owner {
+            match op {
+                CanvasBoardOp::UpsertRegion { region } => next
+                    .regions
+                    .iter()
+                    .find(|r| r.id == region.id)
+                    .map(|r| (r.x, r.y, r.w, r.h)),
+                _ => None,
+            }
+        } else {
+            None
+        };
         apply_single_op(&mut next, caller, op)?;
         validate_baselines(&next)?;
+        if owner {
+            match op {
+                CanvasBoardOp::MoveItem { id, .. } => {
+                    let new = next
+                        .items
+                        .iter()
+                        .find(|i| i.get("id").and_then(Value::as_str) == Some(id.as_str()));
+                    if let (Some((old_fields, old_region_id)), Some(item)) = (old_item, new) {
+                        let new_fields =
+                            ["x", "y", "w", "h", "region"].map(|key| item.get(key).cloned());
+                        let new_region_id = item
+                            .get("region")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        if old_fields != new_fields {
+                            for region in &mut next.regions {
+                                if old_region_id.as_deref() == Some(region.id.as_str())
+                                    || new_region_id.as_deref() == Some(region.id.as_str())
+                                {
+                                    if let Some(layout) = &mut region.layout {
+                                        layout.overridden = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                CanvasBoardOp::UpsertRegion { region } => {
+                    let after = next
+                        .regions
+                        .iter()
+                        .find(|r| r.id == region.id)
+                        .map(|r| (r.x, r.y, r.w, r.h));
+                    if old_region != after {
+                        if let Some(layout) = &mut next.layout {
+                            layout.overridden = true;
+                        }
+                    }
+                }
+                CanvasBoardOp::RemoveRegion { .. } => {
+                    if let Some(layout) = &mut next.layout {
+                        layout.overridden = true;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
     next.revision = current
         .revision
@@ -831,11 +910,17 @@ pub fn claim_region_on_document(
             w,
             h,
             color: req.color,
+            layout: None,
         };
         next.regions.push(created.clone());
         created
     };
 
+    if matches!(caller, CanvasCaller::Owner) && current.regions != next.regions {
+        if let Some(layout) = &mut next.layout {
+            layout.overridden = true;
+        }
+    }
     next.revision = current
         .revision
         .checked_add(1)
