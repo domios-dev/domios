@@ -751,7 +751,11 @@ impl WorkspaceAppsRegistry {
                     };
                     decoded.backend_spec = desc.backend;
                     let base = if decoded.backend_spec.is_some() {
-                        match core_apps::materialize_core_runtime(&slug, &svc.agent_pad_data_dir) {
+                        match core_apps::materialize_core_runtime(
+                            svc,
+                            &slug,
+                            &svc.agent_pad_data_dir,
+                        ) {
                             Ok(base) => Some(base),
                             Err(err) => {
                                 log::warn!(

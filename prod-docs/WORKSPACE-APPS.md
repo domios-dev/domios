@@ -50,7 +50,7 @@ domios app docs canvas
 domios app embeds canvas
 domios app fork canvas
 domios app source canvas
-domios app source canvas --dir ./apps/canvas
+domios app source canvas --dir <PAYLOAD_DIR>
 domios app source canvas --released
 domios app export scene-viewer --out ./scene-viewer.domapp
 domios app import ./scene-viewer.domapp --scope team
@@ -332,4 +332,4 @@ domios app root set /path/to/domios-apps
 domios app root set --default
 ```
 
-<!-- revision: 29 -->
+<!-- revision: 30 -->

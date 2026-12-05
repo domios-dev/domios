@@ -1,8 +1,8 @@
 {
-  "total": 73400320,
+  "total": 55574528,
   "apps": {
-    "canvas": 10485760,
-    "audio-studio": 31457280,
-    "video-studio": 31457280
+    "canvas": 4194304,
+    "audio-studio": 28311552,
+    "video-studio": 23068672
   }
 }

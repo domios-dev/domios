@@ -982,6 +982,7 @@ impl WorkspaceAppsRegistry {
                 (WorkspaceAppSource::Builtin { id }, serve_url, None)
             }
             WorkspaceAppSource::Core { slug, entry } => core_apps::core_launch_source(
+                svc,
                 slug,
                 entry,
                 &app_id,

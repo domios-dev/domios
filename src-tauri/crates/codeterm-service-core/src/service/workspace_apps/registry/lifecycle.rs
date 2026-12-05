@@ -824,13 +824,18 @@ impl WorkspaceAppsRegistry {
                 })
                 .collect()
         };
+        let mut retained_core = std::collections::HashSet::new();
         for (id, slug) in candidates {
-            let selected = if removed {
-                super::super::core_apps::find_core_catalog_entry(svc, &slug)
-                    .map(|(saved, _)| (std::path::PathBuf::new(), saved))
-            } else {
-                super::super::fork::find_bundled_or_fork(svc, &slug)
-            };
+            retained_core.insert(id.clone());
+            let mut selected = super::super::fork::find_bundled_or_fork(svc, &slug);
+            if removed
+                && selected
+                    .as_ref()
+                    .is_some_and(|(_, saved)| saved.bundled_by_plugin.as_deref() == Some(plugin_id))
+            {
+                selected = super::super::core_apps::find_core_catalog_entry(svc, &slug)
+                    .map(|(saved, _)| (std::path::PathBuf::new(), saved));
+            }
             if let Some((dir, mut saved)) = selected {
                 let paths = super::super::paths::AppsPaths::from_service(svc);
                 super::super::source_override::apply(paths.root(), &mut saved);
@@ -846,7 +851,9 @@ impl WorkspaceAppsRegistry {
                 .active
                 .iter()
                 .filter_map(|(id, entry)| {
-                    if entry.instance.bundled_by_plugin.as_deref() != Some(plugin_id) {
+                    if entry.instance.bundled_by_plugin.as_deref() != Some(plugin_id)
+                        || retained_core.contains(id)
+                    {
                         return None;
                     }
                     let still_bundled = !removed

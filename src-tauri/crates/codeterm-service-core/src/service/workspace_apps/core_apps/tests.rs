@@ -459,7 +459,8 @@ fn reconcile_disk_catalog_removes_stale_core_copies_and_keeps_user_apps() {
 fn core_runtime_materialization_keeps_dependencies_and_reuses_version() {
     let _bundle = install_for_test(CORE_HASHES, &CORE_BUNDLE_ROOT);
     let root = tempfile::tempdir().unwrap();
-    let target = materialize_core_runtime("canvas", root.path()).unwrap();
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let target = materialize_core_runtime(&fixture.service, "canvas", root.path()).unwrap();
     assert_eq!(
         fs::read(target.join("node_modules/runtime/index.js")).unwrap(),
         b"dependency"
@@ -470,9 +471,26 @@ fn core_runtime_materialization_keeps_dependencies_and_reuses_version() {
     assert!(!target.join("canvas").exists());
     fs::write(target.join("sentinel"), b"kept").unwrap();
     assert_eq!(
-        materialize_core_runtime("canvas", root.path()).unwrap(),
+        materialize_core_runtime(&fixture.service, "canvas", root.path()).unwrap(),
         target
     );
     assert_eq!(fs::read(target.join("sentinel")).unwrap(), b"kept");
-    assert!(materialize_core_runtime("missing", root.path()).is_err());
+    assert!(materialize_core_runtime(&fixture.service, "missing", root.path()).is_err());
+}
+
+#[test]
+fn core_runtime_publication_refuses_a_stale_app_root() {
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let temp = tempfile::tempdir().unwrap();
+    let staging = temp.path().join("staging");
+    let target = temp.path().join("target");
+    fs::create_dir(&staging).unwrap();
+    fs::write(staging.join("payload"), "keep").unwrap();
+    let stale_root = temp.path().join("different-root");
+    assert!(matches!(
+        publish_core_runtime(&fixture.service, &stale_root, &staging, &target),
+        Err(WorkspaceAppError::Forbidden(_))
+    ));
+    assert!(staging.join("payload").is_file());
+    assert!(!target.exists());
 }

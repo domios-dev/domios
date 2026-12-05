@@ -108,7 +108,7 @@ impl WorkspaceAppsRegistry {
                 WorkspaceAppSource::Dir { path, .. } => Some(PathBuf::from(path)),
                 WorkspaceAppSource::Backend => Some(saved_dir.to_path_buf()),
                 WorkspaceAppSource::Core { slug, .. } if saved_app.backend.is_some() => Some(
-                    core_apps::materialize_core_runtime(slug, &svc.agent_pad_data_dir)?,
+                    core_apps::materialize_core_runtime(svc, slug, &svc.agent_pad_data_dir)?,
                 ),
                 WorkspaceAppSource::Url { .. }
                 | WorkspaceAppSource::Builtin { .. }

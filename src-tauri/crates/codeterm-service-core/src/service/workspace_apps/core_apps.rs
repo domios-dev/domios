@@ -668,6 +668,7 @@ fn extract_embedded_tree(
 }
 
 pub(super) fn core_launch_source(
+    svc: &ServiceContext,
     slug: String,
     entry: String,
     app_id: &str,
@@ -678,7 +679,7 @@ pub(super) fn core_launch_source(
     let entry = validate_entry(&entry)?;
     let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
     let base = has_backend
-        .then(|| materialize_core_runtime(&slug, data_dir))
+        .then(|| materialize_core_runtime(svc, &slug, data_dir))
         .transpose()?;
     Ok((WorkspaceAppSource::Core { slug, entry }, serve_url, base))
 }
@@ -709,7 +710,14 @@ fn extract_core_runtime(dir: &Dir<'static>, destination: &Path) -> Result<(), Wo
     Ok(())
 }
 
-pub fn materialize_core_runtime(slug: &str, data_dir: &Path) -> Result<PathBuf, WorkspaceAppError> {
+pub fn materialize_core_runtime(
+    svc: &ServiceContext,
+    slug: &str,
+    data_dir: &Path,
+) -> Result<PathBuf, WorkspaceAppError> {
+    let captured_root = super::paths::AppsPaths::from_service(svc)
+        .root()
+        .to_path_buf();
     let descriptor = find_descriptor_by_slug(slug)
         .ok_or_else(|| WorkspaceAppError::NotFound(format!("Core app '{slug}' not found")))?;
     let hash = &descriptor.content_hash;
@@ -737,13 +745,31 @@ pub fn materialize_core_runtime(slug: &str, data_dir: &Path) -> Result<PathBuf, 
             WorkspaceAppError::Internal(format!("create core runtime staging directory: {e}"))
         })?;
     extract_core_runtime(app, staging.path())?;
-    match fs::rename(staging.path(), &target) {
-        Ok(()) => Ok(target),
-        Err(_) if target.is_dir() => Ok(target),
-        Err(e) => Err(WorkspaceAppError::Internal(format!(
-            "publish core runtime: {e}"
-        ))),
-    }
+    publish_core_runtime(svc, &captured_root, staging.path(), &target)
+}
+
+fn publish_core_runtime(
+    svc: &ServiceContext,
+    captured_root: &Path,
+    staging: &Path,
+    target: &Path,
+) -> Result<PathBuf, WorkspaceAppError> {
+    svc.with_app_root_read(|| {
+        let current = super::paths::AppsPaths::from_service(svc);
+        if !super::paths::paths_equal(current.root(), captured_root) {
+            return Err(WorkspaceAppError::Forbidden(
+                "App root changed during runtime staging".into(),
+            ));
+        }
+        match fs::rename(staging, target) {
+            Ok(()) => Ok(target.to_path_buf()),
+            Err(_) if target.is_dir() => Ok(target.to_path_buf()),
+            Err(e) => Err(WorkspaceAppError::Internal(format!(
+                "publish core runtime: {e}"
+            ))),
+        }
+    })
+    .map_err(WorkspaceAppError::Internal)?
 }
 
 pub fn extract_core_app_files(slug: &str, dst_dir: &Path) -> Result<(), WorkspaceAppError> {
