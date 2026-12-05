@@ -26,7 +26,10 @@ pub(crate) async fn status(
             registry.check_cli_updates(&provider, platform)
         } else {
             codeterm_service_core::service::provider_cli::provider_cli_status_with_refresh(
-                &registry, &provider, platform, query.refresh,
+                &registry,
+                &provider,
+                platform,
+                query.refresh,
             )
         }
     })

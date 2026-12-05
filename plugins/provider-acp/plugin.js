@@ -2606,7 +2606,7 @@ function refuseThread(op, state, code, message) {
   return refused(code, message);
 }
 function clientCapabilities(ctx) {
-  return { fs: { readTextFile: ctx.clientBridges?.fsRead === true, writeTextFile: ctx.clientBridges?.fsWrite === true }, terminal: ctx.clientBridges?.terminal === true };
+  return { fs: { readTextFile: ctx.clientBridges?.fsRead === true, writeTextFile: ctx.clientBridges?.fsWrite === true }, terminal: ctx.clientBridges?.terminal === true, session: { compaction: {} } };
 }
 function sessionRequest(ctx, capabilities, method, sessionId, forceStdio = false) {
   const { servers: mcpServers, transport } = selectHostMcpServers(ctx, capabilities, forceStdio);

@@ -1,6 +1,6 @@
 {
   "id": "opencode",
-  "version": "1.14.43",
+  "version": "1.14.44",
   "minCodeterm": "1.24.0",
   "hostApi": 2,
   "capabilities": {

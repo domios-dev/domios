@@ -474,6 +474,7 @@ Continue this tab on another provider through a bounded handoff produced by the 
 - `--profile` — Launch profile declared by the target provider
 - `<provider>`
 - `--reasoning-effort`
+- `--session` — Resume a specific prior session owned by this tab
 - `--tab`
 
 #### `domios agent switch-provider-status`
