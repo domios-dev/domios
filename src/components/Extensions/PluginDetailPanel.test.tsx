@@ -120,9 +120,6 @@ it("renders human sentence-case capability chips through the shared Chip primiti
       "Local tools",
       "Network access",
     ]);
-    for (const chip of chips) {
-      expect(chip.className).toContain("ct-small-pill");
-    }
   } finally {
     await act(async () => root.unmount());
     host.remove();

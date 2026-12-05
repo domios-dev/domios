@@ -414,14 +414,17 @@ describe("file diff cards", () => {
     expect(all(row, "edit-run-diff")).toHaveLength(0);
   });
 
-  it("renders equivalent Claude and Codex diffs identically", async () => {
+  it("renders equivalent Claude and Codex diff data", async () => {
     const claudeHost = await mount(<FileDiffCards event={diffEvent(sharedDiffs("claude"))} />);
     const codexHost = await mount(<FileDiffCards event={diffEvent(sharedDiffs("codex"))} />);
     await expandAll(claudeHost);
     await expandAll(codexHost);
-    const markup = (host: HTMLElement) => host.innerHTML.replace(/\s(?:id|aria-controls)="[^"]*"/g, "");
-    expect(all(claudeHost, "file-diff-line").length).toBe(6);
-    expect(markup(claudeHost)).toBe(markup(codexHost));
+    const semanticDiff = (host: HTMLElement) => ({
+      files: all(host, "chat-edit-run-file").map((row) => row.querySelector("button")?.getAttribute("aria-label")),
+      lines: all(host, "file-diff-line").map((line) => [line.textContent, line.dataset.tone]),
+    });
+    expect(semanticDiff(claudeHost).lines).toHaveLength(6);
+    expect(semanticDiff(claudeHost)).toEqual(semanticDiff(codexHost));
   });
 
   it("skips malformed diff data while the ordinary action and other records stay visible", async () => {

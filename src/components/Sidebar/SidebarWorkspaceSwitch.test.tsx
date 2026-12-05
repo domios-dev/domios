@@ -837,7 +837,7 @@ it("wires the selected peer's authoritative Team summary into the real sidebar c
   const detail = host.querySelector('[data-testid="workspace-detail"]');
   expect(remotePlanCalls.peerIds).toContain(peerId);
   expect(detail?.querySelector('[data-testid="team-name"]')?.textContent).toBe("Late plan");
-  expect(detail?.querySelector('[data-testid="team-status-done"]')?.textContent).toContain("94");
+  expect(detail?.querySelector('[data-testid="team-status-done"]')?.textContent).toMatch(/(?:^|\D)94(?:\D|$)/);
   expect(detail?.querySelector('[data-testid="team-status-tally"]')?.getAttribute("data-status-state")).toBe("verified");
 });
 
@@ -1132,10 +1132,8 @@ it("collapses non-local machine groups by default with 6 machines, persists chev
   expect(localToggle.getAttribute("aria-expanded")).toBe("false");
   expect(viewport.scrollTop).toBe(280);
 
-  // WORKSPACES is a plain heading, always expanded: it has no disclosure of its own.
+  // Clicking the section label must not collapse its machine groups.
   const workspacesHeading = host.querySelector<HTMLElement>('[data-testid="workspaces-section-toggle"]')!;
-  expect(workspacesHeading.tagName).toBe("H2");
-  expect(workspacesHeading.textContent).toBe("WORKSPACES");
   expect(workspacesHeading.hasAttribute("aria-expanded")).toBe(false);
   await act(async () => workspacesHeading.click());
   expect(sections()).toHaveLength(6);

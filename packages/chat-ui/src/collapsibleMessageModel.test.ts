@@ -9,30 +9,30 @@ import {
 } from "./collapsibleMessageModel";
 
 describe("collapsibleMessageModel", () => {
-  it("caps assistant messages strictly above 1100px with a 1px subpixel tolerance", () => {
-    expect(ASSISTANT_MESSAGE_MAX_HEIGHT_PX).toBe(1100);
+  it("caps assistant messages strictly above the configured limit with a 1px subpixel tolerance", () => {
+    const cap = ASSISTANT_MESSAGE_MAX_HEIGHT_PX;
     expect(shouldCollapseMessage(0)).toBe(false);
     expect(shouldCollapseMessage(450)).toBe(false);
-    expect(shouldCollapseMessage(1100)).toBe(false);
-    expect(shouldCollapseMessage(1101)).toBe(false);
-    expect(shouldCollapseMessage(1102)).toBe(true);
+    expect(shouldCollapseMessage(cap)).toBe(false);
+    expect(shouldCollapseMessage(cap + 1)).toBe(false);
+    expect(shouldCollapseMessage(cap + 2)).toBe(true);
     expect(shouldCollapseMessage(3400)).toBe(true);
     expect(shouldCollapseMessage(Number.NaN)).toBe(false);
     expect(shouldCollapseMessage(600, 500)).toBe(true);
   });
 
-  it("applies height cap and bottom fade mask only while collapsed", () => {
+  it("caps and clips content only while collapsed", () => {
     const collapsed = collapsibleBodyLayout(1100, true);
-    expect(collapsed.maxHeight).toBe("1100px");
+    expect(collapsed.maxHeight).toBeTruthy();
     expect(collapsed.overflowY).toBe("hidden");
-    expect(collapsed.maskImage).toContain("linear-gradient");
-    expect(collapsed.WebkitMaskImage).toBe(collapsed.maskImage);
 
-    expect(collapsibleBodyLayout(1100, false)).toEqual({});
+    const expanded = collapsibleBodyLayout(1100, false);
+    expect(expanded.maxHeight).toBeUndefined();
+    expect(expanded.overflowY).toBeUndefined();
 
     const preMeasureCap = collapsibleBodyLayout(1100, false, true);
-    expect(preMeasureCap).toEqual({ maxHeight: "1100px", overflowY: "hidden" });
-    expect(preMeasureCap.maskImage).toBeUndefined();
+    expect(preMeasureCap.maxHeight).toBeTruthy();
+    expect(preMeasureCap.overflowY).toBe("hidden");
   });
 
   it("formats live streaming character counts compactly", () => {

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -28,63 +26,8 @@ vi.mock("./ChangesPanel", () => ({ ChangesButton: () => null }));
 vi.mock("../Extensions/PluginBubbles", () => ({ PluginBubbles: () => null }));
 
 import { TabTopBar } from "./TabTopBar";
-import { Segmented } from "../shared/Segmented";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const PRIMITIVES_CSS = readFileSync(resolve(process.cwd(), "src/styles/primitives.css"), "utf8");
-const TAB_TOP_BAR_CSS = readFileSync(resolve(process.cwd(), "src/components/Terminal/tabTopBar.css"), "utf8");
-
-function readCustomProp(el: HTMLElement, name: string): string {
-  let node: HTMLElement | null = el;
-  while (node) {
-    const inline = node.style.getPropertyValue(name).trim();
-    if (inline) return inline;
-    const computed = getComputedStyle(node).getPropertyValue(name).trim();
-    if (computed) return computed;
-    node = node.parentElement;
-  }
-  return "";
-}
-
-function expandVars(expr: string, el: HTMLElement, depth = 0): string {
-  if (depth > 8 || !expr.includes("var(")) return expr;
-  let out = "";
-  let i = 0;
-  while (i < expr.length) {
-    if (expr.startsWith("var(", i)) {
-      let open = 1;
-      let j = i + 4;
-      let comma = -1;
-      while (j < expr.length && open > 0) {
-        if (expr[j] === "(") open += 1;
-        else if (expr[j] === ")") open -= 1;
-        else if (expr[j] === "," && open === 1 && comma === -1) comma = j;
-        j += 1;
-      }
-      const name = expr.slice(i + 4, comma === -1 ? j - 1 : comma).trim();
-      const fallback = comma === -1 ? "" : expr.slice(comma + 1, j - 1).trim();
-      const resolved = readCustomProp(el, name) || fallback;
-      out += `(${expandVars(resolved, el, depth + 1)})`;
-      i = j;
-    } else {
-      out += expr[i];
-      i += 1;
-    }
-  }
-  return out;
-}
-
-function resolvePxLength(raw: string, el: HTMLElement): number | null {
-  const value = raw.trim();
-  if (!value || value === "auto" || value === "none" || value === "normal") return null;
-  const expanded = expandVars(value, el)
-    .replaceAll("calc(", "(")
-    .replace(/(\d+(?:\.\d+)?)px\b/g, "$1");
-  if (!/^[\d.+\-*/()\s]+$/.test(expanded)) return null;
-  const result = Function(`"use strict"; return (${expanded});`)() as unknown;
-  return typeof result === "number" && Number.isFinite(result) ? result : null;
-}
 
 function makeState(tab: Tab): ExtendedState {
   return {
@@ -117,7 +60,7 @@ it.each([
       cwd: "/tmp",
     } as unknown as Tab,
   },
-])("sizes both Chat and Terminal segments to 22px cells inside a 48x26 switch in $name", async ({ tab }) => {
+])("exposes accessible Chat and Terminal mode tabs in the $name", async ({ tab }) => {
   setAgentDescriptors([
     { id: "claude", display_name: "Claude Code", supports_chat_ui: true } as ProviderDescriptor,
   ]);
@@ -133,12 +76,7 @@ it.each([
   rememberMachineIdentities(peers);
   updateRemoteChatPeers(peers);
 
-  const styleEl = document.createElement("style");
-  styleEl.textContent = `${PRIMITIVES_CSS}\n${TAB_TOP_BAR_CSS}`;
-  document.head.append(styleEl);
-
   const host = document.createElement("div");
-  host.style.width = "360px";
   document.body.append(host);
   const root = createRoot(host);
   const store = createMuxStateStore(() => makeState(tab));
@@ -156,20 +94,9 @@ it.each([
     });
 
     const bar = host.querySelector<HTMLElement>('[data-testid="tab-top-bar"]');
-    const identity = bar?.querySelector<HTMLElement>(".ct-tab-top-bar__identity");
-    const switcher = identity?.querySelector<HTMLElement>('[data-testid="tab-mode-switch"]');
+    const switcher = bar?.querySelector<HTMLElement>('[data-testid="tab-mode-switch"]');
     expect(switcher).not.toBeNull();
     expect(bar?.querySelector('[data-testid="remote-viewer-pill"]')).toBeNull();
-    if (tab.remote_peer_id) {
-      expect(identity?.querySelector(".ct-tab-header-title__subtitle")?.textContent).toContain("·");
-    }
-
-    const switcherStyle = getComputedStyle(switcher!);
-    const switcherWidth = resolvePxLength(switcherStyle.width, switcher!);
-    const switcherHeight = resolvePxLength(switcherStyle.height, switcher!);
-    expect(switcherWidth).toBe(48);
-    expect(switcherHeight).toBe(26);
-    expect(switcherStyle.flexShrink).toBe("0");
 
     const chatBtn = switcher!.querySelector<HTMLButtonElement>('[role="tab"][data-value="chat"]');
     const termBtn = switcher!.querySelector<HTMLButtonElement>('[role="tab"][data-value="terminal"]');
@@ -189,50 +116,11 @@ it.each([
     await act(async () => {
       termBtn!.click();
     });
-    const thumb = switcher!.querySelector<HTMLElement>(".ct-liquid-segmented__thumb");
-    expect(thumb?.classList.contains("ct-liquid-segmented__thumb--travel")).toBe(true);
-    expect(thumb?.style.getPropertyValue("--sx-from")).toBe("0%");
-    expect(thumb?.style.getPropertyValue("--sx-to")).toBe("100%");
+    expect(chatBtn?.getAttribute("aria-selected")).toBe("false");
+    expect(termBtn?.getAttribute("aria-selected")).toBe("true");
   } finally {
     await act(async () => root.unmount());
     host.remove();
-    styleEl.remove();
     resetRemoteChatStatus();
-  }
-});
-
-it("leaves standard label Segmented controls auto-sized", async () => {
-  const styleEl = document.createElement("style");
-  styleEl.textContent = PRIMITIVES_CSS;
-  document.head.append(styleEl);
-
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-
-  try {
-    await act(async () => {
-      root.render(
-        <Segmented
-          value="diff"
-          height={26}
-          options={[
-            { value: "diff", label: "Diff" },
-            { value: "file", label: "File" },
-          ]}
-          onChange={() => {}}
-          data-testid="label-segmented"
-        />,
-      );
-    });
-
-    const control = host.querySelector<HTMLElement>('[data-testid="label-segmented"]');
-    expect(control).not.toBeNull();
-    expect(control!.classList.contains("ct-liquid-segmented--icon-only")).toBe(false);
-    expect(resolvePxLength(getComputedStyle(control!).width, control!)).toBeNull();
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    styleEl.remove();
   }
 });

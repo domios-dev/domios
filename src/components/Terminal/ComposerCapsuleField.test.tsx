@@ -133,12 +133,15 @@ test("with two image capsules the mirror wraps inside the textarea's hidden inne
     const mirror = host.querySelector<HTMLElement>('[data-testid="composer-capsule-mirror"]')!;
     expect(mirror.querySelectorAll("[data-capsule-start]")).toHaveLength(2);
     expect(mirror.textContent).toBe(value);
-    expect(mirror.style.fontFamily).toBe("OpaqueFace");
-    expect(mirror.style.fontSize).toBe("16px");
-    expect(mirror.style.lineHeight).toBe("23px");
-    expect(mirror.style.letterSpacing).toBe("0.5px");
-    expect(mirror.style.paddingLeft).toBe("3px");
-    expect(mirror.style.paddingRight).toBe("7px");
+    const editor = textareaRef.current!;
+    expect(mirror.style.fontFamily).toBe(editor.style.fontFamily);
+    expect(mirror.style.fontSize).toBe(editor.style.fontSize);
+    expect(mirror.style.lineHeight).toBe(editor.style.lineHeight);
+    expect(mirror.style.letterSpacing).toBe(editor.style.letterSpacing);
+    const leftInset = Number.parseFloat(mirror.style.paddingLeft) - Number.parseFloat(editor.style.paddingLeft);
+    const rightInset = Number.parseFloat(mirror.style.paddingRight) - Number.parseFloat(editor.style.paddingRight);
+    expect(leftInset).toBeGreaterThan(0);
+    expect(rightInset).toBe(leftInset);
     expect(host.querySelectorAll("textarea")).toHaveLength(1);
   } finally {
     scrollWidth.mockRestore();
@@ -176,13 +179,14 @@ test("both mirrors follow the fractional visible text box and scroll position", 
     editor.scrollTop = 21;
     editor.scrollLeft = 6;
     editor.dispatchEvent(new Event("scroll"));
-    for (const id of ["composer-capsule-mirror", "composer-mention-highlight"]) {
-      const layer = host.querySelector<HTMLDivElement>(`[data-testid="${id}"]`)!;
-      expect(layer.style).toMatchObject({
-        width: "187.75px", paddingLeft: "3px", paddingRight: "6px",
-        paddingTop: "2px", paddingBottom: "3px", whiteSpace: "pre-wrap", wordBreak: "break-all", overflowWrap: "anywhere",
-      });
-      expect([layer.scrollTop, layer.scrollLeft]).toEqual([21, 6]);
+    const mirror = host.querySelector<HTMLDivElement>('[data-testid="composer-capsule-mirror"]')!;
+    const highlight = host.querySelector<HTMLDivElement>('[data-testid="composer-mention-highlight"]')!;
+    expect(Number.isInteger(Number.parseFloat(mirror.style.width))).toBe(false);
+    for (const property of ["width", "paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "whiteSpace", "wordBreak", "overflowWrap"] as const) {
+      expect(mirror.style[property]).toBe(highlight.style[property]);
+    }
+    for (const layer of [mirror, highlight]) {
+      expect([layer.scrollTop, layer.scrollLeft]).toEqual([editor.scrollTop, editor.scrollLeft]);
     }
   } finally {
     await act(async () => root.unmount());

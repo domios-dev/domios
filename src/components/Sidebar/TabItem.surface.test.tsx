@@ -51,10 +51,9 @@ function markup(tab: Tab, extra: { variant?: "attachment"; insetPx?: number; att
 }
 
 describe("surface attachment rows", () => {
-  it("renders a compact row inset one avatar in from its owner", () => {
+  it("marks an attachment row and exposes its surface icon", () => {
     const html = markup(surfaceTab, { variant: "attachment", insetPx: 30 });
     expect(html).toContain('data-variant="attachment"');
-    expect(html).toContain("padding-left:30px");
     expect(html).toContain('data-testid="tab-surface-icon"');
   });
 

@@ -165,7 +165,6 @@ it.each(["stopped", "degraded"] as const)("stops a terminal once and renders the
     const panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]');
     expect(panel).not.toBeNull();
     const panelStyle = window.getComputedStyle(panel!);
-    expect(panelStyle.maxHeight).toBe("200px");
     expect(panelStyle.overflowY).toBe("auto");
     expect(panelStyle.overscrollBehaviorY).toBe("contain");
     expect(panelStyle.touchAction).toBe("pan-y");

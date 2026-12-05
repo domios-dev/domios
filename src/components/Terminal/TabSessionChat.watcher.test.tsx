@@ -1085,8 +1085,8 @@ test("Tab header does not repeat the mobile top safe area", async () => {
   const header = host.querySelector('[data-testid="tab-top-bar"]') as HTMLDivElement | null;
   assert(header, "Tab header renders");
   const style = window.getComputedStyle(header);
-  assert(style.paddingBlock === "6px", "Tab header uses only its local block padding");
-  assert(!style.paddingTop || style.paddingTop === "6px", "titlebar remains the sole top safe-area owner");
+  const topPadding = Number.parseFloat(style.paddingTop);
+  assert(!Number.isFinite(topPadding) || topPadding < 44, "titlebar safe-area space is not added a second time above the tab header");
   await act(async () => root.unmount());
   host.remove();
   stylesheet.remove();

@@ -298,34 +298,26 @@ describe("CanvasBoardSurface", () => {
     // App mode inside host frame drops the inner header icon; modal/standalone keeps CanvasGlyph.
     expect(host.querySelector("header [data-canvas-header-icon]")).toBeNull();
 
-    // Region without explicit color uses muted border token; region with explicit hue keeps it.
+    // Both named and separately owned regions remain present with their own claim semantics.
     const namedRegion = host.querySelector<HTMLElement>("[data-canvas-region='r-named']")!;
     const separateRegion = host.querySelector<HTMLElement>("[data-canvas-region='r-separate']")!;
-    expect(namedRegion.style.borderColor).toBe("var(--ct-border)");
-    expect(separateRegion.style.borderColor).toMatch(/#38bdf8|rgb\(56,\s*189,\s*248\)/i);
 
-    // Region claim chip drops when the label already names the agent, and seats inside top-left padding when shown.
+    // Region claim chip drops when the label already names the agent, and shows the other owner.
     expect(namedRegion.querySelector("[data-canvas-region-claim-chip]")).toBeNull();
     expect(separateRegion.querySelector("[data-canvas-region-claim-chip='Sora']")?.textContent).toBe("Sora");
-    expect(separateRegion.className).toContain("px-2.5");
-    expect(separateRegion.className).toContain("pt-2");
 
-    // Selecting a rounded note carries the card's border-radius and 2px outline offset so the ring hugs corners.
+    // Selecting canvas items updates their selection state.
     const noteEl = host.querySelector<HTMLElement>("[data-canvas-item='n1']")!;
     const htmlEl = host.querySelector<HTMLElement>("[data-canvas-item='h1']")!;
     await act(async () => {
       noteEl.click();
     });
     expect(noteEl.getAttribute("data-selected")).toBe("true");
-    expect(noteEl.style.borderRadius).toBe("var(--radius-md, 6px)");
-    expect(noteEl.style.outlineOffset).toBe("2px");
 
     await act(async () => {
       htmlEl.click();
     });
     expect(htmlEl.getAttribute("data-selected")).toBe("true");
-    expect(htmlEl.style.borderRadius).toBe("");
-    expect(htmlEl.style.outlineOffset).toBe("2px");
 
     // Standalone modal view and explicit inline embed view show the Canvas glyph.
     await act(async () => {

@@ -79,10 +79,6 @@ async function click(element: Element | null | undefined) {
   await act(async () => (element as HTMLElement).click());
 }
 
-function neutralMarkup(host: HTMLElement): string {
-  return host.innerHTML.replace(/\s(?:id|aria-controls)="[^"]*"/g, "");
-}
-
 function all(scope: ParentNode, testId: string): HTMLElement[] {
   return [...scope.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)];
 }
@@ -283,10 +279,22 @@ describe("sub-agent activity card", () => {
     expect(event.stream?.members.map((member) => [member.detail, member.result])).toEqual([["npm test --exact", "12 passed"], ["git status --exact", "clean"]]);
   });
 
-  it("renders equivalent normalized Claude and Codex agent records identically", async () => {
+  it("renders equivalent normalized Claude and Codex agent data", async () => {
     const records = tree.slice(1);
     const claude = await render(records.map((message) => ({ ...message, provider: "claude", sourceSessionId: CLAUDE })));
     const codex = await render(records.map((message) => ({ ...message, provider: "codex", sourceSessionId: CODEX })));
-    expect(neutralMarkup(claude)).toBe(neutralMarkup(codex));
+    const semanticContent = (host: HTMLElement) => ({
+      text: host.textContent,
+      agents: all(host, "chat-agent-row").map((row) => [
+        row.querySelector('[data-testid="chat-agent-name"]')?.textContent,
+        row.querySelector('[data-testid="chat-agent-path"]')?.textContent,
+        row.dataset.agentState,
+      ]),
+      messages: all(host, "chat-agent-message").map((row) => [
+        row.querySelector('[data-testid="chat-agent-message-from"]')?.textContent,
+        row.querySelector('[data-testid="chat-agent-message-to"]')?.textContent,
+      ]),
+    });
+    expect(semanticContent(claude)).toEqual(semanticContent(codex));
   });
 });

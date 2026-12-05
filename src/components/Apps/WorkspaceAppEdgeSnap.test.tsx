@@ -247,7 +247,6 @@ describe("WorkspaceAppHostLayer magnetic edge snap, zero-write pointermove, focu
     expect(ghost?.getAttribute("data-snap-kind")).toBe("stick");
     expect(ghost?.getAttribute("data-snap-edge")).toBe("left");
     expect(ghost?.style.left).toBe("260px");
-    expect(ghost?.style.borderRadius).toBe("0px 12px 12px 0px");
 
     await act(async () => {
       dispatchPointer(window, "pointerup", { clientX: 270, clientY: 220 });

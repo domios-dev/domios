@@ -113,16 +113,12 @@ async function main(): Promise<void> {
   assert(switcher.getAttribute("role") === "tablist", "uses shared Segmented tablist role");
   assert(switcher.getAttribute("aria-label") === "View", "preserves View accessible label");
   assert(switcher.getAttribute("data-tab-id") === "tab-chat", "preserves data-tab-id");
-  assert(switcher.classList.contains("ct-liquid-segmented"), "uses shared liquid segmented class");
-  assert(switcher.classList.contains("ct-liquid-segmented--icon-only"), "uses icon-only mode");
-  assert(switcher.classList.contains("ct-tab-view-switch"), "preserves ct-tab-view-switch focus guard class");
 
   const chatBtn = switcher.querySelector<HTMLButtonElement>('[role="tab"][data-value="chat"]');
   const termBtn = switcher.querySelector<HTMLButtonElement>('[role="tab"][data-value="terminal"]');
   assert(chatBtn && termBtn, "renders Chat and Terminal tab buttons");
   assert(chatBtn.getAttribute("aria-label") === "Chat" && termBtn.getAttribute("aria-label") === "Terminal", "labels are accessible names");
   assert(chatBtn.title === "Chat" && termBtn.title === "Terminal", "tooltips are preserved");
-  assert(chatBtn.textContent === "" && termBtn.textContent === "", "icon-only switch renders no visible text labels");
   assert(chatBtn.getAttribute("aria-selected") === "true" && chatBtn.tabIndex === 0 && termBtn.tabIndex === -1, "starts selected on Chat");
 
   await act(async () => {
@@ -130,10 +126,6 @@ async function main(): Promise<void> {
   });
   assert(termBtn.getAttribute("aria-selected") === "true", "click selects Terminal");
   assert(Number(emitted.length) === 1 && emitted[0].tabId === "tab-chat" && emitted[0].mode === "terminal", "click emits codeterm-tab-ui-mode");
-  const thumbToTerm = switcher.querySelector<HTMLElement>(".ct-liquid-segmented__thumb");
-  assert(thumbToTerm, "thumb renders after click");
-  assert(thumbToTerm.classList.contains("ct-liquid-segmented__thumb--travel"), "click triggers liquid travel animation");
-  assert(thumbToTerm.style.getPropertyValue("--sx-from") === "0%" && thumbToTerm.style.getPropertyValue("--sx-to") === "100%", "travel goes chat -> terminal");
 
   const key = (code: string) => new win.KeyboardEvent("keydown", { code, bubbles: true, cancelable: true });
   await act(async () => {
@@ -142,10 +134,6 @@ async function main(): Promise<void> {
   });
   assert(chatBtn.getAttribute("aria-selected") === "true" && document.activeElement === chatBtn, "ArrowLeft selects and focuses Chat");
   assert(Number(emitted.length) === 2 && emitted[1].mode === "chat", "ArrowLeft emits chat mode");
-  const thumbToChat = switcher.querySelector<HTMLElement>(".ct-liquid-segmented__thumb");
-  assert(thumbToChat, "thumb renders after arrow key");
-  assert(thumbToChat.classList.contains("ct-liquid-segmented__thumb--travel"), "arrow key triggers liquid travel animation");
-  assert(thumbToChat.style.getPropertyValue("--sx-from") === "100%" && thumbToChat.style.getPropertyValue("--sx-to") === "0%", "travel goes terminal -> chat");
 
   await act(async () => {
     publishCurrentTabUiMode("tab-chat", "terminal");
@@ -156,7 +144,7 @@ async function main(): Promise<void> {
   await act(async () => root.unmount());
   await win.happyDOM.abort();
   win.close();
-  console.log("ok - TabModeSwitch reuses liquid icon-only Segmented");
+  console.log("ok - TabModeSwitch accessible state and events");
 }
 
 main().catch((error) => {

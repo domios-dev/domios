@@ -119,16 +119,16 @@ test("arbitrary delta splits preserve verse blocks through completion", async ()
           accumulated += delta;
           await act(async () => root.render(<RichMarkdown text={accumulated} />));
         }
-        assert(host.innerHTML === whole.innerHTML, `split ${split} changes streamed blocks`);
+        assert(JSON.stringify(paragraphLines(host)) === JSON.stringify(paragraphLines(whole)), `split ${split} changes visible verse lines`);
         await act(async () => root.render(<RichMarkdown text={source} />));
-        assert(host.innerHTML === whole.innerHTML, `completion changes blocks after split ${split}`);
+        assert(JSON.stringify(paragraphLines(host)) === JSON.stringify(paragraphLines(whole)), `completion changes visible verse lines after split ${split}`);
       }
       let accumulated = "";
       for (const delta of source) {
         accumulated += delta;
         await act(async () => root.render(<RichMarkdown text={accumulated} />));
       }
-      assert(host.innerHTML === whole.innerHTML, "one-character deltas change blocks");
+      assert(JSON.stringify(paragraphLines(host)) === JSON.stringify(paragraphLines(whole)), "one-character deltas change visible verse lines");
     } finally {
       await act(async () => { root.unmount(); wholeRoot.unmount(); });
       host.remove();

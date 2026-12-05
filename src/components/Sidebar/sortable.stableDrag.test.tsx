@@ -32,8 +32,8 @@ it("draws a separate inert preview without duplicating live row identities", asy
     // The overlay is always portaled to document.body, outside the render host.
     expect(host.querySelector('[aria-hidden="true"]')).toBeNull();
     const preview = document.body.querySelector('[aria-hidden="true"]');
-    expect(preview?.textContent).toContain("Owner");
-    expect(preview?.textContent).toContain("Browser");
+    expect(new Set(Array.from(preview?.querySelectorAll("button") ?? []).map((button) => button.textContent?.trim())))
+      .toEqual(new Set(["Owner", "Browser"]));
     expect(preview?.hasAttribute("inert")).toBe(true);
     expect(preview?.querySelector("[id], [data-dnd-id], [data-dnd-group]")).toBeNull();
     expect(source.querySelector("#own-row")).not.toBeNull();

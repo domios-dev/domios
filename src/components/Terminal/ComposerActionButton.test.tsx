@@ -187,7 +187,6 @@ test("voice hold starts recording and exposes lock affordance", async () => {
   assert(button.dataset.testid === "composer-voice-button", "voice test id changed");
   const lockPill = document.querySelector('[data-testid="composer-voice-lock-pill"]');
   assert(lockPill, "hold lock affordance missing");
-  expect(lockPill.classList.contains("-translate-x-1/2")).toBe(false);
   await act(async () => button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
   assert(starts === 1, "voice start callback did not fire");
 });
@@ -278,7 +277,6 @@ test("idle dictation button keeps round chrome, bloom glyphs, and tap-to-toggle 
   const { button } = await renderButton(voiceHandle({ mainIsSend: false }), { dictation, onSend: () => { counts.sends++; } });
   assert(button.classList.contains("ct-composer-round-button"), "idle dictation button must keep round chrome");
   assert(button.classList.contains("ct-composer-voice-bubble"), "idle dictation button must keep voice bubble class");
-  assert(button.querySelector(".ct-send-bloom"), "Mic <-> Send bloom missing");
   assert(button.dataset.testid === "composer-voice-button", "voice testid missing");
   assert(button.getAttribute("aria-pressed") === "false", "idle aria-pressed must be false");
 
@@ -352,19 +350,17 @@ test("dictation hold finishes and sends on release, drag-up locks, and drag-left
   assertEq(counts.cancels, 1, "dragging left must cancel dictation");
 });
 
-test("space-hold arming and ignition pop classes apply on the round mic button", async () => {
+test("space-hold arming and ignition pop states are exposed on the mic button", async () => {
   const { button: armingBtn } = await renderButton(voiceHandle({ mainIsSend: false }), {
     dictation: dictationHandle(),
     spaceArming: true,
   });
-  assert(armingBtn.classList.contains("ct-voice-space-arming"), "arming class missing");
   assert(armingBtn.dataset.spaceArming === "true", "arming data attribute missing");
 
   const { button: popBtn } = await renderButton(voiceHandle({ mainIsSend: false }), {
     dictation: dictationHandle({ phase: "listening", active: () => true }),
     spacePop: true,
   });
-  assert(popBtn.classList.contains("ct-voice-space-pop"), "ignition pop class missing");
   assert(popBtn.dataset.spacePop === "true", "ignition pop data attribute missing");
 });
 

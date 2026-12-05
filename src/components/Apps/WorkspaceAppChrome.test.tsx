@@ -201,13 +201,13 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
         .filter((id) => id !== "workspace-app-bind-trigger");
       expect(host.querySelector('[data-testid="workspace-app-refresh-btn"]')?.getAttribute("aria-label")).toBe(`Refresh ${app.title}`);
       if (mode === "docked") {
-        expect(new Set(rightButtons)).toEqual(new Set([
+        expect(rightButtons.sort()).toEqual([
           "workspace-app-refresh-btn",
           "workspace-app-ask-btn",
           "workspace-app-float-btn",
           "workspace-app-hide-btn",
           "workspace-app-more-trigger",
-        ]));
+        ].sort());
         await act(async () => {
           dispatchPointer(
             host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-more-trigger"]')!,
@@ -225,13 +225,13 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
           );
         });
       } else if (mode === "floating") {
-        expect(new Set(rightButtons)).toEqual(new Set([
+        expect(rightButtons.sort()).toEqual([
           "workspace-app-refresh-btn",
           "workspace-app-ask-btn",
           "workspace-app-dock-btn",
           "workspace-app-full-btn",
           "workspace-app-more-trigger",
-        ]));
+        ].sort());
         const floatingDockBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-dock-btn"]');
         const floatingExpandBtn = host.querySelector<HTMLButtonElement>('[data-testid="workspace-app-full-btn"]');
         expect(floatingDockBtn?.getAttribute("aria-label")).toBe("Dock right");
@@ -240,12 +240,12 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
         expect(floatingExpandBtn?.getAttribute("title")).toBe("Open as tab");
         expect(header.querySelector('[data-testid="workspace-app-bind-trigger"]')).not.toBeNull();
       } else {
-        expect(new Set(rightButtons)).toEqual(new Set([
+        expect(rightButtons.sort()).toEqual([
           "workspace-app-refresh-btn",
           "workspace-app-ask-btn",
           "workspace-app-redock-btn",
           "workspace-app-more-trigger",
-        ]));
+        ].sort());
       }
     }
 
