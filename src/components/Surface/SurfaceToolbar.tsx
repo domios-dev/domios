@@ -1,4 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
+import { UserRound } from "lucide-react";
+import { DropdownSelect } from "../shared/DropdownMenu";
 import type { ResolvedToolbarItem } from "./surfaceChromeModel";
 import { surfaceIcon } from "./surfaceIcons";
 
@@ -69,19 +71,11 @@ export function SurfaceToolbar({ label, items, visible = true, onButton, onToggl
           case "input":
             return <ToolbarInput key={item.id} item={item} onSubmit={(value) => onSubmit(item.id, value)} />;
           case "select":
-            return (
-              <select
-                key={item.id}
-                className="ct-surface-pill ct-surface-select ct-liquid-interactive"
-                aria-label={item.label}
-                title={item.label}
-                disabled={item.disabled}
-                value={item.value}
-                onChange={(event) => onSelect(item.id, event.target.value)}
-              >
-                {item.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select>
-            );
+            return <div key={item.id} className="ct-surface-profile-slot">
+              <DropdownSelect className="ct-surface-profile" aria-label={item.label}
+                leading={<UserRound size={14} aria-hidden="true" />} disabled={item.disabled} value={item.value}
+                options={item.options} onChange={(value) => onSelect(item.id, value)} />
+            </div>;
           case "toggle":
             return (
               <button

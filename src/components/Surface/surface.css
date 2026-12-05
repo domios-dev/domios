@@ -1,6 +1,7 @@
 @import "../shared/areaAsk/areaAsk.css";
 
 .ct-surface {
+  container: surface / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -78,7 +79,7 @@
 
 .ct-surface-address {
   flex: 1;
-  min-width: 120px;
+  min-width: 3rem;
   margin: 0 6px;
   padding: 0 12px;
   font-size: 13px;
@@ -90,11 +91,34 @@
   box-shadow: 0 0 0 2px var(--ct-border-focus);
 }
 
-.ct-surface-select {
-  max-width: calc(100% - 4px);
-  margin-left: 4px;
-  padding: 0 10px;
-  cursor: pointer;
+.ct-surface-profile-slot {
+  min-width: 0;
+  flex: 0 0 min(9rem, 27%);
+}
+
+.ct-surface-profile {
+  min-height: 28px;
+  gap: 5px;
+  padding: 0 8px;
+}
+
+@container surface (max-width: 480px) {
+  .ct-surface-profile-slot { flex-basis: 2.5rem; }
+  .ct-surface-profile > span { display: none; }
+  .ct-surface-profile { justify-content: center; padding-inline: 4px; }
+  .ct-surface-address { margin-inline: 2px; padding-inline: 8px; }
+}
+
+.ct-surface-control-badge.ct-btn {
+  position: absolute;
+  inset: 8px 8px auto auto;
+  z-index: 4;
+  gap: 6px;
+  border-color: var(--ct-border);
+  border-radius: 999px;
+  background: var(--ct-surface);
+  box-shadow: var(--ct-shadow-sm);
+  font-size: 11px;
 }
 
 .ct-surface-take {

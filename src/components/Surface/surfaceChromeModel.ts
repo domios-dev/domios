@@ -94,7 +94,7 @@ export interface Invocation {
   args: Record<string, unknown>;
 }
 
-export const CHROME_ITEM = { pick: "pick", snip: "snip", copy: "copy-selection", paste: "paste-text", openExternal: "open-external", takeControl: "take-control" } as const;
+export const CHROME_ITEM = { pick: "pick", snip: "snip", openExternal: "open-external", takeControl: "take-control" } as const;
 
 export const CLEAN_PROFILE = "clean";
 const ATTACHED_PROFILE = "attached";
@@ -139,7 +139,7 @@ export function profileOptions(state: SurfaceState): { options: SelectOption[]; 
   const names = (state.profiles ?? []).filter((name) => name && name !== CLEAN_PROFILE);
   const options = [
     { value: CLEAN_PROFILE, label: "Clean profile" },
-    ...names.map((name) => ({ value: name, label: `Profile: ${name}` })),
+    ...names.map((name) => ({ value: name, label: name })),
     { value: NEW_PROFILE_OPTION, label: "+ New profile…" },
     ...(names.length ? [{ value: DELETE_PROFILE_OPTION, label: "Delete profile…" }] : []),
   ];
@@ -201,10 +201,6 @@ export function resolveToolbar(spec: SurfaceChromeSpec, context: ToolbarContext)
   }
   if (external) navigation.push(external);
   const chrome: ResolvedToolbarItem[] = [];
-  if (spec.clipboard) {
-    chrome.push({ id: CHROME_ITEM.copy, kind: "button", label: "Copy selected text", icon: "copy", disabled: !context.interactive });
-    chrome.push({ id: CHROME_ITEM.paste, kind: "button", label: "Paste text", icon: "clipboard-paste", disabled: !context.interactive });
-  }
   if (spec.pointAndAsk) chrome.push({ id: CHROME_ITEM.pick, kind: "toggle", label: "Pick element", icon: "crosshair", pressed: context.picking, disabled: false });
   if (spec.snip) chrome.push({ id: CHROME_ITEM.snip, kind: "toggle", label: "Snip and ask", icon: "camera", pressed: context.snipping ?? false, disabled: context.busy?.has(CHROME_ITEM.snip) ?? false });
   const takeControl: ResolvedToolbarItem[] = spec.takeControl

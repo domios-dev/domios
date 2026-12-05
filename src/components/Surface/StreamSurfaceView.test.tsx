@@ -17,8 +17,6 @@ import {
   blockedNotice,
   grabSendArgs,
   needsHumanNotice,
-  NEW_PROFILE_OPTION,
-  DELETE_PROFILE_OPTION,
   profileSwitchedNotice,
   SNIP_DIALOG_LABEL,
   surfaceLabel,
@@ -143,7 +141,7 @@ suite.test("copy reads remote selection and paste sends local clipboard text onc
   await unmount();
 });
 
-suite.test("toolbar Copy, Cyrillic Ctrl+C, chrome-focused Ctrl+C and tab copy shortcut all write the selection", async () => {
+suite.test("Cyrillic Ctrl+C, chrome-focused Ctrl+C and tab copy shortcut all write the selection", async () => {
   const copied: string[] = [];
   const { fake, region, unmount } = await mount({
     surfaceTabId: SURFACE_TAB,
@@ -154,8 +152,7 @@ suite.test("toolbar Copy, Cyrillic Ctrl+C, chrome-focused Ctrl+C and tab copy sh
   fake.respond("selection.copy", () => ({ text: "selected text" }));
   await beginControl(fake, region());
 
-  await act(async () => getByRole(region(), "button", "Copy selected text").click());
-  await flushAsync();
+  assert.equal(queryByRole(region(), "button", "Copy selected text"), null);
   const canvas = getByRole(region(), "application");
   await act(async () => canvas.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "с", code: "KeyC", ctrlKey: true })));
   await flushAsync();
@@ -165,7 +162,7 @@ suite.test("toolbar Copy, Cyrillic Ctrl+C, chrome-focused Ctrl+C and tab copy sh
   assert.equal(copyFromTab(SURFACE_TAB), true);
   await flushAsync();
 
-  assert.deepEqual(copied, ["selected text", "selected text", "selected text", "selected text"]);
+  assert.deepEqual(copied, ["selected text", "selected text", "selected text"]);
   assert.equal(raisedNotices.length, 0);
   await unmount();
   surfaceControlStore.set(SURFACE_TAB, false);
@@ -197,7 +194,8 @@ suite.test("copy starts ClipboardItem write synchronously before selection.copy 
     await act(async () => fake.emitState(state));
     fake.respond("selection.copy", () => new Promise<{ text: string }>((resolve) => { finishCopy = resolve; }));
     await beginControl(fake, region());
-    await act(async () => getByRole(region(), "button", "Copy selected text").click());
+    const copyShortcut = () => getByRole(region(), "application").dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "c", code: "KeyC", ctrlKey: true }));
+    await act(async () => { copyShortcut(); });
     assert.equal(writtenItems.length, 1, "ClipboardItem write starts synchronously inside the user gesture");
     const blobPromise = (writtenItems[0]![0] as FakeClipboardItem).items["text/plain"] as Promise<Blob>;
     finishCopy!({ text: "async selection" });
@@ -224,14 +222,14 @@ suite.test("copy starts ClipboardItem write synchronously before selection.copy 
       return true;
     };
     fake.respond("selection.copy", () => ({ text: "fallback selection" }));
-    await act(async () => getByRole(region(), "button", "Copy selected text").click());
+    await act(async () => { copyShortcut(); });
     await flushAsync();
     assert.deepEqual(execWritten, ["fallback selection"]);
     assert.equal(raisedNotices.length, 0, "fallback copy raises no error toast");
 
     // Empty selection leaves the clipboard untouched and raises no toast.
     fake.respond("selection.copy", () => ({ text: "" }));
-    await act(async () => getByRole(region(), "button", "Copy selected text").click());
+    await act(async () => { copyShortcut(); });
     await flushAsync();
     assert.deepEqual(execWritten, ["fallback selection"]);
     assert.equal(raisedNotices.length, 0);
@@ -567,8 +565,8 @@ suite.test("+ New profile opens a dialog whose name switches the profile", async
   fake.respond("profiles.create", () => ({ current: "clean", profiles: ["Work"] }));
   await resizeStages(640, 480);
   await act(async () => fake.emitState(state));
-  const profile = getByRole(region(), "combobox", "Browser profile") as HTMLSelectElement;
-  await changeValue(profile, NEW_PROFILE_OPTION, "change");
+  await act(async () => getByRole(region(), "button", "Browser profile: Clean profile").click());
+  await act(async () => getByRole(document.body, "menuitemradio", "+ New profile…").click());
   assert.equal(fake.callsTo("profiles.use").length, 0, "choosing + New asks for a name first");
   const dialog = getByRole(document.body, "dialog", "New profile");
   await changeValue(getByRole(dialog, "textbox", "Profile name") as HTMLInputElement, "Work", "input");
@@ -586,7 +584,8 @@ suite.test("profile deletion requires an existing inactive profile and explicit 
   fake.respond("profiles.delete", () => ({ current: "clean", profiles: [] }));
   await resizeStages(640, 480);
   await act(async () => fake.emitState({ ...state, profiles: ["Work"] }));
-  await changeValue(getByRole(region(), "combobox", "Browser profile") as HTMLSelectElement, DELETE_PROFILE_OPTION, "change");
+  await act(async () => getByRole(region(), "button", "Browser profile: Clean profile").click());
+  await act(async () => getByRole(document.body, "menuitemradio", "Delete profile…").click());
   assert.equal(fake.callsTo("profiles.delete").length, 0);
   const dialog = getByRole(document.body, "dialog", "Delete profile");
   const input = getByRole(dialog, "textbox", "Profile name") as HTMLInputElement;
@@ -604,11 +603,13 @@ suite.test("cancelling the new-profile dialog switches nothing; Clean sends the 
   fake.respond("profiles.use", () => ({ current: "clean", profiles: [] }));
   await resizeStages(640, 480);
   await act(async () => fake.emitState({ ...state, profile: "Work", profiles: ["Work"] }));
-  const profile = getByRole(region(), "combobox", "Browser profile") as HTMLSelectElement;
-  await changeValue(profile, NEW_PROFILE_OPTION, "change");
+  const profile = getByRole(region(), "button", "Browser profile: Work");
+  await act(async () => profile.click());
+  await act(async () => getByRole(document.body, "menuitemradio", "+ New profile…").click());
   await act(async () => getByRole(getByRole(document.body, "dialog", "New profile"), "button", "Cancel").click());
   assert.equal(queryByRole(document.body, "dialog", "New profile"), null);
-  await changeValue(profile, "clean", "change");
+  await act(async () => profile.click());
+  await act(async () => getByRole(document.body, "menuitemradio", "Clean profile").click());
   await flushAsync();
   assert.deepEqual(fake.callsTo("profiles.use").map((call) => call.args), [{ name: "" }]);
   await unmount();

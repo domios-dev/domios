@@ -43,6 +43,7 @@ import { useSurfaceNotices } from "./useSurfaceNotices";
 import { SurfacePreviewPaused } from "./SurfacePreviewPaused";
 import { SURFACE_METHOD, type SurfaceStreamTransport } from "./surfaceStreamTransport";
 import { SurfaceToolbar } from "./SurfaceToolbar";
+import { Button } from "../shared/Button";
 import { useSurfaceStream } from "./useSurfaceStream";
 import { BrowserNeededCard, useBrowserInstall } from "./BrowserNeededCard";
 
@@ -154,6 +155,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   const label = surfaceLabel(state.owner, surfaceTitle);
   useSurfaceNotices(notice, needsHumanNotice(state), surfaceTabId ?? label);
   const items = resolveToolbar(chrome, { interactive, picking, snipping: snipping || snipped !== null || snipFrame !== null, state, busy });
+  const control = items.find(item => item.id === CHROME_ITEM.takeControl);
   const report = (action: string, error: unknown) => setNotice({ text: failureNotice(action, error), tone: "error" });
 
   // Bind each queue to its original target, including its final pointer release.
@@ -269,9 +271,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   };
 
   const onButton = (id: string) => {
-    if (id === CHROME_ITEM.copy) copySelection();
-    else if (id === CHROME_ITEM.paste) pasteText();
-    else if (id !== CHROME_ITEM.openExternal) invokeDeclared(id);
+    if (id !== CHROME_ITEM.openExternal) invokeDeclared(id);
     else if (state.url && canOpenExternally(state.url)) openExternal(state.url);
   };
 
@@ -379,7 +379,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     <section className="ct-surface" aria-label={label} data-testid="stream-surface" onKeyDown={onRootKeyDown}>
       <SurfaceToolbar
         label={label}
-        items={items}
+        items={items.filter(item => item !== control)}
         visible={visible}
         onButton={onButton}
         onToggle={onToggle}
@@ -426,6 +426,10 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
         onCancelSnip={cancelSnip}
         onError={(error) => report("Frame", error)}
       >
+        {control && !stream.unavailable && <Button type="button" size="compact" variant="outline"
+          className="ct-surface-control-badge" aria-label={control.label} title={control.label} onClick={() => onToggle(control.id)}>
+          <span>In control</span><span className="text-[var(--ct-accent)]">Give back</span>
+        </Button>}
         {snipFrame && <SnipFrame frame={snipFrame} />}
         {stream.paused && <SurfacePreviewPaused notice={stream.paused} />}
         {picked && (
