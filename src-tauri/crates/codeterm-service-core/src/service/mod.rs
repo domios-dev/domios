@@ -249,6 +249,7 @@ mod utility_tabs;
 pub use status_reconciliation::SNAPSHOT_BUSY_ERROR;
 pub mod blocking;
 pub use blocking::run as blocking_run;
+pub mod browser_runtime;
 pub mod launch_credentials;
 mod machine_identity;
 pub mod restored_launch;

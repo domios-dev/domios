@@ -254,6 +254,9 @@ pub struct OrchestrationPairResult {
 pub struct SurfaceState {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub needs_browser: Option<BrowserRuntimeRequirement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub viewport_owner: Option<String>,
     pub owner: String,
     pub title: String,
@@ -269,6 +272,23 @@ pub struct SurfaceState {
     pub needs_human: String,
     pub profile: String,
     pub profiles: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserRuntimeRequirement {
+    pub reason: BrowserRuntimeMissingReason,
+    pub install_supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub custom_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserRuntimeMissingReason {
+    Missing,
+    CustomPathMissing,
 }
 
 impl LogLevel {

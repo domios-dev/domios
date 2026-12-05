@@ -227,6 +227,7 @@ fn surface_state_payload_projects_live_runtime_and_closed_defaults() {
         needs_human: "none".to_string(),
         profile: "clean".to_string(),
         profiles: vec!["work".to_string()],
+        needs_browser: None,
     };
     let running = build_surface_state_value(
         "browser",

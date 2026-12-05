@@ -5,7 +5,7 @@ use super::identity::{
     probe_binary_version, HostIdentity,
 };
 use super::launch::{launch_args, validate_loopback_endpoint, LaunchSpec};
-use super::locator::{locate, HostOs};
+use super::locator::{locate, HostOs, LocatedBrowser};
 #[cfg(test)]
 use super::process::CLOSE_DEADLINE;
 use super::process::{BrowserProcess, CloseOutcome, KILL_DEADLINE, READY_DEADLINE};
@@ -61,6 +61,7 @@ impl Runtime {
 
 pub(super) async fn launch(
     configured_binary: Option<PathBuf>,
+    selected: Option<LocatedBrowser>,
     layout: &ProfileLayout,
     profile: ProfileKind,
     exclusive: bool,
@@ -75,6 +76,7 @@ pub(super) async fn launch(
         let lease = ProfileLease::acquire_with(dir, exclusive, move || async move {
             launch_shared(
                 configured_binary,
+                selected,
                 launch_dir,
                 launch_profile,
                 exclusive,
@@ -91,15 +93,19 @@ pub(super) async fn launch(
 
 async fn launch_shared(
     configured_binary: Option<PathBuf>,
+    selected: Option<LocatedBrowser>,
     profile_dir: PathBuf,
     profile: ProfileKind,
     exclusive: bool,
     viewport: Viewport,
 ) -> Result<SharedBrowser, String> {
-    let located = tokio::task::spawn_blocking(move || locate(configured_binary.as_deref()))
-        .await
-        .map_err(|error| format!("browser lookup task failed: {error}"))?
-        .map_err(|error| error.to_string())?;
+    let located = match selected {
+        Some(located) => located,
+        None => tokio::task::spawn_blocking(move || locate(configured_binary.as_deref()))
+            .await
+            .map_err(|error| format!("browser lookup task failed: {error}"))?
+            .map_err(|error| error.to_string())?,
+    };
     match &profile {
         ProfileKind::Clean { .. } => tokio::fs::create_dir_all(&profile_dir)
             .await
@@ -135,6 +141,16 @@ async fn launch_shared(
         Err(error) => {
             if !error.process_may_be_running {
                 discard_profile(&profile, &profile_dir).await;
+            }
+            if !error.process_may_be_running {
+                let binary = located.binary.clone();
+                let still_usable =
+                    tokio::task::spawn_blocking(move || super::runtime_settings::usable(&binary))
+                        .await
+                        .unwrap_or(false);
+                if error.executable_unavailable() || !still_usable {
+                    return Err("browser_runtime_missing: The selected browser is no longer available; choose a browser in Settings and recheck.".into());
+                }
             }
             let detail = foreign_profile_error(&profile_dir, &error.to_string());
             return Err(format!(
