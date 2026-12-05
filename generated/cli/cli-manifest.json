@@ -4890,6 +4890,16 @@
               "aliases": []
             },
             {
+              "name": "baseline",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Explicit text baseline offset in pixels from the top (note or text HTML)",
+              "aliases": []
+            },
+            {
               "name": "before",
               "positional": false,
               "required": false,
@@ -5289,6 +5299,136 @@
           "subcommands": []
         },
         {
+          "name": "layout",
+          "about": "Solve and apply item or board-region layout constraints atomically",
+          "aliases": [],
+          "args": [
+            {
+              "name": "board",
+              "positional": false,
+              "required": false,
+              "value_name": "BOARD",
+              "possible_values": [],
+              "default": null,
+              "help": "Lay out regions at board scope",
+              "aliases": []
+            },
+            {
+              "name": "board_id",
+              "positional": true,
+              "required": true,
+              "value_name": "BOARD_ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "distribute",
+              "positional": false,
+              "required": false,
+              "value_name": "DISTRIBUTE",
+              "possible_values": [
+                "equal"
+              ],
+              "default": null,
+              "help": "Make inter-item gaps equal",
+              "aliases": []
+            },
+            {
+              "name": "dry-run",
+              "positional": false,
+              "required": false,
+              "value_name": "DRY_RUN",
+              "possible_values": [],
+              "default": null,
+              "help": "Preview before/after views and proposed operations without writing",
+              "aliases": []
+            },
+            {
+              "name": "expect-rev",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Expected board revision (omit to fetch current revision first)",
+              "aliases": []
+            },
+            {
+              "name": "file",
+              "positional": false,
+              "required": false,
+              "value_name": "PATH",
+              "possible_values": [],
+              "default": null,
+              "help": "UTF-8 file of constraint lines; repeat and interleave with --line",
+              "aliases": []
+            },
+            {
+              "name": "force",
+              "positional": false,
+              "required": false,
+              "value_name": "FORCE",
+              "possible_values": [],
+              "default": null,
+              "help": "Reapply an overridden layout",
+              "aliases": []
+            },
+            {
+              "name": "frame",
+              "positional": false,
+              "required": false,
+              "value_name": "X,Y,W,H",
+              "possible_values": [],
+              "default": null,
+              "help": "Board layout frame X,Y,W,H",
+              "aliases": []
+            },
+            {
+              "name": "gap",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Default gap in canvas pixels",
+              "aliases": []
+            },
+            {
+              "name": "line",
+              "positional": false,
+              "required": false,
+              "value_name": "VFL",
+              "possible_values": [],
+              "default": null,
+              "help": "Constraint line; repeat and interleave with --file",
+              "aliases": []
+            },
+            {
+              "name": "reapply",
+              "positional": false,
+              "required": false,
+              "value_name": "REAPPLY",
+              "possible_values": [],
+              "default": null,
+              "help": "Solve the saved layout again",
+              "aliases": []
+            },
+            {
+              "name": "region",
+              "positional": false,
+              "required": false,
+              "value_name": "ID",
+              "possible_values": [],
+              "default": null,
+              "help": "Lay out items in this region",
+              "aliases": []
+            }
+          ],
+          "subcommands": []
+        },
+        {
           "name": "list",
           "about": "List items and regions on a Canvas board",
           "aliases": [],
@@ -5322,6 +5462,16 @@
           "aliases": [],
           "args": [
             {
+              "name": "baseline",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Replace the explicit text baseline offset in pixels",
+              "aliases": []
+            },
+            {
               "name": "board_id",
               "positional": true,
               "required": true,
@@ -5329,6 +5479,16 @@
               "possible_values": [],
               "default": null,
               "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "clear-baseline",
+              "positional": false,
+              "required": false,
+              "value_name": "CLEAR_BASELINE",
+              "possible_values": [],
+              "default": null,
+              "help": "Clear the explicit text baseline",
               "aliases": []
             },
             {
@@ -5462,6 +5622,16 @@
               "aliases": []
             },
             {
+              "name": "create",
+              "positional": false,
+              "required": false,
+              "value_name": "NAME",
+              "possible_values": [],
+              "default": null,
+              "help": "Create a new region with this name",
+              "aliases": []
+            },
+            {
               "name": "h",
               "positional": false,
               "required": false,
@@ -5482,6 +5652,16 @@
               "aliases": []
             },
             {
+              "name": "line",
+              "positional": false,
+              "required": false,
+              "value_name": "VFL",
+              "possible_values": [],
+              "default": null,
+              "help": "Place the new region using a VFL line",
+              "aliases": []
+            },
+            {
               "name": "name",
               "positional": false,
               "required": false,
@@ -5489,6 +5669,16 @@
               "possible_values": [],
               "default": null,
               "help": "Display name for your region (defaults to your tab title)",
+              "aliases": []
+            },
+            {
+              "name": "place",
+              "positional": false,
+              "required": false,
+              "value_name": "RELATION",
+              "possible_values": [],
+              "default": null,
+              "help": "Place the new region relative to an existing region",
               "aliases": []
             },
             {
@@ -5578,6 +5768,16 @@
           "aliases": [],
           "args": [
             {
+              "name": "baseline",
+              "positional": false,
+              "required": false,
+              "value_name": "N",
+              "possible_values": [],
+              "default": null,
+              "help": "Replace the explicit text baseline offset in pixels",
+              "aliases": []
+            },
+            {
               "name": "board_id",
               "positional": true,
               "required": true,
@@ -5585,6 +5785,16 @@
               "possible_values": [],
               "default": null,
               "help": "Target Canvas board ID",
+              "aliases": []
+            },
+            {
+              "name": "clear-baseline",
+              "positional": false,
+              "required": false,
+              "value_name": "CLEAR_BASELINE",
+              "possible_values": [],
+              "default": null,
+              "help": "Clear the explicit text baseline",
               "aliases": []
             },
             {
@@ -8471,6 +8681,16 @@
                   "possible_values": [],
                   "default": "5",
                   "help": "Return at most N hubs, highest degree first (default 5)",
+                  "aliases": []
+                },
+                {
+                  "name": "page",
+                  "positional": false,
+                  "required": false,
+                  "value_name": "PAGE",
+                  "possible_values": [],
+                  "default": null,
+                  "help": "Return a bounded page of lossless JSON path/value records (zero-based)",
                   "aliases": []
                 },
                 {
