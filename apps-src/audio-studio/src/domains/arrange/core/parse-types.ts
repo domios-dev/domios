@@ -176,4 +176,3 @@ export interface ParsedArrangement {
   patterns: ParsedPattern[];
   errors: Refusal[];
 }
-

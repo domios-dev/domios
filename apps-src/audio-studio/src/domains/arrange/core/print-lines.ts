@@ -212,4 +212,3 @@ export function formatRenderStateLine(rs: RenderStateInfo): string {
 export function clipStartBar(clip: Clip, sig: readonly [number, number]): number {
   return beatsToBarBeat(clip.startBeat, sig).bar;
 }
-

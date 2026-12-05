@@ -280,4 +280,3 @@ export function printPatch(
   const outLines = degradedHeader ? [...headerLines, degradedHeader, ...body.lines] : [...headerLines, ...body.lines];
   return `${outLines.join('\n')}\n`;
 }
-

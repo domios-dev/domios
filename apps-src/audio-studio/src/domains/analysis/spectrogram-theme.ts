@@ -93,4 +93,3 @@ export function remapSpectrogramToLightRgba(
   }
   return { width: source.width, height: source.height, data: out };
 }
-

@@ -458,4 +458,3 @@ export async function renderVoicesForScheduleAsync(
   }
   return { laneVoiceBuffers, totalFrames, voiceEnds };
 }
-
