@@ -623,3 +623,12 @@ textarea[data-dictating="true"] {
   .ct-dictation-waveform[data-silent="true"] .ct-dictation-bar { animation: none; }
   .ct-voice-space-arming, .ct-voice-space-pop, .ct-expanded-dictation-dot, .ct-dictation-bubble { animation: none; }
 }
+
+/* An attachment in the draft is a small tag, not a word of the message: smaller than the text, in the interface
+   face, so the line reads as the person's words with a quiet marker. */
+.ct-composer-card .ct-capsule-button .ct-capsule--padded {
+  font-family: inherit;
+  font-size: 11.5px;
+  gap: 0.35em;
+  padding: 3px 0.6em;
+}
