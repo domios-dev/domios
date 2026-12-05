@@ -102,9 +102,9 @@ pub(crate) fn transport_for(command: &Commands) -> Transport {
             "model provider secrets and configuration are local-only; run on the target machine",
         ),
         Commands::RestApi { .. } => socket_unsupported("REST listener recovery is local-only; run it on the target machine"),
-        Commands::Capabilities => {
-            socket_unsupported("capabilities is socket-only; run it on the target machine")
-        }
+        Commands::Capabilities => socket_rpc_relayed(
+            "capabilities is relayed through mesh RPC",
+        ),
         Commands::Pad { .. } => {
             socket_unsupported("pad is caller-local and cannot target a mesh peer")
         }

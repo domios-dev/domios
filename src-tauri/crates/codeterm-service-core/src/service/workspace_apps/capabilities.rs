@@ -20,6 +20,7 @@ const MAX_SKILL_DOC_BYTES: u64 = 256 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallerScopeVisibility {
     Owner,
+    General,
     Agent {
         tab_id: String,
         team_id: Option<String>,
@@ -44,6 +45,7 @@ pub fn format_scope_label(scope: &AppScope) -> String {
 pub fn is_scope_visible(scope: &AppScope, visibility: &CallerScopeVisibility) -> bool {
     match visibility {
         CallerScopeVisibility::Owner => true,
+        CallerScopeVisibility::General => matches!(scope, AppScope::General),
         CallerScopeVisibility::Agent { tab_id, team_id } => match scope {
             AppScope::General => true,
             AppScope::Team { team_id: app_team } => team_id.as_deref() == Some(app_team.as_str()),
@@ -152,6 +154,18 @@ impl WorkspaceAppsRegistry {
             }
         };
 
+        self.capabilities_projection_for_visibility(svc, &visibility)
+    }
+
+    pub fn mesh_capabilities_projection(&self, svc: &ServiceContext) -> Vec<CapabilityAppEntry> {
+        self.capabilities_projection_for_visibility(svc, &CallerScopeVisibility::General)
+    }
+
+    fn capabilities_projection_for_visibility(
+        &self,
+        svc: &ServiceContext,
+        visibility: &CallerScopeVisibility,
+    ) -> Vec<CapabilityAppEntry> {
         let mut active_refs: Vec<ActiveAppRef> = {
             let guard = self.inner.lock();
             guard
@@ -180,7 +194,7 @@ impl WorkspaceAppsRegistry {
 
         let combined_saved = core_apps::collect_all_saved_apps(svc);
 
-        project_capability_apps(&combined_saved, &active_refs, &visibility)
+        project_capability_apps(&combined_saved, &active_refs, visibility)
     }
 
     pub fn read_app_docs(
