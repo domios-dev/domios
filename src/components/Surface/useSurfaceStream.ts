@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { browserViewerTarget } from "./viewportOwnerModel";
-import { publishNotice } from "../../lib/notices";
 import { createFrameFeed, type FrameFeed } from "./frameFeed";
 import { type StreamInput, type StreamViewport } from "./streamModel";
 import { streamLifecycleAction } from "./streamLifecycle";
@@ -10,13 +9,11 @@ import { isPreviewPaused, NOTICE_KIND, resizeArgs, SURFACE_METHOD, type Disconne
 export interface SurfaceStream {
   state: SurfaceState;
   recentActivity: readonly { actor: string; text: string }[];
-  notice: SurfaceNotice | null;
   /** Set by a preview_paused notice and cleared by the next frame. */
   paused: SurfaceNotice | null;
   unavailable: SurfaceNotice | null;
   frames: FrameFeed;
   subscribeCursor(listener: (cursor: string) => void): () => void;
-  setNotice(notice: SurfaceNotice | null): void;
   onViewport(viewport: StreamViewport): void;
   onHidden(): void;
   takeControl(): Promise<boolean>;
@@ -45,7 +42,6 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
     const activity = agentActivity(initialState);
     return { state: initialState, recentActivity: activity ? [activity] : [] };
   });
-  const [notice, setNotice] = useState<SurfaceNotice | null>(null);
   const [paused, setPaused] = useState<SurfaceNotice | null>(null);
   const [unavailable, setUnavailable] = useState<SurfaceNotice | null>(null);
   const unavailableRef = useRef(false);
@@ -107,10 +103,7 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
           unavailableRef.current = true;
           setUnavailable(next);
         }
-        if (!isPreviewPaused(next)) {
-          setNotice(next);
-          return;
-        }
+        if (!isPreviewPaused(next)) return;
         pausedRef.current = true;
         setPaused(next);
       },
@@ -198,7 +191,7 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
       if (value === null || lease.current !== token) return;
       return transport.invoke(SURFACE_METHOD.resize, { ...resizeArgs(viewport), viewer, lease: token, stream: value });
     })
-      .catch((error: unknown) => publishNotice({ kind: "debug", severity: "Warning", title: "Surface resize failed", detail: String(error) }))
+      .catch(() => undefined)
       .finally(() => {
         queue.inFlight = false;
         const next = queue.pending;
@@ -293,5 +286,5 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
     return authority.lease === lease.current && authority._generation === generation.current;
   }, []);
 
-  return { state, recentActivity, notice, paused, unavailable, frames: feed, subscribeCursor, setNotice, onViewport, onHidden, takeControl, releaseControl, viewer, prepareInput, invokeInput, isCurrentInput };
+  return { state, recentActivity, paused, unavailable, frames: feed, subscribeCursor, onViewport, onHidden, takeControl, releaseControl, viewer, prepareInput, invokeInput, isCurrentInput };
 }

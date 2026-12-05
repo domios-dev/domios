@@ -27,13 +27,13 @@ async function take(fake: ReturnType<typeof createFakeStreamTransport>, host: HT
   return fake.callsTo("input").slice(-1)[0]?.args;
 }
 
-suite.test("the preview shows agent activity and its takeover button claims control without page input", async () => {
+suite.test("tapping the preview claims control without page input and keeps recent agent activity", async () => {
   const { fake, host, unmount } = await mount();
   await act(async () => fake.emitOpen());
   await act(async () => fake.emitState({ ...state, actor: "Iris", activity: "reading the page" }));
   await act(async () => fake.emitState({ ...state, activity: "idle" }));
   assert.ok(host.querySelector('ol[aria-label="Recent browser activity"]')?.textContent?.includes("Iris · reading the page"));
-  await act(async () => getByRole(host, "button", "Tap to take control").click());
+  await act(async () => getByRole(host, "img").click());
   await flushAsync();
   const claim = fake.callsTo("control.take")[0]?.args;
   assert.equal(claim?.viewer, fake.viewer());
@@ -45,7 +45,7 @@ suite.test("the preview shows agent activity and its takeover button claims cont
   await act(async () => getByRole(host, "button", "You're in control · Give back").click());
   await flushAsync();
   assert.equal(fake.callsTo("control.release")[0]?.args.lease, claim?.lease);
-  assert.ok(getByRole(host, "button", "Tap to take control"));
+  assert.ok(getByRole(host, "img"));
   await unmount();
 });
 
@@ -79,11 +79,11 @@ suite.test("input takes control, holder resizes, and give back releases the same
   await unmount();
 });
 
-suite.test("the takeover button on an older daemon waits for real input to claim the lease", async () => {
+suite.test("tapping the preview on an older daemon waits for real input to claim the lease", async () => {
   const { fake, host, unmount } = await mount();
   fake.respond("control.take", () => { throw new Error('unknown view method "control.take"'); });
   await act(async () => fake.emitOpen());
-  await act(async () => getByRole(host, "button", "Tap to take control").click());
+  await act(async () => getByRole(host, "img").click());
   await flushAsync();
   assert.equal(fake.callsTo("input").length, 0);
   const canvas = getByRole(host, "application");

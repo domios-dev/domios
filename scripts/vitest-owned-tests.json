@@ -69,7 +69,6 @@
   "src/components/Jobs/jobsCount.test.ts",
   "src/components/Canvas/missionControl/ConnectedPlanSettings.test.tsx",
   "src/hooks/useAppNotices.test.tsx",
-  "src/components/Surface/useSurfaceNotices.test.tsx",
   "src/lib/notices.test.ts",
   "src/components/UpdatePanel.test.tsx",
   "src/components/Titlebar/UpdateTray.failure.test.tsx",

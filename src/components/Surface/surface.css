@@ -164,7 +164,7 @@
 
 .ct-surface-page[data-watching] {
   container-type: size;
-  gap: 8px;
+  gap: 2px;
   padding: 8px clamp(8px, 2cqi, 24px) 10px;
 }
 
@@ -190,31 +190,15 @@
   font-size: 11px;
 }
 
-.ct-surface-watch__bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .ct-surface-watch__hint {
-  min-height: 24px;
-  padding: 0 8px;
-  border: 0;
-  background: transparent;
+  margin: 0;
   color: var(--ct-muted-fg);
-  font: inherit;
-  cursor: pointer;
-}
-
-.ct-surface-watch__hint:not(:disabled):hover,
-.ct-surface-watch__hint:focus-visible {
-  color: var(--ct-fg);
-  text-decoration: underline;
-}
-
-.ct-surface-watch__hint:disabled {
   opacity: 0.6;
-  cursor: default;
+  text-align: center;
+}
+
+.ct-surface-page[data-watching] .ct-surface-canvas[data-mode="watch"] {
+  cursor: pointer;
 }
 
 .ct-surface-watch__activity {
@@ -223,9 +207,9 @@
   flex-direction: column;
   min-height: 0;
   padding: 8px 10px;
-  border: 1px solid var(--ct-border-subtle);
+  border: 1px solid color-mix(in srgb, var(--ct-border-subtle) 60%, transparent);
   border-radius: var(--ct-radius-md);
-  background: var(--ct-surface);
+  background: color-mix(in srgb, var(--ct-surface) 60%, transparent);
   color: var(--ct-muted-fg);
 }
 
@@ -270,9 +254,8 @@
 }
 
 @container surface (max-width: 480px) {
-  .ct-surface-page[data-watching] { padding: 6px; gap: 5px; }
+  .ct-surface-page[data-watching] { padding: 6px; }
   .ct-surface-watch { gap: 5px; }
-  .ct-surface-watch__hint { min-height: 36px; }
   .ct-surface-watch__activity li {
     white-space: normal;
     overflow-wrap: anywhere;

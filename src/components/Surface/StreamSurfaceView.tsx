@@ -18,13 +18,9 @@ import {
   CHROME_ITEM,
   elementCard,
   failureNotice,
-  navigationFailureNotice,
   grabSendArgs,
-  needsHumanNotice,
-  profileSwitchedNotice,
   resolveToolbar,
   selectChoice,
-  sentNotice,
   snipCaptureArgs,
   snipContext,
   snipSendArgs,
@@ -40,7 +36,6 @@ import {
   type ToolbarItemSpec,
 } from "./surfaceChromeModel";
 import { SurfaceFlowLine } from "./SurfaceFlowLine";
-import { useSurfaceNotices } from "./useSurfaceNotices";
 import { SurfacePreviewPaused } from "./SurfacePreviewPaused";
 import { SURFACE_METHOD, type SurfaceStreamTransport } from "./surfaceStreamTransport";
 import { SurfaceToolbar } from "./SurfaceToolbar";
@@ -85,7 +80,7 @@ function openInNewTab(url: string) {
 
 const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable='true']";
 
-type ProfilesResult = import("../../../gen/ProfilesResult").ProfilesResult;
+const ignoreError = () => undefined;
 
 export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTitle, initialState, ownerName, surfaceTabId, peerId, decode, openExternal = openInNewTab, clipboard, onStateChange }: StreamSurfaceViewProps) {
   const [interactive, setInteractive] = useState(false);
@@ -101,7 +96,6 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     stream.releaseControl();
     setInteractive(false);
   }, [browserGate.needs, stream.releaseControl]);
-  const { notice, setNotice } = stream;
   const state = withOwner(stream.state, ownerName);
   const onStateChangeRef = useRef(onStateChange);
   onStateChangeRef.current = onStateChange;
@@ -155,13 +149,11 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   }, [transportRef]);
 
   const label = surfaceLabel(state.owner, surfaceTitle);
-  useSurfaceNotices(notice, needsHumanNotice(state), surfaceTabId ?? label);
   const items = resolveToolbar(chrome, { interactive, picking, snipping: snipping || snipped !== null || snipFrame !== null, state, busy });
   const control = items.find(item => item.id === CHROME_ITEM.takeControl);
   const watching = Boolean(chrome.takeControl && !interactive);
   const otherViewer = state.viewportOwner && state.viewportOwner !== stream.viewer
     ? state.viewportOwner.split(" · ")[0] : null;
-  const report = (action: string, error: unknown) => setNotice({ text: failureNotice(action, error), tone: "error" });
 
   const takeControl = () => {
     if (takingControlRef.current) return;
@@ -169,7 +161,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     setTakingControl(true);
     void stream.takeControl().then((acquired) => {
       if (acquired) setInteractive(true);
-    }).catch((error: unknown) => report("Take control", error)).finally(() => {
+    }).catch(ignoreError).finally(() => {
       takingControlRef.current = false;
       setTakingControl(false);
     });
@@ -185,12 +177,11 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
         const text = failureNotice("Browser input", error);
         setInputFailure(text);
         setInteractive(false);
-        setNotice({ text, tone: "error" });
       },
     );
     inputQueue.current = queue;
     return () => { queue.dispose(); inputQueue.current = null; };
-  }, [invokeInput, setNotice, setInteractive, stream.isCurrentInput]);
+  }, [invokeInput, stream.isCurrentInput]);
 
   const markBusy = (id: string, on: boolean) => setBusy((current) => {
     const next = new Set(current);
@@ -210,35 +201,17 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
 
   const declared = (id: string) => chrome.toolbar.find((item) => item.id === id);
 
-  const runDeclared = <T,>(spec: ToolbarItemSpec, value?: string): Promise<T | undefined> => {
+  const runDeclared = (spec: ToolbarItemSpec, value?: string) => {
     const { method, args } = toolbarInvocation(spec, value);
     const operation = method === "nav"
-      ? stream.invokeInput(stream.prepareInput({ kind: "text", text: "" }), method, args) as Promise<T>
-      : runBusy<T>(spec.id, method, args);
-    return operation.catch((error: unknown) => {
-      if (method === "nav") {
-        const text = navigationFailureNotice(typeof args.target === "string" ? args.target : undefined, error);
-        if (text) setNotice({ text, tone: "error" });
-      } else {
-        report(spec.label, error);
-      }
-      return undefined;
-    });
+      ? stream.invokeInput(stream.prepareInput({ kind: "text", text: "" }), method, args)
+      : runBusy(spec.id, method, args);
+    return operation.catch(ignoreError);
   };
 
   const invokeDeclared = (id: string, value?: string) => {
     const spec = declared(id);
     if (spec) void runDeclared(spec, value);
-  };
-
-  const applySelection = (spec: ToolbarItemSpec, value: string) => {
-    if (spec.source !== "profiles") {
-      void runDeclared(spec, value);
-      return;
-    }
-    void runDeclared<ProfilesResult>(spec, value).then((result) => {
-      if (result) setNotice({ text: profileSwitchedNotice(result.current) });
-    });
   };
 
   const onSelect = (id: string, value: string) => {
@@ -247,13 +220,13 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     const choice = selectChoice(spec, value);
     if (choice.kind === "new-profile") setNaming(spec);
     else if (choice.kind === "delete-profile") setDeletingProfile(true);
-    else applySelection(spec, choice.value);
+    else void runDeclared(spec, choice.value);
   };
 
   const cancelPick = () => {
     setPicking(false);
     setPicked(null);
-    transport.invoke(SURFACE_METHOD.grabCancel).catch((error: unknown) => report("Pick", error));
+    transport.invoke(SURFACE_METHOD.grabCancel).catch(ignoreError);
   };
 
   const cancelSnip = () => {
@@ -301,9 +274,8 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
         if (run === snipRun.current) setSnipped({ capture, rect, position: askPopoverPosition(anchor), image: true });
         else transport.invoke(SURFACE_METHOD.snipCancel, { id: capture.id }).catch(() => undefined);
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (run === snipRun.current) setSnipFrame(null);
-        report("Snip", error);
       });
   };
 
@@ -311,8 +283,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     if (!snipped) return;
     setSending(true);
     transport.invoke(SURFACE_METHOD.snipSend, snipSendArgs(snipped.capture, comment, snipped.image))
-      .then(() => setNotice({ text: sentNotice(state.owner) }))
-      .catch((error: unknown) => report("Send", error))
+      .catch(ignoreError)
       .finally(() => {
         setSending(false);
         setSnipped(null);
@@ -323,15 +294,14 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   const onPick = (point: PagePoint, anchor: PopoverAnchor) => {
     transport.invoke<GrabSelection>(SURFACE_METHOD.grabSelect, { ...point })
       .then((selection) => setPicked({ selection, position: askPopoverPosition(anchor) }))
-      .catch((error: unknown) => report("Pick", error));
+      .catch(ignoreError);
   };
 
   const onSend = (comment: string) => {
     if (!picked) return;
     setSending(true);
     transport.invoke(SURFACE_METHOD.grabSend, grabSendArgs(picked.selection, comment))
-      .then(() => setNotice({ text: sentNotice(state.owner) }))
-      .catch((error: unknown) => report("Send", error))
+      .catch(ignoreError)
       .finally(() => {
         setSending(false);
         cancelPick();
@@ -351,16 +321,15 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
       await inputQueue.current?.flush();
       const result = await transport.invoke<{ text: string }>("selection.copy");
       return result.text;
-    }, { clipboard }).catch((error: unknown) => report("Copy", error));
+    }, { clipboard }).catch(ignoreError);
   };
 
   const pasteText = () => {
     const source = clipboard ?? navigator.clipboard;
-    if (!source) { report("Paste", new Error("Clipboard is unavailable")); return; }
+    if (!source) return;
     void source.readText().then((text) => {
-      if (text.length > 1_048_576) throw new Error("Clipboard text exceeds the browser's 1 MiB character limit");
-      if (text) onInput({ kind: "text", text });
-    }).catch((error: unknown) => report("Paste", error));
+      if (text && text.length <= 1_048_576) onInput({ kind: "text", text });
+    }).catch(ignoreError);
   };
 
   const clipboardActions = useRef({ copy: copySelection, paste: pasteText });
@@ -431,19 +400,15 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
         onViewport={stream.onViewport}
         onHidden={() => { stream.onHidden(); setInteractive(false); }}
         onInput={onInput}
+        onTakeControl={watching && !stream.unavailable && !takingControl ? takeControl : undefined}
         onCopy={chrome.clipboard ? copySelection : undefined}
         onPaste={chrome.clipboard ? pasteText : undefined}
         onPick={onPick}
         onHover={(point) => { if (!picked) hover.current?.push(point); }}
-        onBlocked={() => {
-          const failure = stream.unavailable ?? (inputFailure ? { text: inputFailure } : null);
-          if (failure) setNotice(failure);
-        }}
         onExitInteraction={() => setInteractive(false)}
         onCancelPick={cancelPick}
         onSnip={onSnip}
         onCancelSnip={cancelSnip}
-        onError={(error) => report("Frame", error)}
       >
         {control && !stream.unavailable && <Button type="button" size="compact" variant="outline"
           className="ct-surface-control-badge" aria-label={control.label} title={control.label} onClick={() => onToggle(control.id)}>
@@ -459,7 +424,6 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
             sending={sending}
             onSend={onSend}
             onCancel={cancelPick}
-            onError={(message) => report("Voice note", new Error(message))}
           />
         )}
         {snipped && (
@@ -475,17 +439,13 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
             sending={sending}
             onSend={onSendSnip}
             onCancel={cancelSnip}
-            onError={(message) => report("Voice note", new Error(message))}
           />
         )}
         </StreamCanvas>
         </div>
         {watching && <div className="ct-surface-watch">
           <div className="ct-surface-watch__bar">
-            <button type="button" className="ct-surface-watch__hint" onClick={takeControl}
-              disabled={Boolean(stream.unavailable) || takingControl} aria-busy={takingControl}>
-              Tap to take control
-            </button>
+            <p className="ct-surface-watch__hint">Tap to take control</p>
           </div>
           <section className="ct-surface-watch__activity" aria-label="Recent browser activity">
             <header>
@@ -514,8 +474,8 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
             setNaming(null);
             const spec = naming;
             void runBusy("profile", "profiles.create", { name }).then(() => {
-              applySelection(spec, name);
-            }).catch((error: unknown) => report("Create profile", error));
+              return runDeclared(spec, name);
+            }).catch(ignoreError);
           }}
         />
       )}
@@ -529,9 +489,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
           onCancel={() => setDeletingProfile(false)}
           onSubmit={(name) => {
             setDeletingProfile(false);
-            void runBusy("profile", "profiles.delete", { name }).then(() => {
-              setNotice({ text: `Deleted profile ${name}` });
-            }).catch((error: unknown) => report("Delete profile", error));
+            void runBusy("profile", "profiles.delete", { name }).catch(ignoreError);
           }}
         />
       )}

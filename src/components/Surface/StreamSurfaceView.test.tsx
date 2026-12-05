@@ -16,8 +16,6 @@ import { SNIP_IMAGE_LABEL } from "./PointAndAsk";
 import {
   blockedNotice,
   grabSendArgs,
-  needsHumanNotice,
-  profileSwitchedNotice,
   SNIP_DIALOG_LABEL,
   surfaceLabel,
   type GrabSelection,
@@ -299,6 +297,9 @@ suite.test("failed input releases Take control and keeps the reason until an exp
   await act(async () => getByRole(region(), "img").dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 120, clientY: 100 })));
   await flushAsync();
   assert.equal(queryByRole(region(), "alert"), null);
+  assert.equal(fake.callsTo("input").length, 1, "tapping the preview only regains control");
+  await act(async () => getByRole(region(), "application").dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 120, clientY: 100 })));
+  await flushAsync();
   assert.equal(fake.callsTo("input").length, 2, "only the new click is forwarded");
   await unmount();
 });
@@ -414,7 +415,7 @@ suite.test("a failed send closes the ask UI and restores the live canvas", async
   await dragArea(region());
   await ask(host, "what is this?");
   assertSnipRestored(region());
-  assert.ok(raisedNotices.some((notice) => notice.body?.includes("send failed")), "the send failure reaches the toast publisher");
+  assert.equal(raisedNotices.length, 0, "send failures stay out of the toast stack");
   await unmount();
 });
 
@@ -423,7 +424,7 @@ suite.test("a failed capture removes its pending frame and selection state", asy
   fake.respond(SURFACE_METHOD.snipCapture, () => Promise.reject(new Error("capture failed")));
   await dragArea(region());
   assertSnipRestored(region());
-  assert.ok(raisedNotices.some((notice) => notice.body?.includes("capture failed")), "the capture failure reaches the toast publisher");
+  assert.equal(raisedNotices.length, 0, "capture failures stay out of the toast stack");
   assert.equal(fake.callsTo(SURFACE_METHOD.snipSend).length, 0);
   await unmount();
 });
@@ -575,7 +576,7 @@ suite.test("+ New profile opens a dialog whose name switches the profile", async
   assert.deepEqual(fake.callsTo("profiles.use").map((call) => call.args), [{ name: "Work" }]);
   assert.deepEqual(fake.callsTo("profiles.create").map((call) => call.args), [{ name: "Work" }]);
   assert.equal(queryByRole(document.body, "dialog", "New profile"), null, "the dialog closes on submit");
-  assert.ok(raisedNotices.some((notice) => notice.body === profileSwitchedNotice("Work")));
+  assert.equal(raisedNotices.length, 0);
   await unmount();
 });
 
@@ -615,16 +616,12 @@ suite.test("cancelling the new-profile dialog switches nothing; Clean sends the 
   await unmount();
 });
 
-suite.test("needs-human transitions publish once and do not create a surface overlay", async () => {
+suite.test("needs-human transitions stay out of the toast stack", async () => {
   const { fake, region, unmount } = await mount();
   await resizeStages(640, 480);
   await act(async () => fake.emitState({ ...state, needsHuman: "consent" }));
-  assert.equal(raisedNotices[raisedNotices.length - 1]?.body, needsHumanNotice({ ...state, needsHuman: "consent" }));
-  const count = raisedNotices.length;
-  await act(async () => fake.emitState({ ...state, needsHuman: "consent" }));
-  assert.equal(raisedNotices.length, count);
   await act(async () => fake.emitState({ ...state, needsHuman: "captcha" }));
-  assert.equal(raisedNotices[raisedNotices.length - 1]?.body, needsHumanNotice({ ...state, needsHuman: "captcha" }));
+  assert.equal(raisedNotices.length, 0);
   assert.equal(byTestId(region(), "surface-notice"), null);
   await unmount();
 });
@@ -687,7 +684,7 @@ suite.test("a paused preview shows a quiet inline state, never the notice bar, a
   assert.equal(paused.textContent?.startsWith(PREVIEW_PAUSED_TEXT), true);
   assert.equal(byTestId(region(), "surface-notice"), null, "a recurring condition is not a notice bar");
   await act(async () => fake.emitNotice({ text: "boom", tone: "error" }));
-  assert.ok(raisedNotices.some((notice) => notice.body?.includes("boom")), "other notices reach the toast publisher");
+  assert.equal(raisedNotices.length, 0, "stream notices stay out of the toast stack");
   assert.ok(byTestId(region(), "surface-preview-paused"), "and do not clear the paused state");
   await act(async () => fake.emitFrame(frameAt(640, 480)));
   assert.equal(byTestId(region(), "surface-preview-paused"), null, "the next frame clears it");
