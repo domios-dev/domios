@@ -24,6 +24,7 @@ import {
 } from "./workerActivityModel";
 import { MemoryActivityServices } from "./MemoryActivityServices";
 import { Button } from "../shared/Button";
+import { Segmented } from "../shared/Segmented";
 import { UI_BUTTON } from "../shared/design";
 
 interface Props {
@@ -35,6 +36,10 @@ interface Props {
 
 const activityButton = `${UI_BUTTON.ghost} ct-btn-sm ct-liquid-interactive gap-2`;
 const muted = "text-xs text-[var(--ct-muted-fg)]";
+const ACTIVITY_TABS = [
+  { value: "workers", label: "Workers", id: "activity-workers", controls: "activity-workers-panel" },
+  { value: "services", label: "Services", id: "activity-services", controls: "activity-services-panel" },
+] as const;
 const agents = [
   {
     kind: "dreaming",
@@ -148,22 +153,7 @@ function MemoryActivityTabImpl({ api, config, nodes, onNavigateToItem }: Props) 
       data-testid="memory-activity-tab"
     >
       <div className="flex shrink-0 items-center gap-2 px-4 py-3 sm:px-6">
-        <div role="tablist" aria-label="Memory activity" className="memory-neutral-segments memory-neutral-segments--small">
-          {(["workers", "services"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              id={`activity-${value}`}
-              aria-selected={tab === value}
-              aria-controls={`activity-${value}-panel`}
-              className="memory-neutral-segment"
-              onClick={() => setTab(value)}
-            >
-              {value === "workers" ? "Workers" : "Services"}
-            </button>
-          ))}
-        </div>
+        <Segmented value={tab} options={ACTIVITY_TABS} onChange={setTab} height={28} aria-label="Memory activity" />
         <Button
           variant="icon"
           size="sm"

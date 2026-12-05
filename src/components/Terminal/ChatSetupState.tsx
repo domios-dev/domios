@@ -19,6 +19,7 @@ import { paneStateModel } from "../shared/paneStateModel";
 import { runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
 import { tabFailure, tabLaunched } from "../../lib/tabFailure";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
+import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { chatLaunchFailureDescription } from "./chatSetupModel";
 import { LaunchProviderQuestion } from "./LaunchProviderQuestion";
 import { openNeighborPage } from "../Neighbors/neighborFocus";
@@ -76,9 +77,13 @@ export function ChatSetupState({
   lock,
   inLog = false,
 }: ChatSetupStateProps) {
+  const descriptor = useAgentDescriptor(tab?.agent_type);
+  const runtimeDeclared = descriptor ? Boolean(descriptor.agent_runtime) : undefined;
+  const legacyChat = tab?.backing?.kind === "chat_backend" && (runtimeDeclared === false || (runtimeDeclared === undefined && !tab.agent_runtime_state));
   const ptyPrompt = usePtyStartupPromptState(tab?.id);
+  const terminalPrompt = view.kind === "terminal_prompt";
   const needsPtyScreen = Boolean(
-    visible && tab && (ptyPrompt.phase === "startup_waiting" || ptyPrompt.phase === "startup_timeout"),
+    visible && tab && (terminalPrompt || ptyPrompt.phase === "startup_waiting" || ptyPrompt.phase === "startup_timeout"),
   );
   const ptyScreen = usePtyPromptScreenSnapshot(
     tab?.id,
@@ -87,7 +92,7 @@ export function ChatSetupState({
   );
   const { restart: recovery, fresh } = useTabRecovery(tab?.id,
     view.kind === "launch_failed" && !isReadOnlyTab(tab) ? tabFailure({
-      bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state, launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend",
+      bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state, launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend", runtimeDeclared,
     }).recovery : null);
   const handleKeyDown = useCallback((event: React.KeyboardEvent) => {
     if (event.key !== "Escape") return;
@@ -101,12 +106,12 @@ export function ChatSetupState({
   const autoRestart = tab?.agent_runtime_state?.autoRestart;
   if (autoRestart) return <AutoRestartNotice restart={autoRestart} />;
   if (view.kind === "exited") {
-    const exited = restartRecovery("Restart", { title: "The agent exited", detail: "Restart to continue this session." }, recovery, fresh);
-    const readOnly = isReadOnlyTab(tab);
+    const unavailable = isReadOnlyTab(tab) || legacyChat;
+    const exited = restartRecovery("Restart", { title: "The agent exited", detail: unavailable ? "Same-session recovery is unavailable for this chat backend." : "Restart to continue this session." }, recovery, fresh);
     return <RecoveryNotice cause="runtime" severity="red" rank={3} testId="chat-agent-exited" {...exited}
-      primary={readOnly ? undefined : exited.primary} secondary={readOnly ? undefined : exited.secondary} />;
+      primary={unavailable ? undefined : exited.primary} secondary={unavailable ? undefined : exited.secondary} />;
   }
-  if (tab && visible && ptyPrompt.phase === "startup_timeout" && tab.boot_stage !== "spawn_failed") {
+  if (tab && visible && !terminalPrompt && ptyPrompt.phase === "startup_timeout" && tab.boot_stage !== "spawn_failed") {
     const openTerminal = ptyActions?.onOpenTerminalView ?? onOpenTerminal;
     const elapsedMs = ptyPrompt.timedOutAtMs != null && ptyPrompt.launchStartedAtMs != null
       ? Math.max(0, ptyPrompt.timedOutAtMs - ptyPrompt.launchStartedAtMs)
@@ -122,16 +127,16 @@ export function ChatSetupState({
       onUseAnotherProvider={isReadOnlyTab(tab) ? undefined : ptyActions?.onUseAnotherProvider}
     />;
   }
-  if (tab && visible && ptyPrompt.phase === "startup_waiting" && tab.boot_stage !== "spawn_failed") {
+  if (tab && visible && (terminalPrompt || ptyPrompt.phase === "startup_waiting") && tab.boot_stage !== "spawn_failed") {
     const openTerminal = ptyActions?.onOpenTerminalView ?? onOpenTerminal;
     return (
       <div className={inLog ? "my-3" : "absolute inset-0 z-20 flex items-center justify-center overflow-auto bg-[var(--ct-bg)] px-4"}>
         <PtyStartupWaitingCard
-          key={`${ptyPrompt.launchKey}:${JSON.stringify(tab.pending_prompt ?? null)}`}
+          key={`${tab.pty_id}:${tab.session_binding_nonce}:${JSON.stringify(tab.pending_prompt ?? null)}`}
           tab={tab}
           providerName={providerName}
           prompt={tab.pending_prompt ?? null}
-          knownPrompt={ptyPrompt.knownPrompt}
+          knownPrompt={terminalPrompt ? Boolean(tab.pending_prompt?.options.length && !tab.pending_prompt.multi_select) : ptyPrompt.knownPrompt}
           screen={ptyScreen}
           readOnly={isReadOnlyTab(tab)}
           onOpenTerminal={tab.backing?.kind === "chat_backend" ? undefined : openTerminal}
@@ -171,7 +176,7 @@ export function ChatSetupState({
     && tab.agent_runtime_state.failureCode === "runtime_start_unbound";
   // The attach can report a missing conversation before the runtime state names it; both are the same one notice.
   const attachConversationMissing = view.kind === "attach_failed" && isMissingRuntimeConversation(view.reason);
-  if (runtimeSessionUnavailable(tab?.agent_runtime_state) || startUnbound || attachConversationMissing) {
+  if (!legacyChat && (runtimeSessionUnavailable(tab?.agent_runtime_state) || startUnbound || attachConversationMissing)) {
     const detail = (attachConversationMissing ? view.reason : tab?.agent_runtime_state?.reason) ?? "";
     const conversationMissing = attachConversationMissing || tab?.agent_runtime_state?.failureCode === "thread_not_found";
     const title = startUnbound ? "The agent could not start a session" : conversationMissing ? MISSING_CONVERSATION_TITLE : "The agent no longer has this session";
@@ -190,10 +195,10 @@ export function ChatSetupState({
     const waiting = waitingMessages > 0 ? `${waitingMessages} ${waitingMessages === 1 ? "message is" : "messages are"} waiting for this tab to start.` : null;
     const notInstalled = parseProviderNotInstalled(view.reason);
     if (notInstalled) return <ProviderNotInstalledNotice key={tab?.id} tabId={tab?.id} info={notInstalled} rawReason={view.reason ?? ""} inline
-      onRetry={isReadOnlyTab(tab) ? undefined : () => recovery.restart()} />;
+      onRetry={isReadOnlyTab(tab) || legacyChat ? undefined : () => recovery.restart()} />;
     const description = chatLaunchFailureDescription(tab, view.reason) ?? describeError(view.reason, { operation: "starting this tab", cwd: tab?.cwd });
     const launch = restartRecovery("Restart", { title: description.title.replace(/\.$/, ""), detail: waiting ?? description.cause, details: view.reason }, recovery, fresh);
-    const kind = isReadOnlyTab(tab) ? null : tabFailure({ bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state, launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend" }).recovery;
+    const kind = isReadOnlyTab(tab) ? null : tabFailure({ bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state, launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend", runtimeDeclared }).recovery;
     const primary = kind === "restart" ? launch.primary : kind === "start_new_session" ? launch.secondary : undefined;
     if (tab && workspace && !isReadOnlyTab(tab) && paneStateModel(view.reason).actions.includes("choose-folder")) {
       return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={view.reason} restart={primary} />;

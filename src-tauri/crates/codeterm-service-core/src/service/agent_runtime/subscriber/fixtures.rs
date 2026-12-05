@@ -124,7 +124,10 @@ impl AgentProvider for Adapter {
             login: None,
             turn_scoped_requests: Vec::new(),
             request_methods: std::collections::BTreeMap::from([
-                ("control".into(), vec!["fixture/restore".into()]),
+                (
+                    "control".into(),
+                    vec!["fixture/restore".into(), "thread/inject_items".into()],
+                ),
                 ("resumeThread".into(), vec!["thread/resume".into()]),
                 ("readHistory".into(), vec!["thread/read".into()]),
             ]),

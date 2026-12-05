@@ -1,4 +1,4 @@
-import { claudeFirstRunPrompt, claudeOAuthScreen, claudeTextPromptResponse } from "./firstRun";
+import { claudeFirstRunPrompt, claudeOAuthScreen, claudeTextPromptResponse, isClaudeLoginScreen } from "./firstRun";
 import { parseUsageRecord } from "./usageRecord";
 import { readIntegrationSettings } from "./integrationSettings";
 import { ioFileTransaction } from "@codeterm/plugin-sdk";
@@ -264,6 +264,7 @@ const plugin = {
   parsePrompt(text: string): ParsedPrompt | null {
     const firstRun = claudeFirstRunPrompt(text);
     if (firstRun) return firstRun.prompt;
+    if (isClaudeLoginScreen(text)) return null;
     const imports = claudeExternalImportsPrompt(text);
     if (imports) return { question: imports.question, options: imports.options };
     const onboarding = claudeOnboardingPrompt(text);

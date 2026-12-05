@@ -19,11 +19,12 @@ export interface StreamCanvasProps {
   onViewport(viewport: StreamViewport): void;
   onHidden?(): void;
   onInput(input: StreamInput): void;
+  onTakeControl?(): void;
   onCopy?(): void;
   onPaste?(): void;
   onPick(point: PagePoint, anchor: PopoverAnchor): void;
   onHover(point: PagePoint): void;
-  onBlocked(): void;
+  onBlocked?(): void;
   onExitInteraction(): void;
   onCancelPick(): void;
   onSnip?(rect: PageRect, anchor: PopoverAnchor, frame: Rect): void;
@@ -47,6 +48,7 @@ export function StreamCanvas({
   onViewport,
   onHidden,
   onInput,
+  onTakeControl,
   onCopy,
   onPaste,
   onPick,
@@ -101,6 +103,10 @@ export function StreamCanvas({
   const onClick = (event: MouseEvent<HTMLCanvasElement>) => {
     if (suppressClick.current) {
       suppressClick.current = false;
+      return;
+    }
+    if (!interactive && !picking && !snipping && onTakeControl) {
+      onTakeControl();
       return;
     }
     const point = stream.mapPoint(event.clientX, event.clientY);
@@ -179,6 +185,12 @@ export function StreamCanvas({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLCanvasElement>) => {
+    if (!interactive && !picking && !snipping && onTakeControl && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      event.stopPropagation();
+      onTakeControl();
+      return;
+    }
     const decision = decideKey(event.nativeEvent, { interactive: true, picking, origin: "surface" });
     if (decision.action === "keep") return;
     if (decision.action === "copy" && !onCopy) return;

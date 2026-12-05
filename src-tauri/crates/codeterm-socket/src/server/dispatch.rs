@@ -71,7 +71,7 @@ pub(super) fn dispatch(
             }));
         }
         "system.capabilities" => {
-            let methods = vec![
+            let mut methods = vec![
                 "system.identify",
                 "diagnostics.memory",
                 "plugin.refresh_installed",
@@ -123,6 +123,7 @@ pub(super) fn dispatch(
                 "mesh.status",
                 "mesh.peers",
                 "model_provider.add",
+                "model_provider.add_no_auth",
                 "model_provider.add_from_secret",
                 "model_provider.remove",
                 "model_provider.list",
@@ -368,9 +369,16 @@ pub(super) fn dispatch(
                 svc.ext::<codeterm_service_core::agent_commands::AgentCommandRegistryHandle>(),
             );
             let caller_tab_id = opt_string_param(&params, "caller_tab_id");
-            let apps = svc
-                .workspace_apps()
-                .capabilities_projection(svc, caller_tab_id.as_deref());
+            let mesh_caller = opt_string_param(&params, "authenticated_mesh_peer_id").is_some();
+            if mesh_caller {
+                methods.retain(|method| *method == "system.capabilities");
+            }
+            let apps = if mesh_caller {
+                svc.workspace_apps().mesh_capabilities_projection(svc)
+            } else {
+                svc.workspace_apps()
+                    .capabilities_projection(svc, caller_tab_id.as_deref())
+            };
             return Ok(serde_json::json!({
                 "methods": methods,
                 "plugins": plugins,
@@ -517,6 +525,9 @@ pub(crate) fn dispatch_mesh_rpc(
     svc: &ServiceState,
     peer_id: &str,
 ) -> Result<serde_json::Value, JsonRpcError> {
+    if method == "system.capabilities" {
+        params = Some(serde_json::json!({}));
+    }
     if let Some(object) = params.as_mut().and_then(serde_json::Value::as_object_mut) {
         object.insert(
             "authenticated_mesh_peer_id".into(),

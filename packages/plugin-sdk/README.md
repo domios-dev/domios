@@ -54,6 +54,10 @@ helpers remain synchronous, including `host.fs.expandHome` and `host.expandHome`
 The `host.fs` namespace exposes only that pure path helper. `host.io.fs` provides generator equivalents for
 filesystem operations; `host.io.exec` and `host.io.fetch` await their existing
 host-owned process/network jobs. Pure provider exports need no generator.
+HTTP streaming jobs honor an explicit `timeoutMs` up to 600000 ms; ordinary
+fetch requests remain capped at 30000 ms. Both default to 5000 ms, and a
+physical decision deadline can shorten either bound. A timeout never permits
+replaying a request whose delivery is uncertain.
 Foreground exec captures at most 131072 bytes per stdout/stderr stream. An
 oversized stream returns `error: "output_too_large: ..."`, `truncated: true`,
 and `outputTooLarge: {stream, limitBytes, actualBytes}` alongside the exit code
@@ -323,6 +327,19 @@ export default plugin;
 
 `localRecordingTrigger.button` supplies the selected interface/collection, report schema, approved singleton button usages, press usage and duplicate window. Native adapters validate that declared shape instead of branching on manufacturer identity. A missing native mapping remains unavailable.
 
+
+## Context compaction
+
+An initialized runtime may declare `sessionCapabilities.compact: true` for its
+native `control` action `compact`. Alternatively, `compactCommand` names the
+exact command that must also occur in that bound session's advertised commands.
+The provider validates that advertisement again before invoking the protocol
+command; it must not prepend bootstrap instructions or substitute a summary prompt.
+Core routes neither option through ordinary Chat sends. Unsupported sessions refuse.
+An operation acknowledgement means requested; native stream events establish
+compacting, completion or failure. Completed records retain their native identities
+when projected from history. Host context reinjection runs only where its native
+operation is declared; providers otherwise retain their own session instructions.
 
 ## Turn-scoped runtime requests
 

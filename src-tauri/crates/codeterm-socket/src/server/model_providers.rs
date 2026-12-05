@@ -7,8 +7,17 @@ pub(super) fn dispatch(
     params: Option<Value>,
     svc: &ServiceState,
 ) -> Result<Value, JsonRpcError> {
+    dispatch_as(method, params, svc, None)
+}
+
+pub(crate) fn dispatch_as(
+    method: &str,
+    params: Option<Value>,
+    svc: &ServiceState,
+    caller: Option<&codeterm_service_core::service::model_providers::ModelProviderCaller>,
+) -> Result<Value, JsonRpcError> {
     let (harness, request) = prepare(method, params)?;
-    svc.model_provider_command(harness.as_deref(), request)
+    svc.model_provider_command_as(harness.as_deref(), request, caller)
         .map_err(|error| JsonRpcError {
             code: -32000,
             message: error.to_string(),
@@ -24,6 +33,7 @@ fn prepare(
         "model_provider.preset.add" => ("preset_add", &["preset"]),
         "model_provider.preset.remove" => ("preset_remove", &["name"]),
         "model_provider.preset.list" => ("preset_list", &[]),
+        "model_provider.add_no_auth" => ("add_no_auth", &["provider"]),
         "model_provider.add" => ("add", &["provider", "value"]),
         "model_provider.add_from_secret" => ("add_from_secret", &["provider", "source_secret"]),
         "model_provider.update" => ("update", &["provider", "value"]),

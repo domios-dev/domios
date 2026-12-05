@@ -213,7 +213,7 @@ pub enum AgentAction {
         #[arg(long = "tab", value_name = "TAB")]
         tab: Option<String>,
     },
-    /// Compact agent context (sends /compact to Claude)
+    /// Request the bound provider's native context compaction; unsupported sessions refuse
     Compact {
         /// Tab ID (default: $CODETERM_TAB_ID; no focused-tab fallback)
         #[arg(long = "tab", value_name = "TAB")]
@@ -274,6 +274,9 @@ pub enum AgentAction {
         /// Launch profile declared by the target provider.
         #[arg(long = "profile", value_name = "ID")]
         launch_profile: Option<String>,
+        /// Resume a specific prior session owned by this tab.
+        #[arg(long = "session", value_name = "ID")]
+        resume_session_id: Option<String>,
         #[arg(long)]
         reasoning_effort: Option<String>,
         /// Stop the current turn before switching. Otherwise a busy tab refuses.

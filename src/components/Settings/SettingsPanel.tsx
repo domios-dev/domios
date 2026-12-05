@@ -37,11 +37,12 @@ import { MessengersCard } from "./MessengersCard";
 import { SettingsCardAnchor } from "./SettingsCardAnchor";
 import { AppearanceLabUndo } from "./AppearanceLabUndo";
 import { QuickWallpaper } from "./QuickWallpaper";
+import { TerminalFontPicker } from "./TerminalFontPicker";
 import { appearanceError, switchAppearanceTheme } from "../../lib/appearanceClient";
 import { presetThemeName } from "../../lib/machineIdentity";
 import { MachineAppearanceContext } from "../../lib/useMachineAppearance";
 import { AccountTab } from "./AccountTab";
-import { NetworkTab as MeshSettings } from "../MeshPanel/NetworkTab";
+import { MeshSettings } from "./MeshSettings";
 import { AnalyticsToggle } from "./AnalyticsToggle";
 import { SecretsTab } from "./SecretsTab";
 import { LogsTab } from "./LogsTab";
@@ -61,6 +62,7 @@ interface SettingsPanelProps {
   config: AppConfig;
   onUpdateConfig: (config: AppConfig) => Promise<void>;
   onClose: () => void;
+  generalChat?: import("../../help/AskButton").GuideChatTarget;
   initialSection?: SettingsLinkId;
   guideRequest?: GuideRequest;
   onOpenAppearance?: (showWallpaper?: boolean) => void;
@@ -104,6 +106,7 @@ export function SettingsPanel({
   config,
   onUpdateConfig,
   onClose,
+  generalChat,
   initialSection,
   guideRequest,
   onOpenAppearance,
@@ -457,16 +460,7 @@ export function SettingsPanel({
                     )}
                   </div>
                   {themeError && <p role="alert" className="ct-appearance-error">{themeError}</p>}
-                  <label className="ct-settings-toggle">
-                    <span>Font</span>
-                    <input
-                      type="text"
-                      data-testid="settings-font-family-input"
-                      value={localConfig.font.family}
-                      onChange={(e) => update("font", { family: e.target.value })}
-                      className="ct-field w-56"
-                    />
-                  </label>
+                  <TerminalFontPicker family={localConfig.font.family} onChange={(family) => update("font", { family })} />
                   <label className="ct-settings-toggle">
                     <span>{`Size ${localConfig.font.size}px`}</span>
                     <input
@@ -638,6 +632,7 @@ export function SettingsPanel({
                     config={localConfig}
                     initialSection={top.helpSection}
                     focusRequest={guideRequest}
+                    generalChat={generalChat}
                     onOpenSettings={(target) => {
                       const route = settingsRouteForHelpTarget(target);
                       push({ kind: "section", id: route.section, card: route.card });

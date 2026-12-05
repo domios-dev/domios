@@ -1,7 +1,7 @@
 {
   "id": "acp",
-  "version": "0.1.13",
-  "minCodeterm": "1.19.2",
+  "version": "0.1.15",
+  "minCodeterm": "1.24.0",
   "hostApi": 2,
   "displayName": "ACP",
   "description": "Agent Client Protocol v1 runtime with host-owned launch profiles. See domios docs ACP for profiles, setup, registry and authentication.",
@@ -186,6 +186,7 @@
           "session/cancel"
         ],
         "control": [
+          "session/prompt",
           "initialize",
           "authenticate",
           "session/set_mode",

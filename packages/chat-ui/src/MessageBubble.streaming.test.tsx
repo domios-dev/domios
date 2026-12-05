@@ -15,7 +15,7 @@ test("markdown block identities survive a growing assistant message", () => {
   assert.equal(grown.length, initial.length + 1);
 });
 
-test("assistant markdown structure stays identical while running and finished", async () => {
+test("assistant markdown stays semantically stable while running and finished", async () => {
   const window = new Window({ url: "http://localhost/" });
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true });
   for (const key of ["window", "document", "navigator", "HTMLElement", "SVGElement", "Element", "Node"] as const) {
@@ -28,15 +28,20 @@ test("assistant markdown structure stays identical while running and finished", 
   const render = (content: string, streaming: boolean) => act(async () => {
     root.render(<MessageBubble message={{ id: "live", type: "assistant", content, timestamp: "2026-10-11T08:00:00.000Z" }} streaming={streaming} />);
   });
+  const semanticContent = () => ({
+    text: host.textContent,
+    emphasis: [...host.querySelectorAll("strong")].map((node) => node.textContent),
+    listItems: [...host.querySelectorAll("ul > li")].map((node) => node.textContent),
+  });
   try {
     await render(text, true);
     assert.equal(host.querySelectorAll("strong").length, 1);
     assert.equal(host.querySelectorAll("ul > li").length, 2);
     await render(`${text}\n\nAnother **opaque-emphasis**.`, true);
     assert.equal(host.querySelectorAll("strong").length, 2);
-    const runningStructure = host.innerHTML;
+    const runningContent = semanticContent();
     await render(`${text}\n\nAnother **opaque-emphasis**.`, false);
-    assert.equal(host.innerHTML, runningStructure);
+    assert.deepEqual(semanticContent(), runningContent);
     await act(async () => host.querySelector(".ct-chat-message-row")!.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true })));
     assert.equal(host.querySelector("time")?.dateTime, "2026-10-11T08:00:00.000Z");
   } finally {

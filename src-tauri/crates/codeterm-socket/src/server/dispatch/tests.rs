@@ -1,4 +1,4 @@
-use super::dispatch_service_rpc;
+use super::{dispatch_mesh_rpc, dispatch_service_rpc};
 use codeterm_service_core::cron::store::{CronCreateParams, CronRunInfo, CronRunStatus, CronStore};
 use codeterm_service_core::multiplexer::state::MultiplexerState;
 use codeterm_service_core::service::test_fixture::ServiceFixture;
@@ -188,6 +188,25 @@ fn system_capabilities_projects_scope_filtered_workspace_apps() {
 
     // Owner (no caller_tab_id) sees everything.
     let resp_owner = dispatch_service_rpc("system.capabilities", None, &svc).unwrap();
+    let remote = dispatch_mesh_rpc(
+        "system.capabilities",
+        Some(serde_json::json!({"caller_tab_id": tab_a})),
+        &svc,
+        "remote-peer",
+    )
+    .unwrap();
+    let remote_apps = remote["apps"].as_array().unwrap();
+    assert!(remote_apps
+        .iter()
+        .any(|entry| entry["slug"] == "general-tool"));
+    assert!(remote_apps
+        .iter()
+        .all(|entry| entry["slug"] != "video-studio"));
+    assert_eq!(
+        remote["methods"],
+        serde_json::json!(["system.capabilities"])
+    );
+    assert_eq!(remote["plugins"], resp_owner["plugins"]);
     let apps_owner = resp_owner["apps"].as_array().unwrap();
     assert!(apps_owner
         .iter()

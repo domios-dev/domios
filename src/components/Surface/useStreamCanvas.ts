@@ -66,6 +66,10 @@ export function useStreamCanvas({ visible, canvasRef, stageRef, frames, decode, 
     drawCss.current = letterboxRect(source, css.current);
     if (canvas.width !== source.width) canvas.width = source.width;
     if (canvas.height !== source.height) canvas.height = source.height;
+    const ratio = String(source.width / source.height);
+    if (stageRef.current?.style.getPropertyValue("--ct-stream-ratio") !== ratio) {
+      stageRef.current?.style.setProperty("--ct-stream-ratio", ratio);
+    }
     const context = canvas.getContext("2d");
     if (!context) return false;
     context.imageSmoothingQuality = "high";

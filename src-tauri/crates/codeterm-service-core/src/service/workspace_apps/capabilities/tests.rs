@@ -253,6 +253,12 @@ fn projection_filters_apps_scopes_and_running_instances_by_caller_visibility() {
     assert_eq!(gen[0].installed_scopes, vec!["general"]);
     assert_eq!(gen[0].running, vec!["app_gen1"]);
 
+    let remote = project_capability_apps(&saved, &active, &CallerScopeVisibility::General);
+    assert_eq!(remote.len(), 1);
+    assert_eq!(remote[0].slug, "media-studio");
+    assert_eq!(remote[0].installed_scopes, vec!["general"]);
+    assert_eq!(remote[0].running, vec!["app_gen1"]);
+
     // Owner sees every app, scope, and running instance.
     let owner = project_capability_apps(&saved, &active, &CallerScopeVisibility::Owner);
     assert_eq!(owner.len(), 4);

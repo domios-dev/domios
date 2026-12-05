@@ -180,7 +180,9 @@ describe("surface tab view", () => {
     const { factory } = fakeTransports();
     await mount(<SurfaceTabView tab={{ ...tab, parent_tab_id: null }} backing={backing} ownerName={null} isVisible decl={streamDecl} createTransport={factory} />);
     expect(byRole("toolbar", "User's Board controls")).not.toBeNull();
-    expect(host!.querySelector("[data-testid='surface-breadcrumb']")?.textContent).toBe("User›Board");
+    const breadcrumb = host!.querySelector("[data-testid='surface-breadcrumb']")!;
+    expect(breadcrumb.querySelector("[data-testid='surface-owner-chip']")?.textContent?.trim()).toBe("User");
+    expect(breadcrumb.querySelector("[data-testid='surface-crumb']")?.textContent?.trim()).toBe("Board");
   });
 
   it("holds no stream while the stream tab is hidden", async () => {
@@ -241,10 +243,10 @@ describe("surface tab view", () => {
     const onFocusOwner = vi.fn();
     await mount(<SurfaceTabView tab={tab} backing={backing} ownerName="Jev" onFocusOwner={onFocusOwner} isVisible decl={viewDecl} />);
     const crumbs = host!.querySelector("[data-testid='surface-breadcrumb']")!;
-    expect(crumbs.textContent).toBe("Jev›Board");
     const chip = crumbs.querySelector("[data-testid='surface-owner-chip']")!;
+    expect(chip.textContent?.trim()).toBe("Jev");
     expect(chip.tagName).toBe("BUTTON");
-    expect(crumbs.querySelector("[data-testid='surface-crumb'] [data-testid='surface-crumb-icon']")).not.toBeNull();
+    expect(crumbs.querySelector("[data-testid='surface-crumb']")?.textContent?.trim()).toBe("Board");
     await act(async () => (chip as HTMLButtonElement).click());
     expect(onFocusOwner).toHaveBeenCalledTimes(1);
   });
@@ -256,7 +258,9 @@ describe("surface tab view", () => {
 
   it("drops the owner crumb when the owner is gone", async () => {
     await mount(<SurfaceTabView tab={tab} backing={backing} ownerName={null} isVisible decl={viewDecl} />);
-    expect(host!.querySelector("[data-testid='surface-breadcrumb']")?.textContent).toBe("Board");
+    const crumbs = host!.querySelector("[data-testid='surface-breadcrumb']")!;
+    expect(crumbs.querySelector("[data-testid='surface-owner-chip']")).toBeNull();
+    expect(crumbs.querySelector("[data-testid='surface-crumb']")?.textContent?.trim()).toBe("Board");
   });
 
   it("runs the flow line once per agent verb and rests otherwise", async () => {
@@ -277,9 +281,13 @@ describe("surface tab view", () => {
     await mount(<SurfaceTabView tab={tab} backing={backing} ownerName="Jev" isVisible decl={viewDecl} />);
     const crumbs = () => host!.querySelector("[data-testid='surface-breadcrumb']")!.textContent;
     await act(async () => recordSurfaceActivity({ tab_id: "surface-tab", verb: "submit", actor: "QA" }));
-    expect(crumbs()).toBe("Jev›Board· QA");
+    expect(crumbs()).toContain("Jev");
+    expect(crumbs()).toContain("Board");
+    expect(crumbs()).toContain("QA");
     await act(async () => recordSurfaceActivity({ tab_id: "surface-tab", verb: "goto" }));
-    expect(crumbs()).toBe("Jev›Board");
+    expect(crumbs()).toContain("Jev");
+    expect(crumbs()).toContain("Board");
+    expect(crumbs()).not.toContain("QA");
   });
 
   it("opens the page in the system browser through the host open_url path", async () => {

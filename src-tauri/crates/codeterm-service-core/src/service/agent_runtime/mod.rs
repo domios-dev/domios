@@ -12,6 +12,7 @@ pub mod chat_markers;
 pub mod children;
 pub mod cli_exception;
 mod client_bridge;
+pub mod compact;
 mod completions;
 pub mod controls;
 pub mod declared_controls;
@@ -90,11 +91,48 @@ pub async fn retry(
     if !requested_for_tab(svc, tab) {
         return Err("Tab has no agent runtime capability".into());
     }
-    let attempt = engine::ensure_addressed(svc, tab).await;
-    let session = attempt
-        .ok()
-        .or_else(|| engine::for_tab(tab))
-        .ok_or_else(|| "Runtime binding unavailable".to_string())?;
+    let refused = svc.mux.read().get_tab(tab).is_some_and(|target| {
+        target.agent_runtime_state.as_ref().is_some_and(|state| {
+            state["state"] == "degraded" && state["failureCode"] == "provider_refused"
+        })
+    });
+    let session = if refused {
+        let owner = svc.clone();
+        let target = tab.to_owned();
+        codeterm_plugin::js_runtime::spawn_blocking(move || {
+            owner.lifecycle_port().agent_restart_observed_with_options(
+                &target,
+                crate::service::agent_lifecycle::RestartOptions {
+                    retry_refused_start: true,
+                    ..Default::default()
+                },
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| match error {
+            crate::service::agent_lifecycle::RestartAttemptError::Request(reason) => match reason {
+                crate::service::agent_lifecycle::AgentRestartError::NotFound(message)
+                | crate::service::agent_lifecycle::AgentRestartError::BadRequest(message)
+                | crate::service::agent_lifecycle::AgentRestartError::Internal(message) => message,
+                crate::service::agent_lifecycle::AgentRestartError::RateLimited { retry_after_secs } => {
+                    format!("Restart rate limited; try again in {retry_after_secs} seconds")
+                }
+                crate::service::agent_lifecycle::AgentRestartError::BackgroundWork { .. } => {
+                    "Restart refused while background work is running".into()
+                }
+                crate::service::agent_lifecycle::AgentRestartError::RuntimeProviderHandoffUnsupported => {
+                    "Restart with the same provider; runtime provider handoff is unavailable".into()
+                }
+            },
+            crate::service::agent_lifecycle::RestartAttemptError::Failed { reason, .. } => reason,
+        })?;
+        engine::for_tab(tab).ok_or_else(|| "Runtime binding unavailable".to_string())?
+    } else {
+        engine::ensure_addressed(svc, tab)
+            .await
+            .map_err(|error| error.to_string())?
+    };
     engine::validate_binding(svc, &session).map_err(|reason| reason.to_string())?;
     engine::backfill::retry(svc, tab, &session).map_err(|reason| reason.to_string())?;
     let snapshot = engine::snapshot(&session);

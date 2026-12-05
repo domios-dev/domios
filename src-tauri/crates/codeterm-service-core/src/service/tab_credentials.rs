@@ -24,10 +24,7 @@ impl TabCaller {
         method: &str,
         params: &mut Option<serde_json::Value>,
     ) -> Result<(), String> {
-        if method.starts_with("model_provider.")
-            || method.starts_with("diagnostics.")
-            || method == "rest_api.restart"
-        {
+        if method.starts_with("diagnostics.") || method == "rest_api.restart" {
             return Err("RPC requires the local owner credential".into());
         }
         let body = params.get_or_insert_with(|| serde_json::json!({}));
@@ -411,6 +408,45 @@ impl super::ServiceContext {
                     }
                 }
                 caller.bind_rpc(method, params)?;
+                if method.starts_with("model_provider.") {
+                    let attested = self.mux.read().get_tab(&caller.tab_id).is_some_and(|tab| {
+                        tab.agent_session_id.is_some()
+                            && tab
+                                .agent_type
+                                .as_deref()
+                                .is_some_and(|id| self.agent_registry.provider_arc(id).is_some())
+                            && tab.neighbor_authority.is_none()
+                            && tab.session_binding_nonce.as_deref()
+                                == Some(caller.binding_nonce.as_str())
+                            && tab.reported_session_binding_nonce.as_deref()
+                                == Some(caller.binding_nonce.as_str())
+                    });
+                    if !attested || !self.effective_full_access(&caller.tab_id) {
+                        return Err("Model provider management requires an authenticated full-access local agent".into());
+                    }
+                    let body = params
+                        .as_mut()
+                        .and_then(serde_json::Value::as_object_mut)
+                        .ok_or("RPC params must be an object")?;
+                    let permitted = matches!(
+                        method,
+                        "model_provider.list"
+                            | "model_provider.test"
+                            | "model_provider.add_no_auth"
+                    ) || (method == "model_provider.discover"
+                        && body.get("value").is_none_or(serde_json::Value::is_null)
+                        && body
+                            .get("source_secret")
+                            .is_none_or(serde_json::Value::is_null));
+                    if !permitted {
+                        return Err(
+                            "This model provider operation requires the local owner credential"
+                                .into(),
+                        );
+                    }
+                    body.remove("caller_tab_id");
+                    body.remove("session_binding_nonce");
+                }
                 let session = self
                     .mux
                     .read()

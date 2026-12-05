@@ -1,4 +1,3 @@
-import { useEffect, useSyncExternalStore } from "react";
 import type { RuntimeUsageProjection, UsageSnapshot } from "../../types/usage";
 import { contextMeter } from "../Terminal/composerModels";
 import { runtimeTokenBreakdown } from "./runtimeUsage";
@@ -58,21 +57,7 @@ export function formatCostMicros(micros: number): string {
   return `$${(micros / 1e6).toFixed(2)}`;
 }
 
-// The usage bubble that shows a tab's context fill claims it, so the separate context meter does not repeat it.
-const claimed = new Set<string>();
-const listeners = new Set<() => void>();
-const notify = () => listeners.forEach((listener) => listener());
-const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-
-export function useClaimContext(tabId: string | undefined, active: boolean): void {
-  useEffect(() => {
-    if (!tabId || !active) return;
-    claimed.add(tabId);
-    notify();
-    return () => { claimed.delete(tabId); notify(); };
-  }, [tabId, active]);
-}
-
-export function useContextClaimed(tabId: string): boolean {
-  return useSyncExternalStore(subscribe, () => claimed.has(tabId), () => false);
+export function contextUsageLabel(usage: ContextUsage): string {
+  const cost = usage.costMicros != null ? ` · ${formatCostMicros(usage.costMicros)}` : "";
+  return `context ${Math.round(usage.percent)}% of window${cost}`;
 }

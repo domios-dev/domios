@@ -143,9 +143,9 @@ afterEach(async () => {
 });
 
 describe("Sidebar APPS rows spec behavior", () => {
-  it("runs the Owner scenario: running -> stopping -> stopped in place, one-click relaunch, and Remove from Team hides the group", async () => {
-    const officeSaved = makeSaved();
-    const officeRunning = makeActive();
+  it("keeps General installed apps available after stop and supports relaunch and scope removal", async () => {
+    const officeSaved = makeSaved({ scope: generalScope, installed_scopes: [generalScope] });
+    const officeRunning = makeActive({ scope: generalScope });
     let resolveClose!: () => void;
     let resolveLaunch!: (inst: ActiveAppInstance) => void;
     let activeList: ActiveAppInstance[] = [officeRunning];
@@ -179,7 +179,7 @@ describe("Sidebar APPS rows spec behavior", () => {
 
     const host = await renderNode(
       <ScopedAppsSidebarSection
-        scope={teamScope}
+        scope={generalScope}
         workspaceId="ws-1"
         sectionLabel="Alpha apps"
         testId="team-apps-section"
@@ -198,7 +198,7 @@ describe("Sidebar APPS rows spec behavior", () => {
     await openRowMenu(row(), "Agent Office 3D");
     const runningMenuLabels = Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
     expect(runningMenuLabels).toContain("Stop app");
-    expect(runningMenuLabels).toContain("Remove from Team");
+    expect(runningMenuLabels).toContain("Remove from General");
     expect(runningMenuLabels).not.toContain("Stop and remove from Team");
     expect(runningMenuLabels).not.toContain("Delete saved app");
     expect(document.querySelector('[data-testid="app-menu-remove"]')?.getAttribute("data-danger")).toBeNull();
@@ -232,7 +232,7 @@ describe("Sidebar APPS rows spec behavior", () => {
     expect(row()?.querySelector('[data-testid="scoped-app-running"]')?.textContent).toBe("starting");
     expect(row()?.querySelector('[data-testid="scoped-app-running-dot"]')?.getAttribute("data-breathing")).toBe("true");
 
-    const relaunched = makeActive({ app_id: "app-office-2" });
+    const relaunched = makeActive({ app_id: "app-office-2", scope: generalScope });
     await act(async () => {
       resolveLaunch(relaunched);
       await Promise.resolve();
@@ -256,7 +256,7 @@ describe("Sidebar APPS rows spec behavior", () => {
 
     await openRowMenu(row(), "Agent Office 3D");
     const stoppedMenuLabels = Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
-    expect(stoppedMenuLabels).toEqual(["Launch app", "Remove from Team"]);
+    expect(stoppedMenuLabels).toEqual(["Launch app", "Remove from General"]);
     expect(stoppedMenuLabels).not.toContain("Delete saved app");
 
     await act(async () => {
@@ -264,16 +264,16 @@ describe("Sidebar APPS rows spec behavior", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(uninstallSpy).toHaveBeenCalledWith("agent-office-3d", teamScope);
+    expect(uninstallSpy).toHaveBeenCalledWith("agent-office-3d", generalScope);
     expect(deleteSavedSpy).not.toHaveBeenCalled();
     expect(host.querySelector('[data-testid="team-apps-section"]')).toBeNull();
   });
 
   it("keeps row index stable on Stop and reverts to running with an error toast when Stop fails", async () => {
-    const savedA = makeSaved({ id: "s-a", slug: "alpha", title: "Alpha" });
-    const savedB = makeSaved({ id: "s-b", slug: "beta", title: "Beta" });
-    const savedC = makeSaved({ id: "s-c", slug: "gamma", title: "Gamma" });
-    const runningB = makeActive({ app_id: "app-b", slug: "beta", title: "Beta" });
+    const savedA = makeSaved({ id: "s-a", slug: "alpha", title: "Alpha", scope: generalScope, installed_scopes: [generalScope] });
+    const savedB = makeSaved({ id: "s-b", slug: "beta", title: "Beta", scope: generalScope, installed_scopes: [generalScope] });
+    const savedC = makeSaved({ id: "s-c", slug: "gamma", title: "Gamma", scope: generalScope, installed_scopes: [generalScope] });
+    const runningB = makeActive({ app_id: "app-b", slug: "beta", title: "Beta", scope: generalScope, installed_scopes: [generalScope] });
 
     const toasts: ToastInput[] = [];
     const disconnect = connectNoticeToasts((toast) => toasts.push(toast));
@@ -289,7 +289,7 @@ describe("Sidebar APPS rows spec behavior", () => {
     try {
       const host = await renderNode(
         <ScopedAppsSidebarSection
-          scope={teamScope}
+          scope={generalScope}
           workspaceId="ws-1"
           sectionLabel="Alpha apps"
           testId="team-apps-section"
@@ -336,92 +336,49 @@ describe("Sidebar APPS rows spec behavior", () => {
     }
   });
 
-  it("omits Remove on bundled_by_team apps (both running and stopped) and uses static dots under reduced motion", async () => {
+  it("removes a running bundled app from Team by stopping it while preserving installation", async () => {
     mockReducedMotion(true);
-    const bundledRunning = makeActive({
-      app_id: "app-bundled-1",
-      slug: "bundled-run",
-      title: "Bundled Run",
-      bundled_by_team: "team-alpha",
-    });
-    const bundledStopped = makeSaved({
-      id: "s-bundled-2",
-      slug: "bundled-stop",
-      title: "Bundled Stop",
-      bundled_by_team: "team-alpha",
-    });
-
-    let resolveLaunch!: (inst: ActiveAppInstance) => void;
+    const running = makeActive({ bundled_by_team: "team-alpha" });
+    const saved = makeSaved({ bundled_by_team: "team-alpha" });
+    let active = [running];
+    let resolveClose!: () => void;
+    const close = vi.fn(() => new Promise<void>((resolve) => {
+      resolveClose = () => { active = []; resolve(); };
+    }));
+    const uninstall = vi.fn();
+    const deleteSaved = vi.fn();
     __setWorkspaceAppsClientForTest({
-      list: vi.fn(async () => ({ active: [bundledRunning], saved: [bundledStopped] })),
-      launch: vi.fn(() => new Promise<ActiveAppInstance>((resolve) => { resolveLaunch = resolve; })),
+      list: vi.fn(async () => ({ active, saved: [saved] })), close, uninstall, deleteSaved,
     });
-    __seedAllAppsForTest({ active: [bundledRunning], saved: [bundledStopped] });
-
+    __seedAllAppsForTest({ active, saved: [saved] });
     const host = await renderNode(
-      <ScopedAppsSidebarSection
-        scope={teamScope}
-        workspaceId="ws-1"
-        sectionLabel="Alpha apps"
-        testId="team-apps-section"
-      />,
+      <ScopedAppsSidebarSection scope={teamScope} workspaceId="ws-1" sectionLabel="Alpha apps" testId="team-apps-section" />,
     );
-
-    const runRow = host.querySelector<HTMLElement>('[data-app-slug="bundled-run"]');
-    await openRowMenu(runRow, "Bundled Run");
-    const runLabels = Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
-    expect(runLabels).toContain("Stop app");
-    expect(runLabels).not.toContain("Remove from Team");
-    expect(runLabels).not.toContain("Stop and remove from Team");
-    expect(runLabels).not.toContain("Delete saved app");
-
-    const stopRow = host.querySelector<HTMLElement>('[data-app-slug="bundled-stop"]');
-    await openRowMenu(stopRow, "Bundled Stop");
-    const stopLabels = Array.from(document.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
-    expect(stopLabels).toEqual(["Launch app"]);
-
-    await act(async () => {
-      stopRow?.querySelector<HTMLButtonElement>(".scoped-app-row-main")?.click();
-    });
-    expect(stopRow?.getAttribute("data-state")).toBe("starting");
-    const dot = stopRow?.querySelector('[data-testid="scoped-app-running-dot"]');
-    expect(dot).not.toBeNull();
-    expect(dot?.getAttribute("data-breathing")).toBeNull();
-
-    await act(async () => {
-      resolveLaunch(makeActive({ app_id: "app-bundled-2", slug: "bundled-stop", title: "Bundled Stop", bundled_by_team: "team-alpha" }));
-      await Promise.resolve();
-    });
+    const row = host.querySelector('[data-testid="scoped-app-row"]');
+    await openRowMenu(row, "Agent Office 3D");
+    expect(document.querySelector('[data-testid="app-menu-remove"]')?.textContent).toBe("Remove from Team");
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="app-menu-remove"]')?.click(); });
+    expect(close).toHaveBeenCalledExactlyOnceWith(running.app_id);
+    expect(row?.getAttribute("data-state")).toBe("stopping");
+    expect(row?.querySelector('[data-testid="scoped-app-running-dot"]')?.getAttribute("data-breathing")).toBeNull();
+    await act(async () => { resolveClose(); });
+    expect(host.querySelector('[data-testid="team-apps-section"]')).toBeNull();
+    expect(uninstall).not.toHaveBeenCalled();
+    expect(deleteSaved).not.toHaveBeenCalled();
+    expect(saved.installed_scopes).toEqual([teamScope]);
   });
 
-  it("hides home row while borrowed by a scope agent, updates APPS count, and restores home row as stopped on stop", async () => {
-    const savedApp = makeSaved({ slug: "office", title: "Agent Office 3D" });
-    const borrowedInstance = makeActive({
-      app_id: "app-borrowed",
-      slug: "office",
-      title: "Agent Office 3D",
-      controller_tab_id: "tab-agent-1",
-      scope: { kind: "tab", tab_id: "tab-agent-1" },
-    });
-
-    __seedAllAppsForTest({ active: [borrowedInstance], saved: [savedApp] });
+  it("does not resurrect a stopped agent app as a saved Team row", async () => {
+    const saved = makeSaved({ slug: "office" });
+    const borrowed = makeActive({ slug: "office", controller_tab_id: "tab-agent-1", scope: { kind: "tab", tab_id: "tab-agent-1" } });
+    __seedAllAppsForTest({ active: [borrowed], saved: [saved] });
     const host = await renderNode(
-      <ScopedAppsSidebarSection
-        scope={teamScope}
-        workspaceId="ws-1"
-        sectionLabel="Alpha apps"
-        scopeTabIds={["tab-agent-1"]}
-        testId="team-apps-section"
-      />,
+      <ScopedAppsSidebarSection scope={teamScope} workspaceId="ws-1" sectionLabel="Alpha apps" scopeTabIds={["tab-agent-1"]} testId="team-apps-section" />,
     );
     expect(host.querySelector('[data-testid="team-apps-section"]')).toBeNull();
-
-    await act(async () => {
-      __seedAllAppsForTest({ active: [], saved: [savedApp] });
-    });
-    expect(host.querySelector('[data-testid="apps-collapse-toggle"]')?.getAttribute("aria-label")).toBe("APPS 1");
-    const restoredRow = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"][data-app-slug="office"]');
-    expect(restoredRow?.getAttribute("data-state")).toBe("stopped");
+    await act(async () => { __seedAllAppsForTest({ active: [], saved: [saved] }); });
+    expect(host.querySelector('[data-testid="team-apps-section"]')).toBeNull();
+    expect(saved.installed_scopes).toEqual([teamScope]);
   });
 
   it("drops a running surface Browser row on tab close so clicking Browser launches a new tab", async () => {
@@ -589,7 +546,7 @@ describe("Sidebar APPS rows spec behavior", () => {
     expect(host.querySelector('[data-testid="general-apps-section"]')).toBeNull();
   });
 
-  it("renders a dimmed app-card-drag-preview for a dragged stopped row and cancels without tear-off past the sidebar edge", async () => {
+  it("shows a preview for a dragged stopped row and cancels without tear-off past the sidebar edge", async () => {
     const stoppedGeneral = makeSaved({
       id: "s-gen",
       slug: "palette",
@@ -642,7 +599,6 @@ describe("Sidebar APPS rows spec behavior", () => {
 
     const preview = document.querySelector<HTMLElement>('[data-testid="stopped-app-drag-preview"]');
     expect(preview).not.toBeNull();
-    expect(preview?.classList.contains("app-card-drag-preview")).toBe(true);
     expect(preview?.getAttribute("data-stopped")).toBe("true");
     expect(appSidebarDragOutStore.get().active).toBe(false);
 

@@ -999,7 +999,7 @@ export const Sidebar = memo(function Sidebar({
                 />
                 {!isCompact && <SpinalCordButton api={config?.api} />}
               </div>
-              <div className={`flex items-center ${isCompact ? "justify-center" : "gap-1 w-full"}`}>
+              <div className={`flex items-center ${isCompact ? "justify-center" : "sidebar-footer-view gap-1 w-full"}`}>
                 <SidebarNavButton
                   testId="nav-neighbors"
                   label="Neighborhood"
@@ -1019,7 +1019,7 @@ export const Sidebar = memo(function Sidebar({
                   />
                 )}
               </div>
-              <div className={`flex items-center ${isCompact ? "justify-center" : "gap-1 w-full"}`}>
+              <div className={`flex items-center ${isCompact ? "justify-center" : "sidebar-footer-view gap-1 w-full"}`}>
                 <SidebarNavButton
                   testId="nav-mesh"
                   label="Mesh"

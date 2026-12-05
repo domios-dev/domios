@@ -14,6 +14,10 @@ export function isClaudeAuthQuestion(question: string): boolean {
   return AUTH_QUESTIONS.includes(question);
 }
 
+export function isClaudeLoginScreen(screen: string): boolean {
+  return screen.split("\n").some(line => line.trim() === "Select login method:");
+}
+
 /** The live OAuth screen: its question, its one Back choice and the sign-in link. */
 export function claudeOAuthScreen(screen: string): { prompt: ParsedPrompt; link: string } | null {
   const lines = screen.replace(/\r/g, "").split("\n").map(line => line.trim());
@@ -71,27 +75,57 @@ export function claudeFirstRunPrompt(screen: string): FirstRunPrompt | null {
   let afterRows: string[];
   if (theme >= 0 && lines[theme + 1] === "To change this later, run /theme") {
     question = lines[theme];
-    rows = lines.slice(theme + 2, theme + 9);
-    afterRows = lines.slice(theme + 9);
+    let start = theme + 2;
+    while (start < lines.length && !lines[start]) start++;
+    let end = start;
+    while (end < lines.length && lines[end] && !/^[╌─━═-]+$/.test(lines[end])) end++;
+    rows = lines.slice(start, end);
+    afterRows = lines.slice(end);
   } else if (login >= 0) {
-    question = lines[login];
-    rows = lines.slice(login + 1, login + 4);
-    afterRows = lines.slice(login + 4);
+    return loginPrompt(screen, login);
   } else if (bypass >= 0) {
     question = lines[bypass];
     const footer = lines.findIndex((line, index) => index > bypass && line === "Enter to confirm · Esc to cancel");
     if (footer < 2) return null;
-    rows = lines.slice(footer - 2, footer);
+    rows = lines.slice(bypass + 1, footer).filter(Boolean).slice(-2);
     afterRows = lines.slice(footer + 1);
   } else return null;
   if (afterRows.some(row => /^[❯>›]/.test(row))) return null;
   const focused = rows.findIndex(row => /^[❯>]/.test(row));
   if (focused < 0 || rows.filter(row => /^[❯>]/.test(row)).length !== 1) return null;
-  const labels = rows.map(row => row.replace(/^[❯>]\s*/, "").replace(/^✔\s*/, "").replace(/^\d+\.\s+/, "").trim());
-  if (theme >= 0 && (labels.length !== 7 || labels[0] !== "Auto (match terminal)" || labels.some(label => !label))) return null;
-  if (login >= 0 && (labels.length !== 3 || !labels[0].startsWith("Claude account with subscription") || !labels[1].startsWith("Anthropic Console account") || !labels[2].startsWith("3rd-party platform"))) return null;
+  const labels = rows.map(row => row.replace(/^[❯>]\s*/, "").replace(/^[✔✓]\s*/, "").replace(/^\d+\.\s+/, "").trim());
+  if (theme >= 0 && (labels.length < 2 || labels.length > 16 || labels[0] !== "Auto (match terminal)" || labels.some(label => !label))) return null;
   if (bypass >= 0 && (labels.length !== 2 || labels[0] !== "No, exit" || labels[1] !== "Yes, I accept")) return null;
   return { prompt: { question, options: labels.map((label, index) => [label, String(index + 1)]) }, focused };
+}
+
+function loginPrompt(screen: string, heading: number): FirstRunPrompt | null {
+  const lines = screen.replace(/\r/g, "").split("\n");
+  const options: [string, string][] = [];
+  let focused = -1;
+  let labelColumn = 0;
+  let end = heading + 1;
+  for (; end < lines.length && end <= heading + 32; end++) {
+    const raw = lines[end];
+    const row = raw.trim();
+    if (!row) continue;
+    const match = /^(?:([❯>›])\s*)?(\d+)\.\s+(.+)$/.exec(row);
+    if (match) {
+      if (Number(match[2]) !== options.length + 1 || options.length === 3) return null;
+      if (match[1]) {
+        if (focused >= 0) return null;
+        focused = options.length;
+      }
+      labelColumn = raw.length - raw.trimStart().length + match[0].length - match[3].length;
+      options.push([match[3], match[2]]);
+    } else if (options.length && raw.length - raw.trimStart().length >= labelColumn && !/^[❯>›]/.test(row)) {
+      options[options.length - 1][0] += ` ${row}`;
+    } else break;
+  }
+  if (lines.slice(end).some(row => /^[❯>›]/.test(row.trim()))) return null;
+  const prefixes = ["Claude account with subscription", "Anthropic Console account", "3rd-party platform"];
+  if (focused < 0 || options.length !== 3 || options.some(([label], index) => !label.startsWith(prefixes[index]))) return null;
+  return { prompt: { question: "Select login method:", options }, focused };
 }
 
 export function firstRunResponse(index: number, screen: string): string[] | null {

@@ -66,6 +66,13 @@ struct ProfileArgs {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameProfileArgs {
+    name: String,
+    next_name: String,
+}
+
+#[derive(Deserialize)]
 struct PointArgs {
     x: f64,
     y: f64,
@@ -150,6 +157,17 @@ impl BrowserRuntime {
                     .ok_or("viewer_disconnected")?;
                 json!({ "generation": generation })
             }
+            "control.take" => {
+                let viewer: ViewerArgs = parse(method, args)?;
+                let page = self.host.page().ok_or("the browser has no page")?;
+                if self.admit_viewer(&viewer).await? {
+                    self.shared.invalidate_snapshot();
+                    self.shared.invalidate_action();
+                    self.hide_cursor_for_viewer(&page);
+                    self.resize_after_takeover(&viewer).await;
+                }
+                Value::Null
+            }
             "control.release" => {
                 let viewer: ViewerArgs = parse(method, args)?;
                 let generation = self.viewport.lock().await.viewer_generation(&viewer.viewer);
@@ -179,12 +197,7 @@ impl BrowserRuntime {
                     return Err(error);
                 }
                 if takeover {
-                    if let Err(error) = self.resize_for_viewer(&viewer).await {
-                        self.shared
-                            .notice(crate::surface::runtime::SurfaceNotice::error(format!(
-                                "resize failed: {error}"
-                            )));
-                    }
+                    self.resize_after_takeover(&viewer).await;
                 }
                 Value::Null
             }
@@ -197,12 +210,7 @@ impl BrowserRuntime {
                 self.navigate_for_viewer(&page, action, nav.target.as_deref())
                     .await?;
                 if takeover {
-                    if let Err(error) = self.resize_for_viewer(&viewer).await {
-                        self.shared
-                            .notice(crate::surface::runtime::SurfaceNotice::error(format!(
-                                "resize failed: {error}"
-                            )));
-                    }
+                    self.resize_after_takeover(&viewer).await;
                 }
                 Value::Null
             }
@@ -237,10 +245,19 @@ impl BrowserRuntime {
             }
             "profiles.create" => {
                 let profile: ProfileArgs = parse(method, args)?;
-                let layout = self.layout.clone();
-                tokio::task::spawn_blocking(move || layout.create_named(&profile.name))
-                    .await
-                    .map_err(|error| error.to_string())??;
+                codeterm_browser::profile::create_named_profile(&self.layout, &profile.name)
+                    .await?;
+                self.refresh_profiles().await;
+                self.profile_view()
+            }
+            "profiles.rename" => {
+                let profile: RenameProfileArgs = parse(method, args)?;
+                codeterm_browser::profile::rename_named_profile(
+                    &self.layout,
+                    &profile.name,
+                    &profile.next_name,
+                )
+                .await?;
                 self.refresh_profiles().await;
                 self.profile_view()
             }
@@ -326,6 +343,15 @@ impl BrowserRuntime {
             Ok(false)
         } else {
             Err("control_lost".into())
+        }
+    }
+
+    async fn resize_after_takeover(&self, viewer: &ViewerArgs) {
+        if let Err(error) = self.resize_for_viewer(viewer).await {
+            self.shared
+                .notice(crate::surface::runtime::SurfaceNotice::error(format!(
+                    "resize failed: {error}"
+                )));
         }
     }
 

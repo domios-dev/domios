@@ -4,7 +4,7 @@ import type { ChatWallpaper } from "../../gen/ChatWallpaper";
 import type { WallpaperFill } from "../../gen/WallpaperFill";
 import type { WallpaperFillPreset } from "../../gen/WallpaperFillPreset";
 import type { WallpaperPalette } from "../../gen/WallpaperPalette";
-import { chatBackgroundToCSS, chatPatternTile, DOT_OPACITY } from "./chatBackgroundCss";
+import { chatBackgroundToCSS, chatPatternTile, DOODLE_OPACITY, DOT_OPACITY } from "./chatBackgroundCss";
 import { isLightColor } from "./themeCss";
 import type { ThemeConfig } from "./types";
 
@@ -61,8 +61,8 @@ export function wallpaperDefaultOpacity(pattern: ChatPattern, light: boolean, pa
   if (pattern === "image") return 0.30;
   if (pattern === "dots") return DOT_OPACITY[light ? "light" : "dark"];
   if (pattern === "svg") return light ? 0.06 : 0.12;
-  if (pattern === "grid" || pattern === "icon") return light ? 0.06 : 0.05;
-  return painted ? (light ? 0.16 : 0.22) : (light ? 0.06 : 0.085);
+  if (pattern === "grid" || pattern === "icon") return light ? 0.03 : 0.025;
+  return painted ? (light ? 0.08 : 0.11) : DOODLE_OPACITY[light ? "light" : "dark"];
 }
 
 export function wallpaperDefaultScale(pattern: ChatPattern): number {

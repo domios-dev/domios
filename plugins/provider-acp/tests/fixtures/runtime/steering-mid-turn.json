@@ -116,7 +116,10 @@
                 "readTextFile": false,
                 "writeTextFile": false
               },
-              "terminal": false
+              "terminal": false,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -339,7 +342,10 @@
           "kind": "complete",
           "result": {
             "kind": "initialized",
-            "midTurnInput": true
+            "midTurnInput": true,
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {

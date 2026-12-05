@@ -752,10 +752,10 @@ pub async fn rename_tab(
     Path(raw_tab_id): Path<String>,
     Json(body): Json<RenameTabBody>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
-    codeterm_service_core::service::tab::validate_tab_title(&body.title).map_err(|_| {
+    codeterm_service_core::service::tab::validate_manual_tab_title(&body.title).map_err(|_| {
         (
             StatusCode::BAD_REQUEST,
-            codeterm_service_core::service::tab::TAB_TITLE_ERROR,
+            codeterm_service_core::service::tab::MANUAL_TAB_TITLE_ERROR,
         )
             .into_response()
     })?;

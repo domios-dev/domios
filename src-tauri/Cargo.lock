@@ -2546,6 +2546,7 @@ dependencies = [
  "ed25519-dalek",
  "fern",
  "filetime",
+ "flate2",
  "futures-core",
  "futures-executor",
  "futures-util",
@@ -2582,6 +2583,7 @@ dependencies = [
  "shell-words",
  "sqlite-vec",
  "sysinfo",
+ "tar",
  "tempfile",
  "tokio",
  "toml 0.8.2",
@@ -2597,6 +2599,7 @@ dependencies = [
  "workspace-hack",
  "x25519-dalek",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

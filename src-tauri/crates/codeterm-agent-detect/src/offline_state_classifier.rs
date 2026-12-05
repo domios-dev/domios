@@ -180,6 +180,13 @@ pub fn classify_state(input: &ClassifyInput, previous: TabVerdict) -> TabVerdict
         };
     }
 
+    if status::completed_foreground_at_composer(input.screen_lines) {
+        return TabVerdict {
+            state: TimelineState::Idle,
+            subtype: None,
+        };
+    }
+
     if input.prompt_line {
         if input.composer_ready {
             return TabVerdict {

@@ -8,7 +8,7 @@ import { ActivityFeed } from "../Supporter/ActivityFeed";
 import { SupporterAllowanceRow } from "../Usage/SupporterAllowanceRow";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 
-const ASK_PROMPT = "Tell me about Domios's Spinal Cord (the Supporter Agent): what it does for me day to day (memory recall that answers first, Blueprint decisions, quiet team heartbeats that wake the Orchestrator only when something changed), why it is worth turning on, and what connecting it takes. Keep it short and convincing, then offer to set it up for me yourself. If I say yes, connect it. Answer in my native language, the one I usually write to you in.";
+const ASK_PROMPT = "Tell me about Domios's Spinal Cord (the Supporter Agent): what it does for me day to day (memory recall that answers first, Blueprint decisions, quiet team heartbeats that wake the Orchestrator only when something changed), why it is worth turning on, and what connecting it takes. Keep it short and convincing, then offer to set it up for me yourself. If I say yes, connect it.";
 
 const POPOVER_WIDTH = 340;
 const GLINT_MIN_MS = 5000;
@@ -159,7 +159,7 @@ export function SpinalCordButton({ api }: { api: ApiConfig | undefined }) {
                 <li><Activity size={14} aria-hidden="true" />Helps teams work and Orchestrators orchestrate</li>
               </ul>
               <p className="ct-spinal-pop__nudge">Want it? Ask your General — he explains it and can connect it all for you.</p>
-              <button type="button" className="ct-spinal-pop__ask" data-ask-state={state} disabled={state === "sending"} onClick={() => void ask(ASK_PROMPT)}>
+              <button type="button" className="ct-spinal-pop__ask" data-ask-state={state} disabled={state === "sending"} onClick={() => void ask(ASK_PROMPT, "Should I set up the Spinal Cord?")}>
                 {state === "sending" ? <BusySpinner icon={Loader2} size={14} /> : state === "sent" ? <Check size={14} aria-hidden="true" /> : <Bot size={14} aria-hidden="true" />}
                 {state === "sent" ? "Sent — the General is on it" : state === "error" ? "The General is not reachable" : "Ask the General"}
               </button>

@@ -154,7 +154,7 @@ export function StatusLineModelPicker({
   const [open, setOpen] = useState(false);
   const [applied, setApplied] = useState<PickerSelection | null>(null);
   const [applying, setApplying] = useState(false);
-  const [failure, setFailure] = useState<{ message: string; selection: PickerSelection; busy?: boolean } | null>(null);
+  const [failure, setFailure] = useState<{ message: string; selection: PickerSelection; busy?: boolean; restartAvailable?: boolean } | null>(null);
   const appliedRef = useRef<PickerSelection | null>(null);
   const latestApply = useRef(0);
   appliedRef.current = applied;
@@ -163,8 +163,6 @@ export function StatusLineModelPicker({
     hasSession: facts.hasSession || (restartBased && (applying || Boolean(pendingSelection))),
   });
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const actions = useContext(MultiplexerActionsContext);
-  const commitRef = useRef<(selection: PickerSelection, restart: boolean) => Promise<void>>(async () => undefined);
   useEffect(() => {
     if (!descriptor || !applied || (restartBased && applying)) return;
     const pendingReached = restartBased && pendingSelection
@@ -212,23 +210,12 @@ export function StatusLineModelPicker({
       setApplied(previous);
       const failure = modelSwitchFailure(error, descriptor?.transport === "chat_backend");
       const busy = runtimeBusy(error);
-      if (Object.keys(selection.controls ?? {}).length) {
-        setFailure({ message: failure.message, selection, busy });
-        setOpen(true);
-      }
-      actions && createNoticePublisher(actions)({ kind: "toast", id: `model-switch:${tabId}`,
-        tabId: tabId,
-        workspaceId: null,
-        title: busy ? "Model not changed yet" : "Model switch did not apply",
-        detail: failure.message,
-        severity: busy ? "Info" : "Warning",
-        lifetimeMs: busy ? 6000 : 15000,
-        actions: restart || !failure.restartAvailable ? undefined : [{ label: "Restart and resume", run: () => void commitRef.current(selection, true) }] });
+      setFailure({ message: failure.message, selection, busy, restartAvailable: !restart && failure.restartAvailable });
+      setOpen(true);
     } finally {
       if (request === latestApply.current) setApplying(false);
     }
-  }, [actions, applying, close, descriptor?.transport, tabId, tab, configModel, modelSection, effortSection, settings, currentModel, currentEffort, currentRuntimeMode, currentServiceTier, restartBased, pendingSelection]);
-  commitRef.current = commit;
+  }, [applying, close, descriptor?.transport, tabId, tab, configModel, modelSection, effortSection, settings, currentModel, currentEffort, currentRuntimeMode, currentServiceTier, restartBased, pendingSelection]);
 
   const pending: PickerSelection | undefined = pendingSelection ? { model: pendingSelection.model, effort: pendingSelection.effort ?? undefined } : undefined;
   const selection = (restartBased ? applied : null) ?? pending ?? applied
@@ -238,7 +225,8 @@ export function StatusLineModelPicker({
   const afterTurn = Boolean(pendingSelection);
   const confirmedModelName = modelName;
   const tierLabel = serviceTierLabel(descriptor, currentServiceTier);
-  const selectionStatus = pendingSelection?.confirmation_pending ? "Switch sent; confirms when this turn ends" : afterTurn ? (restartBased ? "pending" : "after this turn") : undefined;
+  const selectionStatus = pendingSelection?.confirmation_pending ? "confirming" : afterTurn ? (restartBased ? "pending" : "after turn") : undefined;
+  const selectionTitle = pendingSelection?.confirmation_pending ? "Switch sent. Confirms when this turn ends." : null;
   // The logo names the agent; the agent's reported name and version live only in the tooltip, never in the label.
   const providerName = descriptor?.display_name ?? label.split(" · ")[0];
   const identity = account ? accountIdentity(account, providerName) : null;
@@ -269,11 +257,6 @@ export function StatusLineModelPicker({
           <span className="ct-status-identity__text">{labelText}</span>
           {avatar}
         </span>
-        {visibleFallback && (
-          <span className="ct-status-identity__fallback" role="status" data-testid="status-model-fallback" title={visibleFallback.detail}>
-            {visibleFallback.summary}
-          </span>
-        )}
       </span>
     );
   }
@@ -287,7 +270,7 @@ export function StatusLineModelPicker({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={triggerLabel ?? `Change model, currently ${displayedLabel}${identity ? `, account ${identity}` : ""}`}
-        title={["Change model", visibleFallback?.detail, accountTitle].filter(Boolean).join("\n")}
+        title={["Change model", selectionTitle, visibleFallback?.detail, accountTitle].filter(Boolean).join("\n")}
         data-testid="status-model-trigger"
         onClick={() => setOpen((value) => !value)}
       >
@@ -298,11 +281,6 @@ export function StatusLineModelPicker({
       </button>
       {/* Applying is shown, not written: the name pulses while the switch lands; the word stays for screen readers. */}
       {applying && <span className="ct-status-identity__pending sr-only" role="status">Applying…</span>}
-      {visibleFallback && (
-        <span className="ct-status-identity__fallback" role="status" data-testid="status-model-fallback" title={visibleFallback.detail}>
-          {visibleFallback.summary}
-        </span>
-      )}
       {open && (
         <ModelPickerPopover
           harnessName={pickerHarnessName(descriptor, runtimeIdentity)}
@@ -392,7 +370,7 @@ export function ModelPickerPopover({
   hostAskScope?: RuntimeAskScope;
   hostFullAccess?: boolean;
   busy: boolean;
-  failure: { message: string; selection: PickerSelection; busy?: boolean } | null;
+  failure: { message: string; selection: PickerSelection; busy?: boolean; restartAvailable?: boolean } | null;
   onCommit: (selection: PickerSelection, restart: boolean) => void;
   onClose: () => void;
 }) {
@@ -734,7 +712,7 @@ export function ModelPickerPopover({
       {error && (
         <div className="ct-model-picker__recovery">
           <InlineErrorNotice error={error} operation="changing the agent model" blocking />
-          {gate.timing === "live_command" && !confirming && staged && (
+          {failure?.restartAvailable && gate.timing === "live_command" && !confirming && staged && (
             <button type="button" className={FOOTER_BUTTON.ghost} disabled={busy}
               onClick={() => { setRestartFallback(true); setConfirming(staged); }}>
               Restart and resume instead

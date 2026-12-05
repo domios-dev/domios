@@ -195,6 +195,21 @@ With `background_work_guard` enabled, restarts and restart-based model switches 
 
 ### Declared runtime controls
 
+`domios agent compact --tab TAB` and the tab menu request the provider's context
+compaction through the same controls route. Native runtimes declare `compact`
+in their session capabilities, or a `compactCommand` that must also occur in
+that exact session's advertised commands. PTY agents use only their declared
+compact command. Unsupported sessions refuse without sending a user message.
+
+A compact request is `{"action":"compact","threadId":"session-id","bindingNonce":"current-binding","epoch":1,"operationId":"UUID"}`.
+The runtime epoch is required for native runtimes and omitted for PTY sessions.
+Each native operation ID is consumed once under that runtime's control gate;
+written or uncertain requests never replay. A successful response reports
+`{"ok":true,"status":"requested"}`. Provider events supply compacting,
+completion and failure evidence; an acknowledgement never proves context reduction.
+Automatic refresh and compact handoff reseed refuse while they lack a native
+completion contract; save the handoff and request compaction explicitly.
+
 | Method | Path | Operation |
 |--------|------|-----------|
 | POST | `/api/tabs/{id}/agent/runtime/controls` | Select an advertised configuration value or mode on the exact bound runtime session. Changing a mode, as `mode: true` or through a `category: "mode"` option, is owner only: agent callers get 403. |
@@ -264,4 +279,4 @@ Account roster mutations use the latest roster `revision`. `operation.action` is
 Account selection and verification share `{providerId, accountId, previousAccountId, accountNamespace?, nonce, epoch?, revision, resumeWork?, turnId?}`. `accountNamespace` identifies the current credential namespace, not a caller-selected target home. Stale revisions or bindings refuse with 409. `resumeWork` defaults to false; true requires the exact failed-turn boundary and `turnId`, and is forbidden for verification. Accepted requests return a transition initially marked `waiting`; read the tab account status to observe its eventual result. Acceptance alone does not prove continuation. Refresh binding refusals also return 409; worker failures return 500. Bodies are limited to 16 KiB (refresh: 4 KiB), with unknown fields rejected. Credentials never appear in roster/status responses.
 Provider background-work actions require the owner or an authenticated peer. They return 403 for an unauthorized caller or 409 when an action is refused, including a stale session or binding. A successful stop request reports delivery state. Confirm task completion from the provider's background-work state.
 
-<!-- revision: 85 -->
+<!-- revision: 86 -->

@@ -32,7 +32,8 @@ it("draws a separate inert preview without duplicating live row identities", asy
     // The overlay is always portaled to document.body, outside the render host.
     expect(host.querySelector('[aria-hidden="true"]')).toBeNull();
     const preview = document.body.querySelector('[aria-hidden="true"]');
-    expect(preview?.textContent).toBe("OwnerBrowser");
+    expect(Array.from(preview?.querySelectorAll("button") ?? []).map((button) => button.textContent?.trim()).sort())
+      .toEqual(["Browser", "Owner"]);
     expect(preview?.hasAttribute("inert")).toBe(true);
     expect(preview?.querySelector("[id], [data-dnd-id], [data-dnd-group]")).toBeNull();
     expect(source.querySelector("#own-row")).not.toBeNull();
@@ -43,7 +44,7 @@ it("draws a separate inert preview without duplicating live row identities", asy
   }
 });
 
-it("keeps the row and browser child in place while only the absolute marker changes", async () => {
+it("keeps the row and browser child in place while the drop target changes", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -54,13 +55,11 @@ it("keeps the row and browser child in place while only the absolute marker chan
     await act(async () => root.render(tree()));
     const row = host.firstElementChild as HTMLElement;
     const browser = host.querySelectorAll("button")[1];
-    expect(row.style.transform).toBe("");
     expect(row.querySelector('[data-dnd-indicator="bottom"]')).not.toBeNull();
     state.over = "tab:a";
     await act(async () => root.render(tree()));
     expect(host.firstElementChild).toBe(row);
     expect(host.querySelectorAll("button")[1]).toBe(browser);
-    expect(row.style.transform).toBe("");
     expect(row.querySelector("[data-dnd-indicator]")).toBeNull();
   } finally {
     state.over = "tab:b";

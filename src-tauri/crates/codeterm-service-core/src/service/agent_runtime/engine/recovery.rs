@@ -186,7 +186,14 @@ pub(super) async fn ensure(
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            ensure_locked(svc, tab, &session.provider, config, session, fork, retrying).await
+            let requested = config["switchExactResume"].as_str();
+            if requested.is_some_and(|expected| {
+                session.context.lock().thread_id.as_deref() != Some(expected)
+            }) {
+                return Err(RuntimeFailure::Superseded);
+            }
+            let exact = retrying || requested.is_some();
+            ensure_locked(svc, tab, &session.provider, config, session, fork, exact).await
         };
         let bounded = tokio::time::timeout_at(deadline, attempt);
         let result = if retrying {

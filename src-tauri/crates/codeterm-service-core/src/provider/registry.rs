@@ -191,6 +191,46 @@ impl ProviderRegistry {
         self.cli_status(id, platform)
     }
 
+    pub fn check_cli_updates(
+        &self,
+        id: &str,
+        platform: &str,
+    ) -> Result<codeterm_plugin::provider_cli::ProviderCliStatus, String> {
+        let mut status = self.cli_status(id, platform)?;
+        let Some(provider) = self.agents.provider_arc(id) else {
+            return Ok(status);
+        };
+        if let Some(profiles) = status.launch_profiles.as_mut() {
+            if let Some(capability) = provider.agent_runtime() {
+                super::profile_updates::check_profiles(id, &capability, profiles);
+            }
+        } else if status.installed == Some(true) {
+            status.update_action_supported =
+                provider.provider_self_update_capability().is_some() && status.updater.is_some();
+            let answer = provider
+                .supports_update_check()
+                .then(|| provider.check_for_update())
+                .flatten()
+                .filter(|answer| {
+                    status.detected_version.as_deref() == Some(answer.current_version.as_str())
+                });
+            status.update_check_answered = Some(answer.is_some());
+            status.latest_version = crate::service::provider_update::newer_target_for_detected(
+                answer,
+                status.detected_version.as_deref(),
+            )
+            .map(|version| version.latest_version);
+        }
+        if !self
+            .agents
+            .provider_arc(id)
+            .is_some_and(|current| Arc::ptr_eq(&current, &provider))
+        {
+            return Err("Provider changed during update discovery".into());
+        }
+        Ok(status)
+    }
+
     pub(crate) fn cli_status(
         &self,
         id: &str,

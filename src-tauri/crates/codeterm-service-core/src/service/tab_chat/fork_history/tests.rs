@@ -391,6 +391,7 @@ fn tab_snapshot_projects_archived_provider_before_current_and_pages_globally() {
         session_id: "previous-session".into(),
         transport: ContextEpochTransport::AgentProvider,
         boundary: ContextEpochBoundary::ProviderHandoff,
+        visit: None,
     });
     let fixture = ServiceFixture::new(mux);
     fixture
@@ -461,6 +462,7 @@ fn tab_snapshot_restores_a_runtime_stored_middle_segment_between_pty_sessions() 
             session_id: "previous-session".into(),
             transport: ContextEpochTransport::AgentProvider,
             boundary: ContextEpochBoundary::ProviderHandoff,
+            visit: None,
         },
         ContextEpochArchive {
             provider: "runtime-stored-fixture".into(),
@@ -468,6 +470,7 @@ fn tab_snapshot_restores_a_runtime_stored_middle_segment_between_pty_sessions() 
             session_id: "runtime-session".into(),
             transport: ContextEpochTransport::ChatBackend,
             boundary: ContextEpochBoundary::ProviderHandoff,
+            visit: None,
         },
     ]);
     let fixture = ServiceFixture::new(mux);
@@ -513,11 +516,11 @@ fn tab_snapshot_restores_a_runtime_stored_middle_segment_between_pty_sessions() 
     );
     assert_eq!(
         rows[1].id,
-        "session-boundary:previous-session:runtime-session"
+        "session-boundary:previous-session:runtime-session:1"
     );
     assert_eq!(
         rows[4].id,
-        "session-boundary:runtime-session:current-session"
+        "session-boundary:runtime-session:current-session:2"
     );
     assert_eq!(
         [rows[2].id.as_str(), rows[3].id.as_str()],

@@ -166,6 +166,20 @@ fn sync_registry_icon_url_at(path: &Path, profile_id: &str, url: &str) -> Result
     })
 }
 
+pub fn inspect_locked<T>(
+    provider: &str,
+    inspect: impl FnOnce(&Profiles) -> Result<T, String>,
+) -> Result<T, String> {
+    let path = path(provider)?;
+    let mut cache = cache().lock();
+    let profiles = cache
+        .entry(path.clone())
+        .or_insert_with(|| read(&path))
+        .as_ref()
+        .map_err(Clone::clone)?;
+    inspect(profiles)
+}
+
 pub fn update<T>(
     provider: &str,
     change: impl FnOnce(&mut Profiles) -> Result<T, String>,

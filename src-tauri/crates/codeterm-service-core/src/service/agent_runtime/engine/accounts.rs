@@ -348,8 +348,12 @@ pub fn reserve_switch_launch(
     authority: &Arc<crate::service::messenger::switch_handoff::SwitchLaunchAuthority>,
 ) -> Result<String, String> {
     authority.validate(svc)?;
-    let (nonce, expected) =
-        svc.reserve_agent_launch_binding_nonce_if_current(&authority.snapshot(), None, None)?;
+    let snapshot = authority.snapshot();
+    let (nonce, expected) = svc.reserve_agent_launch_binding_nonce_if_current(
+        &snapshot,
+        snapshot.agent_session_id.as_deref(),
+        None,
+    )?;
     authority.reserved(expected);
     nonce.ok_or_else(|| {
         "provider_switch_superseded: target unexpectedly authenticated before launch".into()

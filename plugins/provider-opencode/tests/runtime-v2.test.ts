@@ -624,4 +624,37 @@ check("recorded credential events complete only a fresh active matching challeng
     }
   }
 });
+check("native v2 compaction validates its receipt and projects only own-session lifecycle events",()=>{
+  const ctx=loaded("native-compaction-v2");
+  const op:Operation={kind:"control",threadId:ctx.threadId,action:"compact",value:null};
+  const plan=runtimePlan(ctx,op);
+  assert.deepEqual(call(plan),{method:"v2.session.compact",params:{path:{sessionID:ctx.threadId},body:{}}});
+  const accepted=response(ctx,op,plan,{data:{id:"compact-input",sessionID:ctx.threadId,type:"compaction"}});
+  assert.equal(accepted.kind,"complete");
+  if(accepted.kind === "complete") assert.deepEqual(accepted.events,[]);
+  assert.equal(response(ctx,op,plan,{data:{id:"compact-input",sessionID:"foreign",type:"compaction"}}).kind,"refused");
+  const frame=(type:string,id:string,sessionID=ctx.threadId!):RuntimeFrame=>({kind:"notification",method:type,params:{id,type,created:1,data:{sessionID,...(type === "session.compaction.started" ? {inputID:"compact-history"} : {})}}});
+  const started=runtimeReduce(ctx,null,[frame("session.compaction.started","start")]);
+  assert.deepEqual(started.events,[{kind:"turnState",threadId:ctx.threadId,state:"working",detail:"compacting"}]);
+  const completed=runtimeReduce(ctx,started.state,[frame("session.compaction.ended","end"),frame("session.compaction.ended","end")]);
+  assert.equal(completed.events.filter(event=>event.kind === "chatItem").length,1);
+  assert.deepEqual(runtimeReduce(ctx,null,[frame("session.compaction.ended","foreign-end","foreign")]).events,[]);
+  const failed=runtimeReduce(ctx,started.state,[frame("session.compaction.failed","failed")]);
+  assert.deepEqual(failed.events,[{kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"}]);
+  const history=v2History([{id:"compact-history",type:"compaction",status:"completed",time:{created:1},summary:"opaque native summary"}]);
+  assert.equal(history[0].timelineMarker?.kind,"context_compaction");
+  assert.equal(history[0].content,"");
+  const live=completed.events.find(event=>event.kind === "chatItem");
+  assert.ok(live?.kind === "chatItem");
+  if(live?.kind === "chatItem") assert.equal(live.item.id,history[0].id);
+  const autoStart=frame("session.compaction.started","evt_auto");
+  (autoStart.params as {data:Record<string,JsonValue>}).data={sessionID:ctx.threadId!,reason:"auto"};
+  const auto=runtimeReduce(ctx,null,[autoStart,frame("session.compaction.ended","evt_auto_end")]);
+  const autoRow=auto.events.find(event=>event.kind === "chatItem");
+  const autoHistory=v2History([{id:"msg_auto",type:"compaction",status:"completed"}]);
+  if(autoRow?.kind === "chatItem") assert.equal(autoRow.item.id,autoHistory[0].id);
+  else assert.fail("Automatic native compaction marker missing");
+  assert.equal(v2History([{id:"running",type:"compaction",status:"running"}]).length,0);
+  assert.equal(v2History([{id:"failed",type:"compaction",status:"failed"}])[0].systemSubtype,"api_error");
+});
 console.log(`${count} OpenCode v2 runtime cases passed`);

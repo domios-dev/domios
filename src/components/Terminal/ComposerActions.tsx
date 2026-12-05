@@ -11,10 +11,13 @@ import { useComposerVoice } from "./voice/useComposerVoice";
 import { DictationPresence } from "./voice/DictationStatus";
 import type { LiveDictation } from "./voice/useLiveDictation";
 import { remoteDictationUnavailable } from "../../lib/transport/dictation";
+import { Button } from "../shared/Button";
+import { SendIcon } from "../Icons";
 
 export { storeBrowserFiles, useWebFileDrop } from "./composerFiles";
 
 interface Props {
+  compact?: boolean;
   expanded?: boolean;
   tabId?: string;
   onAttach: (paths: string[]) => void;
@@ -41,6 +44,7 @@ interface Props {
 }
 
 export function ComposerActions({
+  compact = false,
   expanded = false,
   tabId,
   onAttach,
@@ -108,7 +112,11 @@ export function ComposerActions({
       {voiceUploads.status}
       <div className={expanded ? "ct-expanded-composer__actions relative flex w-full" : "relative flex w-full"}>
         <ComposerInputShell voiceUi={voiceUi} dictationPhase={dictation?.phase} header={cardHeader} footer={cardFooter} overlay={inputOverlay}
-          toolbar={<>
+          toolbar={compact ? <div className="ct-composer-toolbar__end">
+            {onStop && <ComposerStopButton onStop={onStop} />}
+            {!hideActionButton && <Button variant="icon" size="compact" aria-label="Send" disabled={sendDisabled || Boolean(sendUnavailableReason)}
+              onClick={onSend}><SendIcon size={16} /></Button>}
+          </div> : <>
             <div className="ct-composer-toolbar__start">
               {attachButton}
               {identity}

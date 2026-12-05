@@ -1,0 +1,146 @@
+use super::*;
+use crate::service::agent_runtime::engine::sync_fixture;
+use futures_util::FutureExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+const CONTROL: &str = r#"
+module.exports = {
+  runtimePlan(ctx, op) {
+    return {action:{kind:'request',call:{method:'fixture/control',params:op}},state:null};
+  },
+  runtimeResponse() { return {kind:'complete',result:{kind:'done'},events:[]}; },
+  runtimeReduce() { return {state:null,events:[]}; }
+};
+"#;
+
+fn request(tab: &str) -> Request {
+    let session = engine::for_tab(tab).unwrap();
+    let context = session.context.lock();
+    Request {
+        action: Action::Compact,
+        thread_id: context.thread_id.clone().unwrap(),
+        binding_nonce: context.binding_nonce.clone(),
+        epoch: Some(context.epoch),
+        operation_id: uuid::Uuid::new_v4().to_string(),
+    }
+}
+
+#[tokio::test]
+async fn compact_calls_native_control_once_and_stale_bindings_never_write() {
+    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL);
+    let session = engine::for_tab(&tab).unwrap();
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(json!({"compact":true})).unwrap());
+    let operation = request(&tab);
+    let mut peer = BufReader::new(peer);
+    for concierge in [false, true] {
+        {
+            let mut mux = fixture.service.mux.write();
+            let target = mux.get_tab_mut(&tab).unwrap();
+            target.role_profile = (!concierge).then(|| "curator".into());
+            target.neighbor_authority =
+                concierge.then(|| crate::multiplexer::types::NeighborAuthority {
+                    uid: "friend".into(),
+                    friendship_id: "friendship".into(),
+                    root_tab_id: None,
+                });
+        }
+        let error = operate(&fixture.service, &tab, operation.clone())
+            .now_or_never()
+            .expect("read-only admission must finish before native work")
+            .unwrap_err();
+        assert!(error.starts_with(if concierge {
+            "concierge_read_only:"
+        } else {
+            "curator_read_only:"
+        }));
+        {
+            let mut mux = fixture.service.mux.write();
+            mux.get_tab_mut(&tab).unwrap().backing = TabBacking::Pty;
+        }
+        let pty_request = Request {
+            epoch: None,
+            ..operation.clone()
+        };
+        assert_eq!(
+            operate(&fixture.service, &tab, pty_request)
+                .now_or_never()
+                .expect("read-only admission must finish before PTY work")
+                .unwrap_err(),
+            error
+        );
+        {
+            let mut mux = fixture.service.mux.write();
+            let target = mux.get_tab_mut(&tab).unwrap();
+            target.backing = TabBacking::ChatBackend {
+                plugin_id: session.provider.clone(),
+                session_id: operation.thread_id.clone(),
+            };
+            target.role_profile = None;
+            target.neighbor_authority = None;
+        }
+    }
+    let mut unexpected = String::new();
+    assert!(peer.read_line(&mut unexpected).now_or_never().is_none());
+    for stale in [
+        Request {
+            thread_id: "foreign-thread".into(),
+            ..operation.clone()
+        },
+        Request {
+            binding_nonce: "foreign-nonce".into(),
+            ..operation.clone()
+        },
+        Request {
+            epoch: operation.epoch.map(|epoch| epoch + 1),
+            ..operation.clone()
+        },
+    ] {
+        assert!(operate(&fixture.service, &tab, stale).await.is_err());
+    }
+    let receive = async {
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let call: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(call["method"], "fixture/control");
+        assert_eq!(call["params"]["kind"], "control");
+        assert_eq!(call["params"]["action"], "compact");
+        assert_eq!(call["params"]["threadId"], operation.thread_id);
+        let response = json!({"jsonrpc":"2.0","id":call["id"],"result":{}}).to_string() + "\n";
+        peer.get_mut().write_all(response.as_bytes()).await.unwrap();
+    };
+    let (result, ()) = tokio::join!(operate(&fixture.service, &tab, operation.clone()), receive);
+    assert_eq!(result.unwrap()["status"], "requested");
+    assert!(operate(&fixture.service, &tab, operation.clone())
+        .await
+        .unwrap_err()
+        .contains("already requested"));
+    {
+        let mut mux = fixture.service.mux.write();
+        mux.get_tab_mut(&tab).unwrap().session_binding_nonce = Some("replacement".into());
+    }
+    assert!(operate(
+        &fixture.service,
+        &tab,
+        Request {
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            ..operation
+        }
+    )
+    .await
+    .is_err());
+    let mut extra = String::new();
+    assert!(peer.read_line(&mut extra).now_or_never().is_none());
+}
+
+#[tokio::test]
+async fn unsupported_runtime_never_falls_back_to_a_user_turn() {
+    let (fixture, tab, peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL);
+    let mut peer = BufReader::new(peer);
+    assert!(operate(&fixture.service, &tab, request(&tab))
+        .await
+        .unwrap_err()
+        .contains("unsupported"));
+    let mut extra = String::new();
+    assert!(peer.read_line(&mut extra).now_or_never().is_none());
+}

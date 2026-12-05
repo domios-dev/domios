@@ -14,7 +14,8 @@ import { useWakeOnOpen } from "./useWakeOnOpen";
 import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { TerminalTab } from "./TerminalTab";
 import { RemoteSetupPending } from "./RemoteSetupPending";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef } from "react";
+import { TransientTabChatContext } from "./transientTabChat";
 import { useBodyPainted } from "./useBodyPainted";
 import { consumePendingCommand, consumePendingCwd } from "../../lib/pendingCommands";
 import { RestoredShell } from "./RestoredShell";
@@ -100,6 +101,7 @@ export function TabContent({
   isVisible,
   api,
 }: TabContentProps) {
+  const transientChat = useContext(TransientTabChatContext);
   if (tab?.remote_peer_id) configureRemoteTabTransport(api);
   const lock = useTabLock(tab);
   const uiMode = useCurrentTabUiMode(tab?.id);
@@ -252,7 +254,7 @@ export function TabContent({
   return (
     <TabWrapper tabId={tab.id} isVisible={isVisible}>
       <div className="flex h-full w-full flex-col" style={{ ["--ct-tab-top-bar-control-h" as string]: `${TAB_BAR_CONTROL_H}px` }}>
-        <TabTopBar
+        {!transientChat && <TabTopBar
           tabId={tab.id}
           shellTab={tab}
           cwd={cwd}
@@ -268,7 +270,7 @@ export function TabContent({
           isActive={isVisible}
           isFocused={isFocused}
           restore={headerRestore}
-        />
+        />}
         <RecoveryScope key={tab.id}>
         <div className="ct-tab-content-body relative flex min-h-0 flex-1 flex-col" style={{ background: theme.background }}>
           <div ref={bodyRef} className="min-h-0 flex-1" inert={showRestore || undefined} aria-hidden={showRestore || undefined}>{body}</div>

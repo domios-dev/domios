@@ -180,7 +180,7 @@ export function filterAppsForSidebarScope({
   const effectiveAllActive =
     !remote && liveTabIds ? dropClosedSurfaceInstances(allActive ?? active, liveTabIds) : (allActive ?? active);
   const scopedActive = effectiveActive.filter((app) => sameScope(resolveInstanceScope(app), scope));
-  if (remote || !isHomeAppScope(scope)) {
+  if (remote || scope.kind === "team" || !isHomeAppScope(scope)) {
     return { active: scopedActive, saved: [] };
   }
   const borrowed = borrowedSlugs ?? borrowedSlugsForScope(effectiveAllActive, scope, scopeTabIds);

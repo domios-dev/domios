@@ -220,9 +220,8 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
         else if (currentDoc?.instruments.some((item) => item.id === selected.targetId)) setActiveBottomTab('instrument');
         else if (currentDoc?.patterns.some((item) => item.id === selected.targetId)) setActiveBottomTab('piano-roll');
       }
-      setVisiblePanels((current) => ({ ...current, right: true, bottom: true }));
     }
-  }), [setVisiblePanels]);
+  }), []);
   useEffect(() => {
     const importSample = () => {
       flushSync(() => setVisiblePanels((current) => ({ ...current, left: true })));
@@ -766,9 +765,6 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
     const selector = `[data-agent-id="${CSS.escape ? CSS.escape(targetAgentId) : targetAgentId.replace(/"/g, '\\"')}"]`;
     const el = document.querySelector(selector);
     if (!el) {
-      if (doc.samples.some((item) => item.id === pendingTarget) || doc.instruments.some((item) => item.id === pendingTarget) || doc.patterns.some((item) => item.id === pendingTarget)) {
-        setVisiblePanels((current) => current.left ? current : { ...current, left: true });
-      }
       const preferredTab = /^n\d+$/.test(pendingTarget)
         ? 'piano-roll'
         : /^ana\d+$/.test(pendingTarget)
@@ -1044,7 +1040,7 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
     }
   };
 
-  const handlePlayCue = () => {
+  const handleJumpToCue = () => {
     if (!agentCue) return;
     if (agentCue.loop) {
       executeTransportCommand({
@@ -1053,7 +1049,6 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
       });
     }
     executeTransportCommand({ cmd: 'seek', beat: agentCue.startBeat });
-    executeTransportCommand({ cmd: 'play' });
   };
 
   const handleOpenVideoProject = async (videoProjectSlug: string) => {
@@ -1170,7 +1165,7 @@ export function useAppShell({ panels: customPanels, audioEngine: injectedEngine 
     handleExportSubmit,
     handleListenBeforeAfter,
     handleUndoEntry,
-    handlePlayCue,
+    handleJumpToCue,
     handleOpenVideoProject,
     handleRenderProject,
     panelProps,

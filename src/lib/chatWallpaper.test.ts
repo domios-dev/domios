@@ -4,8 +4,8 @@ import { effectiveWallpaper, WALLPAPER_PATTERNS, wallpaperDefaultOpacity, wallpa
 import { DEFAULT_THEME } from "./themeCss";
 
 // Dots chosen in the picker use the same near-invisible intensity as theme dots.
-assert.equal(wallpaperDefaultOpacity("dots", true, false), 0.035);
-assert.equal(wallpaperDefaultOpacity("dots", false, false), 0.028);
+assert.equal(wallpaperDefaultOpacity("dots", true, false), 0.0175);
+assert.equal(wallpaperDefaultOpacity("dots", false, false), 0.014);
 
 const theme = { ...DEFAULT_THEME, chat_background: { pattern: "grid" } } as const;
 const setting: ChatWallpaper = {
@@ -29,10 +29,13 @@ const unset = wallpaperRenderStyle(DEFAULT_THEME, undefined, false);
 assert.equal(unset["--ct-wallpaper-fill"], "none");
 assert.equal(unset["--ct-wallpaper-mask"], "none");
 assert.doesNotMatch(Object.values(unset).join(" "), /ct-machine-/);
-for (const [light, opacity] of [[true, "0.035"], [false, "0.028"]] as const) {
+for (const [light, opacity] of [[true, "0.0175"], [false, "0.014"]] as const) {
   const dots = wallpaperRenderStyle(DEFAULT_THEME, { background: { pattern: "dots" } }, light);
   assert.equal(dots["--ct-wallpaper-opacity"], opacity);
 }
+assert.equal(wallpaperRenderStyle(theme, { background: { pattern: "space" } }, false)["--ct-wallpaper-opacity"], "0.0425");
+assert.equal(wallpaperRenderStyle(theme, { background: { pattern: "space" }, palette: "ocean" }, true)["--ct-wallpaper-opacity"], "0.08");
+assert.equal(wallpaperRenderStyle(theme, { background: { pattern: "space", opacity: 0.14 } }, false)["--ct-wallpaper-opacity"], "0.14");
 assert.equal(wallpaperRenderStyle(theme, { ...setting, fill_strength: 0.4 }, false)["--ct-wallpaper-fill"],
   "linear-gradient(160deg, color-mix(in srgb, var(--ct-bg) 40%, var(--ct-bg)), color-mix(in srgb, #141b33 40%, var(--ct-bg)))");
 

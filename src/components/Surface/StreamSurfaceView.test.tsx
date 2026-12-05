@@ -16,10 +16,6 @@ import { SNIP_IMAGE_LABEL } from "./PointAndAsk";
 import {
   blockedNotice,
   grabSendArgs,
-  needsHumanNotice,
-  NEW_PROFILE_OPTION,
-  DELETE_PROFILE_OPTION,
-  profileSwitchedNotice,
   SNIP_DIALOG_LABEL,
   surfaceLabel,
   type GrabSelection,
@@ -143,7 +139,7 @@ suite.test("copy reads remote selection and paste sends local clipboard text onc
   await unmount();
 });
 
-suite.test("toolbar Copy, Cyrillic Ctrl+C, chrome-focused Ctrl+C and tab copy shortcut all write the selection", async () => {
+suite.test("Cyrillic Ctrl+C, chrome-focused Ctrl+C and tab copy shortcut all write the selection", async () => {
   const copied: string[] = [];
   const { fake, region, unmount } = await mount({
     surfaceTabId: SURFACE_TAB,
@@ -154,8 +150,7 @@ suite.test("toolbar Copy, Cyrillic Ctrl+C, chrome-focused Ctrl+C and tab copy sh
   fake.respond("selection.copy", () => ({ text: "selected text" }));
   await beginControl(fake, region());
 
-  await act(async () => getByRole(region(), "button", "Copy selected text").click());
-  await flushAsync();
+  assert.equal(queryByRole(region(), "button", "Copy selected text"), null);
   const canvas = getByRole(region(), "application");
   await act(async () => canvas.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "с", code: "KeyC", ctrlKey: true })));
   await flushAsync();
@@ -165,7 +160,7 @@ suite.test("toolbar Copy, Cyrillic Ctrl+C, chrome-focused Ctrl+C and tab copy sh
   assert.equal(copyFromTab(SURFACE_TAB), true);
   await flushAsync();
 
-  assert.deepEqual(copied, ["selected text", "selected text", "selected text", "selected text"]);
+  assert.deepEqual(copied, ["selected text", "selected text", "selected text"]);
   assert.equal(raisedNotices.length, 0);
   await unmount();
   surfaceControlStore.set(SURFACE_TAB, false);
@@ -197,7 +192,8 @@ suite.test("copy starts ClipboardItem write synchronously before selection.copy 
     await act(async () => fake.emitState(state));
     fake.respond("selection.copy", () => new Promise<{ text: string }>((resolve) => { finishCopy = resolve; }));
     await beginControl(fake, region());
-    await act(async () => getByRole(region(), "button", "Copy selected text").click());
+    const copyShortcut = () => getByRole(region(), "application").dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "c", code: "KeyC", ctrlKey: true }));
+    await act(async () => { copyShortcut(); });
     assert.equal(writtenItems.length, 1, "ClipboardItem write starts synchronously inside the user gesture");
     const blobPromise = (writtenItems[0]![0] as FakeClipboardItem).items["text/plain"] as Promise<Blob>;
     finishCopy!({ text: "async selection" });
@@ -224,14 +220,14 @@ suite.test("copy starts ClipboardItem write synchronously before selection.copy 
       return true;
     };
     fake.respond("selection.copy", () => ({ text: "fallback selection" }));
-    await act(async () => getByRole(region(), "button", "Copy selected text").click());
+    await act(async () => { copyShortcut(); });
     await flushAsync();
     assert.deepEqual(execWritten, ["fallback selection"]);
     assert.equal(raisedNotices.length, 0, "fallback copy raises no error toast");
 
     // Empty selection leaves the clipboard untouched and raises no toast.
     fake.respond("selection.copy", () => ({ text: "" }));
-    await act(async () => getByRole(region(), "button", "Copy selected text").click());
+    await act(async () => { copyShortcut(); });
     await flushAsync();
     assert.deepEqual(execWritten, ["fallback selection"]);
     assert.equal(raisedNotices.length, 0);
@@ -301,6 +297,9 @@ suite.test("failed input releases Take control and keeps the reason until an exp
   await act(async () => getByRole(region(), "img").dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 120, clientY: 100 })));
   await flushAsync();
   assert.equal(queryByRole(region(), "alert"), null);
+  assert.equal(fake.callsTo("input").length, 1, "tapping the preview only regains control");
+  await act(async () => getByRole(region(), "application").dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 120, clientY: 100 })));
+  await flushAsync();
   assert.equal(fake.callsTo("input").length, 2, "only the new click is forwarded");
   await unmount();
 });
@@ -416,7 +415,7 @@ suite.test("a failed send closes the ask UI and restores the live canvas", async
   await dragArea(region());
   await ask(host, "what is this?");
   assertSnipRestored(region());
-  assert.ok(raisedNotices.some((notice) => notice.body?.includes("send failed")), "the send failure reaches the toast publisher");
+  assert.equal(raisedNotices.length, 0, "send failures stay out of the toast stack");
   await unmount();
 });
 
@@ -425,7 +424,7 @@ suite.test("a failed capture removes its pending frame and selection state", asy
   fake.respond(SURFACE_METHOD.snipCapture, () => Promise.reject(new Error("capture failed")));
   await dragArea(region());
   assertSnipRestored(region());
-  assert.ok(raisedNotices.some((notice) => notice.body?.includes("capture failed")), "the capture failure reaches the toast publisher");
+  assert.equal(raisedNotices.length, 0, "capture failures stay out of the toast stack");
   assert.equal(fake.callsTo(SURFACE_METHOD.snipSend).length, 0);
   await unmount();
 });
@@ -561,14 +560,14 @@ suite.test("point and ask works beside the agent: selects, sends the annotation 
   await unmount();
 });
 
-suite.test("+ New profile opens a dialog whose name switches the profile", async () => {
+suite.test("Add profile opens a dialog whose name switches the profile", async () => {
   const { fake, region, unmount } = await mount();
   fake.respond("profiles.use", (args) => ({ current: args.name, profiles: [args.name] }));
   fake.respond("profiles.create", () => ({ current: "clean", profiles: ["Work"] }));
   await resizeStages(640, 480);
   await act(async () => fake.emitState(state));
-  const profile = getByRole(region(), "combobox", "Browser profile") as HTMLSelectElement;
-  await changeValue(profile, NEW_PROFILE_OPTION, "change");
+  await act(async () => getByRole(region(), "button", "Browser profile: Clean profile").click());
+  await act(async () => getByRole(document.body, "menuitem", "Add profile").click());
   assert.equal(fake.callsTo("profiles.use").length, 0, "choosing + New asks for a name first");
   const dialog = getByRole(document.body, "dialog", "New profile");
   await changeValue(getByRole(dialog, "textbox", "Profile name") as HTMLInputElement, "Work", "input");
@@ -577,7 +576,7 @@ suite.test("+ New profile opens a dialog whose name switches the profile", async
   assert.deepEqual(fake.callsTo("profiles.use").map((call) => call.args), [{ name: "Work" }]);
   assert.deepEqual(fake.callsTo("profiles.create").map((call) => call.args), [{ name: "Work" }]);
   assert.equal(queryByRole(document.body, "dialog", "New profile"), null, "the dialog closes on submit");
-  assert.ok(raisedNotices.some((notice) => notice.body === profileSwitchedNotice("Work")));
+  assert.equal(raisedNotices.length, 0);
   await unmount();
 });
 
@@ -586,16 +585,31 @@ suite.test("profile deletion requires an existing inactive profile and explicit 
   fake.respond("profiles.delete", () => ({ current: "clean", profiles: [] }));
   await resizeStages(640, 480);
   await act(async () => fake.emitState({ ...state, profiles: ["Work"] }));
-  await changeValue(getByRole(region(), "combobox", "Browser profile") as HTMLSelectElement, DELETE_PROFILE_OPTION, "change");
+  await act(async () => getByRole(region(), "button", "Browser profile: Clean profile").click());
+  await act(async () => getByRole(document.body, "menuitem", "Actions for Work").click());
+  await act(async () => getByRole(document.body, "menuitem", "Delete").click());
   assert.equal(fake.callsTo("profiles.delete").length, 0);
-  const dialog = getByRole(document.body, "dialog", "Delete profile");
-  const input = getByRole(dialog, "textbox", "Profile name") as HTMLInputElement;
-  await changeValue(input, "Missing", "input");
-  assert.equal((getByRole(dialog, "button", "Delete") as HTMLButtonElement).disabled, true);
-  await changeValue(input, "Work", "input");
+  const dialog = getByRole(document.body, "dialog", "Delete Work?");
   await act(async () => getByRole(dialog, "button", "Delete").click());
   await flushAsync();
   assert.deepEqual(fake.callsTo("profiles.delete").map((call) => call.args), [{ name: "Work" }]);
+  await unmount();
+});
+
+suite.test("renaming from a profile's own menu does not switch profiles", async () => {
+  const { fake, region, unmount } = await mount();
+  await resizeStages(640, 480);
+  await act(async () => fake.emitState({ ...state, profiles: ["Work"] }));
+  await act(async () => getByRole(region(), "button", "Browser profile: Clean profile").click());
+  await act(async () => getByRole(document.body, "menuitem", "Actions for Work").click());
+  await act(async () => getByRole(document.body, "menuitem", "Rename").click());
+  const dialog = getByRole(document.body, "dialog", "Rename profile");
+  const input = getByRole(dialog, "textbox", "Profile name") as HTMLInputElement;
+  assert.equal(input.value, "Work");
+  await changeValue(input, "Studio", "input");
+  await act(async () => getByRole(dialog, "button", "Save").click());
+  assert.deepEqual(fake.callsTo("profiles.rename").map((call) => call.args), [{ name: "Work", nextName: "Studio" }]);
+  assert.equal(fake.callsTo("profiles.use").length, 0);
   await unmount();
 });
 
@@ -604,26 +618,24 @@ suite.test("cancelling the new-profile dialog switches nothing; Clean sends the 
   fake.respond("profiles.use", () => ({ current: "clean", profiles: [] }));
   await resizeStages(640, 480);
   await act(async () => fake.emitState({ ...state, profile: "Work", profiles: ["Work"] }));
-  const profile = getByRole(region(), "combobox", "Browser profile") as HTMLSelectElement;
-  await changeValue(profile, NEW_PROFILE_OPTION, "change");
+  const profile = getByRole(region(), "button", "Browser profile: Work");
+  await act(async () => profile.click());
+  await act(async () => getByRole(document.body, "menuitem", "Add profile").click());
   await act(async () => getByRole(getByRole(document.body, "dialog", "New profile"), "button", "Cancel").click());
   assert.equal(queryByRole(document.body, "dialog", "New profile"), null);
-  await changeValue(profile, "clean", "change");
+  await act(async () => profile.click());
+  await act(async () => getByRole(document.body, "menuitemradio", "Clean profile").click());
   await flushAsync();
   assert.deepEqual(fake.callsTo("profiles.use").map((call) => call.args), [{ name: "" }]);
   await unmount();
 });
 
-suite.test("needs-human transitions publish once and do not create a surface overlay", async () => {
+suite.test("needs-human transitions stay out of the toast stack", async () => {
   const { fake, region, unmount } = await mount();
   await resizeStages(640, 480);
   await act(async () => fake.emitState({ ...state, needsHuman: "consent" }));
-  assert.equal(raisedNotices[raisedNotices.length - 1]?.body, needsHumanNotice({ ...state, needsHuman: "consent" }));
-  const count = raisedNotices.length;
-  await act(async () => fake.emitState({ ...state, needsHuman: "consent" }));
-  assert.equal(raisedNotices.length, count);
   await act(async () => fake.emitState({ ...state, needsHuman: "captcha" }));
-  assert.equal(raisedNotices[raisedNotices.length - 1]?.body, needsHumanNotice({ ...state, needsHuman: "captcha" }));
+  assert.equal(raisedNotices.length, 0);
   assert.equal(byTestId(region(), "surface-notice"), null);
   await unmount();
 });
@@ -686,7 +698,7 @@ suite.test("a paused preview shows a quiet inline state, never the notice bar, a
   assert.equal(paused.textContent?.startsWith(PREVIEW_PAUSED_TEXT), true);
   assert.equal(byTestId(region(), "surface-notice"), null, "a recurring condition is not a notice bar");
   await act(async () => fake.emitNotice({ text: "boom", tone: "error" }));
-  assert.ok(raisedNotices.some((notice) => notice.body?.includes("boom")), "other notices reach the toast publisher");
+  assert.equal(raisedNotices.length, 0, "stream notices stay out of the toast stack");
   assert.ok(byTestId(region(), "surface-preview-paused"), "and do not clear the paused state");
   await act(async () => fake.emitFrame(frameAt(640, 480)));
   assert.equal(byTestId(region(), "surface-preview-paused"), null, "the next frame clears it");

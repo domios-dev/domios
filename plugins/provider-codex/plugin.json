@@ -1,7 +1,7 @@
 {
   "id": "codex",
-  "version": "1.14.87",
-  "minCodeterm": "1.23.3",
+  "version": "1.14.89",
+  "minCodeterm": "1.24.0",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -617,13 +617,11 @@
   "modelCatalogue": {
     "authority": "authoritative",
     "liveDiscoveryRequired": true,
-    "configFiles": [
-      "~/.codex/models_cache.json"
-    ],
     "configFileEnvironments": [
       {
         "variable": "CODEX_HOME",
-        "subdir": "models_cache.json"
+        "subdir": "models_cache.json",
+        "fallbackFile": "~/.codex/models_cache.json"
       }
     ]
   },

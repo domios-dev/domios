@@ -160,7 +160,7 @@ describe("ToolRunCard UI behaviour", () => {
     expect(updated?.querySelector('[data-testid="chat-tool-run-running"]')?.textContent).toBe("running");
   });
 
-  it("keeps errored calls individually visible even while the group is collapsed and shows failure count", async () => {
+  it("keeps an errored call inside its collapsed group and counts it in the header", async () => {
     const s = "error-visible";
     const messages = [
       ...computerStep(s, 1, "Click Add step"),
@@ -170,14 +170,8 @@ describe("ToolRunCard UI behaviour", () => {
     const view = await renderTimeline(messages);
     const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
     expect(run?.dataset.expanded).toBe("false");
-    expect(run?.querySelector('[data-testid="chat-tool-run-failures"]')?.textContent).toBe("1 failed");
-
-    const pinnedErrors = [...(run?.querySelectorAll('[data-testid="chat-tool-run-error-member"]') ?? [])];
-    expect(pinnedErrors).toHaveLength(1);
-    expect(pinnedErrors[0].textContent).toContain("Rename checkout step");
-
-    await click(pinnedErrors[0].querySelector('button[aria-label="Show Rename checkout step"]'));
-    expect(run?.querySelector('[data-testid="chat-tool-call"]')?.textContent).toContain("Error in step 2: element not found");
+    expect(run?.querySelector('[data-testid="chat-tool-run-failures"]')?.textContent).toContain("1 failed");
+    expect(run?.querySelector('[data-testid="chat-tool-run-error-member"]')).toBeNull();
   });
 
   it("never hides a tool call with a pending prompt inside a collapsed group", async () => {

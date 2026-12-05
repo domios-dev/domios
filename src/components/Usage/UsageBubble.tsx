@@ -22,7 +22,9 @@ import { unreportedBillingLabel, usageMetricsAriaLabel, visibleUsageMetrics, usa
 import { UsageMetricGlyph } from "./UsageMetricGlyph";
 import { formatAge } from "../../lib/timeLabels";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import { contextUsage, hasQuota, useClaimContext } from "./contextUsage";
+import { contextUsage, contextUsageLabel, hasQuota } from "./contextUsage";
+import { ContextUsageSection, RuntimeTokenSection } from "./ContextUsageDetail";
+import { usageLimits } from "./usageDetailsModel";
 import { ContextUsageBubble } from "./ContextUsageBubble";
 import { QuotaReadingPill, QuotaResetPill, UnavailableLimitsBubble, useQuotaResetTick } from "./ProfileLimitsBubble";
 import { activeQuotaReset, quotaReading } from "./quotaModel";
@@ -46,7 +48,7 @@ interface UsageBubbleProps {
   /// without core knowing any vendor.
   modelGroups?: ModelGroup[];
   chatBackend?: boolean;
-  /// The tab's reported context fill (`tab.context`). A harness with no quota windows shows it as the bubble value.
+  /// Context fill reported by this tab, independent of the account's quota windows.
   context?: unknown;
   /// The harness name for the popover title.
   providerLabel?: string;
@@ -75,6 +77,7 @@ export function UsageBubble({
   profileQuotaModelId = modelId,
 }: UsageBubbleProps) {
   const peerId = useUsageMachine();
+  const showHistory = !borrowedAccount && (provider === "codex" || provider === "claude");
   const sourceTabId = peerId ? parseCompositeTabId(tabId)?.remoteTabId : tabId;
   const { usage: modelUsage, refresh: refreshModelUsage } = useProviderModelUsageState(
     provider,
@@ -110,7 +113,7 @@ export function UsageBubble({
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
-  const tokenSession = runtime && (runtime.billing_mode === "api" || (runtime.token_usage != null && !hasQuota(active))) ? runtime : null;
+  const tokenSession = runtime && !hasQuota(active) && (runtime.billing_mode === "api" || runtime.token_usage != null) ? runtime : null;
   const accountDescriptor = useAgentDescriptor(provider);
   const resetTarget = resolveResetCreditsTarget({
     tabId,
@@ -144,24 +147,24 @@ export function UsageBubble({
   const profileReset = trackingEnabled && !balance && !hasQuota(active) ? activeQuotaReset(profileSnapshot, resetNow) : null;
   useQuotaResetTick(profileQuota ? null : profileReset?.resetsAt ?? null, resetNow);
   // A harness that reports its context fill but no quota (an ACP agent): the fill is the bubble value.
-  const contextReading = contextUsage(context, runtime);
-  const contextMode = trackingEnabled && (!peerId || (!error && active != null)) && !balance && !profileQuota && !profileReset && contextReading != null && !hasQuota(active);
-  useClaimContext(tabId, contextMode);
+  const contextReading = contextUsage(context, trackingEnabled ? runtime : null);
 
   if (profileQuota) {
     return <QuotaReadingPill reading={profileQuota} failure={null} capturedAt={profileSnapshot?.captured_at} modelId={profileQuotaModelId}
-      modelGroups={modelGroups} reset={profileReset} />;
+      modelGroups={modelGroups} reset={profileReset} context={contextReading} />;
   }
   if (profileReset) {
-    return <QuotaResetPill title={`${providerLabel ?? provider} quota`} reset={profileReset} now={resetNow} />;
+    return <QuotaResetPill title={`${providerLabel ?? provider} quota`} reset={profileReset} now={resetNow} context={contextReading} />;
   }
 
-  if (contextMode && contextReading) {
+  const showContextOnly = !trackingEnabled || (!balance && !hasQuota(active)) || (!active?.parsed_ok && resetNow - (active?.captured_at ?? 0) > ONE_HOUR_MS);
+  if (showContextOnly && contextReading) {
     return (
       <ContextUsageBubble title={`${providerLabel ?? provider} usage`} usage={contextReading}
         capturedAt={runtime?.token_usage?.captured_at ?? runtime?.captured_at ?? null}
-        onOpenHistory={active ? () => setHistoryOpen(true) : undefined}>
-        {historyOpen && <UsageHistoryModal provider={provider} accountId={accountId} onClose={() => setHistoryOpen(false)} />}
+        reason={peerId && trackingEnabled && (error || !active) ? "Usage is unavailable on this machine." : undefined}
+        onOpenHistory={showHistory && trackingEnabled && active ? () => setHistoryOpen(true) : undefined}>
+        {showHistory && historyOpen && <UsageHistoryModal provider={provider} accountId={accountId} onClose={() => setHistoryOpen(false)} />}
       </ContextUsageBubble>
     );
   }
@@ -180,16 +183,16 @@ export function UsageBubble({
   const isSpend = spendLabel != null && active.session_pct == null && active.weekly_pct == null;
   const sessionState = classify(active.session_pct);
   const weeklyState = classify(active.weekly_pct);
+  const contextState = classify(contextReading?.percent ?? null);
   const metrics = visibleUsageMetrics(active);
+  const limits = usageLimits(active.usage_details);
   const billingLabel = unreportedBillingLabel(active);
   const usageNotReported = !balance && !tokenSession && !isSpend && metrics.length === 0 && !billingLabel && !active.limits_reported;
-  const worst: "neutral" | "warn" | "danger" = isSpend
-    ? "neutral"
-    : sessionState === "danger" || weeklyState === "danger"
-      ? "danger"
-      : sessionState === "warn" || weeklyState === "warn"
-        ? "warn"
-        : "neutral";
+  const states = [sessionState, weeklyState, contextState];
+  const worst = states.includes("danger") ? "danger" : states.includes("warn") ? "warn" : "neutral";
+  const quotaLabel = balance ? `${balance.title}, ${balance.amount} left`
+    : tokenSession ? `usage ${runtimeTokenLabel(tokenSession)}`
+      : billingLabel ?? (usageNotReported ? "usage not reported" : isSpend ? `usage ${spendLabel}` : usageMetricsAriaLabel(metrics));
 
   const resetSection = tabId && (accountReading || active.resets)
     ? <ResetCreditsSection resets={active.resets} model={resetModel} readOnlyReason={resetTarget.readOnlyReason} />
@@ -225,14 +228,9 @@ export function UsageBubble({
         ref={btnRef}
         type="button"
         className={bubbleClass}
-        aria-label={
-          balance ? `${balance.title}, ${balance.amount} left`
-            : tokenSession ? `usage ${runtimeTokenLabel(tokenSession)}` : billingLabel ?? (usageNotReported
-            ? "usage not reported"
-            : isSpend
-            ? `usage ${spendLabel}`
-            : usageMetricsAriaLabel(metrics))
-        }
+        aria-label={contextReading ? `${contextUsageLabel(contextReading)}, ${quotaLabel}` : quotaLabel}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         title={tokenSession ? runtimeTokenBreakdown(tokenSession) : undefined}
         onClick={(e) => {
           e.stopPropagation();
@@ -244,6 +242,10 @@ export function UsageBubble({
           setOpen((v) => !v);
         }}
       >
+        {contextReading && <>
+          <UsageMetricGlyph metric={{ key: "context", pct: contextReading.percent }} state={contextState} separated={false} tooltip={!open} />
+          {(!metrics.length || balance || tokenSession || isSpend) && <span className="sep" />}
+        </>}
         {balance ? <span>{balance.amount}</span> : tokenSession ? <span>{runtimeTokenLabel(tokenSession)}</span> : isSpend ? (
           <span className="glyph neutral">
             <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -253,7 +255,9 @@ export function UsageBubble({
           </span>
         ) : metrics.length ? (
           metrics.map((metric, index) => (
-            <UsageMetricGlyph key={metric.key} metric={metric} state={metric.key === "session" ? sessionState : weeklyState} separated={index > 0} />
+            <UsageMetricGlyph key={metric.key}
+              metric={{ key: metric.key, pct: metric.pct, label: limits.find(limit => limit.kind === (metric.key === "session" ? "session" : "weekly_all"))?.label }}
+              state={metric.key === "session" ? sessionState : weeklyState} separated={Boolean(contextReading) || index > 0} tooltip={!open} />
           ))
         ) : (
           <span>{usagePillText(active)}</span>
@@ -263,11 +267,18 @@ export function UsageBubble({
       </button>
 
       <AnchoredPopover open={open} anchor={btnRef} placement="bottom-end" className="ct-usage" onClose={closeDetail}>
-      {tokenSession && <div role="status" className="ct-usage-detail">{runtimeTokenBreakdown(tokenSession)}</div>}
+      {tokenSession && (
+        <div className="ct-usage-popover" role="dialog" aria-label="usage details">
+          <div className="head"><span className="title">{providerLabel ?? provider} usage</span></div>
+          {contextReading ? <ContextUsageSection usage={contextReading} now={now} /> : <RuntimeTokenSection reading={tokenSession} />}
+          <div className="ct-usage-foot"><button type="button" className="link" onClick={closeDetail}>Close</button></div>
+        </div>
+      )}
 
       {!tokenSession && isSpend && (
         <UsageSpendDetail
           snapshot={active}
+          context={contextReading}
           balance={balance}
           spendCaption={active === groupSnapshot && active.spend_resets_at == null ? "recorded spend" : undefined}
           accountCreditsLabel={accountCreditsLabel}
@@ -286,18 +297,19 @@ export function UsageBubble({
       {!tokenSession && !isSpend && !usageNotReported && (
         <UsageDetail
           snapshot={active}
+          context={contextReading}
           accountCreditsLabel={accountCreditsLabel}
           resetSection={resetSection}
           onRefresh={refreshUsage}
-          onOpenHistory={() => {
+          onOpenHistory={showHistory ? () => {
             setHistoryOpen(true);
             setOpen(false);
-          }}
+          } : undefined}
         />
       )}
       </AnchoredPopover>
 
-      {historyOpen && (
+      {showHistory && historyOpen && (
         <UsageHistoryModal
           provider={provider}
           accountId={accountId}

@@ -10,7 +10,8 @@ import { onResync } from "../../lib/resync";
 import { createDelayedMessageFeed } from "./delayedMessageFeed";
 import {ProviderCapabilityBadge} from "./ProviderCapabilityBadge";
 import { cachedSlashCommands, slashCommandsEqual } from "../../lib/providerCapabilities";
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { TransientTabChatContext } from "./transientTabChat";
 import { ComposerBubbleRow } from "./ComposerBubbles";
 import { ComposerDock } from "./ComposerDock";
 import { useComposerLayout } from "./useComposerLayout";
@@ -250,6 +251,7 @@ function ChatComposerImpl({
   const transcriptOwner = transcript?.ownerId === tabId;
   const liveLocked = transcriptOwner && transcript?.locked === true;
   const sendPolicy = useStartupSend(tabId);
+  const compact = useContext(TransientTabChatContext) !== null;
   const secureInput = useTabSecureInput(tabId, isActive);
   const hasPendingSecureInputRef = useRef(false);
   hasPendingSecureInputRef.current = Boolean(secureInput.composerPlaceholder);
@@ -271,7 +273,7 @@ function ChatComposerImpl({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dictationDraft = useDictationDraft(persisted, persist, textareaRef, tabId, compositionGate);
   const { text: input, edit: setInput } = dictationDraft;
-  const mentionTokens = useComposerMentionTokens(input, setInput, textareaRef);
+  const mentionTokens = useComposerMentionTokens(input, setInput, textareaRef, tabId);
   const displayInput = mentionTokens.draft.text;
   useDictationSelection(dictationDraft, mentionTokens.draft);
   const dictationIdentity = useMuxSelector(useLatestCallback(state => {
@@ -279,7 +281,7 @@ function ChatComposerImpl({
     return JSON.stringify([relayTarget()?.id ?? null, tabId, tab?.pty_id, tab?.agent_session_id, tab?.session_binding_nonce]);
   }, [tabId]));
   const dictationUnavailable = remoteDictationUnavailable(tabId);
-  const dictation = useLiveDictation(tabId, dictationIdentity, isActive && !replacement && !liveLocked && !dictationUnavailable, {
+  const dictation = useLiveDictation(tabId, dictationIdentity, isActive && !compact && !replacement && !liveLocked && !dictationUnavailable, {
     prepare(session) {
       const editor = textareaRef.current;
       if (!editor || editor.value !== displayInput) return false;
@@ -794,6 +796,8 @@ function ChatComposerImpl({
 
   const composerActions = (
     <ComposerActions
+      compact={compact}
+      canAttach={!compact}
       expanded={expandedEditor}
       tabId={tabId}
       onAttach={(paths) => void attachInline(paths)}
@@ -1058,7 +1062,7 @@ function ChatComposerImpl({
             onAccept={acceptPromptSuggestion}
           />
         )}
-        <ComposerMentionHighlight draft={mentionTokens.draft} textarea={textareaRef} marginPx={composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? 8 : 0} />
+        <ComposerMentionHighlight tabId={tabId} draft={mentionTokens.draft} textarea={textareaRef} marginPx={composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? 8 : 0} />
       </ComposerCapsuleField>
     </ComposerActions>
   );
@@ -1106,7 +1110,7 @@ function ChatComposerImpl({
         );
       })()}
       <div className="mb-2 flex flex-wrap items-center gap-1 pl-8 empty:hidden">
-      <ProviderCapabilityBadge tabId={tabId} />
+      {!compact && <ProviderCapabilityBadge tabId={tabId} />}
       </div>
       {secureInput.dock}
       {promptDock}

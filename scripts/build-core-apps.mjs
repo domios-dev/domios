@@ -10,7 +10,12 @@ import { syncBuildDirectory } from "./build-artifacts.cjs";
 
 function runPnpm(dir, args) {
   const command = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-  const result = spawnSync(command, args, { cwd: dir, stdio: "inherit", shell: process.platform === "win32" });
+  const result = spawnSync(command, args, {
+    cwd: dir,
+    stdio: "inherit",
+    shell: process.platform === "win32",
+    env: args[0] === "install" ? { ...process.env, CI: "true" } : process.env,
+  });
   if (result.status !== 0) throw new Error(`pnpm ${args.join(" ")} failed in ${dir}: ${result.error ?? result.status}`);
 }
 

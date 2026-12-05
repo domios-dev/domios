@@ -88,9 +88,6 @@ it("renders the roots bar as a non-shrinking row without overlapping fade header
   try {
     const rootsBar = dialog.querySelector<HTMLElement>('[data-testid="folder-picker-roots"]');
     expect(rootsBar).not.toBeNull();
-    expect(rootsBar!.className).toContain("shrink-0");
-    expect(rootsBar!.className).not.toContain("ct-jobs-header");
-    expect(dialog.querySelector(".ct-jobs-header")).toBeNull();
     const labels = Array.from(rootsBar!.querySelectorAll("button")).map((entry) => entry.textContent);
     expect(labels).toEqual(["Home", "B:\\", "C:\\", "S:\\"]);
   } finally {

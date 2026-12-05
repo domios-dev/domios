@@ -232,7 +232,7 @@ function stubSidePanelAnimations() {
   Object.defineProperty(prototype, "getAnimations", {
     configurable: true,
     value: function (this: HTMLElement): RunningAnimation[] {
-      if (!this.classList.contains("plan-side-panel")) return [];
+      if (!this.hasAttribute("data-plan-side-panel")) return [];
       const name = PANEL_ANIMATIONS[this.getAttribute("data-state") ?? ""];
       return name ? [{ animationName: name, playState: "running" }] : [];
     },
@@ -417,7 +417,6 @@ describe("Store detail side panel hosting and layout stability", () => {
     await flush();
 
     const pluginPanel = host.querySelector<HTMLElement>('aside[data-plan-side-panel][data-testid="extensions-plugin-detail"]')!;
-    expect(pluginPanel.classList.contains("plan-side-panel")).toBe(true);
     expect(pluginPanel.getAttribute("data-state")).toBe("entering");
     expect(document.activeElement).toBe(pluginPanel);
     expect(layoutSignature(scroll)).toBe(beforeScroll);

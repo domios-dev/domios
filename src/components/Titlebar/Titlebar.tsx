@@ -135,7 +135,7 @@ export function Titlebar({
       </div>
 
       <div
-        className="hidden h-full shrink-0 items-center gap-2 pl-3 pr-2 min-[430px]:flex"
+        className="hidden h-full shrink-0 items-center pr-2 min-[430px]:flex"
         data-tauri-drag-region
       >
         {buildLabel && <DevBuildDot label={buildLabel} version={__APP_VERSION__} />}

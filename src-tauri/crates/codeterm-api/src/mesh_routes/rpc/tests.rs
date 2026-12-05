@@ -210,13 +210,15 @@ fn mesh_rpc_never_erases_an_agent_actor_into_owner_authority() {
     ] {
         for method in [
             "plan.list",
+            "system.capabilities",
             "plan.task.close",
             "plan.task.remote_ack",
             "plan.task.remote_report",
         ] {
             let expected = origin.owner_trusted()
                 || (origin == AuthenticatedOrigin::Agent
-                    && method.starts_with("plan.task.remote_"));
+                    && (method.starts_with("plan.task.remote_")
+                        || method == "system.capabilities"));
             assert_eq!(
                 super::origin_admitted(origin, method),
                 expected,
@@ -263,13 +265,14 @@ fn agent_remote_ack_and_report_match_the_signed_worker() {
 }
 
 #[test]
-fn allowlist_is_plan_domain_only() {
+fn allowlist_is_plan_domain_and_capability_discovery_only() {
     for method in [
         "plan.get",
         "spec.show",
         "effort.link",
         "task.show",
         "team.list",
+        "system.capabilities",
     ] {
         assert!(method_allowed(method), "{method}");
     }
@@ -277,6 +280,7 @@ fn allowlist_is_plan_domain_only() {
         "team.adopt_agent",
         "tab.send_text",
         "system.identify",
+        "system.capabilities.extra",
         "plugin.exec",
         "cron.list",
     ] {

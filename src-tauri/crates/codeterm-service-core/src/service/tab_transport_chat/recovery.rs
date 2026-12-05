@@ -335,13 +335,18 @@ impl ServiceContext {
     pub(crate) fn chatbackend_incident(&self, tab_id: &str, reason: &str) {
         self.create_notification_actions_reported(
             "Chat backend unavailable".into(),
-            Some(format!("Tab {tab_id}: {reason}. Recover with `domios agent restart --tab {tab_id}`. Accepted input will not be replayed.")),
-            Some("warning"), crate::notification::store::Ask::default(), Some(false),
+            Some(format!(
+                "Tab {tab_id}: {reason}. Accepted input will not be replayed."
+            )),
+            Some("warning"),
+            crate::notification::store::Ask::default(),
+            Some(false),
             crate::service::notification::NotificationOrigin::local_tab(tab_id.into()),
             crate::service::notification::PushIntent {
                 level: Some(crate::notification::push::NotifyLevel::ActionNeeded),
                 event_key: Some(uuid::Uuid::new_v4().to_string()),
-            }, None,
+            },
+            None,
         );
     }
 }

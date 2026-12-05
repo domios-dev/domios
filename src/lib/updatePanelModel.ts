@@ -4,7 +4,7 @@ import type { UpdateAvailabilityItem } from "./updateAvailability";
 export const UPDATE_INTENT_KEY = "codeterm.update-all.intent";
 export const CORE_PLUGIN_CHANNEL = "codeterm-core";
 
-export type UpdateGroup = "App" | "Interface" | "Plugins";
+export type UpdateGroup = "App" | "Interface" | "Plugins" | "Providers";
 
 export interface UpdateItem {
   id: string;
@@ -34,7 +34,7 @@ export function updateSourceLabel(key: string): string {
 }
 
 export function groupUpdates(items: readonly UpdateItem[]) {
-  return (["App", "Interface", "Plugins"] as const)
+  return (["App", "Interface", "Plugins", "Providers"] as const)
     .map(group => ({ group, items: items.filter(item => item.group === group) }))
     .filter(section => section.items.length > 0);
 }

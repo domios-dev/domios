@@ -5,6 +5,7 @@ import { AnchoredPopover, type AnchoredPopoverProps } from "./AnchoredPopover";
 import { groupOptionsByLabel } from "../../lib/optionGroups";
 import { useBackDismissal } from "../../lib/backDismissal";
 import { DROPDOWN_OPEN_EVENT } from "./dropdownBus";
+import { KebabGlyph } from "./RowMenuButton";
 
 const MENU_ITEM_SELECTOR =
   '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
@@ -27,6 +28,8 @@ export interface DropdownMenuItem {
     showDescription?: boolean;
     items: DropdownMenuEntry[];
   };
+  /** Give the submenu its own trailing control and keep the main row actionable. */
+  submenuTrigger?: "kebab";
   danger?: boolean;
   /** Renders inert (no click, no hover state) with reduced opacity — e.g. a
    *  group child's close action, replaced by an explanation via `title`. */
@@ -361,7 +364,7 @@ export function DropdownMenu({
 
   const activate = (item: DropdownMenuItem) => {
     if (item.disabled || item.unavailable) return;
-    if (item.submenu) {
+    if (item.submenu && item.submenuTrigger !== "kebab") {
       enterSubmenu(itemKey(item));
       return;
     }
@@ -499,6 +502,7 @@ export function DropdownMenu({
                     item={item}
                     descriptionId={`${descriptionIdBase}-${i}-${j}`}
                     onActivate={() => activate(item)}
+                    onOpenSubmenu={() => enterSubmenu(itemKey(item))}
                   />
                 ))}
               </div>
@@ -508,6 +512,7 @@ export function DropdownMenu({
                 item={entry}
                 descriptionId={`${descriptionIdBase}-${i}`}
                 onActivate={() => activate(entry)}
+                onOpenSubmenu={() => enterSubmenu(itemKey(entry))}
               />
             ))}
             </div>
@@ -521,22 +526,25 @@ function DropdownMenuRow({
   item,
   descriptionId,
   onActivate,
+  onOpenSubmenu,
 }: {
   item: DropdownMenuItem;
   descriptionId: string;
   onActivate: () => void;
+  onOpenSubmenu: () => void;
 }) {
-  return (
+  const separateSubmenu = Boolean(item.submenu && item.submenuTrigger === "kebab");
+  const row = (
     <button
       type="button"
       role={menuItemRole(item)}
       aria-label={item["aria-label"] ?? (item.labelContent === undefined && !item.truncateDescription ? undefined : item.label)}
       aria-checked={item.checked ?? item.selected}
-      aria-haspopup={item.submenu ? "menu" : undefined}
-      aria-expanded={item.submenu ? false : undefined}
+      aria-haspopup={item.submenu && !separateSubmenu ? "menu" : undefined}
+      aria-expanded={item.submenu && !separateSubmenu ? false : undefined}
       aria-disabled={item.unavailable || undefined}
       aria-describedby={item.description ? descriptionId : undefined}
-      data-menu-key={item.submenu ? itemKey(item) : undefined}
+      data-menu-key={item.submenu && !separateSubmenu ? itemKey(item) : undefined}
       data-testid={item["data-testid"]}
       data-danger={item.danger ? "true" : undefined}
       title={item.title}
@@ -576,8 +584,20 @@ function DropdownMenuRow({
       {item.switch && item.checked !== undefined
         ? <span aria-hidden className="ct-menu-row__switch" data-on={item.checked ? "true" : "false"}><span /></span>
         : item.checked === true && <Check aria-hidden size={14} className="ct-menu-row__check shrink-0" />}
-      {item.submenu && <ChevronRight aria-hidden size={14} className="ct-menu-row__chevron" />}
+      {item.submenu && !separateSubmenu && <ChevronRight aria-hidden size={14} className="ct-menu-row__chevron" />}
     </button>
+  );
+  if (!separateSubmenu) return row;
+  return (
+    <div role="none" className="flex items-center gap-0.5">
+      {row}
+      <button type="button" role="menuitem" className="ct-row-kebab shrink-0"
+        aria-label={`Actions for ${item.label}`} aria-haspopup="menu" aria-expanded={false}
+        data-menu-key={itemKey(item)} disabled={item.disabled || item.unavailable}
+        onClick={(event) => { event.stopPropagation(); onOpenSubmenu(); }}>
+        <KebabGlyph />
+      </button>
+    </div>
   );
 }
 

@@ -1,3 +1,4 @@
+**HIGH PRIORITY — CANONICAL CHECKOUT ONLY. All builds, compilation, bundling and DEV/frontend-server launches must run from this repository's main canonical checkout; every worktree/lane is forbidden for them. QA normally integrates completed work, launches DEV and runs the required verification there; the Orchestrator may do so when needed.**
 <!-- Shared repository instructions; CLAUDE.md imports this file. -->
 
 # Domios
@@ -49,7 +50,7 @@
 ## Build speed (worktrees, tests, profiles)
 
 - Keep machine-level sccache and tuned Cargo profiles. Never share final target directories across worktrees or hand-compose cache/gateway settings.
-- One DEV build target per checkout: never create a new DEV instance name just to get a fresh target. Several DEVs may run from the one build; never rebuild it while a DEV from it is running — stop that DEV first.
+- One DEV build target: never create a new DEV instance name just to get a fresh target. Several DEVs may run from the one build; never rebuild it while a DEV from it is running — stop that DEV first.
 - `lane-check` alone selects shared lane intermediates; canonical gateway jobs own the stable `X:` mapping. Use `build.sh gc` for safe retention cleanup.
 - Warm-build/QA machine selection lives in `codeterm mem`; record it before dispatch. Cache limits and timeout controls belong in the build/gates skills.
 - After any Rust dependency change, run `cargo hakari generate` in `src-tauri`. A new app-only (GUI) dependency goes into the hakari final-excludes; prove the `domios-server` and `codeterm-cli` closures gain no crate and `check-crate-layering.sh` passes. Procedure: build skill, *Workspace-hack*.
@@ -164,4 +165,4 @@ Read `essences/begin_here.md` before editing docs. Keep one authoritative home:
 
 Do not hardcode changing totals of files, tests, cases or runners in documentation; use discovery tools. Keep decisions/evidence in plan strides and owner rules in memory.
 
-<!-- revision: 48 -->
+<!-- revision: 49 -->

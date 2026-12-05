@@ -39,6 +39,7 @@ export function v2Plan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     }
     case "answer": return v2Answer(ctx,op);
     case "control":
+      if (op.action === "compact") return request("v2.session.compact",{path:{sessionID:own(ctx,op.threadId)},body:{}});
       if (op.action === "auth") return request("v2.provider.list",{query:{"location[directory]":ctx.cwd}},{stage:"authProviders"});
       if (op.action === "login") return v2LoginPlan(ctx,op);
       fail("unsupported",`OpenCode runtime control ${op.action} is unsupported`);
@@ -67,7 +68,7 @@ export function v2Response(ctx:RuntimeContext, op:Operation, state:Record<string
       }
       if (state.stage === "initializeProviders") {v2Providers(ctx,body);return next("v2.integration.list",{query:{"location[directory]":ctx.cwd}},{stage:"initializeIntegrations",version:state.version});}
       if (state.stage !== "initializeIntegrations") return refused("Unexpected OpenCode initialization response");
-      return {kind:"complete",result:{kind:"initialized",binaryVersion:String(state.version),agentName:"OpenCode",midTurnInput:false},events:v2AuthEvents(ctx,body)};
+      return {kind:"complete",result:{kind:"initialized",binaryVersion:String(state.version),agentName:"OpenCode",midTurnInput:false,sessionCapabilities:{compact:true}},events:v2AuthEvents(ctx,body)};
     case "openThread": case "resumeThread": {
       const setup=state.stage === "instructions" || state.stage === "model";
       const id=setup ? text(state.id) : text(data.id);
@@ -125,6 +126,8 @@ export function v2Response(ctx:RuntimeContext, op:Operation, state:Record<string
     }
     case "answer": return reply.value === null ? done() : refused("OpenCode did not acknowledge the prompt answer");
     case "control":
+      if (op.action === "compact") return data.type === "compaction" && data.sessionID === own(ctx,op.threadId) && text(data.id)
+        ? done() : refused("OpenCode did not acknowledge the exact compaction request; do not replay");
       if (op.action === "auth") {
         if (state.stage === "authProviders") {v2Providers(ctx,body);return next("v2.integration.list",{query:{"location[directory]":ctx.cwd}},{stage:"authIntegrations"});}
         return done(v2AuthEvents(ctx,body));

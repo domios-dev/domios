@@ -90,12 +90,12 @@ export function MeshOverview({ state, account, name, tailscale }: {
         if (tailscale?.state.kind === "not_installed") tailscale.onInstall();
         else void nativeBridge.openUrl("https://tailscale.com/docs/install", "tailscale");
       }}>Open Tailscale</Button>}
-      <a href="https://tailscale.com/docs/install" className="mesh-overview__guide"
+      {!signedOut && <a href="https://tailscale.com/docs/install" className="mesh-overview__guide"
         onClick={openGuide} aria-label="Open the Mesh guide: Tailscale setup">
         <BookOpen size={13} aria-hidden="true" />
         {off ? "How Mesh uses Tailscale" : "Machine not showing? Check the Tailscale setup"}
         <ChevronRight size={13} aria-hidden="true" />
-      </a>
+      </a>}
     </div>
   </div>;
 }

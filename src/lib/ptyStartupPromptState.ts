@@ -37,6 +37,7 @@ export interface PtyPromptStateInput {
   launching: boolean;
   /** True when backend/provider classifier reports the PTY screen is prompt-bound. */
   promptBound: boolean;
+  promptPublished?: boolean;
   /** True when the prompt carries safe structured options (A1 card); false for unknown/generic prompt (A3). */
   knownPrompt: boolean;
   /** Monotonic counter incremented whenever non-volatile PTY screen content changes. */
@@ -185,7 +186,7 @@ export function stepPtyPromptState(
   const promptStableElapsed = state.promptStableSinceMs !== null
     ? Math.max(0, nowMs - state.promptStableSinceMs)
     : 0;
-  const promptIsStable = input.promptBound && promptStableElapsed >= PROMPT_STABLE_MS;
+  const promptIsStable = input.promptBound && (input.promptPublished === true || promptStableElapsed >= PROMPT_STABLE_MS);
 
   // ── Ready / Post-session-start lifecycle ──
   if (input.sessionReady) {

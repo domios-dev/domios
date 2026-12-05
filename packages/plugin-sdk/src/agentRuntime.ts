@@ -19,7 +19,7 @@ export type RuntimeSettings = Omit<{[K in keyof import("./gen/RuntimeSettings").
 export type TurnInput = Omit<import("./gen/TurnInput").TurnInput, "attachments"> & {attachments: Readonly<import("./gen/TurnInput").TurnInput["attachments"]>};
 export type PromptAnswer = import("./gen/PromptAnswer").PromptAnswer;
 export type PendingPrompt = Omit<OptionalWireFields<import("./gen/PendingPrompt").PendingPrompt, "sections" | "multi_select" | "submit_available" | "selected_values">, "options" | "sections" | "selected_values"> & {options: Readonly<import("./gen/PendingPrompt").PendingPrompt["options"]>; sections?: Readonly<import("./gen/PendingPrompt").PendingPrompt["sections"]>; selected_values?: Readonly<import("./gen/PendingPrompt").PendingPrompt["selected_values"]>; file_diffs?: readonly JsonValue[]; elicitation?: JsonValue};
-export type RuntimeSessionCapabilities = OptionalWireFields<import("./gen/RuntimeSessionCapabilities").RuntimeSessionCapabilities, "fork" | "list" | "close">;
+export type RuntimeSessionCapabilities = OptionalWireFields<import("./gen/RuntimeSessionCapabilities").RuntimeSessionCapabilities, "compact" | "fork" | "list" | "close">;
 export type RuntimeListedSession = import("./gen/RuntimeListedSession").RuntimeListedSession;
 /** What an agent permission request would do; the host answers it from the tab's launch policy. */
 export type RuntimePermissionAction = import("./gen/RuntimePermissionAction").RuntimePermissionAction;

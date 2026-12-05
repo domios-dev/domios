@@ -1,0 +1,183 @@
+use super::engine;
+use crate::multiplexer::types::TabBacking;
+use crate::service::ServiceContext;
+use codeterm_plugin::agent_runtime::{RuntimeOperation, RuntimeResult};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Request {
+    pub action: Action,
+    pub thread_id: String,
+    pub binding_nonce: String,
+    pub epoch: Option<u64>,
+    pub operation_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
+    Compact,
+}
+
+pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Result<Value, String> {
+    svc.require_managed_send_allowed(tab, None)?;
+    uuid::Uuid::parse_str(&request.operation_id)
+        .map_err(|_| "Compaction requires an operation UUID")?;
+    let backing = {
+        let mux = svc.mux.read();
+        let target = mux.get_tab(tab).ok_or("Tab unavailable")?;
+        if !target.launch_session_authenticated()
+            || target.agent_session_id.as_deref() != Some(&request.thread_id)
+            || target.session_binding_nonce.as_deref() != Some(&request.binding_nonce)
+        {
+            return Err("Compaction belongs to a different session binding".into());
+        }
+        target.backing.clone()
+    };
+    if matches!(backing, TabBacking::Pty) {
+        let svc = svc.clone();
+        let tab = tab.to_owned();
+        return tokio::task::spawn_blocking(move || compact_pty(&svc, &tab, request))
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    let session = engine::for_tab(tab).ok_or("Runtime unavailable")?;
+    let _permit = session
+        .gate
+        .try_acquire()
+        .map_err(|_| "Runtime operation already in progress")?;
+    engine::validate_binding(svc, &session).map_err(|error| error.to_string())?;
+    let context = session.context.lock().clone();
+    if !session
+        .thread_loaded
+        .load(std::sync::atomic::Ordering::Acquire)
+        || !matches!(
+            session.state.lock().phase,
+            super::model::RuntimePhase::Ready
+        )
+    {
+        return Err("Runtime session is not ready for compaction".into());
+    }
+    if context.thread_id.as_deref() != Some(&request.thread_id)
+        || context.binding_nonce != request.binding_nonce
+        || Some(context.epoch) != request.epoch
+    {
+        return Err("Compaction belongs to a different runtime session".into());
+    }
+    let supported = session
+        .state
+        .lock()
+        .session_capabilities
+        .as_ref()
+        .is_some_and(|caps| {
+            caps.compact
+                || caps.compact_command.as_ref().is_some_and(|name| {
+                    context.settings.commands.as_ref().is_some_and(|commands| {
+                        commands.iter().any(|command| &command.name == name)
+                    })
+                })
+        });
+    if !supported {
+        return Err("Native context compaction is unsupported by this runtime".into());
+    }
+    let process = session
+        .process
+        .lock()
+        .clone()
+        .ok_or("Runtime unavailable")?;
+    session
+        .compaction
+        .lock()
+        .claim_request(context.epoch, &request.operation_id)?;
+    let result = engine::run(
+        svc,
+        &session.provider,
+        &session,
+        &process,
+        RuntimeOperation::Control {
+            thread_id: Some(request.thread_id),
+            action: "compact".into(),
+            value: Value::Null,
+        },
+    )
+    .await
+    .map_err(|error| format!("Compaction request was not confirmed: {error}; do not replay"))?;
+    if !matches!(result, RuntimeResult::Done) {
+        return Err("Runtime did not acknowledge the compaction request; do not replay".into());
+    }
+    Ok(json!({"ok":true,"status":"requested"}))
+}
+
+fn compact_pty(svc: &ServiceContext, tab: &str, request: Request) -> Result<Value, String> {
+    use crate::service::messenger::{AgentInput, HumanInput};
+    use crate::service::pty_io::submit_transaction;
+    if request.epoch.is_some() {
+        return Err("Runtime compaction cannot target a PTY".into());
+    }
+    let _owner = svc.pty_ownership.acquire(tab)?;
+    let delivery =
+        svc.authenticated_pty_delivery(tab, None, &request.thread_id, &request.binding_nonce)?;
+    let (command, strategy) = svc
+        .agent_registry
+        .with_provider(&delivery.provider_id, |provider| {
+            (
+                provider.compact_command().map(str::to_owned),
+                provider.verify_submit_strategy(),
+            )
+        })
+        .ok_or("Provider unavailable")?;
+    let command = command
+        .filter(|command| !command.trim().is_empty())
+        .ok_or("Context compaction is unsupported by this provider")?;
+    let check_svc = svc.clone();
+    let check_tab = tab.to_owned();
+    let expected = request.clone();
+    let check_pty = delivery.pty_id.clone();
+    let check_provider = delivery.provider_id.clone();
+    let guard = Arc::new(move || {
+        let mux = check_svc.mux.read();
+        mux.get_tab(&check_tab).is_some_and(|target| {
+            target.launch_session_authenticated()
+                && target.agent_type.as_deref() == Some(&check_provider)
+                && target.pty_id.as_deref() == Some(&check_pty)
+                && target.agent_session_id.as_deref() == Some(&expected.thread_id)
+                && target.session_binding_nonce.as_deref() == Some(&expected.binding_nonce)
+                && matches!(target.backing, TabBacking::Pty)
+        })
+    });
+
+    let claim = submit_transaction::claim_submit_cycle(&delivery.pty_id);
+    submit_transaction::submit_text_with_key_claimed_revalidated(
+        svc,
+        &delivery.pty_id,
+        &AgentInput::Human(HumanInput::composer(command)),
+        false,
+        None,
+        true,
+        b"\r",
+        strategy,
+        crate::service::inject_verify::VerifyOpts {
+            require_prompt_first: false,
+            verify_echo: false,
+            verify_submit: false,
+            ..Default::default()
+        },
+        Some(delivery.permit),
+        false,
+        claim,
+        Some(guard),
+        false,
+        None,
+    )
+    .map_err(|error| {
+        crate::service::delivery_error::DeliveryError::from_injection(&delivery.pty_id, error)
+            .ledger_message()
+    })?;
+    Ok(json!({"ok":true,"status":"requested"}))
+}
+
+#[cfg(test)]
+mod tests;

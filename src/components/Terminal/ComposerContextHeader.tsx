@@ -175,9 +175,10 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const descriptor = useAgentDescriptor(providerId);
   const backgroundWork = useComposerBackgroundWorkStatus();
   const reportedBackground = composerBackgroundWorkBubble(backgroundWork.items);
-  const deferBackground = descriptor?.agent_runtime?.backgroundProcesses === true
-    && reportedBackground?.items.filter(isRunningWork).every(item => item.kind === "terminal") === true;
-  const backgroundVisible = useBackgroundProcessChipVisibility(tabId, deferBackground);
+  const backgroundKey = reportedBackground
+    ? JSON.stringify(reportedBackground.items.filter(isRunningWork).map(item => item.id).sort())
+    : null;
+  const backgroundVisible = useBackgroundProcessChipVisibility(tabId, backgroundKey);
   const backgroundBubble = backgroundVisible ? reportedBackground : null;
   const backgroundItems = backgroundBubble?.items ?? [];
   const liveItems = backgroundItems.filter(isRunningWork);

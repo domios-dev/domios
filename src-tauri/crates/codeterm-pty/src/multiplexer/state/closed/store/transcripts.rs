@@ -18,6 +18,14 @@ pub struct ClosedTranscript {
     pub session_id: String,
     pub cwd: String,
     #[serde(default)]
+    pub provenance_captured: bool,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub account_namespace: Option<String>,
+    #[serde(default)]
+    pub launch_profile: Option<String>,
+    #[serde(default)]
     pub chat_backend: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_tab_id: Option<String>,
@@ -67,6 +75,19 @@ impl ClosedTranscript {
             provider,
             session_id,
             cwd: tab.cwd.clone().unwrap_or_default(),
+            provenance_captured: tab.restorable_launch.captured
+                || tab.launch_session_authenticated(),
+            account_id: tab
+                .restorable_launch
+                .account_id
+                .clone()
+                .filter(|id| id != "default"),
+            account_namespace: tab.restorable_launch.account_namespace.clone(),
+            launch_profile: tab
+                .agent_runtime_config
+                .as_ref()
+                .and_then(|config| config["launchProfile"].as_str())
+                .map(str::to_owned),
             chat_backend,
             parent_tab_id: tab.parent_tab_id.clone(),
             team_id: tab.team_id.clone(),

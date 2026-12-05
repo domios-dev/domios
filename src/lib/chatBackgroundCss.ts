@@ -4,8 +4,9 @@ import type { ThemeConfig } from "./types";
 
 const DEFAULT_SCALE = 20;
 const DOODLE_SCALE = 360;
-export const DOT_OPACITY = { light: 0.035, dark: 0.028 };
-const DOODLE_OPACITY = { light: 0.06, dark: 0.085 };
+export const DOT_OPACITY = { light: 0.0175, dark: 0.014 };
+export const DOODLE_OPACITY = { light: 0.03, dark: 0.0425 };
+const CUSTOM_SVG_OPACITY = { light: 0.035, dark: 0.028 };
 const MAX_OPACITY = 0.24;
 const GRADIENT_OPACITY = 0.08;
 const hexColor = /^#[0-9a-f]{6}$/i;
@@ -22,7 +23,7 @@ export function chatBackgroundToCSS(theme: Pick<ThemeConfig, "chat_background" |
   const isDoodles = pattern === "doodles";
   const scale = bounded(background?.scale, 8, 512, isDoodles ? DOODLE_SCALE : DEFAULT_SCALE);
   const angle = bounded(background?.rotation, -360, 360, 0);
-  const defaultOpacity = (isDoodles ? DOODLE_OPACITY : DOT_OPACITY)[light ? "light" : "dark"];
+  const defaultOpacity = (isDoodles ? DOODLE_OPACITY : pattern === "svg" ? CUSTOM_SVG_OPACITY : DOT_OPACITY)[light ? "light" : "dark"];
   const opacity = bounded(background?.opacity, 0, MAX_OPACITY, defaultOpacity);
   const foreground = hexColor.test(theme.foreground) ? theme.foreground : (light ? "#1f2328" : "#c9d1d9");
   const customColor = background?.color && hexColor.test(background.color) ? background.color : undefined;

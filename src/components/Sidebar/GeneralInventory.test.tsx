@@ -76,6 +76,43 @@ test("General sidebar disclosures persist, navigate to original shells and open 
   }
 });
 
+test("General inventory tiles switch the open list and remember one selection", async () => {
+  localStorage.clear();
+  localStorage.setItem("codeterm.sidebar.general-jobs-open", "true");
+  localStorage.setItem("codeterm.sidebar.general-services-open", "true");
+  const props = {
+    folded: true, generalWorkspaceId: workspaces[0].id, workspaces, teams, tabs,
+    onCloseTab: () => {}, onRenameTab: () => {}, onNavigate: () => {},
+    jobs: mergeJobs(NO_JOBS_FILTER, [{ ...teamCron, workspace_id: workspaces[0].id }], []),
+    inventory: { services: [daemon], peers: [], thisMachine: { name: "Local", ip: "" }, loading: false, error: null, loaded: true, refresh: () => {} },
+  };
+  const view = await mount(<GeneralInventorySections {...props} />);
+  const labels = ["Jobs, 1", "Services, 1", "Utilities, 1"];
+  const assertSelected = (selected?: string) => {
+    for (const label of labels) {
+      const tile = named(view.host, label)!;
+      assert.equal(tile.getAttribute("aria-expanded"), String(label === selected));
+      const list = document.getElementById(tile.getAttribute("aria-controls")!);
+      assert.equal(list?.hidden, label !== selected);
+    }
+  };
+  try {
+    assertSelected("Jobs, 1");
+    for (const label of ["Services, 1", "Utilities, 1"]) {
+      await act(async () => named(view.host, label)!.click());
+      assertSelected(label);
+    }
+    await act(async () => view.root.render(<GeneralInventorySections key="remount" {...props} />));
+    assertSelected("Utilities, 1");
+    await act(async () => named(view.host, "Utilities, 1")!.click());
+    await act(async () => view.root.render(<GeneralInventorySections key="closed" {...props} />));
+    assertSelected();
+  } finally {
+    await view.close();
+    localStorage.clear();
+  }
+});
+
 test("General jobs read only their workspace crons and graphs", async () => {
   const cleanup = await installBridge();
   machine.graphs.project = { ...graphA, workspace_id: "project" };

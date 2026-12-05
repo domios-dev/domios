@@ -99,7 +99,7 @@ describe("workspaceAppsSidebarModel", () => {
     expect(orderedStopped.map((item) => item.slug)).toEqual(["gamma", "beta", "alpha"]);
   });
 
-  it("hides home rows while borrowed by one of that scope's agents and restores them on stop", () => {
+  it("keeps Team sidebar rows limited to live instances while tracking borrowed apps", () => {
     const tabs = {
       "tab-main": { id: "tab-main", team_id: null },
       "tab-t1": { id: "tab-t1", team_id: "team-1" },
@@ -141,7 +141,7 @@ describe("workspaceAppsSidebarModel", () => {
       scope: team2,
       scopeTabIds: scopeAgentTabIds(team2, tabs),
     });
-    expect(team2WhileTeam1Borrowed.saved.map((app) => app.slug)).toEqual(["office"]);
+    expect(team2WhileTeam1Borrowed.saved).toEqual([]);
 
     const team1AfterStop = filterAppsForSidebarScope({
       active: [],
@@ -149,7 +149,7 @@ describe("workspaceAppsSidebarModel", () => {
       scope: team1,
       scopeTabIds: scopeAgentTabIds(team1, tabs),
     });
-    expect(team1AfterStop.saved.map((app) => app.slug)).toEqual(["office"]);
+    expect(team1AfterStop.saved).toEqual([]);
   });
 
   it("hides a General app while any agent holds it, and shows it again once it returns", () => {
@@ -175,7 +175,7 @@ describe("workspaceAppsSidebarModel", () => {
 
     const localTeam = filterAppsForSidebarScope({ active: [runningTeam], saved: [teamBundled], scope: team1 });
     expect(localTeam.active.map((a) => a.app_id)).toEqual(["app-t"]);
-    expect(localTeam.saved.map((s) => s.slug)).toEqual(["board"]);
+    expect(localTeam.saved).toEqual([]);
 
     const remoteTeam = filterAppsForSidebarScope({
       active: [runningTeam],

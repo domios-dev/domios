@@ -114,6 +114,10 @@ pub(crate) fn mount(router: Router<AppState>) -> Router<AppState> {
             post(super::agent_provider_switch_routes::switch_provider),
         )
         .route(
+            "/api/tabs/{id}/agent/switch-provider/sessions",
+            get(super::agent_provider_switch_routes::switch_sessions),
+        )
+        .route(
             "/api/tabs/{id}/agent/switch-provider/{operation}",
             get(super::agent_provider_switch_routes::switch_status),
         )

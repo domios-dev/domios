@@ -24,7 +24,7 @@ interface OpenCodeProviderEntry {
     baseURL: string;
     apiKey?: string;
   };
-  models?: Record<string, Record<string, never>>;
+  models?: Record<string, Record<string, unknown>>;
   [OWNERSHIP_MARKER]?: boolean;
 }
 
@@ -36,7 +36,7 @@ function isDomiosOwned(entry: unknown): entry is OpenCodeProviderEntry {
   );
 }
 
-function buildProviderEntry(provider: DomiosProvider): OpenCodeProviderEntry {
+function buildProviderEntry(provider: DomiosProvider, previous?: OpenCodeProviderEntry): OpenCodeProviderEntry {
   const npm =
     provider.kind === "anthropic" ? "@ai-sdk/anthropic" : "@ai-sdk/openai-compatible";
 
@@ -59,9 +59,12 @@ function buildProviderEntry(provider: DomiosProvider): OpenCodeProviderEntry {
   }
 
   if (provider.models && provider.models.length > 0) {
-    const models: Record<string, Record<string, never>> = {};
+    const models: Record<string, Record<string, unknown>> = {};
     for (const m of provider.models) {
-      models[m] = {};
+      const existing = previous?.models?.[m];
+      const declared = existing && typeof existing === "object" && !Array.isArray(existing) ? existing : {};
+      const modalities = declared.modalities && typeof declared.modalities === "object" && !Array.isArray(declared.modalities) ? declared.modalities : {};
+      models[m] = { ...declared, modalities: { input: ["text"], output: ["text"], ...modalities } };
     }
     entry.models = models;
   }
@@ -115,7 +118,7 @@ export function applyDomiosProviders(
       conflicts.push(provider.id);
       continue;
     }
-    existingProviderMap[provider.id] = buildProviderEntry(provider);
+    existingProviderMap[provider.id] = buildProviderEntry(provider, existing);
   }
 
   const result: Record<string, unknown> = { ...base };

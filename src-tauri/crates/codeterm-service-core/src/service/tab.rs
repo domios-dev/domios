@@ -29,6 +29,8 @@ pub use description::{
 pub const MAX_TAB_TITLE_CHARS: usize = 64;
 pub const TAB_TITLE_ERROR: &str =
     "tab title must be one word of at most 64 characters with no whitespace or control characters; put descriptive text in description";
+pub const MANUAL_TAB_TITLE_ERROR: &str =
+    "tab title must be nonempty, at most 64 characters, and contain no control characters or line breaks";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TabCloseCleanup {
@@ -47,6 +49,19 @@ pub fn validate_tab_title(title: &str) -> Result<(), String> {
         })
     {
         Err(TAB_TITLE_ERROR.to_string())
+    } else {
+        Ok(())
+    }
+}
+
+pub fn validate_manual_tab_title(title: &str) -> Result<(), String> {
+    if title.trim().is_empty()
+        || title.chars().count() > MAX_TAB_TITLE_CHARS
+        || title
+            .chars()
+            .any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'))
+    {
+        Err(MANUAL_TAB_TITLE_ERROR.to_string())
     } else {
         Ok(())
     }
@@ -486,7 +501,7 @@ impl ServiceContext {
     }
 
     pub fn rename_tab(&self, tab_id: &str, title: &str) -> Result<(), String> {
-        validate_tab_title(title)?;
+        validate_manual_tab_title(title)?;
         {
             let mux = self.mux.read();
             let tab = mux

@@ -34,7 +34,10 @@ pub use turn_resume::{
 pub use codeterm_types::pty::{AgentRole, PendingPrompt, PromptOption, PromptSection};
 
 mod workspace;
-pub use workspace::{ContextEpochArchive, ContextEpochBoundary, ContextEpochTransport, Workspace};
+pub use workspace::{
+    ContextEpochArchive, ContextEpochBoundary, ContextEpochTransport, ProviderSessionVisit,
+    Workspace,
+};
 
 /// Why a tab is being closed. A `PolicyWorker` close (system/exhaustion) of a
 /// task-owning worker overrides the hidden-skip so it lands in recently-closed.
@@ -1165,6 +1168,7 @@ impl Tab {
             session_id: session_id.to_string(),
             transport,
             boundary,
+            visit: None,
         });
     }
 }

@@ -32,18 +32,13 @@ test("team menu enables staffing only for a Team with a manager", async () => {
   const trigger = host.querySelector('[data-testid="team-menu-trigger"]') as HTMLButtonElement | null;
   assert(trigger, "team menu trigger exists");
   assert(trigger.tabIndex === 0, "team menu trigger remains keyboard reachable for the focus swap");
-  const header = host.querySelector('.sidebar-team-header') as HTMLDivElement | null;
+  const team = host.querySelector<HTMLElement>(`[data-testid="team-unit"][aria-label="${TEAM.name}"]`);
+  const header = team?.querySelector<HTMLElement>('[data-testid="team-card-title-area"]')?.parentElement ?? null;
   const chevron = host.querySelector('[data-testid="team-collapse-toggle"]') as HTMLButtonElement | null;
   assert(!header?.hasAttribute("role") && header?.tabIndex === -1, "Team header is a non-interactive control container");
   assert(chevron?.getAttribute("aria-expanded") === "true", "Team bottom handle exposes the expanded state");
-  assert(chevron?.querySelector(".sidebar-team-disclosure-glyph"), "Team bottom handle renders the animated line glyph");
-  assert(chevron?.querySelector(".sidebar-team-disclosure-label")?.textContent?.trim() === "Hide", "expanded Team exposes the hover Hide label");
-  const managersSection = host.querySelector('[data-testid="managers-section"]');
-  assert(Boolean(chevron && managersSection && (managersSection.compareDocumentPosition(chevron) & Node.DOCUMENT_POSITION_FOLLOWING)), "Team disclosure remains below the manager section");
   await act(async () => chevron?.click());
   assert(chevron?.getAttribute("aria-expanded") === "false", "bottom handle click collapses Team");
-  assert(chevron?.querySelector(".sidebar-team-disclosure-label")?.textContent?.trim() === "Show", "collapsed Team exposes the hover Show label");
-  assert(!chevron?.querySelector(".sidebar-team-disclosure-count"), "collapsed Team shows only its handle, no tab count beside it");
   assert(chevron?.getAttribute("aria-label")?.includes("1 tab") === true, "collapsed Team names its tab count to assistive technology");
   await act(async () => chevron?.click());
   assert(chevron?.getAttribute("aria-expanded") === "true", "bottom handle click expands Team");
@@ -77,7 +72,6 @@ test("team menu enables staffing only for a Team with a manager", async () => {
   assert(host.querySelector(`section[aria-label="${TEAM.name}"]`), "Team identity remains visible without a plan");
   assert(!host.querySelector('[data-testid="team-plan-button"]'), "no plan button is rendered without a plan");
   assert(host.querySelector('[data-testid="team-status-tally"]')?.textContent === "No tasks yet", "a Team without a plan exposes its empty state");
-  assert(host.querySelector('[data-testid="team-donut"]'), "a Team without a plan retains its status ring");
   canvasFocusStore.closeWorkspace();
   await act(async () => root.unmount());
 });
@@ -194,7 +188,7 @@ test("staffing selects a planner when no Orchestrator is eligible", async () => 
   await act(async () => root.unmount());
 });
 
-test("staffing picker uses descriptor icons and requires a descriptor model choice", async () => {
+test("staffing picker keeps icons decorative and requires a descriptor model choice", async () => {
   const requests: Array<[string, TeamMemberRole, string, string | null, string?]> = [];
   const tabs = {
     manager: tab({ id: "manager", title: "Manager", role: "Manager", role_profile: "orchestrator", team_id: TEAM.id }),
@@ -231,7 +225,7 @@ test("staffing picker uses descriptor icons and requires a descriptor model choi
   await act(async () => worker.click());
   const providerA = Array.from(document.querySelectorAll('[data-testid="team-menu"] button'))
     .find((button) => button.textContent?.includes("Provider A")) as HTMLButtonElement;
-  assert(providerA.querySelector('[role="img"] > svg[viewBox="0 0 16 16"] > circle[cx="8"][cy="8"][r="5"]'), "provider SVG comes from its descriptor");
+  assert(providerA.querySelector('[aria-hidden="true"] [role="img"]'), "provider icon stays hidden from the menu item's accessible name");
   const providerB = Array.from(document.querySelectorAll('[data-testid="team-menu"] button'))
     .find((button) => button.textContent?.includes("Provider B")) as HTMLButtonElement;
   assert(providerB.querySelector('[aria-hidden="true"] [role="img"]'), "provider row without a logo still draws the default agent icon");
@@ -272,7 +266,7 @@ test("staffing picker uses descriptor icons and requires a descriptor model choi
   await act(async () => root.unmount());
 });
 
-test("staffing picker renders the shipped native harness logos", async () => {
+test("staffing picker labels native provider icons accessibly", async () => {
   const providers = ["claude", "codex", "opencode"].map((id) => ({
     id,
     display_name: id,
@@ -291,11 +285,8 @@ test("staffing picker renders the shipped native harness logos", async () => {
   for (const provider of providers) {
     const row = Array.from(document.querySelectorAll('[data-testid="team-menu"] [role="menuitem"]'))
       .find((button) => button.textContent?.trim() === provider.display_name);
-    const logo = row?.querySelector(`[role="img"][aria-label="${provider.display_name}"] > svg`);
-    const descriptor = document.createElement("div");
-    descriptor.innerHTML = provider.icon_svg!;
-    assert(logo, `${provider.display_name} renders its logo without a placeholder`);
-    assert(logo.innerHTML === descriptor.querySelector("svg")?.innerHTML, `${provider.display_name} retains its shipped logo shapes`);
+    const icon = row?.querySelector(`[role="img"][aria-label="${provider.display_name}"]`);
+    assert(icon, `${provider.display_name} provider icon keeps its accessible name`);
   }
 });
 

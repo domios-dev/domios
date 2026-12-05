@@ -13,8 +13,10 @@ fn declarations_with_label(display_name: &str) -> (CommandPicker, CommandPrompt)
     let mut commands: crate::agent::provider::ModelSwitchCommands =
         serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
     commands.model.picker = Some(
-        serde_json::from_str(&fixture("tests/fixtures/model-switch/picker-declaration.json"))
-            .unwrap(),
+        serde_json::from_str(&fixture(
+            "tests/fixtures/model-switch/picker-declaration.json",
+        ))
+        .unwrap(),
     );
     let mut target = CommandTarget {
         tab_id: "owned".into(),

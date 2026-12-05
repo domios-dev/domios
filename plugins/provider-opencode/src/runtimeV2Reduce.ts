@@ -7,7 +7,7 @@ import {v2LoginEvents} from "./runtimeV2Auth";
 import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
 
 interface Part {seq:number;bytes:number;turn?:string;timestamp?:number;finished:boolean;part:Record<string,unknown>;shell?:{id:string;message:string}}
-interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;parts:Record<string,Part>}
+interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;compacting?:boolean;compactionId?:string;parts:Record<string,Part>}
 function current(ctx:RuntimeContext, raw:JsonValue):State {
   const old=object(raw);
   if (old.protocol !== "v2" || old.epoch !== ctx.epoch || old.nonce !== ctx.bindingNonce || old.thread !== ctx.threadId) return {protocol:"v2",epoch:ctx.epoch,nonce:ctx.bindingNonce,thread:ctx.threadId!,seq:ctx.restoredRowOrdinal ?? 0,seen:[],evidenced:[],completed:[],pendingPrompts:[],parts:Object.create(null)};
@@ -63,6 +63,24 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
     state.seen.push(id);state.seen=state.seen.slice(-512);
     const sequence=ctx.streamWindow?.frameSequences?.[index];
     const turn=state.turn ?? ctx.activeTurnId ?? witness(ctx,sequence)?.turnId;
+    if (type === "session.compaction.started") {
+      state.compacting=true;
+      state.compactionId=text(data.inputID) ?? id.replace(/^evt_/,"msg_");
+      events.push({kind:"turnState",threadId:ctx.threadId,state:"working",detail:"compacting"});
+      continue;
+    }
+    if (type === "session.compaction.ended") {
+      state.compacting=false;
+      events.push({kind:"chatItem",threadId:ctx.threadId,item:{id:state.compactionId ?? id,seq:++state.seq,type:"system",content:"",timelineMarker:{kind:"context_compaction"}}},
+        {kind:"turnState",threadId:ctx.threadId,state:"idle"});
+      delete state.compactionId;
+      continue;
+    }
+    if (type === "session.compaction.failed") {
+      state.compacting=false;
+      events.push({kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"});
+      continue;
+    }
     if (frame.kind === "request") {
       const prompt=v2Prompt(ctx,frame);
       if (prompt) {
@@ -73,10 +91,12 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
     }
     if (type === "session.inbox.enqueued") {echoed(ctx,state,data,sequence,typeof event.created === "number" ? event.created : undefined,events);continue;}
     if (type === "session.execution.started") {
+      if (state.compacting) continue;
       if (turn && !state.completed.includes(turn)) {state.turn=turn;events.push({kind:"turnState",threadId:ctx.threadId,turnId:turn,state:"working"});}
       continue;
     }
     if (["session.execution.succeeded","session.execution.failed","session.execution.interrupted","session.error"].includes(type)) {
+      if (state.compacting && type === "session.execution.succeeded") continue;
       if (!turn || !state.completed.includes(turn)) {
         if (turn) state.completed.push(turn);
         state.pendingPrompts=[];

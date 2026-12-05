@@ -1,6 +1,6 @@
 {
   "id": "opencode",
-  "version": "1.14.42",
+  "version": "1.14.45",
   "minCodeterm": "1.24.0",
   "hostApi": 2,
   "capabilities": {
@@ -173,6 +173,10 @@
             "method": "POST",
             "path": "/session/{sessionID}/abort"
           },
+          "session.summarize": {
+            "method": "POST",
+            "path": "/session/{sessionID}/summarize"
+          },
           "permission.reply": {
             "method": "POST",
             "path": "/permission/{requestID}/reply"
@@ -255,6 +259,10 @@
               "session.abort": {
                 "method": "POST",
                 "path": "/api/session/{sessionID}/interrupt"
+              },
+              "v2.session.compact": {
+                "method": "POST",
+                "path": "/api/session/{sessionID}/compact"
               },
               "v2.permission.reply": {
                 "method": "POST",
@@ -355,6 +363,8 @@
           "v2.form.reject"
         ],
         "control": [
+          "session.summarize",
+          "v2.session.compact",
           "provider.list",
           "provider.auth",
           "provider.authorize",

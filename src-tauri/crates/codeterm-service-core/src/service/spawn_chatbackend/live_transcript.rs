@@ -1019,6 +1019,7 @@ fn archive_source(tab: &Tab, epoch: &ConciergeEpoch) -> ContextEpochArchive {
         session_id: epoch.session_id.clone(),
         transport: ContextEpochTransport::ChatBackend,
         boundary: ContextEpochBoundary::ContextReset,
+        visit: None,
     }
 }
 

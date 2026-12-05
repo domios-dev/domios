@@ -28,7 +28,7 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 | Domain | Commands | Docs |
 |---|---|---|
 | Version, abilities, docs | `identify`, `capabilities`, `docs` | — |
-| Tabs, reading, send, todos | `tab list\|inspect\|get-text\|search\|chat\|respond\|todo`, `send`, `todo write` | `ROUTING` |
+| Tabs, reading, send, todos | `tab list\|inspect\|get-text\|search\|chat\|respond\|todo`, `send`, `todo write` | `ROUTING`, `ORCHESTRATION-TASKS` |
 | Stale/wrong agent binding | `tab rebind`, `tab repair --from-evidence`, `tab adopt-agent` | `API-REPAIR` |
 | Utility shells, servers, WSL | `tab new --purpose dev\|qa\|build`, `tab restart\|timeout`, `--shell wsl:<distro>` | `TAB-LIFECYCLE` |
 | Workspace Apps & surfaces | `app search\|--help` (`--backend-cmd`), `surface list\|open\|close` (no `send`) | `APP-AUTHORING`, `WORKSPACE-APPS`, `SURFACES` |
@@ -53,9 +53,11 @@ Flags: `domios <cmd> --help`. Depth: `domios docs <NAME>` (column 3).
 | Voice notes and live mic | `live-transcript status\|read\|ack` | `TRANSCRIBE` |
 | Relocation, essence map, keepawake | `workspace set-cwd`, `plan set-project`, `essence-map`, `integration sweep-profiles`, `keepawake` | `API-TABS`, `ESSENCE-MAP` |
 
+Checklist conflicts apply no changes: use `domios todo list` for current ids/titles and `domios todo write --help` for whole-list JSON examples, ID-only updates and locked-item preservation. `domios plan task show --help` shows its plan/task positional syntax.
+
 ## Mesh (remote peers)
 
-Same-account machines connect automatically: `domios mesh peers` → `domios tab list --mesh PEER` → act on remote IDs (`--tab main --mesh PEER` reaches a peer's General Agent; say "report back" for a reply). `mesh status` is read-only for local agents; `mesh offline`/`online` toggles visibility without touching Tailscale; `mesh remove` is owner-only; `mesh identity set` asks owner approval. Mesh spawn requires an absolute peer `--cwd`. Transfer unbound Workers via `team adopt-agent` / `agent reparent` from origin; release stale control locally with `tab release-ownership`. Depth: `domios docs MESH`.
+Same-account machines connect automatically: `domios capabilities --mesh PEER` discovers granted plugins and General-scope apps on a Full-access peer; app control remains local. `domios mesh peers` → `domios tab list --mesh PEER` → act on remote IDs (`--tab main --mesh PEER` reaches a peer's General Agent; say "report back" for a reply). `mesh status` is read-only for local agents; `mesh offline`/`online` toggles visibility without touching Tailscale; `mesh remove` is owner-only; `mesh identity set` asks owner approval. Mesh spawn requires an absolute peer `--cwd`. Transfer unbound Workers via `team adopt-agent` / `agent reparent` from origin; release stale control locally with `tab release-ownership`. Depth: `domios docs MESH`.
 
 ## Memory (mem)
 

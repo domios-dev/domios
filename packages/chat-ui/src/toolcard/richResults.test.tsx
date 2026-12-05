@@ -348,10 +348,19 @@ describe("accessibility and presentation", () => {
 });
 
 describe("provider neutrality", () => {
-  const html = async (message: NormalizedChatMessage, expand: boolean) => {
+  const semanticResult = async (message: NormalizedChatMessage, expand: boolean) => {
     const view = await render([message]);
-    if (expand) await click(toggle(rows(view)[0]));
-    return view.innerHTML.replace(/\s(?:id|aria-controls)="[^"]*"/g, "");
+    const [row] = rows(view);
+    if (expand) await click(toggle(row));
+    return {
+      kind: row.dataset.richKind,
+      summary: summary(row)?.trim(),
+      count: row.querySelector('[data-testid="chat-rich-result-count"]')?.textContent?.trim(),
+      expanded: toggle(row)?.getAttribute("aria-expanded"),
+      fields: [...row.querySelectorAll<HTMLElement>("dd[data-field]")].map((value) => [value.dataset.field, value.textContent?.trim()]),
+      images: [...row.querySelectorAll<HTMLImageElement>("img")].map((image) => [image.alt, image.getAttribute("src")]),
+      links: [...row.querySelectorAll<HTMLAnchorElement>("a[href]")].map((link) => [link.textContent?.trim(), link.getAttribute("href")]),
+    };
   };
 
   it.each([
@@ -361,7 +370,7 @@ describe("provider neutrality", () => {
     const codex = build();
     const claude = { ...codex, provider: "claude", sourceSessionId: "claude-session", toolName: "WebSearch" };
     for (const expand of [false, true]) {
-      expect(await html(claude, expand)).toBe(await html(codex, expand));
+      expect(await semanticResult(claude, expand)).toEqual(await semanticResult(codex, expand));
     }
   });
 });

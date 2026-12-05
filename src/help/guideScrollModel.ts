@@ -17,7 +17,10 @@ export function activeGuideSection<Id extends string>(
   if (viewport.bottom <= viewport.top || sections.length === 0) return null;
   if (viewport.atEnd) return sections[sections.length - 1].id;
 
-  const readingLine = Math.min(viewport.top + 16, viewport.bottom);
+  const aligned = sections.find(({ top }) => top >= viewport.top && top <= viewport.top + 16);
+  if (aligned) return aligned.id;
+
+  const readingLine = viewport.top + (viewport.bottom - viewport.top) / 3;
   let active: Id | null = null;
   for (const section of sections) {
     if (section.top <= readingLine) active = section.id;

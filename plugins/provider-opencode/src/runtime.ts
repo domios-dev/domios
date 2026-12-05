@@ -54,6 +54,12 @@ export function runtimePlan(ctx:RuntimeContext, op:Operation):RuntimePlan {
     }
     case "answer": return answerPlan(ctx,op);
     case "control": {
+      if (op.action === "compact") {
+        const threadId=own(ctx,op.threadId);
+        const model=modelParts(ctx.settings.model ?? state.settings.model);
+        if (!model) fail("unsupported","OpenCode compaction requires the session's qualified model");
+        return request("session.summarize",{path:{sessionID:threadId},body:{...model,auto:false}});
+      }
       if (op.action === "auth") return request("provider.list",providerListParams, {stage:"authProviders"});
       if (op.action === "login") return loginPlan(ctx,op);
       fail("unsupported",`OpenCode runtime control ${op.action} is unsupported`);
@@ -101,7 +107,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
       if (state.stage === "initializeProviders") return next("provider.auth",{}, {stage:"initializeMethods",version:state.version,providers:providerSummary(body)});
       if (state.stage !== "initializeMethods") return refused("Unexpected initialization response");
       binding(ctx).methods=methods(ctx,state.providers,body);
-      return {kind:"complete",result:{kind:"initialized",binaryVersion:String(state.version),agentName:"OpenCode",midTurnInput:false},events:authEvents(ctx,state.providers,body)};
+      return {kind:"complete",result:{kind:"initialized",binaryVersion:String(state.version),agentName:"OpenCode",midTurnInput:false,sessionCapabilities:{compact:true}},events:authEvents(ctx,state.providers,body)};
     }
     case "openThread": case "resumeThread": {
       const id=session(ctx,body,op.kind === "resumeThread" ? op.threadId : undefined);
@@ -123,6 +129,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
     }
     case "answer": return done();
     case "control": {
+      if (op.action === "compact") return body === true ? done() : refused("OpenCode did not acknowledge the compaction request; do not replay");
       if (op.action === "login") return loginResponse(ctx,op,state,body);
       if (op.action === "auth") {
         if (state.stage === "authProviders") return next("provider.auth",{}, {stage:"authMethods",providers:providerSummary(body)});
