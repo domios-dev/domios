@@ -529,6 +529,11 @@ pub enum HistoryOrder {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeSessionCapabilities {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compact_command: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fork: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub list: bool,
@@ -538,7 +543,7 @@ pub struct RuntimeSessionCapabilities {
 
 impl RuntimeSessionCapabilities {
     pub fn is_empty(&self) -> bool {
-        !self.fork && !self.list && !self.close
+        !self.compact && self.compact_command.is_none() && !self.fork && !self.list && !self.close
     }
 }
 

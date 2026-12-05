@@ -589,6 +589,12 @@ fn validate_runtime_result(
     result: &RuntimeResult,
 ) -> Result<(), RuntimeFailure> {
     if let RuntimeResult::Initialized {
+        session_capabilities: Some(capabilities),
+        ..
+    } = result {
+        super::declarations::validate_session_capabilities(capabilities)?;
+    }
+    if let RuntimeResult::Initialized {
         agent_name: Some(name),
         ..
     } = result

@@ -261,7 +261,10 @@
         "step": {
           "kind": "complete",
           "result": {
-            "kind": "initialized"
+            "kind": "initialized",
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {

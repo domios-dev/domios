@@ -12,6 +12,9 @@ import {
   type TabMenuSurface,
 } from "./tabMenuModel";
 import type { TelegramThreadMenuState } from "./telegramThreadActions";
+import { __setInvokeForTest } from "../../lib/bridge";
+import { performTabMenuAction } from "./tabMenuActions";
+import { compactTarget } from "../../lib/runtimeDeclaredControls";
 
 const SURFACES: TabMenuSurface[] = ["sidebar", "header"];
 
@@ -130,6 +133,7 @@ describe("tab menu model", () => {
       "make-planner",
       "provider",
       "restart",
+      "compact",
       "auto-confirm",
       "plugins",
       "live-transcript",
@@ -315,4 +319,36 @@ for (const surface of SURFACES) {
     }
   });
 }
+it("native compact uses one exact-session control and never sends chat text", async () => {
+  const native = tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce",
+    backing: { kind: "chat_backend", plugin_id: "fixture-provider", session_id: "own" },
+    agent_runtime_state: { state: "loaded", epoch: 7, sessionCapabilities: { compact: true } } });
+  const entries = buildTabMenu(input("header", { tab: native, descriptor: { ...CURRENT, compact_command: "/compact" } }));
+  const compact = entries.find(entry => entry.kind === "item" && entry.id === "compact");
+  if (compact?.kind !== "item" || compact.action?.type !== "compact") throw new Error("Native compact action missing");
+  const calls: { command: string; args?: Record<string, unknown> }[] = [];
+  __setInvokeForTest(async <T>(command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    return { ok: true, status: "requested" } as T;
+  });
+  try { await performTabMenuAction(native.id, compact.action); } finally { __setInvokeForTest(null); }
+  expect(calls.length).toBe(1);
+  expect(calls[0].command).toBe("agent_runtime_controls");
+  const request = calls[0].args?.request as Record<string, unknown>;
+  expect({ ...request, operationId: "operation" }).toEqual({ action: "compact", threadId: "own", bindingNonce: "nonce", epoch: 7, operationId: "operation" });
+  expect(typeof request.operationId).toBe("string");
+  expect(compactTarget({ ...native, reported_session_binding_nonce: "old" }, CURRENT)).toBe(null);
+  expect(compactTarget({ ...native, agent_runtime_state: { state: "loaded", epoch: 7 } }, { ...CURRENT, compact_command: "/compact" })).toBe(null);
+});
+
+it("advertised compaction follows the exact session command and PTY declarations remain available", () => {
+  const native = tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce",
+    backing: { kind: "chat_backend", plugin_id: "fixture-provider", session_id: "own" },
+    agent_runtime_state: { state: "loaded", epoch: 7, sessionCapabilities: { compactCommand: "compact" }, controls: { commands: [{ name: "other", description: "" }] } } });
+  expect(compactTarget(native, CURRENT)).toBe(null);
+  const advertised = { ...native, agent_runtime_state: { ...native.agent_runtime_state!, controls: { commands: [{ name: "compact", description: "" }] } } };
+  expect(compactTarget(advertised, CURRENT)).toEqual({ threadId: "own", bindingNonce: "nonce", epoch: 7 });
+  expect(compactTarget(tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce" }), { ...CURRENT, compact_command: "/declared" })).toEqual({ threadId: "own", bindingNonce: "nonce" });
+});
+
 finish();

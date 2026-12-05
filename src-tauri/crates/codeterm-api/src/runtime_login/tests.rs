@@ -5,6 +5,20 @@ use codeterm_service_core::{
 };
 use tower::ServiceExt;
 
+#[test]
+fn compact_control_schema_accepts_only_the_bound_operation_without_caller_command_text() {
+    let request = serde_json::json!({"action":"compact","threadId":"own","bindingNonce":"nonce","epoch":1,"operationId":"operation"});
+    assert!(matches!(serde_json::from_value::<ControlRequest>(request.clone()).unwrap(), ControlRequest::Compact(_)));
+    for (field, value) in [("command", "/arbitrary"), ("text", "opaque summary prompt"), ("value", "opaque")] {
+        let mut malformed = request.clone();
+        malformed[field] = serde_json::json!(value);
+        assert!(serde_json::from_value::<ControlRequest>(malformed).is_err());
+    }
+    let mut unknown = request;
+    unknown["action"] = serde_json::json!("arbitrary");
+    assert!(serde_json::from_value::<ControlRequest>(unknown).is_err());
+}
+
 #[tokio::test]
 async fn runtime_login_read_requires_authentication_and_never_creates_a_runtime() {
     let (mux, tab) = MultiplexerState::new();

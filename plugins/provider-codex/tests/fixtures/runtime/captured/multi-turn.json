@@ -1358,7 +1358,10 @@
           "kind": "complete",
           "result": {
             "kind": "initialized",
-            "binaryVersion": "0.162.1"
+            "binaryVersion": "0.162.1",
+            "sessionCapabilities": {
+              "compact": true
+            }
           },
           "events": [
             {

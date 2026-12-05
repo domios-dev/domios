@@ -266,7 +266,7 @@ test("capability-gated session/fork, session/list, and session/close honor agent
   });
   assert.equal(step1.kind, "complete");
   if (step1.kind === "complete") {
-    assert.deepEqual(step1.result, { kind: "initialized" });
+    assert.deepEqual(step1.result, { kind: "initialized", sessionCapabilities: { compactCommand: "compact" } });
   }
   assert.equal(
     runtimePlan(unadvertised, { kind: "forkThread", sourceThreadId: "s-0", turnId: "t-1" }).action.kind,
@@ -289,7 +289,7 @@ test("capability-gated session/fork, session/list, and session/close honor agent
   });
   assert.equal(step2.kind, "complete");
   if (step2.kind === "complete" && step2.result.kind === "initialized") {
-    assert.deepEqual(step2.result.sessionCapabilities, { fork: true, list: true, close: true });
+    assert.deepEqual(step2.result.sessionCapabilities, { compactCommand: "compact", fork: true, list: true, close: true });
   }
 
   const listPlan = runtimePlan(advertised, { kind: "control", action: "listSessions", value: { cwd: "/work/project" } });

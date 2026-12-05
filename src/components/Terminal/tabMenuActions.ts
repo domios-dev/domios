@@ -1,6 +1,7 @@
 import { makeOrchestrator, makePlanner } from "../../lib/orchestratorOnboard";
 import { guardFreeLimit, openOnRefusal } from "../billing/freeLimitGate";
 import {invoke} from "../../lib/bridge";
+import { compactRuntime } from "../../lib/runtimeDeclaredControls";
 import { runPluginTabMenuItem } from "../../lib/pluginTabMenu";
 import { replaceOrchestrator } from "../Sidebar/orchestratorRecoveryMenu";
 import { switchTabModel } from "../Sidebar/tabModelMenu";
@@ -83,7 +84,7 @@ export async function performTabMenuAction(
     case "stop":
       return stopTabSession(tabId);
     case "compact":
-      await invoke("chat_send_text", { tabId, text: action.command });
+      await compactRuntime(tabId, action.target);
       return;
     case "fork":
       await guardFreeLimit(["agent.tabs"], () => invoke("fork_agent_tab",{tabId}));

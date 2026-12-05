@@ -29,7 +29,7 @@ const steering=(tabId:string,instructions="")=>{
 
 {
   const {own,initialized}=opened("not-advertised");
-  assert.deepEqual(initialized.kind === "complete" && initialized.result,{kind:"initialized"},"no advertisement declares no mid-turn input");
+  assert.deepEqual(initialized.kind === "complete" && initialized.result,{kind:"initialized",sessionCapabilities:{compactCommand:"compact"}},"no advertisement declares no mid-turn input");
   runtimePlan(own,submit("first"));
   const plan=runtimePlan(running(own),submit("second",TURN));
   assert.equal(plan.action.kind === "request" && plan.action.call.method,"session/prompt","an agent that did not advertise steering is never steered");
@@ -39,10 +39,10 @@ const steering=(tabId:string,instructions="")=>{
 {
   for (const meta of [{steering:{supported:false}},{steering:true},{}] as JsonValue[]) {
     const {initialized}=opened("not-supported",meta);
-    assert.deepEqual(initialized.kind === "complete" && initialized.result,{kind:"initialized"});
+    assert.deepEqual(initialized.kind === "complete" && initialized.result,{kind:"initialized",sessionCapabilities:{compactCommand:"compact"}});
   }
   const {initialized}=opened("advertised",{steering:{supported:true}});
-  assert.deepEqual(initialized.kind === "complete" && initialized.result,{kind:"initialized",midTurnInput:true});
+  assert.deepEqual(initialized.kind === "complete" && initialized.result,{kind:"initialized",midTurnInput:true,sessionCapabilities:{compactCommand:"compact"}});
   console.log("✓ only an exact advertisement declares mid-turn input");
 }
 
