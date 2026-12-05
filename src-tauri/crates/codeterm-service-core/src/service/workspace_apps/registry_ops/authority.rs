@@ -47,7 +47,7 @@ pub(super) fn commit_saved_scope_change(
     )
 }
 
-pub(super) fn validate_upgrade_authority(
+pub(in super::super) fn validate_upgrade_authority(
     svc: &ServiceContext,
     root: &Path,
     expected: &SavedWorkspaceApp,
@@ -55,8 +55,7 @@ pub(super) fn validate_upgrade_authority(
     if super::super::scope_visibility::is_scope_visibility_managed(expected)
         || expected.forked_from.is_some()
     {
-        super::super::scope_visibility::inventory_overrides(root)
-            .map_err(WorkspaceAppError::Internal)?;
+        super::super::scope_visibility::validate_overrides_for_update(root)?;
     }
     let current = if let Some((saved, _)) =
         builtin_apps::find_builtin_app_by_slug(svc, &expected.slug)

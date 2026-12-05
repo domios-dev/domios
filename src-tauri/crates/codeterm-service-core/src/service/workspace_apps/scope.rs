@@ -65,6 +65,14 @@ pub(super) fn app_team_ids(
     extra_scope: &AppScope,
 ) -> Result<Vec<String>, WorkspaceAppError> {
     let mux = svc.mux.read();
+    app_team_ids_locked(&mux, saved, extra_scope)
+}
+
+pub(super) fn app_team_ids_locked(
+    mux: &MultiplexerState,
+    saved: Option<&SavedWorkspaceApp>,
+    extra_scope: &AppScope,
+) -> Result<Vec<String>, WorkspaceAppError> {
     let mut scopes = vec![extra_scope];
     let mut bundled_team = None;
     if let Some(saved) = saved {
@@ -72,7 +80,7 @@ pub(super) fn app_team_ids(
         scopes.extend(saved.installed_scopes.iter());
         bundled_team = saved.bundled_by_team.as_deref();
     }
-    collect_app_team_ids(&mux, scopes, bundled_team)
+    collect_app_team_ids(mux, scopes, bundled_team)
 }
 
 pub(super) fn active_app_team_ids(

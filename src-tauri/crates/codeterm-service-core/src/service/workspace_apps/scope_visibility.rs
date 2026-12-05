@@ -207,6 +207,11 @@ fn read_doc_for_update(data_dir: &Path) -> Result<ScopeVisibilityDoc, WorkspaceA
     Ok(doc)
 }
 
+pub(super) fn validate_overrides_for_update(data_dir: &Path) -> Result<(), WorkspaceAppError> {
+    let _guard = VISIBILITY_IO_LOCK.lock();
+    read_doc_for_update(data_dir).map(|_| ())
+}
+
 fn write_doc_unlocked(data_dir: &Path, doc: &ScopeVisibilityDoc) -> Result<(), WorkspaceAppError> {
     let root = store::global_saved_apps_root(data_dir);
     fs::create_dir_all(&root)

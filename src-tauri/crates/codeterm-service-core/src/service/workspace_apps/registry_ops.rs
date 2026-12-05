@@ -51,7 +51,8 @@ pub(super) struct OpenSaveUpgradeParams {
 }
 
 mod authority;
-use authority::{commit_saved_scope_change, validate_upgrade_authority};
+use authority::commit_saved_scope_change;
+pub(super) use authority::validate_upgrade_authority;
 
 impl WorkspaceAppsRegistry {
     fn serve_url_for_source(

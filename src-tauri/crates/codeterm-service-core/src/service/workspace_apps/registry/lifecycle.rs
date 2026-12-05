@@ -14,7 +14,7 @@ use crate::service::workspace_apps::scope;
 use crate::service::workspace_apps::store;
 use crate::service::workspace_apps::surface_apps;
 use crate::service::workspace_apps::types::{
-    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendStatus, AppScope,
+    ActiveAppInstance, AppBackendRuntimeInfo, AppBackendStatus, AppScope, SavedWorkspaceApp,
     WorkspaceAppBackendLogsResponse, WorkspaceAppError, WorkspaceAppSource,
 };
 use crate::service::workspace_apps::validation::is_path_within;
@@ -35,6 +35,19 @@ pub(in super::super) struct OpenInstancePublication<'a> {
     pub instance: &'a ActiveAppInstance,
     pub apps_root: &'a Path,
     pub ephemeral_dir: Option<PathBuf>,
+    pub managed_backend: Option<Arc<ManagedBackend>>,
+    pub backend_base_dir: Option<PathBuf>,
+}
+
+pub(in super::super) struct LaunchInstancePublication<'a> {
+    pub caller_tab_id: Option<&'a str>,
+    pub requested_workspace_id: Option<&'a str>,
+    pub identities: &'a [scope::AppTeamIdentity],
+    pub team_ids: &'a [String],
+    pub instance: &'a ActiveAppInstance,
+    pub saved: &'a SavedWorkspaceApp,
+    pub apps_root: &'a Path,
+    pub singleton_builtin_id: Option<&'a str>,
     pub managed_backend: Option<Arc<ManagedBackend>>,
     pub backend_base_dir: Option<PathBuf>,
 }
@@ -63,6 +76,113 @@ fn entry_matches_saved_dir(
 }
 
 impl WorkspaceAppsRegistry {
+    pub(in super::super) fn publish_launch_instance(
+        &self,
+        svc: &ServiceContext,
+        publication: LaunchInstancePublication<'_>,
+    ) -> Result<Option<ActiveAppInstance>, WorkspaceAppError> {
+        let LaunchInstancePublication {
+            caller_tab_id,
+            requested_workspace_id,
+            identities,
+            team_ids,
+            instance,
+            saved,
+            apps_root,
+            singleton_builtin_id,
+            managed_backend,
+            backend_base_dir,
+        } = publication;
+        scope::with_app_lifecycle_commit(
+            svc,
+            identities,
+            caller_tab_id,
+            Some(&instance.scope),
+            || {
+                let current_paths = AppsPaths::from_service(svc);
+                if !super::super::paths::paths_equal(current_paths.root(), apps_root)
+                    || scope::active_and_saved_team_ids(svc, instance, saved)?.as_slice()
+                        != team_ids
+                {
+                    return Err(WorkspaceAppError::Forbidden("App target changed".into()));
+                }
+                super::super::registry_ops::validate_upgrade_authority(
+                    svc,
+                    current_paths.root(),
+                    saved,
+                )?;
+                super::super::scope_visibility::check_launch_visibility_for_caller(
+                    svc,
+                    caller_tab_id,
+                    saved,
+                    &instance.scope,
+                )?;
+                let mux = svc.mux.read();
+                scope::revalidate_open_target(
+                    &mux,
+                    caller_tab_id,
+                    requested_workspace_id,
+                    &instance.scope,
+                    &instance.workspace_id,
+                    instance.controller_tab_id.as_deref(),
+                )?;
+                let mut current_ids =
+                    scope::app_team_ids_locked(&mux, Some(saved), &instance.scope)?;
+                current_ids.extend(scope::active_app_team_ids_locked(
+                    &mux,
+                    instance,
+                    &instance.scope,
+                    instance.controller_tab_id.as_deref(),
+                )?);
+                current_ids.sort();
+                current_ids.dedup();
+                if current_ids.as_slice() != team_ids {
+                    return Err(WorkspaceAppError::Forbidden(
+                        "App Team admission changed".into(),
+                    ));
+                }
+                let _launch = self.launch_lock.lock();
+                if let Some(existing) = self.running_instance(saved.slug.as_str(), &instance.scope)
+                {
+                    return Ok(Some(existing));
+                }
+                let mut guard = self.inner.lock();
+                if let Some(builtin_id) = singleton_builtin_id {
+                    if guard.active.values().any(|entry| {
+                        entry.instance.slug.as_deref() == Some(saved.slug.as_str())
+                            || builtin_apps::singleton_builtin_id(&entry.instance.source)
+                                == Some(builtin_id)
+                    }) {
+                        return Err(WorkspaceAppError::Forbidden(
+                            "Singleton app changed during launch".into(),
+                        ));
+                    }
+                }
+                if !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some()) {
+                    return Err(WorkspaceAppError::NotFound(
+                        "App scope tab is no longer active".into(),
+                    ));
+                }
+                guard.order.push(instance.app_id.clone());
+                guard.active.insert(
+                    instance.app_id.clone(),
+                    ActiveEntry {
+                        instance: instance.clone(),
+                        ephemeral_dir: None,
+                        backend: managed_backend,
+                        backend_base_dir,
+                        granted_library_roots: Vec::new(),
+                        watch_generation: 1,
+                    },
+                );
+                drop(guard);
+                drop(mux);
+                self.persist_app(svc, &instance.app_id);
+                Ok(None)
+            },
+        )
+    }
+
     pub fn resolve_content_scope(&self, app_id: &str) -> Option<AppScope> {
         self.inner
             .lock()
@@ -658,97 +778,6 @@ impl WorkspaceAppsRegistry {
             url: url.clone(),
             watch_path: Some(clean_display_path(&canonical)),
         })
-    }
-
-    pub(super) fn reuse_or_move_singleton_builtin(
-        &self,
-        svc: &ServiceContext,
-        builtin_id: &str,
-        slug: &str,
-        target: &scope::ResolvedTarget,
-    ) -> Option<ActiveAppInstance> {
-        let (mut primary, changed, old_workspaces, duplicate_ids) = {
-            let mut guard = self.inner.lock();
-            let matching_ids: Vec<String> = guard
-                .order
-                .iter()
-                .filter(|id| {
-                    guard.active.get(*id).is_some_and(|entry| {
-                        entry.instance.slug.as_deref() == Some(slug)
-                            || builtin_apps::singleton_builtin_id(&entry.instance.source)
-                                == Some(builtin_id)
-                    })
-                })
-                .cloned()
-                .collect();
-            if matching_ids.is_empty() {
-                return None;
-            }
-            let active_capture_owner = svc.live_capture_sessions().active_owner();
-            let primary_id = active_capture_owner
-                .as_deref()
-                .and_then(|owner| {
-                    matching_ids.iter().find(|id| {
-                        guard.active.get(*id).is_some_and(|entry| {
-                            matches!(&entry.instance.scope, AppScope::Tab { tab_id } if tab_id == owner)
-                        })
-                    })
-                })
-                .or_else(|| matching_ids.first())
-                .cloned()?;
-
-            let mut old_workspaces: Vec<String> = Vec::new();
-            let mut duplicate_ids: Vec<String> = Vec::new();
-            for id in matching_ids {
-                if id == primary_id {
-                    continue;
-                }
-                if let Some(removed) = guard.active.remove(&id) {
-                    if !old_workspaces.contains(&removed.instance.workspace_id) {
-                        old_workspaces.push(removed.instance.workspace_id);
-                    }
-                    duplicate_ids.push(id.clone());
-                }
-                guard.order.retain(|item| item != &id);
-            }
-
-            let entry = guard.active.get_mut(&primary_id)?;
-            let changed = entry.instance.scope != target.scope
-                || entry.instance.workspace_id != target.workspace_id
-                || entry.instance.controller_tab_id != target.controller_tab_id;
-            if changed {
-                if !old_workspaces.contains(&entry.instance.workspace_id) {
-                    old_workspaces.push(entry.instance.workspace_id.clone());
-                }
-                entry.instance.scope = target.scope.clone();
-                entry.instance.workspace_id = target.workspace_id.clone();
-                entry.instance.controller_tab_id = target.controller_tab_id.clone();
-                entry.instance.controller_tab_title = target.controller_tab_title.clone();
-            }
-            (
-                entry.instance.clone(),
-                changed,
-                old_workspaces,
-                duplicate_ids,
-            )
-        };
-
-        for dup_id in &duplicate_ids {
-            self.unregister_app_watch(dup_id);
-            self.persist_delete(svc, dup_id);
-        }
-        refresh_controller_title(svc, &mut primary);
-        if changed || !duplicate_ids.is_empty() {
-            self.persist_app(svc, &primary.app_id);
-            emit_app_updated(svc, &primary);
-            emit_apps_changed(svc, &primary.workspace_id);
-            for old_ws in old_workspaces {
-                if old_ws != primary.workspace_id {
-                    emit_apps_changed(svc, &old_ws);
-                }
-            }
-        }
-        Some(primary)
     }
 
     pub(super) fn stop_capture_for_closed_builtin(

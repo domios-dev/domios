@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
 
 use super::app_server::{
@@ -22,11 +22,10 @@ use super::types::{
     WorkspaceAppError, WorkspaceAppSource, WorkspaceAppsSnapshot,
 };
 use super::validation::{
-    is_path_within, normalize_bundled_by_team, normalize_title, resolve_backend_cwd,
-    resolve_open_save_slug, validate_backend_spec, validate_cli_spec, validate_embeds,
-    validate_entry, validate_local_url, validate_open_handles, validate_opens,
-    validate_optional_skill, validate_required_description, validate_required_icon, validate_slug,
-    validate_when,
+    normalize_bundled_by_team, normalize_title, resolve_backend_cwd, resolve_open_save_slug,
+    validate_backend_spec, validate_cli_spec, validate_embeds, validate_entry, validate_local_url,
+    validate_open_handles, validate_opens, validate_optional_skill, validate_required_description,
+    validate_required_icon, validate_slug, validate_when,
 };
 use crate::service::ServiceContext;
 use crate::MeshStateHandle;
@@ -50,6 +49,8 @@ pub(super) struct RegistryInner {
 pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
     pub(super) launch_lock: Mutex<()>,
+    launch_reservations: Mutex<HashSet<String>>,
+    launch_ready: Condvar,
     pub(super) reload_lock: Mutex<()>,
     ended_tab_scopes: Mutex<Vec<String>>,
     server: Mutex<Option<AppServerHandle>>,
@@ -840,55 +841,6 @@ impl WorkspaceAppsRegistry {
         Ok(instance)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn authorize_agent_dir(
-        &self,
-        svc: &ServiceContext,
-        data_dir: &Path,
-        tab_id: &str,
-        target: &scope::ResolvedTarget,
-        canonical_dir: &Path,
-        is_ephemeral: bool,
-        allowed_saved_dir: Option<&Path>,
-    ) -> Result<(), WorkspaceAppError> {
-        if is_ephemeral {
-            let mux = svc.mux.read();
-            let guard = self.inner.lock();
-            let owned_by_other = guard.active.values().any(|entry| {
-                entry.ephemeral_dir.as_deref() == Some(canonical_dir)
-                    && !scope::has_full_control_locked(&mux, Some(tab_id), &entry.instance)
-            });
-            if owned_by_other {
-                return Err(WorkspaceAppError::Forbidden(
-                    "Ephemeral app directory belongs to another tab".into(),
-                ));
-            }
-            return Ok(());
-        }
-
-        let in_own_saved_dir = allowed_saved_dir
-            .and_then(|dir| dir.canonicalize().ok())
-            .is_some_and(|saved_root| canonical_dir == saved_root);
-        let in_workspace = target
-            .workspace_cwd
-            .as_deref()
-            .is_some_and(|root| is_path_within(canonical_dir, Path::new(root)));
-        let in_tab_cwd = target
-            .caller_tab_cwd
-            .as_deref()
-            .is_some_and(|root| is_path_within(canonical_dir, Path::new(root)));
-        let in_agent_pad = crate::service::agent_pad::AgentPad::open(data_dir, tab_id)
-            .ok()
-            .is_some_and(|pad| is_path_within(canonical_dir, pad.path()));
-
-        if !in_own_saved_dir && !in_workspace && !in_tab_cwd && !in_agent_pad {
-            return Err(WorkspaceAppError::Forbidden(
-                "App directory must be inside the caller's workspace or AgentPad".into(),
-            ));
-        }
-        Ok(())
-    }
-
     pub fn launch(
         &self,
         svc: &ServiceContext,
@@ -897,6 +849,7 @@ impl WorkspaceAppsRegistry {
         api_port: u16,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
         validate_slug(&req.slug)?;
+        let requested_workspace_id = req.workspace_id.clone();
         if let Some(entry) = surface_apps::find_surface_app_by_slug(svc, &req.slug) {
             return surface_apps::launch_surface_app(svc, caller_tab_id, req, entry);
         }
@@ -905,7 +858,7 @@ impl WorkspaceAppsRegistry {
                 "url is only supported when launching a native surface app".into(),
             ));
         }
-        let _launch_guard = self.launch_lock.lock();
+        let _reservation = self.reserve_launch(&req.slug);
         let apps_paths = AppsPaths::from_service(svc);
         let mut builtin_desc: Option<&'static builtin_apps::BuiltinAppDescriptor> = None;
         let (saved_dir, saved) = match builtin_apps::find_builtin_app_by_slug(svc, &req.slug) {
@@ -945,9 +898,14 @@ impl WorkspaceAppsRegistry {
                 )));
             }
             if desc.singleton {
-                if let Some(moved) =
-                    self.reuse_or_move_singleton_builtin(svc, desc.id, &saved.slug, &target)
-                {
+                if let Some(moved) = self.reuse_or_move_singleton_builtin(
+                    svc,
+                    caller_tab_id,
+                    requested_workspace_id.as_deref(),
+                    desc.id,
+                    &saved.slug,
+                    &target,
+                )? {
                     return Ok(moved);
                 }
             }
@@ -956,6 +914,17 @@ impl WorkspaceAppsRegistry {
             refresh_controller_title(svc, &mut running);
             return Ok(running);
         }
+        let mut team_ids = scope::app_team_ids(svc, Some(&saved), &target.scope)?;
+        team_ids.extend(scope::target_team_ids(
+            svc,
+            &target.scope,
+            target.controller_tab_id.as_deref(),
+            saved.bundled_by_team.as_deref(),
+        )?);
+        team_ids.sort();
+        team_ids.dedup();
+        let identities = scope::capture_app_team_identities(svc, &team_ids)?;
+        let saved_snapshot = saved.clone();
         let backend_spec = saved
             .backend
             .as_ref()
@@ -1075,38 +1044,44 @@ impl WorkspaceAppsRegistry {
         };
 
         let backend_for_watch = managed_backend.clone();
-        {
-            let mux = svc.mux.read();
-            let mut guard = self.inner.lock();
-            if !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some()) {
-                drop(guard);
-                drop(mux);
-                if let Some(backend) = &managed_backend {
+        let published = self.publish_launch_instance(
+            svc,
+            LaunchInstancePublication {
+                caller_tab_id,
+                requested_workspace_id: requested_workspace_id.as_deref(),
+                identities: &identities,
+                team_ids: &team_ids,
+                instance: &instance,
+                saved: &saved_snapshot,
+                apps_root: apps_paths.root(),
+                singleton_builtin_id: builtin_desc
+                    .filter(|desc| desc.singleton)
+                    .map(|desc| desc.id),
+                managed_backend,
+                backend_base_dir,
+            },
+        );
+        match published {
+            Ok(Some(mut existing)) => {
+                if let Some(backend) = &backend_for_watch {
                     backend.stop();
                 }
-                return Err(WorkspaceAppError::NotFound(
-                    "App scope tab is no longer active".into(),
-                ));
+                refresh_controller_title(svc, &mut existing);
+                return Ok(existing);
             }
-            guard.order.push(app_id.clone());
-            guard.active.insert(
-                app_id.clone(),
-                ActiveEntry {
-                    instance: instance.clone(),
-                    ephemeral_dir: None,
-                    backend: managed_backend,
-                    backend_base_dir,
-                    granted_library_roots: Vec::new(),
-                    watch_generation: 1,
-                },
-            );
+            Ok(None) => {}
+            Err(error) => {
+                if let Some(backend) = &backend_for_watch {
+                    backend.stop();
+                }
+                return Err(error);
+            }
         }
         if let Some(backend) = backend_for_watch {
             self.attach_backend_exit_listener(svc, &app_id, &backend);
         }
         self.sync_app_watch(svc, &app_id, &instance.source);
 
-        self.persist_app(svc, &app_id);
         emit_apps_changed(svc, &target.workspace_id);
         Ok(instance)
     }
@@ -1175,12 +1150,15 @@ impl WorkspaceAppsRegistry {
     }
 }
 
+mod authorize;
 mod delete_saved;
+mod launch_reservation;
 mod lifecycle;
+mod singleton;
 pub(super) use lifecycle::scope_can_register;
 use lifecycle::scope_should_close;
 pub use lifecycle::AppAssociationEvidence;
-pub(super) use lifecycle::OpenInstancePublication;
+pub(super) use lifecycle::{LaunchInstancePublication, OpenInstancePublication};
 mod persist;
 mod watch;
 
