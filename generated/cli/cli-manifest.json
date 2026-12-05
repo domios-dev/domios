@@ -11515,7 +11515,7 @@
       "subcommands": [
         {
           "name": "add",
-          "about": "Add an endpoint; pipe the key on stdin. Omit --model to discover models",
+          "about": "Add an endpoint. Omit --secret for loopback without auth; otherwise pipe the key on stdin",
           "aliases": [],
           "args": [
             {
@@ -11564,7 +11564,7 @@
             {
               "name": "secret",
               "positional": false,
-              "required": true,
+              "required": false,
               "value_name": "SECRET",
               "possible_values": [],
               "default": null,
