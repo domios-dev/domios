@@ -24,7 +24,7 @@ function OpencodeChat({ theme, step, solo }: { theme: StageTheme; step: Step; so
   const rows = step === "cold-start" ? [USER, COLD_START] : [USER, ERROR];
   return <OnboardingStage theme={theme} solo={solo}>
     <ChatShell transcript={<div data-testid="onboarding-opencode-rows">
-      {rows.map((message) => <MessageBubble key={message.id} message={message} onContinueTurn={() => undefined} />)}
+      {rows.map((message) => <MessageBubble key={message.id} message={message} onContinueTurn={() => undefined} onRunCommand={() => undefined} />)}
     </div>} />
   </OnboardingStage>;
 }

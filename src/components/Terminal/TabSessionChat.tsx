@@ -53,6 +53,7 @@ import { ChatBlockActivityProvider, ChatBlockHostProvider, HistoryGapProvider, P
 import type { InteractiveAnswerHandler } from "@codeterm/chat-ui";
 import { AgentIcon } from "../AgentIcon";
 import { useMultiplexer, useMuxSelector } from "../../store/multiplexer/hooks";
+import { setPendingCommand } from "../../lib/pendingCommands";
 import {
   tabAgentTypesEqual,
   tabFieldsEqual,
@@ -205,7 +206,7 @@ function TabSessionChatBody({
   const chatFollowTailRef = useRef(true);
   const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
 
-  const { selectTabByTab, upsertToast, dismissToast, answerNotification } = useMultiplexer();
+  const { selectTabByTab, upsertToast, dismissToast, answerNotification, createTab } = useMultiplexer();
   const openPlanTarget = usePlanTargetNavigation();
   const tabSelector = useLatestCallback((s: Parameters<typeof selectTab>[0]) => selectTab(s, tabId), [tabId]);
   const tab = useMuxSelector(tabSelector, tabFieldsEqual);
@@ -848,6 +849,11 @@ function TabSessionChatBody({
     if (!readOnly && !agentActivity.active) submitTurnContinuation(tabId, followSentMessage, addOptimistic, observeChatSendStatus, showComposerError);
   }, [tabId]);
   const canRevertTurns = descriptor?.agent_runtime?.threadHistory?.actions.includes("revert") === true;
+  // A provider error's fix runs in a new terminal of this workspace that the person sees, never silently.
+  const runCommand = useLatestCallback((command: string) => {
+    if (!workspaceId) return;
+    void createTab(workspaceId, cwd ?? undefined).then((created) => { if (created) setPendingCommand(created.id, command); });
+  }, [workspaceId, cwd, createTab]);
   const rowContext = useMemo<ChatTranscriptRowContext>(() => ({
     tabId,
     promptAnswers,
@@ -872,10 +878,11 @@ function TabSessionChatBody({
     forkFrom,
     revertTo,
     onContinueTurn: readOnly ? undefined : continueTurn,
+    onRunCommand: readOnly || remoteChat.peerId || !workspaceId ? undefined : runCommand,
   }), [tabId, promptAnswers, uiFontScale, answeredInteractiveIds, messageSelection.rowHandlers, handleContentLayout, resolveTabName,
     resolvePeerName, onOpenPlan, resolvePlanRef, handleAnswerInteractive, handleRerunShellCommand, handleStopReminder, openJobs,
     onOpenTerminalFallback, handleJumpToShellCommand, resolveFocusTab, jumpToQuoted, answerNotification, deleteSend, retryChatDelivery,
-    forkFrom, revertTo, continueTurn, readOnly]);
+    forkFrom, revertTo, continueTurn, readOnly, remoteChat.peerId, workspaceId, runCommand]);
 
   const handleScrollToLatestClick = useLatestCallback(() => {
     showLatest();

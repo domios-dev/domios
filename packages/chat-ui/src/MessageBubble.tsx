@@ -115,6 +115,8 @@ interface MessageBubbleProps {
   onJumpToMessage?: (messageId: string) => void;
   /** Continue a turn that stopped at an output or turn limit. */
   onContinueTurn?: () => void;
+  /** Runs a provider error's fix command in a new terminal. */
+  onRunCommand?: (command: string) => void;
 }
 
 const ARCHIVED_SESSION_UNAVAILABLE_TEXT = "Earlier messages in this tab aren't available.";
@@ -135,7 +137,7 @@ function recordBubbleRender(id: string): void {
   counts[id] = (counts[id] ?? 0) + 1;
 }
 
-const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, userProgress, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn }: MessageBubbleProps) {
+const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, userProgress, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
   const dsScope = useContext(DsRenderContext);
   const sourceIdentity = `${dsScope.authority}:${message.sourceSessionId ?? ""}:${message.sourceMessageId ?? message.id}:${message.contextEpoch ?? 0}`;
   const source = useMemo(() => ({ authority: sourceIdentity, text: message.content }), [sourceIdentity, message.content]);
@@ -542,7 +544,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (message.systemSubtype === "api_error") {
       const remediation = parseProviderErrorRemediation(message.toolInput);
       if (remediation) {
-        return <ProviderErrorNotice remediation={remediation} onRetry={remediation.retry ? onContinueTurn : undefined} />;
+        return <ProviderErrorNotice remediation={remediation} onRetry={remediation.retry ? onContinueTurn : undefined} onRunCommand={onRunCommand} />;
       }
       return <div role="alert" aria-label="Provider API error" className="mb-2 w-full rounded-md border p-3 text-sm" style={{ color: "var(--ct-red)", borderColor: "var(--ct-red)" }}><BoundedNoticeText text={message.content} /></div>;
     }

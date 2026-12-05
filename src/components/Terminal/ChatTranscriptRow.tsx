@@ -57,6 +57,7 @@ export interface ChatTranscriptRowContext {
   forkFrom: (turnId: string) => void;
   revertTo: (turnId: string) => void;
   onContinueTurn?: () => void;
+  onRunCommand?: (command: string) => void;
 }
 
 export interface ChatTranscriptRowProps {
@@ -207,6 +208,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             onFocusTab={context.onFocusTab}
             onJumpToMessage={context.onJumpToMessage}
             onContinueTurn={canContinueTurn ? context.onContinueTurn : undefined}
+            onRunCommand={context.onRunCommand}
           />
         </ChatMessageRow>
       </ChatHighlightRow>
