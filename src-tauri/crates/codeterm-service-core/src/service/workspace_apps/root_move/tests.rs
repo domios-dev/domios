@@ -340,6 +340,12 @@ fn move_apps_root_copies_verifies_switches_updates_reveal_and_keeps_old_folder()
         .join("index.html");
     fs::write(&old_ephemeral_file, "<p>ephemeral</p>").unwrap();
 
+    let overrides = super::super::source_override::file(&default_root);
+    fs::create_dir_all(overrides.parent().unwrap()).unwrap();
+    let source_selection =
+        br#"{"demo-app":{"kind":"dir","path":"/checkout","entry":"index.html"}}"#;
+    fs::write(&overrides, source_selection).unwrap();
+
     let target_parent = tempfile::tempdir().expect("target parent");
     let new_root = target_parent.path().join("moved-apps");
 
@@ -351,6 +357,10 @@ fn move_apps_root_copies_verifies_switches_updates_reveal_and_keeps_old_folder()
         )
         .expect("move apps root");
 
+    assert_eq!(
+        fs::read(super::super::source_override::file(&new_root)).unwrap(),
+        source_selection
+    );
     assert!(moved.changed);
     assert!(!moved.is_default);
     assert_eq!(moved.root, clean_display_path(&new_root));

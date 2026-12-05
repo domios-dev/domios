@@ -20,8 +20,8 @@ pub struct AppSourceRequest {
     pub released: bool,
 }
 
-fn file(root: &Path) -> PathBuf {
-    root.join("app-source-overrides.json")
+pub(super) fn file(root: &Path) -> PathBuf {
+    super::store::global_saved_apps_root(root).join(".source-overrides.json")
 }
 
 fn load(root: &Path) -> Result<BTreeMap<String, WorkspaceAppSource>, WorkspaceAppError> {
