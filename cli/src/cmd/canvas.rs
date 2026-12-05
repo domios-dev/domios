@@ -1,4 +1,5 @@
 mod human;
+mod layout;
 pub(crate) mod view;
 pub(crate) mod view_grid;
 pub(crate) mod view_model;
@@ -85,7 +86,7 @@ pub(crate) fn execute_view_action(
     view::render_board_view(&env, &opts)
 }
 
-pub fn handle(mut client: SocketClient, json: bool, action: CanvasAction) {
+pub fn handle(mut client: SocketClient, json: bool, action: CanvasAction, args: &[String]) {
     if matches!(
         action,
         CanvasAction::Focus { .. } | CanvasAction::Filter { .. }
@@ -114,7 +115,12 @@ pub fn handle(mut client: SocketClient, json: bool, action: CanvasAction) {
         }
         return;
     }
-    match execute_board_action(&api, &action) {
+    let result = if matches!(action, CanvasAction::Layout { .. }) {
+        layout::execute_layout(&api, &action, args)
+    } else {
+        execute_board_action(&api, &action)
+    };
+    match result {
         Ok(value) if json => crate::cmd::print::print_json(&value),
         Ok(value) => {
             for line in render_human(&action, &value) {
@@ -127,9 +133,31 @@ pub fn handle(mut client: SocketClient, json: bool, action: CanvasAction) {
             } else {
                 1
             };
+            let error = prepare_canvas_error(json, error);
             crate::cmd::print::fail_with(exit_code, &error);
         }
     }
+}
+
+fn prepare_canvas_error(json: bool, mut error: CliError) -> CliError {
+    if !json {
+        let ids = error
+            .data
+            .as_ref()
+            .and_then(|data| data.get("item_ids"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .collect::<Vec<_>>();
+        if !ids.is_empty() {
+            error
+                .message
+                .push_str(&format!(" (items: {})", ids.join(", ")));
+        }
+    }
+    error
 }
 
 trait CliErrorExt {
@@ -374,6 +402,28 @@ pub(crate) fn format_canvas_http_error(
         ),
     };
 
+    let message = if let Some(positions) = parsed
+        .as_ref()
+        .and_then(|v| v.get("positions"))
+        .and_then(Value::as_array)
+        .filter(|p| !p.is_empty())
+    {
+        let locations = positions
+            .iter()
+            .map(|p| {
+                format!(
+                    "{}:{}:{}",
+                    p["source"].as_str().unwrap_or("?"),
+                    p["line"].as_u64().unwrap_or(0),
+                    p["column"].as_u64().unwrap_or(0)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{message} ({locations})")
+    } else {
+        message
+    };
     CliError {
         message,
         code: None,
@@ -625,6 +675,18 @@ fn validate_export_out(raw: &str) -> Result<&str, CliError> {
     Ok(trimmed)
 }
 
+fn set_baseline(target: &mut Value, baseline: Option<f64>, clear: bool) -> Result<(), CliError> {
+    if let Some(value) = baseline {
+        if !value.is_finite() {
+            return Err(invalid_arg("--baseline must be a finite number."));
+        }
+        target["baseline"] = json!(value);
+    } else if clear {
+        target["baseline"] = Value::Null;
+    }
+    Ok(())
+}
+
 fn apply_single_board_op(
     api: &dyn CanvasApiTransport,
     board_id: &str,
@@ -651,6 +713,9 @@ pub(crate) fn execute_board_action(
         CanvasAction::Focus { .. } | CanvasAction::Filter { .. } => {
             unreachable!("focus/filter are handled by cmd::task")
         }
+        CanvasAction::Layout { .. } => Err(invalid_arg(
+            "Layout requires its original command-line arguments.",
+        )),
         CanvasAction::Create {
             title,
             scope,
@@ -714,6 +779,9 @@ pub(crate) fn execute_board_action(
         CanvasAction::Region {
             board_id,
             name,
+            create,
+            place: _,
+            line: _,
             id,
             x,
             y,
@@ -721,6 +789,9 @@ pub(crate) fn execute_board_action(
             h,
             revision,
         } => {
+            if create.is_some() {
+                return layout::create_region(api, action);
+            }
             if x.is_some() != y.is_some() {
                 return Err(invalid_arg("--x and --y must be provided together."));
             }
@@ -773,9 +844,10 @@ pub(crate) fn execute_board_action(
             y,
             w,
             h,
+            baseline,
             revision,
         } => {
-            let item = build_add_item_payload(
+            let mut item = build_add_item_payload(
                 *kind,
                 id.as_deref(),
                 title.as_deref(),
@@ -793,6 +865,7 @@ pub(crate) fn execute_board_action(
                 *w,
                 *h,
             )?;
+            set_baseline(&mut item, *baseline, false)?;
             let mut op = json!({
                 "op": "add_item",
                 "item": item,
@@ -809,6 +882,8 @@ pub(crate) fn execute_board_action(
             y,
             w,
             h,
+            baseline,
+            clear_baseline,
             revision,
         } => {
             let mut op = json!({
@@ -823,6 +898,7 @@ pub(crate) fn execute_board_action(
             if let Some(hv) = h {
                 op["h"] = json!(hv);
             }
+            set_baseline(&mut op, *baseline, *clear_baseline)?;
             apply_single_board_op(api, board_id, *revision, op)
         }
         CanvasAction::Update {
@@ -832,11 +908,19 @@ pub(crate) fn execute_board_action(
             markdown,
             html,
             src,
+            baseline,
+            clear_baseline,
             revision,
         } => {
-            if title.is_none() && markdown.is_none() && html.is_none() && src.is_none() {
+            if title.is_none()
+                && markdown.is_none()
+                && html.is_none()
+                && src.is_none()
+                && baseline.is_none()
+                && !*clear_baseline
+            {
                 return Err(invalid_arg(
-                    "Specify at least one of --title, --markdown, --html, or --src.",
+                    "Specify at least one update, including --baseline or --clear-baseline.",
                 ));
             }
             if let Some(path) = src.as_deref() {
@@ -860,6 +944,7 @@ pub(crate) fn execute_board_action(
             if let Some(path) = src {
                 op["src"] = json!(path);
             }
+            set_baseline(&mut op, *baseline, *clear_baseline)?;
             apply_single_board_op(api, board_id, *revision, op)
         }
         CanvasAction::Remove {

@@ -741,6 +741,7 @@ impl WorkspaceAppsRegistry {
             bundled_by_team: Some(team_id.to_string()),
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            channel_version: None,
             core: false,
             audience: None,
             title,

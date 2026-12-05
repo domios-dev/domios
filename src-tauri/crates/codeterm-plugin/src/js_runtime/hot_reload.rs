@@ -262,8 +262,12 @@ impl CapabilityRegistries {
             self.surfaces.register(id.clone(), Arc::new(renderable));
         }
         if !manifest.resolved_apps.is_empty() {
-            self.bundled_apps
-                .register(id.clone(), Arc::new(manifest.resolved_apps.clone()));
+            let mut apps = manifest.resolved_apps.clone();
+            for app in &mut apps {
+                app.official_channel =
+                    input_trust == crate::plugin_input::PluginInputTrust::Official;
+            }
+            self.bundled_apps.register(id.clone(), Arc::new(apps));
         }
         self.plugin_input.register(
             id.clone(),

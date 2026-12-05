@@ -360,7 +360,7 @@ impl WorkspaceAppsRegistry {
             }
         }
 
-        for row in rows {
+        for mut row in rows {
             if self.inner.lock().active.contains_key(&row.app_id) {
                 continue;
             }
@@ -390,6 +390,23 @@ impl WorkspaceAppsRegistry {
             {
                 drop_unrestorable_row(svc, &storage, &row.app_id, &reason);
                 continue;
+            }
+            if row.bundled_by_plugin.is_some() {
+                if let Some(slug) = row
+                    .slug
+                    .as_deref()
+                    .filter(|slug| core_apps::core_app_exists(slug))
+                {
+                    if let Some((_, mut selected)) =
+                        super::super::fork::find_bundled_or_fork(svc, slug)
+                    {
+                        super::super::source_override::apply(apps_root, &mut selected);
+                        decoded.source = selected.source;
+                        decoded.backend_spec = selected.backend;
+                        row.bundled_by_plugin = selected.bundled_by_plugin;
+                        row.bundled_by_plugin_name = selected.bundled_by_plugin_name;
+                    }
+                }
             }
             if let Err(reason) = plugin_bundle_is_restorable(
                 svc,

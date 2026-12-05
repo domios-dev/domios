@@ -94,7 +94,7 @@ test("an invalid domios.canvas/2 description explains itself in one sentence", (
     [file({ items: [{ kind: "note", markdown: "x", author: { label: "" } }] }), /author needs a label/],
     [file({ items: [{ kind: "note", markdown: "x" }], views: [{ name: "a", x: 0, y: 0, w: 1 }] }), /View 1 needs x, y and positive w and h/],
     [file({ items: [{ kind: "note", markdown: "x" }], regions: [{ id: "bad id", name: "x", x: 0, y: 0, w: 10, h: 10 }] }), /Region 1 has an id/],
-    [file({ items: [{ kind: "note", markdown: "x" }], layout: "grid" }), /unknown field "layout"/],
+    [file({ items: [{ kind: "note", markdown: "x" }], layout: "grid" }), /Invalid layout/],
   ];
   for (const [text, reason] of cases) {
     const parsed = parseDsCanvasFile(text);
@@ -168,4 +168,37 @@ test("reconcileDsCanvas keeps unchanged item objects and nextDsCanvasNoteId pick
   assert.notEqual(merged.items[1], first.canvas.items[1], "changed items receive the new reference");
   assert.equal(merged.regions, first.canvas.regions, "unchanged regions keep reference identity");
   assert.equal(nextDsCanvasNoteId(first.canvas), "note-2");
+});
+
+test("canvas baseline validates text geometry and survives parsing", () => {
+  const item = { id: "n", kind: "note", markdown: "text", h: 100, baseline: 25.5 };
+  const parsed = parseDsCanvasFile(file({ items: [item] }));
+  assert.ok(parsed.ok);
+  assert.equal(parsed.canvas.items[0].baseline, 25.5);
+  for (const baseline of [-1, 101, 0.0001]) {
+    assert.equal(parseDsCanvasFile(file({ items: [{ ...item, baseline }] })).ok, false);
+  }
+  assert.equal(parseDsCanvasFile(file({ items: [{ id: "i", kind: "image", src: "/a.png", h: 100, baseline: 10 }] })).ok, false);
+});
+
+test("canvas preserves validated saved layouts at board and region scope", () => {
+  const layout = { sources: [{ label: "file.vfl", line: 2, text: "H:|-[a]" }], default_gap: 24, distribute_equal: false, overridden: true };
+  const region = { id: "r", name: "Region", x: 0, y: 0, w: 200, h: 200, layout };
+  const parsed = parseDsCanvasFile(file({ layout, regions: [region], items: [] }));
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.canvas.layout, layout);
+  assert.deepEqual(parsed.canvas.regions[0].layout, layout);
+  assert.equal(parseDsCanvasFile(file({ layout: { ...layout, default_gap: 0.0001 }, items: [] })).ok, false);
+  assert.equal(parseDsCanvasFile(file({ regions: [{ ...region, layout: { ...layout, sources: [] } }], items: [] })).ok, false);
+});
+
+test("text baselines use the rendered default height when height is omitted", () => {
+  const note = { id: "n", kind: "note", markdown: "n", baseline: 180 };
+  const html = { id: "h", kind: "html", html: "text", baseline: 360 };
+  const parsed = parseDsCanvasFile(file({ items: [note, html] }));
+  assert.ok(parsed.ok);
+  assert.equal(parsed.canvas.items[0].h, undefined);
+  assert.equal(parsed.canvas.items[0].baseline, 180);
+  assert.equal(parseDsCanvasFile(file({ items: [{ ...note, baseline: 181 }] })).ok, false);
+  assert.equal(parseDsCanvasFile(file({ items: [{ ...html, baseline: 361 }] })).ok, false);
 });

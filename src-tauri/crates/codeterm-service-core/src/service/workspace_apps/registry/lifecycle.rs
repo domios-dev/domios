@@ -570,6 +570,38 @@ impl WorkspaceAppsRegistry {
                 .unwrap_or_default()
         };
 
+        let candidates: Vec<(String, String)> = {
+            let guard = self.inner.lock();
+            guard
+                .active
+                .values()
+                .filter_map(|entry| {
+                    let instance = &entry.instance;
+                    let slug = instance.slug.as_ref()?;
+                    (instance.core
+                        && instance.forked_from.is_none()
+                        && (instance.bundled_by_plugin.as_deref() == Some(plugin_id)
+                            || live_slugs.contains(slug)))
+                    .then(|| (instance.app_id.clone(), slug.clone()))
+                })
+                .collect()
+        };
+        for (id, slug) in candidates {
+            let selected = if removed {
+                super::super::core_apps::find_core_catalog_entry(svc, &slug)
+                    .map(|(saved, _)| (std::path::PathBuf::new(), saved))
+            } else {
+                super::super::fork::find_bundled_or_fork(svc, &slug)
+            };
+            if let Some((dir, mut saved)) = selected {
+                let paths = super::super::paths::AppsPaths::from_service(svc);
+                super::super::source_override::apply(paths.root(), &mut saved);
+                if let Err(error) = self.fan_out_upgrade_instances(svc, &saved, &dir, &[id], None) {
+                    log::warn!("[workspace-apps] cannot reconcile core app '{slug}': {error}");
+                }
+            }
+        }
+
         let (closed_ids, removed_backends): (Vec<String>, Vec<Arc<ManagedBackend>>) = {
             let mut guard = self.inner.lock();
             let to_close: Vec<String> = guard

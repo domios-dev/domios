@@ -126,7 +126,7 @@ pub fn extract_zip_file(
             return Err("installation cancelled".into());
         }
         let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
-        let relative = safe_path(entry.name())?;
+        let relative = safe_path(&entry.name().map_err(|error| error.to_string())?)?;
         let key = relative.to_string_lossy().to_ascii_lowercase();
         if !names.insert(key) {
             return Err("duplicate archive path".into());

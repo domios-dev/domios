@@ -164,6 +164,8 @@ struct CoreAppManifest {
     backend: Option<CoreBackendManifest>,
     #[serde(default)]
     audience: CoreAppAudience,
+    #[serde(default)]
+    version: Option<String>,
     #[serde(default = "default_core_revision")]
     revision: u64,
     #[serde(default = "default_core_protocol_version")]
@@ -201,6 +203,7 @@ pub struct CoreAppDescriptor {
     pub skill: Option<String>,
     pub backend: Option<AppBackendSpec>,
     pub audience: CoreAppAudience,
+    pub version: Option<String>,
     pub revision: u64,
     pub protocol_version: u32,
     pub content_hash: String,
@@ -309,6 +312,10 @@ fn parse_descriptor(
         skill,
         backend,
         audience: parsed.audience,
+        version: match parsed.version {
+            Some(version) => Some(semver::Version::parse(&version).ok()?.to_string()),
+            None => None,
+        },
         revision: parsed.revision.max(1),
         protocol_version: parsed.protocol_version.max(1),
         content_hash: content_hash.to_string(),
@@ -452,6 +459,7 @@ fn descriptor_to_saved_app(
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        channel_version: None,
         core: true,
         audience: Some(desc.audience),
         title: desc.title.clone(),
@@ -536,13 +544,15 @@ pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
     shipped.extend(
         plugin_apps::list_plugin_catalog(svc)
             .into_iter()
+            .filter(|(app, _)| !is_core_slug(&app.slug))
             .map(|(app, upstream)| (app, Some(upstream))),
     );
-    shipped.extend(
-        list_core_catalog(svc)
-            .into_iter()
-            .map(|(app, upstream)| (app, Some(upstream))),
-    );
+    shipped.extend(list_core_catalog(svc).into_iter().map(|(app, upstream)| {
+        match plugin_apps::find_core_channel_update(svc, &app, upstream.revision) {
+            Some((_, channel, channel_upstream)) => (channel, Some(channel_upstream)),
+            None => (app, Some(upstream)),
+        }
+    }));
     shipped.extend(
         builtin_apps::list_builtin_saved_apps(svc)
             .into_iter()
@@ -561,7 +571,11 @@ pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
             }
         })
         .collect();
-    merge_catalog(shipped, local)
+    let mut apps = merge_catalog(shipped, local);
+    for app in &mut apps {
+        super::source_override::apply(apps_paths.root(), app);
+    }
+    apps
 }
 
 pub fn resolve_core_asset(
@@ -669,6 +683,32 @@ pub(super) fn core_launch_source(
     Ok((WorkspaceAppSource::Core { slug, entry }, serve_url, base))
 }
 
+fn extract_core_runtime(dir: &Dir<'static>, destination: &Path) -> Result<(), WorkspaceAppError> {
+    fs::create_dir_all(destination).map_err(|error| {
+        WorkspaceAppError::Internal(format!("create core runtime directory: {error}"))
+    })?;
+    for sub in dir.dirs() {
+        let name = sub.path().file_name().ok_or_else(|| {
+            WorkspaceAppError::Internal("invalid core runtime directory name".into())
+        })?;
+        extract_core_runtime(sub, &destination.join(name))?;
+    }
+    for file in dir.files() {
+        let name = file
+            .path()
+            .file_name()
+            .ok_or_else(|| WorkspaceAppError::Internal("invalid core runtime file name".into()))?;
+        let path = destination.join(name);
+        fs::write(&path, file.contents()).map_err(|error| {
+            WorkspaceAppError::Internal(format!(
+                "extract core runtime file {}: {error}",
+                path.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 pub fn materialize_core_runtime(slug: &str, data_dir: &Path) -> Result<PathBuf, WorkspaceAppError> {
     let descriptor = find_descriptor_by_slug(slug)
         .ok_or_else(|| WorkspaceAppError::NotFound(format!("Core app '{slug}' not found")))?;
@@ -684,7 +724,7 @@ pub fn materialize_core_runtime(slug: &str, data_dir: &Path) -> Result<PathBuf, 
     let app = find_child_dir(bundle.files, slug)
         .ok_or_else(|| WorkspaceAppError::NotFound(format!("Core app '{slug}' not found")))?;
     let parent = data_dir.join("runtime").join("core-apps").join(slug);
-    let target = parent.join(hash);
+    let target = parent.join(format!("{hash}-v2"));
     if target.is_dir() {
         return Ok(target);
     }
@@ -696,8 +736,7 @@ pub fn materialize_core_runtime(slug: &str, data_dir: &Path) -> Result<PathBuf, 
         .map_err(|e| {
             WorkspaceAppError::Internal(format!("create core runtime staging directory: {e}"))
         })?;
-    app.extract(staging.path())
-        .map_err(|e| WorkspaceAppError::Internal(format!("extract core runtime: {e}")))?;
+    extract_core_runtime(app, staging.path())?;
     match fs::rename(staging.path(), &target) {
         Ok(()) => Ok(target),
         Err(_) if target.is_dir() => Ok(target),

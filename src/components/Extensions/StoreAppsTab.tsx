@@ -184,7 +184,9 @@ function appOriginMeta(item: StoreAppItem) {
     return (
       <>
         <Shield size={13} strokeWidth={1.8} aria-hidden="true" />
-        <span className="store-meta-text" data-testid="store-app-core-badge">Core</span>
+        <span className="store-meta-text" data-testid="store-app-core-badge">
+          {item.savedApp?.channel_version ? `Updated from channel ${item.savedApp.channel_version}` : "Built-in"}
+        </span>
       </>
     );
   }

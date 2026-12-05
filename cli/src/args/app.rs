@@ -262,6 +262,17 @@ pub enum AppAction {
         #[arg(long, value_name = "ID")]
         workspace: Option<String>,
     },
+    /// Show or change the local development source of an app
+    Source {
+        /// Workspace App slug
+        slug: String,
+        /// Directory containing the app payload
+        #[arg(long, conflicts_with = "released", value_name = "DIR")]
+        dir: Option<String>,
+        /// Return to the released source
+        #[arg(long)]
+        released: bool,
+    },
     /// Fork a core or plugin-bundled app into a local copy that replaces it everywhere (owner only; from an agent this asks the owner to approve)
     Fork {
         /// Bundled Workspace App slug to fork

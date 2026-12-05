@@ -37,6 +37,15 @@ pub(super) struct BundledApp {
 
 pub(super) fn find_bundled(svc: &ServiceContext, slug: &str) -> Option<BundledApp> {
     if let Some((saved, upstream)) = core_apps::find_core_catalog_entry(svc, slug) {
+        if let Some((dir, channel, channel_upstream)) =
+            plugin_apps::find_core_channel_update(svc, &saved, upstream.revision)
+        {
+            return Some(BundledApp {
+                saved: channel,
+                upstream: channel_upstream,
+                plugin_dir: Some(dir),
+            });
+        }
         return Some(BundledApp {
             saved,
             upstream,
@@ -67,12 +76,6 @@ fn load_shadow(svc: &ServiceContext, bundled: &BundledApp) -> Option<(PathBuf, S
             version: None,
             upstream_updated: false,
         });
-        if let Err(error) = store::write_manifest(&dir, &local) {
-            log::warn!(
-                "[workspace-apps] cannot mark existing app '{}' as a core fork: {error}",
-                local.slug
-            );
-        }
     }
     is_shadow_fork(&local).then(|| (dir, shadow(&bundled.saved, &bundled.upstream, local)))
 }
@@ -345,6 +348,7 @@ pub(super) fn create_shadow_fork(
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        channel_version: None,
         core: false,
         audience: None,
         title: source.title.clone(),
@@ -441,8 +445,9 @@ impl WorkspaceAppsRegistry {
             ));
         }
         validate_slug(&req.slug)?;
-        let apps_paths = super::paths::AppsPaths::from_service(svc);
-        let saved = store::load_saved_app_by_slug(apps_paths.root(), &req.slug, None)?;
+        let (_, saved) = find_shadow_fork(svc, &req.slug).ok_or_else(|| {
+            WorkspaceAppError::NotFound(format!("App '{}' has no fork to remove", req.slug))
+        })?;
         let upstream_slug = saved
             .forked_from
             .as_ref()

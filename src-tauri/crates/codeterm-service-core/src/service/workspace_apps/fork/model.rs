@@ -45,7 +45,13 @@ pub fn upstream_moved(recorded: &AppForkProvenance, current: &BundledUpstream) -
         return current.revision > recorded.revision;
     }
     match (recorded.version.as_deref(), current.version.as_deref()) {
-        (Some(recorded), Some(current)) => recorded != current,
+        (Some(recorded), Some(current)) => match (
+            semver::Version::parse(recorded),
+            semver::Version::parse(current),
+        ) {
+            (Ok(recorded), Ok(current)) => current.cmp_precedence(&recorded).is_gt(),
+            _ => recorded != current,
+        },
         _ => false,
     }
 }

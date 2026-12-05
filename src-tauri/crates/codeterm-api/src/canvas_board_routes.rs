@@ -11,7 +11,8 @@ use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::workspace_apps::canvas_boards::{
         error_to_response, parse_if_match_revision, ApplyOpsRequest, CanvasBoardError,
-        CanvasBoardsService, ClaimRegionRequest, CreateBoardRequest, ListBoardsFilter,
+        CanvasBoardsService, ClaimRegionRequest, CreateBoardRequest, LayoutRequest,
+        ListBoardsFilter, PlaceRegionRequest,
     },
 };
 use serde_json::json;
@@ -30,6 +31,8 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/api/canvas/boards/{id}/regions/claim", post(claim_region))
         .route("/api/canvas/boards/{id}/ops", post(apply_ops))
+        .route("/api/canvas/boards/{id}/layout", post(apply_layout))
+        .route("/api/canvas/boards/{id}/regions/place", post(place_region))
         .route("/api/canvas/boards/{id}/export", get(export_board))
         .route_layer(middleware::from_fn(local_or_owner_mesh_only))
 }
@@ -241,6 +244,64 @@ async fn apply_ops(
     .await;
     match result {
         Ok(Ok(env)) => Json(env).into_response(),
+        Ok(Err(err)) => error_to_response(err),
+        Err(err) => error_to_response(CanvasBoardError::Internal(err.to_string())),
+    }
+}
+
+async fn apply_layout(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<LayoutRequest>,
+) -> Response {
+    let tab_id = match authenticated_tab_id(&caller) {
+        Ok(id) => id,
+        Err(err) => return error_to_response(err),
+    };
+    let if_match = match parse_if_match_revision(&headers) {
+        Ok(rev) => rev,
+        Err(err) => return error_to_response(err),
+    };
+    let svc = state.svc.clone();
+    match tokio::task::spawn_blocking(move || {
+        let resolved = CanvasBoardsService::resolve_caller(&svc, tab_id.as_deref())?;
+        svc.canvas_boards()
+            .apply_layout(&svc, &resolved, &id, None, if_match, req)
+    })
+    .await
+    {
+        Ok(Ok(response)) => Json(response).into_response(),
+        Ok(Err(err)) => error_to_response(err),
+        Err(err) => error_to_response(CanvasBoardError::Internal(err.to_string())),
+    }
+}
+
+async fn place_region(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<PlaceRegionRequest>,
+) -> Response {
+    let tab_id = match authenticated_tab_id(&caller) {
+        Ok(id) => id,
+        Err(err) => return error_to_response(err),
+    };
+    let if_match = match parse_if_match_revision(&headers) {
+        Ok(rev) => rev,
+        Err(err) => return error_to_response(err),
+    };
+    let svc = state.svc.clone();
+    match tokio::task::spawn_blocking(move || {
+        let resolved = CanvasBoardsService::resolve_caller(&svc, tab_id.as_deref())?;
+        svc.canvas_boards()
+            .place_region(&svc, &resolved, &id, None, if_match, req)
+    })
+    .await
+    {
+        Ok(Ok(response)) => Json(response).into_response(),
         Ok(Err(err)) => error_to_response(err),
         Err(err) => error_to_response(CanvasBoardError::Internal(err.to_string())),
     }

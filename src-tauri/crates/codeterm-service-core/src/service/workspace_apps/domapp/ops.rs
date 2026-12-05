@@ -642,6 +642,7 @@ impl WorkspaceAppsRegistry {
             bundled_by_team: None,
             bundled_by_plugin: None,
             bundled_by_plugin_name: None,
+            channel_version: None,
             core: false,
             audience: pkg.manifest.audience,
             title: pkg.manifest.title,

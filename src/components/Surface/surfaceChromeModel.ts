@@ -34,9 +34,7 @@ export {
 export const NEEDS_HUMAN_KINDS = ["captcha", "consent", "login", "dialog", "file_chooser"] as const;
 export type NeedsHumanKind = (typeof NEEDS_HUMAN_KINDS)[number];
 
-export type SurfaceState = Pick<import("../../../gen/SurfaceState").SurfaceState, "owner"> & Partial<Omit<import("../../../gen/SurfaceState").SurfaceState, "owner" | "activity" | "needsHuman" | "profile">> & {activity?: import("../../../gen/SurfaceState").SurfaceState["activity"] | null; needsHuman?: NeedsHumanKind | "none" | null; profile?: import("../../../gen/SurfaceState").SurfaceState["profile"] | null;
-  /** The Browser could not launch because no usable browser is on this machine (set by the daemon). */
-  needsBrowser?: import("../../lib/browserRuntime").NeedsBrowser | null};
+export type SurfaceState = Pick<import("../../../gen/SurfaceState").SurfaceState, "owner"> & Partial<Omit<import("../../../gen/SurfaceState").SurfaceState, "owner" | "activity" | "needsHuman" | "profile">> & {activity?: import("../../../gen/SurfaceState").SurfaceState["activity"] | null; needsHuman?: NeedsHumanKind | "none" | null; profile?: import("../../../gen/SurfaceState").SurfaceState["profile"] | null};
 
 export type ToolbarWhen = "interactive" | "always";
 

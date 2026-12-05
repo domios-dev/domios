@@ -49,7 +49,7 @@ pub(super) struct RegistryInner {
 #[derive(Default)]
 pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
-    launch_lock: Mutex<()>,
+    pub(super) launch_lock: Mutex<()>,
     pub(super) reload_lock: Mutex<()>,
     ended_tab_scopes: Mutex<Vec<String>>,
     server: Mutex<Option<AppServerHandle>>,
@@ -921,6 +921,8 @@ impl WorkspaceAppsRegistry {
                 )?,
             },
         };
+        let mut saved = saved;
+        super::source_override::apply(apps_paths.root(), &mut saved);
         let target = scope::resolve_launch_target(
             svc,
             caller_tab_id,

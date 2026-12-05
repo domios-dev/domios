@@ -233,7 +233,7 @@ jobs:
         id: ci-1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 1
+          fetch-depth: 2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         id: ci-3
         with:
@@ -249,6 +249,12 @@ jobs:
       - name: Build and typecheck frontend
         id: ci-6
         run: node scripts/ci-step.mjs ts-typecheck --ci
+      - name: Check core app bundle budgets for relevant changes
+        shell: bash
+        run: |
+          if ! git diff --quiet HEAD^ HEAD -- apps/ apps-src/ core-apps.json scripts/build-core-apps.mjs scripts/check-core-app-budgets.mjs scripts/core-app-budgets.json tests/core-app-budgets.test.mjs src-tauri/build/core_app_bundles.rs; then
+            node scripts/check-core-app-budgets.mjs
+          fi
   ts-types:
     name: ts generated types
     needs: changed

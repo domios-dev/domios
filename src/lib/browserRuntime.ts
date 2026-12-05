@@ -1,3 +1,4 @@
+import type { BrowserRuntimeRequirement } from "../../gen/BrowserRuntimeRequirement";
 import { listen } from "./bridge";
 import { daemonTransportForPeer } from "./daemonBootstrap";
 import { peerEventRail } from "./peerEventRail";
@@ -41,12 +42,8 @@ export interface BrowserRuntimeInstallEvent {
   tab_id?: string | null;
 }
 
-/** What the Browser surface reports when it cannot launch (SurfaceState.needsBrowser). */
-export interface NeedsBrowser {
-  reason: "missing" | "custom_path_missing";
-  installSupported: boolean;
-  customPath?: string | null;
-}
+/** What the Browser surface reports when it cannot launch (SurfaceState.needsBrowser, generated from the daemon). */
+export type NeedsBrowser = BrowserRuntimeRequirement;
 
 export const CHROME_DOWNLOAD_URL = "https://www.google.com/chrome/";
 const BASE = "/api/browser/runtime";

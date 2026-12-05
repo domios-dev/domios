@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { parseDsCanvasFile, type DsCanvas } from "@codeterm/chat-core";
 import { CANVAS_LIVE_FRAME_BUDGET, canvasPagerLabel, canvasPagerTargets, canvasViewTarget, chooseLiveFrames, fitPreview, layoutCanvas, noteLabel, noteSpot, reconcilePager, regionLabelNamesOwner, resizeFrame, sentenceCase, stepCanvasPager } from "./canvasBlockModel";
 import { gestureEdit } from "./canvasEditing";
@@ -137,4 +138,12 @@ test("a region frame grows so an owner chip never lands on its header", () => {
   const [region] = layout.regions;
   assert.deepEqual([region.y, region.h], [-16, 416]);
   assert.equal(layout.bounds.y, -16);
+});
+
+
+test("shared geometry fixture matches renderer defaults and wrapped flow", () => {
+  const fixture = JSON.parse(readFileSync(new URL("../../../../src-tauri/crates/codeterm-service-core/src/service/workspace_apps/canvas_boards/layout_service/geometry_fixture.json", import.meta.url), "utf8")) as { board: unknown; expected: { id: string; x: number; y: number; w: number; h: number }[] };
+  const parsed = parseDsCanvasFile(JSON.stringify(fixture.board));
+  assert.ok(parsed.ok, parsed.ok ? "" : parsed.reason);
+  assert.deepEqual(layoutCanvas(parsed.canvas).items.map(({ item, x, y, w, h }) => ({ id: item.id, x, y, w, h })), fixture.expected);
 });

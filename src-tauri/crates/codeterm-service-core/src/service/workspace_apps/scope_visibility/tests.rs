@@ -119,6 +119,7 @@ fn sample_core_saved(installed_scopes: Vec<AppScope>) -> SavedWorkspaceApp {
         bundled_by_team: None,
         bundled_by_plugin: None,
         bundled_by_plugin_name: None,
+        channel_version: None,
         core: true,
         audience: None,
         title: "Canvas".to_string(),
