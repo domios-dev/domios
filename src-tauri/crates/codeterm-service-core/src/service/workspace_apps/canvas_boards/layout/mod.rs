@@ -84,54 +84,6 @@ fn item_positions(statements: &[Statement]) -> BTreeMap<String, Position> {
 
 fn statement_positions(statements: &[Statement]) -> Vec<Position> {
     let mut result = Vec::new();
-    for id in input
-        .fixed_ids
-        .iter()
-        .filter(|id| current.contains_key(*id))
-    {
-        let geometry = current[id];
-        for (index, value) in geometry.into_iter().enumerate() {
-            let variable = Expr::variable(model.index(id, index));
-            model.relation(variable, Expr::constant(value), Comparison::Equal, 1000)?;
-        }
-    }
-    if let Some(creation_id) = &input.creation_id {
-        let Statement::Chain {
-            axis, nodes, align, ..
-        } = &statements[0]
-        else {
-            return Err(failure(
-                LayoutErrorCode::InvalidGeometry,
-                "creation requires one chain",
-                statement_positions(&statements),
-                vec![creation_id.clone()],
-            ));
-        };
-        if align.is_none() {
-            let anchor = nodes
-                .iter()
-                .find_map(|node| match node {
-                    Node::Item(item) if input.fixed_ids.contains(&item.id) => Some(&item.id),
-                    _ => None,
-                })
-                .ok_or_else(|| {
-                    failure(
-                        LayoutErrorCode::InvalidGeometry,
-                        "creation requires an existing anchor",
-                        statement_positions(&statements),
-                        vec![creation_id.clone()],
-                    )
-                })?;
-            let cross_axis = if *axis == Axis::Horizontal {
-                Axis::Vertical
-            } else {
-                Axis::Horizontal
-            };
-            let new_start = model.coordinate(creation_id, cross_axis, false);
-            let anchor_start = model.coordinate(anchor, cross_axis, false);
-            model.relation(new_start, anchor_start, Comparison::Equal, 1000)?;
-        }
-    }
     for statement in statements {
         match statement {
             Statement::Chain {
