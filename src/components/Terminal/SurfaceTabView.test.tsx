@@ -15,8 +15,19 @@ vi.mock("../../lib/webApi", () => ({
   daemonAuthToken: () => "token",
 }));
 const pluginDocument = vi.hoisted(() => vi.fn((_path: string) => ({ html: "<html></html>", error: null })));
+const browserRecheck = vi.hoisted(() => vi.fn(async (_peerId?: string | null) => ({})));
+const browserInstall = vi.hoisted(() => vi.fn(async (_peerId?: string | null) => ({ operation_id: "install" })));
+const browserChoose = vi.hoisted(() => vi.fn(async (_choice: string, _path?: string | null, _peerId?: string | null) => ({})));
 vi.mock("../Extensions/usePluginDocument", () => ({ usePluginDocument: pluginDocument }));
 vi.mock("../../lib/pluginBubbleCache", () => ({ invalidatePluginBubble: vi.fn() }));
+vi.mock("../../lib/browserRuntime", async (original) => ({
+  ...(await original<typeof import("../../lib/browserRuntime")>()),
+  onBrowserInstall: vi.fn(async () => () => undefined),
+  readBrowserRuntime: vi.fn(async () => ({})),
+  recheckBrowserRuntime: browserRecheck,
+  startBrowserInstall: browserInstall,
+  chooseBrowser: browserChoose,
+}));
 
 import { relayTarget } from "../../lib/webApi";
 import { invoke } from "../../lib/bridge";
@@ -41,6 +52,9 @@ afterEach(async () => {
   host = null;
   vi.mocked(relayTarget).mockReturnValue(null);
   pluginDocument.mockClear();
+  browserRecheck.mockClear();
+  browserInstall.mockClear();
+  browserChoose.mockClear();
   surfaceActivityStore.reset();
   surfaceControlStore.reset();
   vi.useRealTimers();
@@ -122,6 +136,37 @@ describe("surface tab view", () => {
     const { created, factory } = fakeTransports();
     await mount(<SurfaceTabView tab={tab} backing={backing} ownerName="Jev" isVisible decl={streamDecl} createTransport={factory} />);
     expect(created).toEqual([{ baseUrl: "http://127.0.0.1:7686", token: "token", tabId: "surface-tab", peerId: "eight" }]);
+  });
+
+  it("routes remote browser card actions to the surface's peer", async () => {
+    vi.mocked(relayTarget).mockReturnValue({ id: "eight", name: "Eight" });
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 640, 480));
+    let publish: Parameters<SurfaceStreamTransport["connect"]>[1]["state"] | undefined;
+    const transport: SurfaceStreamTransport = {
+      connect: (_viewport, handlers) => { publish = handlers.state; return () => undefined; },
+      invoke: async <T,>() => undefined as T,
+    };
+    try {
+      await mount(<SurfaceTabView tab={tab} backing={backing} ownerName="Jev" isVisible decl={streamDecl} createTransport={() => transport} />);
+      expect(publish).toBeDefined();
+      await act(async () => publish?.({ owner: "Jev", needsBrowser: { reason: "custom_path_missing", installSupported: false, customPath: "D:/missing.exe" } }));
+      const recheck = host!.querySelector<HTMLButtonElement>('[data-testid="browser-runtime-card-recheck"]');
+      expect(recheck).not.toBeNull();
+      await act(async () => recheck!.click());
+      expect(browserRecheck).toHaveBeenCalledWith("eight");
+      const automatic = host!.querySelector<HTMLButtonElement>('[data-testid="browser-runtime-card-manual"]');
+      expect(automatic?.textContent).toContain("Use Automatic");
+      await act(async () => automatic!.click());
+      expect(browserChoose).toHaveBeenCalledWith("auto", null, "eight");
+      await act(async () => publish?.({ owner: "Jev" }));
+      await act(async () => publish?.({ owner: "Jev", needsBrowser: { reason: "missing", installSupported: true } }));
+      const install = host!.querySelector<HTMLButtonElement>('[data-testid="browser-runtime-card-install"]');
+      expect(install).not.toBeNull();
+      await act(async () => install!.click());
+      expect(browserInstall).toHaveBeenCalledWith("eight");
+    } finally {
+      bounds.mockRestore();
+    }
   });
 
   it("does not connect a stream whose owning tab is missing", async () => {

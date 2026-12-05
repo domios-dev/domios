@@ -54,6 +54,7 @@ function StreamSurfaceBody({ visible, tab, api, ownerName, chrome, createTranspo
   return (
     <StreamSurfaceView
       visible={visible}
+      peerId={peerId}
       transport={transport}
       chrome={chrome}
       surfaceTitle={tab.title}

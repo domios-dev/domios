@@ -2,6 +2,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { BrowserRuntimeInstallEvent, NeedsBrowser } from "../../lib/browserRuntime";
+import { BROWSER_SURFACE_CHROME, BROWSER_SURFACE_TITLE } from "./browserChrome";
+import { createFakeStreamTransport } from "./fakeStreamTransport.testdata";
+import { StreamSurfaceView } from "./StreamSurfaceView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -92,4 +95,53 @@ it("shows nothing for a surface that never asked", async () => {
   await act(async () => root.render(<Probe />));
   expect(gate.view).toBeNull();
   await act(async () => root.unmount());
+});
+
+it("gives back control when the install card replaces the page and retains recovery updates", async () => {
+  const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 640, 480));
+  const fake = createFakeStreamTransport();
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const props = { transport: fake.transport, chrome: BROWSER_SURFACE_CHROME, surfaceTitle: BROWSER_SURFACE_TITLE, initialState: { owner: "Jev" } };
+  try {
+    await act(async () => root.render(<StreamSurfaceView {...props} visible />));
+    expect(fake.connected()).toBe(true);
+    await act(async () => fake.emitOpen());
+    await act(async () => host.querySelector("canvas")!.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })));
+    await act(async () => fake.emitState({ owner: "Jev", viewportOwner: fake.viewer() }));
+    const lease = fake.callsTo("input")[0]?.args.lease;
+    expect(lease).toBeDefined();
+
+    await act(async () => fake.emitState({ owner: "Jev", viewportOwner: fake.viewer(), needsBrowser: missing }));
+    expect(host.querySelector('[data-testid="browser-runtime-card"]')).not.toBeNull();
+    expect(host.querySelector("canvas")).toBeNull();
+    expect(fake.callsTo("control.release").map((call) => call.args.lease)).toEqual([lease]);
+    expect(fake.connected()).toBe(true);
+
+    await act(async () => root.render(<StreamSurfaceView {...props} visible={false} />));
+    expect(fake.connected()).toBe(false);
+    await act(async () => root.render(<StreamSurfaceView {...props} visible />));
+    expect(fake.connected()).toBe(true);
+    await act(async () => fake.emitState({ owner: "Jev" }));
+    expect(host.querySelector('[data-testid="browser-runtime-card"]')).toBeNull();
+    expect(host.querySelector("canvas")).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    bounds.mockRestore();
+  }
+});
+
+it("subscribes for recovery when the first state already needs a browser", async () => {
+  const fake = createFakeStreamTransport();
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<StreamSurfaceView transport={fake.transport} chrome={BROWSER_SURFACE_CHROME} surfaceTitle={BROWSER_SURFACE_TITLE} initialState={{ owner: "Jev", needsBrowser: missing }} />));
+    expect(host.querySelector('[data-testid="browser-runtime-card"]')).not.toBeNull();
+    expect(fake.connected()).toBe(true);
+    await act(async () => fake.emitState({ owner: "Jev" }));
+    expect(host.querySelector("canvas")).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

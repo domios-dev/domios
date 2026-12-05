@@ -94,6 +94,11 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   }, [surfaceTabId, interactive]);
   const stream = useSurfaceStream(transport, initialState, visible, interactive, () => setInteractive(false));
   const browserGate = useBrowserInstall(stream.state.needsBrowser ?? null, peerId);
+  useEffect(() => {
+    if (!browserGate.needs) return;
+    stream.releaseControl();
+    setInteractive(false);
+  }, [browserGate.needs, stream.releaseControl]);
   const { notice, setNotice } = stream;
   const state = withOwner(stream.state, ownerName);
   const onStateChangeRef = useRef(onStateChange);
