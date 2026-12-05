@@ -1,3 +1,5 @@
+import { createNoticePublisher } from "../../lib/notices";
+import { describeError } from "../../lib/describeError";
 import { idleBackgroundLabel, tabActivity, type TabActivity } from "../../lib/tabActivity";
 import { isFirstRunGeneralTab } from "../AgentPicker/constants";
 import { ShellPurposeIcon } from "../shared/ShellStatus";
@@ -52,7 +54,7 @@ import { usePtyStartupPromptState } from "../../lib/ptyStartupPromptStore";
 import { sameRowTab } from "./tabRowEquality";
 import { useLiveRowTab } from "./useLiveRowTab";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/with-selector";
-import { MuxStateStoreContext } from "../../store/multiplexer/context";
+import { MultiplexerActionsContext, MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { useTabItemWindowSummary } from "../Apps/workspaceAppWindowStore";
 import {
@@ -297,6 +299,7 @@ function TabItemInner({
 }: TabItemProps & { trailingSlot?: ReactNode; accounts?: ReturnType<typeof useTabAccounts> }) {
   const tab = useLiveRowTab(rowTab);
   const focusedTabId = useOptionalFocusedTabId();
+  const muxActions = useContext(MultiplexerActionsContext);
   const tabWindowSummary = useTabItemWindowSummary(tab.id, focusedTabId);
   const tabWindowMode = tabWindowSummary.mode;
   const isActive = tabWindowSummary.focusedWindowed
@@ -460,7 +463,12 @@ function TabItemInner({
       },
       moveDocked: (direction) => moveDockedWorkspaceTab(tab.id, direction),
       split: (edge) => splitBesideMainIfRoom(tabSurface(tab.id), workspaceId, edge),
-    }).catch((error) => console.warn("Tab action failed:", error));
+    }).catch((error) => {
+      if (action.type !== "compact" || !muxActions) { console.warn("Tab action failed:", error); return; }
+      const description = describeError(error, { operation: "compacting this conversation" });
+      createNoticePublisher({ upsertToast: muxActions.upsertToast })({ kind: "toast", id: `tab-compact-failure-${tab.id}`,
+        title: description.title, detail: description.cause, severity: "Warning", tabId: tab.id, workspaceId });
+    });
   };
 
   const tabMenu = menuEntries.length > 0 || remote ? (

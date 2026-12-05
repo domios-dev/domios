@@ -78,7 +78,10 @@
                 "readTextFile": true,
                 "writeTextFile": true
               },
-              "terminal": true
+              "terminal": true,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -121,7 +124,10 @@
                 "readTextFile": false,
                 "writeTextFile": true
               },
-              "terminal": true
+              "terminal": true,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
