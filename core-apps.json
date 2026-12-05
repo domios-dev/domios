@@ -1,0 +1,9 @@
+{
+  "apps": [
+    "canvas"
+  ],
+  "studios": [
+    "audio-studio",
+    "video-studio"
+  ]
+}

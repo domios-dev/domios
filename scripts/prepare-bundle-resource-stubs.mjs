@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,6 +38,18 @@ function coreAppDirs(root) {
     .map(entry => path.join(apps, entry.name));
 }
 
+function studioPayloadDirs(root) {
+  const catalog = JSON.parse(readFileSync(path.join(root, 'core-apps.json'), 'utf8'));
+  return catalog.studios.map(slug => path.join(root, 'apps-src', slug, 'core-dist'));
+}
+
+export function studioPreparationPaths({ root = repo } = {}) {
+  return studioPayloadDirs(root).flatMap(dir => [
+    path.join(dir, 'index.html'), path.join(dir, 'domios-app.json'),
+    path.join(dir, 'dist', 'server', 'index.mjs'), path.join(path.dirname(dir), 'domios-app.json'),
+  ]);
+}
+
 export function coreAppIndexPaths({ root = repo } = {}) {
   return coreAppDirs(root).map(dir => path.join(dir, 'dist', 'index.html'));
 }
@@ -53,10 +65,28 @@ export function prepareCoreAppStubs({ root = repo } = {}) {
     writeFileSync(path.join(assets, 'compile-stub.js'), '// compile-only core app stub\n', { flag: 'wx' });
     created += 1;
   }
+  for (const payload of studioPayloadDirs(root)) {
+    if (existsSync(payload)) {
+      const index = path.join(payload, 'index.html');
+      if (checkedFile(index) && readFileSync(index, 'utf8').includes(coreAppStubMarker)) {
+        copyFileSync(path.join(path.dirname(payload), 'domios-app.json'), path.join(payload, 'domios-app.json'));
+      }
+      continue;
+    }
+    mkdirSync(path.join(payload, 'dist', 'server'), { recursive: true });
+    writeFileSync(path.join(payload, 'index.html'), coreAppStubMarker);
+    writeFileSync(path.join(payload, 'dist', 'server', 'index.mjs'), '// compile-only core app stub\n');
+    copyFileSync(path.join(path.dirname(payload), 'domios-app.json'), path.join(payload, 'domios-app.json'));
+    created += 1;
+  }
   return created;
 }
 
 export function removeCoreAppStubs({ root = repo } = {}) {
+  for (const payload of studioPayloadDirs(root)) {
+    const index = path.join(payload, 'index.html');
+    if (checkedFile(index) && readFileSync(index, 'utf8').includes(coreAppStubMarker)) rmSync(payload, { recursive: true, force: true });
+  }
   for (const index of coreAppIndexPaths({ root })) {
     if (checkedFile(index) && readFileSync(index, 'utf8').includes(coreAppStubMarker)) {
       rmSync(path.dirname(index), { recursive: true, force: true });
@@ -106,6 +136,12 @@ export function assertNoCompileBundleStubs({ root = repo } = {}) {
 }
 
 export function assertBuiltCoreApps({ root = repo } = {}) {
+  for (const payload of studioPayloadDirs(root)) {
+    const index = path.join(payload, 'index.html');
+    if (!checkedFile(index) || readFileSync(index, 'utf8').includes(coreAppStubMarker) || !checkedFile(path.join(payload, 'dist', 'server', 'index.mjs'))) {
+      throw new Error(`core app runtime is not built for packaging: ${payload}; run \`npm run build:core-apps\``);
+    }
+  }
   for (const index of coreAppIndexPaths({ root })) {
     if (!checkedFile(index) || readFileSync(index, 'utf8').includes(coreAppStubMarker)) {
       throw new Error(`core app is not built for packaging: ${index}; run \`npm run build:core-apps\``);

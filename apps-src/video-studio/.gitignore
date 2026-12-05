@@ -36,3 +36,4 @@ projects/stress-5min/
 studio.config.json
 .vs-context.json
 *.tmp
+core-dist/
