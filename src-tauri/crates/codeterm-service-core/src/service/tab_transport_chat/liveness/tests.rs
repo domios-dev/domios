@@ -422,3 +422,54 @@ fn stale_failure_cannot_poison_rebound_session() {
         Some(codeterm_types::pty::BootStage::SpawnFailed)
     );
 }
+
+#[test]
+fn messenger_retains_uncertain_inbound_without_replaying() {
+    use crate::service::messenger::{MessageEnvelope, Messenger};
+    use crate::service::tab_chat::chatbackend_history::{
+        read_messages, session_path, ChatBackendHistory,
+    };
+    let (fixture, tab_id, backend) = service_fixture();
+    let session = format!("uncertain-{}", uuid::Uuid::new_v4());
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+            plugin_id: "liveness-fixture".into(),
+            session_id: session.clone(),
+        };
+        tab.agent_session_id = Some(session.clone());
+    }
+    fixture
+        .service
+        .ext::<Arc<TabReopenGuards>>()
+        .sessions
+        .lock()
+        .insert(
+            ("liveness-fixture".into(), session.clone()),
+            Arc::new(BoundSession::new(
+                tab_id.clone(),
+                backend.clone(),
+                "own-nonce".into(),
+            )),
+        );
+    backend.refuse_send.store(true, Ordering::SeqCst);
+    let result = Messenger::deliver(
+        &fixture.service,
+        &tab_id,
+        MessageEnvelope::from_codeterm(),
+        "uncertain payload",
+    );
+    assert!(result.unwrap_err().starts_with("submit_unconfirmed:"));
+    assert_eq!(backend.sends.load(Ordering::SeqCst), 1);
+    let path = session_path("liveness-fixture", &session);
+    let rows = read_messages(&path);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.content == "uncertain payload")
+            .count(),
+        1
+    );
+    ChatBackendHistory::release("liveness-fixture", &session);
+    std::fs::remove_file(path).unwrap();
+}

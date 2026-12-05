@@ -19,6 +19,8 @@ export interface TabFailureFacts {
   launched: boolean;
   /** A chat runtime has no thread to resume before its first session, so only a new session can recover it. */
   chatBacked?: boolean;
+  /** Whether the selected provider declares managed runtime recovery; undefined means unknown. */
+  runtimeDeclared?: boolean;
 }
 
 type TabSessionFacts = Pick<Partial<Tab>, "session_bound" | "agent_session_id" | "backing" | "boot_stage">;
@@ -44,11 +46,11 @@ const LEGACY_CHAT_LAUNCH: TabFailure = { kind: "launch_failed", label: "Launch f
 const AGENT_ERROR: TabFailure = { kind: "agent_error", label: "Agent error", recovery: "restart" };
 
 /** The one mapping from a failed tab's facts to its name and recovery; the failure code decides, never a reason's wording. */
-export function tabFailure({ status, bootStage, runtime, launched, chatBacked }: TabFailureFacts): TabFailure {
+export function tabFailure({ status, bootStage, runtime, launched, chatBacked, runtimeDeclared }: TabFailureFacts): TabFailure {
   if (status === "Dead") return ENDED;
+  if (chatBacked && (runtimeDeclared === false || (runtimeDeclared === undefined && !runtime))) return launched ? LEGACY_CHAT_ERROR : LEGACY_CHAT_LAUNCH;
   if (runtime?.state === "degraded" && (runtime.failureCode === "session_load_refused" || runtime.failureCode === "thread_not_found")) return SESSION_UNAVAILABLE;
   if (runtime?.state === "degraded" && runtime.failureCode === "runtime_start_unbound") return START_UNBOUND;
-  if (chatBacked && !runtime) return launched ? LEGACY_CHAT_ERROR : LEGACY_CHAT_LAUNCH;
   if (!launched) return chatBacked ? START_UNBOUND : LAUNCH_FAILED;
   // A failed relaunch of a bound session is still that session's runtime failing, not a launch that never happened.
   if (runtime?.state === "degraded") return RUNTIME_NEEDS_RECOVERY;

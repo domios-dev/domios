@@ -9,6 +9,8 @@ import {
 } from "./ChatSetupState";
 import type { Tab } from "../../lib/types";
 import { __setInvokeForTest } from "../../lib/bridge";
+import { setAgentDescriptors } from "../../lib/agentDescriptorCache";
+import type { ProviderDescriptor } from "../../lib/types";
 
 const win = new Window({ url: "http://localhost/chat-setup" });
 Object.defineProperty(globalThis, "window", { value: win, configurable: true });
@@ -62,6 +64,18 @@ async function openDetails(host: HTMLElement): Promise<string> {
 }
 
 async function main() {
+  await test("declared managed recovery remains available before runtime state projects", async () => {
+    const managed = { id: "managed-fixture", transport: "chat_backend", agent_runtime: {} } as unknown as ProviderDescriptor;
+    const legacy = { id: "legacy-fixture", transport: "chat_backend" } as unknown as ProviderDescriptor;
+    setAgentDescriptors([managed, legacy]);
+    const base = { ...tab("spawn_failed", "opaque"), agent_session_id: "own-session", backing: { kind: "chat_backend" as const, plugin_id: "fixture", session_id: "own-session" } };
+    const runtimeHost = await render(<ChatSetupState tab={{ ...base, agent_type: managed.id }} view={{ kind: "launch_failed", reason: "opaque" }} providerName="fixture" />);
+    assert(runtimeHost.querySelector('button[aria-label="Restart the agent"]'), "declared runtime keeps restart without projected state");
+    const legacyHost = await render(<ChatSetupState tab={{ ...base, agent_type: legacy.id }} view={{ kind: "launch_failed", reason: "opaque" }} providerName="fixture" />);
+    assert(!legacyHost.querySelector('button[aria-label="Restart the agent"]'), "legacy chat does not offer PTY restart");
+    assert(!legacyHost.querySelector('button[aria-label="Start new session"]'), "legacy history has no fresh fallback");
+    setAgentDescriptors([]);
+  });
   for (const failureCode of ["session_load_refused", "runtime_start_unbound"] as const) {
     await test(`typed ${failureCode} offers one fresh restart in the same tab`, async () => {
       const requests: Array<{ command: string; args: unknown }> = [];
