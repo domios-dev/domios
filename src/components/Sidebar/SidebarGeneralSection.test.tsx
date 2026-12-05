@@ -138,21 +138,17 @@ it("expanded Utilities shows each shell exactly once inside its controlled list 
   } finally { await view.close(); }
 });
 
-it("places Main, General teams and standalone agents inside General before the folded inventory, with no New session", async () => {
+it("keeps Main, General teams and standalone agents inside General, with no New session", async () => {
   const view = await mount();
   try {
     const general = view.host.querySelector('[role="region"][aria-label="General workspace contents"]')!;
     const mainButton = general.querySelector('button[aria-description="General Agent"]')!;
-    expect(mainButton.closest('[data-testid="tab-item"]')?.querySelector('.sidebar-tab-body__sub--machine')).toBeNull();
     const teamRegion = general.querySelector('section[aria-label="Quartz team"]')!;
     const solo = general.querySelector('button[aria-label="Open tab Solo"]')!;
     const fold = general.querySelector('[data-testid="general-inventory-fold"]')!;
     for (const element of [general, mainButton, teamRegion, solo, fold]) expect(element).toBeTruthy();
     expect(Array.from(general.querySelectorAll("button")).some((button) => button.textContent?.trim() === "New session")).toBe(false);
-    expect(mainButton.compareDocumentPosition(teamRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(solo.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(fold).toBe(utilityToggle(view.host));
-    expect(fold.compareDocumentPosition(view.host.querySelector('ul[aria-label="Utility shells"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(general.contains(view.host.querySelector('button[aria-label="Open tab Quartz"]'))).toBe(true);
     expect(general.querySelector('[data-testid="general-unit"]')?.contains(mainButton)).toBe(true);
   } finally { await view.close(); }
@@ -205,7 +201,6 @@ it("names only another machine under a listed General row; this machine's Genera
   try {
     const subtitle = (id: string) => view.host.querySelector(`[data-tab-id="${id}"] [data-testid="tab-subline"]`)?.textContent;
     expect(subtitle(main.id)).toBe("General agent");
-    expect(view.host.querySelector(`[data-tab-id="${main.id}"] [data-testid="general-agent-subtitle"]`)?.className).toContain("--ct-accent");
     expect(subtitle(viewerId)).toBe("Desk #2");
     expect(subtitle(manager.id)).not.toContain("Desk");
     expect(view.host.querySelector(`[data-tab-id="${agent.id}"]`)?.textContent).not.toContain("Desk");

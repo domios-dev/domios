@@ -68,7 +68,7 @@ function harnesses() {
 }
 
 function harness(name: string) {
-  return harnesses().find((radio) => radio.querySelector(".harness-picker__name")?.textContent === name);
+  return harnesses().find((radio) => radio.textContent?.trim().startsWith(name));
 }
 
 function models(harnessName: string) {
@@ -76,7 +76,7 @@ function models(harnessName: string) {
 }
 
 function model(harnessName: string, name: string) {
-  return models(harnessName).find((radio) => radio.querySelector(".harness-picker__model-name")?.textContent === name);
+  return models(harnessName).find((radio) => radio.textContent?.trim().startsWith(name));
 }
 
 function effort(name: string) {
@@ -147,7 +147,7 @@ it("confirmation sends one target selection and shows its result", async () => {
     expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", force: false });
     await act(async () => root.render(<ProviderSwitchDialog tab={{ ...tab, agent_type: "target" }} initialProviderId="target" onClose={() => {}} />));
     // While switching, only the submitted target is shown and nothing in the picker can change it.
-    expect(harnesses().map((radio) => radio.querySelector(".harness-picker__name")?.textContent)).toEqual(["Target"]);
+    expect(harnesses().map((radio) => radio.textContent?.trim().startsWith("Target"))).toEqual([true]);
     expect(harness("Target")?.disabled).toBe(true);
     expect(model("Target", "Sonnet 5.5")?.disabled).toBe(true);
     expect(model("Target", "Sonnet 5.5")?.getAttribute("aria-checked")).toBe("true");
@@ -166,7 +166,7 @@ it("keeps the default selected without marking it current on a different provide
     const runningTab = { ...tab, agent_session_model: "model-token" };
     await act(async () => root.render(<ProviderSwitchDialog tab={runningTab} initialProviderId="grouped" onClose={() => {}} />));
     const options = models("Grouped Target");
-    expect(options.map((option) => option.querySelector(".harness-picker__model-name")?.textContent)).toEqual(["Shared Model", "Other Model"]);
+    expect(options.map((option) => option.textContent?.trim())).toEqual(["Shared Model", "Other Model"]);
     expect(options.filter((option) => option.getAttribute("aria-checked") === "true")).toEqual([model("Grouped Target", "Shared Model")]);
     // The running model id matches, but it runs on Source, so nothing under Grouped Target is "Current".
     expect(options.some((option) => option.textContent?.includes("Current"))).toBe(false);

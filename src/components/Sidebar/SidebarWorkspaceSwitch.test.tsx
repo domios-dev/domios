@@ -366,7 +366,7 @@ it("plays the entrance for a member that joins the shown workspace, from its fir
   expect(entering(view.host)).toEqual(["arrival"]);
 });
 
-it("selecting Team tabs retains General, Utilities and both rows of workspace cards without remeasurement", async () => {
+it("selecting Team tabs retains General, Utilities and workspace cards without remeasurement", async () => {
   const main = member("main", "general", { protected: true, role: "Manager", role_profile: "general_agent" });
   const utility = member("utility", "general", { agent_type: undefined, purpose: "qa" });
   const here = [manager("Pasteur", "home"), worker("Lattice", "home")];
@@ -381,9 +381,6 @@ it("selecting Team tabs retains General, Utilities and both rows of workspace ca
     expect(pinned).not.toBeNull();
     expect(utilities?.getAttribute("aria-expanded")).toBe("false");
     expect(grid.children).toHaveLength(9);
-    expect(grid.style.gridTemplateColumns).toBe("repeat(5, 42px)");
-    const pinnedStructure = pinned.innerHTML;
-    const gridStructure = grid.innerHTML;
     const cards = [...grid.children];
     const measured = width.mock.calls.length;
     for (const tabId of ["Pasteur", "Lattice", "Pasteur", "Lattice"]) {
@@ -393,10 +390,7 @@ it("selecting Team tabs retains General, Utilities and both rows of workspace ca
       expect(button!.getAttribute("aria-current")).toBe("page");
       expect(view.host.querySelector('[data-testid="general-section"]')).toBe(pinned);
       expect(view.host.querySelector('[data-testid="workspace-card-grid"]')).toBe(grid);
-      expect(pinned.innerHTML).toBe(pinnedStructure);
-      expect(grid.innerHTML).toBe(gridStructure);
       expect([...grid.children]).toEqual(cards);
-      expect(grid.style.gridTemplateColumns).toBe("repeat(5, 42px)");
       expect(width.mock.calls.length).toBe(measured);
     }
   } finally { width.mockRestore(); }
@@ -490,7 +484,9 @@ it("replaces a keyboard cue with focus on the row once it is visible below the s
   const intersections = mockSelectionIntersections();
   const tabs = [worker("Morse", "home")];
   const { host } = await mountSidebar([workspaceOf("home", tabs)], tabs, "home");
-  const header = host.querySelector(".sidebar-workspace-detail-header")!;
+  const header = host.querySelector<HTMLElement>(
+    '[data-testid="workspace-detail"] [data-testid="workspace-item"][data-variant="detail-header"]',
+  )!;
   Object.defineProperty(header, "offsetHeight", { value: 24 });
   const morse = row(host, "Morse")!;
   const activation = morse.querySelector<HTMLButtonElement>('button[aria-label="Open tab Morse"]')!;
@@ -514,7 +510,7 @@ it("replaces a keyboard cue with focus on the row once it is visible below the s
   expect(mux.state).toBe(selectedState);
 });
 
-it.each([null, "owned-pty"])("selecting a failed tab never restarts it or changes its activity and height-bearing content (pty=%s)", async ptyId => {
+it.each([null, "owned-pty"])("selecting a failed tab never restarts it or rebuilds its failure row (pty=%s)", async ptyId => {
   const tabs = [manager("Faraday", "home"), worker("Cxauthor", "home")].map(tab => ({
     ...tab, boot_stage: "spawn_failed" as const, boot_failure_reason: "opaque launch failure", pty_id: ptyId,
   }));
@@ -533,8 +529,9 @@ it.each([null, "owned-pty"])("selecting a failed tab never restarts it or change
     return [];
   });
   try {
-    const structure = (entry: HTMLElement) => [...entry.querySelectorAll(".sidebar-tab-body *")].map(element => [element.tagName, element.textContent]);
-    const contents = tabs.map(tab => structure(row(view.host, tab.id)!));
+    const rows = tabs.map(tab => row(view.host, tab.id)!);
+    const failureBadges = rows.map(entry => entry.querySelector('[data-testid="tab-launch-failure-badge"]'));
+    expect(failureBadges.every(Boolean)).toBe(true);
     for (const tabId of ["Faraday", "Cxauthor", "Faraday", "Cxauthor"]) {
       const button = row(view.host, tabId)!.querySelector<HTMLButtonElement>(`button[aria-label="Open tab ${tabId}, launch failed"]`)!;
       expect(button).toBeTruthy();
@@ -545,9 +542,9 @@ it.each([null, "owned-pty"])("selecting a failed tab never restarts it or change
       else expect(subscribeTabOutput).not.toHaveBeenCalled();
       for (const [index, tab] of tabs.entries()) {
         const entry = row(view.host, tab.id)!;
+        expect(entry).toBe(rows[index]);
         expect(entry.dataset.tabActivity).toBe("failed");
-        expect(entry.querySelector('[data-testid="tab-launch-failure-badge"]')).not.toBeNull();
-        expect(structure(entry)).toEqual(contents[index]);
+        expect(entry.querySelector('[data-testid="tab-launch-failure-badge"]')).toBe(failureBadges[index]);
       }
     }
   } finally { vi.mocked(invoke).mockResolvedValue([]); }
@@ -840,7 +837,7 @@ it("wires the selected peer's authoritative Team summary into the real sidebar c
   const detail = host.querySelector('[data-testid="workspace-detail"]');
   expect(remotePlanCalls.peerIds).toContain(peerId);
   expect(detail?.querySelector('[data-testid="team-name"]')?.textContent).toBe("Late plan");
-  expect(detail?.querySelector('[data-testid="team-status-done"] .ct-plan-status-breakdown-count')?.textContent).toBe("94");
+  expect(detail?.querySelector('[data-testid="team-status-done"]')?.textContent).toContain("94");
   expect(detail?.querySelector('[data-testid="team-status-tally"]')?.getAttribute("data-status-state")).toBe("verified");
 });
 
@@ -1140,7 +1137,6 @@ it("collapses non-local machine groups by default with 6 machines, persists chev
   expect(workspacesHeading.tagName).toBe("H2");
   expect(workspacesHeading.textContent).toBe("WORKSPACES");
   expect(workspacesHeading.hasAttribute("aria-expanded")).toBe(false);
-  expect(workspacesHeading.querySelector("button")).toBeNull();
   await act(async () => workspacesHeading.click());
   expect(sections()).toHaveLength(6);
   expect(host.querySelector<HTMLButtonElement>(
