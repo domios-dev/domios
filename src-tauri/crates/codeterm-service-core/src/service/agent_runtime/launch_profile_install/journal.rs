@@ -23,7 +23,7 @@ fn path(root: &Path, id: &str) -> Result<std::path::PathBuf, String> {
     Ok(root.join(format!(".{id}.install-pending.json")))
 }
 
-pub(super) fn pending(root: &Path, id: &str) -> Result<bool, String> {
+pub(in crate::service::agent_runtime) fn pending(root: &Path, id: &str) -> Result<bool, String> {
     match std::fs::symlink_metadata(path(root, id)?) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -60,7 +60,7 @@ fn read(root: &Path, id: &str) -> Result<Journal, String> {
     Ok(journal)
 }
 
-pub(super) fn begin(
+pub(in crate::service::agent_runtime) fn begin(
     root: &Path,
     id: &str,
     profile: &RuntimeLaunchProfile,
@@ -96,7 +96,11 @@ pub(super) fn matches_operation(root: &Path, id: &str, operation: &str) -> Resul
     Ok(())
 }
 
-pub(super) fn recover(provider: &str, root: &Path, id: &str) -> Result<bool, String> {
+pub(in crate::service::agent_runtime) fn recover(
+    provider: &str,
+    root: &Path,
+    id: &str,
+) -> Result<bool, String> {
     if !pending(root, id)? {
         return Ok(false);
     }
