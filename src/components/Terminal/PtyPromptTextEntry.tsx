@@ -50,8 +50,9 @@ export function PtyPromptTextEntry({ tab, prompt, readOnly = false }: { tab: Tab
           <a
             href={link}
             data-testid="pty-prompt-link"
+            title={link}
             onClick={(event) => { event.preventDefault(); void openLink(); }}
-            className="break-all font-mono text-[12px] text-[var(--ct-accent)] underline underline-offset-[3px]"
+            className="block min-w-0 truncate font-mono text-[12px] text-[var(--ct-accent)] underline-offset-[3px] hover:underline"
           >
             {link}
           </a>
@@ -71,7 +72,7 @@ export function PtyPromptTextEntry({ tab, prompt, readOnly = false }: { tab: Tab
       <form onSubmit={(event) => void submit(event)} className="flex flex-wrap items-center gap-2">
         <input
           aria-label="Sign-in code"
-          placeholder="Paste code"
+          placeholder="Sign-in code from the browser"
           value={code}
           onChange={(event) => setCode(event.target.value)}
           disabled={busy || readOnly}

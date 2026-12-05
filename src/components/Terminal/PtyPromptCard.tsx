@@ -113,7 +113,7 @@ export function PtyStartupWaitingCard({
       </div>
       {showKnownChoices ? (
         <>
-          <p className="m-0">{prompt.question}</p>
+          <p className="m-0">{chatQuestion(prompt.question)}</p>
           {tab.pending_prompt_text_entry && <PtyPromptTextEntry tab={tab} prompt={prompt} readOnly={readOnly} />}
           {screen.excerpt && !tab.pending_prompt_text_entry && (
             <pre className="m-0 overflow-hidden rounded-[8px] border border-[var(--ct-border-subtle)] bg-[var(--ct-bg)] px-3 py-2.5 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap break-words text-[var(--ct-fg)]">
@@ -312,4 +312,9 @@ export function PtyChatMidSessionCard({
 /** Disabled composer placeholder when the PTY is waiting for terminal input or timed out. */
 export function usePtyChatComposerPlaceholder(tabId: string | null | undefined): string | null {
   return ptyChatComposerDisabledPlaceholder(usePtyStartupPromptState(tabId));
+}
+
+/** A terminal key hint such as "(c to copy)" means nothing on a card with its own Copy button. */
+function chatQuestion(question: string): string {
+  return question.replace(/\s*\((?:press )?[a-z] to copy\)/i, "");
 }

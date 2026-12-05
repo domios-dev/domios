@@ -122,7 +122,8 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
 
   const actions = !keyEntry && <div className={`flex flex-wrap items-center gap-2 ${center ? "justify-center" : ""}`}>
     {pending ? <>
-      {login.url && <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label="Open sign-in page"
+      {/* In the dock the sign-in page is already its one filled button; the row does not repeat it. */}
+      {login.url && variant !== "dock" && <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label="Open sign-in page"
         className={primary} onClick={openLink(login.url)}>Open sign-in page</a>}
       {!login.url && <BusyState inline label="Waiting for sign-in" className="px-1 text-[13px] text-[var(--ct-muted-fg)]" />}
       {login.url && <button className={method} type="button" disabled={busy || sentLogin === login.loginId}
@@ -213,7 +214,8 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       <button type="submit" className={primary} disabled={busy || !code.trim()}>Submit code</button>
     </form>}
 
-    {statusLabel && <output aria-label="Sign-in status" data-login-status={cardStatus} className="text-[12px] text-[var(--ct-muted-fg)]">
+    {/* A plain "Pending" repeats the title and its waiting dot, so it stays for assistive technology only. */}
+    {statusLabel && <output aria-label="Sign-in status" data-login-status={cardStatus} className={cardStatus === "pending" ? "sr-only" : "text-[12px] text-[var(--ct-muted-fg)]"}>
       {statusLabel}{uncertainReason ? `: ${uncertainReason}` : activeCodeStatus === "accepted" ? " — finishing verification…" : activeCodeStatus === "submitted" ? " — delivering code…" : ""}
     </output>}
 
