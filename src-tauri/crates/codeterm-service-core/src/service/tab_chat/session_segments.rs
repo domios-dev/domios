@@ -70,18 +70,25 @@ pub fn project_with_archived_provider_sessions(
     project_timeline(segments)
 }
 
+pub struct IncrementalHandoff {
+    pub messages: Vec<ChatMsg>,
+    pub reference: serde_json::Value,
+}
+
 pub fn incremental_handoff(
     svc: &ServiceContext,
     tab_id: &str,
     archives: &[ContextEpochArchive],
     target: &ContextEpochArchive,
-) -> Result<Vec<ChatMsg>, String> {
+) -> Result<IncrementalHandoff, String> {
     let index = archives
         .iter()
         .rposition(|archive| archive == target)
         .ok_or("provider_switch_resume_unverified: visit no longer belongs to this tab")?;
     let mut result = Vec::new();
-    for archive in &archives[index + 1..] {
+    let mut references = std::collections::VecDeque::new();
+    let mut intervening = 0usize;
+    for (archive_index, archive) in archives.iter().enumerate().skip(index + 1) {
         if archive
             .visit
             .as_ref()
@@ -108,6 +115,7 @@ pub fn incremental_handoff(
         {
             continue;
         }
+        intervening += 1;
         let rows = archived_session_messages(svc, archive);
         if rows
             .iter()
@@ -117,6 +125,32 @@ pub fn incremental_handoff(
                 "provider_switch_history_unavailable: incremental visit cannot be read".into(),
             );
         }
+        let visit = archive
+            .visit
+            .as_ref()
+            .expect("visit ownership checked above");
+        let invocation = crate::service::provider_accounts::recorded_invocation(
+            svc,
+            &archive.provider,
+            visit.account_id.as_deref(),
+            visit.account_namespace.as_deref(),
+        )?;
+        let end = codeterm_plugin::provider_account::with_context(invocation, || {
+            super::history_gap::visit_end_offset(svc, archive)
+        })?;
+        if references.len() == 16 {
+            references.pop_front();
+        }
+        references.push_back(serde_json::json!({
+            "archive_index": archive_index,
+            "provider": archive.provider,
+            "session_id": super::history_gap::visit_key(&visit.id, &archive.session_id),
+            "source": match archive.transport {
+                ContextEpochTransport::AgentProvider => "provider_session",
+                ContextEpochTransport::ChatBackend => "chat_backend",
+            },
+            "before_offset": end,
+        }));
         result.extend(rows);
     }
     result.retain(|row| {
@@ -130,7 +164,17 @@ pub fn incremental_handoff(
                 },
             )
     });
-    Ok(result)
+    Ok(IncrementalHandoff {
+        messages: result,
+        reference: serde_json::json!({
+            "tab_id": tab_id,
+            "archive_index_after": index,
+            "archive_index_through": archives.len().saturating_sub(1),
+            "intervening_visits": intervening,
+            "earlier_references_omitted": intervening.saturating_sub(references.len()),
+            "visits": references,
+        }),
+    })
 }
 
 pub fn validate_resume_visit(

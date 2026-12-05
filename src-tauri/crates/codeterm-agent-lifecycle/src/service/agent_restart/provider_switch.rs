@@ -364,6 +364,7 @@ impl ProviderSwitchExt for ServiceContext {
                 target,
                 model.as_deref(),
                 false,
+                None,
             )?)?)
         } else {
             None
@@ -521,11 +522,12 @@ impl ProviderSwitchExt for ServiceContext {
             )?;
             prepare_handoff(&self.provider_switch_input(
                 &tab,
-                &incremental,
+                &incremental.messages,
                 &archive,
                 target,
                 model.as_deref(),
                 true,
+                Some(&incremental.reference),
             )?)?
         } else {
             fresh_handoff.ok_or("provider_switch_handoff_invalid: missing handoff")?

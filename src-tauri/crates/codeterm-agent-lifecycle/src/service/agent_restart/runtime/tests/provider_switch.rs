@@ -36,6 +36,7 @@ fn completed_worker_switch_preserves_history_without_task_authority_and_delivers
             "target",
             None,
             false,
+            None,
         )
         .unwrap();
     let live_frame = codeterm_wire::message_markers::parse_host_injected(&live_input).unwrap();
@@ -155,6 +156,7 @@ fn completed_worker_switch_preserves_history_without_task_authority_and_delivers
             "target",
             None,
             false,
+            None,
         )
         .unwrap();
     let frame = codeterm_wire::message_markers::parse_host_injected(&input).unwrap();

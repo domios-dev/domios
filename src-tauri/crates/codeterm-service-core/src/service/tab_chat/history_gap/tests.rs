@@ -241,15 +241,38 @@ fn repeated_provider_visits_page_within_their_own_boundaries() {
     let visits: Vec<&[ChatMsg]> = rows
         .split(|row| row.system_subtype.as_deref() == Some("provider_handoff"))
         .collect();
+    let mut handoff_archives = archives.clone();
+    handoff_archives[0].provider = "prior-provider".into();
     let incremental = super::super::session_segments::incremental_handoff(
         &fixture.service,
         &tab_id,
-        &archives,
-        &archives[0],
+        &handoff_archives,
+        &handoff_archives[0],
     )
     .unwrap();
-    let recent = crate::service::provider_handoff::input::recent_messages(&incremental);
+    let recent = crate::service::provider_handoff::input::recent_messages(&incremental.messages);
     assert_eq!(texts(&recent), expected[388..400]);
+    let reference = &incremental.reference["visits"][0];
+    assert_eq!(reference["session_id"], visit_key("two", "archived"));
+    let before = reference["before_offset"].as_u64().unwrap();
+    let initial = page(
+        &fixture.service,
+        &tab_id,
+        ChatHistorySource::ProviderSession,
+        reference["session_id"].as_str().unwrap(),
+        before,
+    )
+    .unwrap();
+    assert_eq!(
+        page_back(
+            &fixture.service,
+            &tab_id,
+            ChatHistorySource::ProviderSession,
+            reference["session_id"].as_str().unwrap(),
+            &initial
+        ),
+        expected[200..400]
+    );
     assert!(super::super::session_segments::incremental_handoff(
         &fixture.service,
         "foreign-tab",

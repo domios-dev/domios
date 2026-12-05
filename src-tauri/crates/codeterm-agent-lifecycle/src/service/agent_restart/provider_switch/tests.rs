@@ -357,6 +357,7 @@ fn host_handoff_carries_identity_and_archive_reference_as_data() {
             "target",
             None,
             false,
+            None,
         )
         .unwrap();
     assert_eq!(prepare_handoff(&input).unwrap().text(), input);
@@ -381,6 +382,37 @@ fn host_handoff_carries_identity_and_archive_reference_as_data() {
     assert_eq!(context["cwd"], "cwd-token");
     assert!(!context["pad_path"].as_str().unwrap().is_empty());
     assert!(input.len() <= provider_handoff::input::MAX_INPUT_BYTES);
+
+    let rows: Vec<_> = (0..20)
+        .map(|index| crate::agent::chat_types::ChatMsg {
+            kind: "user".into(),
+            content: format!("opaque-{index}-{}", "x".repeat(8000)),
+            ..Default::default()
+        })
+        .collect();
+    let reference = serde_json::json!({"visits":[{"source":"provider_session","session_id":"visit:opaque:session","before_offset":123}]});
+    let returned = fixture
+        .service
+        .provider_switch_input(
+            &tab,
+            &rows,
+            std::path::Path::new("archive-token"),
+            "target",
+            None,
+            true,
+            Some(&reference),
+        )
+        .unwrap();
+    assert!(returned.len() <= provider_handoff::input::MAX_INPUT_BYTES);
+    let returned = codeterm_wire::message_markers::parse_host_injected(&returned).unwrap();
+    let parts: Vec<_> = returned.payload.split("\n\n").collect();
+    assert!(parts[0].contains("may omit"));
+    assert!(parts[0].contains("input byte limits"));
+    let context: serde_json::Value = serde_json::from_str(parts[1]).unwrap();
+    assert_eq!(context["intervening_history"], reference);
+    let history: String = serde_json::from_str(parts[2]).unwrap();
+    assert!(!history.contains("opaque-0-"));
+    assert!(history.len() < rows.iter().map(|row| row.content.len()).sum::<usize>());
 }
 
 #[test]

@@ -11,6 +11,39 @@ pub(super) fn visit_key(id: &str, session: &str) -> String {
     format!("visit:{id}:{session}")
 }
 
+pub(super) fn visit_end_offset(
+    svc: &ServiceContext,
+    archive: &ContextEpochArchive,
+) -> Result<Option<u64>, String> {
+    let visit = archive
+        .visit
+        .as_ref()
+        .ok_or("History visit has no bounds")?;
+    if let Some(end) = visit.end_offset {
+        return Ok(Some(end));
+    }
+    let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { record_start, .. }) =
+        &visit.end_at
+    else {
+        return Ok(None);
+    };
+    let path = svc
+        .agent_registry
+        .with_provider(&archive.provider, |provider| {
+            provider.session_file_path_checked(&archive.cwd, &archive.session_id)
+        })
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .flatten()
+        .ok_or("History visit transcript is unavailable")?;
+    let record = codeterm_plugin::jsonl_window::read_records_from(&path, *record_start, 1)
+        .map_err(|error| error.to_string())?;
+    if record.new_offset <= *record_start {
+        return Err("History visit end cursor is unavailable".into());
+    }
+    Ok(Some(record.new_offset))
+}
+
 pub fn marker(source: ChatHistorySource, session_id: &str, before_offset: u64) -> ChatMsg {
     ChatMsg {
         id: format!("history-gap:{session_id}:{before_offset}"),
@@ -204,35 +237,8 @@ fn page_scoped(
         super::session_segments::validate_visit_records(svc, archive)?;
     }
     if let Owner::Visit(archive) = &owner {
-        let visit = archive
-            .visit
-            .as_ref()
-            .ok_or("History visit has no bounds")?;
-        let end = if let Some(end) = visit.end_offset {
-            end
-        } else if let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
-            record_start,
-            ..
-        }) = &visit.end_at
-        {
-            let path = svc
-                .agent_registry
-                .with_provider(&archive.provider, |provider| {
-                    provider.session_file_path_checked(&archive.cwd, native_session)
-                })
-                .transpose()
-                .map_err(|error| error.to_string())?
-                .flatten()
-                .ok_or("History visit transcript is unavailable")?;
-            let record = codeterm_plugin::jsonl_window::read_records_from(&path, *record_start, 1)
-                .map_err(|error| error.to_string())?;
-            if record.new_offset <= *record_start {
-                return Err("History visit end cursor is unavailable".into());
-            }
-            record.new_offset
-        } else {
-            return Err("History visit end cursor is unavailable".into());
-        };
+        let end =
+            visit_end_offset(svc, archive)?.ok_or("History visit end cursor is unavailable")?;
         if before_offset > end {
             return Err("History cursor exceeds this visit".into());
         }
