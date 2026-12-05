@@ -32,6 +32,8 @@ interface Connection {
   latest: StreamViewport | null;
 }
 
+const WAITING_VIEWPORT: StreamViewport = { w: 320, h: 240, dpr: 1 };
+
 export function useSurfaceStream(transport: SurfaceStreamTransport, initialState: SurfaceState, visible = true, interactive = false, onControlLost?: () => void): SurfaceStream {
   const [state, setState] = useState<SurfaceState>(initialState);
   const [notice, setNotice] = useState<SurfaceNotice | null>(null);
@@ -42,6 +44,8 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
   const interactiveRef = useRef(interactive);
   interactiveRef.current = interactive;
   const connection = useRef<Connection>({ disconnect: null, sent: null, latest: null });
+  const needsBrowserRef = useRef(Boolean(state.needsBrowser));
+  needsBrowserRef.current = Boolean(state.needsBrowser);
   const [viewer] = useState(() => `${/Mobi|Android/i.test(navigator.userAgent) ? "Phone" : "Desktop"} · ${crypto.randomUUID()}`);
   const lease = useRef<number | null>(null);
   const nextLease = useRef(0);
@@ -146,13 +150,20 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
         generation.current = Promise.resolve(null);
         lease.current = null;
         onControlLostRef.current?.();
-      } else if (visible && current.latest && !current.disconnect) {
-        connect(current.latest);
+      } else if (visible && !current.disconnect && (current.latest || needsBrowserRef.current)) {
+        connect(current.latest ?? WAITING_VIEWPORT);
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [connect, visible]);
+
+  useEffect(() => {
+    const current = connection.current;
+    if (state.needsBrowser && visible && document.visibilityState !== "hidden" && !current.disconnect) {
+      connect(current.latest ?? WAITING_VIEWPORT);
+    }
+  }, [state.needsBrowser, visible, connect]);
 
   // While this viewer holds control, the page follows the pane size: one resize in flight, the latest size queued.
   const resizing = useRef<{ inFlight: boolean; pending: { viewport: StreamViewport; lease: number } | null }>({ inFlight: false, pending: null });
