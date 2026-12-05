@@ -13,6 +13,37 @@ pub(super) fn provider_path(relative: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn claude_model_command_carries_selection_once_before_effort() {
+    let manifest: serde_json::Value = serde_json::from_str(&provider_file("plugin.json")).unwrap();
+    let commands: crate::agent::provider::ModelSwitchCommands =
+        serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
+    let plan = planned_commands(&commands, true, Some("high"), Some("low"));
+    assert_eq!(plan.len(), 2);
+    assert!(plan[0].0.picker.is_none());
+    let command = render_command(&plan[0].0.command, "opus[1m]", plan[0].1).unwrap();
+    let input =
+        crate::service::pty_io::submit_transaction::live_command_input(&command, Some(true));
+    let writes = std::cell::RefCell::new(Vec::new());
+    execute_command(
+        || true,
+        || {
+            writes.borrow_mut().push(input);
+            Ok(())
+        },
+        || false,
+    )
+    .unwrap_err();
+    assert_eq!(
+        *writes.borrow(),
+        vec![b"\x1b[200~/model opus[1m]\x1b[201~\r".to_vec()]
+    );
+    assert_eq!(
+        render_command(&plan[1].0.command, "opus[1m]", plan[1].1).unwrap(),
+        "/effort high"
+    );
+}
+
+#[test]
 fn captured_switch_outputs_confirm_model_and_effort_from_exact_records() {
     let manifest: serde_json::Value = serde_json::from_str(&provider_file("plugin.json")).unwrap();
     let commands: crate::agent::provider::ModelSwitchCommands =
