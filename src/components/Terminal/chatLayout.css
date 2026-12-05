@@ -93,6 +93,13 @@
   max-height: 100%;
   overflow-y: auto;
 }
+.new-session-picker-card .ct-liquid-interactive:hover:not(:active) {
+  transform: var(--ct-liquid-base-transform);
+}
+.new-session-picker-card :is(.ct-liquid-interactive, .ct-focus-ring):focus-visible {
+  outline-offset: -2px;
+  box-shadow: none;
+}
 .new-session-picker[data-dismissing="true"] {
   pointer-events: none;
   animation: session-picker-dismiss var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle) both;
