@@ -142,12 +142,12 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
     triggerRef.current?.focus({ preventScroll: true });
   };
 
-  function openMesh(meshTab: "inventory" | "network", newMachine = false) {
+  function openMesh(newMachine = false) {
     const previousFocus = document.activeElement;
     flushSync(() => {
       setOpen(false);
       window.dispatchEvent(new CustomEvent("codeterm:open-panel", {
-        detail: newMachine ? { panel: "mesh", meshTab, newMachine: true } : { panel: "mesh", meshTab },
+        detail: newMachine ? { panel: "mesh", meshTab: "inventory", newMachine: true } : { panel: "mesh", meshTab: "inventory" },
       }));
     });
     if (document.activeElement === previousFocus || document.activeElement === document.body) {
@@ -329,14 +329,14 @@ export function WebPeerPicker({ compact = false }: { compact?: boolean }) {
           <div role="group" aria-label="Mesh actions" className="ct-machine-footer" data-invitation={singleMachine || undefined}>
             {singleMachine && <>
               <p className="ct-machine-footer__title">Work across your computers</p>
-              <p className="ct-machine-footer__description">Install Domios on another computer and pair it to see its agents here.</p>
+              <p className="ct-machine-footer__description">Install Domios on another computer and sign in with the same account.</p>
             </>}
             <div className="ct-machine-footer__actions">
-              <button type="button" tabIndex={-1} className="ct-machine-footer__add" onClick={() => openMesh("inventory", true)}>
+              <button type="button" tabIndex={-1} className="ct-machine-footer__add" onClick={() => openMesh(true)}>
                 <span className="ct-machine-footer__plus" aria-hidden="true"><Plus size={14} /></span>
                 Add machine
               </button>
-              <button type="button" tabIndex={-1} className="ct-machine-footer__mesh" onClick={() => openMesh("inventory")}>
+              <button type="button" tabIndex={-1} className="ct-machine-footer__mesh" onClick={() => openMesh()}>
                 {!singleMachine && <Network size={13} aria-hidden="true" />}
                 Open Mesh
                 <ArrowRight size={12} aria-hidden="true" />

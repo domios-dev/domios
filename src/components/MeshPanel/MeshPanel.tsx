@@ -2,6 +2,7 @@ import { useMeshConnections } from "./useMeshConnections";
 import { nativeBridge } from "../../lib/nativeBridge";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import { RefreshCw } from "lucide-react";
+import { useGuideNavigation } from "@codeterm/chat-ui/GuideDirective";
 import { invoke, listen } from "../../lib/bridge";
 import { BusySpinner, BusyState } from "../shared/BusyState";
 import type { ApiConfig, AppConfig } from "../../lib/types";
@@ -29,7 +30,7 @@ import { useMeshData } from "./useMeshData";
 import { meshDataUnavailable, meshHeaderState } from "./meshProjection";
 import { DeferredLoader } from "@codeterm/chat-ui/DeferredLoader";
 import { Loader } from "../shared/Loader";
-import { NetworkTab } from "./NetworkTab";
+import { MeshOverview } from "./MeshOverview";
 import { ActivityTab } from "./ActivityTab";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
 import { deriveWebUiView } from "./meshWebUi";
@@ -54,7 +55,6 @@ const openPeerWebUi = (url: string) => { void nativeBridge.openUrl(url); };
 const TABS: readonly SegmentedOption<MeshTab>[] = [
   { value: "inventory", label: "Inventory", testId: "mesh-tab-inventory" },
   { value: "activity", label: "Activity", testId: "mesh-tab-activity" },
-  { value: "network", label: "Network", testId: "mesh-tab-network" },
 ];
 
 type ServeResult = import("../../../gen/ServeResult").ServeResult;
@@ -71,6 +71,7 @@ interface Props {
 export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: Props) {
   const touchUi = useTouchOptimizedUi();
   const account = useMeshAccount();
+  const guide = useGuideNavigation();
   const cloudUiEnabled = useCloudMachinesUiEnabled();
   const cloudEnabled = useCloudMachinesEnabled();
   const accountPlan = useAccountPlan(account.presence === "signed_in" ? (account.uid ?? null) : null);
@@ -78,19 +79,12 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
   const goOnline = useCallback(async () => {
     await invoke("mesh_set_enabled", { enabled: true });
   }, []);
-  const [activeTab, setActiveTab] = useState<MeshTab>(
-    tabRequest?.newMachine && !cloudUiEnabled ? "network" : (tabRequest?.tab ?? "inventory"),
-  );
+  const [activeTab, setActiveTab] = useState<MeshTab>(tabRequest?.tab ?? "inventory");
   const [slotOpen, setSlotOpen] = useState(Boolean(tabRequest?.newMachine && cloudUiEnabled));
   useLayoutEffect(() => {
     if (!tabRequest) return;
-    if (tabRequest.newMachine && !cloudUiEnabled) {
-      setActiveTab("network");
-      setSlotOpen(false);
-      return;
-    }
     setActiveTab(tabRequest.tab);
-    if (tabRequest.newMachine) setSlotOpen(true);
+    setSlotOpen(Boolean(tabRequest.newMachine && cloudUiEnabled));
   }, [tabRequest, cloudUiEnabled]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [registryRefreshKey, setRegistryRefreshKey] = useState(0);
@@ -110,9 +104,9 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
     [data.error, data.loaded, data.peers, activeTab, config.mesh.enabled],
   );
   const meshOff = !config.mesh.enabled;
-  const unavailable = !meshOff && meshDataUnavailable(data);
-  const graphReady = data.loaded;
-  const inventoryShown = activeTab === "inventory" && !meshOff && graphReady;
+  const signedOut = activeTab === "inventory" && !meshOff && account.presence === "signed_out";
+  const unavailable = !meshOff && account.presence === "signed_in" && meshDataUnavailable(data);
+  const inventoryShown = activeTab === "inventory" && !meshOff && account.presence === "signed_in" && data.loaded && !unavailable;
   const visiblePeers = useMemo(
     () => (cloudUiEnabled ? data.peers : data.peers.filter((peer) => !peer.isCloud)),
     [cloudUiEnabled, data.peers],
@@ -307,31 +301,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
   }, [cloud, cloudEnabled]);
 
   const canvasCloud = useMemo<CanvasCloud | undefined>(() => {
-    if (account.presence !== "signed_in") return undefined;
-    if (!cloudUiEnabled) {
-      return {
-        machines: [],
-        usage: null,
-        isFree: isFreePlan,
-        slotOpen: false,
-        pendingCreate: null,
-        selectedMachineId: null,
-        busyMachineId: null,
-        onOpenSlot: () => {
-          setSlotOpen(false);
-          setActiveTab("network");
-        },
-        onCloseSlot: () => setSlotOpen(false),
-        onCreateCloud: undefined,
-        onPairComputer: () => {
-          setSlotOpen(false);
-          setActiveTab("network");
-        },
-        onSelectMachine: () => {},
-        onTopUpMachine: undefined,
-        onFailureAction: () => {},
-      };
-    }
+    if (account.presence !== "signed_in" || !cloudUiEnabled) return undefined;
     return {
       machines: cloud.machines,
       usage: cloud.usage,
@@ -348,7 +318,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
       onCreateCloud: cloudEnabled ? handleCreateCloud : undefined,
       onPairComputer: () => {
         setSlotOpen(false);
-        setActiveTab("network");
+        guide?.onOpen("mesh");
       },
       onSelectMachine: (machineId) => setDrawerState({ kind: "cloud", machineId }),
       onTopUpMachine: cloudEnabled
@@ -358,7 +328,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
       onWakeMachine: cloud.wake,
       onFailureAction: handleCloudFailureAction,
     };
-  }, [account.presence, cloud, cloudEnabled, cloudUiEnabled, isFreePlan, slotOpen, drawerState, handleCreateCloud, handleCloudFailureAction]);
+  }, [account.presence, cloud, cloudEnabled, cloudUiEnabled, guide, isFreePlan, slotOpen, drawerState, handleCreateCloud, handleCloudFailureAction]);
 
   const cloudDrawerControls = useMemo(() => ({
     machines: cloud.machines,
@@ -409,7 +379,7 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [activeTab, graphReady]);
+  }, [inventoryShown]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -429,9 +399,6 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
       } else if (e.key === "2") {
         e.preventDefault();
         setActiveTab("activity");
-      } else if (e.key === "3") {
-        e.preventDefault();
-        setActiveTab("network");
       }
     };
     window.addEventListener("keydown", handler);
@@ -505,7 +472,10 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
             </button>
           </section>
         )}
-        {activeTab === "inventory" && !meshOff && !graphReady && !unavailable && (
+        {signedOut && <section aria-label="Mesh inventory" className="mesh-overview ct-canvas-background absolute inset-0 flex overflow-auto">
+          <MeshOverview state={{ kind: "signed_out" }} account={canvasAccount} name={data.thisMachine.name} />
+        </section>}
+        {activeTab === "inventory" && !meshOff && !signedOut && !inventoryShown && !unavailable && (
           <section aria-label="Mesh inventory" aria-busy="true" className="absolute inset-0 flex items-center justify-center">
             <Loader label="Loading mesh" />
           </section>
@@ -542,9 +512,6 @@ export function MeshPanel({ config, onClose, tabRequest, onCloudTopUpOpened }: P
           </div>
         )}
         {activeTab === "activity" && <ActivityTab active={activeTab === "activity"} />}
-        {activeTab === "network" && (
-          <NetworkTab triggerRefresh={triggerRefresh} />
-        )}
         <ServiceDrawer
           state={drawerState}
           loading={data.loading}

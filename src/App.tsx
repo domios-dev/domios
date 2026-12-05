@@ -478,7 +478,7 @@ function AppInner() {
       } else if (panel?.startsWith("settings:") && isSettingsLinkId(panel.slice("settings:".length))) {
         openSettings(panel.slice("settings:".length) as SettingsLinkId);
       } else if (panel === "mesh") {
-        setMeshTabRequest((prev) => ({ tab: detail?.meshTab === "network" ? "network" : "inventory", newMachine: detail?.newMachine === true, cloudTopUp: detail?.cloudTopUp === true, seq: (prev?.seq ?? 0) + 1 }));
+        setMeshTabRequest((prev) => ({ tab: detail?.meshTab === "activity" ? "activity" : "inventory", newMachine: detail?.newMachine === true, cloudTopUp: detail?.cloudTopUp === true, seq: (prev?.seq ?? 0) + 1 }));
         setMeshOpen(true);
         closeSidebarOnMobile();
       } else if (panel === "neighbors") {

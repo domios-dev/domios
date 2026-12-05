@@ -321,7 +321,7 @@ it("hides Cloud VPS cards, drawers, usage meter, billing dialogs, and bootstrap 
   }
 });
 
-it("routes MeshPanel + Add Machine straight to pairing, suppresses cloud top-up and cloud fetches, and hides cloud rows", async () => {
+it("keeps Mesh in Inventory when cloud creation is unavailable and hides cloud rows", async () => {
   const config = { api: { port: 7686, token: "private-token" }, mesh: { enabled: true } } as AppConfig;
   const actions = { upsertToast: vi.fn() } as unknown as MultiplexerActionsContextType;
   const client = new FakeAccountMeshClient(snapshot());
@@ -346,27 +346,17 @@ it("routes MeshPanel + Add Machine straight to pairing, suppresses cloud top-up 
       );
     });
 
-    expect(host.querySelector('section[aria-label="My machines"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="cloud-new-machine-slot"]')).toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(onCloudTopUpOpened).not.toHaveBeenCalled();
     expect(listCloudMachinesMock).not.toHaveBeenCalled();
     expect(getCloudUsageMock).not.toHaveBeenCalled();
 
-    // Switch to Inventory and click + Add machine: must jump straight to Network (pairing), never opening CloudMachineSlot.
-    const inventoryTab = host.querySelector<HTMLButtonElement>('[data-testid="mesh-tab-inventory"]')!;
-    await act(async () => inventoryTab.click());
     expect(host.querySelector('[data-testid="cloud-machine-card"]')).toBeNull();
     expect(host.textContent).not.toContain("FlyBox");
     expect(host.textContent).toContain("MacBook");
 
-    const addBtn = host.querySelector<HTMLButtonElement>('[data-testid="mesh-add-machine"]')!;
-    expect(addBtn).not.toBeNull();
-    await act(async () => addBtn.click());
-    expect(host.querySelector('section[aria-label="My machines"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="cloud-new-machine-slot"]')).toBeNull();
-    expect(listCloudMachinesMock).not.toHaveBeenCalled();
-    expect(getCloudUsageMock).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="mesh-add-machine"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
   }
