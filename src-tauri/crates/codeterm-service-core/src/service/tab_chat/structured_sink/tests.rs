@@ -552,6 +552,17 @@ fn chatbackend_sink_drops_plugin_echo_of_host_stored_inbound() {
                 content: inbound,
                 ..Default::default()
             },
+            ChatMsg {
+                id: "cli-echo".into(),
+                kind: "user".into(),
+                content: codeterm_wire::domios::DomiosFrame {
+                    opening_tag: codeterm_wire::domios::build_opening_tag(&[("from", "cli")]),
+                    body: "opaque-cli-input".into(),
+                    suffix: String::new(),
+                }
+                .to_message(),
+                ..Default::default()
+            },
             msg("reply", "ack"),
         ],
         None,
