@@ -519,7 +519,11 @@ pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
             .map(|app| (app, None)),
     );
     let apps_paths = super::paths::AppsPaths::from_service(svc);
-    merge_catalog(shipped, store::list_all_saved_apps(apps_paths.root()))
+    let mut apps = merge_catalog(shipped, store::list_all_saved_apps(apps_paths.root()));
+    for app in &mut apps {
+        super::source_override::apply(apps_paths.root(), app);
+    }
+    apps
 }
 
 pub fn resolve_core_asset(

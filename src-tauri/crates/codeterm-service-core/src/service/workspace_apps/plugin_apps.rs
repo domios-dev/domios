@@ -42,19 +42,19 @@ pub(super) fn descriptor_to_saved_app(
         bundled_by_plugin: Some(desc.plugin_id.clone()),
         bundled_by_plugin_name: Some(desc.plugin_display_name.clone()),
         core: false,
-        audience: None,
+        audience: desc.audience,
         title: desc.title.clone(),
         description: desc.description.clone(),
         icon: desc.icon.clone(),
         open_handles: desc.open_handles.clone(),
         opens: desc.opens.clone(),
-        embeds: Vec::new(),
-        when: Vec::new(),
-        cli: None,
-        skill: None,
+        embeds: desc.embeds.clone(),
+        when: desc.when.clone(),
+        cli: desc.cli.clone(),
+        skill: desc.skill.clone(),
         forked_from: None,
         imported_from: None,
-        revision: 1,
+        revision: desc.content_revision,
         source: WorkspaceAppSource::Dir {
             path: clean_display_path(&desc.dir),
             entry: desc.entry.clone(),
@@ -87,7 +87,7 @@ pub(super) fn list_plugin_descriptors(svc: &ServiceContext) -> Vec<PluginBundled
 pub(super) fn plugin_upstream(desc: &PluginBundledAppDescriptor) -> BundledUpstream {
     BundledUpstream {
         slug: desc.slug.clone(),
-        revision: 1,
+        revision: desc.revision,
         version: Some(desc.plugin_version.clone()),
     }
 }

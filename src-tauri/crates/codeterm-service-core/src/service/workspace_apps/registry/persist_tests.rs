@@ -338,6 +338,13 @@ fn restored_plugin_app_reconciles_idempotently_and_deletes_on_uninstall() {
             open_handles: vec![],
             opens: vec![],
             backend: None,
+            when: vec![],
+            cli: None,
+            skill: None,
+            embeds: vec![],
+            audience: None,
+            revision: 1,
+            content_revision: 1,
         };
         fixture
             .service

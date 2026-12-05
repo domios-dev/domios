@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use codeterm_types::workspace_app::{self, AppCliSpec, AppEmbedSpec, CoreAppAudience};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_BUNDLED_APPS: usize = 16;
@@ -35,6 +36,10 @@ const FORBIDDEN_BACKEND_ENV_VARS: &[&str] = &[
 
 fn default_bundled_app_entry() -> String {
     "index.html".to_string()
+}
+
+fn default_revision() -> u64 {
+    1
 }
 
 fn default_backend_mount() -> String {
@@ -81,6 +86,18 @@ pub struct PluginBundledAppManifest {
     pub open_handles: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opens: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<AppCliSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embeds: Vec<AppEmbedSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<CoreAppAudience>,
+    #[serde(default = "default_revision")]
+    pub revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<PluginBundledAppBackendSpec>,
 }
@@ -101,6 +118,13 @@ pub struct PluginBundledAppDescriptor {
     pub open_handles: Vec<String>,
     pub opens: Vec<String>,
     pub backend: Option<PluginBundledAppBackendSpec>,
+    pub when: Vec<String>,
+    pub cli: Option<AppCliSpec>,
+    pub skill: Option<String>,
+    pub embeds: Vec<AppEmbedSpec>,
+    pub audience: Option<CoreAppAudience>,
+    pub revision: u64,
+    pub content_revision: u64,
 }
 
 fn is_windows_reserved_name(name: &str) -> bool {
@@ -432,6 +456,17 @@ pub(super) fn validate_manifest_apps(apps: &mut [PluginBundledAppManifest]) -> R
         app.entry = validate_confined_rel_path(&app.entry, "entry")?;
         app.open_handles = validate_open_handles(&app.open_handles)?;
         app.opens = validate_opens(&app.opens)?;
+        app.when = workspace_app::validate_when(&app.when)?;
+        app.cli = app
+            .cli
+            .as_ref()
+            .map(workspace_app::validate_cli_spec)
+            .transpose()?;
+        app.skill = workspace_app::validate_optional_skill(app.skill.clone())?;
+        app.embeds = workspace_app::validate_embeds(&app.embeds)?;
+        if app.revision == 0 {
+            return Err("bundled app revision must be positive".into());
+        }
         if let Some(backend) = app.backend.as_ref() {
             app.backend = Some(validate_backend(backend)?);
         }
@@ -456,6 +491,10 @@ pub(super) fn resolve_manifest_apps(
             bundle_dir.display()
         )
     })?;
+    let hash = crate::bundle_hash::hash_bundle(&canonical_root).map_err(|e| e.to_string())?;
+    let content_revision = (u64::from_str_radix(&hash[..16], 16).map_err(|e| e.to_string())?
+        & ((1u64 << 53) - 1))
+        .max(1);
     let mut resolved = Vec::with_capacity(apps.len());
     for app in apps {
         let dir_candidate = canonical_root.join(&app.dir);
@@ -509,6 +548,13 @@ pub(super) fn resolve_manifest_apps(
             open_handles: app.open_handles.clone(),
             opens: app.opens.clone(),
             backend: app.backend.clone(),
+            when: app.when.clone(),
+            cli: app.cli.clone(),
+            skill: app.skill.clone(),
+            embeds: app.embeds.clone(),
+            audience: app.audience,
+            revision: app.revision,
+            content_revision,
         });
     }
     Ok(resolved)

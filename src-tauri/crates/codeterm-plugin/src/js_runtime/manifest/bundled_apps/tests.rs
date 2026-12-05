@@ -134,3 +134,35 @@ fn manifest_apps_rejects_duplicate_slugs_and_invalid_metadata() {
     .unwrap();
     assert!(PluginManifest::load(&manifest_path).is_err());
 }
+
+#[test]
+fn app_metadata_is_validated_and_content_revision_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("index.html"), "first").unwrap();
+    let manifest = tmp.path().join("plugin.json");
+    fs::write(&manifest, minimal_manifest_with_apps(r#"[{"slug":"demo","title":"Demo","description":"Demo app","icon":"box","dir":"app","when":["open demo"],"cli":{"command":"demo"},"skill":"demo","embeds":[{"id":"main","title":"Main","route":"/"}],"audience":"all","revision":2}]"#, "")).unwrap();
+    let first = PluginManifest::load(&manifest).unwrap();
+    let desc = &first.resolved_apps[0];
+    assert_eq!(desc.when, vec!["open demo"]);
+    assert_eq!(desc.cli.as_ref().unwrap().command, "demo");
+    assert_eq!(desc.skill.as_deref(), Some("demo"));
+    assert_eq!(desc.embeds[0].id, "main");
+    assert_eq!(
+        desc.audience,
+        Some(codeterm_types::workspace_app::CoreAppAudience::All)
+    );
+    assert_eq!(desc.revision, 2);
+    fs::write(app.join("index.html"), "second").unwrap();
+    let second = PluginManifest::load(&manifest).unwrap();
+    assert_ne!(
+        desc.content_revision,
+        second.resolved_apps[0].content_revision
+    );
+    let invalid = minimal_manifest_with_apps(
+        r#"[{"slug":"demo","title":"Demo","description":"Demo app","icon":"box","dir":"app","embeds":[{"id":"main","title":"Main","route":"../escape"}]}]"#,
+        "",
+    );
+    assert!(PluginManifest::from_json_str(&invalid).is_err());
+}

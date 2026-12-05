@@ -22,6 +22,8 @@ pub mod reveal;
 pub mod root_move;
 pub mod scope;
 pub mod scope_visibility;
+mod source_override;
+pub use source_override::AppSourceRequest;
 pub mod store;
 pub mod surface_apps;
 pub(crate) mod team_apps;

@@ -44,6 +44,26 @@ fn setup_plugin_app_fixture() -> (ServiceFixture, tempfile::TempDir, String, Str
         open_handles: vec![],
         opens: vec![],
         backend: None,
+        when: vec!["open vault".into()],
+        cli: Some(super::types::AppCliSpec {
+            command: "vault".into(),
+            help: None,
+        }),
+        skill: Some("vault".into()),
+        embeds: vec![super::types::AppEmbedSpec {
+            id: "vault".into(),
+            title: "Vault".into(),
+            description: None,
+            route: "/".into(),
+            params: None,
+            height: None,
+            live: false,
+            throttle_ms: None,
+            open_object: None,
+        }],
+        audience: Some(super::types::CoreAppAudience::All),
+        revision: 2,
+        content_revision: 42,
     };
     fixture
         .service
@@ -68,6 +88,12 @@ fn plugin_bundled_app_lists_launches_with_general_default_and_refuses_delete() {
         .expect("bitwarden bundled app listed");
     assert_eq!(saved.scope, AppScope::General);
     assert_eq!(saved.bundled_by_plugin.as_deref(), Some("bitwarden"));
+    assert_eq!(saved.when, vec!["open vault"]);
+    assert_eq!(saved.cli.as_ref().unwrap().command, "vault");
+    assert_eq!(saved.skill.as_deref(), Some("vault"));
+    assert_eq!(saved.embeds[0].id, "vault");
+    assert_eq!(saved.audience, Some(super::types::CoreAppAudience::All));
+    assert_eq!(saved.revision, 42);
     assert_eq!(saved.bundled_by_plugin_name.as_deref(), Some("Bitwarden"));
     assert!(matches!(saved.source, WorkspaceAppSource::Dir { .. }));
 
