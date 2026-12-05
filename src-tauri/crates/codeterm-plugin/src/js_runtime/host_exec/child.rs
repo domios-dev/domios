@@ -326,7 +326,7 @@ impl Detached {
         self.pid
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub(super) fn target(&self) -> &Target {
         &self.target
     }

@@ -540,6 +540,13 @@ Close a running Workspace App (stops managed backend and wipes managed ephemeral
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 
+#### `domios app delete`
+
+Permanently delete a local saved app, its running instances and data, when the user asks (owner or General; bundled apps are refused)
+
+- `--confirm` — Confirm the permanent deletion
+- `<slug>` — Local saved Workspace App slug
+
 #### `domios app dock`
 
 Dock a running Workspace App into a layout zone (top, right, bottom, or bottom-right)
@@ -575,17 +582,10 @@ Focus a running Workspace App (reopening its dock zone if collapsed)
 
 #### `domios app fork`
 
-Fork an existing saved or bundled Workspace App into an editable local copy
+Fork a core or plugin-bundled app into a local copy that replaces it everywhere (owner only; from an agent this asks the owner to approve)
 
-- `--dir` — Destination directory for the copied app source files (defaults to `<workspace>/apps/<new-slug>/`)
-- `--launch` — Launch the forked app immediately into the target scope
-- `--scope` — Target app scope (tab, team, or general)
-- `<slug>` — Source saved or bundled Workspace App slug to fork
-- `--slug` — New slug for the forked app (defaults to `<slug>-fork`)
-- `--tab` — Tab ID when --scope tab (defaults to the calling tab)
-- `--team` — Team ID when --scope team (defaults to the calling tab's team)
-- `--title` — Optional title override (defaults to "<original title> (fork)")
-- `--workspace` — Optional workspace ID
+- `--launch` — Launch the fork into General right away (owner only)
+- `<slug>` — Bundled Workspace App slug to fork
 
 #### `domios app handles`
 
@@ -766,6 +766,12 @@ Undock a running Workspace App to a full tab or floating window
 
 - `<app_id>` — Running app ID (e.g. app_1a2b3c4d)
 - `--to` — Destination mode after undocking (tab or floating)
+
+#### `domios app unfork`
+
+Delete the owner's fork of a bundled app and fall back to the bundled app (owner only)
+
+- `<slug>` — Forked bundled Workspace App slug
 
 #### `domios appearance`
 
@@ -4925,6 +4931,13 @@ Create an Orchestrator + Planner Team in one action. The Plan stays unbound unti
 Recall the templates that fit a goal, best first; the default is always offered
 
 - `<query>` — What the Team should do, in plain words
+
+#### `domios team release-member`
+
+Remove a remote member record from a Team without contacting its peer (Orchestrator only)
+
+- `<member>` — Member as `team show` lists it: mesh:<peer>/<tab>, remote tab ID, or title
+- `<team_id>` — Team ID
 
 #### `domios team rename`
 

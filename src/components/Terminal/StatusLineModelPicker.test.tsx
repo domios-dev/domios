@@ -821,13 +821,27 @@ test("catalogue-free runtime lists only the bound agent model declaration", asyn
     assert.equal(view.trigger()!.textContent, "First declared · high");
     await act(async () => view.trigger()!.click());
     assert.deepEqual(Array.from(document.body.querySelectorAll('[role="option"]')).map(row => row.textContent?.includes("declared")), [true,true]);
-    assert.ok(document.body.querySelector('[aria-label="Refresh models"]'));
+    assert.equal(document.body.querySelector<HTMLButtonElement>('[aria-label="Model refresh unavailable"]')?.disabled, true);
     assert.equal(view.option("Deep"), undefined);
     assert.equal(view.option("Unrelated"), undefined);
     // Applying a declared model goes through the runtime controls API, never the catalogue switch
     // (runtimeModelControls.test.tsx covers that path).
     assert.deepEqual(calls, []);
   } finally { await view.unmount(); __setTabModelApiForTest(null); }
+});
+
+test("profile-scoped models cannot invoke the provider-wide refresh", async () => {
+  const refreshed: string[] = [];
+  __setModelCatalogueRefreshApiForTest({ refresh: async id => { refreshed.push(id); return { refreshed: true }; } });
+  const provider = { ...descriptor("live"), agent_runtime: { launchProfiles: {} } } as ProviderDescriptor;
+  const view = await mount(provider);
+  try {
+    await act(async () => view.trigger()!.click());
+    const refresh = document.body.querySelector<HTMLButtonElement>('[aria-label="Model refresh unavailable"]')!;
+    assert.equal(refresh.disabled, true);
+    await act(async () => refresh.click());
+    assert.deepEqual(refreshed, []);
+  } finally { await view.unmount(); __setModelCatalogueRefreshApiForTest(null); }
 });
 
 test("catalogue-free runtime keeps unclassified choices inside a neutral model bubble", async () => {

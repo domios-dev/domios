@@ -54,3 +54,11 @@ tests/fixtures/chat/image-stress.jsonl:generic-api-key:31
 690415f276f1f7f1ce5da87b417f3b9689bc45ed:src-tauri/crates/codeterm-api/src/cloud_routes/warm_bootstrap_tests.rs:generic-api-key:81
 690415f276f1f7f1ce5da87b417f3b9689bc45ed:src-tauri/crates/codeterm-service-core/src/service/cloud_machines/warm_bootstrap/tests.rs:generic-api-key:414
 690415f276f1f7f1ce5da87b417f3b9689bc45ed:src-tauri/crates/codeterm-service-core/src/service/cloud_machines/warm_bootstrap/tests.rs:generic-api-key:496
+
+# Synthetic redaction inputs in the original recovery queue test; never credentials.
+14f7ae11da2c4076ff181c804818b9f13d769ce4:src/components/Terminal/recovery/recoveryQueue.test.ts:generic-api-key:45
+14f7ae11da2c4076ff181c804818b9f13d769ce4:src/components/Terminal/recovery/recoveryQueue.test.ts:generic-api-key:48
+
+# Export preset identifier and synthetic secret-rejection fixture in the Video Studio import.
+9627e62bc61e60fbce86faf880f822ca82f87e5b:apps-src/video-studio/server/config.mjs:generic-api-key:286
+9627e62bc61e60fbce86faf880f822ca82f87e5b:apps-src/video-studio/tests/curated-coverage.test.mjs:generic-api-key:781

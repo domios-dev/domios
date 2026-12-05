@@ -561,6 +561,8 @@
   "src/components/Sidebar/WorkspaceBrowseSection.apps.test.tsx",
   "src/components/Extensions/StoreAppsTab.peer.test.tsx",
   "src/components/Extensions/StoreAppsTab.domapp.test.tsx",
+  "src/components/Extensions/StoreAppsTab.fork.test.tsx",
+  "src/components/Extensions/storeAppOriginModel.test.ts",
   "src/components/Extensions/storeAppScopeModel.test.ts",
   "src/components/Apps/SidebarAppsRows.test.tsx",
   "src/components/Apps/sidebarAppDropModel.test.ts",
@@ -570,5 +572,8 @@
   "apps/canvas/src/CanvasApp.test.tsx",
   "src/lib/ptyStartupPromptState.test.ts",
   "src/components/Terminal/PtyPromptFlow.test.tsx",
-  "src/components/Apps/placementMemoryModel.test.ts"
+  "src/components/Terminal/PtyPromptTextEntry.test.tsx",
+  "src/components/Apps/placementMemoryModel.test.ts",
+  "src/components/Apps/AppRuntimeNeededCard.test.tsx",
+  "src/components/Surface/BrowserNeededCard.test.tsx"
 ]

@@ -127,6 +127,7 @@ export function ChatSetupState({
     return (
       <div className={inLog ? "my-3" : "absolute inset-0 z-20 flex items-center justify-center overflow-auto bg-[var(--ct-bg)] px-4"}>
         <PtyStartupWaitingCard
+          key={`${ptyPrompt.launchKey}:${JSON.stringify(tab.pending_prompt ?? null)}`}
           tab={tab}
           providerName={providerName}
           prompt={tab.pending_prompt ?? null}

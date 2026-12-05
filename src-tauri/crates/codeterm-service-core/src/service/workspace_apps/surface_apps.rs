@@ -269,6 +269,7 @@ pub fn build_surface_state_value(
     let (status_label, status_error) = match browser_status {
         BrowserStatus::Closed => ("closed", None),
         BrowserStatus::Running => ("running", None),
+        BrowserStatus::NeedsBrowser => ("needs_browser", None),
         BrowserStatus::Error(reason) => ("error", Some(reason)),
     };
     let mut payload = json!({

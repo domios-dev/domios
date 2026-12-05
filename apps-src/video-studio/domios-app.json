@@ -25,6 +25,12 @@
     "help": "vs --help"
   },
   "skill": "video-studio",
+  "backend": {
+    "cmd": "node",
+    "args": ["dist/server/index.mjs"],
+    "mount": "/api",
+    "health": "/api/health"
+  },
   "embeds": [
     {
       "id": "shots",

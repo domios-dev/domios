@@ -9,6 +9,7 @@ mod package;
 mod parse;
 mod paths;
 mod payload;
+pub mod safe_extract;
 mod scalar;
 mod serialize;
 mod validate;

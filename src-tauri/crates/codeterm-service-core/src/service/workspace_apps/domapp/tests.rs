@@ -653,6 +653,8 @@ fn core_and_bundled_export_produces_editable_copy_with_forked_from_provenance() 
         Some(AppForkProvenance {
             slug: "board".into(),
             revision: 3,
+            version: None,
+            upstream_updated: false,
         })
     );
     let core_imported = apps
@@ -673,6 +675,8 @@ fn core_and_bundled_export_produces_editable_copy_with_forked_from_provenance() 
         Some(AppForkProvenance {
             slug: "board".into(),
             revision: 3,
+            version: None,
+            upstream_updated: false,
         })
     );
     assert!(core_imported.saved_app.imported_from.is_some());
@@ -710,6 +714,8 @@ fn core_and_bundled_export_produces_editable_copy_with_forked_from_provenance() 
         Some(AppForkProvenance {
             slug: "team-widget".into(),
             revision: 1,
+            version: None,
+            upstream_updated: false,
         })
     );
     let team_imported = apps
@@ -734,6 +740,7 @@ fn core_and_bundled_export_produces_editable_copy_with_forked_from_provenance() 
         Arc::new(vec![PluginBundledAppDescriptor {
             plugin_id: "demo-plugin".into(),
             plugin_display_name: "Demo Plugin".into(),
+            plugin_version: "1.0.0".into(),
             slug: "plugin-widget".into(),
             title: "Plugin Widget".into(),
             description: "Bundled with plugin".into(),
@@ -754,6 +761,8 @@ fn core_and_bundled_export_produces_editable_copy_with_forked_from_provenance() 
         Some(AppForkProvenance {
             slug: "plugin-widget".into(),
             revision: 1,
+            version: None,
+            upstream_updated: false,
         })
     );
     let plugin_imported = apps

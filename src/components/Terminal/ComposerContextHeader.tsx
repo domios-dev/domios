@@ -119,19 +119,24 @@ function RemovedPluginBubble({ error }: { error: string }) {
   </ContextPopoverBubble>;
 }
 
+/** A chip says what the job is; where it comes from (" · Audio Studio") stays in its tooltip, and the state is
+ *  carried by the dot, with words only when it asks for something (waiting on you, stopped, failed). */
 function StateBody({ title, state }: { title: string; state: string }) {
+  const label = jobStateLabel(state);
+  const name = title.split(" · ")[0] || title;
+  const quiet = label === "scheduled" || label === "active" || label === "running";
   return (
     <>
       <span className="ct-ctx-bubble__dot" aria-hidden="true" />
-      <span className="ct-ctx-bubble__title">{title}</span>
-      <span className="ct-ctx-bubble__meta">{jobStateLabel(state)}</span>
+      <span className="ct-ctx-bubble__title" title={`${title} · ${label}`}>{name}</span>
+      {quiet ? <span className="sr-only">{label}</span> : <span className="ct-ctx-bubble__meta">{label}</span>}
     </>
   );
 }
 
 function stateTone(state: string): string {
   const label = jobStateLabel(state);
-  if (label === "active") return "active";
+  if (label === "active" || label === "running") return "active";
   if (label === "waiting on you") return "waiting";
   if (label === "stopped") return "stopped";
   return "scheduled";

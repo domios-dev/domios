@@ -14,7 +14,6 @@ use super::backend::{start_backend_for_app, ManagedBackend};
 use super::builtin_apps;
 use super::core_apps;
 use super::paths::AppsPaths;
-use super::plugin_apps;
 use super::scope;
 use super::store;
 use super::surface_apps;
@@ -51,6 +50,7 @@ pub(super) struct RegistryInner {
 pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
     launch_lock: Mutex<()>,
+    pub(super) reload_lock: Mutex<()>,
     ended_tab_scopes: Mutex<Vec<String>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
@@ -240,8 +240,12 @@ impl WorkspaceAppsRegistry {
     pub fn resolve_content_target(
         &self,
         app_id: &str,
-    ) -> Option<(WorkspaceAppSource, Option<BackendProxyTarget>)> {
-        let (source, backend, spec_mount, runtime_err) = {
+    ) -> Option<(
+        WorkspaceAppSource,
+        Option<BackendProxyTarget>,
+        Option<String>,
+    )> {
+        let (source, backend, spec_mount, runtime_err, upstream) = {
             let guard = self.inner.lock();
             let entry = guard.active.get(app_id)?;
             (
@@ -253,6 +257,11 @@ impl WorkspaceAppsRegistry {
                     .backend_runtime
                     .as_ref()
                     .and_then(|r| r.error.clone()),
+                entry
+                    .instance
+                    .forked_from
+                    .as_ref()
+                    .map(|fork| fork.slug.clone()),
             )
         };
         let target = match backend {
@@ -262,7 +271,7 @@ impl WorkspaceAppsRegistry {
                 error: runtime_err,
             }),
         };
-        Some((source, target))
+        Some((source, target, upstream))
     }
 
     pub fn forbidden_ports(&self, svc: &ServiceContext, api_port: u16) -> Vec<u16> {
@@ -285,7 +294,7 @@ impl WorkspaceAppsRegistry {
         }
         let inner = Arc::clone(&self.inner);
         let lookup = Arc::new(move |app_id: &str| {
-            let (source, scope, backend, spec_mount, runtime_err) = {
+            let (source, scope, backend, spec_mount, runtime_err, core_backend) = {
                 let guard = inner.lock();
                 let entry = guard.active.get(app_id)?;
                 (
@@ -298,6 +307,7 @@ impl WorkspaceAppsRegistry {
                         .backend_runtime
                         .as_ref()
                         .and_then(|r| r.error.clone()),
+                    core_apps::instance_core_backend(&entry.instance),
                 )
             };
             let proxy_target = match backend {
@@ -312,6 +322,8 @@ impl WorkspaceAppsRegistry {
                     root: PathBuf::from(path),
                     entry,
                     backend: proxy_target,
+                    core_backend,
+                    scope,
                 }),
                 WorkspaceAppSource::Backend => Some(AppServerTarget::Backend {
                     backend: proxy_target.unwrap_or_else(|| BackendProxyTarget::Unavailable {
@@ -320,9 +332,12 @@ impl WorkspaceAppsRegistry {
                     }),
                 }),
                 WorkspaceAppSource::Builtin { id } => Some(AppServerTarget::Builtin { id }),
-                WorkspaceAppSource::Core { slug, entry } => {
-                    Some(AppServerTarget::Core { slug, entry, scope })
-                }
+                WorkspaceAppSource::Core { slug, entry } => Some(AppServerTarget::Core {
+                    slug,
+                    entry,
+                    scope,
+                    backend: proxy_target,
+                }),
                 WorkspaceAppSource::Url { .. } | WorkspaceAppSource::Surface { .. } => None,
             }
         });
@@ -731,7 +746,6 @@ impl WorkspaceAppsRegistry {
                 },
             );
         }
-
         let (managed_backend, backend_base_dir) = if let Some(spec) = backend_spec.as_ref() {
             match start_backend_for_app(
                 spec,
@@ -753,7 +767,6 @@ impl WorkspaceAppsRegistry {
             (None, app_dir_opt)
         };
         let backend_runtime = managed_backend.as_ref().map(|b| b.runtime_info());
-
         let instance = ActiveAppInstance {
             app_id: app_id.clone(),
             slug: None,
@@ -899,16 +912,13 @@ impl WorkspaceAppsRegistry {
                 builtin_desc = Some(desc);
                 (PathBuf::new(), saved)
             }
-            None => match core_apps::find_core_app_by_slug(svc, &req.slug) {
-                Some(saved) => (PathBuf::new(), saved),
-                None => match plugin_apps::find_plugin_app_by_slug(svc, &req.slug) {
-                    Some((dir, saved, _)) => (dir, saved),
-                    None => store::load_saved_app_with_dir(
-                        apps_paths.root(),
-                        &req.slug,
-                        req.workspace_id.as_deref(),
-                    )?,
-                },
+            None => match super::fork::find_bundled_or_fork(svc, &req.slug) {
+                Some(resolved) => resolved,
+                None => store::load_saved_app_with_dir(
+                    apps_paths.root(),
+                    &req.slug,
+                    req.workspace_id.as_deref(),
+                )?,
             },
         };
         let target = scope::resolve_launch_target(
@@ -999,12 +1009,14 @@ impl WorkspaceAppsRegistry {
                 let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/index.html");
                 (WorkspaceAppSource::Builtin { id }, serve_url, None)
             }
-            WorkspaceAppSource::Core { slug, entry } => {
-                let entry = validate_entry(&entry)?;
-                let port = self.ensure_server_port(svc)?;
-                let serve_url = format!("http://127.0.0.1:{port}/apps/{app_id}/{entry}");
-                (WorkspaceAppSource::Core { slug, entry }, serve_url, None)
-            }
+            WorkspaceAppSource::Core { slug, entry } => core_apps::core_launch_source(
+                slug,
+                entry,
+                &app_id,
+                self.ensure_server_port(svc)?,
+                &svc.agent_pad_data_dir,
+                backend_spec.is_some(),
+            )?,
             WorkspaceAppSource::Surface {
                 plugin_id,
                 surface_id,
@@ -1017,20 +1029,15 @@ impl WorkspaceAppsRegistry {
             }
         };
 
-        let (managed_backend, backend_base_dir) = if let Some(spec) = backend_spec.as_ref() {
-            let (b, base) = start_backend_for_app(
-                spec,
+        let (managed_backend, backend_base_dir, backend_runtime) =
+            super::node_runtime::launch_backend(
+                backend_spec.as_ref(),
+                &source,
                 &app_id,
-                Some(&saved.slug),
-                app_dir_opt.as_deref(),
-                None,
+                &saved.slug,
+                app_dir_opt,
                 apps_paths.root(),
             )?;
-            (Some(b), Some(base))
-        } else {
-            (None, app_dir_opt)
-        };
-        let backend_runtime = managed_backend.as_ref().map(|b| b.runtime_info());
 
         let instance = ActiveAppInstance {
             app_id: app_id.clone(),

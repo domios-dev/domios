@@ -12,6 +12,7 @@ pub mod drop_inbox;
 pub mod fork;
 pub mod inspect;
 pub mod mem_index;
+pub mod node_runtime;
 pub mod paths;
 mod placement;
 mod plugin_apps;
@@ -20,6 +21,7 @@ mod registry_control;
 mod registry_ops;
 pub mod reveal;
 pub mod root_move;
+pub mod runtime_install;
 pub mod scope;
 pub mod scope_visibility;
 pub mod store;
@@ -63,10 +65,10 @@ pub use types::{
     InstallWorkspaceAppRequest, LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest,
     OpenAppLinkResponse, OpenWorkspaceAppRequest, PostWorkspaceAppBody, SaveWorkspaceAppRequest,
     SaveWorkspaceAppResponse, SavedWorkspaceApp, SetWorkspaceAppOpenHandlesRequest,
-    UndockWorkspaceAppRequest, UninstallWorkspaceAppRequest, UpdateWorkspaceAppStateBody,
-    WorkspaceAppBackendLogsResponse, WorkspaceAppError, WorkspaceAppPlacementResponse,
-    WorkspaceAppSource, WorkspaceAppStateResponse, WorkspaceAppsSnapshot, DEFAULT_OPEN_LINK_HANDLE,
-    WORKSPACE_APP_PROTOCOL_VERSION,
+    UndockWorkspaceAppRequest, UnforkWorkspaceAppRequest, UninstallWorkspaceAppRequest,
+    UpdateWorkspaceAppStateBody, WorkspaceAppBackendLogsResponse, WorkspaceAppError,
+    WorkspaceAppPlacementResponse, WorkspaceAppSource, WorkspaceAppStateResponse,
+    WorkspaceAppsSnapshot, DEFAULT_OPEN_LINK_HANDLE, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 
 impl super::ServiceContext {

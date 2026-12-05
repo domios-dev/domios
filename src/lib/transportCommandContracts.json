@@ -1128,6 +1128,7 @@
         "/api/teams/team/close"
       ]
     ],
+    "team_release_member": [["POST", "/api/teams/team/members/release"]],
     "mux_add_team_member": [
       [
         "POST",

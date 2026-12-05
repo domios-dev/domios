@@ -32,7 +32,72 @@ pub struct ServiceFixture {
     /// The waiter lifetime owner. The registry keeps only a `Weak` of this, so
     /// dropping the fixture is itself the teardown signal.
     _owner: Arc<ServiceContext>,
-    pub temp: tempfile::TempDir,
+    adopted_storages: Mutex<Vec<crate::storage::Storage>>,
+    /// Declared last, so it is removed after the fixture's own handles drop.
+    pub temp: FixtureDir,
+}
+
+/// The fixture's private data directory. Only the fixture owns it, so a service clone that
+/// outlives the test can never keep it alive; a directory that cannot be removed fails the test.
+pub struct FixtureDir(Option<tempfile::TempDir>);
+
+impl FixtureDir {
+    pub fn path(&self) -> &std::path::Path {
+        self.0
+            .as_ref()
+            .expect("fixture dir lives until drop")
+            .path()
+    }
+}
+
+impl Drop for FixtureDir {
+    fn drop(&mut self) {
+        let Some(dir) = self.0.take() else {
+            return;
+        };
+        let path = dir.path().to_path_buf();
+        match dir.close() {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if !std::thread::panicking() => {
+                panic!(
+                    "fixture data dir {} was not removed: {error}; still present: {:?}",
+                    path.display(),
+                    surviving_entries(&path)
+                )
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// Names what a failed removal left behind, so the panic identifies the handle's owner.
+fn surviving_entries(root: &std::path::Path) -> Vec<String> {
+    const SHOWN: usize = 24;
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path.clone());
+            }
+            if found.len() == SHOWN {
+                found.push("...".to_owned());
+                return found;
+            }
+            found.push(
+                path.strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    found
 }
 
 type UiListener = Arc<dyn Fn(&serde_json::Value) + Send + Sync>;
@@ -333,6 +398,12 @@ impl ServiceFixture {
         storage
     }
 
+    /// Shuts `storage` down at fixture teardown, before the fixture directory is removed.
+    pub fn adopt_storage(&self, storage: crate::storage::Storage) -> crate::storage::Storage {
+        self.adopted_storages.lock().push(storage.clone());
+        storage
+    }
+
     pub fn set_agent_full_access(&self, full_access: bool) {
         self.set_agent_full_access_choice(Some(full_access));
     }
@@ -394,6 +465,7 @@ impl ServiceFixture {
         temp: tempfile::TempDir,
         data_dir: Option<std::path::PathBuf>,
     ) -> Self {
+        let temp = FixtureDir(Some(temp));
         let persistent = data_dir.is_some();
         let data_dir = data_dir.unwrap_or_else(|| temp.path().to_path_buf());
         schema::seed(&data_dir);
@@ -420,7 +492,7 @@ impl ServiceFixture {
             }
             crate::mem::MemManager::open_offline(&data_dir.join("mem")).unwrap()
         } else {
-            crate::mem::MemManager::open_in_memory().unwrap()
+            crate::mem::MemManager::open_in_memory_at(&data_dir.join("mem")).unwrap()
         };
         let mem_supervisor = Arc::new(crate::mem::supervisor::Supervisor::new(
             data_dir.join("codeterm"),
@@ -763,6 +835,7 @@ impl ServiceFixture {
             service,
             ui,
             _owner: owner,
+            adopted_storages: Mutex::default(),
             temp,
         }
     }
@@ -775,6 +848,47 @@ impl Drop for ServiceFixture {
             reaper.reap_in_background();
         }
         self.service.revoke_all_tab_credentials();
+        // Background settlement may still be writing delivery state; wait it out, then refuse more.
+        let payloads = &self.service.pending_delivery_payloads;
+        let deadline = std::time::Duration::from_secs(5);
+        let sealed = payloads.user_sends.seal_for_test(deadline)
+            & payloads.agent_deliveries.seal_for_test(deadline);
+        if !std::thread::panicking() {
+            assert!(sealed, "fixture delivery stores quiesce before teardown");
+        }
+        let index_idle = crate::service::plan::search_index::wait_for_fixture_index_idle(
+            std::time::Duration::from_secs(5),
+        );
+        if !std::thread::panicking() {
+            assert!(index_idle, "fixture plan index queue shutdown");
+        }
+        let stopped = super::session_persist::stop_fixture_worker(&self.service);
+        if !std::thread::panicking() {
+            stopped.expect("fixture persistence worker shutdown");
+        }
+        let mut storages = std::mem::take(&mut *self.adopted_storages.lock());
+        storages.extend(
+            self.service
+                .try_ext::<crate::startup::StorageAuthority>()
+                .and_then(|authority| authority.storage())
+                .cloned(),
+        );
+        for storage in storages {
+            let result = storage.shutdown().wait(std::time::Duration::from_secs(5));
+            if !std::thread::panicking() {
+                result.expect("fixture storage shutdown");
+            }
+        }
+        // Windows refuses to delete open SQLite files, and surviving clones share these stores.
+        let released = self
+            .service
+            .plan_store
+            .release_database_files_for_test()
+            .map_err(|error| error.to_string())
+            .and_then(|()| self.service.usage_store.release_file());
+        if !std::thread::panicking() {
+            released.expect("fixture sqlite handles close");
+        }
     }
 }
 
@@ -808,6 +922,27 @@ impl ServiceFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixture_removes_its_dir_while_a_spawned_service_clone_outlives_it() {
+        let fixture = ServiceFixture::new(MultiplexerState::new().0);
+        let path = fixture.temp.path().to_path_buf();
+        let storage = fixture.install_seeded_storage_desk();
+        assert!(path.join("usage").join("usage.db").is_file());
+        assert!(path.join(".domios").join("plans.db").is_file());
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let lingering = fixture.service.clone();
+        let holder = std::thread::spawn(move || {
+            released.recv().expect("test releases the lingering clone");
+            lingering
+        });
+        drop(fixture);
+        assert!(!path.exists());
+        release.send(()).unwrap();
+        drop(holder.join().expect("clone holder thread"));
+        drop(storage);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn service_runtime_uses_the_host_pool_from_blocking_workers() {

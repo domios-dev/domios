@@ -120,12 +120,12 @@ async fn quota_turn_pushes_provider_access_lost_with_reset_and_respawn_to_parent
 }
 
 /// Decides the turn end synchronously, so "no notice" needs no waiting.
-fn turn_end_notifies(scene: &fixtures::Scene) -> bool {
+fn turn_end_notifies(scene: &fixtures::Scene, turn: &str) -> bool {
     use crate::service::agent_runtime::{events::RuntimeEvent, parent_push};
     let svc = &scene.fixture.service;
     let idle = RuntimeEvent::TurnUpdated {
         thread_id: "thread".into(),
-        turn_id: Some("turn".into()),
+        turn_id: Some(turn.into()),
         state: RuntimeTurnState::Idle,
         detail: None,
         status_line: None,
@@ -133,6 +133,7 @@ fn turn_end_notifies(scene: &fixtures::Scene) -> bool {
         completed_at: None,
         parent_thread_id: None,
     };
+    crate::service::agent_runtime::events::observe(&mut scene.session.context.lock(), &idle);
     let stall = parent_push::candidate(svc, &scene.session, &idle).expect("idle candidate");
     parent_push::authority(svc, &scene.session, &stall).is_some()
 }
@@ -158,10 +159,11 @@ async fn worker_that_messages_its_parent_then_ends_the_turn_stays_silent() {
     )
     .unwrap();
 
-    assert!(!turn_end_notifies(&scene));
+    assert!(!turn_end_notifies(&scene, "turn"));
     assert_eq!(deliveries.texts.lock().len(), 1);
+    publish(&scene, vec![state("next-turn", RuntimeTurnState::Working)]).await;
     assert!(
-        turn_end_notifies(&scene),
+        turn_end_notifies(&scene, "next-turn"),
         "the message covers only the turn it was sent in"
     );
 }

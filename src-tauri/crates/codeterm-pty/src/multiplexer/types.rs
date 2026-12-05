@@ -834,6 +834,12 @@ pub struct Tab {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
     pub pending_prompt_kind: Option<codeterm_types::pty::PromptKind>,
+    // The active prompt accepts one typed answer in Chat, issued by the linked page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_prompt_text_entry: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub pending_prompt_link: Option<String>,
     /// Live 3-state agent classification (working / idle / question + subtype),
     /// computed from the PTY stream by the shared state engine and surfaced to
     /// the chat view. Persisted only with the tab-owned session identity.

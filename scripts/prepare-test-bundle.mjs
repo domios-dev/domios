@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { cachedPreparation } from "./preparation-cache.mjs";
-import { coreAppIndexPaths, prepareCompileBundleStubs, prepareCoreAppStubs, requiredPaths } from "./prepare-bundle-resource-stubs.mjs";
+import { coreAppIndexPaths, prepareCompileBundleStubs, prepareCoreAppStubs, requiredPaths, studioPreparationPaths } from "./prepare-bundle-resource-stubs.mjs";
 
 const root = process.cwd();
 const target = process.argv[2];
@@ -17,7 +17,7 @@ const reused = cachedPreparation(root, `bundle-${target}`, [
   fileURLToPath(import.meta.url), path.join(root, "scripts", "prepare-bundle-resource-stubs.mjs"),
   path.join(root, "scripts", "preparation-cache.mjs"), cli, stage,
   ...requiredPaths(target).map(file => path.join(stage, file)), path.join(stage, "skills"),
-  ...coreAppIndexPaths({ root }),
+  ...coreAppIndexPaths({ root }), path.join(root, "core-apps.json"), ...studioPreparationPaths({ root }),
 ], () => {
   fs.mkdirSync(path.dirname(cli), { recursive: true });
   if (!fs.existsSync(cli)) fs.writeFileSync(cli, "", { flag: "wx" });

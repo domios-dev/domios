@@ -59,7 +59,8 @@ pub(super) async fn stream_window(session: &Session, sequences: Vec<u64>) -> Run
             .after_sequence()
             .is_some_and(|boundary| through > boundary)
         {
-            let _ = request.witness.wait().await;
+            // A handed-off request needs no receipt: its own echo in this window may be its proof.
+            request.witness.wait_departed().await;
         }
     }
     RuntimeStreamWindow {
@@ -71,6 +72,7 @@ pub(super) async fn stream_window(session: &Session, sequences: Vec<u64>) -> Run
                 turn_id: request.turn.clone(),
                 after_sequence: request.witness.after_sequence(),
                 written: request.witness.written(),
+                handed_off: request.witness.handed_off(),
             })
             .collect(),
     }
@@ -97,10 +99,12 @@ pub(super) fn evidence(session: &Session, send: &str, thread: &str, turn: &str) 
         || current.epoch != pending.context.epoch
         || current.binding_nonce != pending.context.binding_nonce
         || pending.settled.load(Ordering::Acquire) && !pending.refused.load(Ordering::Acquire)
-        || !pending.witness.written()
+        || !pending.witness.written() && !pending.witness.handed_off()
     {
         return false;
     }
+    // The reducer saw this request's exact own-session echo: that admits a handed-off prompt.
+    pending.witness.own_echo();
     pending.observed.store(true, Ordering::Release);
     if pending.outcome.borrow().is_none() {
         pending
@@ -395,6 +399,12 @@ pub(super) async fn run(
     let send = send_id.clone();
     #[cfg(debug_assertions)]
     let dispatched = std::time::Instant::now();
+    tokio::spawn(explain_cold_start(
+        svc.clone(),
+        session.clone(),
+        process.clone(),
+        pending.clone(),
+    ));
     tokio::spawn(async move {
         let result = await_reply(
             &owner, &runtime, &process, &pending, &operation, &plan, guard,
@@ -518,6 +528,12 @@ async fn await_reply(
         }
     };
     pending.witness.wait().await?;
+    if completes_with_events(session) && pending.observed.load(Ordering::Acquire) {
+        // Exact own-session evidence already accepted this turn; its late reply is a no-op.
+        if let Some(Ok(result)) = pending.outcome.borrow().clone() {
+            return Ok(result);
+        }
+    }
     log::debug!(
         "[delivery-stage] tab={} send_id={} stage=provider_reply method={} elapsed_ms={}",
         pending.context.tab_id,
@@ -594,6 +610,97 @@ async fn await_reply(
     }
     subscriber::publish_events(svc, session, pending.context.epoch, events, now()).await?;
     Ok(result)
+}
+
+/// Explains a cold launch's first prompt while it is handed off without evidence; the admission
+/// bound stays the only failure deadline.
+async fn explain_cold_start(
+    svc: ServiceContext,
+    session: Arc<Session>,
+    process: Arc<Process>,
+    pending: Arc<PendingTurn>,
+) {
+    use rpc::admission::{cold_start_notice, Admission, ColdStartNotice};
+    let mut admission = pending.witness.admission();
+    let mut cancelled = pending.cancelled.subscribe();
+    let mut shown = false;
+    loop {
+        let current = admission.borrow_and_update().clone();
+        match cold_start_notice(&current, process.client.warm(), shown) {
+            ColdStartNotice::Show => {
+                if publish_cold_start(&svc, &session, &pending, true)
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                shown = true;
+            }
+            ColdStartNotice::Clear => {
+                let _ = publish_cold_start(&svc, &session, &pending, false).await;
+                return;
+            }
+            ColdStartNotice::Keep => {
+                if matches!(current, Admission::Written | Admission::Failed(_)) {
+                    return;
+                }
+            }
+        }
+        tokio::select! {
+            changed = admission.changed() => if changed.is_err() { return; },
+            _ = cancelled.changed() => {
+                if shown {
+                    let _ = publish_cold_start(&svc, &session, &pending, false).await;
+                }
+                return;
+            }
+        }
+    }
+}
+
+fn cold_start_text(agent: &str) -> String {
+    format!("{agent} is starting its first session…")
+}
+
+async fn publish_cold_start(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    pending: &PendingTurn,
+    show: bool,
+) -> Result<(), RuntimeFailure> {
+    validate(svc, session, &pending.context)?;
+    let thread_id = pending
+        .context
+        .thread_id
+        .clone()
+        .ok_or(RuntimeFailure::Superseded)?;
+    let agent = session
+        .adapter
+        .lock()
+        .clone()
+        .ok_or(RuntimeFailure::Superseded)?
+        .display_name()
+        .to_string();
+    subscriber::publish_events(
+        svc,
+        session,
+        pending.context.epoch,
+        vec![AgentRuntimeEvent::ChatItem {
+            item: codeterm_types::agent::chat_types::ChatMsg {
+                id: format!("{thread_id}:cold-start:{}", pending.send_id),
+                kind: "status".into(),
+                content: if show {
+                    cold_start_text(&agent)
+                } else {
+                    String::new()
+                },
+                ..Default::default()
+            },
+            thread_id,
+        }],
+        now(),
+    )
+    .await
 }
 
 async fn wait_for_completion(

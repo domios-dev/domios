@@ -606,6 +606,10 @@ pub(super) fn create_router_with_preview_admission(
         .route("/api/account/backend", get(super::account_routes::backend))
         .route("/api/account/login", post(super::account_routes::login))
         .route(
+            "/api/account/login/{id}",
+            get(super::account_routes::login_details),
+        )
+        .route(
             "/api/account/login/{id}/cancel",
             post(super::account_routes::cancel_login),
         )

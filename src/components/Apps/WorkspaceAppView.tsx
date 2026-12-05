@@ -7,6 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { AppRuntimeNeededCard, useAppRuntimeInstall } from "./AppRuntimeNeededCard";
 import {
   ArrowDownLeft,
   Check,
@@ -16,6 +17,7 @@ import {
   Minus,
   PanelRight,
   PictureInPicture2,
+  RotateCw,
   X,
 } from "lucide-react";
 import {
@@ -326,6 +328,8 @@ export function WorkspaceAppView({
   pendingReadyRef.current = handlePendingReady;
   activeReadyRef.current = handleActiveReady;
 
+  // A backend waiting for Node.js shows one calm card in the window instead of a frame that cannot load.
+  const runtimeGate = useAppRuntimeInstall(app.app_id, app.backend_runtime, remotePeerId);
   const healthIndicator = resolveFrameHealthIndicator({
     appTitle: app.title,
     failedReload,
@@ -651,6 +655,20 @@ export function WorkspaceAppView({
         )}
 
         <div className="workspace-app-header-right">
+          {!isSurface && (
+            <button
+              type="button"
+              data-testid="workspace-app-refresh-btn"
+              className="workspace-app-ico-btn"
+              aria-label={`Refresh ${app.title}`}
+              title="Refresh"
+              disabled={busyAction === "reload"}
+              data-busy={busyAction === "reload" || undefined}
+              onClick={() => { closeAllMenus(); void handleReload(); }}
+            >
+              <RotateCw size={14} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          )}
           {canAreaAsk && (
             <>
               <WorkspaceAppAskButton
@@ -877,7 +895,12 @@ export function WorkspaceAppView({
       )}
 
       <div ref={bodyWrapRef} className="workspace-app-iframe-wrap">
-        {isSurface ? (
+        {runtimeGate.view && runtimeGate.requirement ? (
+          <div className="workspace-app-runtime-gate" data-testid="workspace-app-runtime-gate">
+            <AppRuntimeNeededCard appTitle={app.title} appIcon={app.icon} requirement={runtimeGate.requirement} view={runtimeGate.view}
+              onInstall={runtimeGate.install} onRecheck={runtimeGate.recheck} />
+          </div>
+        ) : isSurface ? (
           <WorkspaceAppNativeSurfaceBody
             app={app}
             peerId={remotePeerId}

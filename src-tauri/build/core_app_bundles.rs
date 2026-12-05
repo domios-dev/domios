@@ -13,17 +13,42 @@ const SKIP_NAMES: &[&str] = &[
     ".DS_Store",
     "Thumbs.db",
     "desktop.ini",
-    "node_modules",
     "target",
-    "src",
     "__tests__",
 ];
 
 pub fn generate_core_app_bundles(manifest_dir: &Path) {
-    let apps_root = manifest_dir
+    let repo_root = manifest_dir
         .parent()
-        .expect("CARGO_MANIFEST_DIR has no parent")
-        .join("apps");
+        .expect("CARGO_MANIFEST_DIR has no parent");
+    let apps_root = repo_root.join("apps");
+    let catalog_path = repo_root.join("core-apps.json");
+    let catalog: serde_json::Value =
+        serde_json::from_slice(&fs::read(&catalog_path).expect("read core-apps.json"))
+            .expect("parse core-apps.json");
+    let declared: Vec<String> = ["apps", "studios"]
+        .iter()
+        .flat_map(|key| {
+            catalog[*key]
+                .as_array()
+                .expect("core app catalog array")
+                .iter()
+                .map(|slug| {
+                    let slug = slug.as_str().expect("core app catalog slug");
+                    assert!(is_valid_slug(slug), "invalid core app slug {slug:?}");
+                    slug.to_string()
+                })
+        })
+        .collect();
+    let mut declared_sorted = declared.clone();
+    declared_sorted.sort();
+    declared_sorted.dedup();
+    assert_eq!(
+        declared.len(),
+        declared_sorted.len(),
+        "duplicate core app in catalog"
+    );
+    println!("cargo:rerun-if-changed={}", catalog_path.display());
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR not set"));
     let embed_root = out_dir.join("bundled_core_apps");
@@ -86,7 +111,53 @@ pub fn generate_core_app_bundles(manifest_dir: &Path) {
         }
     }
 
+    for slug in catalog["studios"].as_array().expect("studios array") {
+        let slug = slug.as_str().expect("studio slug");
+        let source = repo_root.join("apps-src").join(slug);
+        let payload = source.join("core-dist");
+        let manifest = source.join(MANIFEST_FILE);
+        let source_manifest = fs::read(&manifest).expect("read studio manifest");
+        let value: serde_json::Value =
+            serde_json::from_slice(&source_manifest).expect("parse studio manifest");
+        assert_eq!(
+            value["slug"].as_str(),
+            Some(slug),
+            "studio manifest slug mismatch"
+        );
+        assert_eq!(
+            fs::read(payload.join(MANIFEST_FILE))
+                .expect("missing studio payload; run npm run build:core-apps"),
+            source_manifest,
+            "stale studio manifest; run npm run build:core-apps"
+        );
+        assert!(
+            payload.join("index.html").is_file() && payload.join("dist/server/index.mjs").is_file(),
+            "missing studio runtime; run npm run build:core-apps"
+        );
+        let mut files = Vec::new();
+        collect_files(&payload, &payload, &mut files);
+        files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        entries.push((slug.to_string(), hash_collected_files(&files)));
+        let dst_root = embed_root.join(slug);
+        for (rel_path, abs_path) in &files {
+            let dst = dst_root.join(rel_path);
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent).expect("mkdir studio asset parent");
+            }
+            fs::copy(abs_path, &dst)
+                .unwrap_or_else(|e| panic!("copy studio asset {}: {e}", abs_path.display()));
+            println!("cargo:rerun-if-changed={}", abs_path.display());
+        }
+        println!("cargo:rerun-if-changed={}", manifest.display());
+        println!("cargo:rerun-if-changed={}", payload.display());
+    }
+
     entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let embedded: Vec<_> = entries.iter().map(|(slug, _)| slug.clone()).collect();
+    assert_eq!(
+        embedded, declared_sorted,
+        "embedded core apps differ from core-apps.json"
+    );
     write_table(&out_dir, &entries);
     println!("cargo:rerun-if-changed={}", apps_root.display());
 }

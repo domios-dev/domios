@@ -32,6 +32,9 @@ export interface AppEmbedSpec {
 export interface AppForkProvenance {
   slug: string;
   revision: number;
+  version?: string | null;
+  /** Set by the daemon when the bundled app moved past the version this fork recorded. */
+  upstream_updated?: boolean;
 }
 
 export interface AppImportProvenance {
@@ -233,13 +236,26 @@ export interface AppBackendSpec {
   startup_timeout_ms?: number | null;
 }
 
-export type AppBackendStatus = "starting" | "running" | "exited" | "failed";
+/** `needs_runtime`: the backend cannot start until a system runtime (Node.js) is installed; see `requirement`. */
+export type AppBackendStatus = "starting" | "running" | "exited" | "failed" | "needs_runtime";
+
+/** What a backend needs from the system before it can start. */
+export interface AppRuntimeRequirement {
+  runtime: "node";
+  /** The floor, e.g. "22.14.0". */
+  min_version: string;
+  /** The version found when it is too old; null when the runtime is missing. */
+  found_version?: string | null;
+  /** False when this platform has no automatic install path: only the manual route is offered. */
+  install_supported: boolean;
+}
 
 export interface AppBackendRuntimeInfo {
   status: AppBackendStatus;
   port?: number | null;
   exit_code?: number | null;
   error?: string | null;
+  requirement?: AppRuntimeRequirement | null;
 }
 
 export interface SavedWorkspaceApp {
@@ -555,6 +571,8 @@ export interface WorkspaceAppsClient {
   focus?(appId: string): Promise<WorkspaceAppPlacementEvent>;
   close(appId: string): Promise<void>;
   deleteSaved(slug: string): Promise<void>;
+  fork?(slug: string): Promise<unknown>;
+  unfork?(slug: string): Promise<SavedWorkspaceApp>;
   exportDomapp?(slug: string): Promise<{ blob: Blob; filename: string }>;
   previewDomappImport?(
     file: File | Blob,

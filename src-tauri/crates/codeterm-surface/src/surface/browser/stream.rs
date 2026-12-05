@@ -56,6 +56,7 @@ pub async fn connect(
     let mut notices = runtime.shared.subscribe_notices();
     let mut host_notices = runtime.host.notices();
     let mut frames = runtime.host.subscribe_screencast();
+    let mut recheck = runtime.runtime_recheck.subscribe();
     let latest = runtime.host.latest_frame();
     Box::pin(async_stream::stream! {
         let _lease = lease;
@@ -68,19 +69,36 @@ pub async fn connect(
         if let Some(frame) = latest {
             yield SurfaceEvent::Frame(frame);
         }
-        let ensure = runtime.ensure_page();
-        tokio::pin!(ensure);
+        let mut ensure = Box::pin(runtime.ensure_page());
         let mut ensured = false;
+        let mut recheck_pending = false;
         loop {
             let next = tokio::select! {
                 result = &mut ensure, if !ensured => {
                     ensured = true;
                     match result {
                         Ok(_) => continue,
-                        Err(error) => Some(SurfaceEvent::Notice(SurfaceNotice::error(format!(
+                        Err(_) if recheck_pending && runtime.shared.state().needs_browser.is_some() => {
+                            recheck_pending = false;
+                            ensure.set(runtime.ensure_page());
+                            ensured = false;
+                            continue;
+                        },
+                        Err(error) if runtime.shared.state().needs_browser.is_none() => Some(SurfaceEvent::Notice(SurfaceNotice::error(format!(
                             "the browser could not start: {error}"
                         )))),
+                        Err(_) => continue,
                     }
+                },
+                changed = recheck.changed() => {
+                    if changed.is_err() { break; }
+                    recheck_pending = true;
+                    if ensured && runtime.shared.state().needs_browser.is_some() {
+                        ensure.set(runtime.ensure_page());
+                        ensured = false;
+                        recheck_pending = false;
+                    }
+                    continue;
                 },
                 changed = state.changed() => match changed {
                     Ok(()) => {

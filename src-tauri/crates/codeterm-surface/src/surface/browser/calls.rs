@@ -101,6 +101,10 @@ impl BrowserRuntime {
         args: Value,
     ) -> Result<SurfaceCallOutcome, String> {
         let value = match method {
+            "runtime.recheck" => {
+                self.runtime_recheck.send_replace(());
+                Value::Null
+            }
             "resize" => {
                 let size: ResizeArgs = parse(method, args)?;
                 let _guard = self.action_gate.lock().await;

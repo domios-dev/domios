@@ -245,6 +245,8 @@ pub struct UserSendStore {
     queue_events: OnceLock<Arc<dyn crate::ports::host::UiEvents>>,
     #[cfg(test)]
     persistence_boundary: Mutex<Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    sealed: AtomicBool,
 }
 
 impl UserSendStore {
@@ -258,7 +260,19 @@ impl UserSendStore {
             queue_events: OnceLock::new(),
             #[cfg(test)]
             persistence_boundary: Mutex::new(None),
+            #[cfg(any(test, feature = "test-support"))]
+            sealed: AtomicBool::new(false),
         })
+    }
+
+    /// Fixture teardown: no operation loads a tab again, and every write already under a
+    /// tab's lock finishes before this returns, so the data directory can be removed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn seal_for_test(&self, deadline: std::time::Duration) -> bool {
+        self.sealed.store(true, Ordering::Release);
+        let tabs: Vec<_> = self.tabs.lock().values().cloned().collect();
+        tabs.iter()
+            .all(|tab| tab.data.try_lock_for(deadline).is_some())
     }
 
     pub(crate) fn tab(&self, tab_id: &str) -> Arc<UserTab> {

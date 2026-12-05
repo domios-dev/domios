@@ -135,4 +135,79 @@ mod tests {
             "embedded canvas index.html points at unbuilt /src/main.tsx"
         );
     }
+    #[test]
+    fn embedded_core_apps_match_catalog_and_studios_have_runtime_payloads() {
+        install();
+        let catalog: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../core-apps.json"
+        )))
+        .unwrap();
+        let mut declared: Vec<_> = ["apps", "studios"]
+            .iter()
+            .flat_map(|key| catalog[*key].as_array().unwrap())
+            .map(|slug| slug.as_str().unwrap())
+            .collect();
+        declared.sort();
+        let actual: Vec<_> = CORE_APP_HASHES.iter().map(|(slug, _)| *slug).collect();
+        assert_eq!(actual, declared);
+        for slug in ["audio-studio", "video-studio"] {
+            let app = CORE_APP_FILES
+                .dirs()
+                .find(|dir| dir.path().file_name().and_then(|s| s.to_str()) == Some(slug))
+                .unwrap();
+            let mut paths = Vec::new();
+            collect_embedded_paths(app, "", &mut paths);
+            let descriptor =
+                codeterm_service_core::service::workspace_apps::core_apps::find_descriptor_by_slug(
+                    slug,
+                )
+                .unwrap();
+            let backend = descriptor.backend.unwrap();
+            assert_eq!(backend.command, "node");
+            assert_eq!(backend.args, ["dist/server/index.mjs"]);
+            let index = app
+                .files()
+                .find(|file| file.path().file_name().and_then(|s| s.to_str()) == Some("index.html"))
+                .unwrap();
+            if index
+                .contents()
+                .windows(b"codeterm-core-app-compile-stub".len())
+                .any(|part| part == b"codeterm-core-app-compile-stub")
+            {
+                continue;
+            }
+            for required in [
+                "index.html",
+                "domios-app.json",
+                "SKILL.md",
+                "dist/server/index.mjs",
+                "node_modules/playwright-core/package.json",
+            ] {
+                assert!(
+                    paths.iter().any(|path| path == required),
+                    "{slug} missing {required}"
+                );
+            }
+            if slug == "video-studio" {
+                for required in [
+                    "docs/TIMELINE-FORMAT.md",
+                    "dist/starters/overlays/clean-bottom-caption/overlay.html",
+                    "dist/starters/overlays/karaoke-word-highlight/overlay.html",
+                    "dist/starters/overlays/title-lower-third/overlay.html",
+                ] {
+                    assert!(
+                        paths.iter().any(|path| path == required),
+                        "{slug} missing {required}"
+                    );
+                }
+            }
+            assert!(
+                paths.iter().all(|path| !path.ends_with(".map")
+                    && !path.contains(".test.")
+                    && !path.contains(".spec.")),
+                "{slug} contains a test or source map"
+            );
+        }
+    }
 }

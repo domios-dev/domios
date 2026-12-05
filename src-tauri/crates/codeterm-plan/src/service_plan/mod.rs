@@ -302,6 +302,12 @@ impl PlanStore {
         Self::open(path).expect("open test PlanStore database")
     }
 
+    /// Lets a fixture remove its data directory on Windows while store clones survive.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn release_database_files_for_test(&self) -> Result<(), PlanError> {
+        self.database.release_files()
+    }
+
     /// Reads the plan index from SQL columns and the specs; no plan row is parsed.
     pub fn open(database_path: PathBuf) -> Result<Self, PlanError> {
         let database = Arc::new(store_db::PlanDatabase::open(database_path)?);

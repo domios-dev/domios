@@ -44,6 +44,7 @@ import { SurfacePreviewPaused } from "./SurfacePreviewPaused";
 import { SURFACE_METHOD, type SurfaceStreamTransport } from "./surfaceStreamTransport";
 import { SurfaceToolbar } from "./SurfaceToolbar";
 import { useSurfaceStream } from "./useSurfaceStream";
+import { BrowserNeededCard, useBrowserInstall } from "./BrowserNeededCard";
 
 export interface StreamSurfaceViewProps {
   visible?: boolean;
@@ -54,6 +55,8 @@ export interface StreamSurfaceViewProps {
   ownerName?: string | null;
   /** Shares Take control with the sidebar tether and drives the flow line. */
   surfaceTabId?: string;
+  /** The machine that owns this browser, for its install and choice routes; absent = this machine. */
+  peerId?: string | null;
   decode?: FrameDecoder;
   /** Opens the page in the user's own browser; the desktop host routes it through `open_url`. */
   openExternal?(url: string): void;
@@ -82,7 +85,7 @@ const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable='true']";
 
 type ProfilesResult = import("../../../gen/ProfilesResult").ProfilesResult;
 
-export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTitle, initialState, ownerName, surfaceTabId, decode, openExternal = openInNewTab, clipboard, onStateChange }: StreamSurfaceViewProps) {
+export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTitle, initialState, ownerName, surfaceTabId, peerId, decode, openExternal = openInNewTab, clipboard, onStateChange }: StreamSurfaceViewProps) {
   const [interactive, setInteractive] = useState(false);
   useEffect(() => {
     if (!surfaceTabId) return;
@@ -90,6 +93,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
     return () => surfaceControlStore.set(surfaceTabId, false);
   }, [surfaceTabId, interactive]);
   const stream = useSurfaceStream(transport, initialState, visible, interactive, () => setInteractive(false));
+  const browserGate = useBrowserInstall(stream.state.needsBrowser ?? null, peerId);
   const { notice, setNotice } = stream;
   const state = withOwner(stream.state, ownerName);
   const onStateChangeRef = useRef(onStateChange);
@@ -385,7 +389,12 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
       {(stream.unavailable || inputFailure) && (
         <p role="alert">{stream.unavailable?.text ?? `${inputFailure}. Interact again to retry; the failed action will not be replayed.`}</p>
       )}
-      <StreamCanvas
+      {browserGate.view && browserGate.needs ? (
+        <div className="ct-surface-runtime-gate" data-testid="browser-runtime-gate">
+          <BrowserNeededCard needs={browserGate.needs} view={browserGate.view} onInstall={browserGate.install}
+            onRecheck={browserGate.recheck} onUseAutomatic={browserGate.useAutomatic} onCancel={browserGate.cancel} />
+        </div>
+      ) : <StreamCanvas
         visible={visible}
         label={label}
         pageTitle={state.title}
@@ -441,7 +450,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
             onError={(message) => report("Voice note", new Error(message))}
           />
         )}
-      </StreamCanvas>
+      </StreamCanvas>}
       {naming && (
         <TextPromptDialog
           title="New profile"

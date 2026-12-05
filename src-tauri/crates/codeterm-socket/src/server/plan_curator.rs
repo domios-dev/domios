@@ -2,6 +2,37 @@ use super::*;
 use codeterm_orchestration::traits::{CuratorAuthorityExt, CuratorExt, CuratorManualExt};
 use codeterm_service_core::service::AuthenticatedPlanCaller;
 
+pub(super) fn dispatch_finish(
+    params: &Option<serde_json::Value>,
+    svc: &ServiceState,
+) -> Result<(serde_json::Value, Option<super::PostResponseAction>), JsonRpcError> {
+    let body = params
+        .as_ref()
+        .ok_or_else(|| error("params required".into()))?;
+    let caller = AuthenticatedPlanCaller {
+        tab_id: body["caller_tab_id"].as_str().map(str::to_string),
+        session_id: body["session_id"].as_str().map(str::to_string),
+        binding_nonce: body["session_binding_nonce"].as_str().map(str::to_string),
+    };
+    let now = svc.curator_now().map_err(error)?;
+    let note = get_string_param(params, "note")?;
+    let seconds = body["next_secs"]
+        .as_u64()
+        .ok_or_else(|| error("next_secs required".into()))?;
+    let (round, pending) = svc
+        .curator_finish_prepare(&caller, &note, seconds, now)
+        .map_err(error)?;
+    let after = pending.map(|(plan, tab, close)| {
+        let service = svc.clone();
+        Box::new(move || {
+            if let Err(error) = service.curator_finish_close(&plan, &tab, close) {
+                log::error!("[curator] after-response close {tab}: {error}");
+            }
+        }) as super::PostResponseAction
+    });
+    Ok((serde_json::json!(round), after))
+}
+
 pub(super) fn dispatch(
     method: &str,
     params: &Option<serde_json::Value>,

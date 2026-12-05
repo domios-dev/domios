@@ -29,7 +29,9 @@ it("draws a separate inert preview without duplicating live row identities", asy
   const root = createRoot(host);
   try {
     await act(async () => root.render(<SidebarDragPreview />));
-    const preview = host.querySelector('[aria-hidden="true"]');
+    // The overlay is always portaled to document.body, outside the render host.
+    expect(host.querySelector('[aria-hidden="true"]')).toBeNull();
+    const preview = document.body.querySelector('[aria-hidden="true"]');
     expect(preview?.textContent).toBe("OwnerBrowser");
     expect(preview?.hasAttribute("inert")).toBe(true);
     expect(preview?.querySelector("[id], [data-dnd-id], [data-dnd-group]")).toBeNull();

@@ -5,7 +5,7 @@ use std::time::Duration;
 use codeterm_client_shell::app_runtime::Runtime;
 
 const MAX_REGION_SIDE_CSS: f64 = 8192.0;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 const MAX_CAPTURE_PNG_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CROPPED_PNG_BYTES: usize = 8 * 1024 * 1024;
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);

@@ -308,6 +308,7 @@ export function StatusLineModelPicker({
           harnessName={pickerHarnessName(descriptor, runtimeIdentity)}
           key={descriptor.id}
           descriptor={descriptor}
+          sessionScopedModels={configModel}
           gate={gate}
           runtimeControls={runtimeControls}
           hostApprovals={hostApprovals}
@@ -350,6 +351,7 @@ function selectionReached(
 export function ModelPickerPopover({
   harnessName,
   descriptor,
+  sessionScopedModels = false,
   gate,
   triggerRef,
   currentModel,
@@ -372,6 +374,7 @@ export function ModelPickerPopover({
 }: {
   harnessName?: string;
   descriptor: ProviderDescriptor;
+  sessionScopedModels?: boolean;
   gate: Extract<ReturnType<typeof statusLineSwitchGate>, { interactive: true }>;
   triggerRef: RefObject<HTMLButtonElement | null>;
   currentModel: string | undefined;
@@ -407,6 +410,7 @@ export function ModelPickerPopover({
   const [confirming, setConfirming] = useState<PickerSelection | null>(null);
   const [restartFallback, setRestartFallback] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const refreshUnavailable = sessionScopedModels || descriptor.agent_runtime?.launchProfiles != null;
   const [error, setError] = useState<string | null>(failure?.busy ? null : failure?.message ?? null);
   const browseGroups = pickerModelGroups(descriptor, staged?.model, "", showAll || immediate, currentModel);
   const searchable = pickerNeedsSearch(descriptor) || browseGroups.length > 1;
@@ -553,9 +557,9 @@ export function ModelPickerPopover({
         <button
           type="button"
           className="ct-model-picker__refresh"
-          aria-label="Refresh models"
-          title="Refresh models"
-          disabled={refreshing}
+          aria-label={refreshUnavailable ? "Model refresh unavailable" : "Refresh models"}
+          title={refreshUnavailable ? "Model refresh is unavailable for session or profile choices." : "Refresh models"}
+          disabled={refreshing || refreshUnavailable}
           onClick={() => void refresh()}
         >
           <BusySpinner icon={RotateCw} size={13} spinning={refreshing} />

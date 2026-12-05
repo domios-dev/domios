@@ -17,12 +17,13 @@ use codeterm_service_core::{
         LaunchWorkspaceAppRequest, ListAppsFilter, OpenAppLinkRequest, OpenWorkspaceAppRequest,
         PostWorkspaceAppBody, RevealPathError, SaveWorkspaceAppRequest,
         SetWorkspaceAppOpenHandlesRequest, SubmitInspectResultRequest, UndockWorkspaceAppRequest,
-        UninstallWorkspaceAppRequest, UpdateInspectFrameRequest, UpdateWorkspaceAppStateBody,
-        WorkspaceAppError, WorkspaceAppSource, DOMAPP_MAX_UPLOAD_BODY_BYTES,
-        MAX_INSPECT_RESULT_BODY_BYTES,
+        UnforkWorkspaceAppRequest, UninstallWorkspaceAppRequest, UpdateInspectFrameRequest,
+        UpdateWorkspaceAppStateBody, WorkspaceAppError, WorkspaceAppSource,
+        DOMAPP_MAX_UPLOAD_BODY_BYTES, MAX_INSPECT_RESULT_BODY_BYTES,
     },
 };
 
+mod browser_runtime;
 mod domapp;
 pub(crate) mod root;
 use serde::{Deserialize, Serialize};
@@ -52,12 +53,31 @@ pub(crate) fn router() -> Router<AppState> {
         .route_layer(middleware::from_fn(local_owner_only));
 
     let owner_routes = Router::new()
+        .route("/api/browser/runtime", get(browser_runtime::get))
+        .route("/api/browser/runtime/choice", post(browser_runtime::choice))
+        .route(
+            "/api/browser/runtime/install",
+            post(browser_runtime::install),
+        )
+        .route(
+            "/api/browser/runtime/install/cancel",
+            post(browser_runtime::cancel),
+        )
+        .route(
+            "/api/browser/runtime/recheck",
+            post(browser_runtime::recheck),
+        )
+        .route(
+            "/api/apps/{app_id}/runtime/install",
+            post(install_app_runtime),
+        )
         .route(
             "/api/apps/root/previous",
             delete(root::delete_previous_apps_root),
         )
         .route("/api/apps/{app_id}/ask", post(ask_app))
         .route("/api/apps/{app_id}/bind", post(bind_app))
+        .route("/api/apps/unfork", post(unfork_app))
         .route("/api/apps/saved/{slug}", delete(delete_saved_app_by_slug))
         .route(
             "/api/apps/saved/{workspace_id}/{slug}",
@@ -114,6 +134,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/apps/{app_id}/inspect", get(inspect_app))
         .route("/api/apps/{app_id}/backend-logs", get(get_backend_logs))
         .route("/api/apps/{app_id}/reload", post(reload_app))
+        .route(
+            "/api/apps/{app_id}/runtime/recheck",
+            post(recheck_app_runtime),
+        )
         .route("/api/apps/{app_id}/dock", post(dock_app))
         .route("/api/apps/{app_id}/undock", post(undock_app))
         .route("/api/apps/{app_id}/focus", post(focus_app))
@@ -498,6 +522,17 @@ async fn fork_app(
     .await
 }
 
+async fn unfork_app(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Json(req): Json<UnforkWorkspaceAppRequest>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || svc.workspace_apps().unfork(&svc, tab_id.as_deref(), req)).await
+}
+
 async fn install_app(
     State(state): State<AppState>,
     Extension(caller): Extension<CallerIdentity>,
@@ -692,6 +727,42 @@ async fn get_backend_logs(
     run_blocking(move || {
         svc.workspace_apps()
             .backend_logs_for_caller(&svc, tab_id.as_deref(), &app_id, tail)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct InstallRuntimeBody {
+    runtime: String,
+}
+
+async fn install_app_runtime(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+    Json(body): Json<InstallRuntimeBody>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        svc.workspace_apps()
+            .install_runtime(&svc, tab_id.as_deref(), &app_id, &body.runtime)
+    })
+    .await
+}
+
+async fn recheck_app_runtime(
+    State(state): State<AppState>,
+    Extension(caller): Extension<CallerIdentity>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+) -> RouteResult {
+    let tab_id = caller_tab_id(&caller, &headers)?;
+    let svc = state.svc.clone();
+    run_blocking(move || {
+        svc.workspace_apps()
+            .recheck_runtime(&svc, tab_id.as_deref(), &app_id)
     })
     .await
 }
@@ -979,7 +1050,8 @@ async fn serve_app_content(
     headers: HeaderMap,
     body: Body,
 ) -> AxumResponse {
-    let Some((source, backend_target)) = state.svc.workspace_apps().resolve_content_target(app_id)
+    let Some((source, backend_target, upstream)) =
+        state.svc.workspace_apps().resolve_content_target(app_id)
     else {
         return (
             StatusCode::NOT_FOUND,
@@ -990,6 +1062,28 @@ async fn serve_app_content(
         )
             .into_response();
     };
+    let core_backend = codeterm_service_core::service::workspace_apps::core_apps::core_backend_slug(
+        &source,
+        upstream.as_deref(),
+    );
+    if core_backend
+        == Some(
+            codeterm_service_core::service::workspace_apps::canvas_boards::storage::CANVAS_APP_SLUG,
+        )
+    {
+        if let Some(subpath) = rel_path
+            .as_deref()
+            .map(|p| p.trim_start_matches('/'))
+            .and_then(|p| p.strip_prefix("api/"))
+        {
+            let Some(scope) = state.svc.workspace_apps().resolve_content_scope(app_id) else {
+                return (StatusCode::NOT_FOUND, "App not found").into_response();
+            };
+            return codeterm_service_core::service::workspace_apps::canvas_boards::handle_app_api_request(
+                state.svc.clone(), scope, subpath, uri.query(), method, headers, body,
+            ).await;
+        }
+    }
     match source {
         WorkspaceAppSource::Dir { path, entry } => {
             if let Some(rel) = rel_path.as_deref().filter(|p| !p.is_empty()) {
@@ -1072,29 +1166,6 @@ async fn serve_app_content(
             app_server::serve_builtin_content(&id, rel_path.as_deref(), method)
         }
         WorkspaceAppSource::Core { slug, entry } => {
-            if slug == codeterm_service_core::service::workspace_apps::canvas_boards::storage::CANVAS_APP_SLUG
-            {
-                if let Some(subpath) = rel_path
-                    .as_deref()
-                    .map(|p| p.trim_start_matches('/'))
-                    .and_then(|p| p.strip_prefix("api/"))
-                {
-                    let Some(scope) = state.svc.workspace_apps().resolve_content_scope(app_id)
-                    else {
-                        return (StatusCode::NOT_FOUND, "App not found").into_response();
-                    };
-                    return codeterm_service_core::service::workspace_apps::canvas_boards::handle_app_api_request(
-                        state.svc.clone(),
-                        scope,
-                        subpath,
-                        uri.query(),
-                        method,
-                        headers,
-                        body,
-                    )
-                    .await;
-                }
-            }
             app_server::serve_core_content(&slug, &entry, rel_path.as_deref(), method)
         }
         WorkspaceAppSource::Surface { .. } => (

@@ -32,23 +32,28 @@ Shared Workers use `./build.sh fmt --paths <owned-files>` after declaring edit p
 - `build-essential`, `libwebkit2gtk-4.1-dev`, `libssl-dev`, `libgtk-3-dev`
 - Rust, Node.js, pnpm
 
-## Local Linux package
+## Local Windows and Linux packages
 
-Use the normal gateway entry for a local Debian package, including its frontend,
-CLI and embedded resources:
+Build unsigned local installers through the shared final component stage. On Windows,
+from Git Bash in the checkout, build NSIS with:
 
 ```bash
-cat > /tmp/codeterm-local-bundle.json <<'EOF'
-{"bundle":{"createUpdaterArtifacts":false}}
-EOF
-./build.sh release-bundle --bundles deb --config /tmp/codeterm-local-bundle.json --ci
+./build.sh release-bundle --bundles nsis --ci
 ```
 
-`release-bundle` forwards trailing Tauri flags, including config paths with spaces.
-This override produces a local installer without updater artifacts; public
-publishing keeps the signed release workflow. The package is written under
-`src-tauri/target/release/bundle/deb` unless the normal target policy selects
-another existing target root.
+On Linux, build a Debian package and AppImage together, or select `deb` alone:
+
+```bash
+./build.sh release-bundle --bundles deb,appimage --ci
+```
+
+The installers are under `src-tauri/target/release/bundle/` unless the target
+policy selects another root. `release-bundle` accepts `--bundles`, `--config`
+(with a JSON string or path), and `--ci` for these local packages; a config is
+applied to both compilation and bundling. Updater artifacts are disabled for
+local packages. CI signs public releases separately. Linux AppImage bundling
+sets `NO_STRIP` to preserve the staged component bytes; the release smoke checks
+the extracted manifest against both executables.
 
 Hosted Linux/Windows arm64 use `release-arm64-compile TAG SOURCE_SHA ARCHIVE` with
 an explicit `CARGO_BUILD_TARGET` and `CODETERM_USE_SCCACHE=0`. This operation builds
@@ -673,7 +678,7 @@ default toolchain.
 
 GitHub Actions jobs, hosted and self-hosted, normalize `SCCACHE_BASEDIRS` because
 each job owns one checkout. Linux and macOS release jobs relocate their physical
-clone to `/tmp/domios-ci/checkout` (`/private/tmp/domios-ci/checkout` on macOS),
+clone to `/tmp/domios-ci/checkout` (`~/Library/Caches/domios-ci/checkout` on macOS),
 retain the runner workspace as a symlink, and restore it in an always step.
 An exclusive owner receipt refuses concurrent jobs or abandoned storage; inspect
 the recorded run before recovering a failed restoration. Symlinks alone do not

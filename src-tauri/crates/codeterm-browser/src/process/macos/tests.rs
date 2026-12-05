@@ -4,6 +4,17 @@ use std::process::Stdio;
 const ID: &str = "5c1a3b9e-8f0d-4f8e-9f41-2b1c0e6d7a10";
 
 #[test]
+fn missing_before_workspace_launch_is_distinct_from_uncertain_launch() {
+    let before = BeginLaunchError::Before(SpawnFailure::ExecutableUnavailable("missing".into()))
+        .into_spawn_error();
+    assert!(before.executable_unavailable());
+    assert!(!before.process_may_be_running);
+    let uncertain = BeginLaunchError::Uncertain("callback unavailable".into()).into_spawn_error();
+    assert!(!uncertain.executable_unavailable());
+    assert!(uncertain.process_may_be_running);
+}
+
+#[test]
 fn browser_macos_endpoint_must_identify_the_launched_browser() {
     for info in [
         json!({}),

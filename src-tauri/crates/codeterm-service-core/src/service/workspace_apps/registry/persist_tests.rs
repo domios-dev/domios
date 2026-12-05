@@ -328,6 +328,7 @@ fn restored_plugin_app_reconciles_idempotently_and_deletes_on_uninstall() {
         let desc = PluginBundledAppDescriptor {
             plugin_id: "vault".into(),
             plugin_display_name: "Vault".into(),
+            plugin_version: "1.0.0".into(),
             slug: "vault".into(),
             title: "Vault".into(),
             description: "Plugin bundled vault".into(),
@@ -636,4 +637,59 @@ fn restore_deduplicates_persisted_live_transcript_singletons() {
     assert_eq!(persisted.len(), 1);
     assert_eq!(persisted[0].app_id, "app_lt_new");
     storage.shutdown().wait(DEADLINE).unwrap();
+}
+
+#[test]
+fn saved_fork_provenance_survives_open_and_restore() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    let storage_root = tmp.path().join("storage-root");
+    let (mux, _, _, _) = mux_with_tab_and_team(None);
+    let snapshot_mux = rebuild_mux_from_snapshot(&mux);
+    let (fixture, storage) = open_fixture_with_storage(mux, &data_dir, &storage_root);
+    let apps = fixture.service.workspace_apps();
+    let request = || OpenWorkspaceAppRequest {
+        scope: Some(AppScope::General),
+        title: Some("Canvas".into()),
+        description: Some("A board".into()),
+        icon: Some("layout".into()),
+        html: Some("<html>Canvas</html>".into()),
+        save: true,
+        slug: Some("canvas-shadow".into()),
+        ..Default::default()
+    };
+    let first = apps.open(&fixture.service, None, request(), 7686).unwrap();
+    apps.close(&fixture.service, None, &first.app_id).unwrap();
+    let apps_root = super::super::paths::AppsPaths::from_service(&fixture.service);
+    let manifest = super::super::store::global_saved_app_dir(apps_root.root(), "canvas-shadow")
+        .unwrap()
+        .join("domios-app.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    saved["forked_from"] = json!({"slug": "canvas", "revision": 2});
+    fs::write(&manifest, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let opened = apps.open(&fixture.service, None, request(), 7686).unwrap();
+    assert_eq!(opened.forked_from.as_ref().unwrap().slug, "canvas");
+    storage.desk().flush().wait(DEADLINE).unwrap();
+    storage.shutdown().wait(DEADLINE).unwrap();
+    drop(storage);
+    drop(fixture);
+
+    let (restored_fixture, restored_storage) =
+        open_fixture_with_storage(snapshot_mux, &data_dir, &storage_root);
+    let restored_apps = restored_fixture.service.workspace_apps();
+    assert_eq!(
+        restored_apps.restore_from_storage(&restored_fixture.service),
+        1
+    );
+    let snapshot = restored_apps
+        .list(&restored_fixture.service, &ListAppsFilter::default())
+        .unwrap();
+    let restored = snapshot
+        .active
+        .iter()
+        .find(|app| app.app_id == opened.app_id)
+        .unwrap();
+    assert_eq!(restored.forked_from.as_ref().unwrap().slug, "canvas");
+    restored_storage.shutdown().wait(DEADLINE).unwrap();
 }

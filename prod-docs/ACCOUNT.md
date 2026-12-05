@@ -155,6 +155,7 @@ Local callers only.
 |--------|------|------|-------------|
 | GET | `/api/account/status` | — | Account identity, effective provider and pending flag |
 | POST | `/api/account/login` | — | Start browser sign-in and return `202 {attempt_id}`; optional provider=google/facebook/email and mode=signin/signup query hints |
+| GET | `/api/account/login/{id}` | — | Return the pending attempt's `{attempt_id,url,browser_failed}` with no-store caching; returns 404 if the attempt is no longer pending |
 | POST | `/api/account/login/{id}/cancel` | — | Cancel the exact pending browser sign-in attempt without signing out |
 | POST | `/api/account/login/paste` | — | Start browserless sign-in; returns `{login_id,url}` with no-store caching |
 | GET | `/api/account/login/paste` | — | Return the pending browserless login ID and URL without starting another flow |
@@ -186,4 +187,4 @@ Browser sign-in progress and completion arrive through the `account-sign-in` eve
 
 An owner installation enrolls a new cloud machine through its authenticated creation channel. The cloud machine generates its own keys. A server-signed membership lets its local command socket report the account without a browser sign-in or a Firebase refresh credential. On that machine, `domios account status --json` includes `signed_in` and `installation_id`. Expired membership makes `signed_in` false. The original creation binding stays consumed across restarts.
 
-<!-- revision: 34 -->
+<!-- revision: 35 -->

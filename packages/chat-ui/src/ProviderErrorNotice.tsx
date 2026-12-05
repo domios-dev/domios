@@ -1,13 +1,17 @@
 import type { ProviderErrorRemediation } from "@codeterm/chat-core";
+import { SquareTerminal } from "lucide-react";
 import { Button } from "./Button";
 import { CodeBlock } from "./CodeBlock";
 
 export function ProviderErrorNotice({
   remediation,
   onRetry,
+  onRunCommand,
 }: {
   remediation: ProviderErrorRemediation;
   onRetry?: () => void;
+  /** Runs a fix in a new terminal the person watches; without it the commands are copy-only. */
+  onRunCommand?: (command: string) => void;
 }) {
   return (
     <section
@@ -33,10 +37,19 @@ export function ProviderErrorNotice({
         <div className="flex w-full min-w-0 flex-col gap-2">
           {remediation.commands.map((entry) => (
             <div key={entry.command} className="flex w-full min-w-0 flex-col gap-1">
-              {entry.label && (
-                <span className="text-xs" style={{ color: "var(--ct-muted-fg)" }}>
-                  {entry.label}
-                </span>
+              {(entry.label || onRunCommand) && (
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="min-w-0 text-xs" style={{ color: "var(--ct-muted-fg)" }}>
+                    {entry.label}
+                  </span>
+                  {onRunCommand && (
+                    <Button variant="outline" size="compact" data-testid="provider-error-run" className="shrink-0 gap-1.5"
+                      aria-label={`Run in terminal: ${entry.command}`} onClick={() => onRunCommand(entry.command)}>
+                      <SquareTerminal size={13} aria-hidden="true" />
+                      Run in terminal
+                    </Button>
+                  )}
+                </div>
               )}
               <div role="region" aria-label={entry.label ? `Command: ${entry.label}` : "Command"} className="w-full min-w-0">
                 <CodeBlock text={entry.command} language="bash" wrapLines />

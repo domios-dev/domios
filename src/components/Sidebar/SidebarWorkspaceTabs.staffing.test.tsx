@@ -43,7 +43,8 @@ test("team menu enables staffing only for a Team with a manager", async () => {
   await act(async () => chevron?.click());
   assert(chevron?.getAttribute("aria-expanded") === "false", "bottom handle click collapses Team");
   assert(chevron?.querySelector(".sidebar-team-disclosure-label")?.textContent?.trim() === "Show", "collapsed Team exposes the hover Show label");
-  assert(chevron?.querySelector(".sidebar-team-disclosure-count")?.textContent?.trim() === "1 tab", "collapsed Team shows its tab count beside the centered handle");
+  assert(!chevron?.querySelector(".sidebar-team-disclosure-count"), "collapsed Team shows only its handle, no tab count beside it");
+  assert(chevron?.getAttribute("aria-label")?.includes("1 tab") === true, "collapsed Team names its tab count to assistive technology");
   await act(async () => chevron?.click());
   assert(chevron?.getAttribute("aria-expanded") === "true", "bottom handle click expands Team");
   const outsideFocus = document.createElement("button");

@@ -175,6 +175,7 @@ impl WorkspaceAppsRegistry {
                         if let Some(entry) = guard.active.get_mut(id) {
                             entry.instance.backend_runtime = Some(AppBackendRuntimeInfo {
                                 status: AppBackendStatus::Failed,
+                                requirement: None,
                                 port: None,
                                 exit_code: None,
                                 error: Some(err.to_string()),
@@ -276,7 +277,7 @@ impl WorkspaceAppsRegistry {
                     return Err(WorkspaceAppError::AppBundledWithTeam {
                         bundled_by_team: owner_team.to_string(),
                         message: format!(
-                            "App '{slug}' is bundled with a team and is read-only; fork it first with `domios app fork {slug}`."
+                            "App '{slug}' is bundled with a team and is read-only; save your changes under a new slug."
                         ),
                     });
                 }
@@ -618,7 +619,7 @@ impl WorkspaceAppsRegistry {
                     return Err(WorkspaceAppError::AppBundledWithTeam {
                         bundled_by_team: owner_team.to_string(),
                         message: format!(
-                            "App '{slug}' is bundled with a team and is read-only; fork it first with `domios app fork {slug}`."
+                            "App '{slug}' is bundled with a team and is read-only; save your changes under a new slug."
                         ),
                     });
                 }

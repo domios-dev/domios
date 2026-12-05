@@ -101,18 +101,12 @@ pub(super) fn dispatch(
                     message: "Cron not initialized".into(),
                     data: None,
                 })?;
-            let jobs = svc
-                .cron_list(cron_state, ws_id)
+            svc.cron_list_json(cron_state, ws_id)
                 .map_err(|message| JsonRpcError {
                     code: -32603,
                     message,
                     data: None,
-                })?;
-            serde_json::to_value(&jobs).map_err(|e| JsonRpcError {
-                code: -32603,
-                message: e.to_string(),
-                data: None,
-            })
+                })
         }
 
         "cron.get" => {

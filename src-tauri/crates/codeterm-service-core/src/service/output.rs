@@ -983,6 +983,7 @@ impl ServiceContext {
                     );
                 }
                 let identity = codeterm_types::pty::PromptIdentity::new(prompt_kind, prompt);
+                let text_entry = self.live_prompt_text_entry(agent_type.as_deref(), screen_text);
                 let pending_prompt_changed = {
                     let mut mux = self.mux.write();
                     if let Some(tab) = mux.get_tab_mut(tab_id) {
@@ -990,6 +991,7 @@ impl ServiceContext {
                         let changed = previous_identity.as_ref() != Some(&identity);
                         tab.pending_prompt = Some(prompt.clone());
                         tab.pending_prompt_kind = Some(prompt_kind);
+                        super::prompt_answer::set_text_entry(tab, text_entry);
                         Some((changed, previous_identity))
                     } else {
                         None

@@ -232,9 +232,12 @@ function TabSubline({ role, generalAgent, local = false }: { role: string | null
   );
 }
 
+/** A machine handle such as `curator:pl_0i8g3c` is an internal id, not a description a person can read. */
+const MACHINE_HANDLE = /^[a-z][a-z0-9_-]*:[a-z0-9]+_[a-z0-9]+$/i;
+
 function TabDescriptionSubtitle({ description }: { description: string | null }) {
   const text = description?.trim() ?? "";
-  if (!text) return null;
+  if (!text || MACHINE_HANDLE.test(text)) return null;
   return (
     <span
       data-testid="tab-description-subtitle"
@@ -365,7 +368,7 @@ function TabItemInner({
     : backgroundLabel
       ? `Idle · ${backgroundLabel}`
       : labelledWorker ? null : description;
-  const rowText = tabRowText({ title: displayTitle, description: activityDescription, typeLabel: listedGeneral ? (remote ? machine ?? null : "General agent") : roleShield });
+  const rowText = tabRowText({ title: displayTitle, description: activityDescription && MACHINE_HANDLE.test(activityDescription.trim()) ? null : activityDescription, typeLabel: listedGeneral ? (remote ? machine ?? null : "General agent") : roleShield });
   const isSubTab =
     !anchorsTeam(tab) && (Boolean(tab.parent_tab_id) || (tab.depth ?? 0) > 0);
   const [editing, setEditing] = useState(false);

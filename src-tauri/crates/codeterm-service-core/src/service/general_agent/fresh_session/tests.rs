@@ -141,8 +141,9 @@ fn fresh_general_selection_preserves_main_aliases_binding_and_focus() {
 }
 
 #[test]
-fn sanctioned_general_session_survives_durable_snapshot_restore() {
+fn snapshot_restore_keeps_only_the_machine_general() {
     let (mut mux, _, request) = fixture();
+    let main = mux.resolve_tab_id(GENERAL_ALIAS).unwrap();
     let fresh = create_fresh_tab(
         &mut mux,
         &request.workspace_id,
@@ -151,17 +152,14 @@ fn sanctioned_general_session_survives_durable_snapshot_restore() {
         &SpawnAgentParams::default(),
     )
     .unwrap();
-    mux.get_tab_mut(&fresh).unwrap().cwd = Some("changed-working-directory".into());
     let mut restored = MultiplexerState::from_session_snapshot(&mux.to_session_snapshot());
     ensure_general_workspace(&mut restored, false);
+    assert_eq!(restored.resolve_tab_id(GENERAL_ALIAS), Some(main.clone()));
+    assert!(crate::service::general_agent::is_general_agent(
+        restored.get_tab(&main).unwrap()
+    ));
+    assert!(restored.get_tab(&fresh).is_none());
     assert!(crate::service::general_agent::confine_general_agent_kind(&mut restored).is_empty());
-    let tab = restored.get_tab(&fresh).unwrap();
-    assert!(crate::service::general_agent::is_general_agent(tab));
-    assert_eq!(
-        tab.provisioned_cwd.as_deref(),
-        super::super::general_dir().to_str()
-    );
-    assert_eq!(tab.cwd.as_deref(), Some("changed-working-directory"));
 }
 
 #[test]

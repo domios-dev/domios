@@ -199,10 +199,13 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
       const rightButtons = Array.from(
         host.querySelectorAll<HTMLButtonElement>(".workspace-app-header-right button"),
       ).map((btn) => btn.getAttribute("data-testid"));
-      expect(rightButtons[0]).toBe("workspace-app-ask-btn");
+      expect(rightButtons[0]).toBe("workspace-app-refresh-btn");
+      expect(rightButtons[1]).toBe("workspace-app-ask-btn");
+      expect(host.querySelector('[data-testid="workspace-app-refresh-btn"]')?.getAttribute("aria-label")).toBe(`Refresh ${app.title}`);
       expect(rightButtons[rightButtons.length - 1]).toBe("workspace-app-more-trigger");
       if (mode === "docked") {
         expect(rightButtons).toEqual([
+          "workspace-app-refresh-btn",
           "workspace-app-ask-btn",
           "workspace-app-float-btn",
           "workspace-app-hide-btn",
@@ -226,6 +229,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
         });
       } else if (mode === "floating") {
         expect(rightButtons).toEqual([
+          "workspace-app-refresh-btn",
           "workspace-app-ask-btn",
           "workspace-app-dock-btn",
           "workspace-app-full-btn",
@@ -241,6 +245,7 @@ describe("WorkspaceApp host chrome interactions & cross-app open-link focus", ()
         expect(host.querySelector(".workspace-app-header-agent [data-testid='workspace-app-bind-trigger']")).not.toBeNull();
       } else {
         expect(rightButtons).toEqual([
+          "workspace-app-refresh-btn",
           "workspace-app-ask-btn",
           "workspace-app-redock-btn",
           "workspace-app-more-trigger",

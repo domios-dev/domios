@@ -36,13 +36,14 @@ pub struct NamedPageResult {
 
 impl BrowserRuntimeFactory {
     pub async fn read_named_page(&self, read: NamedPageRead<'_>) -> NamedPageResult {
-        let browser = BrowserRuntime::new(
+        let mut browser = BrowserRuntime::new(
             BrowserHostConfig::under_data_dir(&self.data_dir),
             "Blueprint",
             "blueprint",
             self.swept.clone(),
             SurfaceResume::default(),
         );
+        browser.settings = Some(self.settings.clone());
         let mut outcome = "navigation_failed";
         let mut final_url = String::new();
         let mut captured_at = None;

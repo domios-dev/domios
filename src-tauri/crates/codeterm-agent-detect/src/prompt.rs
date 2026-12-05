@@ -81,6 +81,9 @@ pub struct PromptDetector {
     permission_request_instances: HashMap<String, PermissionRequestInstance>,
     next_permission_request_id: u64,
     cooldown_ms: u64,
+    /// Advances each time a live screen evaluation finds no prompt outside the
+    /// post-answer cooldown: proof a written answer took the prompt away.
+    absence_epochs: HashMap<String, u64>,
 }
 
 impl PromptDetector {
@@ -90,6 +93,7 @@ impl PromptDetector {
             permission_requests: HashMap::new(),
             permission_request_instances: HashMap::new(),
             next_permission_request_id: 0,
+            absence_epochs: HashMap::new(),
             cooldown_ms: 500,
         }
     }
@@ -358,7 +362,12 @@ impl PromptDetector {
     /// Remove state for a closed tab.
     pub fn remove_tab(&mut self, tab_id: &str) {
         self.states.remove(tab_id);
+        self.absence_epochs.remove(tab_id);
         self.forget_permission_request(tab_id);
+    }
+
+    pub fn prompt_absence_epoch(&self, tab_id: &str) -> u64 {
+        self.absence_epochs.get(tab_id).copied().unwrap_or(0)
     }
 
     fn transition_from_parsed(
@@ -366,6 +375,16 @@ impl PromptDetector {
         tab_id: &str,
         resolved: Option<ResolvedPrompt>,
     ) -> PromptDecision {
+        let screen_evidence = match self.states.get(tab_id) {
+            Some(TabPromptState::Active { hook_owned, .. }) => !hook_owned,
+            Some(TabPromptState::Cooldown { responded_at }) => {
+                responded_at.elapsed().as_millis() >= self.cooldown_ms as u128
+            }
+            _ => true,
+        };
+        if resolved.is_none() && screen_evidence {
+            *self.absence_epochs.entry(tab_id.to_string()).or_default() += 1;
+        }
         match self.states.get(tab_id) {
             Some(TabPromptState::Active {
                 prompt: existing,

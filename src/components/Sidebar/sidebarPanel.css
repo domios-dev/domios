@@ -769,3 +769,33 @@
 .sidebar-team-unit.sidebar-team-unit {
   --team-surface: color-mix(in srgb, var(--ct-bg) 91%, var(--ct-surface));
 }
+
+
+/* ===== Footer: the machine's own faculties read as live entries, not disabled ones ===== */
+.sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]) {
+  color: color-mix(in srgb, var(--ct-fg) 80%, transparent);
+}
+.sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]) > svg {
+  color: color-mix(in srgb, var(--ct-fg) 62%, transparent);
+}
+.sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]):hover > svg { color: var(--ct-fg); }
+
+/* The on/off switches speak the interface's type, and "on" is lit in the accent. */
+.sidebar-footer .ct-liquid-flip {
+  font-family: inherit;
+  font-size: 11px;
+}
+.sidebar-footer .ct-liquid-flip__word { padding: 0.15rem 0.5rem; }
+.sidebar-footer .ct-liquid-flip[aria-checked="true"] .ct-liquid-flip__chip {
+  background: color-mix(in srgb, var(--ct-accent) 22%, transparent);
+}
+.sidebar-footer .ct-liquid-flip[aria-checked="true"] .ct-liquid-flip__word[data-active="true"] {
+  color: color-mix(in srgb, var(--ct-accent) 70%, var(--ct-fg));
+}
+
+/* In a team card the tiles start on the member names' line, with a little air above. */
+.sidebar-general-tiles.sidebar-team-tiles { padding: 6px 12px 6px 9px; }
+.sidebar-general-tile { position: relative; }
+.sidebar-general-tile[aria-expanded="true"] { color: var(--ct-fg); background: color-mix(in srgb, var(--ct-fg) 7%, transparent); }
+.sidebar-general-tile[data-working="true"] .sidebar-general-tile__count { color: var(--ct-fg); }
+.sidebar-general-tile > .tab-attention-mark { position: absolute; top: 1px; right: 1px; }

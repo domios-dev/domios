@@ -399,9 +399,10 @@ async fn workspace_close_preview_relay_enforces_owner_origin_and_workspace_autho
     mux.get_tab_mut(&agent_tab).unwrap().title = "WorkerOne".into();
 
     let fixture = codeterm_neighbors_service::test_support::fixture(mux);
-    let storage =
+    let storage = fixture.adopt_storage(
         codeterm_storage::Storage::open(fixture.temp.path().join("storage"), Default::default())
-            .unwrap();
+            .unwrap(),
+    );
     let store = codeterm_sentinel_host::store::Store::with_storage(
         &storage,
         codeterm_service_core::cron::clock::MockClock::starting_at(1000),

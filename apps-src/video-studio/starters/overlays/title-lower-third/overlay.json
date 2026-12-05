@@ -1,0 +1,103 @@
+{
+  "schema": "video-studio.overlay/1",
+  "id": "title-lower-third",
+  "name": "Title & Lower Third",
+  "kind": "lower_third",
+  "entry": "overlay.html",
+  "params": [
+    {
+      "key": "title",
+      "label": "Title text",
+      "type": "text",
+      "default": "Scene Title",
+      "group": "Content"
+    },
+    {
+      "key": "subtitle",
+      "label": "Subtitle text",
+      "type": "text",
+      "default": "Location or Speaker",
+      "group": "Content"
+    },
+    {
+      "key": "font",
+      "label": "Font family",
+      "type": "font",
+      "default": "IBM Plex Sans",
+      "allowedFonts": ["Inter", "IBM Plex Sans", "JetBrains Mono", "Georgia", "system-ui"],
+      "group": "Typography"
+    },
+    {
+      "key": "fontSize",
+      "label": "Title size",
+      "type": "number",
+      "default": 42,
+      "min": 18,
+      "max": 108,
+      "step": 1,
+      "unit": "px",
+      "group": "Typography"
+    },
+    {
+      "key": "color",
+      "label": "Text color",
+      "type": "color",
+      "default": "#f8fafc",
+      "group": "Style"
+    },
+    {
+      "key": "accentColor",
+      "label": "Accent bar color",
+      "type": "color",
+      "default": "#38bdf8",
+      "group": "Style"
+    },
+    {
+      "key": "bgBox",
+      "label": "Card background",
+      "type": "bool",
+      "default": true,
+      "group": "Background"
+    },
+    {
+      "key": "bgOpacity",
+      "label": "Background opacity",
+      "type": "number",
+      "default": 0.84,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "group": "Background"
+    },
+    {
+      "key": "position",
+      "label": "Position",
+      "type": "position",
+      "default": "bottom-left",
+      "group": "Layout"
+    },
+    {
+      "key": "animation",
+      "label": "Entrance style",
+      "type": "enum",
+      "default": "slide",
+      "options": [
+        { "value": "slide", "label": "Slide in" },
+        { "value": "fade", "label": "Fade in" },
+        { "value": "none", "label": "Static" }
+      ],
+      "group": "Motion"
+    },
+    {
+      "key": "inDuration",
+      "label": "Entrance duration",
+      "type": "duration",
+      "default": 0.35,
+      "min": 0,
+      "max": 3,
+      "step": 0.05,
+      "unit": "s",
+      "group": "Motion"
+    }
+  ]
+}

@@ -39,6 +39,7 @@ export function HarnessPicker({ providers, providerId, modelId, effortId, curren
           <AgentIcon providerId={provider.id} className="harness-picker__glyph" />
           <span className="harness-picker__name">{provider.display_name}</span>
           {current && <span className="harness-picker__current">Current</span>}
+          {unavailable && <span className="harness-picker__current">Not installed</span>}
           {selected && !unavailable && <Check aria-hidden size={14} className="harness-picker__check" />}
         </button>
         {unavailable && onInstallProvider && <button type="button" className="harness-picker__install" disabled={disabled}
@@ -79,7 +80,7 @@ function HarnessDetail({ provider, modelId, effortId, currentModelId, disabled, 
     {efforts.length > 0 && onEffortChange && <div className="harness-picker__effort">
       <span className="harness-picker__label">Effort</span>
       <Segmented aria-label="Effort" value={effortId ?? null} onChange={onEffortChange}
-        options={efforts.map((effort) => ({ value: effort.id, label: `${effort.display_name.charAt(0).toUpperCase()}${effort.display_name.slice(1)}` }))} />
+        options={efforts.map((effort) => ({ value: effort.id, label: `${effort.display_name.charAt(0).toUpperCase()}${effort.display_name.slice(1)}`, disabled }))} />
     </div>}
   </div>;
 }

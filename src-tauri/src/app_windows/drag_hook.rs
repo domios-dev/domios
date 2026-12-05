@@ -1,10 +1,10 @@
 use codeterm_client_shell::app_runtime::{AppHandle, WebviewWindow};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    CLOSING_ALL_FOR_QUIT, DEFAULT_HEIGHT, DEFAULT_WIDTH, EVENT_APP_WINDOW_DRAG, MIN_HEIGHT,
-    MIN_WIDTH,
-};
+#[cfg(windows)]
+use super::{CLOSING_ALL_FOR_QUIT, DEFAULT_HEIGHT, DEFAULT_WIDTH, EVENT_APP_WINDOW_DRAG};
+#[cfg(any(windows, test))]
+use super::{MIN_HEIGHT, MIN_WIDTH};
 
 #[cfg(windows)]
 use std::sync::atomic::Ordering;
@@ -12,11 +12,17 @@ use std::sync::atomic::Ordering;
 use tauri::{Emitter, Manager};
 
 /// Style bits that Windows inspects for Aero Snap (edge half-screen snap + top maximize / Snap Bar).
+#[cfg(any(windows, test))]
 pub(crate) const AERO_SNAP_STYLE_MASK: u32 = 0x0004_0000 | 0x0001_0000;
+#[cfg(any(windows, test))]
 const SWP_NOSIZE_FLAG: u32 = 0x0001;
+#[cfg(any(windows, test))]
 const MAIN_WINDOW_AERO_SNAP_MARGIN_PX: i32 = 2;
+#[cfg(any(windows, test))]
 pub(crate) const DETACHED_HEADER_HEIGHT: f64 = 40.0;
+#[cfg(any(windows, test))]
 pub(crate) const VK_LBUTTON_CODE: i32 = 0x01;
+#[cfg(any(windows, test))]
 pub(crate) const VK_RBUTTON_CODE: i32 = 0x02;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
@@ -26,12 +32,14 @@ pub(crate) struct TearOffDragHandoff {
     pub(crate) grab_offset_y: f64,
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TearOffHandoffDecision {
     BeginNativeMove,
     Skip,
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TearOffHandoffCheckInput {
     pub(crate) primary_button_down: bool,
@@ -41,6 +49,7 @@ pub(crate) struct TearOffHandoffCheckInput {
     pub(crate) already_in_size_move: bool,
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn primary_mouse_button_vk(buttons_swapped: bool) -> i32 {
     if buttons_swapped {
         VK_RBUTTON_CODE
@@ -49,16 +58,19 @@ pub(crate) fn primary_mouse_button_vk(buttons_swapped: bool) -> i32 {
     }
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn is_async_key_down(key_state: i16) -> bool {
     (key_state as u16 & 0x8000) != 0
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn pack_screen_point_lparam(x: i32, y: i32) -> isize {
     let low = (x as i16 as u16) as usize;
     let high = ((y as i16 as u16) as usize) << 16;
     (high | low) as isize
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn compute_tear_off_window_origin_phys(
     cursor_phys: (i32, i32),
     window_size_phys: (i32, i32),
@@ -93,6 +105,7 @@ pub(crate) fn compute_tear_off_window_origin_phys(
     )
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn resolve_tear_off_handoff_action(
     input: TearOffHandoffCheckInput,
 ) -> TearOffHandoffDecision {
@@ -108,6 +121,7 @@ pub(crate) fn resolve_tear_off_handoff_action(
     }
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum DetachedAppWindowDragPhase {
@@ -116,6 +130,7 @@ pub(crate) enum DetachedAppWindowDragPhase {
     Cancel,
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub(crate) struct DetachedAppWindowDragPayload {
     pub(crate) app_id: String,
@@ -129,6 +144,7 @@ pub(crate) struct DetachedAppWindowDragPayload {
     pub(crate) main_visible: bool,
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DetachedDragProjectionInput {
     pub(crate) phase: DetachedAppWindowDragPhase,
@@ -140,6 +156,7 @@ pub(crate) struct DetachedDragProjectionInput {
     pub(crate) main_visible: bool,
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PhysicalRect {
     pub(crate) left: i32,
@@ -148,6 +165,7 @@ pub(crate) struct PhysicalRect {
     pub(crate) bottom: i32,
 }
 
+#[cfg(any(windows, test))]
 impl PhysicalRect {
     pub(crate) fn contains_with_margin(self, x: i32, y: i32, margin: i32) -> bool {
         if self.right <= self.left || self.bottom <= self.top {
@@ -160,6 +178,7 @@ impl PhysicalRect {
     }
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AeroSnapCheckInput {
     pub(crate) moving: bool,
@@ -169,6 +188,7 @@ pub(crate) struct AeroSnapCheckInput {
     pub(crate) main_visible: bool,
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AeroSnapStyleTransition {
     pub(crate) next_style: u32,
@@ -176,6 +196,7 @@ pub(crate) struct AeroSnapStyleTransition {
     pub(crate) changed: bool,
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn project_detached_drag_to_main_logical(
     app_id: &str,
     input: DetachedDragProjectionInput,
@@ -198,6 +219,7 @@ pub(crate) fn project_detached_drag_to_main_logical(
     }
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn resolve_detached_drag_end_phase(
     start_pos: Option<(i32, i32)>,
     last_moving_pos: Option<(i32, i32)>,
@@ -212,6 +234,7 @@ pub(crate) fn resolve_detached_drag_end_phase(
 }
 
 /// Decides which terminal drag phase (if any) must be emitted when a modal move loop exits.
+#[cfg(any(windows, test))]
 pub(crate) fn resolve_detached_exit_phase(
     emitted_move: bool,
     was_moving: bool,
@@ -233,6 +256,7 @@ pub(crate) fn resolve_detached_exit_phase(
     }
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn should_suppress_aero_snap(input: AeroSnapCheckInput) -> bool {
     if !input.moving || input.sizing || !input.main_visible {
         return false;
@@ -247,6 +271,7 @@ pub(crate) fn should_suppress_aero_snap(input: AeroSnapCheckInput) -> bool {
     )
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn compute_aero_snap_style_transition(
     current_style: u32,
     suppressed_mask: u32,
@@ -277,6 +302,7 @@ pub(crate) fn compute_aero_snap_style_transition(
     }
 }
 
+#[cfg(any(windows, test))]
 pub(crate) fn should_block_snap_window_pos_resize(
     suppress: bool,
     in_dpi_change: bool,
