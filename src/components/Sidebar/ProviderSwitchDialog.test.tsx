@@ -326,7 +326,7 @@ it("keeps matching early terminal evidence when another same-tab operation repor
     await act(async () => publishStatus({ ...acceptedStatus, operation_id: "other-operation", phase: "failed", error: "foreign failure" }));
     await act(async () => accept(acceptedStatus));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.querySelector('[role="status"]')?.textContent).not.toContain("foreign failure");
+    expect(document.querySelector('[role="status"]')?.textContent ?? "").not.toContain("foreign failure");
     expectCompletion();
     expect(readStatus).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); host.remove(); }
