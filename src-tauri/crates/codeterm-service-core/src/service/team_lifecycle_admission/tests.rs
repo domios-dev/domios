@@ -50,8 +50,28 @@ fn admission_rejects_missing_or_untrimmed_ids() {
     assert!(admissions.with_teams(&[], || ()).is_err());
     assert!(admissions.with_teams(&[""], || ()).is_err());
     assert!(admissions.with_teams(&[" team_a"], || ()).is_err());
-    assert_eq!(
-        admissions.with_teams(&["team_a", "team_a"], || 7),
-        Ok(7)
-    );
+    assert_eq!(admissions.with_teams(&["team_a", "team_a"], || 7), Ok(7));
+}
+
+#[test]
+fn app_root_epoch_rejects_intervening_admission_and_other_instances() {
+    let root = AppRootAdmission::default();
+    let initial = root.write(|write| write.epoch()).unwrap();
+    root.read(|| ()).unwrap();
+    assert!(!root.write(|write| write.unchanged_since(&initial)).unwrap());
+
+    let fresh = root.write(|write| write.epoch()).unwrap();
+    assert!(root.write(|write| write.unchanged_since(&fresh)).unwrap());
+    let other = AppRootAdmission::default();
+    assert!(!other.write(|write| write.unchanged_since(&fresh)).unwrap());
+}
+
+#[test]
+fn app_root_read_excludes_cutover_and_epoch_exhaustion_fails_closed() {
+    let root = AppRootAdmission::default();
+    root.read(|| assert!(root.gate.try_write().is_none()))
+        .unwrap();
+    root.epoch.store(u64::MAX - 1, Ordering::Release);
+    assert!(root.read(|| ()).is_err());
+    assert!(root.write(|_| ()).is_err());
 }
