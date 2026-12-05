@@ -299,6 +299,9 @@ pub(super) fn archived_messages(
         .with_provider(&archive.provider, |provider| provider.agent_runtime())
         .flatten()
     {
+        if archive.visit.is_some() && !capability.stored_history {
+            return Err("Recorded runtime visit has no account-scoped stored history".into());
+        }
         if let Some(messages) = crate::service::agent_runtime::engine::retained_transcript(
             &archive.provider,
             &archive.session_id,
@@ -348,6 +351,22 @@ pub(super) fn archived_window(
         )));
     };
     Ok(Some((window.messages, window.start)))
+}
+
+pub(super) fn visit_window(
+    svc: &ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session: &str,
+    before: Option<u64>,
+) -> Result<(Vec<ChatMsg>, u64, u64), String> {
+    let provider = svc
+        .agent_registry
+        .provider_arc(provider_id)
+        .ok_or("Provider is unavailable")?;
+    let window = read_stored_window(provider.as_ref(), cwd, session, before, false)?
+        .ok_or("Provider has no account-scoped stored history")?;
+    Ok((window.messages, window.start, window.end))
 }
 
 pub fn start(

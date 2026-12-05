@@ -455,6 +455,21 @@ pub fn invocation(
     invocation_at(svc, provider, account, namespace.as_deref())
 }
 
+/// Reopen a recorded account context only while its credential namespace remains valid.
+pub fn recorded_invocation(
+    svc: &super::ServiceContext,
+    provider: &str,
+    account: Option<&str>,
+    namespace: Option<&str>,
+) -> Result<Option<Arc<InvocationContext>>, String> {
+    let implicit = account.is_none_or(|id| id == IMPLICIT_ACCOUNT);
+    if implicit != namespace.is_none() {
+        return Err("Recorded account credential namespace is unavailable".into());
+    }
+    let validated = credential_namespace(svc, provider, account, namespace)?;
+    invocation_at(svc, provider, account, validated.as_deref())
+}
+
 pub(crate) fn credential_namespace(
     svc: &super::ServiceContext,
     provider: &str,

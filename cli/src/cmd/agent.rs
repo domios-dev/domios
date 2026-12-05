@@ -966,6 +966,7 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
             provider,
             model,
             launch_profile,
+            resume_session_id,
             reasoning_effort,
             force,
         } => {
@@ -978,6 +979,7 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
                     provider,
                     model,
                     launch_profile,
+                    resume_session_id,
                     reasoning_effort,
                     force,
                 },

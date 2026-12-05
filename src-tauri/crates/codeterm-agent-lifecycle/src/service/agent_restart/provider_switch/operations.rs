@@ -311,8 +311,17 @@ pub struct ProviderSwitchRequest {
     pub provider: String,
     pub model: Option<String>,
     pub launch_profile: Option<String>,
+    pub resume_session_id: Option<String>,
+    pub expect_latest: bool,
+    pub expected_source: Option<ExpectedSource>,
     pub reasoning_effort: Option<String>,
     pub force: bool,
+}
+
+pub struct ExpectedSource {
+    pub provider: String,
+    pub session_id: Option<String>,
+    pub nonce: Option<String>,
 }
 
 pub trait ProviderSwitchOperationsExt {
@@ -362,13 +371,18 @@ impl ProviderSwitchOperationsExt for ServiceContext {
             caller,
             caller_nonce,
             move |svc, tab, provider, own| {
-                svc.switch_provider_in_place(
+                svc.switch_provider_in_place_selected(
                     tab,
-                    provider,
-                    request.model,
-                    request.reasoning_effort,
-                    request.launch_profile,
-                    request.force || own,
+                    ProviderSwitchRequest {
+                        provider: provider.into(),
+                        model: request.model,
+                        reasoning_effort: request.reasoning_effort,
+                        launch_profile: request.launch_profile,
+                        resume_session_id: request.resume_session_id,
+                        expect_latest: request.expect_latest,
+                        expected_source: request.expected_source,
+                        force: request.force || own,
+                    },
                 )
             },
         )

@@ -26,7 +26,7 @@ export function tabProviderEntryLabel(_view: TabProviderMenuView): string {
   return "Switch harness…";
 }
 
-export interface ProviderSwitchOptions { model?: string; reasoningEffort?: string; force?: boolean }
+export interface ProviderSwitchOptions { model?: string; reasoningEffort?: string; launchProfile?: string; resumeSessionId?: string; expectLatest?: boolean; expectedSource?: { provider: string; session_id: string | null; nonce: string | null }; force?: boolean }
 export type ProviderSwitchResult = import("../../../gen/ProviderSwitchOutcome").ProviderSwitchOutcome;
 
 export type ProviderSwitchStatus = import("../../../gen/ProviderSwitchStatus").ProviderSwitchStatus;

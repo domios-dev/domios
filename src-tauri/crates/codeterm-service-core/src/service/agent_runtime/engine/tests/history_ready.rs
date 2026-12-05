@@ -586,7 +586,12 @@ fn switch_handoff_conserves_the_claimed_payload_when_provider_proposes_a_replan(
     };
     use std::{pin::Pin, task::Poll};
     use tokio::io::{AsyncRead, ReadBuf};
-    for (completion, guarded) in [(false, true), (true, true), (true, false)] {
+    for (completion, guarded, returning) in [
+        (false, true, false),
+        (true, true, false),
+        (true, false, false),
+        (false, true, true),
+    ] {
         let follow_up = if completion {
             "runtimeResponse(ctx, op, state, reply) { if (op.kind === 'submitTurn') return {kind:'complete',result:{kind:'turnAccepted',threadId:op.threadId,sendId:op.sendId,turnId:reply.value.turnId},notification:{method:'fixture/submit',params:op}};"
         } else {
@@ -597,6 +602,11 @@ fn switch_handoff_conserves_the_claimed_payload_when_provider_proposes_a_replan(
         let (fixture, id, peer, _cleanup) = runtime_fixture_without_remote_history(&source);
         let session = for_tab(&id).unwrap();
         bind(&fixture.service, &session, "own-thread", false).unwrap();
+        if returning {
+            let mut mux = fixture.service.mux.write();
+            mux.get_tab_mut(&id).unwrap().agent_runtime_config =
+                Some(serde_json::json!({"switchExactResume":"own-thread"}));
+        }
         let ready = fixture.service.mux.read().get_tab(&id).unwrap().clone();
         let mut original = ready.clone();
         original.agent_type = Some("previous-provider".into());
@@ -666,6 +676,34 @@ fn switch_handoff_conserves_the_claimed_payload_when_provider_proposes_a_replan(
             .await;
         });
     }
+}
+
+#[test]
+fn first_exact_return_refuses_a_mismatched_runtime_thread_before_writing() {
+    use std::{pin::Pin, task::Poll};
+    use tokio::io::{AsyncRead, ReadBuf};
+    let (fixture, id, mut peer, _cleanup) =
+        runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+    let session = for_tab(&id).unwrap();
+    session
+        .thread_loaded
+        .store(false, std::sync::atomic::Ordering::Release);
+    session.state.lock().phase = RuntimePhase::Loading;
+    {
+        let mut mux = fixture.service.mux.write();
+        mux.get_tab_mut(&id).unwrap().agent_runtime_config =
+            Some(serde_json::json!({"switchExactResume":"different-thread"}));
+    }
+    crate::async_runtime::block_on(async {
+        assert!(ensure(&fixture.service, &id).await.is_err());
+        std::future::poll_fn(|cx| {
+            let mut bytes = [0; 1];
+            let mut buffer = ReadBuf::new(&mut bytes);
+            assert!(Pin::new(&mut peer).poll_read(cx, &mut buffer).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+    });
 }
 
 #[test]

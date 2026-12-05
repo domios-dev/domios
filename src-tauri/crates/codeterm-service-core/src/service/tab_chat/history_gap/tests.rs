@@ -139,6 +139,207 @@ fn page_back(
 }
 
 #[test]
+fn repeated_provider_visits_page_within_their_own_boundaries() {
+    use crate::multiplexer::types::ProviderSessionVisit;
+    use codeterm_types::agent::delivery::SourceRecord;
+    use sha2::{Digest, Sha256};
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().to_string_lossy().into_owned();
+    let mut body = String::new();
+    let mut offsets = Vec::new();
+    let expected: Vec<String> = (0..600).map(|index| format!("row-{index:04}")).collect();
+    for text in &expected {
+        offsets.push(body.len() as u64);
+        body.push_str(&format!(
+            "{}\n",
+            serde_json::json!({"uuid":text,"text":text,"pad":"p".repeat(4000)})
+        ));
+    }
+    std::fs::write(root.path().join("archived.jsonl"), body).unwrap();
+    let source = super::super::registry::JsonlSource::default();
+    let incarnation = match source.observe("archived", &root.path().join("archived.jsonl"), None, 0)
+    {
+        super::super::registry::SourceObservation::Present {
+            incarnation: Some(identity),
+            restart: false,
+        } => identity.id.to_string(),
+        _ => panic!("fixture transcript identity unavailable"),
+    };
+    let record = |index: usize| SourceRecord::Jsonl {
+        incarnation: incarnation.clone(),
+        record_start: offsets[index],
+        record_row: 0,
+    };
+    let digest = |index: usize| {
+        let chunk = codeterm_plugin::jsonl_window::read_records_from(
+            &root.path().join("archived.jsonl"),
+            offsets[index],
+            1,
+        )
+        .unwrap();
+        format!("{:x}", Sha256::digest(&chunk.bytes))
+    };
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let visit = |id: &str, start_after, end_at, start_digest, end_digest| ContextEpochArchive {
+        provider: "gap-fixture".into(),
+        cwd: cwd.clone(),
+        session_id: "archived".into(),
+        transport: ContextEpochTransport::AgentProvider,
+        boundary: ContextEpochBoundary::ProviderHandoff,
+        visit: Some(ProviderSessionVisit {
+            id: id.into(),
+            tab_id: tab_id.clone(),
+            account_id: None,
+            account_namespace: None,
+            launch_profile: None,
+            model: None,
+            session_name: None,
+            last_used_ms: 0,
+            start_after,
+            end_at: Some(end_at),
+            end_offset: None,
+            start_digest,
+            end_digest: Some(end_digest),
+            source_identity: Some(incarnation.clone()),
+        }),
+    };
+    mux.get_tab_mut(&tab_id).unwrap().context_epoch_archives = vec![
+        visit("one", None, record(199), None, digest(199)),
+        visit(
+            "two",
+            Some(record(199)),
+            record(399),
+            Some(digest(199)),
+            digest(399),
+        ),
+    ];
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some("gap-fixture".into());
+        tab.agent_session_id = Some("archived".into());
+        tab.cwd = Some(cwd.clone());
+    }
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(PagedProvider));
+    let archives = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .unwrap()
+        .context_epoch_archives
+        .clone();
+    let rows = super::super::session_segments::archived_provider_sessions(
+        &fixture.service,
+        &tab_id,
+        &archives,
+        "current",
+    );
+    let visits: Vec<&[ChatMsg]> = rows
+        .split(|row| row.system_subtype.as_deref() == Some("provider_handoff"))
+        .collect();
+    let mut handoff_archives = archives.clone();
+    handoff_archives[0].provider = "prior-provider".into();
+    let incremental = super::super::session_segments::incremental_handoff(
+        &fixture.service,
+        &tab_id,
+        &handoff_archives,
+        &handoff_archives[0],
+    )
+    .unwrap();
+    let recent = crate::service::provider_handoff::input::recent_messages(&incremental.messages);
+    assert_eq!(texts(&recent), expected[388..400]);
+    let reference = &incremental.reference["visits"][0];
+    assert_eq!(reference["session_id"], visit_key("two", "archived"));
+    let before = reference["before_offset"].as_u64().unwrap();
+    let initial = page(
+        &fixture.service,
+        &tab_id,
+        ChatHistorySource::ProviderSession,
+        reference["session_id"].as_str().unwrap(),
+        before,
+    )
+    .unwrap();
+    assert_eq!(
+        page_back(
+            &fixture.service,
+            &tab_id,
+            ChatHistorySource::ProviderSession,
+            reference["session_id"].as_str().unwrap(),
+            &initial
+        ),
+        expected[200..400]
+    );
+    assert!(super::super::session_segments::incremental_handoff(
+        &fixture.service,
+        "foreign-tab",
+        &archives,
+        &archives[0],
+    )
+    .is_err());
+    assert_eq!(
+        page_back(
+            &fixture.service,
+            &tab_id,
+            ChatHistorySource::ProviderSession,
+            &visit_key("one", "archived"),
+            visits[0]
+        ),
+        expected[..200]
+    );
+    assert_eq!(
+        page_back(
+            &fixture.service,
+            &tab_id,
+            ChatHistorySource::ProviderSession,
+            &visit_key("two", "archived"),
+            visits[1]
+        ),
+        expected[200..400]
+    );
+    let current_tab = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .unwrap();
+    let current = super::super::session_segments::current_visit_messages(
+        &fixture.service,
+        &archives,
+        &current_tab,
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        page_back(
+            &fixture.service,
+            &tab_id,
+            ChatHistorySource::ProviderSession,
+            &visit_key("current-two", "archived"),
+            &current
+        ),
+        expected[400..]
+    );
+    let path = root.path().join("archived.jsonl");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let offset = offsets[199] as usize;
+    bytes[offset + 8] ^= 1;
+    std::fs::write(&path, bytes).unwrap();
+    assert!(page(
+        &fixture.service,
+        &tab_id,
+        ChatHistorySource::ProviderSession,
+        &visit_key("two", "archived"),
+        offsets[300]
+    )
+    .is_err());
+}
+
+#[test]
 fn an_archived_session_past_the_window_starts_with_a_gap_that_pages_to_its_start() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
@@ -163,6 +364,7 @@ fn an_archived_session_past_the_window_starts_with_a_gap_that_pages_to_its_start
         session_id: "archived".into(),
         transport: ContextEpochTransport::AgentProvider,
         boundary: ContextEpochBoundary::ContextReset,
+        visit: None,
     });
     let fixture = ServiceFixture::new(mux);
     fixture
@@ -180,6 +382,7 @@ fn an_archived_session_past_the_window_starts_with_a_gap_that_pages_to_its_start
 
     let projected = super::super::session_segments::archived_provider_sessions(
         &fixture.service,
+        &tab_id,
         &archives,
         "current",
     );

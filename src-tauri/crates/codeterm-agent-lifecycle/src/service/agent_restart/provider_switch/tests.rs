@@ -9,6 +9,101 @@ use crate::service::plan::{
 use crate::service::test_fixture::ServiceFixture;
 
 #[test]
+fn stale_expected_source_refuses_before_changing_the_tab() {
+    let (mut mux, id) = crate::multiplexer::state::MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.agent_type = Some("source".into());
+    tab.agent_session_id = Some("current".into());
+    tab.session_binding_nonce = Some("current-nonce".into());
+    let fixture = ServiceFixture::new(mux);
+    let before = fixture.service.mux.read().get_tab(&id).cloned().unwrap();
+    let result = fixture.service.switch_provider_in_place_selected(
+        &id,
+        ProviderSwitchRequest {
+            provider: "target".into(),
+            model: None,
+            launch_profile: None,
+            reasoning_effort: None,
+            resume_session_id: None,
+            expect_latest: false,
+            expected_source: Some(operations::ExpectedSource {
+                provider: "source".into(),
+                session_id: Some("old".into()),
+                nonce: Some("old-nonce".into()),
+            }),
+            force: false,
+        },
+    );
+    assert!(result
+        .unwrap_err()
+        .starts_with("provider_switch_superseded:"));
+    assert_eq!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&id)
+            .unwrap()
+            .agent_session_id,
+        before.agent_session_id
+    );
+}
+
+#[test]
+fn session_candidates_share_switch_selection_and_tab_ownership() {
+    use crate::multiplexer::types::ProviderSessionVisit;
+    let (mut mux, id) = crate::multiplexer::state::MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.agent_type = Some("source-fixture".into());
+    tab.cwd = Some("cwd".into());
+    for (visit_id, session, account) in [
+        ("one", "old", None),
+        ("other", "foreign", Some("other")),
+        ("two", "new", None),
+    ] {
+        tab.archive_provider_visit(
+            "target-fixture",
+            "cwd",
+            session,
+            ContextEpochTransport::AgentProvider,
+            ProviderSessionVisit {
+                id: visit_id.into(),
+                tab_id: id.clone(),
+                account_id: account.map(str::to_owned),
+                account_namespace: account.map(str::to_owned),
+                launch_profile: None,
+                model: None,
+                session_name: None,
+                last_used_ms: 0,
+                start_after: None,
+                end_at: None,
+                end_offset: None,
+                start_digest: None,
+                end_digest: None,
+                source_identity: Some("identity".into()),
+            },
+        );
+    }
+    let fixture = ServiceFixture::new(mux);
+    for provider in ["source-fixture", "target-fixture"] {
+        fixture.service.agent_registry.register_provider(Box::new(
+            crate::agent::test_provider::MockProvider::new(provider),
+        ));
+    }
+    let candidates = fixture
+        .service
+        .provider_switch_sessions(&id, "target-fixture", None)
+        .unwrap();
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|candidate| candidate.session_id.as_str())
+            .collect::<Vec<_>>(),
+        ["new", "old"]
+    );
+}
+
+#[test]
 fn switch_retirement_cannot_clear_a_replacement_or_reparented_source_after_reap() {
     use crate::service::agent_restart::shutdown::SwitchRetirementBoundary;
     use crate::service::messenger::switch_handoff::SwitchSourceAuthority;
@@ -261,6 +356,8 @@ fn host_handoff_carries_identity_and_archive_reference_as_data() {
             std::path::Path::new("archive-token"),
             "target",
             None,
+            false,
+            None,
         )
         .unwrap();
     assert_eq!(prepare_handoff(&input).unwrap().text(), input);
@@ -285,6 +382,37 @@ fn host_handoff_carries_identity_and_archive_reference_as_data() {
     assert_eq!(context["cwd"], "cwd-token");
     assert!(!context["pad_path"].as_str().unwrap().is_empty());
     assert!(input.len() <= provider_handoff::input::MAX_INPUT_BYTES);
+
+    let rows: Vec<_> = (0..20)
+        .map(|index| crate::agent::chat_types::ChatMsg {
+            kind: "user".into(),
+            content: format!("opaque-{index}-{}", "x".repeat(8000)),
+            ..Default::default()
+        })
+        .collect();
+    let reference = serde_json::json!({"visits":[{"source":"provider_session","session_id":"visit:opaque:session","before_offset":123}]});
+    let returned = fixture
+        .service
+        .provider_switch_input(
+            &tab,
+            &rows,
+            std::path::Path::new("archive-token"),
+            "target",
+            None,
+            true,
+            Some(&reference),
+        )
+        .unwrap();
+    assert!(returned.len() <= provider_handoff::input::MAX_INPUT_BYTES);
+    let returned = codeterm_wire::message_markers::parse_host_injected(&returned).unwrap();
+    let parts: Vec<_> = returned.payload.split("\n\n").collect();
+    assert!(parts[0].contains("may omit"));
+    assert!(parts[0].contains("input byte limits"));
+    let context: serde_json::Value = serde_json::from_str(parts[1]).unwrap();
+    assert_eq!(context["intervening_history"], reference);
+    let history: String = serde_json::from_str(parts[2]).unwrap();
+    assert!(!history.contains("opaque-0-"));
+    assert!(history.len() < rows.iter().map(|row| row.content.len()).sum::<usize>());
 }
 
 #[test]

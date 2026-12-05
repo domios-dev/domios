@@ -6,8 +6,9 @@ use codeterm_service_core::{
 
 pub(crate) fn materialize_archived_context_epochs(
     svc: &ServiceState,
+    tab_id: &str,
     archives: &[ContextEpochArchive],
     current_session_id: &str,
 ) -> Vec<ChatMsg> {
-    session_segments::archived_provider_sessions(svc, archives, current_session_id)
+    session_segments::archived_provider_sessions(svc, tab_id, archives, current_session_id)
 }

@@ -4,6 +4,8 @@ pub(crate) struct SwitchProviderRequest {
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume_session_id: Option<String>,
     pub reasoning_effort: Option<String>,
     pub force: bool,
 }
