@@ -101,3 +101,20 @@
     transition: none;
   }
 }
+
+/* Full view / Collapse: centred under the fade, a quiet chip in the sidebar's chip language (tinted, no outline). */
+.ct-collapsible-message__bar { justify-content: center; }
+.ct-collapsible-message__bar[data-streaming="true"] { justify-content: space-between; }
+.ct-collapsible-message__toggle {
+  min-height: 24px;
+  padding: 0 11px 0 9px;
+  border: 0;
+  background: color-mix(in srgb, var(--ct-accent) 12%, transparent);
+  color: color-mix(in srgb, var(--ct-accent) 80%, var(--ct-fg));
+  font-size: 12px;
+}
+.ct-collapsible-message__toggle:hover {
+  border: 0;
+  background: color-mix(in srgb, var(--ct-accent) 20%, transparent);
+  color: var(--ct-fg);
+}
