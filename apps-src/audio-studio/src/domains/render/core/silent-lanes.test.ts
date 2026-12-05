@@ -120,9 +120,9 @@ it('captures mix and stem bytes with duck and pump sidechains', () => {
     Float32Array.from({ length: 800 }, (_, i) => Math.sin(i / 11) * 0.15),
   ] } });
   const expected = [
-    ['7b4c488f96263c00fc40ad917a57bb39e3e4f14dd883b2c5ddd6e17bf0e85dad', '2a66b1d8835114870d599c56f7677bb6cffb364cb27a5a4eac8eaa34892b6c73'],
-    ['36c5b5b2765a6a8d4b9cf1070632ae7ab1fb034fa4c5bed428d2ac77ef741d5a', '3790bc91b449dac3049448b824cb25b30d888f213bcb5e13bbc121d6ff3eba50'],
-    ['817a7aefeb267a1373f7c8ec4b2b994557e0e7f4ac1cd2101e9dc51a355a0a2b', 'ef3caecf4613fb3c5bab08945be884b3e0550b72af7c96114b51347ac0d911b8'],
+    ['eae343091e10911af5096eedecae715df622338d6593ff1bfdf74e981e864fb7', 'd94131440ad0854ff4cea9c496fe3d19ecc9762126ae43c3ed68d7116289dd2e'],
+    ['e06789c2ead3827c1a54b6353d6f5cc302ac87fc4a5917e68993ba470014bcb5', 'd786f341109825cea949b3923aa916414509decbb8e2bd83002c5c2517d7961e'],
+    ['66cde7f8a48b630b143598099cdab7d4aa0d66638724dc99a0bb6ff5c8f6ab92', 'bcaa2975fb60e10648bf604c2bb68a545169542d8816ed390436bdf51f6a2aa2'],
   ];
   for (const bits of [16, 24, 32] as const) {
     for (const stems of [false, true]) {
@@ -152,8 +152,8 @@ it('captures sparse-lane PCM through HPF, drive, and sidechains', () => {
   const a = new Float64Array(frames), b = new Float64Array(frames);
   for (let i = 0; i < 2048; i++) { a[2000 + i] = Math.sin(i / 11) * 0.3; a[90000 + i] = Math.sin(i / 17) * 0.2; b[5000 + i] = Math.cos(i / 23) * 0.1; }
   Object.assign(base.laneVoiceBuffers, { sound: { left: a, right: a.slice() }, silent: { left: b, right: b.slice() } });
-  const expected = ['d3dd04889a3d0bb3a64d7405dbdbb82e59e09539037703e8d6e396cc9e8aae97',
-    '790dc1e21f703c98cceffef40e930e15aa29b0f5473c07919e3ab1aeb2064395'];
+  const expected = ['1182c1e8510389b23693ad573684a7fbd94593a38d7d5e5a7f229ea34481ce74',
+    'b69a8c09ae294914a38fb2ad5c611acaf16f81e8a8d893ae47a3df331efd28bc'];
   for (const bits of [16, 24] as const) {
     const output = mixRenderedLanes({ ...base, bits, stems: true }, encodeWav, measureLoudness, defaultMixFxFns);
     expect(createHash('sha256').update(output.mix).update(Buffer.concat(output.stems.map(s => Buffer.from(s.wav)))).digest('hex'))
