@@ -1,5 +1,5 @@
 import { toolCallSummaryLine, type ToolEvent } from "@codeterm/chat-core";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, CircleMinus } from "lucide-react";
 import { useId, useState } from "react";
 import { CardChevron } from "../CompactCard";
 import { RowMenuIsolate } from "../messageMenu";
@@ -113,6 +113,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
     );
   };
 
+  const mixed = toolRun.failedCount > 0 && toolRun.failedCount < toolRun.members.length && event.status === "error";
   return (
     <RowMenuIsolate>
       <section
@@ -160,10 +161,11 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
           <span
             data-testid="chat-tool-run-status"
             role="status"
-            aria-label={statusName(event.status)}
+            aria-label={mixed ? `Done, ${toolRun.failedCount} failed` : statusName(event.status)}
             className="ct-tool-status-icon flex w-4 shrink-0 items-center justify-center"
           >
-            <StatusGlyph status={event.status} />
+            {/* Some calls done, some failed: a neutral mark, neither a success tick nor an error cross. */}
+            {mixed ? <CircleMinus aria-hidden="true" size={12} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} /> : <StatusGlyph status={event.status} />}
           </span>
           <CardChevron
             expanded={expanded}
