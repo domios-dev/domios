@@ -26,6 +26,31 @@ pub struct CanvasAuthor {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CanvasLayoutSource {
+    pub label: String,
+    pub line: usize,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CanvasLayoutFrame {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CanvasLayoutState {
+    pub sources: Vec<CanvasLayoutSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<CanvasLayoutFrame>,
+    pub default_gap: f64,
+    pub distribute_equal: bool,
+    pub overridden: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CanvasRegion {
     pub id: String,
     pub name: String,
@@ -39,6 +64,8 @@ pub struct CanvasRegion {
     pub h: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<CanvasLayoutState>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,6 +90,8 @@ pub struct CanvasBoardDocument {
     pub items: Vec<Value>,
     #[serde(default)]
     pub views: Vec<CanvasView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<CanvasLayoutState>,
 }
 
 impl CanvasBoardDocument {
@@ -74,6 +103,7 @@ impl CanvasBoardDocument {
             regions: Vec::new(),
             items: Vec::new(),
             views: Vec::new(),
+            layout: None,
         }
     }
 }
@@ -102,6 +132,7 @@ pub struct CanvasBoardEnvelope {
 #[derive(Clone, Debug)]
 pub enum CanvasBoardError {
     BadRequest(String),
+    Layout(super::layout::LayoutError),
     NotFound(String),
     Forbidden(String),
     RegionOwnedByAnotherTab {

@@ -1,5 +1,6 @@
 pub mod http;
 pub mod layout;
+pub mod layout_service;
 pub mod media;
 pub mod ops;
 pub mod regions;
@@ -21,6 +22,7 @@ pub use codeterm_local_preview::artifact_directive::{
     CANVAS_FILE_FORMAT, CANVAS_OLD_FORMAT_MESSAGE,
 };
 pub use http::{error_to_response, handle_app_api_request};
+pub use layout_service::{LayoutRequest, LayoutResponse, PlaceRegionRequest};
 pub use ops::{
     apply_ops_to_document, claim_region_on_document, ApplyOpsRequest, CanvasBoardOp, CanvasCaller,
     ClaimRegionRequest, UpsertRegionInput,

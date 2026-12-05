@@ -18,7 +18,7 @@ use url::form_urlencoded;
 use super::super::types::AppScope;
 use super::{
     media, parse_if_match_revision, storage, ApplyOpsRequest, CanvasBoardError, CanvasCaller,
-    ClaimRegionRequest, CreateBoardRequest,
+    ClaimRegionRequest, CreateBoardRequest, LayoutRequest, PlaceRegionRequest,
 };
 use crate::service::ServiceContext;
 
@@ -26,6 +26,10 @@ const MAX_API_BODY_BYTES: usize = 512 * 1024;
 
 pub fn error_to_response(error: CanvasBoardError) -> Response {
     let (status, body) = match error {
+        CanvasBoardError::Layout(error) => (
+            StatusCode::BAD_REQUEST,
+            json!({ "error": error.code, "message": error.message, "positions": error.positions, "item_ids": error.item_ids }),
+        ),
         CanvasBoardError::BadRequest(message) => (
             StatusCode::BAD_REQUEST,
             json!({ "error": "invalid_request", "message": message }),
@@ -282,6 +286,78 @@ pub async fn handle_app_api_request(
             .await
             {
                 Ok(Ok(res)) => json_ok(json!(res)),
+                Ok(Err(err)) => error_to_response(err),
+                Err(err) => error_to_response(CanvasBoardError::Internal(err.to_string())),
+            }
+        }
+        (Method::POST, ["boards", board_id, "layout"]) => {
+            let if_match = match parse_if_match_revision(&headers) {
+                Ok(v) => v,
+                Err(err) => return error_to_response(err),
+            };
+            let Ok(bytes) = to_bytes(body, MAX_API_BODY_BYTES).await else {
+                return error_to_response(CanvasBoardError::BadRequest("Body too large".into()));
+            };
+            let req: LayoutRequest = match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(e) => {
+                    return error_to_response(CanvasBoardError::BadRequest(format!(
+                        "Invalid layout JSON: {e}"
+                    )))
+                }
+            };
+            let id = (*board_id).to_string();
+            let svc_clone = Arc::clone(&svc);
+            let scope_clone = scope.clone();
+            match tokio::task::spawn_blocking(move || {
+                svc_clone.canvas_boards().apply_layout(
+                    &svc_clone,
+                    &CanvasCaller::Owner,
+                    &id,
+                    Some(&scope_clone),
+                    if_match,
+                    req,
+                )
+            })
+            .await
+            {
+                Ok(Ok(response)) => json_ok(json!(response)),
+                Ok(Err(err)) => error_to_response(err),
+                Err(err) => error_to_response(CanvasBoardError::Internal(err.to_string())),
+            }
+        }
+        (Method::POST, ["boards", board_id, "regions", "place"]) => {
+            let if_match = match parse_if_match_revision(&headers) {
+                Ok(v) => v,
+                Err(err) => return error_to_response(err),
+            };
+            let Ok(bytes) = to_bytes(body, MAX_API_BODY_BYTES).await else {
+                return error_to_response(CanvasBoardError::BadRequest("Body too large".into()));
+            };
+            let req: PlaceRegionRequest = match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(e) => {
+                    return error_to_response(CanvasBoardError::BadRequest(format!(
+                        "Invalid placement JSON: {e}"
+                    )))
+                }
+            };
+            let id = (*board_id).to_string();
+            let svc_clone = Arc::clone(&svc);
+            let scope_clone = scope.clone();
+            match tokio::task::spawn_blocking(move || {
+                svc_clone.canvas_boards().place_region(
+                    &svc_clone,
+                    &CanvasCaller::Owner,
+                    &id,
+                    Some(&scope_clone),
+                    if_match,
+                    req,
+                )
+            })
+            .await
+            {
+                Ok(Ok(response)) => json_ok(json!(response)),
                 Ok(Err(err)) => error_to_response(err),
                 Err(err) => error_to_response(CanvasBoardError::Internal(err.to_string())),
             }
