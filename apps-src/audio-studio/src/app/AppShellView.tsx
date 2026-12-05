@@ -9,7 +9,7 @@ import { formatBarRange, trackVocabulary } from './format';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { InspectorSection } from './transport/InspectorSection';
 import { getListeningRevision } from './transport/transport-state';
-import { isAskChangeEntry, type useAppShell } from './App';
+import { ARRANGER_MIN_HEIGHT_PX, isAskChangeEntry, type useAppShell } from './App';
 
 function renderPanel(panel: PanelDef, props: PanelProps) {
   const Component = panel.component as React.ComponentType<PanelProps>;
