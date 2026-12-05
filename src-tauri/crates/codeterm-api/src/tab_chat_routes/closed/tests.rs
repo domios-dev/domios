@@ -64,6 +64,7 @@ fn desk() -> Desk {
     let tab = mux.get_tab_mut(&worker).unwrap();
     tab.agent_type = Some(provider.clone());
     tab.agent_session_id = Some(session.clone());
+    tab.restorable_launch.captured = true;
     tab.parent_tab_id = Some(parent.clone());
     tab.team_id = Some("team-a".into());
     let fixture = ServiceFixture::new(mux);
