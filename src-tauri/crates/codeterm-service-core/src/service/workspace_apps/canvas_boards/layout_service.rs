@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::geometry::{resolved_items, ItemFrame};
 use super::layout::{self, LayoutElement, LayoutFrame, LayoutInput, LayoutScope, LayoutSource};
-use super::ops::{check_item_write_authority, check_region_write_authority};
+use super::ops::{check_item_write_authority, check_region_write_authority, item_id_at};
 use super::regions::{
     auto_place_region, generate_region_id, rect_overlaps, validate_region_bounds, DEFAULT_REGION_H,
     DEFAULT_REGION_W,
@@ -93,33 +94,25 @@ fn validate_frame(f: LayoutFrame) -> Result<(), CanvasBoardError> {
     }
     Ok(())
 }
-fn item_frame(item: &Value) -> Option<LayoutFrame> {
-    Some(frame(
-        item.get("x")?.as_f64()?,
-        item.get("y")?.as_f64()?,
-        item.get("w")?.as_f64()?,
-        item.get("h")?.as_f64()?,
-    ))
+fn layout_frame(item: ItemFrame) -> LayoutFrame {
+    frame(item.x, item.y, item.w, item.h)
 }
 fn snapshot(doc: &CanvasBoardDocument, region: Option<&str>) -> BTreeMap<String, LayoutElement> {
     match region {
         Some(id) => doc
             .items
             .iter()
-            .filter(|item| item.get("region").and_then(Value::as_str) == Some(id))
-            .filter_map(|item| {
-                Some((
-                    item.get("id")?.as_str()?.to_string(),
+            .enumerate()
+            .zip(resolved_items(doc))
+            .filter(|((_, item), _)| item.get("region").and_then(Value::as_str) == Some(id))
+            .map(|((index, item), geometry)| {
+                (
+                    item_id_at(item, index),
                     LayoutElement {
-                        frame: item_frame(item).unwrap_or(frame(
-                            f64::NAN,
-                            f64::NAN,
-                            f64::NAN,
-                            f64::NAN,
-                        )),
+                        frame: layout_frame(geometry),
                         baseline: item.get("baseline").and_then(Value::as_f64),
                     },
-                ))
+                )
             })
             .collect(),
         None => doc
@@ -151,6 +144,7 @@ fn validate_foreign_containment(
     after: &CanvasBoardDocument,
     tab: &str,
 ) -> Result<(), CanvasBoardError> {
+    let frames = resolved_items(before);
     for old in &before.regions {
         let new = after
             .regions
@@ -160,22 +154,30 @@ fn validate_foreign_containment(
         if region_frame(old) == region_frame(new) {
             continue;
         }
-        for item in &before.items {
-            let item_region = item.get("region").and_then(Value::as_str);
-            let foreign = item_region
-                .and_then(|id| before.regions.iter().find(|r| r.id == id))
-                .is_none_or(|r| r.owner_tab_id.as_deref() != Some(tab));
-            if foreign {
-                let f = item_frame(item).ok_or_else(|| {
-                    CanvasBoardError::Forbidden(
-                        "Cannot verify foreign item containment without geometry".into(),
-                    )
+        for (item, item_geometry) in before.items.iter().zip(&frames) {
+            let author = item
+                .get("author")
+                .and_then(|a| a.get("tab_id"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    CanvasBoardError::Forbidden("Cannot verify item attribution".into())
                 })?;
-                if contains(region_frame(old), f) != contains(region_frame(new), f) {
-                    return Err(CanvasBoardError::Forbidden(
-                        "Foreign item containment must remain unchanged".into(),
-                    ));
-                }
+            let item_region = item.get("region").and_then(Value::as_str);
+            let region_owner = item_region
+                .and_then(|id| before.regions.iter().find(|r| r.id == id))
+                .and_then(|r| r.owner_tab_id.as_deref());
+            let foreign = author != tab || region_owner != Some(tab);
+            let f = layout_frame(*item_geometry);
+            validate_frame(f)
+                .map_err(|_| CanvasBoardError::Forbidden("Cannot verify item geometry".into()))?;
+            let was_contained = contains(region_frame(old), f);
+            let is_contained = contains(region_frame(new), f);
+            let intrudes = !collides(region_frame(old), f) && collides(region_frame(new), f);
+            if (item_region == Some(old.id.as_str()) && (!was_contained || !is_contained))
+                || (foreign && (was_contained != is_contained || intrudes))
+            {
+                return Err(CanvasBoardError::Forbidden("Foreign item containment must remain unchanged, and assigned items must remain inside their region".into()));
             }
         }
     }
@@ -320,19 +322,24 @@ fn calculate(
         creation_id: None,
     };
     let output = layout::solve(&input).map_err(CanvasBoardError::Layout)?;
+    let item_frames = resolved_items(current);
     let mut next = current.clone();
     let mut preview = Vec::new();
     let mut item_ops = Vec::new();
+    let mut region_updates = Vec::new();
     for (id, geometry) in output.frames {
         validate_frame(geometry)?;
         if let Some(region) = region {
-            let item = current
+            let (item, current_frame) = current
                 .items
                 .iter()
-                .find(|item| {
-                    item.get("id").and_then(Value::as_str) == Some(id.as_str())
+                .enumerate()
+                .zip(&item_frames)
+                .find(|((index, item), _)| {
+                    item_id_at(item, *index) == id
                         && item.get("region").and_then(Value::as_str) == Some(region.id.as_str())
                 })
+                .map(|((_, item), geometry)| (item, geometry))
                 .ok_or_else(|| {
                     CanvasBoardError::NotFound(format!("Item '{id}' not found in region"))
                 })?;
@@ -342,38 +349,94 @@ fn calculate(
                     "Item '{id}' leaves its region"
                 )));
             }
-            if item_frame(item) != Some(geometry) {
+            if layout_frame(*current_frame) != geometry {
+                let w = (current_frame.w != geometry.w).then_some(Some(geometry.w));
+                let h = (current_frame.h != geometry.h).then_some(Some(geometry.h));
                 item_ops.push(CanvasBoardOp::MoveItem {
                     id: id.clone(),
                     x: Some(Some(geometry.x)),
                     y: Some(Some(geometry.y)),
-                    w: Some(Some(geometry.w)),
-                    h: Some(Some(geometry.h)),
+                    w,
+                    h,
                     region: None,
                     baseline: None,
                 });
-                preview.push(json!({"op":"move_item", "id":id, "x":geometry.x,"y":geometry.y,"w":geometry.w,"h":geometry.h}));
+                let mut op = json!({"op":"move_item", "id":id, "x":geometry.x,"y":geometry.y});
+                if w.is_some() {
+                    op["w"] = json!(geometry.w);
+                }
+                if h.is_some() {
+                    op["h"] = json!(geometry.h);
+                }
+                preview.push(op);
             }
         } else {
-            let target = next
-                .regions
-                .iter_mut()
-                .find(|r| r.id == id)
-                .ok_or_else(|| CanvasBoardError::NotFound(format!("Region '{id}' not found")))?;
+            let target =
+                current.regions.iter().find(|r| r.id == id).ok_or_else(|| {
+                    CanvasBoardError::NotFound(format!("Region '{id}' not found"))
+                })?;
             if !manager {
                 check_region_write_authority(caller, target)?;
             }
-            if region_frame(target) != geometry {
-                target.x = geometry.x;
-                target.y = geometry.y;
-                target.w = geometry.w;
-                target.h = geometry.h;
+            let old_frame = region_frame(target);
+            if old_frame != geometry {
+                if matches!(caller, CanvasCaller::Owner) {
+                    let dx = geometry.x - old_frame.x;
+                    let dy = geometry.y - old_frame.y;
+                    for (index, (item, item_frame)) in
+                        current.items.iter().zip(&item_frames).enumerate()
+                    {
+                        if item.get("region").and_then(Value::as_str) != Some(id.as_str()) {
+                            continue;
+                        }
+                        let old_item = layout_frame(*item_frame);
+                        validate_frame(old_item)?;
+                        if !contains(old_frame, old_item) {
+                            return Err(CanvasBoardError::BadRequest(format!(
+                                "Cannot move region '{id}': an assigned item is outside its frame"
+                            )));
+                        }
+                        let translated =
+                            frame(old_item.x + dx, old_item.y + dy, old_item.w, old_item.h);
+                        validate_frame(translated)?;
+                        if !contains(geometry, translated) {
+                            return Err(CanvasBoardError::BadRequest(format!(
+                                "Cannot move region '{id}': an assigned item would leave its frame"
+                            )));
+                        }
+                        if dx != 0.0 || dy != 0.0 {
+                            let item_id = item_id_at(item, index);
+                            item_ops.push(CanvasBoardOp::MoveItem {
+                                id: item_id.clone(),
+                                x: Some(Some(translated.x)),
+                                y: Some(Some(translated.y)),
+                                w: None,
+                                h: None,
+                                region: None,
+                                baseline: None,
+                            });
+                            preview.push(json!({"op":"move_item", "id":item_id, "x":translated.x, "y":translated.y}));
+                        }
+                    }
+                }
+                region_updates.push((id.clone(), geometry));
                 preview.push(json!({"op":"move_region", "id":id, "x":geometry.x,"y":geometry.y,"w":geometry.w,"h":geometry.h}));
             }
         }
     }
     if !item_ops.is_empty() {
         next = super::apply_ops_to_document(current, caller, &item_ops)?;
+    }
+    for (id, geometry) in region_updates {
+        let target = next
+            .regions
+            .iter_mut()
+            .find(|r| r.id == id)
+            .ok_or_else(|| CanvasBoardError::NotFound(format!("Region '{id}' not found")))?;
+        target.x = geometry.x;
+        target.y = geometry.y;
+        target.w = geometry.w;
+        target.h = geometry.h;
     }
     if manager {
         if let CanvasCaller::Tab { tab_id, .. } = caller {

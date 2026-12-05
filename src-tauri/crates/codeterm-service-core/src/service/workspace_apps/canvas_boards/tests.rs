@@ -1010,3 +1010,113 @@ fn concurrent_region_placement_conflicts_then_replans_without_overlap() {
         &placed.board.regions[1]
     ));
 }
+
+#[test]
+fn owner_board_layout_preview_and_commit_translate_default_items_once() {
+    let env = setup_env();
+    let svc = &env.fixture.service;
+    svc.canvas_boards()
+        .create_board(
+            svc,
+            &CanvasCaller::Owner,
+            CreateBoardRequest {
+                id: Some("owner-translation".into()),
+                title: None,
+                scope: None,
+            },
+        )
+        .unwrap();
+    let place: PlaceRegionRequest =
+        serde_json::from_value(json!({"expected_revision":0,"id":"r","name":"R","w":500,"h":400}))
+            .unwrap();
+    svc.canvas_boards()
+        .place_region(
+            svc,
+            &CanvasCaller::Owner,
+            "owner-translation",
+            None,
+            None,
+            place,
+        )
+        .unwrap();
+    let add = CanvasBoardOp::AddItem {
+        item: json!({"id":"a","kind":"note","markdown":"text","x":10,"y":10,"baseline":24}),
+        index: None,
+        region: Some("r".into()),
+    };
+    let before = svc
+        .canvas_boards()
+        .apply_ops(
+            svc,
+            &CanvasCaller::Owner,
+            "owner-translation",
+            None,
+            None,
+            ApplyOpsRequest {
+                expected_revision: Some(1),
+                ops: vec![add],
+            },
+        )
+        .unwrap();
+    let mut req: LayoutRequest = serde_json::from_value(json!({"expected_revision":2,"dry_run":true,"frame":{"x":0,"y":0,"w":2000,"h":2000},"sources":[
+        {"label":"h","line":1,"text":"H:|-100-[r(500)]"}, {"label":"v","line":1,"text":"V:|-100-[r]"}
+    ]})).unwrap();
+    let preview = svc
+        .canvas_boards()
+        .apply_layout(
+            svc,
+            &CanvasCaller::Owner,
+            "owner-translation",
+            None,
+            None,
+            req.clone(),
+        )
+        .unwrap();
+    assert_eq!(preview.before, before.board);
+    assert_eq!(
+        svc.canvas_boards()
+            .get_board(svc, &CanvasCaller::Owner, "owner-translation", None)
+            .unwrap()
+            .board,
+        before.board
+    );
+    assert_eq!(preview.board.items[0]["x"], json!(110.0));
+    assert!(preview
+        .ops
+        .iter()
+        .any(|op| op["op"] == "move_item" && op["id"] == "a"));
+    req.dry_run = false;
+    let applied = svc
+        .canvas_boards()
+        .apply_layout(
+            svc,
+            &CanvasCaller::Owner,
+            "owner-translation",
+            None,
+            None,
+            req.clone(),
+        )
+        .unwrap();
+    assert_eq!(applied.board, preview.board);
+    assert_eq!(applied.ops, preview.ops);
+    assert_eq!(applied.revision, 3);
+    assert_eq!(
+        applied.board.items[0]["author"],
+        before.board.items[0]["author"]
+    );
+    assert!(applied.board.items[0].get("h").is_none());
+    assert!(matches!(
+        svc.canvas_boards().apply_layout(
+            svc,
+            &CanvasCaller::Owner,
+            "owner-translation",
+            None,
+            None,
+            req
+        ),
+        Err(CanvasBoardError::RevisionConflict {
+            current_revision: 3,
+            ..
+        })
+    ));
+}
