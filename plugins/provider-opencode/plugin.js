@@ -579,7 +579,7 @@ var OWNERSHIP_MARKER = "x-domios";
 function isDomiosOwned(entry) {
   return typeof entry === "object" && entry !== null && entry[OWNERSHIP_MARKER] === true;
 }
-function buildProviderEntry(provider) {
+function buildProviderEntry(provider, previous) {
   const npm = provider.kind === "anthropic" ? "@ai-sdk/anthropic" : "@ai-sdk/openai-compatible";
   const entry = {
     npm,
@@ -598,7 +598,10 @@ function buildProviderEntry(provider) {
   if (provider.models && provider.models.length > 0) {
     const models2 = {};
     for (const m of provider.models) {
-      models2[m] = {};
+      const existing = previous?.models?.[m];
+      const declared = existing && typeof existing === "object" && !Array.isArray(existing) ? existing : {};
+      const modalities = declared.modalities && typeof declared.modalities === "object" && !Array.isArray(declared.modalities) ? declared.modalities : {};
+      models2[m] = { ...declared, modalities: { input: ["text"], output: ["text"], ...modalities } };
     }
     entry.models = models2;
   }
@@ -636,7 +639,7 @@ function applyDomiosProviders(config, providers) {
       conflicts.push(provider.id);
       continue;
     }
-    existingProviderMap[provider.id] = buildProviderEntry(provider);
+    existingProviderMap[provider.id] = buildProviderEntry(provider, existing);
   }
   const result = { ...base };
   if (Object.keys(existingProviderMap).length > 0) {
