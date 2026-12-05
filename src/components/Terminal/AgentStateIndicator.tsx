@@ -90,6 +90,7 @@ export function AgentStateIndicator({
   const identity = identityLabel ?? agentIdentity(providerName, model, reasoningEffort);
   const text = [identity, status].filter(Boolean).join(" · ");
   const animated = activity.active && !background;
+  const dotsOnly = identityElsewhere && activity.kind === "working" && !compacting;
   // One fixed-width slot: still dots beside a resting label, moving dots while working, the clock while starting.
   // With nothing to say there is no label to keep in place, so the slot goes too.
   // A failed tab is not resting: nothing will run until the owner acts, so it keeps no activity slot either.
@@ -97,7 +98,7 @@ export function AgentStateIndicator({
   const restingWithoutLabel = (!animated && activity.kind !== "starting" && (!status || identityElsewhere)) || activity.kind === "failed";
   const dots = channelLoadingLabel
     ? <BusyState inline hideLabel label={channelLoadingLabel} phase="work" />
-    : !showActivity || compacting || restingWithoutLabel ? null : (
+    : !showActivity || compacting || (!dotsOnly && restingWithoutLabel) ? null : (
       <span data-testid="agent-activity-slot" className="inline-flex w-6 shrink-0 items-center justify-center">
         {activity.kind === "starting"
           ? <TabLoadingIndicator label={tab ? tabStartingLabel(tab) : "Agent starting"} compact />
@@ -121,7 +122,8 @@ export function AgentStateIndicator({
       data-agent-phase={phase}
       role="status"
       aria-live="polite"
-      aria-label={text ? `Agent ${text}` : "Agent idle"}
+      aria-label={dotsOnly ? "Agent working" : text ? `Agent ${text}` : "Agent idle"}
+      title={dotsOnly ? [detail, status].filter(Boolean).join(" · ") || undefined : undefined}
     >
       {identityElsewhere || (renderIdentity && identity) ? (
         <>
@@ -139,7 +141,7 @@ export function AgentStateIndicator({
             style={{ fontFamily: "var(--ct-font-mono)" }}
             title={detail || status || undefined}
           >
-            {status ? compactStatusMessage(status, identityElsewhere ? COMPOSER_STATUS_MAX_CHARS : STATUS_MESSAGE_MAX_CHARS) : ""}
+            {!dotsOnly && status ? compactStatusMessage(status, identityElsewhere ? COMPOSER_STATUS_MAX_CHARS : STATUS_MESSAGE_MAX_CHARS) : ""}
           </span>
         </>
       ) : (
