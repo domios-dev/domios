@@ -469,8 +469,6 @@ pub struct ServiceContext {
     pub gateway: Arc<crate::service::message_gateway::MessageGateway>,
     pub extensions: Arc<Extensions>,
     host_extensions: Arc<host_extensions::HostExtensions>,
-    #[cfg(any(test, feature = "test-support"))]
-    _fixture_temp: Option<Arc<tempfile::TempDir>>,
 }
 
 pub type ServiceState = Arc<ServiceContext>;

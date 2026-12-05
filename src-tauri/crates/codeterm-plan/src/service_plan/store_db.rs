@@ -168,6 +168,17 @@ impl PlanDatabase {
         self.path.clone()
     }
 
+    /// Closes every idle handle on the database file so its directory can be removed while
+    /// store clones survive; later queries run against an empty in-memory database and fail.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn release_files(&self) -> Result<(), PlanError> {
+        *self.connection.lock() = Connection::open_in_memory().map_err(db_error)?;
+        match &self.readers {
+            Some(pool) => pool.release_files(),
+            None => Ok(()),
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn with_connection_held_for_test<T>(&self, work: impl FnOnce() -> T) -> T {
         let _connection = self.connection.lock();

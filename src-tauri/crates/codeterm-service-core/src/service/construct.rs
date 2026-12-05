@@ -364,8 +364,6 @@ pub fn build_service_context(
         gateway: Arc::new(crate::service::message_gateway::MessageGateway::new()),
         extensions: Arc::new(extensions.finish()),
         host_extensions: Default::default(),
-        #[cfg(any(test, feature = "test-support"))]
-        _fixture_temp: None,
     };
     assert!(service.set_ext(states.storage.clone()).is_ok());
     assert!(service.set_ext(states.session.clone()).is_ok());

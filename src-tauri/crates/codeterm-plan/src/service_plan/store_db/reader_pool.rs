@@ -55,6 +55,15 @@ impl ReaderPool {
         }
     }
 
+    /// Swaps idle file readers for in-memory ones, keeping the pool size so readers never block.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn release_files(&self) -> Result<(), PlanError> {
+        for connection in self.connections.lock().iter_mut() {
+            *connection = Connection::open_in_memory().map_err(db_error)?;
+        }
+        Ok(())
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn acquire_all_for_test(&self) -> Vec<ReaderGuard<'_>> {
         (0..self.capacity).map(|_| self.acquire()).collect()
