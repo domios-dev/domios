@@ -137,6 +137,26 @@ pub enum CanvasAction {
         /// Target Canvas board ID
         #[arg(value_name = "BOARD_ID")]
         board_id: String,
+        /// Create a new region with this name
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["name", "id", "x", "y"])]
+        create: Option<String>,
+        /// Place the new region relative to an existing region
+        #[arg(
+            long,
+            value_name = "RELATION",
+            requires = "create",
+            conflicts_with = "line"
+        )]
+        place: Option<String>,
+        /// Place the new region using a VFL line
+        #[arg(
+            long,
+            value_name = "VFL",
+            requires = "create",
+            conflicts_with = "place",
+            allow_hyphen_values = true
+        )]
+        line: Option<String>,
         /// Display name for your region (defaults to your tab title)
         #[arg(long, value_name = "NAME")]
         name: Option<String>,
@@ -156,7 +176,65 @@ pub enum CanvasAction {
         #[arg(long, value_name = "N")]
         h: Option<f64>,
         /// Optional optimistic-concurrency board revision check
-        #[arg(long, value_name = "N")]
+        #[arg(long, alias = "expect-rev", value_name = "N")]
+        revision: Option<u64>,
+    },
+    /// Solve and apply item or board-region layout constraints atomically
+    #[command(
+        after_help = "Examples:\n  domios canvas layout brd_1a2b3c4d --region backend --line 'grid(cols=3 gap=16 [a][b][c])' --dry-run\n  domios canvas layout brd_1a2b3c4d --board --frame 0,0,3200,800 --line 'H:|-[design]-80-[media]-|'\n  domios canvas layout brd_1a2b3c4d --region backend --reapply --force"
+    )]
+    Layout {
+        /// Target Canvas board ID
+        #[arg(value_name = "BOARD_ID")]
+        board_id: String,
+        /// Lay out items in this region
+        #[arg(
+            long,
+            value_name = "ID",
+            conflicts_with = "board",
+            required_unless_present = "board"
+        )]
+        region: Option<String>,
+        /// Lay out regions at board scope
+        #[arg(long, conflicts_with = "region")]
+        board: bool,
+        /// Constraint line; repeat and interleave with --file
+        #[arg(
+            long,
+            value_name = "VFL",
+            allow_hyphen_values = true,
+            conflicts_with = "reapply"
+        )]
+        line: Vec<String>,
+        /// UTF-8 file of constraint lines; repeat and interleave with --line
+        #[arg(long, value_name = "PATH", conflicts_with = "reapply")]
+        file: Vec<String>,
+        /// Board layout frame X,Y,W,H
+        #[arg(
+            long,
+            value_name = "X,Y,W,H",
+            allow_hyphen_values = true,
+            requires = "board",
+            conflicts_with = "reapply"
+        )]
+        frame: Option<String>,
+        /// Default gap in canvas pixels
+        #[arg(long, value_name = "N", conflicts_with = "reapply")]
+        gap: Option<f64>,
+        /// Make inter-item gaps equal
+        #[arg(long, value_parser = ["equal"], conflicts_with = "reapply")]
+        distribute: Option<String>,
+        /// Preview before/after views and proposed operations without writing
+        #[arg(long)]
+        dry_run: bool,
+        /// Solve the saved layout again
+        #[arg(long)]
+        reapply: bool,
+        /// Reapply an overridden layout
+        #[arg(long, requires = "reapply")]
+        force: bool,
+        /// Expected board revision (omit to fetch current revision first)
+        #[arg(long = "expect-rev", alias = "revision", value_name = "N")]
         revision: Option<u64>,
     },
     /// Add an item to a Canvas board through the revisioned ops API
@@ -242,6 +320,9 @@ pub enum CanvasAction {
         /// Item height in canvas pixels
         #[arg(long, value_name = "N")]
         h: Option<f64>,
+        /// Explicit text baseline offset in pixels from the top (note or text HTML)
+        #[arg(long, value_name = "N")]
+        baseline: Option<f64>,
         /// Expected board revision (omit to fetch current revision first)
         #[arg(long, value_name = "N")]
         revision: Option<u64>,
@@ -269,6 +350,12 @@ pub enum CanvasAction {
         /// Optional new height in canvas pixels
         #[arg(long, value_name = "N")]
         h: Option<f64>,
+        /// Replace the explicit text baseline offset in pixels
+        #[arg(long, value_name = "N", conflicts_with = "clear_baseline")]
+        baseline: Option<f64>,
+        /// Clear the explicit text baseline
+        #[arg(long)]
+        clear_baseline: bool,
         /// Expected board revision (omit to fetch current revision first)
         #[arg(long, value_name = "N")]
         revision: Option<u64>,
@@ -306,6 +393,12 @@ pub enum CanvasAction {
         /// Updated absolute file path for src-backed items
         #[arg(long, value_name = "ABS", conflicts_with_all = ["markdown", "html"])]
         src: Option<String>,
+        /// Replace the explicit text baseline offset in pixels
+        #[arg(long, value_name = "N", conflicts_with = "clear_baseline")]
+        baseline: Option<f64>,
+        /// Clear the explicit text baseline
+        #[arg(long)]
+        clear_baseline: bool,
         /// Expected board revision (omit to fetch current revision first)
         #[arg(long, value_name = "N")]
         revision: Option<u64>,
