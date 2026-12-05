@@ -17,7 +17,7 @@ async function main() {
       { id: "first", status: "available", expiresAt: now + 86_400_000 * 9, title: "Full reset" },
       { id: "second", status: "available", expiresAt: now + 86_400_000 * 9, title: "Full reset" },
     ] } };
-  const snapshot = { provider: "fixture-native", captured_at: now - 1, parsed_ok: true, runtime_usage: [native] } as UsageSnapshot;
+  const snapshot = { provider: "codex", captured_at: now - 1, parsed_ok: true, runtime_usage: [native] } as UsageSnapshot;
   const projection = { session: { projected_pct: 78, rate_per_min: 0.1, will_exceed: false }, weekly: null };
   const calls: { command: string; args?: Record<string, unknown> }[] = [];
   bridge.__setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
@@ -31,13 +31,14 @@ async function main() {
   document.body.append(container);
   const root = createRoot(container);
 
-  await act(async () => root.render(<UsageBubble provider="fixture-native" tabId="borrowing-tab" threadId="borrowing-thread" borrowedAccount trackingEnabled={false} />));
+  await act(async () => root.render(<UsageBubble provider="codex" tabId="borrowing-tab" threadId="borrowing-thread" borrowedAccount trackingEnabled={false} />));
   assert.equal(container.querySelector("button"), null, "the borrowed account meter follows the native provider's Usage Tracking toggle");
   assert.equal(calls.some(call => call.command === "usage_latest"), false);
 
   /** Opens one tab's popover and returns its account rows, with the tab's own reset actions set apart. */
   async function accountRows(tab: { tabId: string; threadId: string; borrowedAccount?: boolean }) {
-    await act(async () => root.render(<UsageBubble key={tab.tabId} provider="fixture-native" trackingEnabled {...tab} />));
+    const callsBefore = calls.length;
+    await act(async () => root.render(<UsageBubble key={tab.tabId} provider="codex" trackingEnabled {...tab} />));
     const label = container.querySelector("button")?.getAttribute("aria-label");
     await act(async () => container.querySelector("button")?.dispatchEvent(new dom.MouseEvent("click", { bubbles: true }) as unknown as Event));
     const dialog = document.querySelector('[role="dialog"][aria-label="usage details"]');
@@ -49,7 +50,7 @@ async function main() {
     rest.querySelector('section[aria-label="Session resets"]')?.remove();
     const rows = { label, text: rest.textContent, resetHeading: resets?.firstElementChild?.textContent, resetRows };
     await act(async () => root.render(<></>));
-    return { rows, actions };
+    return { rows, actions, historyRead: calls.slice(callsBefore).some(call => call.command === "usage_history" || call.command === "usage_projection") };
   }
 
   const own = await accountRows({ tabId: "native-tab", threadId: "native-thread" });
@@ -59,10 +60,15 @@ async function main() {
   assert.match(own.rows.text ?? "", /78%/, "the session projection marker");
   assert.equal(own.rows.resetHeading, "Session resets2");
   assert.equal(own.rows.resetRows.length, 2);
-  assert.deepEqual(borrowed.rows, own.rows, "a borrowing tab renders the native tab's account rows for the same snapshot");
+  assert.equal(borrowed.rows.label, own.rows.label);
+  assert.match(borrowed.rows.text ?? "", /Credits15,765\.14/);
+  assert.doesNotMatch(borrowed.rows.text ?? "", /78%|Full view/);
+  assert.deepEqual(borrowed.rows.resetRows, own.rows.resetRows);
+  assert.equal(own.historyRead, true);
+  assert.equal(borrowed.historyRead, false);
   assert.deepEqual(own.actions, ["Use Full reset 1", "Use Full reset 2"]);
   assert.deepEqual(borrowed.actions, ["Use Full reset 1", "Use Full reset 2"], "a borrowing tab wires reset actions through the owning account runtime");
-  assert.ok(calls.some(call => call.command === "usage_latest" && call.args?.provider === "fixture-native"));
+  assert.ok(calls.some(call => call.command === "usage_latest" && call.args?.provider === "codex"));
   assert.ok(calls.some(call => call.command === "agent_runtime_reset_credits" && call.args?.tabId === "native-tab"));
   assert.equal(calls.some(call => call.command === "agent_runtime_reset_credits" && call.args?.tabId === "borrowing-tab"), false, "a borrowing tab never acts on its own session for account reset credits");
   await act(async () => root.unmount());

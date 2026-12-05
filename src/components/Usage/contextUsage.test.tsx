@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UsageSnapshot } from "../../types/usage";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
-import { ComposerContextMeter } from "../Terminal/ComposerContextMeter";
 import { UnavailableLimitsBubble } from "./ProfileLimitsBubble";
 import { UsageBubble } from "./UsageBubble";
 import { contextUsage, hasQuota } from "./contextUsage";
@@ -43,29 +42,29 @@ afterEach(async () => {
 
 async function mount(context: unknown, snapshot: UsageSnapshot | null = null) {
   bridge.listen.mockResolvedValue(() => undefined);
-  bridge.invoke.mockImplementation(async (command: string) => command === "usage_latest" ? snapshot : command === "provider_model_usage" ? [] : null);
+  bridge.invoke.mockImplementation(async (command: string) => {
+    if (command === "usage_latest") return snapshot;
+    if (command === "get_config") return { ui: { usage_intro_hint_opens: 5 } };
+    if (command === "provider_model_usage" || command === "usage_history") return [];
+    return null;
+  });
   const store = createMuxStateStore(() => ({ tabs: { acp: { id: "acp", context } } } as never));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root!.render(<MuxStateStoreContext.Provider value={store}>
     <UsageBubble provider="acp" providerLabel="Gemini CLI" tabId="acp" threadId="t" trackingEnabled context={context} />
-    <ComposerContextMeter tabId="acp" />
   </MuxStateStoreContext.Provider>));
   await act(async () => { await Promise.resolve(); });
 }
 
 describe("the usage bubble for a harness without quota", () => {
-  it("shows the reported context fill and cost with the unified bar pill, and its popover holds the gauge, breakdown, and cost", async () => {
+  it("shows the reported context fill and cost in the usage pill and its popover", async () => {
     await mount({ ...fill, cost_usd: 0.42 });
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
     expect(bubble.textContent).toBe("42%");
-    expect(bubble.querySelector(".ct-bar-meter-track")).not.toBeNull();
-    expect(bubble.querySelector<HTMLElement>(".ct-bar-meter-fill")?.style.width).toBe("42%");
-    expect(bubble.querySelector("svg")).toBeNull();
     expect(bubble.getAttribute("aria-label")).toBe("context 42% of window · $0.42");
-    // The separate context meter does not repeat the fill the bubble shows.
-    expect(host.querySelector('meter[aria-label="Context window"]')).toBeNull();
+    expect(host.querySelectorAll("button")).toHaveLength(1);
     await act(async () => bubble.click());
     const popover = document.body.querySelector('[role="dialog"][aria-label="usage details"]')!;
     expect(popover.textContent).toContain("Gemini CLI usage");
@@ -111,11 +110,10 @@ describe("the usage bubble for a harness without quota", () => {
     root = createRoot(host);
     await act(async () => root!.render(<MuxStateStoreContext.Provider value={store}>
       <UnavailableLimitsBubble reason="Opaque reason" session={{ provider: "acp", tabId: "acp", threadId: "t", context: fill, label: "Fixture" }} />
-      <ComposerContextMeter tabId="acp" />
     </MuxStateStoreContext.Provider>));
     const bubble = host.querySelector<HTMLButtonElement>('[data-testid="usage-context-bubble"] button')!;
     expect(bubble.getAttribute("aria-label")).toBe("context 42% of window");
-    expect(host.querySelector('meter[aria-label="Context window"]')).toBeNull();
+    expect(host.querySelectorAll("button")).toHaveLength(1);
     await act(async () => bubble.click());
     expect(document.body.querySelector('[role="dialog"][aria-label="usage details"]')!.textContent).toContain("Opaque reason");
   });
@@ -200,4 +198,34 @@ describe("the usage bubble for a harness without quota", () => {
     expect(popover.textContent).toContain("Session input: 1000; cached input: 400; cache write: 0; output: 500");
     expect(popover.textContent).toContain("Opaque reason");
   });
+});
+
+it("keeps context, reported session and weekly values in one trigger and one details panel", async () => {
+  await mount(fill, {
+    provider: "acp",
+    captured_at: Date.now(),
+    parsed_ok: true,
+    session_pct: 0,
+    session_resets_at: null,
+    weekly_pct: 87,
+    weekly_resets_at: null,
+    limits_reported: true,
+  } as UsageSnapshot);
+  const [bubble] = host.querySelectorAll<HTMLButtonElement>("button");
+  expect(host.querySelectorAll("button")).toHaveLength(1);
+  expect(bubble.getAttribute("aria-label")).toBe("context 42% of window, usage session 0% weekly 87%");
+  expect(bubble.textContent).toBe("42%0%87%");
+  for (const [percent, label] of [["42%", "Context window"], ["0%", "Session usage"], ["87%", "Weekly usage"]]) {
+    const segment = Array.from(bubble.children).find((child) => child.textContent === percent)!;
+    await act(async () => segment.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`${label} · ${percent} used`);
+    await act(async () => segment.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse" })));
+  }
+  await act(async () => bubble.click());
+  const [details] = document.querySelectorAll('[role="dialog"][aria-label="usage details"]');
+  expect(details.textContent).toContain("84K of 200K tokens");
+  expect(details.textContent).toContain("Session");
+  expect(details.textContent).toContain("Weekly");
+  expect(details.textContent).not.toContain("Full view");
+  expect(bridge.invoke.mock.calls.some(([command]) => command === "usage_history" || command === "usage_projection")).toBe(false);
 });

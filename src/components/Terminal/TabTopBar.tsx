@@ -325,7 +325,7 @@ export function TabTopBar({
   };
 
   const usageLabel = shellTab ? (shellTab.agent_runtime_state?.agentName ?? resolveTabProvider(shellTab)?.displayName) : undefined;
-  const usageContext = shellTab && "context" in shellTab ? shellTab.context : undefined;
+  const usageContext = shellTab?.context;
   const tabProvider = shellTab?.agent_type ?? (shellTab?.backing?.kind === "chat_backend" ? shellTab.backing.plugin_id : null);
   const accountId = shellTab?.account?.id === "default" ? null : shellTab?.account?.id ?? null;
   const launchProfile = shellTab?.agent_runtime_config?.launchProfile;
@@ -336,6 +336,7 @@ export function TabTopBar({
   const usageUnavailable = usageTarget.kind === "invalid-remote"
     || (usageTarget.kind === "local" && Boolean(shellTab?.remote_peer_id))
     || (usagePeer && usagePeer.presence !== "online");
+  const showUsage = Boolean(usageSource && usageVisible);
   const usageSession = usageSource && {
     provider: usageSource.trackingProvider,
     accountId,
@@ -383,14 +384,16 @@ export function TabTopBar({
         {isWatcherTab && <WatcherStatusBadge lastStatus={watcherLastStatus} />}
         {/* Order is priority: the first row keeps tokens, then changes, then plugins. */}
         <div className="ct-tab-top-bar__usage">
-        {usageSource && usageVisible && usageUnavailable &&
-          <UnavailableLimitsBubble reason="Usage is unavailable on this machine." />}
-        {!usageUnavailable && (!usagePeerId || isActive) && <UsageMachineContext.Provider value={usagePeerId} key={tabId}>
+        {(!showUsage || (usagePeerId && !isActive && !usageUnavailable)) &&
+          <ComposerContextMeter key={tabId} context={usageContext} providerLabel={usageLabel} />}
+        {showUsage && usageUnavailable &&
+          <UnavailableLimitsBubble reason="Usage is unavailable on this machine." context={usageContext} />}
+        {showUsage && !usageUnavailable && (!usagePeerId || isActive) && <UsageMachineContext.Provider value={usagePeerId} key={tabId}>
         {usageSource?.kind === "unavailable" && usageSession && usageVisible && (
           <UnavailableLimitsBubble reason={usageSource.reason} session={usageSession} />
         )}
         {usageSource?.kind === "balance" && (
-          <BalanceBubble key={usageSource.accountId} provider={usageSource.provider} accountId={usageSource.accountId} trackingEnabled={!!usageVisible} />
+          <BalanceBubble key={usageSource.accountId} provider={usageSource.provider} accountId={usageSource.accountId} trackingEnabled={!!usageVisible} context={usageContext} />
         )}
         {usageSource?.kind === "quota" && usageSession && (
           <QuotaBubble key={usageSource.accountId} provider={usageSource.provider} accountId={usageSource.accountId} trackingEnabled={!!usageVisible}
@@ -416,7 +419,6 @@ export function TabTopBar({
         )}
         </UsageMachineContext.Provider>}
         </div>
-        <ComposerContextMeter tabId={tabId} />
         <div className="ct-bar-pill-group">
           <DocumentsButton tabId={tabId} />
           <ChangesButton tabId={tabId} />

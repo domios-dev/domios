@@ -56,8 +56,7 @@ async function main() {
   } as unknown as UsageSnapshot;
   const profileSession = { ...session, profileAccountId: "profile:fixture-acp" };
   await act(async () => root.render(<UnavailableLimitsBubble key="quota-reset" reason="Opaque reason" session={profileSession} />));
-  assert.equal(button()?.textContent, "Quota · resets in 25m", "observed profile quota reset renders countdown pill");
-  assert.equal(button()?.getAttribute("aria-label"), "quota limit reached, resets in 25m");
+  assert.equal(button()?.getAttribute("aria-label"), "context 25% of window, quota limit reached, resets in 25m");
   await act(async () => { button()?.click(); });
   assert.ok(document.body.textContent?.includes("Quota limit"), "popover reuses UsageGauge for quota limit");
   assert.ok(document.body.textContent?.includes("Individual quota reached."), "popover includes observed reason");
@@ -79,7 +78,7 @@ async function main() {
     },
   } as unknown as UsageSnapshot;
   await act(async () => { for (const listener of listeners) listener({ payload: { provider: "fixture-acp", account_id: "profile:fixture-acp", snapshot_id: 9 } }); });
-  assert.equal(button()?.textContent, "18%", "live pushed statusLine quota upgrades unavailable profile to real percentage pill");
+  assert.equal(button()?.getAttribute("aria-label"), "context 25% of window, usage limits 18% used on fixture-tier");
   await act(async () => { button()?.click(); });
   assert.ok(document.body.textContent?.includes("Account quota (Pro)"));
   assert.ok(document.body.textContent?.includes("fixture-tier"));

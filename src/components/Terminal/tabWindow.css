@@ -69,7 +69,7 @@
 }
 
 @container tab-window-surface (width < 460px) {
-  .ct-tab-top-bar[data-window-header="true"] .ct-tab-top-bar__usage {
+  .ct-tab-top-bar[data-window-header="true"] .ct-tab-top-bar__usage:not(:has([data-usage-context])) {
     display: none;
   }
 }

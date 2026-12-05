@@ -52,11 +52,12 @@ export function UsageGauge({
   note,
 }: UsageGaugeProps) {
   const width = pct == null ? 0 : Math.max(0, Math.min(100, pct));
+  const projectionLabels = markers.some((marker) => marker.posPct <= 100) || (showIntroHint && markers.length > 0);
   return (
     <div className={`ct-usage-gauge ${variant} ${state}`}>
       <span className="label">{label}</span>
       <span className="pct">{pct == null ? "—" : `${Math.round(pct)}%`}</span>
-      <div className="bar-wrap">
+      <div className="bar-wrap" data-projection-labels={projectionLabels || undefined}>
         <div className="bar">
           <div className="fill" style={{ width: `${width}%` }} />
         </div>
