@@ -2635,7 +2635,10 @@ bundle_common_stage() {
       "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${bundle_selection[@]}" "${local_bundle_args[@]}" "${unsigned_config[@]}" ;;
     linux)
       bundle_selection=(--bundles "${CT_LOCAL_BUNDLES:-deb,appimage}")
-      NO_STRIP=true "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${bundle_selection[@]}" "${local_bundle_args[@]}" "${unsigned_config[@]}" ;;
+      NO_STRIP=true "${run[@]}" pnpm tauri bundle --no-binary-patching "${target_args[@]}" ${CODETERM_RELEASE_FEATURES:+--features "$CODETERM_RELEASE_FEATURES"} "${bundle_selection[@]}" "${local_bundle_args[@]}" --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      local linux_signing=signed
+      [ "${CODETERM_RELEASE_UNSIGNED:-0}" != 1 ] || linux_signing=unsigned
+      node scripts/release-linux-bundle.mjs "$client_dir/release/bundle" "$target" "$linux_signing" "${CT_LOCAL_BUNDLES:-deb,appimage}" ;;
     macos) "${run[@]}" node scripts/release-macos-bundle.mjs "$target" ;;
   esac
 }

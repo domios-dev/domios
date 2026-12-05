@@ -2,7 +2,7 @@
 // Caller: CI release-linux.yml, release-macos-build.yml, release-windows.yml; scripts tests/release-bundle-smoke.test.mjs
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, mkdtempSync, rmSync, appendFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdtempSync, rmSync, appendFileSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir, platform, arch } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,6 +92,7 @@ export function checkComponentManifest(extracted, executables, kind) {
   } else if (manifest.client_identity.kind !== 'sha256' || manifest.client_identity.sha256 !== digest(executables.app)) {
     throw new Error('Packaged client does not match the component manifest');
   }
+  return manifest;
 }
 function run(command, args, cwd, timeout = 120000) {
   return execFileSync(command, args, { cwd, encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 });
@@ -151,7 +152,7 @@ export function smoke(kind, directory, sha, expectedArch) {
     const extracted = files(scratch);
     const executables = packagedExecutables(extracted);
     const { app, cli, server } = executables;
-    checkComponentManifest(extracted, executables, kind);
+    const imageManifest = checkComponentManifest(extracted, executables, kind);
     for (const executable of [app, cli, server]) assertMachine(readFileSync(executable), expectedArch, format);
     if (kind === 'windows') {
       for (const executable of [app, cli, server]) {
@@ -169,7 +170,33 @@ export function smoke(kind, directory, sha, expectedArch) {
       run('dpkg-deb', ['--extract', deb, debRoot]);
       const debFiles = files(debRoot);
       const packaged = packagedExecutables(debFiles);
-      checkComponentManifest(debFiles, packaged, kind);
+      const debManifest = checkComponentManifest(debFiles, packaged, kind);
+      const stage = path.join(root, 'target/domios-package');
+      const stagedManifest = validateManifest(JSON.parse(readFileSync(path.join(stage, 'server-component.json'), 'utf8')));
+      if (JSON.stringify(debManifest) !== JSON.stringify(stagedManifest) ||
+          JSON.stringify({ ...imageManifest, client_identity: stagedManifest.client_identity }) !== JSON.stringify(stagedManifest)) {
+        throw new Error('Linux package manifests differ from the frozen stage');
+      }
+      for (const [label, actual, expected] of [
+        ['AppImage server', server, path.join(stage, 'domios-server/domios-server')],
+        ['AppImage CLI', cli, path.join(stage, 'cli/codeterm')],
+        ['Debian server', packaged.server, path.join(stage, 'domios-server/domios-server')],
+        ['Debian CLI', packaged.cli, path.join(stage, 'cli/codeterm')],
+        ['Debian client', packaged.app, path.join(path.dirname(path.resolve(directory)), 'domios-app')],
+      ]) {
+        if (!readFileSync(actual).equals(readFileSync(expected))) throw new Error(`${label} differs from the frozen stage`);
+      }
+      const imageRoot = path.join(scratch, 'squashfs-root');
+      const imageResources = path.join(imageRoot, 'usr/libexec/Domios');
+      if (realpathSync(path.join(imageRoot, 'usr/lib/Domios')) !== realpathSync(imageResources)) {
+        throw new Error('AppImage resource directory does not resolve to the frozen resources');
+      }
+      for (const name of ['codeterm', 'domios']) {
+        if (!readFileSync(path.join(imageRoot, 'usr/bin', name)).equals(readFileSync(path.join(stage, 'cli', name))) ||
+            !readFileSync(path.join(imageResources, 'cli', name)).equals(readFileSync(path.join(stage, 'cli', name)))) {
+          throw new Error(`AppImage CLI alias differs from the frozen stage: ${name}`);
+        }
+      }
       for (const executable of Object.values(packaged)) assertMachine(readFileSync(executable), expectedArch, format);
       checkContents(readFileSync(packaged.app), readFileSync(packaged.server), sha);
       one(debFiles, file => file.endsWith(`${path.sep}dist${path.sep}index.html`), 'Debian frontend entry point');
