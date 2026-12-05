@@ -32,6 +32,18 @@ impl Fallback {
         }
     }
 
+    pub fn requested_settings(
+        &self,
+        requested: RuntimeSettings,
+        latest: &RuntimeSettings,
+    ) -> RuntimeSettings {
+        if self.used.load(Ordering::Acquire) {
+            latest.clone()
+        } else {
+            requested
+        }
+    }
+
     fn eligible(&self, before_acceptance: bool, fresh: bool) -> bool {
         self.implicit && before_acceptance && fresh && !self.used.load(Ordering::Acquire)
     }

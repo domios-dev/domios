@@ -917,6 +917,7 @@ pub async fn ensure_locked(
             .is_none();
     super::model_unavailable::apply_remembered(svc, session, implicit).await?;
     let context = session.context.lock().clone();
+    let requested_settings = context.settings.clone();
     let operation = resume::load_operation(&context, &config, neighbor_reply, fork)?;
     let fallback = super::model_unavailable::Fallback::new(implicit);
     session.state.lock().pending_load_notice = None;
@@ -927,6 +928,7 @@ pub async fn ensure_locked(
         )
         .await?;
     let context = session.context.lock().clone();
+    let requested_settings = fallback.requested_settings(requested_settings, &context.settings);
     let (thread_id, settings, load_notice) = match (fork, result) {
         (
             Some((expected_source, expected_turn)),
@@ -968,7 +970,7 @@ pub async fn ensure_locked(
                 );
             }
             let notice =
-                validate_loaded_settings(&context.settings, &settings, |requested, reported| {
+                validate_loaded_settings(&requested_settings, &settings, |requested, reported| {
                     crate::service::session_model::session_model_matches(
                         &svc.agent_registry,
                         provider,
@@ -1006,7 +1008,7 @@ pub async fn ensure_locked(
     )?;
     let settings = session.context.lock().settings.clone();
     super::projections::controls(svc, session, settings.clone());
-    super::selections::persist_loaded(svc, session, &context.settings, &settings)?;
+    super::selections::persist_loaded(svc, session, &requested_settings, &settings)?;
     super::full_access::finish_load(svc, session, load_notice);
     publish_controls(svc, tab, session);
     if let Err(reason) = super::controls::refresh_service_tiers(svc, session).await {

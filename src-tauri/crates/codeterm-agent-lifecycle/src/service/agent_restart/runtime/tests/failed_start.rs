@@ -278,3 +278,48 @@ fn unbound_recovery_requires_exact_unbound_runtime_shape() {
     tab.agent_runtime_state = Some(json!({"state":"loaded","failureCode":"runtime_start_unbound"}));
     assert!(!agent_runtime::start_failure::for_tab(&tab));
 }
+
+#[test]
+fn resume_replay_cannot_replace_the_requested_effort() {
+    let source = SOURCE.replace(
+        "return {kind:'complete',result};",
+        "return {kind:'complete',result,events:op.kind === 'resumeThread' ? [{kind:'controlsConfirmed',threadId:op.threadId,settings:{effort:'old-effort'}}] : []};",
+    );
+    let fixture = RuntimeFixture::prepared(&source, true);
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&fixture.tab).unwrap();
+        tab.agent_runtime_config.as_mut().unwrap()["effort"] = json!("selected-effort");
+    }
+    let snapshot =
+        crate::async_runtime::block_on(agent_runtime::retry(&fixture.service, &fixture.tab))
+            .unwrap();
+    assert_eq!(snapshot.state, "loaded");
+    let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+    assert_eq!(
+        session.context.lock().settings.effort.as_deref(),
+        Some("selected-effort")
+    );
+    let requests = fixture.requests();
+    let resumed: Vec<_> = requests
+        .iter()
+        .filter(|frame| frame["method"] == "resumeThread")
+        .collect();
+    assert_eq!(resumed.len(), 1);
+    assert_eq!(
+        resumed[0]["params"]["settings"]["effort"],
+        "selected-effort"
+    );
+    assert!(requests.iter().all(|frame| frame["method"] != "openThread"));
+    assert_eq!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&fixture.tab)
+            .unwrap()
+            .agent_session_id
+            .as_deref(),
+        Some("own-thread")
+    );
+}
