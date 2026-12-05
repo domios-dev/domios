@@ -64,9 +64,13 @@ pub struct RuntimeSettings {
 }
 
 pub fn platform() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
+    platform_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn platform_for(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
         ("windows", "x86_64") => Some("win64"),
-        ("windows", "x86") => Some("win32"),
+        ("windows", "x86" | "aarch64") => Some("win32"),
         ("macos", "x86_64") => Some("mac-x64"),
         ("macos", "aarch64") => Some("mac-arm64"),
         ("linux", "x86_64") => Some("linux64"),

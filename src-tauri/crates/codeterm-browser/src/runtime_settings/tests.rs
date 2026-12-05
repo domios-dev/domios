@@ -8,6 +8,14 @@ fn browser(kind: &'static str) -> BrowserCandidate {
 }
 
 #[test]
+fn windows_arm64_uses_the_x86_testing_package() {
+    assert_eq!(platform_for("windows", "aarch64"), Some("win32"));
+    assert_eq!(platform_for("windows", "x86"), Some("win32"));
+    assert_eq!(platform_for("windows", "x86_64"), Some("win64"));
+    assert_eq!(platform_for("unknown", "aarch64"), None);
+}
+
+#[test]
 fn automatic_prefers_system_edge_then_uses_installed_bundle() {
     let edge = browser("edge");
     let bundle = browser("chrome_for_testing");
