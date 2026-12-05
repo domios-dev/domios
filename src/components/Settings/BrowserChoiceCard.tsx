@@ -77,10 +77,11 @@ export function BrowserChoiceCard({ peerId }: { peerId?: string | null }) {
       .finally(() => setBusy(false));
   };
 
-  // The daemon installs only for the choice that needs it: the Domios browser selected, or Automatic with no
-  // browser found. With Automatic on a detected Edge or Chrome nothing is missing, so there is no install offer.
+  // The daemon installs only for the choice that needs it: the Domios browser selected, or Automatic / System with
+  // no browser found (System then switches to the Domios browser). With a detected Edge or Chrome nothing is
+  // missing, so there is no install offer.
   const canInstall = Boolean(state && !state.bundled.installed && state.bundled.install_supported
-    && (state.choice === "bundled" || (state.choice === "auto" && state.status === "needs_browser")));
+    && (state.choice === "bundled" || ((state.choice === "auto" || state.choice === "system") && state.status === "needs_browser")));
   const [checking, setChecking] = useState(false);
   const recheck = () => {
     setChecking(true); setError(null);
