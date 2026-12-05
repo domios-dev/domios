@@ -960,6 +960,10 @@ function AppInner() {
                 config={config}
                 onUpdateConfig={updateConfig}
                 onClose={closeSettingsView}
+                onOpenGeneralChat={(tabId, workspaceId) => {
+                  setActiveTab(workspaceId, tabId);
+                  handleNavigateToTab();
+                }}
                 initialSection={settingsVisit?.section}
                 guideRequest={settingsVisit?.guide}
                 onOpenAppearance={enterLab}

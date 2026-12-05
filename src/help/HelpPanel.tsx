@@ -22,6 +22,7 @@ import { getHelpContent } from "./content";
 import { HelpBlockView, type OpenSettingsTarget } from "./HelpBlockView";
 import type { HelpSectionContent, HelpSectionId } from "./types";
 import { useGuideScrollSpy } from "./useGuideScrollSpy";
+import { GuideAskProvider, type OpenGeneralChat } from "./AskButton";
 
 const SECTION_ICONS: Record<HelpSectionId, LucideIcon> = {
   overview: BookOpen,
@@ -47,14 +48,19 @@ interface HelpPanelProps {
   initialSection?: HelpSectionId;
   focusRequest?: object;
   onOpenSettings?: OpenSettingsTarget;
+  onOpenGeneralChat?: OpenGeneralChat;
 }
 
-export function HelpPanel({ config, locale = "en", initialSection, focusRequest, onOpenSettings }: HelpPanelProps) {
+export function HelpPanel({ config, locale = "en", initialSection, focusRequest, onOpenSettings, onOpenGeneralChat }: HelpPanelProps) {
   const content = getHelpContent(locale);
   const [activeId, setActiveId] = useState<HelpSectionId>(
     initialSection ?? content.sections[0]?.id ?? "overview",
   );
   const tabRef = useRef<HTMLDivElement>(null);
+  const [expandedQuestion, setExpandedQuestion] = useState<string | null>(null);
+  const toggleQuestion = useCallback((id: string) => {
+    setExpandedQuestion(current => current === id ? null : id);
+  }, []);
 
   useEffect(() => {
     if (!initialSection) return;
@@ -107,6 +113,7 @@ export function HelpPanel({ config, locale = "en", initialSection, focusRequest,
         </select>
       </div>
 
+      <GuideAskProvider expandedId={expandedQuestion} onToggle={toggleQuestion} onOpenChat={onOpenGeneralChat}>
       <div ref={tabRef} className="flex-1 min-w-0 overflow-y-auto space-y-10 pb-8" data-testid="help-content-tab">
         {content.sections.map((section) => (
           <section
@@ -136,6 +143,7 @@ export function HelpPanel({ config, locale = "en", initialSection, focusRequest,
         ))}
         <CommunityLinks />
       </div>
+      </GuideAskProvider>
     </div>
   );
 }
