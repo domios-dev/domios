@@ -813,3 +813,134 @@ fn model_provider_wire_accepts_update_and_discover_without_a_key() {
         }
     ));
 }
+
+#[test]
+fn no_auth_loopback_persists_without_vault_or_launch_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = adapter(dir.path().join("config.json"));
+    let store = store();
+    let mut provider = definition();
+    provider.id = "blackstar-llama".into();
+    provider.base_url = "http://127.0.0.1:18084/v1".into();
+    provider.models = vec!["qwen4-35b-a3b".into()];
+    provider.secret_name = None;
+    execute(
+        &store,
+        "fixture",
+        &adapter,
+        ModelProviderRequest::AddNoAuth {
+            provider: provider.clone(),
+        },
+    )
+    .unwrap();
+    let config = read_config(&adapter.path).unwrap();
+    let entry = &config["provider"]["blackstar-llama"];
+    assert!(entry["options"].get("apiKey").is_none());
+    assert!(entry.get("x-domios-secret").is_none());
+    let providers = adapter.read(&config).unwrap();
+    assert_eq!(providers[0].models, ["qwen4-35b-a3b"]);
+    assert!(launch_env(
+        &store,
+        "fixture",
+        &adapter,
+        &providers,
+        Some("blackstar-llama/qwen4-35b-a3b")
+    )
+    .unwrap()
+    .is_empty());
+    provider.id = "remote".into();
+    provider.base_url = "https://example.com/v1".into();
+    assert_eq!(
+        execute(
+            &store,
+            "fixture",
+            &adapter,
+            ModelProviderRequest::AddNoAuth { provider }
+        )
+        .unwrap_err(),
+        ModelProviderError::InvalidRequest
+    );
+}
+
+#[test]
+fn no_auth_discovery_rechecks_binding_and_grant_before_persistence() {
+    use crate::service::test_fixture::ServiceFixture;
+    struct Probe {
+        svc: ServiceContext,
+        tab: String,
+        change: u8,
+    }
+    impl ModelProviderClient for Probe {
+        fn models(
+            &self,
+            _: &ModelProviderDefinition,
+            _: &SecretString,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            panic!("keyed discovery");
+        }
+        fn models_no_auth(
+            &self,
+            _: &ModelProviderDefinition,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            match self.change {
+                1 => {
+                    self.svc.rotate_session_binding_nonce(&self.tab);
+                }
+                2 => {
+                    self.svc
+                        .mux
+                        .write()
+                        .get_tab_mut(&self.tab)
+                        .unwrap()
+                        .restorable_launch
+                        .permission_bypass_requested = false;
+                }
+                _ => {}
+            }
+            Ok(vec!["qwen4-35b-a3b".into()])
+        }
+    }
+    for change in [0, 1, 2] {
+        let (mux, tab_id) = crate::multiplexer::state::MultiplexerState::new();
+        let fixture = ServiceFixture::new(mux);
+        let calls = crate::service::test_fixture::model_provider::install(&fixture);
+        let caller = super::super::tab_credentials::TabCaller {
+            tab_id: tab_id.clone(),
+            binding_nonce: "probe-nonce".into(),
+        };
+        {
+            let mut mux = fixture.service.mux.write();
+            let tab = mux.get_tab_mut(&tab_id).unwrap();
+            tab.agent_type = Some("authority-fixture".into());
+            tab.agent_session_id = Some("probe-session".into());
+            tab.session_binding_nonce = Some(caller.binding_nonce.clone());
+            tab.reported_session_binding_nonce = Some(caller.binding_nonce.clone());
+            tab.restorable_launch.permission_bypass_requested = true;
+        }
+        let adapter = adapter(fixture.temp.path().join("probe.json"));
+        let mut provider = definition();
+        provider.secret_name = None;
+        provider.models.clear();
+        let client = Probe {
+            svc: fixture.service.clone(),
+            tab: tab_id,
+            change,
+        };
+        let result = execute_with_client(
+            &fixture.service.secrets,
+            "fixture",
+            &adapter,
+            ModelProviderRequest::AddNoAuth { provider },
+            &client,
+            Some((&fixture.service, &caller, "probe-session")),
+        );
+        assert_eq!(calls.snapshot()[0..2], [0, 0]);
+        if change == 0 {
+            assert!(result.is_ok());
+            assert!(adapter.path.exists());
+        } else {
+            assert_eq!(result.unwrap_err(), ModelProviderError::AuthorityChanged);
+            assert!(!adapter.path.exists());
+        }
+    }
+}

@@ -18,12 +18,23 @@ pub(crate) mod presets;
 #[cfg(test)]
 mod tests;
 
+pub struct ModelProviderCaller {
+    caller: super::tab_credentials::TabCaller,
+    session: String,
+}
+
 pub trait ModelProviderClient: Send + Sync {
     fn models(
         &self,
         provider: &ModelProviderDefinition,
         key: &SecretString,
     ) -> Result<Vec<String>, ModelProviderError>;
+    fn models_no_auth(
+        &self,
+        provider: &ModelProviderDefinition,
+    ) -> Result<Vec<String>, ModelProviderError> {
+        connection::test_no_auth(provider)
+    }
 }
 
 pub struct ModelProviderClientState(pub Arc<dyn ModelProviderClient>);
@@ -54,6 +65,7 @@ pub enum ModelProviderError {
     SecretLocked,
     SecretUnavailable,
     SecretOwnership,
+    AuthorityChanged,
     CleanupFailed,
     Timeout,
     Unauthorized,
@@ -269,6 +281,19 @@ fn discover(
     let key = match (value, source_secret) {
         (Some(value), None) if valid_key(&value) => value,
         (None, Some(name)) => read_secret_value(store, &name)?,
+        (None, None) => {
+            let probe = ModelProviderDefinition {
+                id: "discover".into(),
+                kind,
+                base_url,
+                models: Vec::new(),
+                key_env: None,
+                name: None,
+                secret_name: None,
+            };
+            connection::validate_loopback(&probe.base_url)?;
+            return Ok(json!({ "models": client.models_no_auth(&probe)? }));
+        }
         _ => return Err(ModelProviderError::InvalidRequest),
     };
     let probe = ModelProviderDefinition {
@@ -316,7 +341,14 @@ pub fn execute(
     adapter: &dyn ModelProviderConfig,
     request: ModelProviderRequest,
 ) -> Result<Value, ModelProviderError> {
-    execute_with_client(store, owner, adapter, request, &HttpModelProviderClient)
+    execute_with_client(
+        store,
+        owner,
+        adapter,
+        request,
+        &HttpModelProviderClient,
+        None,
+    )
 }
 
 fn execute_with_client(
@@ -325,6 +357,7 @@ fn execute_with_client(
     adapter: &dyn ModelProviderConfig,
     request: ModelProviderRequest,
     client: &dyn ModelProviderClient,
+    caller: Option<(&ServiceContext, &super::tab_credentials::TabCaller, &str)>,
 ) -> Result<Value, ModelProviderError> {
     let request = match request {
         ModelProviderRequest::AddFromSecret {
@@ -366,14 +399,46 @@ fn execute_with_client(
         | ModelProviderRequest::PresetAdd { .. }
         | ModelProviderRequest::PresetRemove { .. }
         | ModelProviderRequest::PresetList => unreachable!(),
+        ModelProviderRequest::AddNoAuth { mut provider } => {
+            if !valid_id(&provider.id)
+                || provider.secret_name.is_some()
+                || provider.key_env.is_some()
+            {
+                return Err(ModelProviderError::InvalidRequest);
+            }
+            connection::validate_loopback(&provider.base_url)?;
+            if providers.iter().any(|p| p.id == provider.id) {
+                return Err(ModelProviderError::Conflict);
+            }
+            if provider.models.is_empty() {
+                provider.models = client.models_no_auth(&provider)?;
+            }
+            if !valid_models(&provider.models) {
+                return Err(ModelProviderError::InvalidRequest);
+            }
+            providers.push(provider.clone());
+            if let Some((svc, caller, session)) = caller {
+                svc.with_model_provider_admission(caller, session, || {
+                    write_config(adapter, &path, &config, &providers)
+                })?;
+            } else {
+                write_config(adapter, &path, &config, &providers)?;
+            }
+            Ok(json!({ "provider": provider }))
+        }
         ModelProviderRequest::List => Ok(json!({ "providers": providers })),
         ModelProviderRequest::Test { name } => {
             let provider = providers
                 .iter()
                 .find(|p| p.id == name)
                 .ok_or(ModelProviderError::NotFound)?;
-            let key = get_secret(store, owner, provider)?;
-            let models = client.models(provider, &key.value)?;
+            let models = if provider.secret_name.is_some() {
+                let key = get_secret(store, owner, provider)?;
+                client.models(provider, &key.value)?
+            } else {
+                connection::validate_loopback(&provider.base_url)?;
+                client.models_no_auth(provider)?
+            };
             Ok(json!({ "models": models }))
         }
         ModelProviderRequest::Add {
@@ -449,6 +514,27 @@ fn execute_with_client(
             connection::validate_url(&provider.base_url)?;
             let original = providers.clone();
             let current = providers[index].clone();
+            if current.secret_name.is_none() {
+                if value.is_some() {
+                    return Err(ModelProviderError::InvalidRequest);
+                }
+                connection::validate_loopback(&provider.base_url)?;
+                let mut next = ModelProviderDefinition {
+                    kind: provider.kind,
+                    base_url: provider.base_url,
+                    models: provider.models,
+                    ..current
+                };
+                if next.models.is_empty() {
+                    next.models = client.models_no_auth(&next)?;
+                }
+                if !valid_models(&next.models) {
+                    return Err(ModelProviderError::InvalidRequest);
+                }
+                providers[index] = next.clone();
+                write_config(adapter, &path, &config, &providers)?;
+                return Ok(json!({ "provider": next }));
+            }
             let stored = get_secret(store, owner, &current)?;
             let mut next = ModelProviderDefinition {
                 kind: provider.kind,
@@ -529,7 +615,35 @@ impl ServiceContext {
         provider: Option<&str>,
         request: ModelProviderRequest,
     ) -> Result<Value, ModelProviderError> {
+        self.model_provider_command_as(provider, request, None)
+    }
+
+    pub fn model_provider_command_as(
+        &self,
+        provider: Option<&str>,
+        request: ModelProviderRequest,
+        actor: Option<&ModelProviderCaller>,
+    ) -> Result<Value, ModelProviderError> {
+        let caller = actor.map(|actor| &actor.caller);
+        let session = actor.map(|actor| actor.session.as_str());
+        if let Some(caller) = caller {
+            self.with_model_provider_admission(caller, session.unwrap_or_default(), || Ok(()))?;
+            if !matches!(
+                &request,
+                ModelProviderRequest::AddNoAuth { .. }
+                    | ModelProviderRequest::List
+                    | ModelProviderRequest::Test { .. }
+                    | ModelProviderRequest::Discover {
+                        value: None,
+                        source_secret: None,
+                        ..
+                    }
+            ) {
+                return Err(ModelProviderError::AuthorityChanged);
+            }
+        }
         if let ModelProviderRequest::Add { provider, .. }
+        | ModelProviderRequest::AddNoAuth { provider }
         | ModelProviderRequest::AddFromSecret { provider, .. } = &request
         {
             if self
@@ -555,6 +669,7 @@ impl ServiceContext {
             ModelProviderRequest::PresetAdd { .. }
                 | ModelProviderRequest::PresetRemove { .. }
                 | ModelProviderRequest::Add { .. }
+                | ModelProviderRequest::AddNoAuth { .. }
                 | ModelProviderRequest::AddFromSecret { .. }
                 | ModelProviderRequest::Update { .. }
                 | ModelProviderRequest::Remove { .. }
@@ -564,8 +679,14 @@ impl ServiceContext {
         let client: &dyn ModelProviderClient = client
             .map(|state| state.0.as_ref())
             .unwrap_or(&HttpModelProviderClient);
-        let mut result =
-            execute_with_client(&self.secrets, owner.id(), &*adapter, request, client)?;
+        let mut result = execute_with_client(
+            &self.secrets,
+            owner.id(),
+            &*adapter,
+            request,
+            client,
+            caller.map(|caller| (self, caller, session.unwrap_or_default())),
+        )?;
         if preset_list {
             result["provider"] = json!(owner.id());
         }
@@ -582,6 +703,56 @@ impl ServiceContext {
             });
         }
         Ok(result)
+    }
+
+    pub fn model_provider_caller(
+        &self,
+        caller: super::tab_credentials::TabCaller,
+    ) -> ModelProviderCaller {
+        let session = self
+            .mux
+            .read()
+            .get_tab(&caller.tab_id)
+            .and_then(|tab| tab.agent_session_id.clone())
+            .unwrap_or_default();
+        ModelProviderCaller { caller, session }
+    }
+
+    fn with_model_provider_admission<T>(
+        &self,
+        caller: &super::tab_credentials::TabCaller,
+        session: &str,
+        commit: impl FnOnce() -> Result<T, ModelProviderError>,
+    ) -> Result<T, ModelProviderError> {
+        let snapshot = {
+            let mux = self.mux.read();
+            let tab = mux
+                .get_tab(&caller.tab_id)
+                .ok_or(ModelProviderError::AuthorityChanged)?;
+            serde_json::to_value(&tab.restorable_launch)
+                .map_err(|_| ModelProviderError::AuthorityChanged)?
+        };
+        if !self.effective_full_access(&caller.tab_id) {
+            return Err(ModelProviderError::AuthorityChanged);
+        }
+        let mux = self.mux.read();
+        let tab = mux
+            .get_tab(&caller.tab_id)
+            .ok_or(ModelProviderError::AuthorityChanged)?;
+        if tab.session_binding_nonce.as_deref() != Some(caller.binding_nonce.as_str())
+            || tab.reported_session_binding_nonce.as_deref() != Some(caller.binding_nonce.as_str())
+            || session.is_empty()
+            || tab.agent_session_id.as_deref() != Some(session)
+            || tab.neighbor_authority.is_some()
+            || tab
+                .agent_type
+                .as_deref()
+                .is_none_or(|id| self.agent_registry.provider_arc(id).is_none())
+            || serde_json::to_value(&tab.restorable_launch).ok().as_ref() != Some(&snapshot)
+        {
+            return Err(ModelProviderError::AuthorityChanged);
+        }
+        commit()
     }
 
     pub fn link_provider_launch_pty(

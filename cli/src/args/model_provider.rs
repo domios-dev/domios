@@ -13,7 +13,7 @@ pub enum ModelProviderAction {
         #[command(subcommand)]
         action: ModelPresetAction,
     },
-    /// Add an endpoint; pipe the key on stdin. Omit --model to discover models.
+    /// Add an endpoint. Omit --secret for loopback without auth; otherwise pipe the key on stdin.
     Add {
         #[arg(long)]
         name: String,
@@ -22,7 +22,7 @@ pub enum ModelProviderAction {
         #[arg(long)]
         base_url: String,
         #[arg(long)]
-        secret: String,
+        secret: Option<String>,
         #[arg(long = "model")]
         models: Vec<String>,
     },

@@ -62,6 +62,7 @@ fn install_rpc() {
         dispatch_service_rpc: Box::new(|method, params, _| {
             Ok(json!({ "method": method, "params": params }))
         }),
+        dispatch_model_provider_rpc: |_, _, _, _| Err(unavailable()),
         dispatch_mesh_rpc: Box::new(|method, params, _, peer| {
             Ok(json!({ "method": method, "params": params, "peer": peer }))
         }),

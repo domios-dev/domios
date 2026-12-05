@@ -103,8 +103,8 @@ export function ModelEndpointForm({
   };
 
   const keyOptions: { value: KeySource; label: string }[] = original
-    ? [{ value: "keep", label: "Keep saved key" }, { value: "new", label: "Replace key" }]
-    : [{ value: "new", label: "New key" }, { value: "saved", label: "Saved secret" }];
+    ? original.secretName ? [{ value: "keep", label: "Keep saved key" }, { value: "new", label: "Replace key" }] : [{ value: "none", label: "No authentication" }]
+    : [{ value: "none", label: "No authentication" }, { value: "new", label: "New key" }, { value: "saved", label: "Saved secret" }];
   const secretLabel = original?.secretName ?? managedSecretName(draft.id || "<name>");
 
   return (
@@ -157,7 +157,7 @@ export function ModelEndpointForm({
 
       <div className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {draft.keySource === "keep" ? (
+          {draft.keySource === "keep" || draft.keySource === "none" ? (
             <span className={FIELD_LABEL}>API key</span>
           ) : (
             <label htmlFor={draft.keySource === "saved" ? ids.secret : ids.key} className={FIELD_LABEL}>API key</label>
@@ -193,7 +193,9 @@ export function ModelEndpointForm({
           </select>
         )}
         <span className="text-[10px] text-[var(--ct-muted)]">
-          {draft.keySource === "keep"
+          {draft.keySource === "none"
+            ? <>No authentication; loopback addresses only.</>
+            : draft.keySource === "keep"
             ? <>Using <span className="ct-text-mono">{secretLabel}</span> from Secrets.</>
             : <>Stored in Secrets as <span className="ct-text-mono">{secretLabel}</span>; never written to the config file.</>}
         </span>

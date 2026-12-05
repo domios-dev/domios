@@ -92,7 +92,6 @@ fn denied_requests() -> Vec<(&'static str, Value)> {
         ),
         ("model_provider.preset.list", json!({"harness":HARNESS})),
         ("model_provider.future_operation", Value::Null),
-        ("rest_api.restart", json!({})),
     ]
 }
 
@@ -166,7 +165,7 @@ fn model_provider_socket_requires_owner_before_side_effects() {
         assert_eq!(response["error"]["code"], -32003, "{method}: {response}");
         assert_eq!(
             response["error"]["message"],
-            "RPC requires the local owner credential"
+            "Model provider management requires an authenticated full-access local agent"
         );
         assert_eq!(calls.snapshot(), [0, 0, 0, 0], "{method}");
         assert_eq!(std::fs::read(&config).unwrap(), original);
@@ -223,7 +222,7 @@ fn model_provider_http_rpc_requires_owner_before_side_effects() {
             assert_eq!(response["error"]["code"], -32003);
             assert_eq!(
                 response["error"]["message"],
-                "RPC requires the local owner credential"
+                "Model provider management requires an authenticated full-access local agent"
             );
             assert_eq!(calls.snapshot(), [0, 0, 0, 0], "{method}");
             assert_eq!(std::fs::read(&config).unwrap(), original);
@@ -246,4 +245,84 @@ fn model_provider_http_rpc_requires_owner_before_side_effects() {
     let stored: Value = serde_json::from_slice(&std::fs::read(config).unwrap()).unwrap();
     assert_eq!(stored["providers"], json!([]));
     assert!(svc.identify_tab_credential(&tab_token).is_some());
+}
+
+#[test]
+fn full_access_tab_registers_loopback_without_secret_and_cannot_use_vault() {
+    let (fixture, svc, token, calls) = fixture();
+    let caller = svc.identify_tab_credential(&token).unwrap();
+    {
+        let mut mux = svc.mux.write();
+        let tab = mux.get_tab_mut(&caller.tab_id).unwrap();
+        tab.agent_type = Some("authority-fixture".into());
+        tab.agent_session_id = Some("fixture-session".into());
+        tab.reported_session_binding_nonce = Some(caller.binding_nonce.clone());
+        tab.restorable_launch.permission_bypass_requested = true;
+    }
+    let mut socket = SocketBoundary::new(svc.clone(), &fixture);
+    let provider = json!({"id":"blackstar-llama","kind":"openai-compatible","baseUrl":"http://127.0.0.1:18084/v1","models":["qwen4-35b-a3b"]});
+    let result = socket.request(
+        &token,
+        "model_provider.add_no_auth",
+        json!({"harness":HARNESS,"provider":provider}),
+    );
+    assert_eq!(
+        result["result"]["provider"]["id"], "blackstar-llama",
+        "{result}"
+    );
+    let listed = socket.request(&token, "model_provider.list", json!({"harness":HARNESS}));
+    assert_eq!(
+        listed["result"]["providers"][1]["models"],
+        json!(["qwen4-35b-a3b"])
+    );
+    let tested = socket.request(
+        &token,
+        "model_provider.test",
+        json!({"harness":HARNESS,"name":"blackstar-llama"}),
+    );
+    assert_eq!(tested["result"]["models"], json!(["qwen4-35b-a3b"]));
+    assert_eq!(
+        socket.request(&token, "model_provider.discover", discovery())["error"]["code"],
+        -32003
+    );
+    assert_eq!(
+        socket.request(
+            &token,
+            "model_provider.list",
+            json!({"harness":HARNESS,"caller_tab_id":"foreign"})
+        )["error"]["code"],
+        -32003
+    );
+    assert_eq!(
+        socket.request(
+            &token,
+            "model_provider.list",
+            json!({"harness":HARNESS,"session_binding_nonce":"forged"})
+        )["error"]["code"],
+        -32003
+    );
+    assert_eq!(
+        socket.request(
+            "invalid-credential",
+            "model_provider.list",
+            json!({"harness":HARNESS})
+        )["error"]["code"],
+        -32003
+    );
+    assert_eq!(calls.snapshot()[0..2], [0, 0]);
+    svc.mux
+        .write()
+        .get_tab_mut(&caller.tab_id)
+        .unwrap()
+        .restorable_launch
+        .permission_bypass_requested = false;
+    assert_eq!(
+        socket.request(&token, "model_provider.list", json!({"harness":HARNESS}))["error"]["code"],
+        -32003
+    );
+    svc.rotate_session_binding_nonce(&caller.tab_id);
+    assert_eq!(
+        socket.request(&token, "model_provider.list", json!({"harness":HARNESS}))["error"]["code"],
+        -32003
+    );
 }

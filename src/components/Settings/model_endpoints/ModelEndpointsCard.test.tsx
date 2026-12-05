@@ -23,7 +23,7 @@ function fakeApi(initial: ModelEndpoint[] = []) {
     list: async () => rows,
     add: async (request: AddRequest) => {
       calls.push({ op: "add", request });
-      rows = [...rows, { ...request.provider, models: request.provider.models.length ? request.provider.models : ["alpha", "beta"], secretName: `domios/model-provider/${request.provider.id}` }];
+      rows = [...rows, { ...request.provider, models: request.provider.models.length ? request.provider.models : ["alpha", "beta"], ...(request.action === "add_no_auth" ? {} : { secretName: `domios/model-provider/${request.provider.id}` }) }];
     },
     update: async (request: UpdateRequest) => {
       calls.push({ op: "update", request });
@@ -174,4 +174,25 @@ test("a rejected key shows one line of guidance on the form", async () => {
   } finally {
     await ui.close();
   }
+});
+
+
+test("no-auth discovery and save preserve selected model without a secret", async () => {
+  const { api, calls } = fakeApi();
+  const ui = await mount(api);
+  try {
+    await ui.click(ui.byText("Add endpoint"));
+    await ui.type(ui.field("Name"), "blackstar-llama");
+    await ui.type(ui.field("Base URL"), "http://127.0.0.1:18084/v1");
+    await ui.click(ui.byText("No authentication"));
+    await ui.click(ui.byText("Discover models"));
+    const boxes = [...ui.host.querySelectorAll<HTMLInputElement>('ul[aria-label="Discovered models"] input[type="checkbox"]')];
+    await ui.click(boxes[0]);
+    await ui.submit();
+    const add = calls.find((call) => call.op === "add")?.request as AddRequest;
+    assert.equal(add.action, "add_no_auth");
+    assert.deepEqual(add.provider.models, ["alpha"]);
+    assert.equal("secretName" in add.provider, false);
+    assert.equal("value" in add, false);
+  } finally { await ui.close(); }
 });
