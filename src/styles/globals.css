@@ -5987,3 +5987,36 @@ button.plan-recent-activity-item:hover .plan-recent-activity-task {
 [data-canvas-pan="active"] * {
   cursor: grabbing !important;
 }
+
+/* One capsule size everywhere: the name is a small tag (12px), in a sent message and in the draft. In the draft the
+   token keeps the textarea text's width, and the small name sits centred on its plate. */
+.ct-capsule__fit { position: relative; color: transparent; }
+.ct-capsule__fit::after {
+  content: attr(data-fit);
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--ct-fg);
+  font-size: 12px;
+}
+/* The draft's plate and icon take the same size as the sent capsule's (12px text). */
+[data-testid="composer-capsule-mirror"] .ct-capsule__plate { height: 18px; }
+[data-testid="composer-capsule-mirror"] .ct-capsule__icon { width: 10px; height: 10px; }
+/* A sent message's capsule is the same small tag as the draft's: 12px name, 18px plate, 10px icon, centred on the
+   text line (not sitting on its baseline). */
+.ct-user-bubble .ct-capsule-button { vertical-align: middle; margin-block: 0; }
+.ct-user-bubble .ct-capsule-button .ct-capsule--padded {
+  align-items: center;
+  height: 18px;
+  padding: 0 0.6em 0 1.5em;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+}
+.ct-user-bubble .ct-capsule-button .ct-capsule__name { padding-block: 0; }
+.ct-user-bubble .ct-capsule-button .ct-capsule__plate { height: 18px; }
+.ct-user-bubble .ct-capsule-button .ct-capsule__icon { position: absolute; left: 0.45em; top: 50%; width: 10px; height: 10px; transform: translateY(-50%); }

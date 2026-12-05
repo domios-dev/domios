@@ -624,19 +624,3 @@ textarea[data-dictating="true"] {
   .ct-voice-space-arming, .ct-voice-space-pop, .ct-expanded-dictation-dot, .ct-dictation-bubble { animation: none; }
 }
 
-/* One capsule everywhere: an attachment in a sent message looks exactly like it did in the draft (the draft's capsule
-   is painted over the textarea text, so it keeps the text's face and size): the interface face, the text's size and
-   the same 1.2em plate, not a mono button. */
-.ct-user-bubble .ct-capsule-button .ct-capsule--padded {
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
-  padding: 0 0.5em 0 1.35em;
-}
-.ct-user-bubble .ct-capsule-button .ct-capsule--padded .ct-capsule__icon {
-  position: absolute;
-  left: 0.32em;
-  top: 50%;
-  transform: translateY(-50%);
-}
-.ct-user-bubble .ct-capsule-button { margin-block: 0; font-size: inherit; line-height: inherit; }

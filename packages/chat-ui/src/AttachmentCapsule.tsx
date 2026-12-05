@@ -119,8 +119,10 @@ interface AttachmentCapsuleProps {
 }
 
 function CapsuleContent({ attachment, labelContent, decoration, spanProps }: AttachmentCapsuleProps) {
+  // The accessible name keeps the full file name; only the visible tag drops an image extension.
   const label = attachment.label ?? fileName(attachment.path);
-  const { name, detail } = capsuleLabelParts(label);
+  const { name: fullName, detail } = capsuleLabelParts(label);
+  const name = capsuleTitle(attachment.kind, fullName);
   const displayName = ["file", "folder", "image", "document"].includes(attachment.kind) ? truncateChipTitle(name, 24) : name;
   const accessibleName = attachmentAccessibleName(attachment.kind, attachment.path, label);
   const tailAt = Math.max(0, name.length - 12);
@@ -286,4 +288,9 @@ export function InlineAttachmentText({ segments, renderText, attachmentNames }: 
       {children}
     </div>
   );
+}
+
+/** One name for an attachment capsule everywhere (draft and message): an image drops its file extension. */
+export function capsuleTitle(kind: string, label: string): string {
+  return kind === "image" ? label.replace(/\.(png|jpe?g|gif|webp|bmp|svg|heic|avif)$/i, "") : label;
 }
