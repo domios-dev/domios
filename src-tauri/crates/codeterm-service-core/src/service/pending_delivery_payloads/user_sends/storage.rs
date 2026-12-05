@@ -6,6 +6,10 @@ impl UserSendStore {
         tab: &UserTab,
         data: &'a mut Option<LoadedIndex>,
     ) -> Result<&'a mut LoadedIndex, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.sealed.load(Ordering::Acquire) {
+            return Err("user send storage is sealed for fixture teardown".into());
+        }
         if tab.purged.load(Ordering::Acquire) {
             return Err("user send owner is revoked: closed tab payloads were purged".into());
         }

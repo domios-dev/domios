@@ -113,8 +113,10 @@ impl UsageStore {
         memory
             .execute_batch(SCHEMA)
             .map_err(|e| format!("init usage schema: {}", e))?;
-        *self.conn.lock() = memory;
-        Ok(())
+        // Dropping a connection ignores a failed close, which would keep the file open.
+        let file = std::mem::replace(&mut *self.conn.lock(), memory);
+        file.close()
+            .map_err(|(_, error)| format!("close usage.db: {error}"))
     }
 
     pub fn db_path(&self) -> &Path {

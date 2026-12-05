@@ -67,7 +67,10 @@ impl ReaderPool {
         self.files_released
             .store(true, std::sync::atomic::Ordering::Release);
         for connection in connections.iter_mut() {
-            *connection = Connection::open_in_memory().map_err(db_error)?;
+            let memory = Connection::open_in_memory().map_err(db_error)?;
+            std::mem::replace(connection, memory)
+                .close()
+                .map_err(|(_, error)| db_error(error))?;
         }
         Ok(())
     }
