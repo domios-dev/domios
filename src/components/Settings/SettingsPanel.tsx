@@ -37,6 +37,7 @@ import { MessengersCard } from "./MessengersCard";
 import { SettingsCardAnchor } from "./SettingsCardAnchor";
 import { AppearanceLabUndo } from "./AppearanceLabUndo";
 import { QuickWallpaper } from "./QuickWallpaper";
+import { TerminalFontPicker } from "./TerminalFontPicker";
 import { appearanceError, switchAppearanceTheme } from "../../lib/appearanceClient";
 import { presetThemeName } from "../../lib/machineIdentity";
 import { MachineAppearanceContext } from "../../lib/useMachineAppearance";
@@ -459,16 +460,7 @@ export function SettingsPanel({
                     )}
                   </div>
                   {themeError && <p role="alert" className="ct-appearance-error">{themeError}</p>}
-                  <label className="ct-settings-toggle">
-                    <span>Font</span>
-                    <input
-                      type="text"
-                      data-testid="settings-font-family-input"
-                      value={localConfig.font.family}
-                      onChange={(e) => update("font", { family: e.target.value })}
-                      className="ct-field w-56"
-                    />
-                  </label>
+                  <TerminalFontPicker family={localConfig.font.family} onChange={(family) => update("font", { family })} />
                   <label className="ct-settings-toggle">
                     <span>{`Size ${localConfig.font.size}px`}</span>
                     <input

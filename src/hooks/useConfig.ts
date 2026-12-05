@@ -5,6 +5,7 @@ import { listen } from "../lib/bridge";
 import { webRequestContext, assertWebRequestContext } from "../lib/webApi";
 import type { AppConfig } from "../lib/types";
 import { DEFAULT_THEME, readCachedTheme } from "../lib/themeCss";
+import { DEFAULT_TERMINAL_FONT } from "../lib/terminalFonts";
 
 export function defaultConfig(): AppConfig {
   return {
@@ -22,7 +23,7 @@ export function defaultConfig(): AppConfig {
     neighbors: { enabled: true },
     theme: readCachedTheme() ?? DEFAULT_THEME,
     font: {
-      family: "JetBrains Mono, Cascadia Code, Fira Code, Consolas, monospace",
+      family: DEFAULT_TERMINAL_FONT,
       size: 14,
       ligatures: true,
     },
