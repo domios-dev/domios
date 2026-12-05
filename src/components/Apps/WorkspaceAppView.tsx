@@ -7,6 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { AppRuntimeNeededCard, useAppRuntimeInstall } from "./AppRuntimeNeededCard";
 import {
   ArrowDownLeft,
   Check,
@@ -327,6 +328,8 @@ export function WorkspaceAppView({
   pendingReadyRef.current = handlePendingReady;
   activeReadyRef.current = handleActiveReady;
 
+  // A backend waiting for Node.js shows one calm card in the window instead of a frame that cannot load.
+  const runtimeGate = useAppRuntimeInstall(app.app_id, app.backend_runtime);
   const healthIndicator = resolveFrameHealthIndicator({
     appTitle: app.title,
     failedReload,
@@ -892,7 +895,12 @@ export function WorkspaceAppView({
       )}
 
       <div ref={bodyWrapRef} className="workspace-app-iframe-wrap">
-        {isSurface ? (
+        {runtimeGate.view && runtimeGate.requirement ? (
+          <div className="workspace-app-runtime-gate" data-testid="workspace-app-runtime-gate">
+            <AppRuntimeNeededCard appTitle={app.title} appIcon={app.icon} requirement={runtimeGate.requirement} view={runtimeGate.view}
+              onInstall={runtimeGate.install} onRecheck={runtimeGate.recheck} />
+          </div>
+        ) : isSurface ? (
           <WorkspaceAppNativeSurfaceBody
             app={app}
             peerId={remotePeerId}

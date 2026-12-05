@@ -1196,3 +1196,14 @@
 .workspace-app-ico-btn[data-busy="true"] svg { animation: ct-spin 0.8s linear infinite; }
 @keyframes ct-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .workspace-app-ico-btn[data-busy="true"] svg { animation: none; } }
+
+/* The missing-runtime card sits centred in the app's window, on the window's own ground. */
+.workspace-app-runtime-gate {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  overflow: auto;
+  background: var(--ct-bg);
+}
