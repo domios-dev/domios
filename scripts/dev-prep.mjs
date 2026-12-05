@@ -534,10 +534,10 @@ function supervisorFailureDetail(error, log) {
 async function withLaunchOwner(run) {
   const launchLease = await retainLaunchOwner();
   const targetLease = await retainLaunchOwner(targetOwnerEnvironment());
-  try { return await run(); } finally { launchLease?.end(); targetLease?.end(); }
+  try { return await run(() => launchLease?.end()); } finally { launchLease?.end(); targetLease?.end(); }
 }
 
-async function supervisePrebuilt(options) {
+async function supervisePrebuilt(options, releaseLaunchLease) {
   const app = resolve(option(options, "--app"));
   const log = resolve(option(options, "--log"));
   const apiPort = option(options, "--api-port");
@@ -547,6 +547,8 @@ async function supervisePrebuilt(options) {
   let startupFailed = false;
   let readinessPhase=0;
   const locator = options.has("--record") ? nativeLocatorSink(options, () => {
+    // The launcher retains its own lease through health validation and parent reporting.
+    releaseLaunchLease();
     void releaseTargetReservation().catch(error => supervisorFailureDetail(error, log));
   }) : () => {};
   try {
@@ -611,7 +613,7 @@ function superviseWithFailureReport(options) {
   };
   process.on("uncaughtException", report);
   process.on("unhandledRejection", report);
-  return withLaunchOwner(() => supervisePrebuilt(options));
+  return withLaunchOwner(releaseLaunchLease => supervisePrebuilt(options, releaseLaunchLease));
 }
 
 async function launchPrebuilt(options) {
