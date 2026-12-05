@@ -29,6 +29,7 @@ import { AgentsOverview, AgentProviderScreen } from "./AgentsTab";
 import { ShellProfilesCard } from "./ShellProfilesCard";
 import { AppsFolderCard } from "./AppsFolderCard";
 import { BrowserUploadFolders } from "./BrowserUploadFolders";
+import { BrowserChoiceCard } from "./BrowserChoiceCard";
 import { EmbedderCard } from "./embedder/EmbedderCard";
 import { GeneralAgentCard } from "./GeneralAgentCard";
 import { NotificationsOverview } from "./NotificationsTab";
@@ -492,6 +493,7 @@ export function SettingsPanel({
 
                 <ShellProfilesCard config={localConfig} onUpdate={update} />
                 <AppsFolderCard peerId={remoteTarget?.id} />
+                <BrowserChoiceCard peerId={remoteTarget?.id} />
                 <BrowserUploadFolders config={localConfig} onSave={async next => {
                   const draftVersion = ++draftVersionRef.current;
                   writeVersionRef.current++;

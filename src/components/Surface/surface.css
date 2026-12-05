@@ -265,3 +265,14 @@
     display: none;
   }
 }
+
+/* The missing-browser card sits centred where the page would be, on the surface's own ground. */
+.ct-surface-runtime-gate {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  place-items: center;
+  padding: 24px 16px;
+  overflow: auto;
+  background: var(--ct-bg);
+}
