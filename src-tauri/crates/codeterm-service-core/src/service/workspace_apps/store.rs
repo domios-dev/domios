@@ -300,6 +300,66 @@ pub fn list_all_saved_apps(data_dir: &Path) -> Vec<SavedWorkspaceApp> {
     apps
 }
 
+fn inventory_directory(path: &Path) -> Result<fs::ReadDir, String> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("cannot inspect {}: {error}", path.display()))?;
+    if !metadata.file_type().is_dir() {
+        return Err(format!("not a directory: {}", path.display()));
+    }
+    fs::read_dir(path).map_err(|error| format!("cannot inspect {}: {error}", path.display()))
+}
+
+fn inventory_apps_root(path: &Path, apps: &mut Vec<SavedWorkspaceApp>) -> Result<(), String> {
+    let entries = inventory_directory(path)?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("read {}: {error}", path.display()))?;
+        let kind = entry
+            .file_type()
+            .map_err(|error| format!("inspect {}: {error}", entry.path().display()))?;
+        if kind.is_symlink() {
+            return Err(format!("linked app entry {}", entry.path().display()));
+        }
+        if kind.is_dir() {
+            let manifest = entry.path().join(MANIFEST_FILE);
+            let metadata = fs::symlink_metadata(&manifest)
+                .map_err(|error| format!("inspect {}: {error}", manifest.display()))?;
+            if !metadata.file_type().is_file() {
+                return Err(format!("not a regular manifest: {}", manifest.display()));
+            }
+            apps.push(read_manifest(&manifest).map_err(|error| {
+                format!("inspect app manifest {}: {error}", manifest.display())
+            })?);
+        }
+    }
+    Ok(())
+}
+
+/// Requires the caller to hold app-root and Team admission throughout the lifecycle decision.
+pub fn inventory_saved_apps(data_dir: &Path) -> Result<Vec<SavedWorkspaceApp>, String> {
+    let _root = inventory_directory(data_dir)?;
+    let paths = AppsPaths::at(data_dir);
+    let mut apps = Vec::new();
+    inventory_apps_root(&paths.saved_apps_dir(), &mut apps)?;
+    for workspace in inventory_directory(&paths.workspaces_root())? {
+        let workspace = workspace.map_err(|error| format!("read workspaces: {error}"))?;
+        let kind = workspace.file_type().map_err(|error| {
+            format!("inspect workspace {}: {error}", workspace.path().display())
+        })?;
+        if kind.is_symlink() {
+            return Err(format!("linked workspace {}", workspace.path().display()));
+        }
+        if kind.is_dir() {
+            let apps_dir = workspace.path().join(super::paths::SAVED_APPS_DIR_NAME);
+            match fs::symlink_metadata(&apps_dir) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("inspect {}: {error}", apps_dir.display())),
+                Ok(_) => inventory_apps_root(&apps_dir, &mut apps)?,
+            }
+        }
+    }
+    Ok(apps)
+}
+
 #[derive(Default)]
 struct CopyStats {
     preserve_runtime_deps: bool,

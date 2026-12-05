@@ -43,6 +43,34 @@ fn sample_manifest(slug: &str) -> SavedWorkspaceApp {
 }
 
 #[test]
+fn lifecycle_inventory_preserves_duplicate_slugs_and_rejects_unknown_state() {
+    let data = tempfile::tempdir().unwrap();
+    let global = data.path().join("apps").join("shared");
+    let legacy = data
+        .path()
+        .join("workspaces")
+        .join("ws_1")
+        .join("apps")
+        .join("shared");
+    fs::create_dir_all(&global).unwrap();
+    fs::create_dir_all(&legacy).unwrap();
+    let mut team_app = sample_manifest("shared");
+    team_app.scope = AppScope::Team {
+        team_id: "team_a".into(),
+    };
+    write_manifest(&global, &sample_manifest("shared")).unwrap();
+    write_manifest(&legacy, &team_app).unwrap();
+    let apps = inventory_saved_apps(data.path()).unwrap();
+    assert_eq!(apps.len(), 2);
+    assert!(apps.iter().any(|app| app.scope == team_app.scope));
+
+    fs::write(legacy.join(MANIFEST_FILE), "invalid").unwrap();
+    assert!(inventory_saved_apps(data.path()).is_err());
+    fs::remove_dir_all(data.path().join("workspaces")).unwrap();
+    assert!(inventory_saved_apps(data.path()).is_err());
+}
+
+#[test]
 fn copy_dir_bounded_skips_dependency_vcs_and_os_artifacts() {
     let data = tempfile::tempdir().unwrap();
     let src = tempfile::tempdir().unwrap();

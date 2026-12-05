@@ -195,6 +195,37 @@ pub fn load_overrides(data_dir: &Path) -> BTreeMap<String, Vec<AppScope>> {
     read_doc_unlocked(data_dir).scopes
 }
 
+/// Requires the caller to hold app-root and Team admission throughout the lifecycle decision.
+pub fn inventory_overrides(data_dir: &Path) -> Result<BTreeMap<String, Vec<AppScope>>, String> {
+    let _guard = VISIBILITY_IO_LOCK.lock();
+    let root = store::global_saved_apps_root(data_dir);
+    let metadata = fs::symlink_metadata(&root)
+        .map_err(|error| format!("inspect {}: {error}", root.display()))?;
+    if !metadata.file_type().is_dir() {
+        return Err(format!("not a directory: {}", root.display()));
+    }
+    let path = visibility_file_path(data_dir);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(error) => return Err(format!("inspect {}: {error}", path.display())),
+    };
+    if !metadata.file_type().is_file() {
+        return Err(format!("not a regular file: {}", path.display()));
+    }
+    let raw =
+        fs::read_to_string(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let doc: ScopeVisibilityDoc =
+        serde_json::from_str(&raw).map_err(|error| format!("parse {}: {error}", path.display()))?;
+    if doc.version != SCOPE_VISIBILITY_VERSION {
+        return Err(format!(
+            "unsupported scope visibility version {}",
+            doc.version
+        ));
+    }
+    Ok(doc.scopes)
+}
+
 pub fn load_service_overrides(svc: &ServiceContext) -> BTreeMap<String, Vec<AppScope>> {
     load_overrides(AppsPaths::from_service(svc).root())
 }
