@@ -67,7 +67,9 @@ impl ControlLease {
     pub fn release(&mut self, viewer: &str, stream: u64, lease: u64) -> bool {
         let revoked = self.revoked.entry((viewer.to_owned(), stream)).or_default();
         *revoked = (*revoked).max(lease);
-        if !self.owns(viewer, stream, lease) {
+        if !self.holder.as_ref().is_some_and(|holder| {
+            holder.viewer == viewer && holder.stream == stream && holder.lease <= lease
+        }) {
             return false;
         }
         self.holder = None;

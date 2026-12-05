@@ -36,6 +36,15 @@ fn release_before_takeover_prevents_a_late_claim() {
 }
 
 #[test]
+fn release_of_newer_intent_also_clears_an_older_holder() {
+    let mut lease = ControlLease::default();
+    assert!(lease.claim("viewer", 1, 1));
+    assert!(lease.release("viewer", 1, 2));
+    assert!(!lease.claim("viewer", 1, 2));
+    assert!(lease.holder().is_none());
+}
+
+#[test]
 fn agent_input_refused_until_release() {
     let mut lease = ControlLease::default();
     lease.claim("phone", 7, 1);
