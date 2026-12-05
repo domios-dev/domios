@@ -27,22 +27,7 @@ pub(super) fn test(
 pub(super) fn test_no_auth(
     provider: &ModelProviderDefinition,
 ) -> Result<Vec<String>, ModelProviderError> {
-    validate_loopback(&provider.base_url)?;
     test_with_deadline(provider, None, Duration::from_secs(10))
-}
-
-pub(super) fn validate_loopback(raw: &str) -> Result<(), ModelProviderError> {
-    let url = validate_url(raw)?;
-    let host = url.host().ok_or(ModelProviderError::InvalidRequest)?;
-    if match host {
-        url::Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
-        url::Host::Ipv4(address) => address.is_loopback(),
-        url::Host::Ipv6(address) => address.is_loopback(),
-    } {
-        Ok(())
-    } else {
-        Err(ModelProviderError::InvalidRequest)
-    }
 }
 
 fn test_with_deadline(

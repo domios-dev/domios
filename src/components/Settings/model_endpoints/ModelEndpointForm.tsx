@@ -194,7 +194,7 @@ export function ModelEndpointForm({
         )}
         <span className="text-[10px] text-[var(--ct-muted)]">
           {draft.keySource === "none"
-            ? <>No authentication; loopback addresses only.</>
+            ? <>No API key is sent to this endpoint.</>
             : draft.keySource === "keep"
             ? <>Using <span className="ct-text-mono">{secretLabel}</span> from Secrets.</>
             : <>Stored in Secrets as <span className="ct-text-mono">{secretLabel}</span>; never written to the config file.</>}

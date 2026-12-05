@@ -138,6 +138,5 @@ fn model_provider_urls_cannot_carry_credentials() {
         );
     }
     assert!(validate_url("http://127.0.0.1:1234/v1").is_ok());
-    assert!(validate_loopback("http://127.0.0.1:1234/v1").is_ok());
-    assert!(validate_loopback("https://example.com/v1").is_err());
+    assert!(validate_url("https://example.com/v1").is_ok());
 }

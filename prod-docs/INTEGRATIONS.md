@@ -159,7 +159,7 @@ domios agent spawn opencode --preset demo
 domios model-provider preset remove --name demo
 ```
 
-For a no-auth loopback endpoint, omit `--secret` and stdin. For a keyed endpoint, pass `--secret` as a name and pipe the key from a secure source on stdin; the flag is never the value. Repeat `--model` for several models, or omit it to discover models through a connection test. Kinds are `openai-compatible` and `anthropic`. The key lives in the Domios secret store and is injected into the launch environment; OpenCode config contains only `{env:NAME}` references. Endpoint removal deletes only the Domios-owned entry and its owned secret; foreign entries and secrets are preserved.
+For a no-auth endpoint, omit `--secret` and stdin. For a keyed endpoint, pass `--secret` as a name and pipe the key from a secure source on stdin; the flag is never the value. Repeat `--model` for several models, or omit it to discover models through a connection test. Kinds are `openai-compatible` and `anthropic`. The key lives in the Domios secret store and is injected into the launch environment; OpenCode config contains only `{env:NAME}` references. Endpoint removal deletes only the Domios-owned entry and its owned secret; foreign entries and secrets are preserved.
 
 Connection tests have a ten-second failure deadline and return models or typed `timeout`, `unauthorized`, `connection`, or `invalid_response` errors. Configuration and secret-store refusals are also typed; returned errors omit keys and remote response bodies.
 
@@ -210,4 +210,4 @@ This node fragment consumes a preceding `read` node's page text. Use the authori
   routes: {done: "@next", failed: "@stop"}
 ```
 
-<!-- revision: 21 -->
+<!-- revision: 22 -->

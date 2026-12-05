@@ -91,8 +91,8 @@ test("backend error kinds map to distinct guidance from Tauri and web errors ali
 });
 
 
-test("no-auth loopback discovery and save carry no credential", () => {
-  const draft = { ...emptyDraft(), id: "blackstar-llama", baseUrl: "http://127.0.0.1:18084/v1", keySource: "none" as const, discovered: ["qwen4-35b-a3b"], selected: ["qwen4-35b-a3b"] };
+test("no-auth remote discovery and save carry no credential", () => {
+  const draft = { ...emptyDraft(), id: "remote-model", baseUrl: "https://model.example.test/v1", keySource: "none" as const, discovered: ["opaque-model"], selected: ["opaque-model"] };
   assert.equal(draftProblem(draft, "add"), null);
   assert.deepEqual(discoverPlan(draft), { kind: "request", request: { action: "discover", kind: "openai-compatible", base_url: draft.baseUrl } });
   assert.deepEqual(addRequest(draft), { action: "add_no_auth", provider: { id: draft.id, kind: draft.kind, baseUrl: draft.baseUrl, models: draft.selected } });

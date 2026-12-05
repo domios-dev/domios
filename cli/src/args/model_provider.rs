@@ -13,7 +13,7 @@ pub enum ModelProviderAction {
         #[command(subcommand)]
         action: ModelPresetAction,
     },
-    /// Add an endpoint. Omit --secret for loopback without auth; otherwise pipe the key on stdin.
+    /// Add an endpoint. Omit --secret for no auth; otherwise pipe the key on stdin.
     Add {
         #[arg(long)]
         name: String,

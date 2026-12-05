@@ -752,27 +752,47 @@ fn model_provider_update_refuses_unknown_endpoint_and_foreign_owner() {
 }
 
 #[test]
-fn model_provider_discover_needs_exactly_one_key_source() {
+fn model_provider_discover_allows_no_key_and_refuses_conflicting_sources() {
+    struct Client;
+    impl ModelProviderClient for Client {
+        fn models(
+            &self,
+            _: &ModelProviderDefinition,
+            _: &SecretString,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            panic!("Unexpected keyed discovery");
+        }
+        fn models_no_auth(
+            &self,
+            provider: &ModelProviderDefinition,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            assert!(provider.secret_name.is_none());
+            assert!(provider.key_env.is_none());
+            Ok(vec!["opaque-model".into()])
+        }
+    }
     let dir = tempfile::tempdir().unwrap();
     let adapter = adapter(dir.path().join("config.json"));
     let store = store();
     let discover = |value: Option<&str>, source_secret: Option<&str>| {
-        execute(
+        execute_with_client(
             &store,
             "owner",
             &adapter,
             ModelProviderRequest::Discover {
                 kind: EndpointKind::OpenaiCompatible,
-                base_url: "http://localhost:1234/v1".into(),
+                base_url: "https://model.example.test/v1".into(),
                 value: value.map(SecretString::from),
                 source_secret: source_secret.map(str::to_owned),
             },
+            &Client,
+            None,
         )
     };
-    assert!(matches!(
-        discover(None, None),
-        Err(ModelProviderError::InvalidRequest)
-    ));
+    assert_eq!(
+        discover(None, None).unwrap(),
+        json!({"models": ["opaque-model"]})
+    );
     assert!(matches!(
         discover(Some("opaque"), Some("source")),
         Err(ModelProviderError::InvalidRequest)
@@ -815,7 +835,7 @@ fn model_provider_wire_accepts_update_and_discover_without_a_key() {
 }
 
 #[test]
-fn no_auth_loopback_persists_without_vault_or_launch_environment() {
+fn no_auth_endpoints_persist_without_vault_or_launch_environment() {
     let dir = tempfile::tempdir().unwrap();
     let adapter = adapter(dir.path().join("config.json"));
     let store = store();
@@ -850,16 +870,20 @@ fn no_auth_loopback_persists_without_vault_or_launch_environment() {
     .is_empty());
     provider.id = "remote".into();
     provider.base_url = "https://example.com/v1".into();
-    assert_eq!(
-        execute(
-            &store,
-            "fixture",
-            &adapter,
-            ModelProviderRequest::AddNoAuth { provider }
-        )
-        .unwrap_err(),
-        ModelProviderError::InvalidRequest
-    );
+    execute(
+        &store,
+        "fixture",
+        &adapter,
+        ModelProviderRequest::AddNoAuth { provider },
+    )
+    .unwrap();
+    let remote = read_config(&adapter.path).unwrap();
+    assert!(remote["provider"]["remote"]["options"]
+        .get("apiKey")
+        .is_none());
+    assert!(remote["provider"]["remote"]
+        .get("x-domios-secret")
+        .is_none());
 }
 
 #[test]

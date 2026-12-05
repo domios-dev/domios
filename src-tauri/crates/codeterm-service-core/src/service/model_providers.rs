@@ -291,7 +291,7 @@ fn discover(
                 name: None,
                 secret_name: None,
             };
-            connection::validate_loopback(&probe.base_url)?;
+            connection::validate_url(&probe.base_url)?;
             return Ok(json!({ "models": client.models_no_auth(&probe)? }));
         }
         _ => return Err(ModelProviderError::InvalidRequest),
@@ -406,7 +406,7 @@ fn execute_with_client(
             {
                 return Err(ModelProviderError::InvalidRequest);
             }
-            connection::validate_loopback(&provider.base_url)?;
+            connection::validate_url(&provider.base_url)?;
             if providers.iter().any(|p| p.id == provider.id) {
                 return Err(ModelProviderError::Conflict);
             }
@@ -436,7 +436,7 @@ fn execute_with_client(
                 let key = get_secret(store, owner, provider)?;
                 client.models(provider, &key.value)?
             } else {
-                connection::validate_loopback(&provider.base_url)?;
+                connection::validate_url(&provider.base_url)?;
                 client.models_no_auth(provider)?
             };
             Ok(json!({ "models": models }))
@@ -518,7 +518,7 @@ fn execute_with_client(
                 if value.is_some() {
                     return Err(ModelProviderError::InvalidRequest);
                 }
-                connection::validate_loopback(&provider.base_url)?;
+                connection::validate_url(&provider.base_url)?;
                 let mut next = ModelProviderDefinition {
                     kind: provider.kind,
                     base_url: provider.base_url,

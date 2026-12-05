@@ -70,13 +70,6 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
-function isLoopbackUrl(value: string): boolean {
-  try {
-    const host = new URL(value.trim()).hostname.toLowerCase();
-    return host === "localhost" || host === "[::1]" || /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(host);
-  } catch { return false; }
-}
-
 export function endpointHost(baseUrl: string): string {
   try {
     const url = new URL(baseUrl);
@@ -101,7 +94,6 @@ export function draftProblem(draft: EndpointDraft, mode: EndpointFormMode): stri
     return "Name: start with a letter; use lowercase letters, digits and single dashes.";
   }
   if (!isHttpUrl(draft.baseUrl)) return "Base URL: an http:// or https:// address without a query, e.g. http://localhost:1234/v1.";
-  if (draft.keySource === "none" && !isLoopbackUrl(draft.baseUrl)) return "No authentication requires a loopback address, such as http://127.0.0.1:1234/v1.";
   if (draft.keySource === "new" && mode === "add" && !draft.keyValue) return "API key: paste the key, or pick a saved secret.";
   if (draft.keySource === "saved" && !draft.savedSecret) return "API key: pick a saved secret.";
   return null;
@@ -132,9 +124,7 @@ export function discoverPlan(draft: EndpointDraft, original?: ModelEndpoint): Di
   if (draft.keySource === "saved" && draft.savedSecret) {
     return { kind: "request", request: { ...base, source_secret: draft.savedSecret } };
   }
-  if (draft.keySource === "none") return isLoopbackUrl(draft.baseUrl)
-    ? { kind: "request", request: base }
-    : { kind: "blocked", reason: "No authentication requires a loopback address." };
+  if (draft.keySource === "none") return { kind: "request", request: base };
   if (draft.keySource === "keep" && original) {
     const unchanged = original.baseUrl === draft.baseUrl.trim() && original.kind === draft.kind;
     return unchanged
