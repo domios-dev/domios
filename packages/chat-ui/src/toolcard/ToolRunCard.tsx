@@ -98,8 +98,8 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
               onClick={() => setMemberOpen(key, true)}
               className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11.5px] transition-colors hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
               style={{
-                color: isError ? "var(--ct-red)" : "var(--ct-fg)",
-                background: isError ? "color-mix(in srgb, var(--ct-red) 6%, transparent)" : undefined,
+                // The status glyph says it failed; the row itself stays calm.
+                color: isError ? "var(--ct-muted-fg)" : "var(--ct-fg)",
               }}
             >
               <StatusGlyph status={member.status} />
@@ -149,13 +149,10 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
               {toolRun.failedCount > 0 && (
                 <span
                   data-testid="chat-tool-run-failures"
-                  className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10.5px] font-medium"
-                  style={{
-                    color: "var(--ct-red)",
-                    background: "color-mix(in srgb, var(--ct-red) 12%, transparent)",
-                  }}
+                  className="shrink-0 font-mono text-[11px]"
+                  style={{ color: "var(--ct-muted-fg)" }}
                 >
-                  {`${toolRun.failedCount} failed`}
+                  {`· ${toolRun.failedCount} failed`}
                 </span>
               )}
             </span>
@@ -175,15 +172,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
             onToggle={() => onToggle(!expanded)}
           />
         </div>
-        {!expanded && toolRun.errors.length > 0 && (
-          <ul
-            data-testid="chat-tool-run-errors"
-            aria-label={`Failed calls in ${displayName}`}
-            className="m-0 flex list-none flex-col gap-0.5 pb-1.5 pl-6 pr-2 pt-0.5"
-          >
-            {toolRun.errors.map((member) => renderMemberRow(member, "chat-tool-run-error-member"))}
-          </ul>
-        )}
+        {/* A failed call is ordinary: it stays inside its group, counted quietly in the header. */}
         <div
           id={regionId}
           role="region"
