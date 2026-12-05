@@ -116,10 +116,12 @@ afterEach(async () => {
 
 describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
   it("exposes running and saved app menus on ScopedAppsSidebarSection without opening rows on trigger/action", async () => {
-    const runningApp = makeActiveApp();
-    const savedApp = makeSavedApp();
+    const runningApp = makeActiveApp({ scope: { kind: "general" } });
+    const savedApp = makeSavedApp({ scope: { kind: "general" }, installed_scopes: [{ kind: "general" }] });
     const savedDeleteApp = makeSavedApp({
       id: "saved-2",
+      scope: { kind: "general" },
+      installed_scopes: [{ kind: "general" }],
       slug: "saved-delete",
       title: "Delete Me Tool",
     });
@@ -155,7 +157,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     const host = await renderNode(
       <div onMouseDown={parentMouseDown}>
         <ScopedAppsSidebarSection
-          scope={{ kind: "team", team_id: "team-alpha" }}
+          scope={{ kind: "general" }}
           workspaceId="ws-1"
           sectionLabel="Alpha apps"
           testId="team-apps-section"
@@ -221,7 +223,7 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(launchSpy).toHaveBeenCalledWith("saved-tool", { kind: "team", team_id: "team-alpha" }, "ws-1");
+    expect(launchSpy).toHaveBeenCalledWith("saved-tool", { kind: "general" }, "ws-1");
     expect(onOpenApp).toHaveBeenCalledWith("ws-1", "app-launched-2");
 
     const removeRow = host.querySelector<HTMLElement>('[data-testid="scoped-app-row"][data-app-slug="saved-delete"]');
@@ -229,14 +231,14 @@ describe("Emergent 3-dot DropdownMenu on sidebar App rows", () => {
     await openMenuTrigger(removeTrigger);
     expect(document.querySelector('[data-testid="app-menu-delete"]')).toBeNull();
     const removeItem = document.querySelector<HTMLButtonElement>('[data-testid="app-menu-remove"]');
-    expect(removeItem?.textContent?.trim()).toBe("Remove from Team");
+    expect(removeItem?.textContent?.trim()).toBe("Remove from General");
     expect(removeItem?.getAttribute("data-danger")).toBeNull();
     await act(async () => {
       removeItem?.click();
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(uninstallSpy).toHaveBeenCalledWith("saved-delete", { kind: "team", team_id: "team-alpha" });
+    expect(uninstallSpy).toHaveBeenCalledWith("saved-delete", { kind: "general" });
     expect(deleteSavedSpy).not.toHaveBeenCalled();
     expect(onOpenApp).toHaveBeenCalledTimes(1);
   });

@@ -230,7 +230,7 @@ describe("Scoped Apps sidebar surfaces", () => {
       launch: launchSpy,
     });
     __seedAllAppsForTest({
-      active: [runningTeamApp, tabBoundApp],
+      active: [runningTeamApp, launchedApp, tabBoundApp],
       saved: [savedTeamApp],
     });
 
@@ -270,8 +270,8 @@ describe("Scoped Apps sidebar surfaces", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].getAttribute("data-running")).toBe("true");
     expect(rows[0].querySelector('[data-testid="scoped-app-running"]')?.textContent).toBe("running");
-    expect(rows[1].getAttribute("data-running")).toBe("false");
-    expect(rows[1].querySelector('[data-testid="scoped-app-running"]')).toBeNull();
+    expect(rows[1].getAttribute("data-running")).toBe("true");
+    expect(rows[1].querySelector('[data-testid="scoped-app-running"]')?.textContent).toBe("running");
 
     await act(async () => {
       rows[0].querySelector<HTMLButtonElement>("button")?.click();
@@ -281,7 +281,7 @@ describe("Scoped Apps sidebar surfaces", () => {
     await act(async () => {
       rows[1].querySelector<HTMLButtonElement>("button")?.click();
     });
-    expect(launchSpy).toHaveBeenCalledWith("saved-tool", { kind: "team", team_id: "team-alpha" }, "ws-1");
+    expect(launchSpy).not.toHaveBeenCalled();
     expect(workspaceAppsSelectionStore.get().activeAppId).toBe("app-launched");
 
     const currentToggle = host.querySelector<HTMLButtonElement>('[data-testid="team-apps-section"] [data-testid="apps-collapse-toggle"]')!;
@@ -302,9 +302,9 @@ describe("Scoped Apps sidebar surfaces", () => {
     const remountedToggle = host.querySelector<HTMLButtonElement>('[data-testid="team-apps-section"] [data-testid="apps-collapse-toggle"]')!;
     expect(remountedToggle.getAttribute("aria-expanded")).toBe("false");
 
-    const fourSaved: SavedWorkspaceApp[] = [1, 2, 3, 4].map((n) =>
-      makeSavedApp({
-        id: `s-many-${n}`,
+    const fourActive: ActiveAppInstance[] = [1, 2, 3, 4].map((n) =>
+      makeActiveApp({
+        app_id: `app-many-${n}`,
         slug: `tool-${n}`,
         title: `Tool ${n}`,
         scope: { kind: "team", team_id: "team-many" },
@@ -317,8 +317,8 @@ describe("Scoped Apps sidebar surfaces", () => {
         scope={{ kind: "team", team_id: "team-many" }}
         workspaceId="ws-1"
         sectionLabel="Many apps"
-        active={[]}
-        saved={fourSaved}
+        active={fourActive}
+        saved={[]}
         testId="many-apps-section"
       />,
     );

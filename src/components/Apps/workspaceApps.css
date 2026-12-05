@@ -1087,10 +1087,6 @@
 .scoped-app-row:not(.is-touch):has(:focus-visible) .scoped-app-running {
   opacity: 0;
 }
-.scoped-app-row:not(.is-touch).is-active:not(:hover):not(.is-menu-open) .scoped-app-row-menu {
-  opacity: 0;
-}
-
 /* A team's apps read as chips too: one wrapping line of capsules on the rows' text line; the running state is a
    green dot inside the chip, and the menu stays on hover at the chip's end. */
 .scoped-apps-list:not([data-touch-mode="true"] *) {
@@ -1121,7 +1117,8 @@
 .scoped-app-row:not(.is-touch) .scoped-app-title { flex: 0 1 auto; max-width: 140px; font-size: 12px; color: var(--ct-muted-fg); }
 .scoped-app-row:not(.is-touch):hover .scoped-app-title { color: var(--ct-fg); }
 .scoped-app-row:not(.is-touch) .scoped-app-running { margin-left: 0; font-size: 0; gap: 0; opacity: 1 !important; }
-.scoped-app-row:not(.is-touch) .scoped-app-row-menu { display: none; }
+.scoped-app-row:not(.is-touch) .scoped-app-row-main { padding-right: 32px; }
+.scoped-app-row:not(.is-touch) .scoped-app-row-menu { display: inline-flex; opacity: 1; }
 .scoped-apps-list:not([data-touch-mode="true"] *) > * {
   display: block;
   flex: 0 1 auto;
