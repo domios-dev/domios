@@ -21,6 +21,22 @@ This skill owns only development instances. Local production installation is
 `.agents/skills/build/SKILL.md#local-production-build-and-self-install`; public publishing is
 the `github-release` skill. Do not use `dev` output as an installer artifact.
 
+## Required launch record
+
+QA normally owns integration, DEV launch and verification; the Orchestrator can take that role when needed. Use one owner and one existing Team DEV utility per instance.
+
+1. Resolve the main checkout from Git's common directory, verify its clean full SHA and select the intended DEV instance. Stop the selected old DEV through this skill before rebuilding; warn its users first.
+2. Reuse its Team utility, or create one with purpose `dev`, no timeout and cwd set explicitly to the main checkout. Run the named operation there, never in the agent's command tool or a lane shell. For the ordinary single-tab path:
+
+   ```text
+   domios tab new --team <team-id> --title Dev --purpose dev --cwd <main-checkout> --cmd "bash ./build.sh dev --wait --notify-tab <parent-tab-id>"
+   ```
+
+3. Before reporting that a build is running, give the parent its utility tab ID/link, exact cwd, full source SHA and command. Add the gateway job ID and log when printed. Keep this launch record even if the gateway records a PID as its owner; never guess the utility from a PID.
+4. Stream command output in the utility and retain the actual exit code. Keep the existing automatic parent ready/failure receipt from `utility-shell-reports`; do not poll or add a competing watcher. On failure report the first cause immediately. Retry in the same utility only after new evidence resolves that cause.
+5. Report READY only after the full health SHA, served frontend identity and authenticated native attachment agree. A compiled binary, open window or healthy backend alone is not READY. Close completed one-shot helpers; keep the one DEV owner while its instance runs.
+
+The split frontend/backend flow below uses the same launch record for both owned tabs. Build and report helpers are defined in [utility-shell-reports](../utility-shell-reports/SKILL.md); do not introduce a separate launcher/runbook for this procedure.
 ## How we run DEV: two tabs
 
 ### Windows account-mesh firewall permission
@@ -180,7 +196,7 @@ Activate a cheap agent tab first (Haiku, Luna). `typing` and `connections` reloa
 once to install their hook before React loads. The Vite dev server hides `console.timeStamp`
 so React's dev-only prop-diff logging does not distort these numbers.
 
-For a lane frontend, run its own Vite against DEV (`CODETERM_API_PORT=7686 CODETERM_VITE_PORT=<free port> node node_modules/vite/bin/vite.js --port <same>`) in a dev utility tab and open it with `open.mjs`. Keep cheap agents streaming in another workspace for load, and compare before and after in one page alternately under the same load: a hidden tab is throttled and measures nothing.
+Measure the canonical frontend from its recorded Team DEV utility. Merge a lane before serving its changes; keep the same visible page and representative load when comparing measurements.
 
 ## Reload by change type
 
@@ -707,7 +723,7 @@ Claude Code should auto-load this skill whenever the user mentions:
 
 Don't preemptively run `./build.sh dev` on every edit — only when the user asks or when you have a Rust/prompt change that definitely needs a live binary to verify.
 
-<!-- revision: 17 -->
+<!-- revision: 18 -->
 
 ### REST listener bind recovery
 
