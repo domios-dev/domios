@@ -91,6 +91,11 @@ fn completed_exact_publication_settles_without_deleting_tree() {
     let journal = read(root, "fixture").unwrap();
     let mut profiles = owner_profiles::Profiles::new();
     profiles.insert("fixture".into(), profile);
+    std::fs::write(
+        root.join("owner-profiles.json"),
+        serde_json::to_vec(&profiles).unwrap(),
+    )
+    .unwrap();
     assert!(recover_locked(root, "fixture", &journal, &profiles).unwrap());
     assert!(!pending(root, "fixture").unwrap());
     assert!(root
@@ -174,4 +179,19 @@ fn superseded_journal_is_never_cleared_by_stale_recovery() {
     .unwrap();
     assert!(recover_locked(root, "fixture", &stale, &owner_profiles::Profiles::new()).is_err());
     assert_eq!(read(root, "fixture").unwrap().operation, newer.operation);
+}
+
+#[test]
+fn initialized_journal_is_complete_and_never_replaced() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let profile = profile();
+    let operation = begin(root, "fixture", &profile).unwrap();
+    let before = std::fs::read(path(root, "fixture").unwrap()).unwrap();
+    assert_eq!(read(root, "fixture").unwrap().operation, operation);
+    assert!(begin(root, "fixture", &profile).is_err());
+    assert_eq!(
+        std::fs::read(path(root, "fixture").unwrap()).unwrap(),
+        before
+    );
 }

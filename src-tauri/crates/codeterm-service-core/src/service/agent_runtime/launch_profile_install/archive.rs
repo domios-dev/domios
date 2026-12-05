@@ -324,7 +324,7 @@ pub(super) fn extract(
         }
     } else {
         let reader: Box<dyn Read> = if url_path.ends_with(".tar.gz") || url_path.ends_with(".tgz") {
-            Box::new(flate2::read::GzDecoder::new(source))
+            Box::new(flate2::read::MultiGzDecoder::new(source))
         } else if url_path.ends_with(".tar") {
             Box::new(source)
         } else {

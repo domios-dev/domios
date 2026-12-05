@@ -4,10 +4,7 @@ use super::{
 };
 use codeterm_plugin::agent_runtime::{owner_profiles, RuntimeLaunchProfile};
 use serde::{Deserialize, Serialize};
-use std::{
-    io::{Read, Write},
-    path::Path,
-};
+use std::{io::Read, path::Path};
 
 const MAX_JOURNAL: u64 = 512 * 1024;
 
@@ -69,6 +66,7 @@ pub(super) fn begin(
     profile: &RuntimeLaunchProfile,
 ) -> Result<String, String> {
     std::fs::create_dir_all(root).map_err(|_| "Profile directory unavailable")?;
+    super::durable::sync_parents(root)?;
     let _writes = RECEIPT_WRITES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -86,18 +84,8 @@ pub(super) fn begin(
     if bytes.len() as u64 > MAX_JOURNAL {
         return Err("Oversized install journal".into());
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path(root, id)?)
-        .map_err(|_| "Install publication already pending or unavailable")?;
-    file.write_all(&bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|_| "Install journal could not be saved; recovery is pending")?;
-    #[cfg(unix)]
-    std::fs::File::open(root)
-        .and_then(|dir| dir.sync_all())
-        .map_err(|_| "Install journal could not be synced; recovery is pending")?;
+    super::durable::write(&path(root, id)?, &bytes, false)
+        .map_err(|error| format!("Install journal publication failed: {error}"))?;
     Ok(operation)
 }
 
@@ -232,13 +220,43 @@ fn recover_locked(
         if !intact {
             return Err("Install recovery is uncertain: receipt changed".into());
         }
+        let stage = root.join(id).join(format!("install-{}", journal.operation));
+        super::durable::sync_tree(&stage.join("tree"))?;
+        super::durable::sync_parents(&stage)?;
+        super::durable::sync_file(&receipt_path(root, id)?)?;
+        super::durable::sync_dir(root)?;
+        let owner = root.join("owner-profiles.json");
+        let metadata = std::fs::symlink_metadata(&owner)
+            .map_err(|_| "Owner profile publication unavailable")?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err("Owner profile publication is unsafe".into());
+        }
+        let mut on_disk = owner_profiles::read(&owner)?
+            .remove(id)
+            .ok_or("Owner profile publication changed")?;
+        on_disk.icon_svg = None;
+        if on_disk != journal.profile {
+            return Err("Owner profile publication changed".into());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(&owner)
+            .map_err(|_| "Owner profile publication unavailable")?
+            .take(2 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "Owner profile publication unavailable")?;
+        if bytes.len() > 2 * 1024 * 1024 {
+            return Err("Owner profile publication oversized".into());
+        }
+        super::durable::write(&owner, &bytes, true)?;
     } else {
         if owned {
             let receipt = receipt_path(root, id)?;
             match journal.previous.as_deref() {
-                Some(bytes) => codeterm_util::atomic_write::write_atomic(&receipt, bytes)
-                    .map_err(|_| "Install receipt recovery failed")?,
-                None => remove_file_if_present(&receipt)?,
+                Some(bytes) => super::durable::write(&receipt, bytes, true)?,
+                None => {
+                    remove_file_if_present(&receipt)?;
+                    super::durable::sync_dir(root)?;
+                }
             }
         } else if current != journal.previous {
             return Err("Install recovery is uncertain: receipt changed".into());
@@ -268,8 +286,11 @@ fn recover_locked(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err("Install staging cleanup is pending".into()),
         }
+        if profile_dir.is_dir() {
+            super::durable::sync_dir(&profile_dir)?;
+        }
     }
-    remove_file_if_present(&path(root, id)?)?;
+    super::durable::clear_journal(&path(root, id)?, &journal.operation)?;
     crate::provider::invalidate_profile_readiness(root);
     Ok(current_profile.is_some())
 }

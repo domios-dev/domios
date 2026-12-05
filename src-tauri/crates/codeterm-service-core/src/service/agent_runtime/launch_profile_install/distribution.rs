@@ -398,6 +398,8 @@ pub(super) async fn binary(
             std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
                 .map_err(|_| "Executable permissions could not be set")?;
         }
+        super::durable::sync_tree(&tree)?;
+        super::durable::sync_parents(stage.path())?;
         let hash = archive::tree_hash_cancellable(&tree, &cancelled)?;
         Ok((
             AgentRuntimeCommand {

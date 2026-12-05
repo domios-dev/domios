@@ -9,6 +9,7 @@ use std::{
 mod archive;
 mod binding;
 mod distribution;
+mod durable;
 mod journal;
 mod npm;
 #[cfg(test)]
@@ -251,8 +252,12 @@ fn write_receipt(root: &Path, receipt: &InstallReceipt) -> Result<(), String> {
             }
             None => {}
         }
-        codeterm_util::atomic_write::write_atomic(&path, bytes)
-            .map_err(|_| "Install receipt could not be saved".to_string())?;
+        if receipt.operation_id.is_some() {
+            durable::write(&path, &bytes, true)?;
+        } else {
+            codeterm_util::atomic_write::write_atomic(&path, bytes)
+                .map_err(|_| "Install receipt could not be saved".to_string())?;
+        }
     }
     crate::provider::invalidate_profile_readiness(root);
     Ok(())

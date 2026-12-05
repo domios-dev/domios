@@ -183,3 +183,34 @@ fn truncated_gzip_stream_is_rejected() {
     fs::create_dir(&tree).unwrap();
     assert!(extract(&path, &tree, "/bad.tar.gz", &AtomicBool::new(false)).is_err());
 }
+
+#[test]
+fn concatenated_gzip_members_preserve_adjacent_resource() {
+    use flate2::{write::GzEncoder, Compression};
+    let mut archive = tar::Builder::new(Vec::new());
+    for (name, bytes) in [
+        ("bin/agent", &b"executable"[..]),
+        ("bin/resource", &b"resource"[..]),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        archive.append_data(&mut header, name, bytes).unwrap();
+    }
+    let bytes = archive.into_inner().unwrap();
+    let mut joined = Vec::new();
+    for chunk in [&bytes[..1024], &bytes[1024..]] {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(chunk).unwrap();
+        joined.extend(encoder.finish().unwrap());
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("members.tar.gz");
+    fs::write(&path, joined).unwrap();
+    let tree = temp.path().join("tree");
+    fs::create_dir(&tree).unwrap();
+    extract(&path, &tree, "/members.tar.gz", &AtomicBool::new(false)).unwrap();
+    assert_eq!(fs::read(tree.join("bin/agent")).unwrap(), b"executable");
+    assert_eq!(fs::read(tree.join("bin/resource")).unwrap(), b"resource");
+}
