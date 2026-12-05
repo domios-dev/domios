@@ -401,7 +401,7 @@ impl ProviderSwitchExt for ServiceContext {
                 identity_instructions,
                 captured: true,
                 requested_model,
-                model,
+                model: model.clone(),
                 requested_reasoning_effort: effort,
                 resolved_reasoning_effort: selected_effort,
                 permission_bypass_requested: full_access,
