@@ -561,6 +561,7 @@ impl SurfaceRuntime for BrowserRuntime {
             "input",
             "nav",
             "resize",
+            "control.take",
             "control.release",
             "runtime.recheck",
         ]

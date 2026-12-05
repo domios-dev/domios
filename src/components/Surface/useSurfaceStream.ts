@@ -9,6 +9,7 @@ import { isPreviewPaused, NOTICE_KIND, resizeArgs, SURFACE_METHOD, type Disconne
 
 export interface SurfaceStream {
   state: SurfaceState;
+  recentActivity: readonly { actor: string; text: string }[];
   notice: SurfaceNotice | null;
   /** Set by a preview_paused notice and cleared by the next frame. */
   paused: SurfaceNotice | null;
@@ -18,7 +19,7 @@ export interface SurfaceStream {
   setNotice(notice: SurfaceNotice | null): void;
   onViewport(viewport: StreamViewport): void;
   onHidden(): void;
-  takeControl(): void;
+  takeControl(): Promise<boolean>;
   releaseControl(): void;
   viewer: string;
   prepareInput(input: StreamInput): StreamInput;
@@ -34,8 +35,16 @@ interface Connection {
 
 const WAITING_VIEWPORT: StreamViewport = { w: 320, h: 240, dpr: 1 };
 
+function agentActivity(state: SurfaceState) {
+  const text = state.activity?.trim();
+  return text && text !== "idle" && !state.viewportOwner ? { actor: state.actor || state.owner, text } : null;
+}
+
 export function useSurfaceStream(transport: SurfaceStreamTransport, initialState: SurfaceState, visible = true, interactive = false, onControlLost?: () => void): SurfaceStream {
-  const [state, setState] = useState<SurfaceState>(initialState);
+  const [{ state, recentActivity }, setSnapshot] = useState(() => {
+    const activity = agentActivity(initialState);
+    return { state: initialState, recentActivity: activity ? [activity] : [] };
+  });
   const [notice, setNotice] = useState<SurfaceNotice | null>(null);
   const [paused, setPaused] = useState<SurfaceNotice | null>(null);
   const [unavailable, setUnavailable] = useState<SurfaceNotice | null>(null);
@@ -78,7 +87,15 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
           setPaused(null);
         }
       },
-      state: setState,
+      state: (next) => setSnapshot((previous) => {
+        const activity = agentActivity(next);
+        const prior = agentActivity(previous.state);
+        return {
+          state: next,
+          recentActivity: activity && (activity.text !== prior?.text || activity.actor !== prior?.actor)
+            ? [activity, ...previous.recentActivity].slice(0, 3) : previous.recentActivity,
+        };
+      }),
       cursor: (next: string) => {
         const store = cursorState.current;
         if (store.value === next) return;
@@ -221,8 +238,6 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
     lease.current = null;
   }, []);
 
-  const takeControl = useCallback(() => undefined, []);
-
   const releaseControl = useCallback(() => {
     const currentLease = lease.current;
     const stream = generation.current;
@@ -233,12 +248,34 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
     ).catch(() => undefined);
   }, [transport, viewer]);
 
-  const prepareInput = useCallback((input: StreamInput): StreamInput => {
+  const prepareAuthority = useCallback(() => {
     const takeover = lease.current === null;
     if (takeover) lease.current = ++nextLease.current;
     const viewport = connection.current.latest;
-    return Object.assign({}, input, { viewer, lease: lease.current, takeover, width: viewport?.w ?? 0, height: viewport?.h ?? 0, dpr: viewport?.dpr ?? 1, _generation: generation.current });
+    return { viewer, lease: lease.current, takeover, width: viewport?.w ?? 0, height: viewport?.h ?? 0, dpr: viewport?.dpr ?? 1, _generation: generation.current };
   }, [viewer]);
+
+  const prepareInput = useCallback((input: StreamInput): StreamInput => Object.assign({}, input, prepareAuthority()), [prepareAuthority]);
+
+  const takeControl = useCallback(async () => {
+    if (unavailableRef.current || lease.current !== null) return false;
+    if (!connection.current.disconnect || !connection.current.latest) throw new Error("Browser stream is not connected");
+    const { _generation, ...authority } = prepareAuthority();
+    try {
+      const stream = await _generation;
+      if (stream === null || generation.current !== _generation || lease.current !== authority.lease) {
+        throw new Error("Browser stream is not connected");
+      }
+      await transport.invoke("control.take", { ...authority, stream });
+      return generation.current === _generation && lease.current === authority.lease;
+    } catch (error) {
+      if (generation.current !== _generation || lease.current !== authority.lease) return false;
+      lease.current = null;
+      // Older daemons acquire the lease with the viewer's first real input.
+      if (String(error).includes('unknown view method "control.take"')) return true;
+      throw error;
+    }
+  }, [prepareAuthority, transport]);
 
   const invokeInput = useCallback((input: StreamInput, method: string = SURFACE_METHOD.input, args: Record<string, unknown> = {}) => {
     const { _generation, ...payload } = input as StreamInput & { _generation: Promise<number | null> };
@@ -256,5 +293,5 @@ export function useSurfaceStream(transport: SurfaceStreamTransport, initialState
     return authority.lease === lease.current && authority._generation === generation.current;
   }, []);
 
-  return { state, notice, paused, unavailable, frames: feed, subscribeCursor, setNotice, onViewport, onHidden, takeControl, releaseControl, viewer, prepareInput, invokeInput, isCurrentInput };
+  return { state, recentActivity, notice, paused, unavailable, frames: feed, subscribeCursor, setNotice, onViewport, onHidden, takeControl, releaseControl, viewer, prepareInput, invokeInput, isCurrentInput };
 }

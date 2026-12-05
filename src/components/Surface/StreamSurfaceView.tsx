@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Activity } from "lucide-react";
 import { TextPromptDialog } from "../shared/TextPromptDialog";
 import { writeAsyncViewerClipboardText } from "../../lib/clipboardWrite";
 import { surfaceControlStore } from "../../lib/surfaceControlStore";
@@ -121,12 +122,13 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   useEffect(() => {
     if (interactive && !wasInteractive.current) {
       setInputFailure(null);
-      stream.takeControl();
     } else if (!interactive && wasInteractive.current) {
       stream.releaseControl();
     }
     wasInteractive.current = interactive;
-  }, [interactive, stream.takeControl, stream.releaseControl]);
+  }, [interactive, stream.releaseControl]);
+  const [takingControl, setTakingControl] = useState(false);
+  const takingControlRef = useRef(false);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Picked | null>(null);
   const [snipping, setSnipping] = useState(false);
@@ -156,7 +158,22 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   useSurfaceNotices(notice, needsHumanNotice(state), surfaceTabId ?? label);
   const items = resolveToolbar(chrome, { interactive, picking, snipping: snipping || snipped !== null || snipFrame !== null, state, busy });
   const control = items.find(item => item.id === CHROME_ITEM.takeControl);
+  const watching = Boolean(chrome.takeControl && !interactive);
+  const otherViewer = state.viewportOwner && state.viewportOwner !== stream.viewer
+    ? state.viewportOwner.split(" · ")[0] : null;
   const report = (action: string, error: unknown) => setNotice({ text: failureNotice(action, error), tone: "error" });
+
+  const takeControl = () => {
+    if (takingControlRef.current) return;
+    takingControlRef.current = true;
+    setTakingControl(true);
+    void stream.takeControl().then((acquired) => {
+      if (acquired) setInteractive(true);
+    }).catch((error: unknown) => report("Take control", error)).finally(() => {
+      takingControlRef.current = false;
+      setTakingControl(false);
+    });
+  };
 
   // Bind each queue to its original target, including its final pointer release.
   const invokeInput = stream.invokeInput;
@@ -322,7 +339,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
   };
 
   const onInput = (input: StreamInput) => {
-    if (stream.unavailable) return;
+    if (stream.unavailable || takingControlRef.current) return;
     if (!interactive && input.kind === "pointer" && input.phase !== "down") return;
     setInputFailure(null);
     if (!interactive) setInteractive(true);
@@ -389,7 +406,7 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
         }}
         onSelect={onSelect}
       />
-      {state.viewportOwner && state.viewportOwner !== stream.viewer && <p role="status">{state.viewportOwner.split(" · ")[0]} has control</p>}
+      {!watching && otherViewer && <p role="status">{otherViewer} has control</p>}
       {surfaceTabId && <SurfaceFlowLine surfaceTabId={surfaceTabId} />}
       {(stream.unavailable || inputFailure) && (
         <p role="alert">{stream.unavailable?.text ?? `${inputFailure}. Interact again to retry; the failed action will not be replayed.`}</p>
@@ -399,7 +416,9 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
           <BrowserNeededCard needs={browserGate.needs} view={browserGate.view} onInstall={browserGate.install}
             onRecheck={browserGate.recheck} onUseAutomatic={browserGate.useAutomatic} onCancel={browserGate.cancel} />
         </div>
-      ) : <StreamCanvas
+      ) : <div className="ct-surface-page" data-watching={watching || undefined}>
+        <div className="ct-surface-page__preview">
+        <StreamCanvas
         visible={visible}
         label={label}
         pageTitle={state.title}
@@ -459,7 +478,30 @@ export function StreamSurfaceView({ visible = true, transport, chrome, surfaceTi
             onError={(message) => report("Voice note", new Error(message))}
           />
         )}
-      </StreamCanvas>}
+        </StreamCanvas>
+        </div>
+        {watching && <div className="ct-surface-watch">
+          <div className="ct-surface-watch__bar">
+            <button type="button" className="ct-surface-watch__hint" onClick={takeControl}
+              disabled={Boolean(stream.unavailable) || takingControl} aria-busy={takingControl}>
+              Tap to take control
+            </button>
+          </div>
+          <section className="ct-surface-watch__activity" aria-label="Recent browser activity">
+            <header>
+              <Activity size={13} aria-hidden="true" /> Activity
+              <span className="ct-surface-watch__owner" role={otherViewer ? "status" : undefined}>
+                {otherViewer ? `${otherViewer} has control` : `Controlled by ${state.actor || state.owner || "the agent"}`}
+              </span>
+            </header>
+            {stream.recentActivity.length > 0 ? <ol aria-label="Recent browser activity">
+              {stream.recentActivity.map(({ actor, text }, index) => <li key={index} title={`${actor}: ${text}`}>
+                {actor && <span>{actor} · </span>}{text}
+              </li>)}
+            </ol> : <p className="ct-surface-watch__empty">Waiting for agent activity</p>}
+          </section>
+        </div>}
+      </div>}
       {naming && (
         <TextPromptDialog
           title="New profile"

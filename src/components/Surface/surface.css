@@ -154,6 +154,131 @@
   background: #000;
 }
 
+.ct-surface-page,
+.ct-surface-page__preview {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.ct-surface-page[data-watching] {
+  container-type: size;
+  gap: 8px;
+  padding: 8px clamp(8px, 2cqi, 24px) 10px;
+}
+
+.ct-surface-page[data-watching] .ct-surface-page__preview {
+  flex: none;
+  align-items: center;
+}
+
+.ct-surface-page[data-watching] .ct-surface-stage {
+  flex: none;
+  width: min(100%, max(1px, calc(66cqh * var(--ct-stream-ratio, 1.7778))));
+  aspect-ratio: var(--ct-stream-ratio, 1.7778);
+  border-radius: var(--ct-radius-md);
+  box-shadow: 0 0 0 1px var(--ct-border);
+}
+
+.ct-surface-watch {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.ct-surface-watch__bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ct-surface-watch__hint {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ct-muted-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ct-surface-watch__hint:not(:disabled):hover,
+.ct-surface-watch__hint:focus-visible {
+  color: var(--ct-fg);
+  text-decoration: underline;
+}
+
+.ct-surface-watch__hint:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ct-surface-watch__activity {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ct-border-subtle);
+  border-radius: var(--ct-radius-md);
+  background: var(--ct-surface);
+  color: var(--ct-muted-fg);
+}
+
+.ct-surface-watch__activity > header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ct-fg);
+  font-weight: 500;
+}
+
+.ct-surface-watch__owner {
+  min-width: 0;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--ct-muted-fg);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ct-surface-watch__activity > ol {
+  margin: 4px 0 0;
+  overflow: auto;
+  padding: 0;
+  list-style: none;
+}
+
+.ct-surface-watch__activity li {
+  overflow: hidden;
+  padding: 3px 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ct-surface-watch__empty {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  margin: 0;
+  text-align: center;
+}
+
+@container surface (max-width: 480px) {
+  .ct-surface-page[data-watching] { padding: 6px; gap: 5px; }
+  .ct-surface-watch { gap: 5px; }
+  .ct-surface-watch__hint { min-height: 36px; }
+  .ct-surface-watch__activity li {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .ct-surface-canvas {
   position: absolute;
   inset: 0;

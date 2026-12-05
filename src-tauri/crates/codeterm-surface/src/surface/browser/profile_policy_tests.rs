@@ -23,6 +23,7 @@ async fn agent_browser_defaults_to_temporary_and_rejects_missing_profiles() {
             "input",
             "nav",
             "resize",
+            "control.take",
             "control.release",
             "runtime.recheck"
         ]
