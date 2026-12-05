@@ -19,13 +19,14 @@ use super::scope;
 use super::store;
 use super::surface_apps;
 use super::types::{
-    AppCliSpec, AppEmbedSpec, AppScope, CoreAppAudience, SavedWorkspaceApp, WorkspaceAppError,
-    WorkspaceAppSource, WORKSPACE_APP_PROTOCOL_VERSION,
+    AppBackendSpec, AppCliSpec, AppEmbedSpec, AppScope, CoreAppAudience, SavedWorkspaceApp,
+    WorkspaceAppError, WorkspaceAppSource, WORKSPACE_APP_PROTOCOL_VERSION,
 };
 use super::validation::{
-    is_windows_reserved_name, normalize_title, validate_cli_spec, validate_embeds, validate_entry,
-    validate_open_handles, validate_opens, validate_optional_skill, validate_required_description,
-    validate_required_icon, validate_slug, validate_when,
+    is_windows_reserved_name, normalize_title, validate_backend_spec, validate_cli_spec,
+    validate_embeds, validate_entry, validate_open_handles, validate_opens,
+    validate_optional_skill, validate_required_description, validate_required_icon, validate_slug,
+    validate_when,
 };
 use crate::service::ServiceContext;
 
@@ -166,11 +167,29 @@ struct CoreAppManifest {
     #[serde(default)]
     skill: Option<String>,
     #[serde(default)]
+    backend: Option<CoreBackendManifest>,
+    #[serde(default)]
     audience: CoreAppAudience,
     #[serde(default = "default_core_revision")]
     revision: u64,
     #[serde(default = "default_core_protocol_version")]
     protocol_version: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct CoreBackendManifest {
+    #[serde(alias = "command")]
+    cmd: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default = "default_core_backend_mount")]
+    mount: String,
+    #[serde(default, alias = "health_path")]
+    health: Option<String>,
+}
+
+fn default_core_backend_mount() -> String {
+    "/api".to_string()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,6 +205,7 @@ pub struct CoreAppDescriptor {
     pub when: Vec<String>,
     pub cli: Option<AppCliSpec>,
     pub skill: Option<String>,
+    pub backend: Option<AppBackendSpec>,
     pub audience: CoreAppAudience,
     pub revision: u64,
     pub protocol_version: u32,
@@ -266,6 +286,21 @@ fn parse_descriptor(
         .transpose()
         .ok()?;
     let skill = validate_optional_skill(parsed.skill).ok()?;
+    let backend = parsed
+        .backend
+        .map(|backend| AppBackendSpec {
+            command: backend.cmd,
+            args: backend.args,
+            cwd: None,
+            env: Default::default(),
+            mount: backend.mount,
+            health_path: backend.health,
+            startup_timeout_ms: None,
+        })
+        .as_ref()
+        .map(validate_backend_spec)
+        .transpose()
+        .ok()?;
     Some(CoreAppDescriptor {
         slug: slug.to_string(),
         title,
@@ -278,6 +313,7 @@ fn parse_descriptor(
         when,
         cli,
         skill,
+        backend,
         audience: parsed.audience,
         revision: parsed.revision.max(1),
         protocol_version: parsed.protocol_version.max(1),
