@@ -852,6 +852,7 @@ impl WorkspaceAppsRegistry {
         }
         if let Some(saved) = super::scope_visibility::try_install_catalog_app(
             svc,
+            caller_tab_id,
             &req.slug,
             resolved_scope.clone(),
         )? {

@@ -10,6 +10,7 @@ use super::core_apps;
 use super::deep_link::{install_hint_for_scope, is_saved_app_visible_in_scope};
 use super::paths::AppsPaths;
 use super::registry::emit_apps_changed;
+use super::scope;
 use super::store;
 use super::surface_apps;
 use super::types::{AppScope, SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
@@ -170,6 +171,42 @@ fn read_doc_unlocked(data_dir: &Path) -> ScopeVisibilityDoc {
     }
 }
 
+fn read_doc_for_update(data_dir: &Path) -> Result<ScopeVisibilityDoc, WorkspaceAppError> {
+    let path = visibility_file_path(data_dir);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ScopeVisibilityDoc::default());
+        }
+        Err(error) => {
+            return Err(WorkspaceAppError::Internal(format!(
+                "read scope visibility: {error}"
+            )))
+        }
+    };
+    if !metadata.file_type().is_file() {
+        return Err(WorkspaceAppError::Internal(
+            "Scope visibility is not a regular file".into(),
+        ));
+    }
+    let raw = fs::read_to_string(&path)
+        .map_err(|error| WorkspaceAppError::Internal(format!("read scope visibility: {error}")))?;
+    let doc: ScopeVisibilityDoc = serde_json::from_str(&raw)
+        .map_err(|error| WorkspaceAppError::Internal(format!("parse scope visibility: {error}")))?;
+    if doc.version != SCOPE_VISIBILITY_VERSION {
+        return Err(WorkspaceAppError::Internal(format!(
+            "unsupported scope visibility version {}",
+            doc.version
+        )));
+    }
+    for scopes in doc.scopes.values() {
+        for scope in scopes {
+            scope::validate_inventory_scope(scope).map_err(WorkspaceAppError::Internal)?;
+        }
+    }
+    Ok(doc)
+}
+
 fn write_doc_unlocked(data_dir: &Path, doc: &ScopeVisibilityDoc) -> Result<(), WorkspaceAppError> {
     let root = store::global_saved_apps_root(data_dir);
     fs::create_dir_all(&root)
@@ -241,7 +278,7 @@ pub fn add_scope_for_slug(
     scope: AppScope,
 ) -> Result<Vec<AppScope>, WorkspaceAppError> {
     let _guard = VISIBILITY_IO_LOCK.lock();
-    let mut doc = read_doc_unlocked(data_dir);
+    let mut doc = read_doc_for_update(data_dir)?;
     let updated = apply_add_scope(&mut doc.scopes, slug, scope);
     write_doc_unlocked(data_dir, &doc)?;
     Ok(updated)
@@ -253,7 +290,7 @@ pub fn remove_scope_for_slug(
     scope: &AppScope,
 ) -> Result<Vec<AppScope>, WorkspaceAppError> {
     let _guard = VISIBILITY_IO_LOCK.lock();
-    let mut doc = read_doc_unlocked(data_dir);
+    let mut doc = read_doc_for_update(data_dir)?;
     let updated = apply_remove_scope(&mut doc.scopes, slug, scope);
     write_doc_unlocked(data_dir, &doc)?;
     Ok(updated)
@@ -268,14 +305,31 @@ fn find_catalog_saved_app(svc: &ServiceContext, slug: &str) -> Option<SavedWorks
 
 pub(super) fn try_install_catalog_app(
     svc: &ServiceContext,
+    caller_tab_id: Option<&str>,
     slug: &str,
     resolved_scope: AppScope,
 ) -> Result<Option<SavedWorkspaceApp>, WorkspaceAppError> {
     let Some(mut saved) = find_catalog_saved_app(svc, slug) else {
         return Ok(None);
     };
-    let apps_paths = AppsPaths::from_service(svc);
-    saved.installed_scopes = add_scope_for_slug(apps_paths.root(), slug, resolved_scope)?;
+    let paths = AppsPaths::from_service(svc);
+    let team_ids = scope::app_team_ids(svc, None, &resolved_scope)?;
+    let identities = scope::capture_app_team_identities(svc, &team_ids)?;
+    saved.installed_scopes = scope::with_app_lifecycle_commit(
+        svc,
+        &identities,
+        caller_tab_id,
+        Some(&resolved_scope),
+        || {
+            let current = AppsPaths::from_service(svc);
+            if !super::paths::paths_equal(paths.root(), current.root())
+                || scope::app_team_ids(svc, None, &resolved_scope)? != team_ids
+            {
+                return Err(WorkspaceAppError::Forbidden("App target changed".into()));
+            }
+            add_scope_for_slug(current.root(), slug, resolved_scope.clone())
+        },
+    )?;
     emit_apps_changed(svc, &saved.workspace_id);
     Ok(Some(saved))
 }
@@ -292,8 +346,24 @@ pub(super) fn try_remove_catalog_app_from_scope(
     if caller_tab_id.is_some() {
         core_apps::forbid_protected_mutation(svc, slug, "uninstall")?;
     }
-    let apps_paths = AppsPaths::from_service(svc);
-    saved.installed_scopes = remove_scope_for_slug(apps_paths.root(), slug, resolved_scope)?;
+    let paths = AppsPaths::from_service(svc);
+    let team_ids = scope::app_team_ids(svc, None, resolved_scope)?;
+    let identities = scope::capture_app_team_identities(svc, &team_ids)?;
+    saved.installed_scopes = scope::with_app_lifecycle_commit(
+        svc,
+        &identities,
+        caller_tab_id,
+        Some(resolved_scope),
+        || {
+            let current = AppsPaths::from_service(svc);
+            if !super::paths::paths_equal(paths.root(), current.root())
+                || scope::app_team_ids(svc, None, resolved_scope)? != team_ids
+            {
+                return Err(WorkspaceAppError::Forbidden("App target changed".into()));
+            }
+            remove_scope_for_slug(current.root(), slug, resolved_scope)
+        },
+    )?;
     emit_apps_changed(svc, &saved.workspace_id);
     Ok(Some(saved))
 }

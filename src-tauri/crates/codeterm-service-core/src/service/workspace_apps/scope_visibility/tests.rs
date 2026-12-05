@@ -35,6 +35,11 @@ fn lifecycle_override_inventory_rejects_corruption_and_missing_root() {
     assert!(inventory_overrides(data.path()).is_err());
     std::fs::write(root.join(SCOPE_VISIBILITY_FILE), "not json").unwrap();
     assert!(inventory_overrides(data.path()).is_err());
+    assert!(add_scope_for_slug(data.path(), "canvas", AppScope::General).is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.join(SCOPE_VISIBILITY_FILE)).unwrap(),
+        "not json"
+    );
     std::fs::write(
         root.join(SCOPE_VISIBILITY_FILE),
         r#"{"version":99,"scopes":{}}"#,
