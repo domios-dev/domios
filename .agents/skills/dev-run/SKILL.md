@@ -723,7 +723,7 @@ Claude Code should auto-load this skill whenever the user mentions:
 
 Don't preemptively run `./build.sh dev` on every edit — only when the user asks or when you have a Rust/prompt change that definitely needs a live binary to verify.
 
-<!-- revision: 18 -->
+<!-- revision: 19 -->
 
 ### REST listener bind recovery
 
@@ -1089,9 +1089,14 @@ process-name kills or address prod or another instance. Native execution must
 still prove process exit and session restoration on each platform.
 
 `dev` and `dev-prebuilt` hold `.dev-launch.lock` in the instance data directory
-with an OS file lock through their supervisor lifetime. A second launcher refuses;
-use scoped `kill` or let the first launcher exit before launching again. A
-leftover lock file is harmless; do not delete a lock file held by a live launcher.
+with an OS file lock. Detached `--wait` launches (including `dev-back`) release
+the supervisor's lease on native attachment; the launcher retains its lease
+through health validation and parent reporting. A settled detached DEV no longer
+blocks admission to the existing instance-scoped replacement path and target
+guards. In-progress launches, attachment uncertainty and foreground
+supervision retain exclusion. Older supervisors retain their lifetime lease and
+require one scoped `kill` before entering this repaired launch path. A leftover
+lock file is harmless; never delete a lock file held by a live launcher.
 
 ### Debug isolated headless agents and CLI identity
 
