@@ -16,7 +16,7 @@ mod mem;
 mod model_errors;
 #[cfg(test)]
 mod model_provider_authority_tests;
-mod model_providers;
+pub(crate) mod model_providers;
 mod notification;
 mod orchestration;
 mod orchestrator;
@@ -563,10 +563,12 @@ fn respond_to_request(
     }
     // catch_unwind so a panic inside any dispatch handler does not silently drop the socket and leave the CLI with an "EOF while parsing" mystery.
     // We surface a real JSON-RPC error instead.
-    let caller_tab = match svc.authenticate_local_credential(&req.credential) {
-        Ok(caller) => caller.map(|caller| caller.tab_id),
+    let caller = match svc.authenticate_local_credential(&req.credential) {
+        Ok(caller) => caller,
         Err(message) => return refusal::authorization(id, message, neighbor_runtime),
     };
+    let caller_tab = caller.as_ref().map(|caller| caller.tab_id.clone());
+    let model_caller = caller.map(|caller| svc.model_provider_caller(caller));
     let author = match codeterm_service_core::async_runtime::block_on(
         codeterm_service_core::mem_ops::author::mem_author_for_rpc(
             svc,
@@ -582,6 +584,15 @@ fn respond_to_request(
         let actor = codeterm_service_core::mem_ops::author::author_audit_label(&author);
         codeterm_service_core::mem_host::with_worker_write(svc, caller_tab.as_deref(), || {
             codeterm_service_core::mem::store::with_authored_change(author, &actor, || {
+                if req.method.starts_with("model_provider.") {
+                    return model_providers::dispatch_as(
+                        &req.method,
+                        local_params,
+                        svc,
+                        model_caller.as_ref(),
+                    )
+                    .map(|value| (value, None));
+                }
                 dispatch::dispatch_with_post_response(
                     &req.method,
                     local_params,

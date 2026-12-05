@@ -15,6 +15,7 @@ pub fn register_socket() {
                 )
             },
             dispatch_service_rpc: Box::new(server::dispatch_service_rpc),
+            dispatch_model_provider_rpc: server::model_providers::dispatch_as,
             dispatch_mesh_rpc: Box::new(server::dispatch_mesh_rpc),
             recover_remote_attempts: remote_recovery::recover_remote_attempts,
             respawn_remote: remote_recovery::respawn_remote,

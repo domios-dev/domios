@@ -19,7 +19,7 @@ export interface EndpointDraft {
 type ProviderWire = Pick<import("../../../../gen/ModelProviderDefinition").ModelProviderDefinition, "id" | "kind" | "baseUrl" | "models">;
 
 type ModelProviderRequest = import("../../../../gen/ModelProviderRequest").ModelProviderRequest;
-export type AddRequest = Extract<ModelProviderRequest, { action: "add" | "add_from_secret" }> | { action: "add_no_auth"; provider: ProviderWire };
+export type AddRequest = Extract<ModelProviderRequest, { action: "add" | "add_from_secret" | "add_no_auth" }>;
 export type UpdateRequest = Extract<ModelProviderRequest, { action: "update" }>;
 export type DiscoverRequest = Extract<ModelProviderRequest, { action: "discover" }>;
 
