@@ -99,7 +99,7 @@ describe("workspaceAppsSidebarModel", () => {
     expect(orderedStopped.map((item) => item.slug)).toEqual(["gamma", "beta", "alpha"]);
   });
 
-  it("hides home rows while borrowed by one of that scope's agents and restores them on stop", () => {
+  it("keeps Team sidebar rows limited to live instances while tracking borrowed apps", () => {
     const tabs = {
       "tab-main": { id: "tab-main", team_id: null },
       "tab-t1": { id: "tab-t1", team_id: "team-1" },

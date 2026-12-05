@@ -1118,7 +1118,20 @@
 .scoped-app-row:not(.is-touch):hover .scoped-app-title { color: var(--ct-fg); }
 .scoped-app-row:not(.is-touch) .scoped-app-running { margin-left: 0; font-size: 0; gap: 0; opacity: 1 !important; }
 .scoped-app-row:not(.is-touch) .scoped-app-row-main { padding-right: 32px; }
-.scoped-app-row:not(.is-touch) .scoped-app-row-menu { display: inline-flex; opacity: 1; }
+.scoped-app-row:not(.is-touch) .scoped-app-row-trailing {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  z-index: 3;
+  transform: translateY(-50%);
+}
+.scoped-app-row:not(.is-touch) .scoped-app-row-menu {
+  position: static;
+  display: inline-flex;
+  padding-right: 0;
+  opacity: 1;
+  transform: none;
+}
 .scoped-apps-list:not([data-touch-mode="true"] *) > * {
   display: block;
   flex: 0 1 auto;
