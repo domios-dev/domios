@@ -14,6 +14,8 @@ pub(super) struct ReaderPool {
     available: Condvar,
     #[cfg(any(test, feature = "test-support"))]
     capacity: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    files_released: std::sync::atomic::AtomicBool,
 }
 
 impl ReaderPool {
@@ -39,6 +41,8 @@ impl ReaderPool {
             capacity: connections.len(),
             connections: Mutex::new(connections),
             available: Condvar::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            files_released: Default::default(),
         })
     }
 
@@ -55,13 +59,28 @@ impl ReaderPool {
         }
     }
 
-    /// Swaps idle file readers for in-memory ones, keeping the pool size so readers never block.
+    /// Swaps file readers for in-memory ones, keeping the pool size so readers never block;
+    /// a reader checked out now is swapped when it returns.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn release_files(&self) -> Result<(), PlanError> {
-        for connection in self.connections.lock().iter_mut() {
+        let mut connections = self.connections.lock();
+        self.files_released
+            .store(true, std::sync::atomic::Ordering::Release);
+        for connection in connections.iter_mut() {
             *connection = Connection::open_in_memory().map_err(db_error)?;
         }
         Ok(())
+    }
+
+    fn returned(&self, connection: Connection) -> Connection {
+        #[cfg(any(test, feature = "test-support"))]
+        if self
+            .files_released
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Connection::open_in_memory().unwrap_or(connection);
+        }
+        connection
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -96,7 +115,10 @@ impl DerefMut for ReaderGuard<'_> {
 impl Drop for ReaderGuard<'_> {
     fn drop(&mut self) {
         if let Some(connection) = self.connection.take() {
-            self.pool.connections.lock().push(connection);
+            // Decided under the pool lock, which release also holds while it flips the flag.
+            let mut connections = self.pool.connections.lock();
+            connections.push(self.pool.returned(connection));
+            drop(connections);
             self.pool.available.notify_one();
         }
     }

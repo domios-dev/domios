@@ -93,6 +93,8 @@ pub(super) struct PlanDatabase {
     readers: Option<reader_pool::ReaderPool>,
     pub(super) pending_changes: Mutex<super::change_feed::PendingPlanChanges>,
     board_state_cache: Mutex<board_state_queries::BoardStateCache>,
+    #[cfg(any(test, feature = "test-support"))]
+    files_released: std::sync::atomic::AtomicBool,
 }
 
 fn register_all_functions(connection: &Connection) -> Result<(), PlanError> {
@@ -154,6 +156,8 @@ impl PlanDatabase {
             readers,
             pending_changes: Mutex::new(super::change_feed::PendingPlanChanges::default()),
             board_state_cache: Mutex::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            files_released: Default::default(),
         })
     }
 
@@ -168,10 +172,32 @@ impl PlanDatabase {
         self.path.clone()
     }
 
-    /// Closes every idle handle on the database file so its directory can be removed while
-    /// store clones survive; later queries run against an empty in-memory database and fail.
+    /// A private read-only handle on the database file, for a read that owns its snapshot.
+    pub(super) fn open_file_reader(&self) -> Result<Connection, PlanError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self
+            .files_released
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(PlanError::Io("plan database files were released".into()));
+        }
+        let connection = Connection::open_with_flags(
+            &self.path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(db_error)?;
+        connection
+            .busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(db_error)?;
+        Ok(connection)
+    }
+
+    /// Closes the handles on the database file so its directory can be removed while store
+    /// clones survive; later reads never reopen it and run against empty in-memory databases.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn release_files(&self) -> Result<(), PlanError> {
+        self.files_released
+            .store(true, std::sync::atomic::Ordering::Release);
         *self.connection.lock() = Connection::open_in_memory().map_err(db_error)?;
         match &self.readers {
             Some(pool) => pool.release_files(),

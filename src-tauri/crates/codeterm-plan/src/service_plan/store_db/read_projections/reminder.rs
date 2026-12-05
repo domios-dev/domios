@@ -2,9 +2,9 @@ use super::{column, decode, record_query};
 use crate::plan::{ControlLoopMode, PlanMode, PlanStatus, PlanningState, TaskStatus};
 use crate::service_plan::state::TaskPresentation;
 use crate::service_plan::{PlanError, PlanStore};
+use rusqlite::Connection;
 #[cfg(any(test, feature = "test-support"))]
 use rusqlite::{params, OptionalExtension};
-use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -324,14 +324,7 @@ impl super::PlanDatabase {
         &self,
         scrubber: fn(&str) -> String,
     ) -> Result<ReminderReadSnapshot, PlanError> {
-        let connection = Connection::open_with_flags(
-            self.path(),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(super::super::db_error)?;
-        connection
-            .busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(super::super::db_error)?;
+        let connection = self.open_file_reader()?;
         super::super::status_queries::register_functions(&connection)?;
         super::super::curator_notice_queries::register_functions(&connection)?;
         super::super::worker_read_queries::register_functions(&connection)?;

@@ -3,7 +3,7 @@ use super::{db_error, PlanDatabase};
 use crate::plan::TaskStatus;
 use crate::service_plan::state::TaskCounts;
 use crate::service_plan::{CuratorDigestRead, CuratorDigestScope, PlanError};
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension};
 
 mod functions;
 mod rows;
@@ -14,14 +14,7 @@ pub(super) fn open(
     id: &str,
     now: u64,
 ) -> Result<CuratorDigestRead, PlanError> {
-    let connection = Connection::open_with_flags(
-        database.path(),
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(db_error)?;
-    connection
-        .busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(db_error)?;
+    let connection = database.open_file_reader()?;
     super::curator_snapshot::register_functions(&connection)?;
     super::status_queries::register_functions(&connection)?;
     super::curator_notice_queries::register_functions(&connection)?;

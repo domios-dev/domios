@@ -11,13 +11,24 @@ function filtersetRejected(result) {
   return result.status !== 0 && /failed to parse filterset/.test((result.stdout ?? '') + (result.stderr ?? ''));
 }
 
-export function confirmCandidates(entries, options, run = spawnSync) {
+// Timing is advisory, so serial confirmation is a bounded sample: the slowest few, within a budget.
+export const confirmLimit = 12;
+export const confirmBudgetMs = 5 * 60 * 1000;
+
+export function confirmCandidates(entries, options, run = spawnSync, now = Date.now) {
   candidateFilter(entries);
   const identities = entries.map(entry => JSON.stringify([entry.binary, entry.test]));
   if (new Set(identities).size !== identities.length) throw new Error('duplicate serial candidate');
   writeFileSync(options.output, '');
   let exitCode = 0;
-  for (const entry of entries) {
+  const sample = [...entries]
+    .sort((left, right) => (right.measuredSeconds ?? 0) - (left.measuredSeconds ?? 0))
+    .slice(0, options.limit ?? confirmLimit);
+  const deadline = now() + (options.budgetMs ?? confirmBudgetMs);
+  let confirmed = 0;
+  for (const entry of sample) {
+    if (now() >= deadline) break;
+    confirmed += 1;
     const reuse = options.archive ? ['--archive-file', options.archive, '--workspace-remap', resolve('src-tauri')] : ['--binaries-metadata', options.binaries, '--cargo-metadata', options.cargo];
     const measure = filter => run(bashInterpreter(), ['scripts/test-capped.sh', '--config-file', resolve('.config/nextest.toml'), ...reuse,
       '--filter-expr', filter, '--test-threads', '1', '--status-level', 'pass',
@@ -39,7 +50,7 @@ export function confirmCandidates(entries, options, run = spawnSync) {
     if (result.status !== 0) (options.print ?? (text => process.stdout.write(text)))(output.split('\n').slice(-25).join('\n'));
     if (result.status !== 0) exitCode ||= result.status ?? 1;
   }
-  (options.print ?? (text => process.stdout.write(text)))(`slow-unit confirmation: selectors=${entries.length} exit=${exitCode} artifact=${options.output}\n`);
+  (options.print ?? (text => process.stdout.write(text)))(`slow-unit confirmation: confirmed=${confirmed} of ${entries.length} candidates exit=${exitCode} artifact=${options.output}\n`);
   return exitCode;
 }
 
