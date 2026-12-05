@@ -49,6 +49,9 @@ impl BrowserRuntime {
             .as_ref()
             .is_err_and(|error| error.starts_with("browser_runtime_missing:"))
         {
+            if matches!(self.host.status(), codeterm_browser::BrowserStatus::Running) {
+                return result;
+            }
             let _ = self.admit_browser(true).await;
             if self.shared.state().needs_browser.is_none() {
                 self.shared.update(|state| {

@@ -441,6 +441,66 @@ async fn browser_status_observes_connection_loss_with_its_reason() {
 }
 
 #[tokio::test]
+async fn browser_reuse_skips_admission_but_dead_runtime_requires_it() {
+    let root = tempfile::tempdir().unwrap();
+    let connection = FakeConnection::new();
+    let lease = acquire(
+        root.path().join("profile"),
+        connection.clone(),
+        Arc::new(AtomicUsize::new(0)),
+    )
+    .await;
+    let host = crate::BrowserHost::new(crate::BrowserHostConfig::under_data_dir(root.path()));
+    host.install(from_lease(lease, Viewport::default(), hub()).await.unwrap());
+    let calls = AtomicUsize::new(0);
+    let options = crate::OpenOptions {
+        profile: "shared-test".into(),
+        width: 1280.0,
+        height: 720.0,
+        dpr: 1.0,
+    };
+    let opened = host
+        .open_with_admission(options.clone(), false, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("browser_runtime_missing: install or recheck".to_string())
+        })
+        .await
+        .unwrap();
+    assert!(opened.reused);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let unchanged = host
+        .use_profile_with_admission("shared-test", || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("browser_runtime_missing: install or recheck".to_string())
+        })
+        .await
+        .unwrap();
+    assert!(unchanged.reused);
+    let refused = host
+        .use_profile_with_admission("another-profile", || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("browser_runtime_missing: install or recheck".to_string())
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused, "browser_runtime_missing: install or recheck");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(host.status(), crate::BrowserStatus::Running);
+    connection.close("fixture crash");
+    assert!(host.page().is_some());
+    let error = host
+        .open_with_admission(options, false, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("browser_runtime_missing: install or recheck".to_string())
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error, "browser_runtime_missing: install or recheck");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    host.close().await;
+}
+
+#[tokio::test]
 async fn crash_retires_all_old_leases_and_relaunch_survives_stale_close() {
     let dir = PathBuf::from(format!("/fake-profile/{}", uuid::Uuid::new_v4()));
     let dead = FakeConnection::new();

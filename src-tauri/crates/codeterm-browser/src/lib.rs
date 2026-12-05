@@ -237,12 +237,14 @@ impl BrowserHost {
 
     /// Start or reuse this instance's Chromium; a different profile relaunches it.
     pub async fn open(&self, options: OpenOptions) -> Result<OpenedBrowser, String> {
-        self.open_with_access(options, false, None).await
+        self.open_with_access(options, false, || async { Ok(None) })
+            .await
     }
 
     pub async fn open_exclusive(&self, options: OpenOptions) -> Result<OpenedBrowser, String> {
         profile::validate_named_profile(&options.profile)?;
-        self.open_with_access(options, true, None).await
+        self.open_with_access(options, true, || async { Ok(None) })
+            .await
     }
 
     pub async fn open_selected(
@@ -254,16 +256,41 @@ impl BrowserHost {
         if exclusive {
             profile::validate_named_profile(&options.profile)?;
         }
-        self.open_with_access(options, exclusive, Some(selected))
+        self.open_with_access(options, exclusive, || async move { Ok(Some(selected)) })
             .await
     }
 
-    async fn open_with_access(
+    pub async fn open_with_admission<F, Fut>(
         &self,
         options: OpenOptions,
         exclusive: bool,
-        selected: Option<locator::LocatedBrowser>,
-    ) -> Result<OpenedBrowser, String> {
+        admission: F,
+    ) -> Result<OpenedBrowser, String>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: std::future::Future<Output = Result<locator::LocatedBrowser, String>> + Send,
+    {
+        if exclusive {
+            profile::validate_named_profile(&options.profile)?;
+        }
+        self.open_with_access(
+            options,
+            exclusive,
+            || async move { admission().await.map(Some) },
+        )
+        .await
+    }
+
+    async fn open_with_access<F, Fut>(
+        &self,
+        options: OpenOptions,
+        exclusive: bool,
+        admission: F,
+    ) -> Result<OpenedBrowser, String>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: std::future::Future<Output = Result<Option<locator::LocatedBrowser>, String>> + Send,
+    {
         let _lifecycle = self.lifecycle.lock().await;
         self.ensure_open()?;
         let wanted = ProfileKind::from_request(&options.profile);
@@ -280,6 +307,7 @@ impl BrowserHost {
                 return Ok(OpenedBrowser::from_runtime(runtime, true));
             }
         }
+        let selected = admission().await?;
         drop(current);
         close_result(self.stop_current().await).map_err(|error| error.to_string())?;
         {
@@ -395,7 +423,8 @@ impl BrowserHost {
 
     /// Relaunch under `name` (`""` = clean) and reopen the current web page there.
     pub async fn use_profile(&self, name: &str) -> Result<OpenedBrowser, String> {
-        self.use_profile_with_selection(name, None).await
+        self.use_profile_with_selection(name, || async { Ok(None) })
+            .await
     }
 
     pub async fn use_profile_selected(
@@ -403,14 +432,32 @@ impl BrowserHost {
         name: &str,
         selected: locator::LocatedBrowser,
     ) -> Result<OpenedBrowser, String> {
-        self.use_profile_with_selection(name, Some(selected)).await
+        self.use_profile_with_selection(name, || async move { Ok(Some(selected)) })
+            .await
     }
 
-    async fn use_profile_with_selection(
+    pub async fn use_profile_with_admission<F, Fut>(
         &self,
         name: &str,
-        selected: Option<locator::LocatedBrowser>,
-    ) -> Result<OpenedBrowser, String> {
+        admission: F,
+    ) -> Result<OpenedBrowser, String>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: std::future::Future<Output = Result<locator::LocatedBrowser, String>> + Send,
+    {
+        self.use_profile_with_selection(name, || async move { admission().await.map(Some) })
+            .await
+    }
+
+    async fn use_profile_with_selection<F, Fut>(
+        &self,
+        name: &str,
+        admission: F,
+    ) -> Result<OpenedBrowser, String>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: std::future::Future<Output = Result<Option<locator::LocatedBrowser>, String>> + Send,
+    {
         let _lifecycle = self.lifecycle.lock().await;
         self.ensure_open()?;
         let wanted = ProfileKind::from_request(name);
@@ -426,6 +473,7 @@ impl BrowserHost {
         if let (OpenPlan::Reuse, Some(runtime)) = (plan_open(alive, &wanted), &current) {
             return Ok(OpenedBrowser::from_runtime(runtime, true));
         }
+        let selected = admission().await?;
         let carry = match &current {
             Some(runtime) => runtime::current_url(runtime)
                 .await

@@ -142,13 +142,15 @@ async fn launch_shared(
             if !error.process_may_be_running {
                 discard_profile(&profile, &profile_dir).await;
             }
-            let binary = located.binary.clone();
-            let still_usable =
-                tokio::task::spawn_blocking(move || super::runtime_settings::usable(&binary))
-                    .await
-                    .unwrap_or(false);
-            if !error.process_may_be_running && !still_usable {
-                return Err("browser_runtime_missing: The selected browser is no longer available; choose a browser in Settings and recheck.".into());
+            if !error.process_may_be_running {
+                let binary = located.binary.clone();
+                let still_usable =
+                    tokio::task::spawn_blocking(move || super::runtime_settings::usable(&binary))
+                        .await
+                        .unwrap_or(false);
+                if error.executable_unavailable() || !still_usable {
+                    return Err("browser_runtime_missing: The selected browser is no longer available; choose a browser in Settings and recheck.".into());
+                }
             }
             let detail = foreign_profile_error(&profile_dir, &error.to_string());
             return Err(format!(

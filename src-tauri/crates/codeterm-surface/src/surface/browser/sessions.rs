@@ -75,12 +75,11 @@ impl BrowserRuntime {
         {
             let _launch = self.launch_gate.lock().await;
             self.shared.check_page_verb()?;
-            let selected = self.admit_browser(self.host.page().is_none()).await?;
             self.cancel_resume().await;
             let viewport = self.host.viewport();
             let opened_result = self
                 .host
-                .open_selected(
+                .open_with_admission(
                     codeterm_browser::OpenOptions {
                         profile: args.profile.clone(),
                         width: viewport.width as f64,
@@ -88,7 +87,7 @@ impl BrowserRuntime {
                         dpr: viewport.dpr,
                     },
                     false,
-                    selected,
+                    || self.admit_browser(false),
                 )
                 .await;
             let opened = self.mark_launch_failure(opened_result).await?;
