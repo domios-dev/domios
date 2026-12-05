@@ -2,7 +2,7 @@
 # Caller: build.sh release-preflight/verify/install-local; CI file-sizes.yml; scripts qa-gates.lib.sh, task.mjs, tests/check-file-sizes.test.mjs; skill gates
 # Source-file size discipline check.
 #
-# Walks the tree and flags files >1200 lines among .rs / .ts / .tsx / .py / .swift, plus studio JS sources.
+# Walks the tree and flags files >1200 lines among .rs / .ts / .tsx / .py / .swift, plus studio JS and CSS sources.
 # There is NO allowlist: a file over the limit is a bug to fix by splitting, not
 # to baseline away. Every code file stays under the limit, no exceptions.
 #
@@ -76,7 +76,7 @@ done < <(find "$ROOT" "$ROOT/apps-src/audio-studio" "$ROOT/apps-src/video-studio
         -name '*.tsx' -o \
         -name '*.py' -o \
         -name '*.swift' -o \
-        \( -path "$ROOT/apps-src/*" \( -name '*.js' -o -name '*.jsx' -o -name '*.mjs' -o -name '*.cjs' \) \) \
+        \( -path "$ROOT/apps-src/*" \( -name '*.js' -o -name '*.jsx' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.css' \) \) \
     \) -print0 \) | xargs -0 wc -l 2>/dev/null
 )
 
