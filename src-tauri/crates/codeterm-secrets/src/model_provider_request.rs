@@ -18,6 +18,9 @@ pub enum ModelProviderRequest {
         #[ts(as = "String")]
         value: SecretString,
     },
+    AddNoAuth {
+        provider: ModelProviderDefinition,
+    },
     AddFromSecret {
         provider: ModelProviderDefinition,
         source_secret: String,

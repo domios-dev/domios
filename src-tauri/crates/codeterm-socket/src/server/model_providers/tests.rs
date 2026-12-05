@@ -192,3 +192,12 @@ fn method_owns_action_and_malformed_params_never_reach_the_service() {
         -32601
     );
 }
+
+#[test]
+fn no_auth_add_has_no_secret_fields() {
+    let wire = json!({"provider":{"id":"local","kind":"openai-compatible","baseUrl":"http://127.0.0.1:18084/v1","models":["qwen4-35b-a3b"]}});
+    let (_, request) = prepare("model_provider.add_no_auth", Some(wire)).unwrap();
+    assert!(
+        matches!(request, ModelProviderRequest::AddNoAuth { provider } if provider.secret_name.is_none() && provider.key_env.is_none())
+    );
+}

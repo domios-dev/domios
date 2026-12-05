@@ -41,3 +41,8 @@ try {
   else Reflect.deleteProperty(globalThis, "host");
 }
 console.log("4 effective config source checks passed");
+
+const local = { id: "blackstar-llama", kind: "openai-compatible" as const, baseUrl: "http://127.0.0.1:18084/v1", models: ["qwen4-35b-a3b"] };
+const localConfig = applyDomiosProviders({}, [local]).config;
+assert.deepEqual(readModelProviders(localConfig), [local]);
+assert.equal(JSON.stringify(localConfig).includes("apiKey"), false);

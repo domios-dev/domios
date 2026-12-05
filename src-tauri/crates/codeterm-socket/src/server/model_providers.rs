@@ -24,6 +24,7 @@ fn prepare(
         "model_provider.preset.add" => ("preset_add", &["preset"]),
         "model_provider.preset.remove" => ("preset_remove", &["name"]),
         "model_provider.preset.list" => ("preset_list", &[]),
+        "model_provider.add_no_auth" => ("add_no_auth", &["provider"]),
         "model_provider.add" => ("add", &["provider", "value"]),
         "model_provider.add_from_secret" => ("add_from_secret", &["provider", "source_secret"]),
         "model_provider.update" => ("update", &["provider", "value"]),

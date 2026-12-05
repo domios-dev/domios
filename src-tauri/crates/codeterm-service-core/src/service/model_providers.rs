@@ -24,6 +24,12 @@ pub trait ModelProviderClient: Send + Sync {
         provider: &ModelProviderDefinition,
         key: &SecretString,
     ) -> Result<Vec<String>, ModelProviderError>;
+    fn models_no_auth(
+        &self,
+        provider: &ModelProviderDefinition,
+    ) -> Result<Vec<String>, ModelProviderError> {
+        connection::test_no_auth(provider)
+    }
 }
 
 pub struct ModelProviderClientState(pub Arc<dyn ModelProviderClient>);
@@ -269,6 +275,19 @@ fn discover(
     let key = match (value, source_secret) {
         (Some(value), None) if valid_key(&value) => value,
         (None, Some(name)) => read_secret_value(store, &name)?,
+        (None, None) => {
+            let probe = ModelProviderDefinition {
+                id: "discover".into(),
+                kind,
+                base_url,
+                models: Vec::new(),
+                key_env: None,
+                name: None,
+                secret_name: None,
+            };
+            connection::validate_loopback(&probe.base_url)?;
+            return Ok(json!({ "models": client.models_no_auth(&probe)? }));
+        }
         _ => return Err(ModelProviderError::InvalidRequest),
     };
     let probe = ModelProviderDefinition {
@@ -366,14 +385,40 @@ fn execute_with_client(
         | ModelProviderRequest::PresetAdd { .. }
         | ModelProviderRequest::PresetRemove { .. }
         | ModelProviderRequest::PresetList => unreachable!(),
+        ModelProviderRequest::AddNoAuth { mut provider } => {
+            if !valid_id(&provider.id)
+                || provider.secret_name.is_some()
+                || provider.key_env.is_some()
+            {
+                return Err(ModelProviderError::InvalidRequest);
+            }
+            connection::validate_loopback(&provider.base_url)?;
+            if providers.iter().any(|p| p.id == provider.id) {
+                return Err(ModelProviderError::Conflict);
+            }
+            if provider.models.is_empty() {
+                provider.models = client.models_no_auth(&provider)?;
+            }
+            if !valid_models(&provider.models) {
+                return Err(ModelProviderError::InvalidRequest);
+            }
+            providers.push(provider.clone());
+            write_config(adapter, &path, &config, &providers)?;
+            Ok(json!({ "provider": provider }))
+        }
         ModelProviderRequest::List => Ok(json!({ "providers": providers })),
         ModelProviderRequest::Test { name } => {
             let provider = providers
                 .iter()
                 .find(|p| p.id == name)
                 .ok_or(ModelProviderError::NotFound)?;
-            let key = get_secret(store, owner, provider)?;
-            let models = client.models(provider, &key.value)?;
+            let models = if provider.secret_name.is_some() {
+                let key = get_secret(store, owner, provider)?;
+                client.models(provider, &key.value)?
+            } else {
+                connection::validate_loopback(&provider.base_url)?;
+                client.models_no_auth(provider)?
+            };
             Ok(json!({ "models": models }))
         }
         ModelProviderRequest::Add {
@@ -449,6 +494,27 @@ fn execute_with_client(
             connection::validate_url(&provider.base_url)?;
             let original = providers.clone();
             let current = providers[index].clone();
+            if current.secret_name.is_none() {
+                if value.is_some() {
+                    return Err(ModelProviderError::InvalidRequest);
+                }
+                connection::validate_loopback(&provider.base_url)?;
+                let mut next = ModelProviderDefinition {
+                    kind: provider.kind,
+                    base_url: provider.base_url,
+                    models: provider.models,
+                    ..current
+                };
+                if next.models.is_empty() {
+                    next.models = client.models_no_auth(&next)?;
+                }
+                if !valid_models(&next.models) {
+                    return Err(ModelProviderError::InvalidRequest);
+                }
+                providers[index] = next.clone();
+                write_config(adapter, &path, &config, &providers)?;
+                return Ok(json!({ "provider": next }));
+            }
             let stored = get_secret(store, owner, &current)?;
             let mut next = ModelProviderDefinition {
                 kind: provider.kind,
@@ -530,6 +596,7 @@ impl ServiceContext {
         request: ModelProviderRequest,
     ) -> Result<Value, ModelProviderError> {
         if let ModelProviderRequest::Add { provider, .. }
+        | ModelProviderRequest::AddNoAuth { provider }
         | ModelProviderRequest::AddFromSecret { provider, .. } = &request
         {
             if self
@@ -555,6 +622,7 @@ impl ServiceContext {
             ModelProviderRequest::PresetAdd { .. }
                 | ModelProviderRequest::PresetRemove { .. }
                 | ModelProviderRequest::Add { .. }
+                | ModelProviderRequest::AddNoAuth { .. }
                 | ModelProviderRequest::AddFromSecret { .. }
                 | ModelProviderRequest::Update { .. }
                 | ModelProviderRequest::Remove { .. }

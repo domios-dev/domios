@@ -813,3 +813,51 @@ fn model_provider_wire_accepts_update_and_discover_without_a_key() {
         }
     ));
 }
+
+#[test]
+fn no_auth_loopback_persists_without_vault_or_launch_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = adapter(dir.path().join("config.json"));
+    let store = store();
+    let mut provider = definition();
+    provider.id = "blackstar-llama".into();
+    provider.base_url = "http://127.0.0.1:18084/v1".into();
+    provider.models = vec!["qwen4-35b-a3b".into()];
+    provider.secret_name = None;
+    execute(
+        &store,
+        "fixture",
+        &adapter,
+        ModelProviderRequest::AddNoAuth {
+            provider: provider.clone(),
+        },
+    )
+    .unwrap();
+    let config = read_config(&adapter.path).unwrap();
+    let entry = &config["provider"]["blackstar-llama"];
+    assert!(entry["options"].get("apiKey").is_none());
+    assert!(entry.get("x-domios-secret").is_none());
+    let providers = adapter.read(&config).unwrap();
+    assert_eq!(providers[0].models, ["qwen4-35b-a3b"]);
+    assert!(launch_env(
+        &store,
+        "fixture",
+        &adapter,
+        &providers,
+        Some("blackstar-llama/qwen4-35b-a3b")
+    )
+    .unwrap()
+    .is_empty());
+    provider.id = "remote".into();
+    provider.base_url = "https://example.com/v1".into();
+    assert_eq!(
+        execute(
+            &store,
+            "fixture",
+            &adapter,
+            ModelProviderRequest::AddNoAuth { provider }
+        )
+        .unwrap_err(),
+        ModelProviderError::InvalidRequest
+    );
+}

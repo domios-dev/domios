@@ -22,7 +22,14 @@ pub fn handle(client: &mut dyn RpcClient, json_output: bool, action: ModelProvid
     if client.is_remote() {
         crate::cmd::print::fail(1, "model provider secrets and configuration are local-only");
     }
-    if matches!(&action, ModelProviderAction::Add { .. }) && std::io::stdin().is_terminal() {
+    if matches!(
+        &action,
+        ModelProviderAction::Add {
+            secret: Some(_),
+            ..
+        }
+    ) && std::io::stdin().is_terminal()
+    {
         crate::cmd::print::fail(1, "pipe the key to model-provider add on stdin");
     }
     match run(client, action, std::io::stdin()) {
@@ -81,8 +88,19 @@ fn run(
             secret,
             models,
         } => {
-            let key = read_key(reader).map_err(crate::cmd::print::CliError::new)?;
-            add_request(name, kind, base_url, secret, models, key)
+            if let Some(secret) = secret {
+                let key = read_key(reader).map_err(crate::cmd::print::CliError::new)?;
+                add_request(name, kind, base_url, secret, models, key)
+            } else {
+                let kind = match kind {
+                    EndpointKind::OpenaiCompatible => "openai-compatible",
+                    EndpointKind::Anthropic => "anthropic",
+                };
+                (
+                    "model_provider.add_no_auth",
+                    json!({"provider": {"id": name, "kind": kind, "baseUrl": base_url, "models": models}}),
+                )
+            }
         }
         ModelProviderAction::Remove { name } => ("model_provider.remove", json!({ "name": name })),
         ModelProviderAction::List => ("model_provider.list", json!({})),
@@ -142,7 +160,7 @@ mod tests {
                 name: "demo".into(),
                 kind: EndpointKind::OpenaiCompatible,
                 base_url: "http://localhost:1234/v1".into(),
-                secret: "slot".into(),
+                secret: Some("slot".into()),
                 models: vec!["fixture-model".into()],
             },
             format!("{key}\r\n").as_bytes(),
@@ -160,6 +178,32 @@ mod tests {
             r#"{"models":["fixture-model"]}"#
         );
         assert!(!result.to_string().contains(&key));
+    }
+
+    #[test]
+    fn model_provider_no_auth_add_does_not_read_stdin() {
+        struct Unread;
+        impl Read for Unread {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                panic!("stdin read")
+            }
+        }
+        let mut client = Client { calls: vec![] };
+        run(
+            &mut client,
+            ModelProviderAction::Add {
+                name: "blackstar-llama".into(),
+                kind: EndpointKind::OpenaiCompatible,
+                base_url: "http://127.0.0.1:18084/v1".into(),
+                secret: None,
+                models: vec!["qwen4-35b-a3b".into()],
+            },
+            Unread,
+        )
+        .unwrap();
+        assert_eq!(client.calls[0].0, "model_provider.add_no_auth");
+        assert!(client.calls[0].1.get("value").is_none());
+        assert!(client.calls[0].1["provider"].get("secretName").is_none());
     }
 
     #[test]

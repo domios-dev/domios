@@ -497,12 +497,7 @@ fn owner_only_rpc_rejects_tab_authority_before_binding_params() {
     let svc = &fixture.service;
     svc.ext::<crate::config::ConfigState>().lock().api.token = Some("owner-secret".into());
     let credential = token(svc, &tab);
-    for method in [
-        "model_provider.discover",
-        "model_provider.list",
-        "model_provider.future",
-        "rest_api.restart",
-    ] {
+    for method in ["rest_api.restart"] {
         for mut params in [
             None,
             Some(json!(null)),

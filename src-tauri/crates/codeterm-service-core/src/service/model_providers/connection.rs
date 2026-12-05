@@ -21,12 +21,33 @@ pub(super) fn test(
     provider: &ModelProviderDefinition,
     key: &SecretString,
 ) -> Result<Vec<String>, ModelProviderError> {
-    test_with_deadline(provider, key, Duration::from_secs(10))
+    test_with_deadline(provider, Some(key), Duration::from_secs(10))
+}
+
+pub(super) fn test_no_auth(
+    provider: &ModelProviderDefinition,
+) -> Result<Vec<String>, ModelProviderError> {
+    validate_loopback(&provider.base_url)?;
+    test_with_deadline(provider, None, Duration::from_secs(10))
+}
+
+pub(super) fn validate_loopback(raw: &str) -> Result<(), ModelProviderError> {
+    let url = validate_url(raw)?;
+    let host = url.host().ok_or(ModelProviderError::InvalidRequest)?;
+    if match host {
+        url::Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
+        url::Host::Ipv4(address) => address.is_loopback(),
+        url::Host::Ipv6(address) => address.is_loopback(),
+    } {
+        Ok(())
+    } else {
+        Err(ModelProviderError::InvalidRequest)
+    }
 }
 
 fn test_with_deadline(
     provider: &ModelProviderDefinition,
-    key: &SecretString,
+    key: Option<&SecretString>,
     deadline: Duration,
 ) -> Result<Vec<String>, ModelProviderError> {
     let mut url = validate_url(&provider.base_url)?;
@@ -44,11 +65,13 @@ fn test_with_deadline(
         .build()
         .map_err(|_| ModelProviderError::Connection)?;
     let request = client.get(url);
-    let request = match provider.kind {
-        EndpointKind::Anthropic => request
+    let request = match (&provider.kind, key) {
+        (EndpointKind::Anthropic, Some(key)) => request
             .header("x-api-key", key.expose_secret())
             .header("anthropic-version", "2023-06-01"),
-        EndpointKind::OpenaiCompatible => request.bearer_auth(key.expose_secret()),
+        (EndpointKind::Anthropic, None) => request.header("anthropic-version", "2023-06-01"),
+        (EndpointKind::OpenaiCompatible, Some(key)) => request.bearer_auth(key.expose_secret()),
+        (EndpointKind::OpenaiCompatible, None) => request,
     };
     let response = request.send().map_err(|e| {
         if e.is_timeout() {
@@ -164,6 +187,40 @@ mod tests {
     }
 
     #[test]
+    fn model_provider_no_auth_check_sends_no_credentials() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1", server.local_addr().unwrap());
+        let serving = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                assert!(!line.to_ascii_lowercase().starts_with("authorization:"));
+                assert!(!line.to_ascii_lowercase().starts_with("x-api-key:"));
+            }
+            let body = r#"{"data":[{"id":"qwen4-35b-a3b"}]}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        assert_eq!(
+            test_no_auth(&provider(endpoint)).unwrap(),
+            vec!["qwen4-35b-a3b"]
+        );
+        serving.join().unwrap();
+    }
+
+    #[test]
     fn model_provider_real_check_times_out_without_polling_or_retry() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", server.local_addr().unwrap());
@@ -175,7 +232,7 @@ mod tests {
         });
         let result = test_with_deadline(
             &provider(endpoint),
-            &SecretString::from("opaque"),
+            Some(&SecretString::from("opaque")),
             Duration::from_millis(100),
         );
         release.send(()).unwrap();
@@ -213,5 +270,7 @@ mod tests {
             );
         }
         assert!(validate_url("http://127.0.0.1:1234/v1").is_ok());
+        assert!(validate_loopback("http://127.0.0.1:1234/v1").is_ok());
+        assert!(validate_loopback("https://example.com/v1").is_err());
     }
 }
