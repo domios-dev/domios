@@ -1,4 +1,5 @@
 import type { ProviderErrorRemediation } from "@codeterm/chat-core";
+import { SquareTerminal } from "lucide-react";
 import { Button } from "./Button";
 import { CodeBlock } from "./CodeBlock";
 
@@ -42,8 +43,9 @@ export function ProviderErrorNotice({
                     {entry.label}
                   </span>
                   {onRunCommand && (
-                    <Button variant="ghost" size="compact" data-testid="provider-error-run" className="shrink-0"
+                    <Button variant="outline" size="compact" data-testid="provider-error-run" className="shrink-0 gap-1.5"
                       aria-label={`Run in terminal: ${entry.command}`} onClick={() => onRunCommand(entry.command)}>
+                      <SquareTerminal size={13} aria-hidden="true" />
                       Run in terminal
                     </Button>
                   )}
