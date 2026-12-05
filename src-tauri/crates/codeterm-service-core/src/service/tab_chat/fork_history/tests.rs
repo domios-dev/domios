@@ -516,11 +516,11 @@ fn tab_snapshot_restores_a_runtime_stored_middle_segment_between_pty_sessions() 
     );
     assert_eq!(
         rows[1].id,
-        "session-boundary:previous-session:runtime-session"
+        "session-boundary:previous-session:runtime-session:1"
     );
     assert_eq!(
         rows[4].id,
-        "session-boundary:runtime-session:current-session"
+        "session-boundary:runtime-session:current-session:2"
     );
     assert_eq!(
         [rows[2].id.as_str(), rows[3].id.as_str()],

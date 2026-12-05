@@ -252,7 +252,6 @@ describe("DetachedAppWindow frameless chrome", () => {
       />,
     );
     expect(root.getAttribute("data-window-frame")).toBe("none");
-    const header = host.querySelector<HTMLElement>('[data-testid="workspace-app-header"]')!;
   });
 
   it("applies drag regions only to non-interactive bar regions in detached WorkspaceAppView and renders chrome slots", async () => {

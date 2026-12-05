@@ -144,7 +144,7 @@ describe("provider CLI controls", () => {
   });
   it("shows launch profile readiness and rechecks profiles without a CLI installer", async () => {
     status = { ...missing, required: false, installed: true, binary: null, installer: null,
-      launch_profiles: [{ id: "configured", installed: true }, { id: "missing", installed: false }] };
+      launch_profiles: [{ id: "configured", installed: true, package_version: null, latest_package_version: null }, { id: "missing", installed: false, package_version: null, latest_package_version: null }] };
     await act(async () => root.render(<ProviderCliControls providerId="fixture" />));
     expect(statusText()).toBe("1 of 2 launch profiles ready");
     expect(host.querySelector('[role="group"][aria-label="fixture launch profiles"]')).not.toBeNull();
@@ -154,7 +154,7 @@ describe("provider CLI controls", () => {
     expect(fixture.invoke.mock.calls.filter(([command]) => command === "provider_cli_status").slice(-1)[0]?.[1]).toEqual({ providerId: "fixture" });
     const before = statusCalls();
     status = { ...missing, required: false, installed: false, binary: null, installer: null,
-      launch_profiles: [{ id: "configured", installed: false }] };
+      launch_profiles: [{ id: "configured", installed: false, package_version: null, latest_package_version: null }] };
     await act(async () => recheck!.click());
     expect(statusCalls()).toBe(before + 1);
     expect(fixture.invoke.mock.calls.filter(([command]) => command === "provider_cli_status").slice(-1)[0]?.[1]).toEqual({ providerId: "fixture", refresh: true });

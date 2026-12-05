@@ -2524,7 +2524,7 @@ Configure model endpoints through the installed provider capability
 
 #### `domios model-provider add`
 
-Add an endpoint. Omit --secret for loopback without auth; otherwise pipe the key on stdin
+Add an endpoint. Omit --secret for no auth; otherwise pipe the key on stdin
 
 - `--base-url`
 - `--kind`

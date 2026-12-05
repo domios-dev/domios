@@ -11515,7 +11515,7 @@
       "subcommands": [
         {
           "name": "add",
-          "about": "Add an endpoint. Omit --secret for loopback without auth; otherwise pipe the key on stdin",
+          "about": "Add an endpoint. Omit --secret for no auth; otherwise pipe the key on stdin",
           "aliases": [],
           "args": [
             {

@@ -246,7 +246,6 @@ describe("CloseConfirmDialog contract", () => {
     expect(dialog.getAttribute("role")).toBe("dialog");
     expect(dialog.querySelector('[data-testid="ext-delete-message"]')?.textContent).toBe("This removes its local data.");
     const cancel = dialog.querySelector<HTMLButtonElement>('[data-testid="ext-delete-cancel"]')!;
-    const confirm = dialog.querySelector<HTMLButtonElement>('[data-testid="ext-delete-confirm"]')!;
     expect(document.activeElement).toBe(cancel);
   });
 
