@@ -86,15 +86,6 @@ button.ct-status-identity {
   transition: opacity var(--ct-duration-fast) ease, transform var(--ct-duration-normal) var(--ct-ease-liquid-settle);
 }
 
-.ct-status-identity__fallback {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--ct-warning, var(--ct-muted-fg));
-  font-size: 11px;
-}
-
 button.ct-status-identity:hover,
 button.ct-status-identity:focus-visible,
 button.ct-status-identity[aria-expanded="true"] {

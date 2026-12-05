@@ -298,7 +298,7 @@
 /* With a composer card the live status lives in its toolbar: dots and what the agent is doing, nothing while idle. */
 /* The status yields first: it truncates before the model name does. */
 /* A fixed cap, not a percentage: a percent cap is ignored when the group sizes itself, which left a gap after Stop. */
-.ct-composer-toolbar-status { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; max-width: 16rem; margin-right: 0.25rem; }
+.ct-composer-toolbar-status { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; max-width: 13rem; margin-right: 0.25rem; }
 .ct-composer-toolbar__end:has(.ct-composer-toolbar-status) { flex: 0 1 auto; min-width: 0; }
 /* The start group grows from its content, not from zero, so free space goes to the gap and the status keeps its words. */
 .ct-composer-toolbar__start { flex: 1 1 auto; min-width: min(9rem, 45%); }

@@ -125,13 +125,13 @@ test("a busy apply closes the picker and cancel or Escape clears its staged requ
     await act(async () => button("Apply").click());
     assert.equal(view.picker(), null);
     await view.setPendingSelection({ model: "fast", effort: null });
-    assert.match(view.trigger()!.getAttribute("aria-label")!, /Fast.*after this turn/);
+    assert.match(view.trigger()!.getAttribute("aria-label")!, /Fast.*after turn/);
     await act(async () => view.trigger()!.click());
     await act(async () => button("Cancel").click());
     assert.deepEqual(requests, ["fast", "cancel:tab"]);
     assert.equal(view.picker(), null);
     await view.setPendingSelection();
-    assert.doesNotMatch(view.trigger()!.getAttribute("aria-label")!, /after this turn/);
+    assert.doesNotMatch(view.trigger()!.getAttribute("aria-label")!, /after turn/);
     await act(async () => view.trigger()!.click());
     await act(async () => view.picker()!.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true })));
     assert.deepEqual(requests, ["fast", "cancel:tab", "cancel:tab"]);
@@ -549,7 +549,7 @@ test("tab picker retains the observed model when the streaming label ends", asyn
       pending_model_switch_observation: { launched_model: "fast" },
     }} label="Vendor" />));
     assert.equal(host.querySelector('button[aria-haspopup="dialog"]')?.getAttribute("aria-label"),
-      "Change model, currently Fast · after this turn");
+      "Change model, currently Fast · after turn");
     await act(async () => root.render(<TabStatusLineModelPicker tab={{ ...tab,
       agent_session_model: "fast",
     }} label="Vendor" />));
@@ -801,7 +801,8 @@ test("sent switches expose pending confirmation and cannot cancel an already wri
  const view=await mount(descriptor("live_command"));
  try {
   await view.setPendingSelection({model:"fast",effort:null,confirmation_pending:true});
-  assert.match(view.trigger()!.getAttribute("aria-label")!, /Switch sent; confirms when this turn ends/);
+  assert.match(view.trigger()!.getAttribute("aria-label")!, /confirming/);
+  assert.match(view.trigger()!.title, /Confirms when this turn ends/);
   assert.equal(toasts.length,0);
   await act(async () => view.trigger()!.click());
   await act(async () => button("Cancel").click());
@@ -953,10 +954,8 @@ test("real provider fallback surfaces its reason beside the actual model without
       </MultiplexerActionsContext.Provider>,
     ));
     assert.equal(host.querySelector('[data-testid="status-model-trigger"]')?.textContent, "Sonnet 5.5");
-    assert.equal(
-      host.querySelector('[data-testid="status-model-fallback"]')?.textContent,
-      "Claude Code switched to Sonnet 5.5: Opus limit reached",
-    );
+    assert.equal(host.querySelector('[data-testid="status-model-fallback"]'), null);
+    assert.match(host.querySelector('[data-testid="status-model-trigger"]')?.getAttribute("title") ?? "", /Opus limit reached/);
     assert.equal(switches, 0, "surfacing a provider fallback must never force a switch back");
 
     await act(async () => root.render(

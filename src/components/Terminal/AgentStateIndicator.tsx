@@ -16,11 +16,12 @@ import type { TabActivity } from "../../lib/tabActivity";
 export type { AgentState } from "../../lib/tabActivity";
 
 const STATUS_MESSAGE_MAX_CHARS = 80;
+const COMPOSER_STATUS_MAX_CHARS = 44;
 
-function compactStatusMessage(text: string): string {
+function compactStatusMessage(text: string, limit = STATUS_MESSAGE_MAX_CHARS): string {
   const chars = Array.from(text);
-  if (chars.length <= STATUS_MESSAGE_MAX_CHARS) return text;
-  return `${chars.slice(0, STATUS_MESSAGE_MAX_CHARS - 1).join("").trimEnd()}…`;
+  if (chars.length <= limit) return text;
+  return `${chars.slice(0, limit - 1).join("").trimEnd()}…`;
 }
 
 export function agentIdentity(providerName?: string | null, model?: string | null, reasoningEffort?: Tab["reasoning_effort_identity"] | null): string {
@@ -138,7 +139,7 @@ export function AgentStateIndicator({
             style={{ fontFamily: "var(--ct-font-mono)" }}
             title={detail || status || undefined}
           >
-            {status ? compactStatusMessage(status) : ""}
+            {status ? compactStatusMessage(status, identityElsewhere ? COMPOSER_STATUS_MAX_CHARS : STATUS_MESSAGE_MAX_CHARS) : ""}
           </span>
         </>
       ) : (

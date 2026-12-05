@@ -238,7 +238,8 @@ export function StatusLineModelPicker({
   const afterTurn = Boolean(pendingSelection);
   const confirmedModelName = modelName;
   const tierLabel = serviceTierLabel(descriptor, currentServiceTier);
-  const selectionStatus = pendingSelection?.confirmation_pending ? "Switch sent; confirms when this turn ends" : afterTurn ? (restartBased ? "pending" : "after this turn") : undefined;
+  const selectionStatus = pendingSelection?.confirmation_pending ? "confirming" : afterTurn ? (restartBased ? "pending" : "after turn") : undefined;
+  const selectionTitle = pendingSelection?.confirmation_pending ? "Switch sent. Confirms when this turn ends." : null;
   // The logo names the agent; the agent's reported name and version live only in the tooltip, never in the label.
   const providerName = descriptor?.display_name ?? label.split(" · ")[0];
   const identity = account ? accountIdentity(account, providerName) : null;
@@ -269,11 +270,6 @@ export function StatusLineModelPicker({
           <span className="ct-status-identity__text">{labelText}</span>
           {avatar}
         </span>
-        {visibleFallback && (
-          <span className="ct-status-identity__fallback" role="status" data-testid="status-model-fallback" title={visibleFallback.detail}>
-            {visibleFallback.summary}
-          </span>
-        )}
       </span>
     );
   }
@@ -287,7 +283,7 @@ export function StatusLineModelPicker({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={triggerLabel ?? `Change model, currently ${displayedLabel}${identity ? `, account ${identity}` : ""}`}
-        title={["Change model", visibleFallback?.detail, accountTitle].filter(Boolean).join("\n")}
+        title={["Change model", selectionTitle, visibleFallback?.detail, accountTitle].filter(Boolean).join("\n")}
         data-testid="status-model-trigger"
         onClick={() => setOpen((value) => !value)}
       >
@@ -298,11 +294,6 @@ export function StatusLineModelPicker({
       </button>
       {/* Applying is shown, not written: the name pulses while the switch lands; the word stays for screen readers. */}
       {applying && <span className="ct-status-identity__pending sr-only" role="status">Applying…</span>}
-      {visibleFallback && (
-        <span className="ct-status-identity__fallback" role="status" data-testid="status-model-fallback" title={visibleFallback.detail}>
-          {visibleFallback.summary}
-        </span>
-      )}
       {open && (
         <ModelPickerPopover
           harnessName={pickerHarnessName(descriptor, runtimeIdentity)}
