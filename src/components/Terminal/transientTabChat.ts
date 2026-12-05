@@ -10,7 +10,6 @@ import type { ChatWindowRowSource } from "./chatWindowRowsModel";
 export interface TransientChatRequest {
   id: string;
   prompt: string;
-  displayText: string;
 }
 
 export interface TransientChatMount {
@@ -46,7 +45,5 @@ export function useTransientChatSend(
 export function transientChatRows<T extends ChatWindowRowSource>(rows: T[], request: TransientChatRequest | null): T[] {
   if (!request) return rows;
   const start = rows.findIndex(({ msg }) => msg.id === request.id || msg.correlationId === request.id);
-  if (start < 0) return [];
-  const [first, ...later] = rows.slice(start);
-  return [{ ...first, msg: { ...first.msg, content: request.displayText, segments: undefined } }, ...later];
+  return start < 0 ? [] : rows.slice(start);
 }

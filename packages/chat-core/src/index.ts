@@ -47,6 +47,7 @@ export {
   parseDomiosAttributes,
   type ParsedDomiosMessage,
 } from "./domios";
+export { composeGuideQuestion, guideQuestionLabel } from "./guideQuestion";
 export { rawEnvelopeExclusions, type RawEnvelopeExclusion, type RawEnvelopeKind } from "./envelopeSpans";
 export { localThumbnailSource, normalizeToolRichResult, type ThumbnailSource } from "./toolRichResult";
 export {

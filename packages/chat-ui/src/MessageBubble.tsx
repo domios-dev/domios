@@ -4,13 +4,14 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
+import { guideQuestionLabel, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   ChevronsRight,   // slash-command chip
   Settings,        // plugin_config (Configure card)
   Puzzle,          // plugin webhook fallback
   Info,
+  BookOpen,
 } from "lucide-react";
 import { ToolCallBubble } from "./ToolCallBubble";
 import { retainStreamedCommandShell, toolPresentationKey } from "./toolPresentationState";
@@ -243,6 +244,25 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     const structuredInbound = structuredInboundFromMessage(message);
     const effectiveOrigin = origin ?? structuredInbound?.origin;
     const inboundKind = structuredInbound?.kind;
+    const guideQuestion = !effectiveOrigin && !message.inboundKind && !attachments?.length
+      ? guideQuestionLabel(message.content) : null;
+
+    if (guideQuestion) {
+      return (
+        <div className="mb-3 w-full min-w-0">
+          <div className="ct-card ct-card--static mx-auto w-fit max-w-full" role="group" aria-label="Question from the Guide">
+            <div className="ct-card__head gap-2.5">
+              <span className="ct-card__icon size-[24px]!"><BookOpen size={14} aria-hidden="true" /></span>
+              <div className="min-w-0">
+                <div className="ct-card__meta">Question from the Guide</div>
+                <div className={`${userText} ${TEXT_WRAP_CLASS}`}>{guideQuestion}</div>
+              </div>
+            </div>
+          </div>
+          {userFooter}
+        </div>
+      );
+    }
 
     if (effectiveOrigin?.kind === "system" && effectiveOrigin.context === "provider-handoff") {
       const provider = message.routing?.label ?? message.fromLabel;

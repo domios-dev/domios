@@ -1,4 +1,5 @@
 import { memo, useMemo, type ReactNode } from "react";
+import { guideQuestionLabel } from "@codeterm/chat-core";
 import type { InteractiveAnswerHandler, OutboundReportDescriptor } from "@codeterm/chat-ui";
 import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime } from "@codeterm/chat-ui";
 import type { Notification } from "../../lib/types";
@@ -136,6 +137,8 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   deliverySend, deliveryView, deliveryBehindTurn, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
+  const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
+    ? guideQuestionLabel(msg.content) : null;
   const pendingDelivery = deliverySend && deliveryView && deliveryView !== "delivered";
   const remoteFailure = deliverySend?.remoteFailure && !isRemoteMessageAttachmentRefusal(deliverySend.remoteFailure)
     ? deliverySend.remoteFailure : undefined;
@@ -162,7 +165,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
           timestamp={messageRowTime(msg, item, origin)?.timestamp}
           deliveryState={deliveryView}
           sourceOrdinal={sourceOrdinal}
-          ariaLabel={ariaLabel}
+          ariaLabel={guideQuestion ? `Question from the Guide. ${guideQuestion}` : ariaLabel}
           onDelete={onRemove}
           onForkFromHere={turnId && forkable ? () => context.forkFrom(turnId) : undefined}
           onRevertToHere={turnId && revertible ? () => context.revertTo(turnId) : undefined}

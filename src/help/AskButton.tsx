@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, Bot, X } from "lucide-react";
+import { composeGuideQuestion } from "@codeterm/chat-core";
 import { getCurrentTabUiMode, setClientTabUiMode } from "../lib/clientTabUiMode";
 import { useBackDismissal } from "../lib/backDismissal";
 import { uid } from "../lib/uid";
@@ -58,7 +59,7 @@ export function AskButton({ label, question }: { label: string; question: string
         onClick={() => {
           if (!open && chat) {
             if (getCurrentTabUiMode(chat.tabId) !== "chat") setClientTabUiMode(chat.tabId, "chat");
-            setRequest({ id: uid(), prompt: question, displayText: suggestion });
+            setRequest({ id: uid(), prompt: composeGuideQuestion(question, suggestion, navigator.language) });
           }
           context?.onToggle(id);
         }}
