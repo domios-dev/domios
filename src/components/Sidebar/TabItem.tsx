@@ -5,7 +5,7 @@ import { isFirstRunGeneralTab } from "../AgentPicker/constants";
 import { ShellPurposeIcon } from "../shared/ShellStatus";
 import { isUtilityShell, shellPurposeLabel } from "../../lib/shellCommandState";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Globe, SquareTerminal, TriangleAlert } from "lucide-react";
+import { Globe, SquareTerminal } from "lucide-react";
 import { surfaceBacking, tabRowLabel } from "../../lib/surfaceTab";
 import { SurfaceIcon } from "../Surface/surfaceIcon";
 import { usePluginTabMenu } from "../../lib/pluginTabMenu";
@@ -593,11 +593,21 @@ function TabItemInner({
         <span data-testid="tab-tab-icon" title={remote ? "" : undefined} className={`sidebar-tab-body__icon relative leading-none ${lockedDimClass(lock)}`}>
           {remote ? <RemoteTabIcon machine={remote}>
             {harnessIcon}
-            <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} remote />
+            {!restoreFailure.showFailureBadge && <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} remote />}
           </RemoteTabIcon> : <>
             {harnessIcon}
-            <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} />
+            {!restoreFailure.showFailureBadge && <TabAttentionMark title={accessibleTitle} attention={rowAttention} active={isActive} />}
           </>}
+          {restoreFailure.showFailureBadge && (
+            <span
+              role="img"
+              aria-label={`${accessibleTitle} launch failed`}
+              title="Launch failed"
+              data-testid="tab-launch-failure-badge"
+              className="tab-attention-mark"
+              data-kind="failure"
+            />
+          )}
         </span>
         <span className="sidebar-tab-body__title flex min-w-0 items-center gap-1.5">
           <span
@@ -679,17 +689,6 @@ function TabItemInner({
         )}
       </div>
       </button>}
-      {restoreFailure.showFailureBadge && (
-        <span
-          role="img"
-          aria-label={`${accessibleTitle} launch failed`}
-          title="Launch failed"
-          data-testid="tab-launch-failure-badge"
-          className="shrink-0 text-[var(--ct-red,#f85149)]"
-        >
-          <TriangleAlert size={13} aria-hidden="true" />
-        </span>
-      )}
       {showActivityMarkers && !utilityShell && <span
         className="sr-only"
         role="status"

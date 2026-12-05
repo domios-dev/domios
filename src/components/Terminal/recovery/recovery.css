@@ -5,7 +5,7 @@
 .ct-recovery__lane { width: 100%; max-width: var(--ct-chat-readable-width, 800px); margin: 0 auto; }
 .ct-recovery__card {
   margin-bottom: 8px; padding: 10px 12px; max-height: 40vh; overflow: auto; text-align: left;
-  border: 1px solid var(--ct-border); border-radius: calc(10px * var(--ct-roundness, 1));
+  border: 1px solid var(--ct-border); border-radius: var(--ct-composer-radius);
   background: var(--ct-surface); color: var(--ct-fg);
 }
 .ct-recovery__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 28px; }
