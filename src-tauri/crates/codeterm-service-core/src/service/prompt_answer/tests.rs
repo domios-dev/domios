@@ -42,33 +42,60 @@ fn one_answer_per_occurrence_and_launch() {
     let later = first + Duration::from_millis(1);
     let answered = claimed(fence("pty", Some("n1"), Some(first), "a"), 4);
 
-    assert_eq!(decide(None, &fence("pty", Some("n1"), Some(first), "a"), 4), ClaimVerdict::Granted);
+    assert_eq!(
+        decide(None, &fence("pty", Some("n1"), Some(first), "a"), 4),
+        ClaimVerdict::Granted
+    );
     // A concurrent or re-mounted answer to the same occurrence, even after absence.
     assert_eq!(
-        decide(Some(&answered), &fence("pty", Some("n1"), Some(first), "a"), 9),
+        decide(
+            Some(&answered),
+            &fence("pty", Some("n1"), Some(first), "a"),
+            9
+        ),
         ClaimVerdict::AlreadyAnswered
     );
     // Re-detected while the written answer may still be landing.
     assert_eq!(
-        decide(Some(&answered), &fence("pty", Some("n1"), Some(later), "a"), 4),
+        decide(
+            Some(&answered),
+            &fence("pty", Some("n1"), Some(later), "a"),
+            4
+        ),
         ClaimVerdict::AnswerInFlight
     );
     // The screen was seen without the prompt: a new occurrence is a new question.
     assert_eq!(
-        decide(Some(&answered), &fence("pty", Some("n1"), Some(later), "a"), 5),
+        decide(
+            Some(&answered),
+            &fence("pty", Some("n1"), Some(later), "a"),
+            5
+        ),
         ClaimVerdict::Granted
     );
     // A different prompt, or a new launch, is never blocked by the old claim.
     assert_eq!(
-        decide(Some(&answered), &fence("pty", Some("n1"), Some(later), "b"), 4),
+        decide(
+            Some(&answered),
+            &fence("pty", Some("n1"), Some(later), "b"),
+            4
+        ),
         ClaimVerdict::Granted
     );
     assert_eq!(
-        decide(Some(&answered), &fence("pty", Some("n2"), Some(first), "a"), 4),
+        decide(
+            Some(&answered),
+            &fence("pty", Some("n2"), Some(first), "a"),
+            4
+        ),
         ClaimVerdict::Granted
     );
     assert_eq!(
-        decide(Some(&answered), &fence("pty-2", Some("n1"), Some(first), "a"), 4),
+        decide(
+            Some(&answered),
+            &fence("pty-2", Some("n1"), Some(first), "a"),
+            4
+        ),
         ClaimVerdict::Granted
     );
 }
