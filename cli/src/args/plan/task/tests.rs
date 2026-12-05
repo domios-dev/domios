@@ -2,6 +2,36 @@ use crate::Cli;
 use clap::CommandFactory;
 
 #[test]
+fn task_show_help_examples_parse_with_plan_then_task_positionals() {
+    use clap::Parser;
+    let help = depends_on_help("show");
+    let examples: Vec<_> = help
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("domios plan task show "))
+        .collect();
+    assert_eq!(examples.len(), 2);
+    for example in examples {
+        let parsed = Cli::try_parse_from(example.split_whitespace()).unwrap();
+        assert!(matches!(parsed.command,
+            crate::Commands::Plan { action: crate::PlanAction::Task {
+                action: super::PlanTaskAction::Show { plan_id, task_id, .. }
+            }} if plan_id == "pl_example" && task_id == "task_example"
+        ));
+    }
+    assert!(Cli::try_parse_from([
+        "domios",
+        "plan",
+        "task",
+        "show",
+        "--plan",
+        "pl_example",
+        "task_example"
+    ])
+    .is_err());
+}
+
+#[test]
 fn task_update_accepts_repeated_tag_removals_with_additions() {
     use clap::Parser;
     let parsed = Cli::try_parse_from([

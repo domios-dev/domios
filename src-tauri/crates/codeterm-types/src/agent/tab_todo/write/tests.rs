@@ -141,7 +141,8 @@ fn omitted_locked_items_stay_and_count_toward_the_in_progress_rule() {
     let error = plan_tab_todo_write(Some(&current), &[entry("Extra", TabTodoState::InProgress)])
         .unwrap_err();
     assert!(
-        error.contains("Acceptance one") && error.contains("Extra"),
+        error.contains("seeded: \"Acceptance one\"")
+            && error.contains("new item (no id yet): \"Extra\""),
         "{error}"
     );
 }
@@ -158,6 +159,61 @@ fn the_in_progress_refusal_names_every_offending_item() {
     .unwrap_err();
     assert!(
         error.contains("First") && error.contains("Second"),
+        "{error}"
+    );
+}
+
+#[test]
+fn id_only_conflicts_resolve_current_titles_and_offer_a_valid_demotion() {
+    let current = checklist(vec![
+        item("a", "First criterion", TabTodoState::Open, true),
+        item("b", "Second criterion", TabTodoState::Open, true),
+    ]);
+    let entries: Vec<TabTodoWriteEntry> = serde_json::from_value(serde_json::json!([
+        {"id": "a", "state": "in_progress"},
+        {"id": "b", "state": "in_progress"}
+    ]))
+    .unwrap();
+    assert!(entries.iter().all(|entry| entry.content.is_empty()));
+    let error = plan_tab_todo_write(Some(&current), &entries).unwrap_err();
+    assert!(error.contains("a: \"First criterion\""), "{error}");
+    assert!(error.contains("b: \"Second criterion\""), "{error}");
+    assert!(error.contains("domios todo list"), "{error}");
+    assert!(
+        error.contains("domios todo write --from-pad todos.json"),
+        "{error}"
+    );
+    let row = error.lines().find(|line| line.starts_with("fix:")).unwrap();
+    let recovery: serde_json::Value =
+        serde_json::from_str(row.split_once("row: ").unwrap().1).unwrap();
+    assert_eq!(
+        recovery,
+        serde_json::json!({"id": "a", "status": "pending"})
+    );
+    let mut corrected = entries;
+    corrected[0].state = TabTodoState::Open;
+    let plan = plan_tab_todo_write(Some(&current), &corrected).unwrap();
+    assert!(plan.appends.is_empty() && plan.removals.is_empty());
+    assert_eq!(plan.state_changes.len(), 1);
+    assert_eq!(plan.state_changes[0].target, existing("b"));
+}
+
+#[test]
+fn title_matched_conflicts_also_show_stable_ids() {
+    let current = checklist(vec![
+        item("a", "First", TabTodoState::Open, false),
+        item("b", "Second", TabTodoState::Open, false),
+    ]);
+    let error = plan_tab_todo_write(
+        Some(&current),
+        &[
+            entry("First", TabTodoState::InProgress),
+            entry("Second", TabTodoState::InProgress),
+        ],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("a: \"First\"") && error.contains("b: \"Second\""),
         "{error}"
     );
 }
