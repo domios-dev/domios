@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use super::paths::AppsPaths;
 use super::registry::WorkspaceAppsRegistry;
+use super::scope;
 use super::store;
 use super::types::{SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
 use super::validation::{resolve_safe_file, validate_slug};
@@ -43,6 +44,32 @@ fn save(
         serde_json::to_vec(overrides).map_err(|e| WorkspaceAppError::Internal(e.to_string()))?;
     codeterm_util::atomic_write::write_atomic(&file(root), data)
         .map_err(|e| WorkspaceAppError::Internal(format!("Cannot save app source: {e}")))
+}
+
+fn commit_source_map(
+    svc: &ServiceContext,
+    root: &Path,
+    app: &SavedWorkspaceApp,
+    team_ids: &[String],
+    identities: &[scope::AppTeamIdentity],
+    original: &BTreeMap<String, WorkspaceAppSource>,
+    updated: &BTreeMap<String, WorkspaceAppSource>,
+) -> Result<(), WorkspaceAppError> {
+    scope::with_app_lifecycle_commit(svc, identities, None, Some(&app.scope), || {
+        let current = AppsPaths::from_service(svc);
+        if !super::paths::paths_equal(current.root(), root)
+            || scope::app_team_ids(svc, Some(app), &app.scope)? != team_ids
+        {
+            return Err(WorkspaceAppError::Forbidden("App target changed".into()));
+        }
+        if &load(current.root())? != original {
+            return Err(WorkspaceAppError::Forbidden(
+                "App source overrides changed".into(),
+            ));
+        }
+        super::registry_ops::validate_upgrade_authority(svc, current.root(), app)?;
+        save(current.root(), updated)
+    })
 }
 
 fn resolve_dir(raw: &str, entry: &str) -> Result<WorkspaceAppSource, WorkspaceAppError> {
@@ -119,7 +146,7 @@ impl WorkspaceAppsRegistry {
                 "Choose a directory or the released source.".into(),
             ));
         }
-        let _guard = self.launch_lock.lock();
+        let _reservation = self.reserve_launch(&req.slug);
         let paths = AppsPaths::from_service(svc);
         let (dir, mut app) = super::fork::find_bundled_or_fork(svc, &req.slug)
             .or_else(|| store::load_saved_app_with_dir(paths.root(), &req.slug, None).ok())
@@ -140,6 +167,9 @@ impl WorkspaceAppsRegistry {
             }
             return Ok(result);
         }
+        let team_ids = scope::app_team_ids(svc, Some(&app), &app.scope)?;
+        let identities = scope::capture_app_team_identities(svc, &team_ids)?;
+        let original = overrides.clone();
         if let Some(raw) = req.dir.as_deref() {
             let entry = match &app.source {
                 WorkspaceAppSource::Dir { entry, .. } | WorkspaceAppSource::Core { entry, .. } => {
@@ -168,7 +198,15 @@ impl WorkspaceAppsRegistry {
         } else {
             overrides.remove(&req.slug);
         }
-        save(paths.root(), &overrides)?;
+        commit_source_map(
+            svc,
+            paths.root(),
+            &app,
+            &team_ids,
+            &identities,
+            &original,
+            &overrides,
+        )?;
         apply(paths.root(), &mut app);
         let ids = self
             .inner
