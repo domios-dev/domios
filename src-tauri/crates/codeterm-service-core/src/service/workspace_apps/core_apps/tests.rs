@@ -143,6 +143,38 @@ fn core_apps_parse_defaults_metadata_and_serve_embedded_assets() {
 }
 
 #[test]
+fn core_descriptor_validates_managed_backend_metadata() {
+    static ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new("studio/index.html", b"studio")),
+        DirEntry::File(File::new(
+            "studio/domios-app.json",
+            br#"{
+            "title": "Studio", "description": "Studio", "icon": "music",
+            "backend": {"cmd": "node", "args": ["dist/server/index.mjs"],
+                "mount": "/api", "health": "/api/health"}
+        }"#,
+        )),
+    ];
+    let desc = parse_descriptor("studio", &Dir::new("studio", ENTRIES), "hash").unwrap();
+    let backend = desc.backend.unwrap();
+    assert_eq!(backend.command, "node");
+    assert_eq!(backend.args, vec!["dist/server/index.mjs"]);
+    assert_eq!(backend.health_path.as_deref(), Some("/api/health"));
+
+    static INVALID: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new("studio/index.html", b"studio")),
+        DirEntry::File(File::new(
+            "studio/domios-app.json",
+            br#"{
+            "title": "Studio", "description": "Studio", "icon": "music",
+            "backend": {"cmd": "", "mount": "/api"}
+        }"#,
+        )),
+    ];
+    assert!(parse_descriptor("studio", &Dir::new("studio", INVALID), "hash").is_none());
+}
+
+#[test]
 fn core_apps_catalog_launch_all_scopes_and_live_transcript_preserved() {
     let _guard = install_for_test(CORE_HASHES, &CORE_BUNDLE_ROOT);
     let (fixture, general_tab, team_tab, team_id) = setup_fixture_with_team();
