@@ -75,25 +75,33 @@ impl BrowserRuntime {
         {
             let _launch = self.launch_gate.lock().await;
             self.shared.check_page_verb()?;
+            let selected = self.admit_browser(self.host.page().is_none()).await?;
             self.cancel_resume().await;
             let viewport = self.host.viewport();
-            let opened = self
+            let opened_result = self
                 .host
-                .open(codeterm_browser::OpenOptions {
-                    profile: args.profile.clone(),
-                    width: viewport.width as f64,
-                    height: viewport.height as f64,
-                    dpr: viewport.dpr,
-                })
-                .await?;
+                .open_selected(
+                    codeterm_browser::OpenOptions {
+                        profile: args.profile.clone(),
+                        width: viewport.width as f64,
+                        height: viewport.height as f64,
+                        dpr: viewport.dpr,
+                    },
+                    false,
+                    selected,
+                )
+                .await;
+            let opened = self.mark_launch_failure(opened_result).await?;
             *self.profile_request.lock() = args.profile.clone();
             if !opened.reused {
                 self.shared.unbind();
             }
             let page = self.host.page().ok_or("browser has no page")?;
             self.shared.bind(&page);
-            self.shared
-                .update(|state| state.profile = opened.profile.clone());
+            self.shared.update(|state| {
+                state.profile = opened.profile.clone();
+                state.needs_browser = None;
+            });
             self.shared
                 .remember_profile(if args.ephemeral { "" } else { &opened.profile });
         }

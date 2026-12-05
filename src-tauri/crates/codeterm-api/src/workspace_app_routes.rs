@@ -23,6 +23,7 @@ use codeterm_service_core::{
     },
 };
 
+mod browser_runtime;
 mod domapp;
 pub(crate) mod root;
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,20 @@ pub(crate) fn router() -> Router<AppState> {
         .route_layer(middleware::from_fn(local_owner_only));
 
     let owner_routes = Router::new()
+        .route("/api/browser/runtime", get(browser_runtime::get))
+        .route("/api/browser/runtime/choice", post(browser_runtime::choice))
+        .route(
+            "/api/browser/runtime/install",
+            post(browser_runtime::install),
+        )
+        .route(
+            "/api/browser/runtime/install/cancel",
+            post(browser_runtime::cancel),
+        )
+        .route(
+            "/api/browser/runtime/recheck",
+            post(browser_runtime::recheck),
+        )
         .route(
             "/api/apps/{app_id}/runtime/install",
             post(install_app_runtime),

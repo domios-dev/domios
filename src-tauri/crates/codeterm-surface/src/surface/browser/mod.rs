@@ -73,6 +73,7 @@ pub struct BrowserRuntimeFactory {
     data_dir: PathBuf,
     swept: Arc<BrowserSweep>,
     runtime_recheck: tokio::sync::watch::Sender<()>,
+    settings: Arc<codeterm_browser::runtime_settings::RuntimeSettings>,
 }
 
 impl BrowserRuntimeFactory {
@@ -81,11 +82,18 @@ impl BrowserRuntimeFactory {
             data_dir: data_dir.to_path_buf(),
             swept: Arc::new(tokio::sync::OnceCell::new()),
             runtime_recheck: tokio::sync::watch::channel(()).0,
+            settings: Arc::new(codeterm_browser::runtime_settings::RuntimeSettings::new(
+                data_dir,
+            )),
         }
     }
 
     pub async fn sweep(&self) {
         sweep_browsers(&self.swept, ProfileLayout::under_data_dir(&self.data_dir)).await;
+    }
+
+    pub fn settings(&self) -> Arc<codeterm_browser::runtime_settings::RuntimeSettings> {
+        self.settings.clone()
     }
 }
 
@@ -121,6 +129,7 @@ impl SurfaceRuntimeFactory for BrowserRuntimeFactory {
             resume.unwrap_or_default(),
         );
         runtime.runtime_recheck = self.runtime_recheck.clone();
+        runtime.settings = Some(self.settings.clone());
         Arc::new(runtime)
     }
 }
@@ -139,6 +148,7 @@ pub struct BrowserRuntime {
     layout: ProfileLayout,
     swept: Arc<BrowserSweep>,
     runtime_recheck: tokio::sync::watch::Sender<()>,
+    settings: Option<Arc<codeterm_browser::runtime_settings::RuntimeSettings>>,
     shared: Arc<PageShared>,
     launch_gate: tokio::sync::Mutex<()>,
     profile_request: Mutex<String>,
@@ -183,6 +193,7 @@ impl BrowserRuntime {
             take_control: Mutex::new(HashMap::new()),
             swept,
             runtime_recheck: tokio::sync::watch::channel(()).0,
+            settings: None,
             shared,
             launch_gate: tokio::sync::Mutex::new(()),
             profile_request: Mutex::new(String::new()),
@@ -270,9 +281,11 @@ impl BrowserRuntime {
             self.viewport.lock().await.start(self.host.viewport());
             sweep_browsers(&self.swept, self.layout.clone()).await;
             self.apply_resume_profile().await;
-            if self.host.page().is_none() {
-                self.admit_browser().await?;
-            }
+            let selected = if self.host.page().is_none() || exclusive_profile.is_some() {
+                Some(self.admit_browser(self.host.page().is_none()).await?)
+            } else {
+                None
+            };
             let viewport = self.host.viewport();
             let options = OpenOptions {
                 profile: exclusive_profile
@@ -282,10 +295,15 @@ impl BrowserRuntime {
                 height: viewport.height as f64,
                 dpr: viewport.dpr,
             };
-            let opened = match exclusive_profile {
-                Some(_) => self.host.open_exclusive(options).await?,
-                None => self.host.open(options).await?,
+            let opened_result = match selected {
+                Some(selected) => {
+                    self.host
+                        .open_selected(options, exclusive_profile.is_some(), selected)
+                        .await
+                }
+                None => self.host.open(options).await,
             };
+            let opened = self.mark_launch_failure(opened_result).await?;
             let page = self.host.page().ok_or("the browser has no page")?;
             if !opened.reused {
                 self.shared.unbind();
@@ -449,16 +467,15 @@ impl BrowserRuntime {
             format!("profile {wanted}")
         };
         let _launch = self.launch_gate.lock().await;
-        if self.host.page().is_none() {
-            self.admit_browser().await?;
-        }
+        let selected = self.admit_browser(self.host.page().is_none()).await?;
         if check_dialog {
             self.shared.check_page_verb()?;
         }
         self.shared
             .notice(SurfaceNotice::info(format!("Switching to {label}…")));
         self.cancel_resume().await;
-        let opened = self.host.use_profile(&wanted).await?;
+        let opened_result = self.host.use_profile_selected(&wanted, selected).await;
+        let opened = self.mark_launch_failure(opened_result).await?;
         self.shared.update(|state| state.needs_browser = None);
         *self.profile_request.lock() = wanted;
         if !opened.reused {
@@ -637,6 +654,16 @@ impl SurfaceRuntime for BrowserRuntime {
         match self.host.status() {
             BrowserStatus::Error(reason) => BrowserStatus::Error(self.redact_text(&reason)),
             status => status,
+        }
+    }
+
+    async fn recheck_browser(self: Arc<Self>) {
+        if runtime_admission::waiting_after_admission(&self.launch_gate, || {
+            self.shared.state().needs_browser.is_some()
+        })
+        .await
+        {
+            let _ = self.ensure_page().await;
         }
     }
 

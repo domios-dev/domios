@@ -27,3 +27,18 @@ fn missing_requirement_serializes_for_the_surface() {
     assert_eq!(value["customPath"], "/missing/chrome");
     assert_eq!(value["installSupported"], false);
 }
+
+#[tokio::test]
+async fn recheck_waits_for_inflight_admission_before_deciding() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let gate = tokio::sync::Mutex::new(());
+    let admission = gate.lock().await;
+    let missing = AtomicBool::new(false);
+    let mut recheck = Box::pin(waiting_after_admission(&gate, || {
+        missing.load(Ordering::Acquire)
+    }));
+    assert!(futures_util::poll!(recheck.as_mut()).is_pending());
+    missing.store(true, Ordering::Release);
+    drop(admission);
+    assert!(recheck.await);
+}

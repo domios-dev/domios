@@ -9,6 +9,7 @@ pub mod process;
 pub mod profile;
 mod resize;
 pub mod runtime;
+pub mod runtime_settings;
 pub mod screencast;
 pub mod snapshot;
 pub mod surface_contracts;
@@ -212,11 +213,17 @@ impl BrowserHost {
         outcome
     }
 
-    async fn launch(&self, profile: ProfileKind, exclusive: bool) -> Result<Arc<Runtime>, String> {
+    async fn launch(
+        &self,
+        profile: ProfileKind,
+        exclusive: bool,
+        selected: Option<locator::LocatedBrowser>,
+    ) -> Result<Arc<Runtime>, String> {
         let viewport = self.viewport.lock().current();
         self.frames.set_params(ScreencastParams::new(viewport));
         let runtime = runtime::launch(
             self.config.binary.clone(),
+            selected,
             &self.config.layout,
             profile,
             exclusive,
@@ -230,18 +237,32 @@ impl BrowserHost {
 
     /// Start or reuse this instance's Chromium; a different profile relaunches it.
     pub async fn open(&self, options: OpenOptions) -> Result<OpenedBrowser, String> {
-        self.open_with_access(options, false).await
+        self.open_with_access(options, false, None).await
     }
 
     pub async fn open_exclusive(&self, options: OpenOptions) -> Result<OpenedBrowser, String> {
         profile::validate_named_profile(&options.profile)?;
-        self.open_with_access(options, true).await
+        self.open_with_access(options, true, None).await
+    }
+
+    pub async fn open_selected(
+        &self,
+        options: OpenOptions,
+        exclusive: bool,
+        selected: locator::LocatedBrowser,
+    ) -> Result<OpenedBrowser, String> {
+        if exclusive {
+            profile::validate_named_profile(&options.profile)?;
+        }
+        self.open_with_access(options, exclusive, Some(selected))
+            .await
     }
 
     async fn open_with_access(
         &self,
         options: OpenOptions,
         exclusive: bool,
+        selected: Option<locator::LocatedBrowser>,
     ) -> Result<OpenedBrowser, String> {
         let _lifecycle = self.lifecycle.lock().await;
         self.ensure_open()?;
@@ -266,7 +287,7 @@ impl BrowserHost {
             *model = ViewportModel::new(ViewportMode::Owned, model.current());
             model.apply(viewport_request(&options));
         }
-        let runtime = self.launch(wanted, exclusive).await?;
+        let runtime = self.launch(wanted, exclusive, selected).await?;
         Ok(OpenedBrowser::from_runtime(&runtime, false))
     }
 
@@ -374,6 +395,22 @@ impl BrowserHost {
 
     /// Relaunch under `name` (`""` = clean) and reopen the current web page there.
     pub async fn use_profile(&self, name: &str) -> Result<OpenedBrowser, String> {
+        self.use_profile_with_selection(name, None).await
+    }
+
+    pub async fn use_profile_selected(
+        &self,
+        name: &str,
+        selected: locator::LocatedBrowser,
+    ) -> Result<OpenedBrowser, String> {
+        self.use_profile_with_selection(name, Some(selected)).await
+    }
+
+    async fn use_profile_with_selection(
+        &self,
+        name: &str,
+        selected: Option<locator::LocatedBrowser>,
+    ) -> Result<OpenedBrowser, String> {
         let _lifecycle = self.lifecycle.lock().await;
         self.ensure_open()?;
         let wanted = ProfileKind::from_request(name);
@@ -397,7 +434,7 @@ impl BrowserHost {
         };
         drop(current);
         close_result(self.stop_current().await).map_err(|error| error.to_string())?;
-        let runtime = self.launch(wanted, false).await?;
+        let runtime = self.launch(wanted, false, selected).await?;
         if let Some(url) = carry {
             if let Err(error) = runtime
                 .page
