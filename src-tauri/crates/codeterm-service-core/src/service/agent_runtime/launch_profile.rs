@@ -198,6 +198,12 @@ pub(super) fn resolve(
             let root =
                 super::launch_profile_install::profile_root(&authority.binding().provider_id)
                     .map_err(RuntimeFailure::Refused)?;
+            super::launch_profile_install::recover_publication(
+                &authority.binding().provider_id,
+                &root,
+                name,
+            )
+            .map_err(RuntimeFailure::Refused)?;
             let receipt = super::launch_profile_install::read_receipt(&root, name, profile)
                 .map_err(RuntimeFailure::Refused)?
                 .ok_or_else(|| {

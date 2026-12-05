@@ -441,18 +441,43 @@ fn install_registry(
     profile.limits_source = limits;
     checked_limits_source(&profile)?;
     validate(svc, id, &profile)?;
-    crate::async_runtime::block_on(installer::install(
-        &installer::profile_root(PROVIDER)?,
+    let root = installer::profile_root(PROVIDER)?;
+    let binary = profile
+        .install
+        .as_ref()
+        .is_some_and(|spec| spec.distribution.as_deref() == Some("binary"));
+    let operation = if binary {
+        Some(installer::begin_publication(&root, id, &profile)?)
+    } else {
+        None
+    };
+    let installed = crate::async_runtime::block_on(installer::install_with_operation(
+        &root,
         id,
         &profile,
         true,
-    ))?;
-    let cache_dir = owner_profiles::icon_cache_dir(PROVIDER)?;
-    finalize_registry_install(svc, id, profile, |url| {
-        crate::async_runtime::block_on(codeterm_plugin::plugin_icon::registry::resolve(
-            cache_dir, url,
-        ))
-    })
+        operation.as_deref(),
+    ));
+    if let Err(error) = installed {
+        if binary {
+            installer::recover_publication(PROVIDER, &root, id)
+                .map_err(|recovery| format!("{error}; recovery pending: {recovery}"))?;
+        }
+        return Err(error);
+    }
+    let result = (|| {
+        let cache_dir = owner_profiles::icon_cache_dir(PROVIDER)?;
+        finalize_registry_install(svc, id, profile, |url| {
+            crate::async_runtime::block_on(codeterm_plugin::plugin_icon::registry::resolve(
+                cache_dir, url,
+            ))
+        })
+    })();
+    if binary {
+        installer::recover_publication(PROVIDER, &root, id)
+            .map_err(|recovery| format!("Install publication recovery pending: {recovery}"))?;
+    }
+    result
 }
 
 pub fn begin_registry_install(
@@ -460,9 +485,19 @@ pub fn begin_registry_install(
     id: String,
 ) -> Result<super::launch_profile_setup::SetupJob, String> {
     let _mutation = super::launch_profile_setup::mutation()?;
-    available_name(svc, &id)?;
+    no_active_setup(&id)?;
+    let recovering = installer::publication_pending(&installer::profile_root(PROVIDER)?, &id)?;
+    if !recovering {
+        available_name(svc, &id)?;
+    }
     let service = svc.clone();
     super::launch_profile_setup::start(svc, PROVIDER.into(), id.clone(), move || {
+        let recovered =
+            installer::recover_publication(PROVIDER, &installer::profile_root(PROVIDER)?, &id)?;
+        if recovering && recovered {
+            return Ok(());
+        }
+        available_name(&service, &id)?;
         install_registry(&service, &id, None).map(|_| ())
     })
 }
