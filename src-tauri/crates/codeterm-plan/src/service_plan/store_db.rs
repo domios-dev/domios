@@ -198,7 +198,11 @@ impl PlanDatabase {
     pub(super) fn release_files(&self) -> Result<(), PlanError> {
         self.files_released
             .store(true, std::sync::atomic::Ordering::Release);
-        *self.connection.lock() = Connection::open_in_memory().map_err(db_error)?;
+        let memory = Connection::open_in_memory().map_err(db_error)?;
+        // Dropping a connection ignores a failed close, which would keep the file open.
+        std::mem::replace(&mut *self.connection.lock(), memory)
+            .close()
+            .map_err(|(_, error)| db_error(error))?;
         match &self.readers {
             Some(pool) => pool.release_files(),
             None => Ok(()),

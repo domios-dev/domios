@@ -848,6 +848,14 @@ impl Drop for ServiceFixture {
             reaper.reap_in_background();
         }
         self.service.revoke_all_tab_credentials();
+        // Background settlement may still be writing delivery state; wait it out, then refuse more.
+        let payloads = &self.service.pending_delivery_payloads;
+        let deadline = std::time::Duration::from_secs(5);
+        let sealed = payloads.user_sends.seal_for_test(deadline)
+            & payloads.agent_deliveries.seal_for_test(deadline);
+        if !std::thread::panicking() {
+            assert!(sealed, "fixture delivery stores quiesce before teardown");
+        }
         let index_idle = crate::service::plan::search_index::wait_for_fixture_index_idle(
             std::time::Duration::from_secs(5),
         );
