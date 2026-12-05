@@ -106,6 +106,19 @@ impl UsageStore {
         }))
     }
 
+    /// Closes the database file so its directory can be removed while handles survive;
+    /// later calls run against an empty in-memory database with the same schema.
+    pub fn release_file(&self) -> Result<(), String> {
+        let memory = Connection::open_in_memory().map_err(|e| format!("open :memory:: {}", e))?;
+        memory
+            .execute_batch(SCHEMA)
+            .map_err(|e| format!("init usage schema: {}", e))?;
+        // Dropping a connection ignores a failed close, which would keep the file open.
+        let file = std::mem::replace(&mut *self.conn.lock(), memory);
+        file.close()
+            .map_err(|(_, error)| format!("close usage.db: {error}"))
+    }
+
     pub fn db_path(&self) -> &Path {
         &self.db_path
     }

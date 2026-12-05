@@ -145,6 +145,10 @@ export interface AgentProvider {
   /** Implement only when a resumed session drops the launch-time system prompt. */
   buildResumeCommandWithContext?(params: ResumeParams): string | null;
   buildPromptResponse?(optionIndex: number, screen?: string): string[];
+  /** The live screen accepts one typed answer (a sign-in code); `link` is the page that issues it. */
+  promptTextEntry?(screen: string): { link: string | null } | null;
+  /** Base64 steps typing one answer plus Enter on this exact live screen, or `null` to refuse. */
+  textPromptResponse?(text: string, screen: string): string[] | null;
   /** Directory-trust dialog on the live screen: one base64 key, `[]` to hold it, `null` when none is shown. */
   directoryTrustPromptResponse?(screen: string): string[] | null;
   /** Best-effort persistence for an exact folder already authorized by the host. */

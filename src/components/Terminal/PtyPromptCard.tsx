@@ -13,6 +13,7 @@ import { usePtyPromptScreenSnapshot } from "./usePtyStartupPrompt";
 import type { PendingPrompt, Tab } from "../../lib/types";
 import { AgentIcon } from "../AgentIcon";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { PtyPromptTextEntry } from "./PtyPromptTextEntry";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
 
 export interface PtyChatActions {
@@ -89,8 +90,6 @@ export function PtyStartupWaitingCard({
       await invoke("mux_respond_prompt", promptResponseArgs(tab.id, value, prompt, tab.pending_prompt_kind ?? "provider"));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
-      answering.current = false;
-      setBusy(false);
     }
   }
 
@@ -114,8 +113,9 @@ export function PtyStartupWaitingCard({
       </div>
       {showKnownChoices ? (
         <>
-          <p className="m-0">{prompt.question}</p>
-          {screen.excerpt && (
+          <p className="m-0">{chatQuestion(prompt.question)}</p>
+          {tab.pending_prompt_text_entry && <PtyPromptTextEntry tab={tab} prompt={prompt} readOnly={readOnly} />}
+          {screen.excerpt && !tab.pending_prompt_text_entry && (
             <pre className="m-0 overflow-hidden rounded-[8px] border border-[var(--ct-border-subtle)] bg-[var(--ct-bg)] px-3 py-2.5 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap break-words text-[var(--ct-fg)]">
               {screen.excerpt}
             </pre>
@@ -127,7 +127,7 @@ export function PtyStartupWaitingCard({
                 type="button"
                 disabled={busy || readOnly}
                 onClick={() => void answer(option.value)}
-                className={index === 0
+                className={index === 0 && !tab.pending_prompt_text_entry
                   ? "inline-flex h-[30px] items-center rounded-[8px] border-0 bg-[var(--ct-accent)] px-3 text-[12.5px] font-medium text-[var(--ct-on-accent)] transition hover:opacity-90 disabled:opacity-60 cursor-pointer"
                   : "inline-flex h-[30px] items-center rounded-[8px] border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3 text-[12.5px] font-medium text-[var(--ct-fg)] transition hover:bg-[var(--ct-hover)] disabled:opacity-60 cursor-pointer"}
               >
@@ -312,4 +312,9 @@ export function PtyChatMidSessionCard({
 /** Disabled composer placeholder when the PTY is waiting for terminal input or timed out. */
 export function usePtyChatComposerPlaceholder(tabId: string | null | undefined): string | null {
   return ptyChatComposerDisabledPlaceholder(usePtyStartupPromptState(tabId));
+}
+
+/** A terminal key hint such as "(c to copy)" means nothing on a card with its own Copy button. */
+function chatQuestion(question: string): string {
+  return question.replace(/\s*\((?:press )?[a-z] to copy\)/i, "");
 }

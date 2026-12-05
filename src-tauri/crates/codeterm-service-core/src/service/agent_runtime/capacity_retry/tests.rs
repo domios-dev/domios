@@ -162,3 +162,22 @@ fn model_unavailable_completes_without_retry_or_continue() {
         Decision::Ignore
     );
 }
+
+#[test]
+fn stopped_recovery_is_a_typed_retry_continuation_without_cli_text() {
+    let line = RecoveryLine::Stopped {
+        reason: "opaque reason".into(),
+    };
+    let item = line.chat_item();
+    assert!(line.stopped());
+    assert_eq!(
+        item.system_subtype.as_deref(),
+        Some(RECOVERY_STOPPED_SUBTYPE)
+    );
+    assert_eq!(item.tool_input, Some(json!({"continuation":"retry"})));
+    assert!(item.content.contains("opaque reason"));
+    assert!(!item.content.contains("domios"));
+    let retrying = RecoveryLine::Retrying { attempt: 2 }.chat_item();
+    assert_eq!(retrying.system_subtype, None);
+    assert_eq!(retrying.tool_input, None);
+}

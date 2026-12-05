@@ -19,7 +19,7 @@ export function latestTurnStopNoticeId(entries: readonly EnrichedChatEntry[]): s
     if (!msg) continue;
     if (msg.type === "system") {
       if (msg.systemSubtype === "model_unavailable") return null;
-      if (msg.systemSubtype === "turn_stop_reason") stopNotice ??= msg.id;
+      if (msg.systemSubtype === "turn_stop_reason" || msg.systemSubtype === "recovery_stopped") stopNotice ??= msg.id;
       if (msg.systemSubtype === "api_error" && hasRetryableProviderErrorRemediation(msg.toolInput)) {
         stopNotice ??= msg.id;
       }

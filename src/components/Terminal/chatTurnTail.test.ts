@@ -47,4 +47,22 @@ assert.equal(
   "plain api_error without retryable remediation does not gain a Retry action",
 );
 
+assert.equal(
+  latestTurnStopNoticeId([
+    entry({ id: "u1", type: "user", content: "hi" }),
+    entry({ id: "r1", type: "system", systemSubtype: "recovery_stopped", content: "stopped", toolInput: { continuation: "retry" } }),
+  ]),
+  "r1",
+  "a typed stopped recovery offers one Retry continuation",
+);
+
+assert.equal(
+  latestTurnStopNoticeId([
+    entry({ id: "r1", type: "system", systemSubtype: "recovery_stopped", content: "stopped" }),
+    entry({ id: "u2", type: "user", content: "Continue" }),
+  ]),
+  null,
+  "a newer explicit turn clears the stopped-recovery Retry",
+);
+
 console.log("✓ chatTurnTail actionable api_error Retry gating passed");

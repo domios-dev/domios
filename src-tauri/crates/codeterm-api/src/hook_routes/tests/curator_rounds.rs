@@ -233,9 +233,12 @@ async fn journey(finish: bool, deadline: bool) {
             .curator_finish(&caller, "invalid", 7200, now)
             .is_err());
     }
-    fixture.service.close_tab(&tab_id).unwrap();
     if deadline || finish {
+        // Gated reconciliation reaps the settled round's Curator tab; it never outlives the round.
         fixture.service.reconcile_curator_for_test(&plan.id, now);
+        assert!(fixture.service.mux.read().get_tab(&tab_id).is_none());
+    } else {
+        fixture.service.close_tab(&tab_id).unwrap();
     }
     let closed = fixture.service.plan_store.get(&plan.id).unwrap();
     assert!(closed.control_loop.running.is_none());

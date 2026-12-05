@@ -3,6 +3,7 @@ use tokio::io::AsyncBufReadExt;
 
 mod response_limits;
 mod restart;
+mod turn_admission;
 
 #[test]
 fn http_routes_keep_origin_and_refuse_traversal() {

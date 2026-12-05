@@ -24,6 +24,94 @@ __export(plugin_exports, {
 });
 module.exports = __toCommonJS(plugin_exports);
 
+// plugins/provider-claude/src/firstRun.ts
+var OAUTH_HEADER = "Browser didn't open? Use the URL below to sign in (c to copy)";
+var OAUTH_ENTRY = "Paste code here if prompted";
+var OAUTH_FOOTER = "Esc to go back";
+var AUTH_QUESTIONS = ["Select login method:", OAUTH_HEADER];
+function isClaudeAuthQuestion(question) {
+  return AUTH_QUESTIONS.includes(question);
+}
+function claudeOAuthScreen(screen) {
+  const lines = screen.replace(/\r/g, "").split("\n").map((line) => line.trim());
+  const header = lines.indexOf(OAUTH_HEADER);
+  if (header < 0) return null;
+  const entry = lines.findIndex((line, index) => index > header && line.startsWith(OAUTH_ENTRY));
+  if (entry < 0) return null;
+  const footer = lines.findIndex((line, index) => index > entry && line === OAUTH_FOOTER);
+  if (footer < 0 || lines.slice(footer + 1).some((row) => /^[❯>›]/.test(row))) return null;
+  const link = lines.slice(header + 1, entry).join("");
+  if (!link.startsWith("https://") || !link.includes("/oauth/authorize?") || /\s/.test(link)) return null;
+  return { prompt: { question: OAUTH_HEADER, options: [["Back", "1"]] }, link };
+}
+function claudeTextPromptResponse(text2, screen) {
+  if (!claudeOAuthScreen(screen)) return null;
+  const code = String(text2).trim();
+  if (!code || /[\u0000-\u001f\u007f-\u009f]/.test(code)) return null;
+  return [utf8Base64(code), "DQ=="];
+}
+function utf8Base64(text2) {
+  const bytes2 = [];
+  for (const char of text2) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 128) bytes2.push(code);
+    else if (code < 2048) bytes2.push(192 | code >> 6, 128 | code & 63);
+    else if (code < 65536) bytes2.push(224 | code >> 12, 128 | code >> 6 & 63, 128 | code & 63);
+    else bytes2.push(240 | code >> 18, 128 | code >> 12 & 63, 128 | code >> 6 & 63, 128 | code & 63);
+  }
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let out = "";
+  for (let i = 0; i < bytes2.length; i += 3) {
+    const n = bytes2[i] << 16 | (bytes2[i + 1] ?? 0) << 8 | (bytes2[i + 2] ?? 0);
+    out += alphabet[n >> 18 & 63] + alphabet[n >> 12 & 63] + (i + 1 < bytes2.length ? alphabet[n >> 6 & 63] : "=") + (i + 2 < bytes2.length ? alphabet[n & 63] : "=");
+  }
+  return out;
+}
+function claudeFirstRunPrompt(screen) {
+  const oauth = claudeOAuthScreen(screen);
+  if (oauth) return { prompt: oauth.prompt, focused: 0 };
+  const lines = screen.replace(/\r/g, "").split("\n").map((line) => line.trim());
+  const theme = lines.findIndex((line) => line === "Choose the text style that looks best with your terminal");
+  const login = lines.findIndex((line) => line === "Select login method:");
+  const bypass = lines.findIndex((line) => line === "WARNING: Claude Code running in Bypass Permissions mode");
+  if (lines.includes("Security notes:") && lines.filter(Boolean).slice(-1)[0] === "Press Enter to continue") {
+    return { prompt: { question: "Security notes:", options: [["Continue", "1"]] }, focused: 0 };
+  }
+  let question;
+  let rows;
+  let afterRows;
+  if (theme >= 0 && lines[theme + 1] === "To change this later, run /theme") {
+    question = lines[theme];
+    rows = lines.slice(theme + 2, theme + 9);
+    afterRows = lines.slice(theme + 9);
+  } else if (login >= 0) {
+    question = lines[login];
+    rows = lines.slice(login + 1, login + 4);
+    afterRows = lines.slice(login + 4);
+  } else if (bypass >= 0) {
+    question = lines[bypass];
+    const footer = lines.findIndex((line, index) => index > bypass && line === "Enter to confirm \xB7 Esc to cancel");
+    if (footer < 2) return null;
+    rows = lines.slice(footer - 2, footer);
+    afterRows = lines.slice(footer + 1);
+  } else return null;
+  if (afterRows.some((row) => /^[❯>›]/.test(row))) return null;
+  const focused = rows.findIndex((row) => /^[❯>]/.test(row));
+  if (focused < 0 || rows.filter((row) => /^[❯>]/.test(row)).length !== 1) return null;
+  const labels = rows.map((row) => row.replace(/^[❯>]\s*/, "").replace(/^✔\s*/, "").replace(/^\d+\.\s+/, "").trim());
+  if (theme >= 0 && (labels.length !== 7 || labels[0] !== "Auto (match terminal)" || labels.some((label) => !label))) return null;
+  if (login >= 0 && (labels.length !== 3 || !labels[0].startsWith("Claude account with subscription") || !labels[1].startsWith("Anthropic Console account") || !labels[2].startsWith("3rd-party platform"))) return null;
+  if (bypass >= 0 && (labels.length !== 2 || labels[0] !== "No, exit" || labels[1] !== "Yes, I accept")) return null;
+  return { prompt: { question, options: labels.map((label, index) => [label, String(index + 1)]) }, focused };
+}
+function firstRunResponse(index, screen) {
+  if (claudeOAuthScreen(screen)) return index === 0 ? ["Gw=="] : null;
+  const parsed = claudeFirstRunPrompt(screen);
+  if (!parsed || index < 0 || index >= parsed.prompt.options.length) return null;
+  const delta = index - parsed.focused;
+  return [...Array(Math.abs(delta)).fill(delta >= 0 ? "G1tC" : "G1tB"), "DQ=="];
+}
+
 // plugins/provider-shared/usageRecord.ts
 var object = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 var count = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : void 0;
@@ -2698,6 +2786,8 @@ function findQuestion(text2) {
   return lines.length > 0 ? lines[lines.length - 1] : "";
 }
 function buildClaudePromptResponse(optionIndex, screen) {
+  const firstRun = firstRunResponse(optionIndex, screen);
+  if (firstRun) return firstRun;
   if (optionIndex === WIZARD_SUBMIT_VALUE - 1) return buildWizardSubmitResponse(screen);
   if (optionIndex >= WIZARD_MULTI_MASK_BASE - 1) {
     return buildWizardMultiSelectResponse(optionIndex - (WIZARD_MULTI_MASK_BASE - 1), screen);
@@ -2816,6 +2906,18 @@ function classifyClaudeTabState(snapshot) {
       action: { surface: { kind: "clarifying_question", payload: { questions: [imports.question] } } }
     };
   }
+  const firstRun = claudeFirstRunPrompt(screen);
+  if (firstRun && isClaudeAuthQuestion(firstRun.prompt.question)) return {
+    state: "waiting_on_auth",
+    confidence: 0.95,
+    action: { surface: { kind: "auth_prompt", payload: { reason: "login_detected" } } }
+  };
+  if (firstRun) return {
+    state: "clarifying_question",
+    confidence: 1,
+    data: { questions: [firstRun.prompt.question] },
+    action: { surface: { kind: "clarifying_question", payload: { questions: [firstRun.prompt.question] } } }
+  };
   if (looksBusy(screen)) return { state: "working", confidence: 0 };
   const folderTrust = claudeFolderTrustPrompt(screen);
   if (folderTrust) {
@@ -3318,6 +3420,8 @@ var plugin = {
   hasEventMarkers(chunk) {
     const c = String(chunk || "");
     if (c.indexOf("\u276F") !== -1) return true;
+    if (c.indexOf("Press Enter to continue") !== -1) return true;
+    if (c.indexOf("Paste code here if prompted") !== -1) return true;
     if (c.indexOf("Enter to select") !== -1) return true;
     if (c.indexOf("Submit") !== -1 && (c.indexOf("\u2610") !== -1 || c.indexOf("\u2714") !== -1)) return true;
     if (c.indexOf("proceed") !== -1) return true;
@@ -3366,6 +3470,8 @@ var plugin = {
   updatePromptSafeChoice,
   parseSwitchConfirmationPrompt,
   parsePrompt(text2) {
+    const firstRun = claudeFirstRunPrompt(text2);
+    if (firstRun) return firstRun.prompt;
     const imports = claudeExternalImportsPrompt(text2);
     if (imports) return { question: imports.question, options: imports.options };
     const onboarding = claudeOnboardingPrompt(text2);
@@ -3380,6 +3486,13 @@ var plugin = {
   },
   buildPromptResponse(optionIndex, screen) {
     return buildClaudePromptResponse(optionIndex, String(screen || ""));
+  },
+  promptTextEntry(screen) {
+    const oauth = claudeOAuthScreen(String(screen || ""));
+    return oauth ? { link: oauth.link } : null;
+  },
+  textPromptResponse(text2, screen) {
+    return claudeTextPromptResponse(String(text2 ?? ""), String(screen || ""));
   },
   *preTrustDirectory(path) {
     return yield* claudeTrustRecord(host, path, true);

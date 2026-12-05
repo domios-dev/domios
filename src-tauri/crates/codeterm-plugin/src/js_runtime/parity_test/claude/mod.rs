@@ -12,6 +12,7 @@ mod context;
 mod core;
 mod external_imports;
 mod filled_composer;
+mod first_run;
 mod folder_trust;
 mod input_attach;
 mod launch_permissions;

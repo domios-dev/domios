@@ -1,7 +1,7 @@
 use super::read_projections::{column, decode, record_query};
 use super::{db_error, PlanDatabase};
 use crate::service_plan::PlanError;
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection};
 use std::path::Path;
 
 pub(in crate::service_plan) struct AttachmentReferenceRead {
@@ -18,14 +18,7 @@ impl PlanDatabase {
     pub(in crate::service_plan) fn attachment_reference_read(
         &self,
     ) -> Result<AttachmentReferenceRead, PlanError> {
-        let connection = Connection::open_with_flags(
-            self.path(),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(db_error)?;
-        connection
-            .busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(db_error)?;
+        let connection = self.open_file_reader()?;
         connection
             .execute_batch("BEGIN DEFERRED TRANSACTION;")
             .map_err(db_error)?;
