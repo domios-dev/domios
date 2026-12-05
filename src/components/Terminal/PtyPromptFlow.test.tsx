@@ -16,6 +16,9 @@ import {
 } from "./PtyPromptCard";
 import { TabHeaderTitle } from "./TabHeaderTitle";
 import { TabModeSwitch } from "./TabModeSwitch";
+import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { usePtyStartupPromptController } from "./usePtyStartupPrompt";
+import { ChatSetupState, chatSetupView } from "./ChatSetupState";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -34,6 +37,56 @@ function makeTab(id: string): Tab {
 describe("PTY startup & mid-session prompt UI wiring", () => {
   afterEach(() => {
     clearPtyStartupPromptState("tab-flow");
+  });
+
+  it("publishes launch prompts in Chat before binding, answers once, and advances on events", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const onOpen = vi.fn();
+    const onSwitch = vi.fn();
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "mux_respond_prompt") throw new Error("Uncertain transport");
+      return { text: "Opaque screen", pid: 123 };
+    });
+    __setInvokeForTest(invoke as unknown as Parameters<typeof __setInvokeForTest>[0]);
+    __setListenForTest(async () => () => {});
+    const prompt = { question: "Opaque first-run choice", options: [{ label: "Choice alpha", value: "opaque-a" }] };
+    const tab: Tab = { ...makeTab("tab-flow"), boot_stage: "launch_binding_unconfirmed", agent_booting: false,
+      session_binding_nonce: "own-launch", pending_prompt_kind: "provider", pending_prompt: prompt };
+    function Flow({ tab }: { tab: Tab }) {
+      usePtyStartupPromptController({ tabId: tab.id, tab, descriptor: null, currentView: "chat", onAutoSwitchView: onSwitch });
+      return <ChatSetupState tab={tab} view={chatSetupView(tab)} providerName="Fixture" onOpenTerminal={onOpen} />;
+    }
+    const render = (tab: Tab) => act(async () => root.render(<Flow tab={tab} />));
+    const button = (label: string) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === label)!;
+    try {
+      await render(tab);
+      expect(button("Choice alpha")).toBeDefined();
+      await act(async () => { button("Choice alpha").click(); button("Choice alpha").click(); });
+      expect(invoke.mock.calls.filter(([command]) => command === "mux_respond_prompt")).toHaveLength(1);
+      expect(invoke).toHaveBeenCalledWith("mux_respond_prompt", { tabId: tab.id, value: "opaque-a",
+        identity: { kind: "provider", options: prompt.options } });
+      await render({ ...tab, boot_stage: "launch_deadline_elapsed" });
+      expect(button("Choice alpha").disabled).toBe(true);
+      const next = { ...tab, pending_prompt: { question: "Opaque next question", options: [{ label: "Choice beta", value: "opaque-b" }] } };
+      await render(next);
+      expect(button("Choice beta").disabled).toBe(false);
+      await act(async () => button("Choice beta").click());
+      expect(invoke.mock.calls.filter(([command]) => command === "mux_respond_prompt")).toHaveLength(2);
+      await render({ ...next, pending_prompt: { question: "Opaque unknown menu", options: [] } });
+      await act(async () => button("Open terminal").click());
+      expect(onOpen).toHaveBeenCalledOnce();
+      await render({ ...tab, boot_stage: "agent_ready", pending_prompt: null, pending_prompt_kind: null,
+        agent_session_id: "own-session", reported_session_binding_nonce: "own-launch" });
+      expect(host.querySelector('[data-testid="pty-startup-waiting-card"]')).toBeNull();
+      expect(onSwitch).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      __setInvokeForTest(null);
+      __setListenForTest(null);
+    }
   });
 
   it("updates PtyPromptStrip in place on timeout and invokes Retry / Use another provider", async () => {

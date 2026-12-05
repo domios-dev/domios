@@ -33,7 +33,23 @@ pub(super) fn parse(screen: &str) -> Option<(PendingPrompt, usize)> {
         if lines.get(at + 1) != Some(&"To change this later, run /theme") {
             return None;
         }
-        (lines[at], lines.get(at + 2..at + 9)?, lines.get(at + 9..)?)
+        let start = at
+            + 2
+            + lines[at + 2..]
+                .iter()
+                .take_while(|line| line.is_empty())
+                .count();
+        let end = start
+            + lines[start..]
+                .iter()
+                .take_while(|line| {
+                    !line.is_empty()
+                        && !line
+                            .chars()
+                            .all(|ch| matches!(ch, '╌' | '─' | '━' | '═' | '-'))
+                })
+                .count();
+        (lines[at], &lines[start..end], &lines[end..])
     } else if let Some(at) = login {
         (lines[at], lines.get(at + 1..at + 4)?, lines.get(at + 4..)?)
     } else if let Some(at) = bypass {
@@ -72,7 +88,7 @@ pub(super) fn parse(screen: &str) -> Option<(PendingPrompt, usize)> {
             let row = row
                 .trim_start_matches(['❯', '>'])
                 .trim()
-                .trim_start_matches('✔')
+                .trim_start_matches(['✔', '✓'])
                 .trim();
             match row.split_once(". ") {
                 Some((number, label)) if number.chars().all(|c| c.is_ascii_digit()) => label.trim(),
@@ -81,7 +97,7 @@ pub(super) fn parse(screen: &str) -> Option<(PendingPrompt, usize)> {
         })
         .collect::<Vec<_>>();
     if theme.is_some()
-        && (labels.len() != 7
+        && (!(2..=16).contains(&labels.len())
             || labels[0] != "Auto (match terminal)"
             || labels.iter().any(|label| label.is_empty()))
     {

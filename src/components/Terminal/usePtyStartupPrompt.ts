@@ -89,6 +89,7 @@ export function derivePtyPromptInputs(
     launchFailed,
     launching,
     promptBound,
+    promptPublished: hasTerminalPendingPrompt,
     knownPrompt,
     screenRevision,
     currentView,
@@ -144,6 +145,7 @@ export function usePtyStartupPromptController({
   const launchFailed = input.launchFailed;
   const launching = input.launching;
   const promptBound = input.promptBound;
+  const promptPublished = input.promptPublished;
   const knownPrompt = input.knownPrompt;
   const frozen = input.frozen;
   const providerName = input.providerName;
@@ -160,6 +162,7 @@ export function usePtyStartupPromptController({
         launchFailed,
         launching,
         promptBound,
+        promptPublished,
         knownPrompt,
         screenRevision,
         currentView,
@@ -186,6 +189,7 @@ export function usePtyStartupPromptController({
     launchFailed,
     launching,
     promptBound,
+    promptPublished,
     knownPrompt,
     screenRevision,
     currentView,

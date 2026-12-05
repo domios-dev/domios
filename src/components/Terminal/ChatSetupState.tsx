@@ -77,8 +77,9 @@ export function ChatSetupState({
   inLog = false,
 }: ChatSetupStateProps) {
   const ptyPrompt = usePtyStartupPromptState(tab?.id);
+  const terminalPrompt = view.kind === "terminal_prompt";
   const needsPtyScreen = Boolean(
-    visible && tab && (ptyPrompt.phase === "startup_waiting" || ptyPrompt.phase === "startup_timeout"),
+    visible && tab && (terminalPrompt || ptyPrompt.phase === "startup_waiting" || ptyPrompt.phase === "startup_timeout"),
   );
   const ptyScreen = usePtyPromptScreenSnapshot(
     tab?.id,
@@ -106,7 +107,7 @@ export function ChatSetupState({
     return <RecoveryNotice cause="runtime" severity="red" rank={3} testId="chat-agent-exited" {...exited}
       primary={readOnly ? undefined : exited.primary} secondary={readOnly ? undefined : exited.secondary} />;
   }
-  if (tab && visible && ptyPrompt.phase === "startup_timeout" && tab.boot_stage !== "spawn_failed") {
+  if (tab && visible && !terminalPrompt && ptyPrompt.phase === "startup_timeout" && tab.boot_stage !== "spawn_failed") {
     const openTerminal = ptyActions?.onOpenTerminalView ?? onOpenTerminal;
     const elapsedMs = ptyPrompt.timedOutAtMs != null && ptyPrompt.launchStartedAtMs != null
       ? Math.max(0, ptyPrompt.timedOutAtMs - ptyPrompt.launchStartedAtMs)
@@ -122,16 +123,16 @@ export function ChatSetupState({
       onUseAnotherProvider={isReadOnlyTab(tab) ? undefined : ptyActions?.onUseAnotherProvider}
     />;
   }
-  if (tab && visible && ptyPrompt.phase === "startup_waiting" && tab.boot_stage !== "spawn_failed") {
+  if (tab && visible && (terminalPrompt || ptyPrompt.phase === "startup_waiting") && tab.boot_stage !== "spawn_failed") {
     const openTerminal = ptyActions?.onOpenTerminalView ?? onOpenTerminal;
     return (
       <div className={inLog ? "my-3" : "absolute inset-0 z-20 flex items-center justify-center overflow-auto bg-[var(--ct-bg)] px-4"}>
         <PtyStartupWaitingCard
-          key={`${ptyPrompt.launchKey}:${JSON.stringify(tab.pending_prompt ?? null)}`}
+          key={`${tab.pty_id}:${tab.session_binding_nonce}:${JSON.stringify(tab.pending_prompt ?? null)}`}
           tab={tab}
           providerName={providerName}
           prompt={tab.pending_prompt ?? null}
-          knownPrompt={ptyPrompt.knownPrompt}
+          knownPrompt={terminalPrompt ? Boolean(tab.pending_prompt?.options.length && !tab.pending_prompt.multi_select) : ptyPrompt.knownPrompt}
           screen={ptyScreen}
           readOnly={isReadOnlyTab(tab)}
           onOpenTerminal={tab.backing?.kind === "chat_backend" ? undefined : openTerminal}

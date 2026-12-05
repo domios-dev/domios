@@ -86,7 +86,7 @@ function assertSingleInputSurface(r: any, kind: string, name: string) {
 
 const plugin = loadClaude();
 
-for (const [file, count] of [["theme.txt", 7], ["login.txt", 3], ["security.txt", 1], ["bypass.txt", 2]] as const) {
+for (const [file, count] of [["theme.txt", 7], ["theme-separated.txt", 7], ["login.txt", 3], ["security.txt", 1], ["bypass.txt", 2]] as const) {
   const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", file), "utf8");
   const prompt = plugin.parsePrompt(screen);
   eq(prompt?.options?.length, count, `${file} exposes the captured choices`);
@@ -95,6 +95,14 @@ for (const [file, count] of [["theme.txt", 7], ["login.txt", 3], ["security.txt"
   }
   assert(["clarifying_question", "waiting_on_auth"].includes(classify(plugin, screen)?.state), `${file} surfaces input`);
   eq(plugin.parsePrompt(`${screen}\n❯ ready composer`), null, `${file} history is not an active prompt`);
+}
+
+{
+  const screen = fs.readFileSync(path.join(here, "fixtures", "first-run", "theme-separated.txt"), "utf8");
+  const focused = screen.replace("❯ ✓ Auto", "    Auto").replace(/    Light mode\r?\n/, "❯ ✓ Light mode\n");
+  eq(plugin.buildPromptResponse(0, focused), ["G1tB", "G1tB", "DQ=="], "theme response follows current focus after blank separator");
+  const short = screen.split(/\r?\n/).filter(row => !row.includes("colorblind-friendly") && !row.includes("ANSI colors only")).join("\n");
+  eq(plugin.parsePrompt(short)?.options.length, 3, "theme choices are bounded by the menu rather than seven rows");
 }
 
 {

@@ -82,8 +82,12 @@ function claudeFirstRunPrompt(screen) {
   let afterRows;
   if (theme >= 0 && lines[theme + 1] === "To change this later, run /theme") {
     question = lines[theme];
-    rows = lines.slice(theme + 2, theme + 9);
-    afterRows = lines.slice(theme + 9);
+    let start = theme + 2;
+    while (start < lines.length && !lines[start]) start++;
+    let end = start;
+    while (end < lines.length && lines[end] && !/^[╌─━═-]+$/.test(lines[end])) end++;
+    rows = lines.slice(start, end);
+    afterRows = lines.slice(end);
   } else if (login >= 0) {
     question = lines[login];
     rows = lines.slice(login + 1, login + 4);
@@ -98,8 +102,8 @@ function claudeFirstRunPrompt(screen) {
   if (afterRows.some((row) => /^[❯>›]/.test(row))) return null;
   const focused = rows.findIndex((row) => /^[❯>]/.test(row));
   if (focused < 0 || rows.filter((row) => /^[❯>]/.test(row)).length !== 1) return null;
-  const labels = rows.map((row) => row.replace(/^[❯>]\s*/, "").replace(/^✔\s*/, "").replace(/^\d+\.\s+/, "").trim());
-  if (theme >= 0 && (labels.length !== 7 || labels[0] !== "Auto (match terminal)" || labels.some((label) => !label))) return null;
+  const labels = rows.map((row) => row.replace(/^[❯>]\s*/, "").replace(/^[✔✓]\s*/, "").replace(/^\d+\.\s+/, "").trim());
+  if (theme >= 0 && (labels.length < 2 || labels.length > 16 || labels[0] !== "Auto (match terminal)" || labels.some((label) => !label))) return null;
   if (login >= 0 && (labels.length !== 3 || !labels[0].startsWith("Claude account with subscription") || !labels[1].startsWith("Anthropic Console account") || !labels[2].startsWith("3rd-party platform"))) return null;
   if (bypass >= 0 && (labels.length !== 2 || labels[0] !== "No, exit" || labels[1] !== "Yes, I accept")) return null;
   return { prompt: { question, options: labels.map((label, index) => [label, String(index + 1)]) }, focused };
