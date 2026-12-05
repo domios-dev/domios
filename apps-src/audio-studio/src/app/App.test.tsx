@@ -890,11 +890,12 @@ describe('Transport keyboard shortcuts, readout, Keyboard sheet, cue chip, A/B a
     expect(fake.starts).toHaveLength(0);
     expect(screen.getByTestId('readout-bar-beat').textContent).toBe('1.1.00');
 
-    // Clicking Play on the cue chip seeks, sets loop, and plays
-    fireEvent.click(screen.getByRole('button', { name: 'Play agent cue' }));
-    await waitFor(() => expect(fake.streamStarts).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to agent cue' }));
+    expect(fake.streamStarts).toHaveLength(0);
     expect(screen.getByTestId('readout-bar-beat').textContent).toBe('5.1.00');
     expect(screen.getByTestId('transport-loop-readout').textContent).toBe('Loop · bars 5–8');
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(fake.streamStarts).toHaveLength(1));
 
     // Dismiss removes chip
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss agent cue' }));
@@ -1023,6 +1024,16 @@ describe('Shell family alignment (items 1, 3, 9, 11, 15, 16, 17, 18)', () => {
     expect(screen.queryByLabelText('Project library')).toBeNull();
     expect(screen.queryByTestId('right-panel')).toBeNull();
     expect(screen.queryByTestId('centre-split-divider')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop', exact: true })).toBeNull();
+    const clip = container.querySelector<HTMLElement>('[data-agent-id="clip:clip1"]')!;
+    fireEvent.click(clip);
+    expect(useSelection.getState().selection).toEqual({ kind: 'clip', clipId: 'clip1' });
+    fireEvent.click(clip, { detail: 2 });
+    fireEvent.doubleClick(clip);
+    expect(screen.queryByLabelText('Project library')).toBeNull();
+    expect(screen.queryByTestId('right-panel')).toBeNull();
+    expect(screen.queryByTestId('centre-split-divider')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('aus.visible-panels:alpha') ?? 'null')).not.toEqual(expect.objectContaining({ bottom: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Show library · Alt+1' }));
     fireEvent.keyDown(window, { key: '3', altKey: true });
     fireEvent.click(screen.getByRole('button', { name: 'Show inspector · Alt+2' }));

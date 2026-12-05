@@ -23,7 +23,7 @@ import { UsageMetricGlyph } from "./UsageMetricGlyph";
 import { formatAge } from "../../lib/timeLabels";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { contextUsage, contextUsageLabel, hasQuota } from "./contextUsage";
-import { ContextUsageSection } from "./ContextUsageDetail";
+import { ContextUsageSection, RuntimeTokenSection } from "./ContextUsageDetail";
 import { usageLimits } from "./usageDetailsModel";
 import { ContextUsageBubble } from "./ContextUsageBubble";
 import { QuotaReadingPill, QuotaResetPill, UnavailableLimitsBubble, useQuotaResetTick } from "./ProfileLimitsBubble";
@@ -267,12 +267,13 @@ export function UsageBubble({
       </button>
 
       <AnchoredPopover open={open} anchor={btnRef} placement="bottom-end" className="ct-usage" onClose={closeDetail}>
-      {tokenSession && (contextReading ? (
+      {tokenSession && (
         <div className="ct-usage-popover" role="dialog" aria-label="usage details">
           <div className="head"><span className="title">{providerLabel ?? provider} usage</span></div>
-          <ContextUsageSection usage={contextReading} now={now} />
+          {contextReading ? <ContextUsageSection usage={contextReading} now={now} /> : <RuntimeTokenSection reading={tokenSession} />}
+          <div className="ct-usage-foot"><button type="button" className="link" onClick={closeDetail}>Close</button></div>
         </div>
-      ) : <div role="status" className="ct-usage-detail">{runtimeTokenBreakdown(tokenSession)}</div>)}
+      )}
 
       {!tokenSession && isSpend && (
         <UsageSpendDetail

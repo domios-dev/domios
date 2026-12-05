@@ -11,7 +11,7 @@ import { DropdownSelect } from "../shared/DropdownMenu";
 import { balanceFailure, balanceLabel, balanceNeedsRead, balanceReading } from "./balanceModel";
 import { ContextUsageBubble } from "./ContextUsageBubble";
 import { contextUsage, contextUsageLabel, type ContextUsage } from "./contextUsage";
-import { ContextUsageSection } from "./ContextUsageDetail";
+import { ContextUsageSection, RuntimeTokenSection } from "./ContextUsageDetail";
 import {
   activeQuotaReset,
   activeQuotaGroup,
@@ -27,7 +27,7 @@ import {
   type QuotaGroup,
   type QuotaResetReading,
 } from "./quotaModel";
-import { ownRuntimeUsage, runtimeTokenBreakdown, runtimeTokenLabel } from "./runtimeUsage";
+import { ownRuntimeUsage, runtimeTokenLabel } from "./runtimeUsage";
 import { UsageGauge } from "./UsageGauge";
 import { UsageMetricGlyph } from "./UsageMetricGlyph";
 
@@ -188,7 +188,7 @@ export function UnavailableLimitsBubble({ reason, session, context }: { reason: 
     const label = runtimeTokenLabel(runtime);
     return (
       <LimitsPill title={title} label={`usage ${label}`} text={label}>
-        <div role="status" className="ct-usage-detail">{runtimeTokenBreakdown(runtime)}</div>
+        <RuntimeTokenSection reading={runtime} />
         <p className="ct-usage-detail">{reason}</p>
       </LimitsPill>
     );

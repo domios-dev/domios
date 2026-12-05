@@ -145,8 +145,10 @@ describe("the usage bubble for a harness without quota", () => {
     expect(bubble.textContent).toBe("25,401 tokens · $0.00");
     expect(bubble.getAttribute("aria-label")).toBe("usage 25,401 tokens · $0.00");
     await act(async () => bubble.click());
-    const status = document.body.querySelector('[role="status"]');
-    expect(status?.textContent).toContain("Session input: 25368; cached input: 25088; cache write: 0; output: 33; cost: $0.004523");
+    const dialog = document.body.querySelector('[role="dialog"][aria-label="usage details"]');
+    expect(dialog).not.toBeNull();
+    const breakdown = dialog?.querySelector('[aria-label="Token breakdown"]');
+    expect(Array.from(breakdown?.querySelectorAll("dd") ?? []).map(row => row.textContent)).toEqual(["25,368", "33", "25,088"]);
   });
 
   it("shows not reported instead of zero when an ACP runtime snapshot has no token usage", async () => {

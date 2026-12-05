@@ -1,5 +1,6 @@
 import { ArrowRight } from "lucide-react";
 import type { Ref } from "react";
+import type { RuntimeUsageProjection } from "../../types/usage";
 import { classify } from "../../types/usage";
 import { formatRelative } from "./format";
 import { UsageGauge } from "./UsageGauge";
@@ -17,16 +18,10 @@ function breakdownRows(details: ContextTokenDetails): Array<[string, number]> {
   return rows;
 }
 
-/**
- * The usage popover for a harness that reports its context fill but no quota: the same popover shell and gauge as the
- * quota view, with the session tokens and cost when the harness reports them. Sections without data are left out.
- */
-export function ContextUsageSection({ usage, now }: { usage: ContextUsage; now: number }) {
+function SessionTokenSection({ usage }: { usage: Pick<ContextUsage, "sessionTokens" | "tokenDetails" | "tokenBreakdown" | "costMicros"> }) {
   const breakdown = usage.tokenDetails ? breakdownRows(usage.tokenDetails) : null;
   return (
-    <section className="ct-usage-context-section" aria-label="Chat context">
-      <UsageGauge label="Context window" variant="session" pct={usage.percent} resetsAt={null} state={classify(usage.percent)}
-        now={now} note={`${compact.format(usage.used)} of ${compact.format(usage.window)} tokens`} />
+    <>
       {usage.sessionTokens != null && <div className="ct-usage-account-credits"><span className="k">Session tokens</span><span className="v">{usage.sessionTokens.toLocaleString("en-US")}</span></div>}
       {breakdown ? (
         <dl className="ct-usage-breakdown" aria-label="Token breakdown">
@@ -41,6 +36,31 @@ export function ContextUsageSection({ usage, now }: { usage: ContextUsage; now: 
         <p className="ct-usage-detail">{usage.tokenBreakdown}</p>
       ) : null}
       {usage.costMicros != null && <div className="ct-usage-account-credits"><span className="k">Session cost</span><span className="v">{formatCostMicros(usage.costMicros)}</span></div>}
+    </>
+  );
+}
+
+export function RuntimeTokenSection({ reading }: { reading: RuntimeUsageProjection }) {
+  const tokens = reading.token_usage?.value;
+  if (!tokens) return <p role="status" className="ct-usage-detail">Session tokens not reported</p>;
+  return (
+    <section aria-label="Session usage">
+      <SessionTokenSection usage={{
+        sessionTokens: tokens.input_tokens + tokens.output_tokens,
+        tokenDetails: { input: tokens.input_tokens, output: tokens.output_tokens, cacheRead: tokens.cache_read_tokens ?? 0, cacheWrite: tokens.cache_write_tokens ?? 0 },
+        tokenBreakdown: null,
+        costMicros: tokens.cost_micros ?? null,
+      }} />
+    </section>
+  );
+}
+
+export function ContextUsageSection({ usage, now }: { usage: ContextUsage; now: number }) {
+  return (
+    <section className="ct-usage-context-section" aria-label="Chat context">
+      <UsageGauge label="Context window" variant="session" pct={usage.percent} resetsAt={null} state={classify(usage.percent)}
+        now={now} note={`${compact.format(usage.used)} of ${compact.format(usage.window)} tokens`} />
+      <SessionTokenSection usage={usage} />
     </section>
   );
 }

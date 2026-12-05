@@ -1,5 +1,5 @@
 import type React from 'react';
-import { IconDownload, IconLayoutSidebarLeftCollapse, IconLayoutSidebarRightCollapse, IconLayoutBottombarCollapse, IconPlayerPause, IconPlayerPlay, IconPlayerStop, IconRepeat, IconX } from '@tabler/icons-react';
+import { IconDownload, IconLayoutSidebarLeftCollapse, IconLayoutSidebarRightCollapse, IconLayoutBottombarCollapse, IconPlayerPause, IconPlayerPlay, IconRepeat, IconX } from '@tabler/icons-react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import type { PanelDef, PanelProps } from '../shared/contract';
 import { formatRelativeTime } from '../shared/change-display.mjs';
@@ -68,7 +68,7 @@ export function AppShellView({
   handleExportSubmit,
   handleListenBeforeAfter,
   handleUndoEntry,
-  handlePlayCue,
+  handleJumpToCue,
   handleOpenVideoProject,
   handleRenderProject,
   panelProps,
@@ -121,42 +121,30 @@ export function AppShellView({
           )}
         </div>
 
-        {/* Centre: Transport (Play/Pause, Stop, Loop, timecode, Loop chip) */}
+        {/* Centre: Transport */}
         <div className="flex shrink-0 flex-nowrap items-center gap-1.5" role="group" aria-label="Transport" data-agent-id="transport">
           <button
             type="button"
-            className={`aus-btn ${isPlayingProject ? 'aus-btn-active' : 'aus-btn-ghost'}`}
+            className={`aus-btn aus-btn-icon ${isPlayingProject ? 'aus-btn-active' : 'aus-btn-ghost'}`}
             disabled={!canPlayProject || !doc}
-            title={!doc ? 'No project' : canPlayProject ? 'Play or pause preview mix (Space)' : 'Render engine not available'}
+            title={!doc ? 'No project' : canPlayProject ? `${isPlayingProject ? 'Pause' : 'Play'} (Space)` : 'Render engine not available'}
             aria-label={playLoading ? 'Loading' : isPlayingProject ? 'Pause' : 'Play'}
             aria-pressed={isPlayingProject}
+            aria-busy={playLoading}
             onClick={() => executeTransportCommand({ cmd: 'toggle' })}
           >
             {playLoading ? (
-              <span>Loading…</span>
+              <span aria-hidden="true">…</span>
             ) : isPlayingProject ? (
               <IconPlayerPause size={13} stroke={1.75} aria-hidden="true" />
             ) : (
               <IconPlayerPlay size={13} stroke={1.75} aria-hidden="true" />
             )}
-            {!playLoading && <span>{isPlayingProject ? 'Pause' : 'Play'}</span>}
           </button>
 
           <button
             type="button"
-            className="aus-btn aus-btn-ghost"
-            disabled={!canPlayProject || !doc}
-            title="Stop and return to loop start or beginning (Enter)"
-            aria-label="Stop"
-            onClick={() => executeTransportCommand({ cmd: 'stop' })}
-          >
-            <IconPlayerStop size={13} stroke={1.75} aria-hidden="true" />
-            <span>Stop</span>
-          </button>
-
-          <button
-            type="button"
-            className={`aus-btn ${loopOn ? 'aus-btn-active' : 'aus-btn-ghost'}`}
+            className={`aus-btn aus-btn-icon ${loopOn ? 'aus-btn-active' : 'aus-btn-ghost'}`}
             disabled={!canPlayProject || !doc}
             title={!doc ? 'No project' : canPlayProject ? 'Toggle loop playback (L)' : 'Render engine not available'}
             aria-label="Loop"
@@ -164,7 +152,6 @@ export function AppShellView({
             onClick={handleLoopToggle}
           >
             <IconRepeat size={13} stroke={1.75} aria-hidden="true" />
-            <span>Loop</span>
           </button>
 
           {/* Time readout: bar:beat + m:ss.mmm */}
@@ -295,11 +282,10 @@ export function AppShellView({
               type="button"
               className="aus-btn aus-btn-quiet"
               style={{ height: '24px', padding: '0 8px' }}
-              aria-label="Play agent cue"
-              onClick={handlePlayCue}
+              aria-label="Jump to agent cue"
+              onClick={handleJumpToCue}
             >
-              <IconPlayerPlay size={12} aria-hidden="true" />
-              <span>Play</span>
+              <span>Jump to cue</span>
             </button>
             <button
               type="button"

@@ -123,7 +123,13 @@ await render({...reading,billing_mode:"api",token_usage:{captured_at:Date.now(),
 const button=container.querySelector("button")!;
 assert.equal(button.getAttribute("aria-label"),"usage 120 tokens · $0.02");
 await act(async()=>button.dispatchEvent(new MouseEvent("click",{bubbles:true})));
-assert.match(document.querySelector('[role="status"]')?.textContent ?? "",/cached input: 30/);
+const tokenDialog=document.querySelector('[role="dialog"][aria-label="usage details"]');
+assert.ok(tokenDialog);
+const tokenBreakdown=tokenDialog.querySelector('[aria-label="Token breakdown"]');
+assert.ok(tokenBreakdown);
+assert.deepEqual(Array.from(tokenBreakdown.querySelectorAll("dd")).map(row=>row.textContent),["100","20","30"]);
+await act(async()=>Array.from(tokenDialog.querySelectorAll("button")).find(button=>button.textContent==="Close")!.click());
+assert.equal(document.querySelector('[role="dialog"][aria-label="usage details"]'),null);
 groupUsage = [{ group: "deepseek", spend_remaining_cents: 917 }];
 const renderModelSpend = (modelId: string) => act(async () => root.render(
   <UsageBubble key="model-spend" provider="fixture" tabId="own" threadId="thread" trackingEnabled chatBackend
