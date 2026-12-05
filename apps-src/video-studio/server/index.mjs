@@ -1,3 +1,4 @@
+import { resolveWorkspaceDir } from './workspace.mjs';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import fsp from 'node:fs/promises';
@@ -194,9 +195,7 @@ function resolveToAbsolutePath(p, projectDir, workspaceDir) {
 // ============================================================================
 
 export function createStudioApp(options = {}) {
-  const workspaceDir = path.resolve(
-    options.workspaceDir || process.env.VIDEO_STUDIO_WORKSPACE_DIR || process.cwd(),
-  );
+  const workspaceDir = resolveWorkspaceDir(options.workspaceDir, process.env, process.cwd());
   setCaptureWorkspaceDir(workspaceDir);
   const projectsDir = path.resolve(
     options.projectsDir ||

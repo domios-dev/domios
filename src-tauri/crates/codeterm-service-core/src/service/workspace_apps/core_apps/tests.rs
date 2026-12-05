@@ -38,6 +38,16 @@ static CANVAS_ENTRIES: &[DirEntry<'static>] = &[
             b"console.log('canvas');",
         ))],
     )),
+    DirEntry::Dir(Dir::new(
+        "canvas/node_modules",
+        &[DirEntry::Dir(Dir::new(
+            "canvas/node_modules/runtime",
+            &[DirEntry::File(File::new(
+                "canvas/node_modules/runtime/index.js",
+                b"dependency",
+            ))],
+        ))],
+    )),
     DirEntry::File(File::new(
         "canvas/SKILL.md",
         b"# Canvas Skill\nUse board.\n",
@@ -156,6 +166,8 @@ fn core_descriptor_validates_managed_backend_metadata() {
         )),
     ];
     let desc = parse_descriptor("studio", &Dir::new("studio", ENTRIES), "hash").unwrap();
+    let saved = descriptor_to_saved_app(&desc, "general", vec![AppScope::General]);
+    assert_eq!(saved.backend, desc.backend);
     let backend = desc.backend.unwrap();
     assert_eq!(backend.command, "node");
     assert_eq!(backend.args, vec!["dist/server/index.mjs"]);
@@ -441,4 +453,23 @@ fn reconcile_disk_catalog_removes_stale_core_copies_and_keeps_user_apps() {
     assert_eq!(removed, 1);
     assert!(!stale_core.exists());
     assert!(user_app.exists());
+}
+
+#[test]
+fn core_runtime_materialization_keeps_dependencies_and_reuses_version() {
+    let _bundle = install_for_test(CORE_HASHES, &CORE_BUNDLE_ROOT);
+    let root = tempfile::tempdir().unwrap();
+    let target = materialize_core_runtime("canvas", root.path()).unwrap();
+    assert_eq!(
+        fs::read(target.join("node_modules/runtime/index.js")).unwrap(),
+        b"dependency"
+    );
+    assert!(target.join("domios-app.json").is_file());
+    fs::write(target.join("sentinel"), b"kept").unwrap();
+    assert_eq!(
+        materialize_core_runtime("canvas", root.path()).unwrap(),
+        target
+    );
+    assert_eq!(fs::read(target.join("sentinel")).unwrap(), b"kept");
+    assert!(materialize_core_runtime("missing", root.path()).is_err());
 }

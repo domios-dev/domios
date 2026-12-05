@@ -167,3 +167,44 @@ async fn crashed_backend_returns_502_on_mount_and_backend_mode_with_error_detail
         .unwrap();
     assert_eq!(sub_resp.status(), StatusCode::BAD_GATEWAY);
 }
+
+#[tokio::test]
+async fn core_backend_mount_reports_unavailable_without_hiding_static_routes() {
+    let lookup: AppTargetLookup = Arc::new(|_| {
+        Some(AppServerTarget::Core {
+            slug: "uninstalled-fixture".into(),
+            entry: "index.html".into(),
+            scope: AppScope::General,
+            backend: Some(BackendProxyTarget::Unavailable {
+                mount: "/api".into(),
+                error: Some("not started".into()),
+            }),
+        })
+    });
+    let app = build_router(AppServerState {
+        lookup,
+        mesh: Arc::new(Mutex::new(None)),
+        svc: std::sync::Weak::new(),
+    });
+    let api = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/apps/test/api/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api.status(), StatusCode::BAD_GATEWAY);
+    let asset = app
+        .oneshot(
+            Request::builder()
+                .uri("/apps/test/assets/main.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(asset.status(), StatusCode::NOT_FOUND);
+}

@@ -460,3 +460,35 @@ fn only_bundled_apps_fork_and_bundled_slugs_stay_protected_without_a_fork() {
     ));
     assert!(core_apps::forbid_protected_mutation(svc, "board", "delete").is_err());
 }
+
+#[test]
+fn existing_core_slug_is_marked_and_keeps_saved_team_visibility() {
+    let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let (fixture, _, team_id) = fixture();
+    let svc = &fixture.service;
+    let paths = AppsPaths::from_service(svc);
+    let mut existing = core_apps::find_core_app_by_slug(svc, "board").unwrap();
+    existing.core = false;
+    existing.id = "local-board".into();
+    existing.workspace_id = "existing-workspace".into();
+    existing.scope = AppScope::Team { team_id };
+    existing.installed_scopes = vec![existing.scope.clone()];
+    existing.source = WorkspaceAppSource::Dir {
+        path: "original-path".into(),
+        entry: "index.html".into(),
+    };
+    store::save_url_app(paths.root(), existing.clone()).unwrap();
+
+    let listed = catalog_entry(svc, "board");
+    assert_eq!(listed.id, existing.id);
+    assert_eq!(listed.workspace_id, existing.workspace_id);
+    assert_eq!(listed.scope, existing.scope);
+    assert_eq!(listed.installed_scopes, existing.installed_scopes);
+    assert_eq!(listed.source, existing.source);
+    let persisted = store::load_saved_app_by_slug(paths.root(), "board", None).unwrap();
+    assert_eq!(persisted.forked_from.unwrap().revision, 0);
+    assert_eq!(
+        find_bundled_or_fork(svc, "board").unwrap().1.scope,
+        existing.scope
+    );
+}
