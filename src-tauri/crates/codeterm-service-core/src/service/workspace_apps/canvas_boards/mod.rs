@@ -1,3 +1,4 @@
+mod geometry;
 pub mod http;
 pub mod layout;
 pub mod layout_service;

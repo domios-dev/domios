@@ -1,6 +1,7 @@
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
 
+use super::geometry::{default_item_size, effective_height};
 use super::regions::{
     auto_place_item_in_region, auto_place_region, generate_region_id, validate_region_bounds,
     DEFAULT_REGION_H, DEFAULT_REGION_W,
@@ -297,32 +298,25 @@ fn find_region<'a>(
     })
 }
 
+pub(super) fn item_id_at(item: &Value, index: usize) -> String {
+    item.get("id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("item-{}", index + 1))
+}
+
 fn next_item_id(items: &[Value], prefix: &str) -> String {
     let mut n = 1usize;
     loop {
         let candidate = format!("{prefix}-{n}");
         if !items
             .iter()
-            .any(|item| item.get("id").and_then(Value::as_str) == Some(candidate.as_str()))
+            .enumerate()
+            .any(|(index, item)| item_id_at(item, index) == candidate)
         {
             return candidate;
         }
         n += 1;
-    }
-}
-
-fn default_item_size(kind: &str) -> (f64, f64) {
-    match kind {
-        "image" => (480.0, 320.0),
-        "html" => (480.0, 360.0),
-        "page" => (640.0, 480.0),
-        "document" => (480.0, 400.0),
-        "note" => (320.0, 180.0),
-        "audio" => (420.0, 110.0),
-        "video" => (520.0, 340.0),
-        "model3d" => (480.0, 360.0),
-        "compare" => (520.0, 360.0),
-        _ => (320.0, 200.0),
     }
 }
 
@@ -349,7 +343,7 @@ fn validate_baselines(doc: &CanvasBoardDocument) -> Result<(), CanvasBoardError>
         );
         let valid = value
             .as_f64()
-            .zip(item.get("h").and_then(Value::as_f64))
+            .map(|baseline| (baseline, effective_height(item)))
             .is_some_and(|(baseline, height)| {
                 baseline.is_finite()
                     && height.is_finite()
@@ -406,7 +400,8 @@ fn apply_single_op(
             if doc
                 .items
                 .iter()
-                .any(|existing| existing.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .enumerate()
+                .any(|(index, existing)| item_id_at(existing, index) == id)
             {
                 return Err(CanvasBoardError::BadRequest(format!(
                     "Item id '{id}' already exists on this board"
@@ -473,7 +468,8 @@ fn apply_single_op(
             let idx = doc
                 .items
                 .iter()
-                .position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .enumerate()
+                .position(|(index, item)| item_id_at(item, index) == *id)
                 .ok_or_else(|| CanvasBoardError::NotFound(format!("Item '{id}' not found")))?;
             check_item_write_authority(doc, caller, &doc.items[idx], id)?;
             if let Some(Some(new_region_id)) = region {
@@ -573,7 +569,8 @@ fn apply_single_op(
             let idx = doc
                 .items
                 .iter()
-                .position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .enumerate()
+                .position(|(index, item)| item_id_at(item, index) == *id)
                 .ok_or_else(|| CanvasBoardError::NotFound(format!("Item '{id}' not found")))?;
             check_item_write_authority(doc, caller, &doc.items[idx], id)?;
             if let Some(Some(new_region_id)) = region {
@@ -620,7 +617,8 @@ fn apply_single_op(
             let idx = doc
                 .items
                 .iter()
-                .position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                .enumerate()
+                .position(|(index, item)| item_id_at(item, index) == *id)
                 .ok_or_else(|| CanvasBoardError::NotFound(format!("Item '{id}' not found")))?;
             check_item_write_authority(doc, caller, &doc.items[idx], id)?;
             doc.items.remove(idx);
@@ -738,8 +736,9 @@ pub fn apply_ops_to_document(
                 CanvasBoardOp::MoveItem { id, .. } => next
                     .items
                     .iter()
-                    .find(|i| i.get("id").and_then(Value::as_str) == Some(id.as_str()))
-                    .map(|i| {
+                    .enumerate()
+                    .find(|(index, i)| item_id_at(i, *index) == *id)
+                    .map(|(_, i)| {
                         (
                             ["x", "y", "w", "h", "region"].map(|key| i.get(key).cloned()),
                             i.get("region").and_then(Value::as_str).map(str::to_owned),
@@ -770,7 +769,9 @@ pub fn apply_ops_to_document(
                     let new = next
                         .items
                         .iter()
-                        .find(|i| i.get("id").and_then(Value::as_str) == Some(id.as_str()));
+                        .enumerate()
+                        .find(|(index, i)| item_id_at(i, *index) == *id)
+                        .map(|(_, i)| i);
                     if let (Some((old_fields, old_region_id)), Some(item)) = (old_item, new) {
                         let new_fields =
                             ["x", "y", "w", "h", "region"].map(|key| item.get(key).cloned());
