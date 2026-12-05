@@ -22,7 +22,7 @@
   border: 0;
   border-radius: 999px;
   background: transparent;
-  cursor: default;
+  cursor: pointer;
 }
 
 .ct-dev-dot__button:focus-visible {
@@ -35,14 +35,6 @@
   height: 6px;
   border-radius: 999px;
   background: var(--ct-accent);
-}
-
-.ct-dev-dot__label {
-  padding: 4px 8px;
-  white-space: nowrap;
-  font-family: var(--ct-font-mono);
-  font-size: 11px;
-  color: var(--ct-fg);
 }
 
 /* "Rate us on GitHub": hangs from its tray star, lit faintly by it, and never takes focus. */
