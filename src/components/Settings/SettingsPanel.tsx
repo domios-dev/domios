@@ -61,7 +61,7 @@ interface SettingsPanelProps {
   config: AppConfig;
   onUpdateConfig: (config: AppConfig) => Promise<void>;
   onClose: () => void;
-  onOpenGeneralChat?: (tabId: string, workspaceId: string) => void;
+  generalChat?: import("../../help/AskButton").GuideChatTarget;
   initialSection?: SettingsLinkId;
   guideRequest?: GuideRequest;
   onOpenAppearance?: (showWallpaper?: boolean) => void;
@@ -105,7 +105,7 @@ export function SettingsPanel({
   config,
   onUpdateConfig,
   onClose,
-  onOpenGeneralChat,
+  generalChat,
   initialSection,
   guideRequest,
   onOpenAppearance,
@@ -640,7 +640,7 @@ export function SettingsPanel({
                     config={localConfig}
                     initialSection={top.helpSection}
                     focusRequest={guideRequest}
-                    onOpenGeneralChat={onOpenGeneralChat}
+                    generalChat={generalChat}
                     onOpenSettings={(target) => {
                       const route = settingsRouteForHelpTarget(target);
                       push({ kind: "section", id: route.section, card: route.card });

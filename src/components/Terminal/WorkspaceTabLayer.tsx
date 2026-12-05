@@ -53,6 +53,7 @@ import {
 import "../Apps/appWindowMotion.css";
 import { WorkspacePaneState } from "../shared/FolderPaneState";
 import { TabContent } from "./TabContent";
+import { TabContentPortal } from "./TabContentPortal";
 import { TabWindowContext, type TabWindowChromeState } from "./TabWindowChrome";
 import { resolveTabLayerVisibility } from "./tabWindowModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
@@ -74,6 +75,8 @@ const MountedTabContent = memo(function MountedTabContent({
   const tab = useMuxSelector(useCallback((state: ExtendedState) => state.tabs[tabId], [tabId]));
   return <TabContent tab={tab} {...props} />;
 });
+
+const keepGuideOpen = () => {};
 
 export function shouldMountWorkspaceTab(input: {
   isActiveTab: boolean;
@@ -146,6 +149,7 @@ interface WorkspaceTabSurfaceItemProps {
   usageEnabledByProvider: Record<string, boolean | undefined>;
   api: ApiConfig;
   uiFontScale: number;
+  guideChatHost?: HTMLElement | null;
 }
 
 const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
@@ -171,8 +175,10 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
   usageEnabledByProvider,
   api,
   uiFontScale,
+  guideChatHost,
 }: WorkspaceTabSurfaceItemProps) {
   const tabId = tab.id;
+  const inGuide = guideChatHost != null;
   const key = surfaceKey(tabSurface(tabId));
   const surfaceNodeRef = useRef<HTMLDivElement | null>(null);
   const shell = useSurfaceHostShell();
@@ -403,6 +409,22 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
         ? "workspace-app-surface ct-tab-window-surface is-docked"
         : "absolute inset-0 flex flex-col";
 
+  const content = <MountedTabContent
+    tabId={tabId}
+    isFocused={inGuide || isFocused}
+    onFocusTab={inGuide ? keepGuideOpen : onFocusTab}
+    onPtySpawned={onPtySpawned}
+    theme={theme}
+    fontConfig={fontConfig}
+    terminalConfig={terminalConfig}
+    usageEnabledByProvider={usageEnabledByProvider}
+    api={api}
+    workspaceCwd={workspaceCwd}
+    workspaceId={workspaceId}
+    uiFontScale={uiFontScale}
+    isVisible={inGuide || visibility.isVisible}
+  />;
+
   return (
     <div
       ref={handleRef}
@@ -417,9 +439,10 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
       data-appearance-lab-chat={visibility.isVisible ? "" : undefined}
       data-motion={visibility.dataMotion}
       data-layer-hidden={visibility.dataLayerHidden}
-      inert={visibility.inert || undefined}
-      style={surfaceStyle}
+      inert={inGuide || visibility.inert || undefined}
+      style={inGuide ? { ...surfaceStyle, visibility: "hidden" } : surfaceStyle}
       onPointerDownCapture={() => {
+        if (inGuide) return;
         if (mode === "floating") {
           handleBringToFront();
         }
@@ -428,27 +451,13 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
         }
       }}
       onFocusCapture={() => {
-        if (!isFocused) {
+        if (!inGuide && !isFocused) {
           onFocusTab(tabId);
         }
       }}
     >
-      <TabWindowContext.Provider value={windowChrome}>
-        <MountedTabContent
-          tabId={tabId}
-          isFocused={isFocused}
-          onFocusTab={onFocusTab}
-          onPtySpawned={onPtySpawned}
-          theme={theme}
-          fontConfig={fontConfig}
-          terminalConfig={terminalConfig}
-          usageEnabledByProvider={usageEnabledByProvider}
-          api={api}
-          workspaceCwd={workspaceCwd}
-          workspaceId={workspaceId}
-          uiFontScale={uiFontScale}
-          isVisible={visibility.isVisible}
-        />
+      <TabWindowContext.Provider value={inGuide ? null : windowChrome}>
+        {guideChatHost === undefined ? content : <TabContentPortal host={guideChatHost}>{content}</TabContentPortal>}
       </TabWindowContext.Provider>
       {mode === "floating" && (
         <button
@@ -487,6 +496,8 @@ export interface WorkspaceTabLayerProps {
   usageEnabledByProvider: Record<string, boolean | undefined>;
   api: ApiConfig;
   uiFontScale: number;
+  generalChatTabId?: string;
+  guideChatHost?: HTMLElement | null;
 }
 
 const DEFAULT_TAB_FLOATING: FloatingWindowState = {
@@ -516,6 +527,8 @@ export function WorkspaceTabLayer({
   usageEnabledByProvider,
   api,
   uiFontScale,
+  generalChatTabId,
+  guideChatHost = null,
 }: WorkspaceTabLayerProps) {
   const liveTranscript = useLiveTranscriptHost();
   const windowState = useSurfaceWindowState();
@@ -607,6 +620,7 @@ export function WorkspaceTabLayer({
                 usageEnabledByProvider={usageEnabledByProvider}
                 api={api}
                 uiFontScale={uiFontScale}
+                guideChatHost={tabId === generalChatTabId ? guideChatHost : undefined}
               />
             );
           })}

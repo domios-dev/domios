@@ -660,6 +660,8 @@ function AppInner() {
     cronSelectionStore.close(); workspaceAppsSelectionStore.close();
     setMainView("workspace"); closeSidebarOnMobile();
   }, [closeSidebarOnMobile, closeWorkspaceMap]);
+  const [guideChatHost, setGuideChatHost] = useState<HTMLDivElement | null>(null);
+  const generalChat = generalAgentTab(state);
   useEffect(() => {
     if (mainView !== "workspace") setWorkspaceMapWorkspaceId(null);
     if (mainView !== "workspace" || cronSelection) setAutomationWorkspaceId(null);
@@ -960,10 +962,14 @@ function AppInner() {
                 config={config}
                 onUpdateConfig={updateConfig}
                 onClose={closeSettingsView}
-                onOpenGeneralChat={(tabId, workspaceId) => {
-                  setActiveTab(workspaceId, tabId);
-                  handleNavigateToTab();
-                }}
+                generalChat={generalChat ? {
+                  tabId: generalChat.tabId,
+                  mount: setGuideChatHost,
+                  open: () => {
+                    setActiveTab(generalChat.workspaceId, generalChat.tabId);
+                    handleNavigateToTab();
+                  },
+                } : undefined}
                 initialSection={settingsVisit?.section}
                 guideRequest={settingsVisit?.guide}
                 onOpenAppearance={enterLab}
@@ -1123,6 +1129,8 @@ function AppInner() {
               focusedTabId={state.focused_tab_id}
               prewarmTabIds={prewarmTabIds}
               workspaceViewActive={mainView === "workspace" && !pluginViewId}
+              generalChatTabId={generalChat?.tabId}
+              guideChatHost={mainView === "settings" ? guideChatHost : null}
               workspaceCanvasVisible={workspaceCanvasVisible}
               coveredByOverlay={!!automationWorkspaceId || workspaceAppsCoverMain}
               onFocusTab={setFocusedTab}

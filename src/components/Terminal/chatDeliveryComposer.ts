@@ -22,7 +22,11 @@ export function editableChatDelivery(send: DeliverySend): string {
 
 export function editChatDelivery(tabId: string, send: DeliverySend): void {
   if (!canEditChatSend(send)) return;
-  pending.set(tabId, [...(pending.get(tabId) ?? []), editableChatDelivery(send)]);
+  insertChatComposerText(tabId, editableChatDelivery(send));
+}
+
+export function insertChatComposerText(tabId: string, text: string): void {
+  pending.set(tabId, [...(pending.get(tabId) ?? []), text]);
   for (const listener of listeners) listener();
 }
 
