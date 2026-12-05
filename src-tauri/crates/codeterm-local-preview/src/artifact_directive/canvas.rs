@@ -292,7 +292,15 @@ fn item_paths(value: &Value, index: usize, ids: &mut HashSet<String>) -> Option<
         let valid = matches!(kind, "note" | "html")
             && baseline
                 .as_f64()
-                .zip(record.get("h").and_then(Value::as_f64))
+                .map(|b| {
+                    (
+                        b,
+                        record
+                            .get("h")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(if kind == "note" { 180.0 } else { 360.0 }),
+                    )
+                })
                 .is_some_and(|(b, h)| {
                     b.is_finite() && b >= 0.0 && b <= h && (b * 1024.0).fract() == 0.0
                 });

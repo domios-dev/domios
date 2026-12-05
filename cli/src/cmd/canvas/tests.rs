@@ -620,6 +620,71 @@ fn http_400_403_404_409_produce_single_sentence_errors_and_typed_json_envelopes(
 }
 
 #[test]
+fn layout_error_renders_affected_ids_and_positions_without_changing_json() {
+    let body = json!({
+        "error": "unsatisfiable",
+        "message": "required constraints conflict",
+        "positions": [
+            {"source": "rules.vfl", "line": 3, "column": 7},
+            {"source": "--line 2", "line": 1, "column": 4}
+        ],
+        "item_ids": ["note-2", "note-1"]
+    });
+    let original = format_canvas_http_error(400, &body.to_string(), Some("board"), None);
+    let mut out = Vec::new();
+    let mut stderr = Vec::new();
+    let human = prepare_canvas_error(false, original.clone());
+    write_cli_error(false, &human, &mut out, &mut stderr);
+    assert!(out.is_empty());
+    assert_eq!(String::from_utf8(stderr).unwrap(), "Error: required constraints conflict. (rules.vfl:3:7, --line 2:1:4) (items: note-2, note-1)\n");
+
+    let mut expected_json = Vec::new();
+    let mut stderr = Vec::new();
+    write_cli_error(true, &original, &mut expected_json, &mut stderr);
+    let mut actual_json = Vec::new();
+    write_cli_error(
+        true,
+        &prepare_canvas_error(true, original.clone()),
+        &mut actual_json,
+        &mut stderr,
+    );
+    assert!(stderr.is_empty());
+    assert_eq!(actual_json, expected_json);
+    let envelope: Value = serde_json::from_slice(&actual_json).unwrap();
+    assert_eq!(envelope["result"]["positions"], body["positions"]);
+    assert_eq!(envelope["result"]["item_ids"], body["item_ids"]);
+
+    let empty = format_canvas_http_error(
+        400,
+        r#"{"error":"unsatisfiable","message":"conflict","positions":[],"item_ids":[]}"#,
+        None,
+        None,
+    );
+    assert_eq!(prepare_canvas_error(false, empty).message, "conflict.");
+
+    let ids_only = format_canvas_http_error(
+        400,
+        r#"{"error":"unsatisfiable","message":"conflict","positions":[],"item_ids":["a"]}"#,
+        None,
+        None,
+    );
+    assert_eq!(
+        prepare_canvas_error(false, ids_only).message,
+        "conflict. (items: a)"
+    );
+    let positions_only = format_canvas_http_error(
+        400,
+        r#"{"error":"unsatisfiable","message":"conflict","positions":[{"source":"rules","line":1,"column":2}],"item_ids":[]}"#,
+        None,
+        None,
+    );
+    assert_eq!(
+        prepare_canvas_error(false, positions_only).message,
+        "conflict. (rules:1:2)"
+    );
+}
+
+#[test]
 fn cli_validation_rejects_missing_kind_payloads_and_bad_export_paths_in_one_sentence() {
     let api = MockApi::with_responses(vec![]);
     let missing_md = parse_canvas(&["domios", "canvas", "add", "brd_1", "--kind", "note"]);

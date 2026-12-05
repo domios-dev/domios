@@ -197,7 +197,8 @@ function readItem(value: unknown, index: number, ids: Set<string>): DsCanvasItem
   for (const field of ["w", "h"] as const) if (value[field] !== undefined && !extent(value[field])) fail(`${label} has an invalid ${field}; sizes are positive numbers.`);
   if (value.title !== undefined && typeof value.title !== "string") fail(`${label} has a title that is not text.`);
   if (value.region !== undefined && (typeof value.region !== "string" || !IDENTIFIER_PATTERN.test(value.region))) fail(`${label} has an invalid region id.`);
-  if (value.baseline !== undefined && (typeof value.baseline !== "number" || !Number.isFinite(value.baseline) || typeof value.h !== "number" || value.baseline < 0 || value.baseline > value.h || !Number.isInteger(value.baseline * 1024))) fail(`${label} has an invalid baseline.`);
+  const effectiveHeight = typeof value.h === "number" ? value.h : kind === "note" ? 180 : 360;
+  if (value.baseline !== undefined && (typeof value.baseline !== "number" || !Number.isFinite(value.baseline) || value.baseline < 0 || value.baseline > effectiveHeight || !Number.isInteger(value.baseline * 1024))) fail(`${label} has an invalid baseline.`);
   const author = readAuthor(value.author, label);
   const frame: DsCanvasItemFrame = { id };
   if (typeof value.baseline === "number") frame.baseline = value.baseline;

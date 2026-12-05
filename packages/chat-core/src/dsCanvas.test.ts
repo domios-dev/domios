@@ -94,7 +94,7 @@ test("an invalid domios.canvas/2 description explains itself in one sentence", (
     [file({ items: [{ kind: "note", markdown: "x", author: { label: "" } }] }), /author needs a label/],
     [file({ items: [{ kind: "note", markdown: "x" }], views: [{ name: "a", x: 0, y: 0, w: 1 }] }), /View 1 needs x, y and positive w and h/],
     [file({ items: [{ kind: "note", markdown: "x" }], regions: [{ id: "bad id", name: "x", x: 0, y: 0, w: 10, h: 10 }] }), /Region 1 has an id/],
-    [file({ items: [{ kind: "note", markdown: "x" }], layout: "grid" }), /unknown field "layout"/],
+    [file({ items: [{ kind: "note", markdown: "x" }], layout: "grid" }), /Invalid layout/],
   ];
   for (const [text, reason] of cases) {
     const parsed = parseDsCanvasFile(text);
@@ -190,4 +190,15 @@ test("canvas preserves validated saved layouts at board and region scope", () =>
   assert.deepEqual(parsed.canvas.regions[0].layout, layout);
   assert.equal(parseDsCanvasFile(file({ layout: { ...layout, default_gap: 0.0001 }, items: [] })).ok, false);
   assert.equal(parseDsCanvasFile(file({ regions: [{ ...region, layout: { ...layout, sources: [] } }], items: [] })).ok, false);
+});
+
+test("text baselines use the rendered default height when height is omitted", () => {
+  const note = { id: "n", kind: "note", markdown: "n", baseline: 180 };
+  const html = { id: "h", kind: "html", html: "text", baseline: 360 };
+  const parsed = parseDsCanvasFile(file({ items: [note, html] }));
+  assert.ok(parsed.ok);
+  assert.equal(parsed.canvas.items[0].h, undefined);
+  assert.equal(parsed.canvas.items[0].baseline, 180);
+  assert.equal(parseDsCanvasFile(file({ items: [{ ...note, baseline: 181 }] })).ok, false);
+  assert.equal(parseDsCanvasFile(file({ items: [{ ...html, baseline: 361 }] })).ok, false);
 });
