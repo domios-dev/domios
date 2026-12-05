@@ -11,6 +11,7 @@ use super::plugin_apps;
 use super::registry::{
     clean_display_path, emit_apps_changed, new_app_id, now_epoch_ms, WorkspaceAppsRegistry,
 };
+use super::scope;
 use super::store;
 use super::surface_apps;
 use super::types::{
@@ -103,13 +104,12 @@ pub(super) fn find_bundled_or_fork(
 
 struct CreatedDirGuard {
     path: PathBuf,
-    created: bool,
     armed: bool,
 }
 
 impl Drop for CreatedDirGuard {
     fn drop(&mut self) {
-        if self.armed && self.created {
+        if self.armed {
             let _ = fs::remove_dir_all(&self.path);
         }
     }
@@ -260,45 +260,38 @@ fn sanitize_fork_backend(
     })
 }
 
-fn prepare_fork_dir(dest: &Path) -> Result<CreatedDirGuard, WorkspaceAppError> {
-    if dest.exists() {
-        let occupied = !dest.is_dir()
-            || fs::read_dir(dest)
-                .map_err(|e| {
-                    WorkspaceAppError::BadRequest(format!("Fork destination unreadable: {e}"))
-                })?
-                .next()
-                .is_some();
-        if occupied {
-            return Err(WorkspaceAppError::BadRequest(format!(
-                "Fork destination '{}' is already in use",
-                dest.display()
-            )));
-        }
-    }
-    let created = !dest.exists();
-    if created {
-        fs::create_dir_all(dest).map_err(|e| {
-            WorkspaceAppError::Internal(format!("create fork destination directory: {e}"))
-        })?;
-    }
-    Ok(CreatedDirGuard {
-        path: dest.to_path_buf(),
-        created,
-        armed: true,
-    })
-}
-
 /// Writes the fork under the bundled slug in the global catalog, recording its upstream.
 pub(super) fn create_shadow_fork(
     svc: &ServiceContext,
     bundled: BundledApp,
 ) -> Result<ForkWorkspaceAppResponse, WorkspaceAppError> {
+    create_shadow_fork_with_hook(svc, bundled, || {})
+}
+
+fn create_shadow_fork_with_hook(
+    svc: &ServiceContext,
+    bundled: BundledApp,
+    before_commit: impl FnOnce(),
+) -> Result<ForkWorkspaceAppResponse, WorkspaceAppError> {
     let apps_paths = super::paths::AppsPaths::from_service(svc);
     let slug = bundled.saved.slug.clone();
-    let dest = store::global_saved_app_dir(apps_paths.root(), &slug)?;
-    let mut guard = prepare_fork_dir(&dest)?;
-    let canonical_dest = dest.canonicalize().map_err(|e| {
+    let team_ids = scope::app_team_ids(svc, Some(&bundled.saved), &AppScope::General)?;
+    let identities = scope::capture_app_team_identities(svc, &team_ids)?;
+    let apps_root = store::global_saved_apps_root(apps_paths.root());
+    fs::create_dir_all(&apps_root)
+        .map_err(|error| WorkspaceAppError::Internal(format!("create apps root: {error}")))?;
+    let canonical_root = apps_root
+        .canonicalize()
+        .map_err(|error| WorkspaceAppError::Internal(format!("canonicalize apps root: {error}")))?;
+    let dest = canonical_root.join(&slug);
+    let staging = canonical_root.join(format!(".tmp-fork-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&staging)
+        .map_err(|error| WorkspaceAppError::Internal(format!("create fork staging: {error}")))?;
+    let mut guard = CreatedDirGuard {
+        path: staging.clone(),
+        armed: true,
+    };
+    let canonical_staging = staging.canonicalize().map_err(|e| {
         WorkspaceAppError::Internal(format!("canonicalize fork destination directory: {e}"))
     })?;
 
@@ -310,7 +303,7 @@ pub(super) fn create_shadow_fork(
             },
             None,
         ) => {
-            core_apps::extract_core_app_files(core_slug, &canonical_dest)?;
+            core_apps::extract_core_app_files(core_slug, &canonical_staging)?;
             (validate_entry(entry)?, None)
         }
         (WorkspaceAppSource::Dir { entry, .. }, Some(plugin_dir)) => {
@@ -323,7 +316,7 @@ pub(super) fn create_shadow_fork(
             copy_portable_tree(
                 &canonical_source,
                 &canonical_source,
-                &canonical_dest,
+                &canonical_staging,
                 &mut stats,
             )?;
             let backend = sanitize_fork_backend(bundled.saved.backend.as_ref(), &canonical_source);
@@ -337,7 +330,7 @@ pub(super) fn create_shadow_fork(
     };
 
     let now = now_epoch_ms();
-    let display_dest = clean_display_path(&canonical_dest);
+    let display_dest = clean_display_path(&dest);
     let source = &bundled.saved;
     let manifest = SavedWorkspaceApp {
         id: new_app_id(),
@@ -372,7 +365,77 @@ pub(super) fn create_shadow_fork(
         created_at: now,
         updated_at: now,
     };
-    let written = store::save_url_app(apps_paths.root(), manifest)?;
+    store::write_manifest(&canonical_staging, &manifest)?;
+    before_commit();
+    scope::with_app_lifecycle_commit(svc, &identities, None, Some(&AppScope::General), || {
+        let current_paths = super::paths::AppsPaths::from_service(svc);
+        if !super::paths::paths_equal(current_paths.root(), apps_paths.root()) {
+            return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
+        }
+        let current = find_bundled(svc, &slug)
+            .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{slug}' not found")))?;
+        let overrides = super::scope_visibility::inventory_overrides(current_paths.root())
+            .map_err(WorkspaceAppError::Internal)?;
+        if current.saved != bundled.saved
+            || current.upstream != bundled.upstream
+            || current.plugin_dir != bundled.plugin_dir
+            || current.saved.installed_scopes
+                != super::scope_visibility::resolve_scopes_for_slug(&overrides, &slug)
+            || scope::app_team_ids(svc, Some(&current.saved), &AppScope::General)? != team_ids
+        {
+            return Err(WorkspaceAppError::Forbidden("Bundled app changed".into()));
+        }
+        let backup = match fs::symlink_metadata(&dest) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(WorkspaceAppError::Internal(format!(
+                    "inspect fork destination: {error}"
+                )))
+            }
+            Ok(metadata) if metadata.file_type().is_dir() => {
+                let mut entries = fs::read_dir(&dest).map_err(|error| {
+                    WorkspaceAppError::Internal(format!("read fork destination: {error}"))
+                })?;
+                if entries
+                    .next()
+                    .transpose()
+                    .map_err(|error| {
+                        WorkspaceAppError::Internal(format!("read fork destination: {error}"))
+                    })?
+                    .is_some()
+                {
+                    return Err(WorkspaceAppError::BadRequest(
+                        "Fork destination is already in use".into(),
+                    ));
+                }
+                let backup = canonical_root.join(format!(".tmp-fork-old-{}", uuid::Uuid::new_v4()));
+                fs::rename(&dest, &backup).map_err(|error| {
+                    WorkspaceAppError::Internal(format!("stage fork destination: {error}"))
+                })?;
+                Some(backup)
+            }
+            Ok(_) => {
+                return Err(WorkspaceAppError::BadRequest(
+                    "Fork destination is already in use".into(),
+                ))
+            }
+        };
+        if let Err(error) = fs::rename(&staging, &dest) {
+            if let Some(backup) = backup {
+                if let Err(rollback) = fs::rename(&backup, &dest) {
+                    return Err(WorkspaceAppError::Internal(format!(
+                        "commit fork: {error}; restore previous directory: {rollback}"
+                    )));
+                }
+            }
+            return Err(WorkspaceAppError::Internal(format!("commit fork: {error}")));
+        }
+        if let Some(backup) = backup {
+            let _ = fs::remove_dir(&backup);
+        }
+        Ok(())
+    })?;
+    let written = manifest;
     guard.armed = false;
     emit_apps_changed(svc, &written.workspace_id);
     super::mem_index::refresh(svc);

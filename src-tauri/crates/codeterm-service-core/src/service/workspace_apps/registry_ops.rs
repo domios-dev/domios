@@ -553,9 +553,11 @@ impl WorkspaceAppsRegistry {
 
         let backend_for_watch = managed_backend.clone();
         {
+            let mux = svc.mux.read();
             let mut guard = self.inner.lock();
-            if !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
+            if !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some()) {
                 drop(guard);
+                drop(mux);
                 if let Some(backend) = &managed_backend {
                     backend.stop();
                 }

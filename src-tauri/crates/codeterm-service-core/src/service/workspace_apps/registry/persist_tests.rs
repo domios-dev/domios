@@ -65,15 +65,35 @@ fn lifecycle_persisted_inventory_rejects_unavailable_and_corrupt_rows() {
         .is_err());
 
     let tmp = tempfile::tempdir().unwrap();
-    let (mux, ws_id, _, team_id) = mux_with_tab_and_team(None);
-    let (fixture, storage) = open_fixture_with_storage(
-        mux,
-        &tmp.path().join("data"),
-        &tmp.path().join("storage-root"),
-    );
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(data_dir.join("apps")).unwrap();
+    fs::create_dir_all(data_dir.join("workspaces")).unwrap();
+    let (mux, ws_id, tab_id, team_id) = mux_with_tab_and_team(None);
+    let (fixture, storage) =
+        open_fixture_with_storage(mux, &data_dir, &tmp.path().join("storage-root"));
     let scope = AppScope::Team {
         team_id: team_id.clone(),
     };
+    let apps = fixture.service.workspace_apps();
+    assert!(!apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .unwrap());
+    crate::service::workspace_apps::scope_visibility::add_scope_for_slug(
+        &data_dir,
+        "canvas",
+        scope.clone(),
+    )
+    .unwrap();
+    assert!(apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .unwrap());
+    crate::service::workspace_apps::scope_visibility::remove_scope_for_slug(
+        &data_dir, "canvas", &scope,
+    )
+    .unwrap();
+    assert!(!apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .unwrap());
     let mut row = DeskWorkspaceApp {
         app_id: "app_inventory".into(),
         slug: None,
@@ -101,12 +121,38 @@ fn lifecycle_persisted_inventory_rejects_unavailable_and_corrupt_rows() {
         .upsert_workspace_app(row.clone())
         .wait(DEADLINE)
         .unwrap();
-    let apps = fixture.service.workspace_apps();
     assert_eq!(
         apps.inventory_persisted_app_scopes(&fixture.service)
             .unwrap(),
-        vec![(scope, Some(team_id))]
+        vec![super::AppAssociationEvidence {
+            scope,
+            bundled_by_team: Some(team_id.clone()),
+            controller_tab_id: None,
+        }]
     );
+    assert!(apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .unwrap());
+    row.scope_json = serde_json::to_string(&AppScope::General).unwrap();
+    row.bundled_by_team = None;
+    row.controller_tab_id = Some(tab_id);
+    storage
+        .desk()
+        .upsert_workspace_app(row.clone())
+        .wait(DEADLINE)
+        .unwrap();
+    assert!(apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .unwrap());
+    row.controller_tab_id = Some("missing_tab".into());
+    storage
+        .desk()
+        .upsert_workspace_app(row.clone())
+        .wait(DEADLINE)
+        .unwrap();
+    assert!(apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .is_err());
     row.scope_json = "invalid".into();
     storage
         .desk()
@@ -115,6 +161,9 @@ fn lifecycle_persisted_inventory_rejects_unavailable_and_corrupt_rows() {
         .unwrap();
     assert!(apps
         .inventory_persisted_app_scopes(&fixture.service)
+        .is_err());
+    assert!(apps
+        .team_has_app_associations(&fixture.service, &team_id)
         .is_err());
     storage.shutdown().wait(DEADLINE).unwrap();
 }

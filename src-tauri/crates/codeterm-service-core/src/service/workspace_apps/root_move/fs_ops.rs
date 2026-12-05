@@ -173,6 +173,7 @@ fn is_transient_staging_dir(rel_root: &str, name: &str) -> bool {
         && (name.starts_with(".tmp-save-")
             || name.starts_with(".tmp-old-")
             || name.starts_with(".tmp-domapp-")
+            || name.starts_with(".tmp-fork-")
             || name.starts_with(".tmp-team-app-"))
 }
 

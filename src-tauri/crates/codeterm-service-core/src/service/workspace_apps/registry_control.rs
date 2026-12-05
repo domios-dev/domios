@@ -20,6 +20,61 @@ use super::validation::{validate_open_handles, validate_post_handle};
 use crate::service::ServiceContext;
 
 impl WorkspaceAppsRegistry {
+    fn commit_active_update(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        app_id: &str,
+        current: &ActiveAppInstance,
+        update: impl FnOnce(&mut ActiveAppInstance),
+    ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        let team_ids = scope::active_app_team_ids(
+            svc,
+            current,
+            &current.scope,
+            current.controller_tab_id.as_deref(),
+        )?;
+        let identities = scope::capture_app_team_identities(svc, &team_ids)?;
+        scope::with_app_lifecycle_commit(svc, &identities, None, None, || {
+            let mux = svc.mux.read();
+            if scope::active_app_team_ids_locked(
+                &mux,
+                current,
+                &current.scope,
+                current.controller_tab_id.as_deref(),
+            )? != team_ids
+            {
+                return Err(WorkspaceAppError::Forbidden(
+                    "App Team admission changed".into(),
+                ));
+            }
+            if !scope::has_full_control_locked(&mux, caller_tab_id, current) {
+                return Err(WorkspaceAppError::ControlledByAnotherTab {
+                    controller_tab_id: current.controller_tab_id.clone(),
+                    controller_tab_title: current
+                        .controller_tab_id
+                        .as_deref()
+                        .and_then(|id| mux.get_tab(id).map(|tab| tab.title.clone()))
+                        .or_else(|| current.controller_tab_title.clone()),
+                });
+            }
+            let mut guard = self.inner.lock();
+            let entry = guard
+                .active
+                .get_mut(app_id)
+                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
+            if &entry.instance != current {
+                return Err(WorkspaceAppError::Forbidden("App changed".into()));
+            }
+            update(&mut entry.instance);
+            let updated = entry.instance.clone();
+            drop(guard);
+            drop(mux);
+            self.persist_app(svc, app_id);
+            Ok(updated)
+        })
+    }
+
     pub fn bind(
         &self,
         svc: &ServiceContext,
@@ -46,31 +101,56 @@ impl WorkspaceAppsRegistry {
 
         let (new_scope, resolved_tab_id, resolved_title, new_workspace_id) = {
             let mux = svc.mux.read();
-            scope::resolve_bind_update(&mux, &current, req)?
+            scope::resolve_bind_update(&mux, &current, req.clone())?
         };
-
-        let updated = {
-            let mut guard = self.inner.lock();
-            builtin_apps::validate_tab_only_bind(
-                &current,
-                &new_scope,
-                guard
-                    .active
-                    .iter()
-                    .map(|(id, e)| (id.as_str(), &e.instance)),
-            )?;
-            let entry = guard
-                .active
-                .get_mut(app_id)
-                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
-            entry.instance.scope = new_scope;
-            entry.instance.controller_tab_id = resolved_tab_id;
-            entry.instance.controller_tab_title = resolved_title;
-            entry.instance.workspace_id = new_workspace_id;
-            entry.instance.clone()
-        };
-
-        self.persist_app(svc, app_id);
+        let team_ids =
+            scope::active_app_team_ids(svc, &current, &new_scope, resolved_tab_id.as_deref())?;
+        let identities = scope::capture_app_team_identities(svc, &team_ids)?;
+        let updated =
+            scope::with_app_lifecycle_commit(svc, &identities, None, Some(&new_scope), || {
+                let mux = svc.mux.read();
+                let resolved = scope::resolve_bind_update(&mux, &current, req)?;
+                if resolved
+                    != (
+                        new_scope.clone(),
+                        resolved_tab_id.clone(),
+                        resolved_title.clone(),
+                        new_workspace_id.clone(),
+                    )
+                    || scope::active_app_team_ids_locked(
+                        &mux,
+                        &current,
+                        &new_scope,
+                        resolved_tab_id.as_deref(),
+                    )? != team_ids
+                {
+                    return Err(WorkspaceAppError::Forbidden("App binding changed".into()));
+                }
+                let mut guard = self.inner.lock();
+                builtin_apps::validate_tab_only_bind(
+                    &current,
+                    &new_scope,
+                    guard
+                        .active
+                        .iter()
+                        .map(|(id, e)| (id.as_str(), &e.instance)),
+                )?;
+                let entry = guard.active.get_mut(app_id).ok_or_else(|| {
+                    WorkspaceAppError::NotFound(format!("App '{app_id}' not found"))
+                })?;
+                if entry.instance != current {
+                    return Err(WorkspaceAppError::Forbidden("App changed".into()));
+                }
+                entry.instance.scope = new_scope.clone();
+                entry.instance.controller_tab_id = resolved_tab_id;
+                entry.instance.controller_tab_title = resolved_title;
+                entry.instance.workspace_id = new_workspace_id;
+                let updated = entry.instance.clone();
+                drop(guard);
+                drop(mux);
+                self.persist_app(svc, app_id);
+                Ok(updated)
+            })?;
         emit_app_updated(svc, &updated);
         emit_apps_changed(svc, &updated.workspace_id);
         if current.workspace_id != updated.workspace_id {
@@ -98,18 +178,12 @@ impl WorkspaceAppsRegistry {
         check_control(svc, caller_tab_id, &current)?;
         let open_handles = validate_open_handles(&req.open_handles)?;
 
-        let mut updated = {
-            let mut guard = self.inner.lock();
-            let entry = guard
-                .active
-                .get_mut(app_id)
-                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
-            entry.instance.open_handles = open_handles;
-            entry.instance.clone()
-        };
+        let mut updated =
+            self.commit_active_update(svc, caller_tab_id, app_id, &current, |instance| {
+                instance.open_handles = open_handles;
+            })?;
         refresh_controller_title(svc, &mut updated);
         emit_app_updated(svc, &updated);
-        self.persist_app(svc, app_id);
         emit_apps_changed(svc, &updated.workspace_id);
         Ok(updated)
     }
@@ -204,24 +278,16 @@ impl WorkspaceAppsRegistry {
         };
         check_control(svc, caller_tab_id, &current)?;
 
-        let (workspace_id, response) = {
-            let mut guard = self.inner.lock();
-            let entry = guard
-                .active
-                .get_mut(app_id)
-                .ok_or_else(|| WorkspaceAppError::NotFound(format!("App '{app_id}' not found")))?;
-            entry.instance.state = state;
-            (
-                entry.instance.workspace_id.clone(),
-                WorkspaceAppStateResponse {
-                    app_id: entry.instance.app_id.clone(),
-                    revision: entry.instance.revision,
-                    state: entry.instance.state.clone(),
-                },
-            )
+        let updated =
+            self.commit_active_update(svc, caller_tab_id, app_id, &current, |instance| {
+                instance.state = state;
+            })?;
+        let workspace_id = updated.workspace_id.clone();
+        let response = WorkspaceAppStateResponse {
+            app_id: updated.app_id,
+            revision: updated.revision,
+            state: updated.state,
         };
-
-        self.persist_app(svc, app_id);
         emit_app_state(svc, &response.app_id, &workspace_id, &response.state);
         emit_apps_changed(svc, &workspace_id);
         Ok(response)

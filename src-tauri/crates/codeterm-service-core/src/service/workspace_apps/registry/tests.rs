@@ -31,6 +31,54 @@ fn setup_team_fixture() -> (ServiceFixture, String, String, String) {
 }
 
 #[test]
+fn staged_open_cannot_publish_after_team_removal() {
+    let (fixture, workspace_id, team_id, _) = setup_team_fixture();
+    let svc = &fixture.service;
+    let registry = svc.workspace_apps();
+    let mut staged = registry
+        .open(
+            svc,
+            None,
+            OpenWorkspaceAppRequest {
+                scope: Some(AppScope::General),
+                workspace_id: Some(workspace_id.clone()),
+                title: Some("Draft".into()),
+                description: Some("Draft app".into()),
+                icon: Some("box".into()),
+                html: Some("<h1>Draft</h1>".into()),
+                ..Default::default()
+            },
+            7686,
+        )
+        .unwrap();
+    staged.app_id = "app_staged".into();
+    staged.scope = AppScope::Team {
+        team_id: team_id.clone(),
+    };
+    staged.workspace_id = workspace_id;
+    let team_ids = vec![team_id.clone()];
+    let identities = super::super::scope::capture_app_team_identities(svc, &team_ids).unwrap();
+    let paths = super::super::paths::AppsPaths::from_service(svc);
+    svc.mux.write().remove_team(&team_id).unwrap();
+    let result = registry.publish_open_instance(
+        svc,
+        super::lifecycle::OpenInstancePublication {
+            caller_tab_id: None,
+            requested_workspace_id: None,
+            identities: &identities,
+            team_ids: &team_ids,
+            instance: &staged,
+            apps_root: paths.root(),
+            ephemeral_dir: None,
+            managed_backend: None,
+            backend_base_dir: None,
+        },
+    );
+    assert!(matches!(result, Err(WorkspaceAppError::NotFound(_))));
+    assert!(!registry.inner.lock().active.contains_key("app_staged"));
+}
+
+#[test]
 fn close_team_apps_closes_instances_prunes_scopes_and_releases_bundled_apps() {
     let (fixture, _ws_id, team_id, _tab_id) = setup_team_fixture();
     let registry = fixture.service.workspace_apps();

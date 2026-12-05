@@ -229,14 +229,6 @@ impl WorkspaceAppsRegistry {
             .map(|entry| entry.instance.source.clone())
     }
 
-    pub fn resolve_content_scope(&self, app_id: &str) -> Option<super::types::AppScope> {
-        let guard = self.inner.lock();
-        guard
-            .active
-            .get(app_id)
-            .map(|entry| entry.instance.scope.clone())
-    }
-
     pub fn resolve_content_target(
         &self,
         app_id: &str,
@@ -404,12 +396,21 @@ impl WorkspaceAppsRegistry {
         req: OpenWorkspaceAppRequest,
         api_port: u16,
     ) -> Result<ActiveAppInstance, WorkspaceAppError> {
+        let requested_workspace_id = req.workspace_id.clone();
         let target =
             scope::resolve_open_target(svc, caller_tab_id, req.scope, req.workspace_id.as_deref())?;
         let title = normalize_title(req.title)?;
         let description = validate_required_description(req.description)?;
         let icon = validate_required_icon(req.icon)?;
         let bundled_by_team = normalize_bundled_by_team(req.bundled_by_team)?;
+        scope::check_bundled_by_team_for_caller(svc, caller_tab_id, bundled_by_team.as_deref())?;
+        let team_ids = scope::target_team_ids(
+            svc,
+            &target.scope,
+            target.controller_tab_id.as_deref(),
+            bundled_by_team.as_deref(),
+        )?;
+        let identities = scope::capture_app_team_identities(svc, &team_ids)?;
         let open_handles = match req.open_handles {
             Some(handles) => validate_open_handles(&handles)?,
             None => Vec::new(),
@@ -800,39 +801,34 @@ impl WorkspaceAppsRegistry {
         };
 
         let backend_for_watch = managed_backend.clone();
-        {
-            let mut guard = self.inner.lock();
-            if !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
-                drop(guard);
-                if let Some(backend) = &managed_backend {
-                    backend.stop();
-                }
-                if let Some(dir) = &created_temp_ephemeral {
-                    store::cleanup_ephemeral_dir(apps_root, dir);
-                }
-                return Err(WorkspaceAppError::NotFound(
-                    "App scope tab is no longer active".into(),
-                ));
+        let published = self.publish_open_instance(
+            svc,
+            lifecycle::OpenInstancePublication {
+                caller_tab_id,
+                requested_workspace_id: requested_workspace_id.as_deref(),
+                identities: &identities,
+                team_ids: &team_ids,
+                instance: &instance,
+                apps_root,
+                ephemeral_dir,
+                managed_backend,
+                backend_base_dir,
+            },
+        );
+        if let Err(error) = published {
+            if let Some(backend) = &backend_for_watch {
+                backend.stop();
             }
-            guard.order.push(app_id.clone());
-            guard.active.insert(
-                app_id.clone(),
-                ActiveEntry {
-                    instance: instance.clone(),
-                    ephemeral_dir,
-                    backend: managed_backend,
-                    backend_base_dir,
-                    granted_library_roots: Vec::new(),
-                    watch_generation: 1,
-                },
-            );
+            if let Some(dir) = &created_temp_ephemeral {
+                store::cleanup_ephemeral_dir(apps_root, dir);
+            }
+            return Err(error);
         }
         if let Some(backend) = backend_for_watch {
             self.attach_backend_exit_listener(svc, &app_id, &backend);
         }
         self.sync_app_watch(svc, &app_id, &instance.source);
 
-        self.persist_app(svc, &app_id);
         emit_apps_changed(svc, &target.workspace_id);
         if instance.saved {
             super::mem_index::refresh(svc);
@@ -852,10 +848,11 @@ impl WorkspaceAppsRegistry {
         allowed_saved_dir: Option<&Path>,
     ) -> Result<(), WorkspaceAppError> {
         if is_ephemeral {
+            let mux = svc.mux.read();
             let guard = self.inner.lock();
             let owned_by_other = guard.active.values().any(|entry| {
                 entry.ephemeral_dir.as_deref() == Some(canonical_dir)
-                    && !scope::has_full_control(svc, Some(tab_id), &entry.instance)
+                    && !scope::has_full_control_locked(&mux, Some(tab_id), &entry.instance)
             });
             if owned_by_other {
                 return Err(WorkspaceAppError::Forbidden(
@@ -1075,9 +1072,11 @@ impl WorkspaceAppsRegistry {
 
         let backend_for_watch = managed_backend.clone();
         {
+            let mux = svc.mux.read();
             let mut guard = self.inner.lock();
-            if !scope_can_register(&instance.scope, |id| svc.mux.read().get_tab(id).is_some()) {
+            if !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some()) {
                 drop(guard);
+                drop(mux);
                 if let Some(backend) = &managed_backend {
                     backend.stop();
                 }
@@ -1115,8 +1114,8 @@ impl WorkspaceAppsRegistry {
     pub(crate) fn close_ended_tab_scopes(&self, svc: &ServiceContext) {
         let ended = std::mem::take(&mut *self.ended_tab_scopes.lock());
         let ids: Vec<String> = {
-            let guard = self.inner.lock();
             let mux = svc.mux.read();
+            let guard = self.inner.lock();
             guard
                 .active
                 .iter()
@@ -1154,16 +1153,7 @@ impl WorkspaceAppsRegistry {
         };
         check_control(svc, caller_tab_id, &current)?;
 
-        let removed = {
-            let mut guard = self.inner.lock();
-            guard.order.retain(|id| id != app_id);
-            guard.active.remove(app_id)
-        };
-        let Some(entry) = removed else {
-            return Err(WorkspaceAppError::NotFound(format!(
-                "App '{app_id}' not found"
-            )));
-        };
+        let entry = self.remove_active_instance(svc, caller_tab_id, &current)?;
 
         self.inspect.clear_app(app_id);
         self.unregister_app_watch(app_id);
@@ -1176,7 +1166,6 @@ impl WorkspaceAppsRegistry {
                 store::cleanup_ephemeral_dir(AppsPaths::from_service(svc).root(), &ephemeral);
             }
         }
-        self.persist_delete(svc, app_id);
         emit_apps_changed(svc, &entry.instance.workspace_id);
         Ok(entry.instance.app_id)
     }
@@ -1186,6 +1175,7 @@ mod delete_saved;
 mod lifecycle;
 pub(super) use lifecycle::scope_can_register;
 use lifecycle::scope_should_close;
+pub use lifecycle::AppAssociationEvidence;
 mod persist;
 mod watch;
 

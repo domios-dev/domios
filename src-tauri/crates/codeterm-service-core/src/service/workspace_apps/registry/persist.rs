@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::{
     emit_apps_changed, forbidden_ports, refresh_controller_title, scope_can_register, ActiveEntry,
-    WorkspaceAppsRegistry,
+    AppAssociationEvidence, WorkspaceAppsRegistry,
 };
 use crate::service::workspace_apps::builtin_apps;
 use crate::service::workspace_apps::core_apps;
@@ -31,6 +31,61 @@ fn storage_from_service(svc: &ServiceContext) -> Option<Storage> {
     svc.try_ext::<StorageAuthority>()
         .and_then(StorageAuthority::storage)
         .cloned()
+}
+
+fn scope_associates_team(
+    mux: &crate::multiplexer::state::MultiplexerState,
+    scope: &AppScope,
+    team_id: &str,
+) -> Result<bool, String> {
+    let associated = match scope {
+        AppScope::Team { team_id } => Some(team_id.as_str()),
+        AppScope::Tab { tab_id } => mux
+            .get_tab(tab_id)
+            .ok_or_else(|| format!("app scope tab '{tab_id}' is unavailable"))?
+            .team_id
+            .as_deref(),
+        AppScope::General => None,
+    };
+    if let Some(id) = associated {
+        if id.is_empty() || id.trim() != id || mux.get_team(id).is_none() {
+            return Err(format!("app Team identity '{id}' is unavailable"));
+        }
+    }
+    Ok(associated == Some(team_id))
+}
+
+fn evidence_associates_team(
+    mux: &crate::multiplexer::state::MultiplexerState,
+    evidence: &AppAssociationEvidence,
+    team_id: &str,
+) -> Result<bool, String> {
+    if scope_associates_team(mux, &evidence.scope, team_id)? {
+        return Ok(true);
+    }
+    if let Some(owner) = &evidence.bundled_by_team {
+        if scope_associates_team(
+            mux,
+            &AppScope::Team {
+                team_id: owner.clone(),
+            },
+            team_id,
+        )? {
+            return Ok(true);
+        }
+    }
+    if let Some(tab_id) = &evidence.controller_tab_id {
+        if scope_associates_team(
+            mux,
+            &AppScope::Tab {
+                tab_id: tab_id.clone(),
+            },
+            team_id,
+        )? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn clean_display_path(path: &Path) -> String {
@@ -205,8 +260,54 @@ fn plugin_bundle_is_restorable(
 }
 
 impl WorkspaceAppsRegistry {
+    /// Requires off-runtime root and Team admission, settled desk writes, and externally fenced app storage.
+    /// Surface tabs must be covered by the caller's separate membership inventory.
+    pub fn team_has_app_associations(
+        &self,
+        svc: &ServiceContext,
+        team_id: &str,
+    ) -> Result<bool, String> {
+        if team_id.is_empty() || team_id.trim() != team_id {
+            return Err("invalid Team identity".into());
+        }
+        svc.try_ext::<crate::config::ConfigState>()
+            .ok_or_else(|| "app configuration is unavailable".to_string())?;
+        let paths = AppsPaths::from_service(svc);
+        let saved = store::inventory_saved_apps(paths.root())?;
+        let overrides = super::super::scope_visibility::inventory_overrides(paths.root())?;
+        let persisted = self.inventory_persisted_app_scopes(svc)?;
+        let active = self.inventory_active_app_scopes()?;
+        let mux = svc.mux.read();
+        if mux.get_team(team_id).is_none() {
+            return Err(format!("Team '{team_id}' is unavailable"));
+        }
+        for app in saved {
+            for scope in std::iter::once(&app.scope).chain(app.installed_scopes.iter()) {
+                if scope_associates_team(&mux, scope, team_id)? {
+                    return Ok(true);
+                }
+            }
+            if let Some(owner) = app.bundled_by_team {
+                if scope_associates_team(&mux, &AppScope::Team { team_id: owner }, team_id)? {
+                    return Ok(true);
+                }
+            }
+        }
+        for scope in overrides.values().flatten() {
+            if scope_associates_team(&mux, scope, team_id)? {
+                return Ok(true);
+            }
+        }
+        for evidence in persisted.iter().chain(active.iter()) {
+            if evidence_associates_team(&mux, evidence, team_id)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Requires callers to fence app commits and hold root and Team admission through the decision.
-    pub fn inventory_active_app_scopes(&self) -> Result<Vec<(AppScope, Option<String>)>, String> {
+    pub fn inventory_active_app_scopes(&self) -> Result<Vec<AppAssociationEvidence>, String> {
         self.inner
             .lock()
             .active
@@ -217,10 +318,16 @@ impl WorkspaceAppsRegistry {
                     entry.instance.bundled_by_team.as_deref(),
                 )
                 .map_err(|error| format!("active app '{}': {error}", entry.instance.app_id))?;
-                Ok((
-                    entry.instance.scope.clone(),
-                    entry.instance.bundled_by_team.clone(),
-                ))
+                if let Some(tab_id) = entry.instance.controller_tab_id.as_deref() {
+                    super::super::scope::validate_inventory_scope(&AppScope::Tab {
+                        tab_id: tab_id.to_string(),
+                    })?;
+                }
+                Ok(AppAssociationEvidence {
+                    scope: entry.instance.scope.clone(),
+                    bundled_by_team: entry.instance.bundled_by_team.clone(),
+                    controller_tab_id: entry.instance.controller_tab_id.clone(),
+                })
             })
             .collect()
     }
@@ -229,7 +336,7 @@ impl WorkspaceAppsRegistry {
     pub fn inventory_persisted_app_scopes(
         &self,
         svc: &ServiceContext,
-    ) -> Result<Vec<(AppScope, Option<String>)>, String> {
+    ) -> Result<Vec<AppAssociationEvidence>, String> {
         let storage = storage_from_service(svc)
             .ok_or_else(|| "workspace app storage is unavailable".to_string())?;
         let rows = storage
@@ -245,7 +352,16 @@ impl WorkspaceAppsRegistry {
                 super::super::scope::validate_inventory_scope(&decoded.scope)?;
                 super::super::scope::validate_inventory_team(row.bundled_by_team.as_deref())
                     .map_err(|error| format!("persisted app '{}': {error}", row.app_id))?;
-                Ok((decoded.scope, row.bundled_by_team))
+                if let Some(tab_id) = row.controller_tab_id.as_deref() {
+                    super::super::scope::validate_inventory_scope(&AppScope::Tab {
+                        tab_id: tab_id.to_string(),
+                    })?;
+                }
+                Ok(AppAssociationEvidence {
+                    scope: decoded.scope,
+                    bundled_by_team: row.bundled_by_team,
+                    controller_tab_id: row.controller_tab_id,
+                })
             })
             .collect()
     }
@@ -801,11 +917,10 @@ impl WorkspaceAppsRegistry {
             let backend_for_watch = managed_backend.as_ref().map(Arc::clone);
             let source_for_watch = instance.source.clone();
             let inserted = {
+                let mux = svc.mux.read();
                 let mut guard = self.inner.lock();
                 if guard.active.contains_key(&instance.app_id)
-                    || !scope_can_register(&instance.scope, |id| {
-                        svc.mux.read().get_tab(id).is_some()
-                    })
+                    || !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some())
                 {
                     false
                 } else {

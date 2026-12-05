@@ -51,15 +51,67 @@ pub(super) fn app_team_ids(
     extra_scope: &AppScope,
 ) -> Result<Vec<String>, WorkspaceAppError> {
     let mux = svc.mux.read();
-    let mut ids = Vec::new();
     let mut scopes = vec![extra_scope];
+    let mut bundled_team = None;
     if let Some(saved) = saved {
         scopes.push(&saved.scope);
         scopes.extend(saved.installed_scopes.iter());
-        if let Some(id) = saved.bundled_by_team.as_ref() {
-            ids.push(id.clone());
-        }
+        bundled_team = saved.bundled_by_team.as_deref();
     }
+    collect_app_team_ids(&mux, scopes, bundled_team)
+}
+
+pub(super) fn active_app_team_ids(
+    svc: &ServiceContext,
+    app: &ActiveAppInstance,
+    next_scope: &AppScope,
+    next_controller: Option<&str>,
+) -> Result<Vec<String>, WorkspaceAppError> {
+    let mux = svc.mux.read();
+    active_app_team_ids_locked(&mux, app, next_scope, next_controller)
+}
+
+pub(super) fn active_app_team_ids_locked(
+    mux: &MultiplexerState,
+    app: &ActiveAppInstance,
+    next_scope: &AppScope,
+    next_controller: Option<&str>,
+) -> Result<Vec<String>, WorkspaceAppError> {
+    let mut scopes = vec![app.scope.clone(), next_scope.clone()];
+    for tab_id in [app.controller_tab_id.as_deref(), next_controller]
+        .into_iter()
+        .flatten()
+    {
+        scopes.push(AppScope::Tab {
+            tab_id: tab_id.to_string(),
+        });
+    }
+    collect_app_team_ids(mux, scopes.iter().collect(), app.bundled_by_team.as_deref())
+}
+
+pub(super) fn target_team_ids(
+    svc: &ServiceContext,
+    scope: &AppScope,
+    controller: Option<&str>,
+    bundled_team: Option<&str>,
+) -> Result<Vec<String>, WorkspaceAppError> {
+    let mux = svc.mux.read();
+    let mut scopes = vec![scope.clone()];
+    if let Some(tab_id) = controller {
+        scopes.push(AppScope::Tab {
+            tab_id: tab_id.to_string(),
+        });
+    }
+    collect_app_team_ids(&mux, scopes.iter().collect(), bundled_team)
+}
+
+fn collect_app_team_ids(
+    mux: &MultiplexerState,
+    scopes: Vec<&AppScope>,
+    bundled_team: Option<&str>,
+) -> Result<Vec<String>, WorkspaceAppError> {
+    validate_inventory_team(bundled_team).map_err(WorkspaceAppError::Internal)?;
+    let mut ids: Vec<String> = bundled_team.into_iter().map(str::to_owned).collect();
     for scope in scopes {
         validate_inventory_scope(scope).map_err(WorkspaceAppError::Internal)?;
         match scope {
@@ -324,6 +376,33 @@ pub fn resolve_open_target(
     )
 }
 
+pub(super) fn revalidate_open_target(
+    mux: &MultiplexerState,
+    caller_tab_id: Option<&str>,
+    requested_workspace_id: Option<&str>,
+    expected_scope: &AppScope,
+    expected_workspace_id: &str,
+    expected_controller: Option<&str>,
+) -> Result<(), WorkspaceAppError> {
+    let (caller_ws, caller_cwd) =
+        validate_caller_workspace(mux, caller_tab_id, requested_workspace_id)?;
+    let scope = validate_and_resolve_scope(mux, caller_tab_id, expected_scope.clone(), true)?;
+    let target = build_resolved_target(
+        mux,
+        scope,
+        caller_ws.as_deref(),
+        caller_cwd,
+        requested_workspace_id,
+    )?;
+    if &target.scope != expected_scope
+        || target.workspace_id != expected_workspace_id
+        || target.controller_tab_id.as_deref() != expected_controller
+    {
+        return Err(WorkspaceAppError::Forbidden("App target changed".into()));
+    }
+    Ok(())
+}
+
 pub fn resolve_launch_target(
     svc: &ServiceContext,
     caller_tab_id: Option<&str>,
@@ -515,22 +594,30 @@ pub fn has_full_control(
     caller_tab_id: Option<&str>,
     instance: &ActiveAppInstance,
 ) -> bool {
+    has_full_control_locked(&svc.mux.read(), caller_tab_id, instance)
+}
+
+pub(super) fn has_full_control_locked(
+    mux: &MultiplexerState,
+    caller_tab_id: Option<&str>,
+    instance: &ActiveAppInstance,
+) -> bool {
     let Some(caller) = caller_tab_id else {
         return true;
     };
+    if mux.get_tab(caller).is_none() {
+        return false;
+    }
     if instance.controller_tab_id.as_deref() == Some(caller) {
         return true;
     }
     match &instance.scope {
         AppScope::Tab { tab_id } => tab_id == caller,
         AppScope::Team { team_id } => {
-            let mux = svc.mux.read();
-            mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(team_id.as_str())
+            mux.get_team(team_id).is_some()
+                && mux.get_tab(caller).and_then(|t| t.team_id.as_deref()) == Some(team_id.as_str())
         }
-        AppScope::General => {
-            let mux = svc.mux.read();
-            is_general_tab(&mux, caller)
-        }
+        AppScope::General => is_general_tab(mux, caller),
     }
 }
 

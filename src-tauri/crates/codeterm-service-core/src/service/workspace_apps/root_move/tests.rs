@@ -41,6 +41,18 @@ fn staged_root_cutover_refuses_an_intervening_app_admission() {
 }
 
 #[test]
+fn root_snapshot_excludes_staged_forks() {
+    let data = tempfile::tempdir().unwrap();
+    let root = data.path().join("apps");
+    fs::create_dir_all(root.join("saved")).unwrap();
+    fs::create_dir_all(root.join(".tmp-fork-copy")).unwrap();
+    fs::write(root.join("saved").join("file"), "saved").unwrap();
+    fs::write(root.join(".tmp-fork-copy").join("file"), "staged").unwrap();
+    let (files, _, _, _) = super::fs_ops::collect_source_snapshot(data.path()).unwrap();
+    assert_eq!(files.len(), 1);
+}
+
+#[test]
 fn parse_and_validate_target_path_accepts_absolute_tilde_and_default() {
     let home = abs("home/owner");
     let default_root = abs("home/owner/.domios");

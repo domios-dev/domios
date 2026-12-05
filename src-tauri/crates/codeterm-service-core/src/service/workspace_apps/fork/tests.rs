@@ -100,6 +100,44 @@ fn owner_fork(svc: &ServiceContext, slug: &str) -> ForkWorkspaceAppResponse {
 }
 
 #[test]
+fn staged_fork_refuses_team_removed_before_promotion_and_keeps_data() {
+    let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let (fixture, _, team_id) = fixture();
+    let svc = &fixture.service;
+    let paths = AppsPaths::from_service(svc);
+    let team_scope = AppScope::Team {
+        team_id: team_id.clone(),
+    };
+    super::super::scope_visibility::add_scope_for_slug(paths.root(), "board", team_scope).unwrap();
+    let data = paths.apps_data_root().join("board");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("keep.txt"), "preserve").unwrap();
+    let bundled = find_bundled(svc, "board").unwrap();
+    let result = create_shadow_fork_with_hook(svc, bundled, || {
+        svc.with_app_root_read(|| {
+            svc.with_team_lifecycle_admission(&[&team_id], || {
+                assert!(svc.mux.write().remove_team(&team_id).is_some());
+            })
+            .unwrap();
+        })
+        .unwrap();
+    });
+    assert!(matches!(result, Err(WorkspaceAppError::NotFound(_))));
+    assert!(!paths.saved_app_dir("board").unwrap().exists());
+    assert_eq!(
+        fs::read_to_string(data.join("keep.txt")).unwrap(),
+        "preserve"
+    );
+    assert!(fs::read_dir(paths.saved_apps_dir()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".tmp-fork-")
+    }));
+}
+
+#[test]
 fn owner_fork_shadows_core_slug_everywhere_and_unfork_falls_back_keeping_data() {
     let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
     let (fixture, agent_tab, _team) = fixture();

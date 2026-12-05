@@ -20,6 +20,25 @@ use crate::service::workspace_apps::types::{
 use crate::service::workspace_apps::validation::is_path_within;
 use crate::service::ServiceContext;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppAssociationEvidence {
+    pub scope: AppScope,
+    pub bundled_by_team: Option<String>,
+    pub controller_tab_id: Option<String>,
+}
+
+pub(super) struct OpenInstancePublication<'a> {
+    pub caller_tab_id: Option<&'a str>,
+    pub requested_workspace_id: Option<&'a str>,
+    pub identities: &'a [scope::AppTeamIdentity],
+    pub team_ids: &'a [String],
+    pub instance: &'a ActiveAppInstance,
+    pub apps_root: &'a Path,
+    pub ephemeral_dir: Option<PathBuf>,
+    pub managed_backend: Option<Arc<ManagedBackend>>,
+    pub backend_base_dir: Option<PathBuf>,
+}
+
 fn entry_matches_saved_dir(
     id: &str,
     entry: &ActiveEntry,
@@ -44,6 +63,154 @@ fn entry_matches_saved_dir(
 }
 
 impl WorkspaceAppsRegistry {
+    pub fn resolve_content_scope(&self, app_id: &str) -> Option<AppScope> {
+        self.inner
+            .lock()
+            .active
+            .get(app_id)
+            .map(|entry| entry.instance.scope.clone())
+    }
+
+    pub(super) fn remove_active_instance(
+        &self,
+        svc: &ServiceContext,
+        caller_tab_id: Option<&str>,
+        current: &ActiveAppInstance,
+    ) -> Result<ActiveEntry, WorkspaceAppError> {
+        let team_ids = scope::active_app_team_ids(
+            svc,
+            current,
+            &current.scope,
+            current.controller_tab_id.as_deref(),
+        )?;
+        let identities = scope::capture_app_team_identities(svc, &team_ids)?;
+        scope::with_app_lifecycle_commit(svc, &identities, None, None, || {
+            let mux = svc.mux.read();
+            if scope::active_app_team_ids_locked(
+                &mux,
+                current,
+                &current.scope,
+                current.controller_tab_id.as_deref(),
+            )? != team_ids
+            {
+                return Err(WorkspaceAppError::Forbidden(
+                    "App Team admission changed".into(),
+                ));
+            }
+            if !scope::has_full_control_locked(&mux, caller_tab_id, current) {
+                return Err(WorkspaceAppError::ControlledByAnotherTab {
+                    controller_tab_id: current.controller_tab_id.clone(),
+                    controller_tab_title: current
+                        .controller_tab_id
+                        .as_deref()
+                        .and_then(|id| mux.get_tab(id).map(|tab| tab.title.clone()))
+                        .or_else(|| current.controller_tab_title.clone()),
+                });
+            }
+            let mut guard = self.inner.lock();
+            let entry = guard.active.get(&current.app_id).ok_or_else(|| {
+                WorkspaceAppError::NotFound(format!("App '{}' not found", current.app_id))
+            })?;
+            if entry.instance != *current {
+                return Err(WorkspaceAppError::Forbidden("App changed".into()));
+            }
+            guard.order.retain(|id| id != &current.app_id);
+            let removed = guard.active.remove(&current.app_id).ok_or_else(|| {
+                WorkspaceAppError::NotFound(format!("App '{}' not found", current.app_id))
+            })?;
+            drop(guard);
+            drop(mux);
+            self.persist_delete(svc, &current.app_id);
+            Ok(removed)
+        })
+    }
+
+    pub(super) fn publish_open_instance(
+        &self,
+        svc: &ServiceContext,
+        publication: OpenInstancePublication<'_>,
+    ) -> Result<(), WorkspaceAppError> {
+        let OpenInstancePublication {
+            caller_tab_id,
+            requested_workspace_id,
+            identities,
+            team_ids,
+            instance,
+            apps_root,
+            ephemeral_dir,
+            managed_backend,
+            backend_base_dir,
+        } = publication;
+        scope::with_app_lifecycle_commit(
+            svc,
+            identities,
+            caller_tab_id,
+            Some(&instance.scope),
+            || {
+                let current_paths = AppsPaths::from_service(svc);
+                if !super::super::paths::paths_equal(current_paths.root(), apps_root) {
+                    return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
+                }
+                let current_target = scope::resolve_open_target(
+                    svc,
+                    caller_tab_id,
+                    Some(instance.scope.clone()),
+                    requested_workspace_id,
+                )?;
+                if current_target.scope != instance.scope
+                    || current_target.workspace_id != instance.workspace_id
+                    || current_target.controller_tab_id != instance.controller_tab_id
+                    || scope::target_team_ids(
+                        svc,
+                        &instance.scope,
+                        instance.controller_tab_id.as_deref(),
+                        instance.bundled_by_team.as_deref(),
+                    )?
+                    .as_slice()
+                        != team_ids
+                {
+                    return Err(WorkspaceAppError::Forbidden("App target changed".into()));
+                }
+                scope::check_bundled_by_team_for_caller(
+                    svc,
+                    caller_tab_id,
+                    instance.bundled_by_team.as_deref(),
+                )?;
+                let mux = svc.mux.read();
+                scope::revalidate_open_target(
+                    &mux,
+                    caller_tab_id,
+                    requested_workspace_id,
+                    &instance.scope,
+                    &instance.workspace_id,
+                    instance.controller_tab_id.as_deref(),
+                )?;
+                let mut guard = self.inner.lock();
+                if !scope_can_register(&instance.scope, |id| mux.get_tab(id).is_some()) {
+                    return Err(WorkspaceAppError::NotFound(
+                        "App scope tab is no longer active".into(),
+                    ));
+                }
+                guard.order.push(instance.app_id.clone());
+                guard.active.insert(
+                    instance.app_id.clone(),
+                    ActiveEntry {
+                        instance: instance.clone(),
+                        ephemeral_dir,
+                        backend: managed_backend,
+                        backend_base_dir,
+                        granted_library_roots: Vec::new(),
+                        watch_generation: 1,
+                    },
+                );
+                drop(guard);
+                drop(mux);
+                self.persist_app(svc, &instance.app_id);
+                Ok(())
+            },
+        )
+    }
+
     pub(crate) fn stop_backends_for_saved_dir(
         &self,
         slug: &str,
