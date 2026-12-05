@@ -36,30 +36,24 @@ function readExpanded(name: GroupName): boolean {
   catch { return false; }
 }
 
-const FOLD_KEY = "codeterm.sidebar.general-inventory-open";
+const SELECTED_TILE_KEY = "codeterm.sidebar.general-selected-tile";
+const LEGACY_TILE_KEYS = [
+  ["apps", "codeterm.sidebar.general-apps-open"],
+  ["jobs", "codeterm.sidebar.general-jobs-open"],
+  ["services", "codeterm.sidebar.general-services-open"],
+  ["utilities", "codeterm.sidebar.general-inventory-open"],
+] as const;
+type InventoryTile = typeof LEGACY_TILE_KEYS[number][0];
 
-function readFoldOpen(): boolean {
-  try { return localStorage.getItem(FOLD_KEY) === "true"; }
-  catch { return false; }
-}
-
-const APPS_KEY = "codeterm.sidebar.general-apps-open";
-const JOBS_KEY = "codeterm.sidebar.general-jobs-open";
-const SERVICES_KEY = "codeterm.sidebar.general-services-open";
-
-function readOpen(key: string): boolean {
-  try { return localStorage.getItem(key) === "true"; }
-  catch { return false; }
-}
-
-function writeOpen(key: string, open: boolean) {
-  try { localStorage.setItem(key, String(open)); }
-  catch { /* Storage can be unavailable in a private viewer. */ }
-}
-
-function writeFoldOpen(open: boolean) {
-  try { localStorage.setItem(FOLD_KEY, String(open)); }
-  catch { /* Storage can be unavailable in a private viewer. */ }
+function readSelectedTile(): InventoryTile | null {
+  try {
+    const saved = localStorage.getItem(SELECTED_TILE_KEY);
+    return LEGACY_TILE_KEYS.find(([tile, legacyKey]) =>
+      saved === null ? localStorage.getItem(legacyKey) === "true" : tile === saved,
+    )?.[0] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function InventoryGroup({ name, count, working = 0, attention, children, touchMode, onShowAll }: { onShowAll?: () => void; name: GroupName; count: number; working?: number; attention?: GroupAttention | null; children: ReactNode; touchMode: boolean }) {
@@ -113,10 +107,13 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
   onJobsChanged?: () => void;
 }) {
   const [drawer, setDrawer] = useState<DrawerState>(null);
-  const [foldOpen, setFoldOpen] = useState(readFoldOpen);
-  const [appsOpen, setAppsOpen] = useState(() => readOpen(APPS_KEY));
-  const [jobsOpen, setJobsOpen] = useState(() => readOpen(JOBS_KEY));
-  const [servicesOpen, setServicesOpen] = useState(() => readOpen(SERVICES_KEY));
+  const [selectedTile, setSelectedTile] = useState(readSelectedTile);
+  const toggleTile = (tile: InventoryTile) => {
+    const next = selectedTile === tile ? null : tile;
+    setSelectedTile(next);
+    try { localStorage.setItem(SELECTED_TILE_KEY, next ?? ""); }
+    catch { /* Storage can be unavailable in a private viewer. */ }
+  };
   const appCount = apps?.active.length ?? 0;
   const foldId = useId();
   const sections = generalInventorySections({ resources: inventory.services, loading: inventory.loading, error: inventory.error }, inventory.thisMachine.name);
@@ -185,25 +182,23 @@ export function GeneralInventorySections({ generalWorkspaceId, onShowAllJobs, wo
       {shellRows}
     </InventoryGroup>
   </>;
-  // Folded under the General agent, the machine's inventory is a row of small toggle tiles. Each opens its own rows
-  // right below, in place (apps as chips, jobs, services, utility shells); nothing switches the main view.
-  const tiles = [
-    { key: "apps", label: "Apps", icon: <AppWindow size={12} aria-hidden="true" />, count: appCount, open: appsOpen, toggle: () => setAppsOpen((open) => { writeOpen(APPS_KEY, !open); return !open; }), testId: "general-tile-apps" },
-    { key: "jobs", label: "Jobs", icon: <Clock3 size={12} aria-hidden="true" />, count: localJobs.length, open: jobsOpen, toggle: () => setJobsOpen((open) => { writeOpen(JOBS_KEY, !open); return !open; }), testId: "general-tile-jobs" },
-    { key: "services", label: "Services", icon: <Server size={12} aria-hidden="true" />, count: sections.services.rows.length, open: servicesOpen, toggle: () => setServicesOpen((open) => { writeOpen(SERVICES_KEY, !open); return !open; }), testId: "general-tile-services" },
-    { key: "utilities", label: "Utilities", icon: <SquareTerminal size={12} aria-hidden="true" />, count: shells.length, open: foldOpen, toggle: () => setFoldOpen((open) => { writeFoldOpen(!open); return !open; }), testId: "general-inventory-fold" },
-  ].filter((tile) => tile.count > 0);
+  const tiles = ([
+    { key: "apps", label: "Apps", icon: <AppWindow size={12} aria-hidden="true" />, count: appCount, testId: "general-tile-apps" },
+    { key: "jobs", label: "Jobs", icon: <Clock3 size={12} aria-hidden="true" />, count: localJobs.length, testId: "general-tile-jobs" },
+    { key: "services", label: "Services", icon: <Server size={12} aria-hidden="true" />, count: sections.services.rows.length, testId: "general-tile-services" },
+    { key: "utilities", label: "Utilities", icon: <SquareTerminal size={12} aria-hidden="true" />, count: shells.length, testId: "general-inventory-fold" },
+  ] as const).filter((tile) => tile.count > 0);
   return <div className="min-w-0">
     {folded ? <div className="sidebar-general-fold min-w-0">
       {tiles.length > 0 && <div className="sidebar-general-tiles" role="group" aria-label="This machine">
         {tiles.map((tile) => <button key={tile.key} type="button" data-testid={tile.testId} className="sidebar-general-tile"
-          aria-expanded={tile.open} aria-controls={`${foldId}-${tile.key}`} onClick={tile.toggle}
+          aria-expanded={selectedTile === tile.key} aria-controls={`${foldId}-${tile.key}`} onClick={() => toggleTile(tile.key)}
           title={`${tile.label}: ${tile.count}`} aria-label={`${tile.label}, ${tile.count}`}>{tile.icon}<span className="sidebar-general-tile__count">{tile.count}</span></button>)}
       </div>}
-      <div id={`${foldId}-apps`} className="sidebar-general-apps" hidden={!appsOpen}>{appsSection}</div>
-      <ul id={`${foldId}-jobs`} aria-label="Jobs" hidden={!jobsOpen} className="sidebar-team-member-list min-w-0">{jobRows}</ul>
-      <ul id={`${foldId}-services`} aria-label="Services" hidden={!servicesOpen} className="sidebar-team-member-list min-w-0">{resourceRows(sections.services.rows)}</ul>
-      <ul id={`${foldId}-utilities`} aria-label="Utility shells" hidden={!foldOpen} className="sidebar-team-member-list min-w-0">{shellRows}</ul>
+      <div id={`${foldId}-apps`} className="sidebar-general-apps" hidden={selectedTile !== "apps"}>{appsSection}</div>
+      <ul id={`${foldId}-jobs`} aria-label="Jobs" hidden={selectedTile !== "jobs"} className="sidebar-team-member-list min-w-0">{jobRows}</ul>
+      <ul id={`${foldId}-services`} aria-label="Services" hidden={selectedTile !== "services"} className="sidebar-team-member-list min-w-0">{resourceRows(sections.services.rows)}</ul>
+      <ul id={`${foldId}-utilities`} aria-label="Utility shells" hidden={selectedTile !== "utilities"} className="sidebar-team-member-list min-w-0">{shellRows}</ul>
     </div> : groups}
     {drawer && createPortal(<div className="[&_[role=dialog]]:max-w-[calc(100vw-2rem)]"><ServiceDrawer state={drawer} services={inventory.services} peers={inventory.peers} thisMachineName={inventory.thisMachine.name} thisMachineIp={inventory.thisMachine.ip} onClose={() => setDrawer(null)} onActionDone={inventory.refresh} /></div>, document.body)}
   </div>;
