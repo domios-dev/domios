@@ -61,6 +61,9 @@ export function HelpPanel({ config, locale = "en", initialSection, focusRequest,
   const toggleQuestion = useCallback((id: string) => {
     setExpandedQuestion(current => current === id ? null : id);
   }, []);
+  const closeQuestion = useCallback((id: string) => {
+    setExpandedQuestion(current => current === id ? null : current);
+  }, []);
 
   useEffect(() => {
     if (!initialSection) return;
@@ -113,7 +116,7 @@ export function HelpPanel({ config, locale = "en", initialSection, focusRequest,
         </select>
       </div>
 
-      <GuideAskProvider expandedId={expandedQuestion} onToggle={toggleQuestion} chat={generalChat}>
+      <GuideAskProvider expandedId={expandedQuestion} onToggle={toggleQuestion} onClose={closeQuestion} chat={generalChat}>
       <div ref={tabRef} className="flex-1 min-w-0 overflow-y-auto space-y-10 pb-8" data-testid="help-content-tab">
         {content.sections.map((section) => (
           <section

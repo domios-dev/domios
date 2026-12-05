@@ -1,18 +1,22 @@
-import { createContext, useContext, useId, type ReactNode } from "react";
-import { ArrowUpRight, Bot, ChevronDown, ChevronRight } from "lucide-react";
+import { createContext, useCallback, useContext, useId, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, Bot, X } from "lucide-react";
 import { getCurrentTabUiMode, setClientTabUiMode } from "../lib/clientTabUiMode";
+import { useBackDismissal } from "../lib/backDismissal";
+import { uid } from "../lib/uid";
+import { AnchoredPopover } from "../components/shared/AnchoredPopover";
 import { Button } from "../components/shared/Button";
-import { insertChatComposerText } from "../components/Terminal/chatDeliveryComposer";
+import type { TransientChatMount, TransientChatRequest } from "../components/Terminal/transientTabChat";
 
 export interface GuideChatTarget {
   tabId: string;
   open: () => void;
-  mount: (node: HTMLDivElement | null) => void;
+  mount: (portal: TransientChatMount | null) => void;
 }
 
 const GuideAskContext = createContext<{
   expandedId: string | null;
   onToggle: (id: string) => void;
+  onClose: (id: string) => void;
   chat?: GuideChatTarget;
 } | null>(null);
 
@@ -20,6 +24,7 @@ export function GuideAskProvider({ children, ...value }: {
   children: ReactNode;
   expandedId: string | null;
   onToggle: (id: string) => void;
+  onClose: (id: string) => void;
   chat?: GuideChatTarget;
 }) {
   return <GuideAskContext.Provider value={value}>{children}</GuideAskContext.Provider>;
@@ -28,21 +33,33 @@ export function GuideAskProvider({ children, ...value }: {
 export function AskButton({ label, question }: { label: string; question: string }) {
   const context = useContext(GuideAskContext);
   const id = useId();
-  const expanded = context?.expandedId === id;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [request, setRequest] = useState<TransientChatRequest | null>(null);
+  const open = context?.expandedId === id;
   const chat = context?.chat;
   const suggestion = label.replace(/^Ask the General Agent:\s*/, "");
-  const Chevron = expanded ? ChevronDown : ChevronRight;
+  const mount = chat?.mount;
+  const mountChat = useCallback((host: HTMLDivElement | null) => {
+    mount?.(host && request ? { host, request } : null);
+  }, [mount, request]);
+  const close = () => context?.onClose(id);
+  useBackDismissal(open, close);
 
   return (
     <div className="ct-card ct-card--static overflow-hidden">
       <button
+        ref={trigger}
         type="button"
         data-testid="help-ask"
         aria-label={label}
-        aria-expanded={expanded}
-        aria-controls={expanded ? id : undefined}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
         onClick={() => {
-          if (!expanded && chat && getCurrentTabUiMode(chat.tabId) !== "chat") setClientTabUiMode(chat.tabId, "chat");
+          if (!open && chat) {
+            if (getCurrentTabUiMode(chat.tabId) !== "chat") setClientTabUiMode(chat.tabId, "chat");
+            setRequest({ id: uid(), prompt: question, displayText: suggestion });
+          }
           context?.onToggle(id);
         }}
         className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm hover:bg-[var(--ct-hover)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ct-accent)]"
@@ -52,23 +69,26 @@ export function AskButton({ label, question }: { label: string; question: string
         </span>
         <span className="min-w-0 flex-1">
           <span className="block font-medium text-[var(--ct-fg)]">Ask General</span>
-          {!expanded && <span className="block text-xs text-[var(--ct-muted-fg)]">{suggestion}</span>}
+          <span className="block text-xs text-[var(--ct-muted-fg)]">{suggestion}</span>
         </span>
-        <Chevron aria-hidden size={15} className="shrink-0 text-[var(--ct-muted-fg)]" />
+        <ArrowUpRight aria-hidden size={15} className="shrink-0 text-[var(--ct-muted-fg)]" />
       </button>
-      {expanded && <div id={id} className="border-t border-[var(--ct-border)]">
-        {chat ? <>
-          <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5">
-            <Button variant="ghost" size="compact" className="text-xs" onClick={() => insertChatComposerText(chat.tabId, question)}>
-              Use suggested question
-            </Button>
-            <Button variant="ghost" size="compact" className="gap-1.5 text-xs" onClick={chat.open}>
-              Open General chat <ArrowUpRight aria-hidden size={13} />
+      <AnchoredPopover open={open} anchor={trigger} placement="bottom-end" shift gap={8}
+        width="min(34rem, calc(100vw - 1.5rem))" style={{ height: "min(29rem, 68dvh)" }} onClose={close}>
+        <section id={id} role="dialog" aria-label="Ask General" className="flex h-full flex-col overflow-hidden rounded-xl border border-[var(--ct-border)] bg-[var(--ct-bg)] shadow-2xl">
+          <div className="flex shrink-0 items-center gap-1 border-b border-[var(--ct-border-subtle)] px-3 py-1.5">
+            <span className="mr-auto text-sm font-medium text-[var(--ct-fg)]">Ask General</span>
+            {chat && <Button variant="ghost" size="compact" className="gap-1.5 text-xs" onClick={chat.open}>
+              Open chat <ArrowUpRight aria-hidden size={13} />
+            </Button>}
+            <Button variant="icon" size="compact" aria-label="Close Ask General" onClick={() => { close(); trigger.current?.focus({ preventScroll: true }); }}>
+              <X aria-hidden size={15} />
             </Button>
           </div>
-          <div ref={chat.mount} className="relative h-[min(34rem,65dvh)] min-h-72 overflow-hidden" />
-        </> : <p role="status" className="p-3 text-sm text-[var(--ct-muted-fg)]">General is unavailable.</p>}
-      </div>}
+          {chat ? <div ref={mountChat} className="relative min-h-0 flex-1" />
+            : <p role="status" className="p-3 text-sm text-[var(--ct-muted-fg)]">General is unavailable.</p>}
+        </section>
+      </AnchoredPopover>
     </div>
   );
 }

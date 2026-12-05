@@ -99,6 +99,7 @@ import { wallpaperRenderStyle } from "./lib/chatWallpaper";
 import { appearanceLookKey, appearanceLookStyle } from "./lib/appearance";
 import { OPEN_APPEARANCE, type OpenAppearance } from "./lib/appearanceClient";
 import { generalAgentTab } from "./lib/generalAgent";
+import type { TransientChatMount } from "./components/Terminal/transientTabChat";
 import { useAppearanceLabSession } from "./components/Settings/AppearanceLabSession";
 import { AppearanceLabHost } from "./components/Settings/AppearanceLabHost";
 import { fontSizeToUiFontScale } from "./lib/uiFontScale";
@@ -660,7 +661,7 @@ function AppInner() {
     cronSelectionStore.close(); workspaceAppsSelectionStore.close();
     setMainView("workspace"); closeSidebarOnMobile();
   }, [closeSidebarOnMobile, closeWorkspaceMap]);
-  const [guideChatHost, setGuideChatHost] = useState<HTMLDivElement | null>(null);
+  const [guideChatMount, setGuideChatMount] = useState<TransientChatMount | null>(null);
   const generalChat = generalAgentTab(state);
   useEffect(() => {
     if (mainView !== "workspace") setWorkspaceMapWorkspaceId(null);
@@ -964,7 +965,7 @@ function AppInner() {
                 onClose={closeSettingsView}
                 generalChat={generalChat ? {
                   tabId: generalChat.tabId,
-                  mount: setGuideChatHost,
+                  mount: setGuideChatMount,
                   open: () => {
                     setActiveTab(generalChat.workspaceId, generalChat.tabId);
                     handleNavigateToTab();
@@ -1129,8 +1130,8 @@ function AppInner() {
               focusedTabId={state.focused_tab_id}
               prewarmTabIds={prewarmTabIds}
               workspaceViewActive={mainView === "workspace" && !pluginViewId}
-              generalChatTabId={generalChat?.tabId}
-              guideChatHost={mainView === "settings" ? guideChatHost : null}
+              portalTabId={generalChat?.tabId}
+              chatPortal={mainView === "settings" ? guideChatMount : null}
               workspaceCanvasVisible={workspaceCanvasVisible}
               coveredByOverlay={!!automationWorkspaceId || workspaceAppsCoverMain}
               onFocusTab={setFocusedTab}
