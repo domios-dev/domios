@@ -39,7 +39,7 @@ pub(super) struct BundledApp {
 pub(super) fn find_bundled(svc: &ServiceContext, slug: &str) -> Option<BundledApp> {
     if let Some((saved, upstream)) = core_apps::find_core_catalog_entry(svc, slug) {
         if let Some((dir, channel, channel_upstream)) =
-            plugin_apps::find_core_channel_update(svc, &saved, upstream.revision)
+            plugin_apps::find_core_channel_update(svc, &saved)
         {
             return Some(BundledApp {
                 saved: channel,

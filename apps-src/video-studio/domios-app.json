@@ -1,6 +1,7 @@
 {
   "id": "video-studio",
   "protocol_version": 1,
+  "version": "0.1.0",
   "slug": "video-studio",
   "title": "Video Studio",
   "icon": "film",

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runtimeFileAllowed, runtimeFiles } from "./plugin-runtime-files.mjs";
+import { validateCoreAppVersion } from "./check-core-app-budgets.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const minimumHost = "1.24.0";
@@ -22,7 +23,10 @@ function validatePayload(slug) {
   for (const relative of [app.entry ?? "index.html", "SKILL.md", ...app.backend.args]) {
     if (!fs.statSync(path.join(payload, relative), { throwIfNoEntry: false })?.isFile()) throw new Error(`${slug}: missing runtime file ${relative}`);
   }
-  return { slug, payload, app, packageJson: JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8")) };
+  const packageJson = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"));
+  validateCoreAppVersion(slug, app.version);
+  if (typeof app.version !== "string" || app.version !== packageJson.version) throw new Error(`${slug}: app and package versions must match`);
+  return { slug, payload, app, packageJson };
 }
 
 function copyPayload(source, destination, rules, relative = "") {
@@ -58,7 +62,7 @@ function stageStudio(output, { slug, payload, app, packageJson }) {
     slug, title: app.title, description: app.description, icon: app.icon, dir: "app",
     entry: app.entry ?? "index.html", openHandles: app.open_handles ?? [], opens: app.opens ?? [],
     when: app.when ?? [], cli: app.cli, skill: app.skill, embeds: app.embeds ?? [],
-    audience: app.audience, revision: (app.revision ?? 1) + 1, backend,
+    audience: app.audience, revision: app.revision ?? 1, backend,
   };
   writeJson(path.join(directory, "plugin.json"), {
     id: slug, version: packageJson.version, minCodeterm: minimumHost, hostApi: 2, hostIoJobs: true,

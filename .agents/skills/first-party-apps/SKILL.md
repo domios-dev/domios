@@ -17,8 +17,10 @@ domios app source <slug> --released
 
 A static edit reloads the frontend; `domios app reload <app-id>` restarts its backend. Keep project data in `DOMIOS_APP_DATA_DIR`, outside the payload. Browser is a native surface, so use its plugin workflow instead of the directory override. Verify the actual DEV result before handing off.
 
+Core apps declare a semantic `version` in `domios-app.json`. For each distinct released payload, increase that version above every previously released core or channel copy of that slug; for studios, also update `package.json` to the same version. The host compares that one version across core and official channel copies; app revisions serve content refresh and do not determine source precedence. An unchanged payload keeps its version. Missing versions do not permit channel shadowing.
+
 For the studios' independently updatable channel copies, the canonical build owner first produces their `core-dist` payloads. Stage the channel metadata and payloads into a new empty destination with `node scripts/stage-studio-channel.mjs <new-directory>`, then validate the staged channel with `node scripts/release-plugin.mjs --channel-root <new-directory> check`. Integrate the resulting plugin directories and metadata into the official `domios-plugins` checkout through its reviewed channel workflow. Staging and checking do not publish.
 
 For core apps use the core build and release workflow in the `build` and `github-release` skills. Official capability plugins release independently through their channel: prepare matching manifest, package and channel versions using `scripts/release-plugin.mjs` with `--channel-root` for the external channel, then follow that channel's reviewed release procedure. Publication and tags need owner GO.
 
-<!-- revision: 2 -->
+<!-- revision: 3 -->

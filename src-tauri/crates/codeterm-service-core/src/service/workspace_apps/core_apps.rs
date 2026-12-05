@@ -548,7 +548,7 @@ pub fn collect_all_saved_apps(svc: &ServiceContext) -> Vec<SavedWorkspaceApp> {
             .map(|(app, upstream)| (app, Some(upstream))),
     );
     shipped.extend(list_core_catalog(svc).into_iter().map(|(app, upstream)| {
-        match plugin_apps::find_core_channel_update(svc, &app, upstream.revision) {
+        match plugin_apps::find_core_channel_update(svc, &app) {
             Some((_, channel, channel_upstream)) => (channel, Some(channel_upstream)),
             None => (app, Some(upstream)),
         }

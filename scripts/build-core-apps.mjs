@@ -7,6 +7,7 @@ import { build as viteBuild } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { syncBuildDirectory } from "./build-artifacts.cjs";
+import { checkCoreAppBudgets } from "./check-core-app-budgets.mjs";
 
 function runPnpm(dir, args) {
   const command = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
@@ -122,6 +123,8 @@ export async function buildCoreApps({ root = process.cwd() } = {}) {
     }
   }
   await buildStudios(root, declared.studios);
+  const budgets = JSON.parse(fs.readFileSync(path.join(root, "scripts/core-app-budgets.json"), "utf8"));
+  console.log(`Core app bundles: ${checkCoreAppBudgets(root, budgets)} bytes`);
   return 0;
 }
 

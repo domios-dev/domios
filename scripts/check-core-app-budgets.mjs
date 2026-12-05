@@ -16,6 +16,14 @@ function treeBytes(dir) {
   return total;
 }
 
+export function validateCoreAppVersion(slug, value) {
+  const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+  const match = typeof value === "string" && value.match(semver);
+  if (!match || match.slice(1, 4).some(part => !Number.isSafeInteger(Number(part))) || (match[4] && match[4].split(".").some(part => /^\d+$/.test(part) && part.length > 1 && part.startsWith("0")))) {
+    throw new Error(`Core app '${slug}' must declare a semantic version`);
+  }
+}
+
 export function checkCoreAppBudgets(root, budgets) {
   if (!Number.isSafeInteger(budgets.total) || budgets.total < 0 || !budgets.apps || typeof budgets.apps !== "object") throw new Error("Invalid core app budgets");
   const appsRoot = path.join(root, "apps");
@@ -32,6 +40,7 @@ export function checkCoreAppBudgets(root, budgets) {
     const budget = budgets.apps[entry.name];
     if (!Number.isSafeInteger(budget) || budget < 0) throw new Error(`Core app '${entry.name}' has no valid budget`);
     const parsed = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    validateCoreAppVersion(entry.name, parsed.version);
     const entryFile = parsed.entry ?? "index.html";
     if (typeof entryFile !== "string" || !entryFile || entryFile.startsWith("/") || entryFile.includes("\\") || entryFile.split("/").some((part) => !part || part === "." || part === "..")) throw new Error(`Core app '${entry.name}' has an invalid entry`);
     const dist = path.join(dir, "dist");
@@ -49,6 +58,10 @@ export function checkCoreAppBudgets(root, budgets) {
     const payload = path.join(dir, "core-dist");
     const manifest = fs.readFileSync(path.join(dir, "domios-app.json"));
     if (!manifest.equals(fs.readFileSync(path.join(payload, "domios-app.json")))) throw new Error(`Core app '${slug}' has a stale manifest`);
+    const app = JSON.parse(manifest);
+    validateCoreAppVersion(slug, app.version);
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    if (app.version !== pkg.version) throw new Error(`Core app '${slug}' must match its package version`);
     if (!fs.statSync(path.join(payload, "index.html"), { throwIfNoEntry: false })?.isFile() || !fs.statSync(path.join(payload, "dist/server/index.mjs"), { throwIfNoEntry: false })?.isFile()) throw new Error(`Core app '${slug}' is not built`);
     const bytes = treeBytes(payload);
     if (bytes > budget) throw new Error(`Core app '${slug}' exceeds its budget (${bytes} > ${budget})`);

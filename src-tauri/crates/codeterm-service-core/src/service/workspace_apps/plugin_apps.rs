@@ -132,43 +132,33 @@ pub(super) fn find_plugin_app_by_slug(
 
 fn channel_is_newer(
     desc: &PluginBundledAppDescriptor,
-    core_revision: u64,
     core_version: Option<&semver::Version>,
 ) -> bool {
     let Ok(version) = semver::Version::parse(&desc.plugin_version) else {
         return false;
     };
-    desc.official_channel
-        && (desc.revision > core_revision
-            || core_version.is_some_and(|core| version.cmp_precedence(core).is_gt()))
+    desc.official_channel && core_version.is_some_and(|core| version.cmp_precedence(core).is_gt())
 }
 
 pub(super) fn find_core_channel_update(
     svc: &ServiceContext,
     core: &SavedWorkspaceApp,
-    core_revision: u64,
 ) -> Option<(PathBuf, SavedWorkspaceApp, BundledUpstream)> {
     let core_version = super::core_apps::find_descriptor_by_slug(&core.slug)
         .and_then(|desc| desc.version)
         .and_then(|version| semver::Version::parse(&version).ok());
     let desc = list_plugin_descriptors(svc)
         .into_iter()
-        .filter(|desc| {
-            desc.slug == core.slug && channel_is_newer(desc, core_revision, core_version.as_ref())
-        })
+        .filter(|desc| desc.slug == core.slug && channel_is_newer(desc, core_version.as_ref()))
         .max_by(|a, b| {
-            a.revision
-                .cmp(&b.revision)
-                .then_with(|| {
-                    match (
-                        semver::Version::parse(&a.plugin_version),
-                        semver::Version::parse(&b.plugin_version),
-                    ) {
-                        (Ok(a), Ok(b)) => a.cmp_precedence(&b),
-                        _ => std::cmp::Ordering::Equal,
-                    }
-                })
-                .then_with(|| b.plugin_id.cmp(&a.plugin_id))
+            match (
+                semver::Version::parse(&a.plugin_version),
+                semver::Version::parse(&b.plugin_version),
+            ) {
+                (Ok(a), Ok(b)) => a.cmp_precedence(&b),
+                _ => std::cmp::Ordering::Equal,
+            }
+            .then_with(|| b.plugin_id.cmp(&a.plugin_id))
         })?;
     let mut saved =
         descriptor_to_saved_app(&desc, &core.workspace_id, core.installed_scopes.clone());

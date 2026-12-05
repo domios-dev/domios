@@ -24,6 +24,7 @@ static BOARD_ENTRIES: &[DirEntry<'static>] = &[
             "icon": "layout",
             "when": ["draw a board"],
             "cli": { "command": "domios board" },
+            "version": "1.0.0",
             "revision": 2
         }"#,
     )),
@@ -33,6 +34,15 @@ static BOARD_ENTRIES: &[DirEntry<'static>] = &[
 
 static CORE_ROOT: Dir<'static> = Dir::new("", &[DirEntry::Dir(Dir::new("board", BOARD_ENTRIES))]);
 static CORE_HASHES: &[(&str, &str)] = &[("board", "hash-v2")];
+static NEXT_BOARD_ENTRIES: &[DirEntry<'static>] = &[
+    DirEntry::File(File::new("board/domios-app.json", br#"{
+        "title":"Board", "description":"Newer board", "icon":"layout", "version":"1.2.0", "revision":1
+    }"#)),
+    DirEntry::File(File::new("board/index.html", b"<h1>Newer Board</h1>")),
+];
+static NEXT_CORE_ROOT: Dir<'static> =
+    Dir::new("", &[DirEntry::Dir(Dir::new("board", NEXT_BOARD_ENTRIES))]);
+static NEXT_CORE_HASHES: &[(&str, &str)] = &[("board", "hash-v3")];
 
 struct NoOtherQuestions;
 impl DaemonQuestionHandler for NoOtherQuestions {
@@ -560,7 +570,7 @@ fn existing_core_slug_is_marked_and_keeps_saved_team_visibility() {
 }
 #[test]
 fn official_newer_channel_shadows_core_and_falls_back_without_losing_instance() {
-    let _guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
+    let guard = core_apps::install_for_test(CORE_HASHES, &CORE_ROOT);
     let (fixture, _agent, _team) = fixture();
     let svc = &fixture.service;
     let registry = svc.workspace_apps();
@@ -611,13 +621,13 @@ fn official_newer_channel_shadows_core_and_falls_back_without_losing_instance() 
         WorkspaceAppSource::Core { .. }
     ));
     desc.official_channel = true;
-    desc.revision = 2;
+    desc.plugin_version = "1.0.0".into();
     plugins.register("board-channel", Arc::new(vec![desc.clone()]));
     assert!(matches!(
         catalog_entry(svc, "board").source,
         WorkspaceAppSource::Core { .. }
     ));
-    desc.revision = 3;
+    desc.plugin_version = "1.1.0".into();
     plugins.register("board-channel", Arc::new(vec![desc.clone()]));
     registry.reconcile_plugin_bundled_apps(svc, "board-channel", false);
     let selected = catalog_entry(svc, "board");
@@ -634,6 +644,27 @@ fn official_newer_channel_shadows_core_and_falls_back_without_losing_instance() 
         .unwrap();
     assert_eq!(switched.scope, app.scope);
     assert_eq!(switched.bundled_by_plugin.as_deref(), Some("board-channel"));
+    drop(guard);
+    let _next_guard = core_apps::install_for_test(NEXT_CORE_HASHES, &NEXT_CORE_ROOT);
+    registry.reconcile_plugin_bundled_apps(svc, "board-channel", false);
+    assert!(matches!(
+        catalog_entry(svc, "board").source,
+        WorkspaceAppSource::Core { .. }
+    ));
+    let after_upgrade = registry
+        .list(svc, &ListAppsFilter::default())
+        .unwrap()
+        .active;
+    let after_upgrade = after_upgrade
+        .iter()
+        .find(|instance| instance.app_id == app.app_id)
+        .unwrap();
+    assert_eq!(after_upgrade.scope, app.scope);
+    assert!(matches!(
+        after_upgrade.source,
+        WorkspaceAppSource::Core { .. }
+    ));
+    assert_eq!(fs::read_to_string(data.join("state.json")).unwrap(), "keep");
     plugins.unregister("board-channel");
     registry.reconcile_plugin_bundled_apps(svc, "board-channel", true);
     assert!(matches!(
@@ -651,6 +682,7 @@ fn official_newer_channel_shadows_core_and_falls_back_without_losing_instance() 
     assert_eq!(restored.scope, app.scope);
     assert!(matches!(restored.source, WorkspaceAppSource::Core { .. }));
     assert_eq!(fs::read_to_string(data.join("state.json")).unwrap(), "keep");
+    desc.plugin_version = "1.3.0".into();
     plugins.register("board-channel", Arc::new(vec![desc]));
     let fork = owner_fork(svc, "board");
     assert!(matches!(
