@@ -17,10 +17,9 @@ fn invalid_source_leaves_persisted_override_unchanged() {
 
 #[test]
 fn source_changes_require_local_owner_and_dev() {
-    assert!(authorize(true, None, true).is_ok());
-    assert!(authorize(false, None, true).is_err());
-    assert!(authorize(true, Some("tab-agent"), true).is_err());
-    assert!(authorize(false, None, false).is_ok());
+    assert!(authorize(true, true).is_ok());
+    assert!(authorize(false, true).is_err());
+    assert!(authorize(false, false).is_ok());
 }
 
 #[test]
@@ -50,9 +49,145 @@ fn stale_source_map_is_refused_without_overwriting_newer_state() {
         &app,
         &team_ids,
         &identities,
+        &AppSourceActor::local_owner(),
         &original,
         &BTreeMap::new(),
     );
     assert!(matches!(result, Err(WorkspaceAppError::Forbidden(_))));
     assert_eq!(load(paths.root()).unwrap(), newer);
+}
+
+#[test]
+fn revoked_general_cannot_publish_or_upgrade_a_running_source() {
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::service::test_fixture::ServiceFixture;
+    use crate::service::workspace_apps::types::{
+        AppScope, LaunchWorkspaceAppRequest, ListAppsFilter,
+    };
+    use include_dir::{Dir, DirEntry, File};
+
+    static ENTRIES: &[DirEntry<'static>] = &[
+        DirEntry::File(File::new(
+            "demo/domios-app.json",
+            br#"{"slug":"demo","title":"Demo","description":"Demo app","icon":"layout"}"#,
+        )),
+        DirEntry::File(File::new("demo/index.html", b"released")),
+    ];
+    static ROOT: Dir<'static> = Dir::new("", &[DirEntry::Dir(Dir::new("demo", ENTRIES))]);
+    static HASHES: &[(&str, &str)] = &[("demo", "hash")];
+    let _core = super::super::core_apps::install_for_test(HASHES, &ROOT);
+    let mut mux = MultiplexerState::empty();
+    let workspace = mux.create_workspace("General".into(), None);
+    mux.set_workspace_protected(&workspace.id, true);
+    let tab_id = mux.create_tab(&workspace.id).unwrap();
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.protected = true;
+        crate::service::general_agent::identity::apply_general_agent_kind(tab);
+        tab.agent_session_id = Some("session".into());
+        tab.session_binding_nonce = Some("nonce".into());
+        tab.reported_session_binding_nonce = Some("nonce".into());
+    }
+    let fixture = ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let token = svc.mint_tab_credential(&tab_id, "nonce").unwrap();
+    let caller = svc.identify_tab_credential(&token).unwrap();
+    assert!(AppSourceActor::local_general(svc, caller.clone(), "forged".into()).is_err());
+    let actor = AppSourceActor::local_general(svc, caller, token).unwrap();
+    let registry = svc.workspace_apps();
+    let instance = registry
+        .launch(
+            svc,
+            None,
+            LaunchWorkspaceAppRequest {
+                workspace_id: None,
+                scope: Some(AppScope::General),
+                slug: "demo".into(),
+                url: None,
+            },
+            0,
+        )
+        .unwrap();
+    let payload = fixture.temp.path().join("payload");
+    std::fs::create_dir(&payload).unwrap();
+    std::fs::write(payload.join("index.html"), "development").unwrap();
+    let request = || AppSourceRequest {
+        slug: "demo".into(),
+        dir: Some(payload.to_string_lossy().into_owned()),
+        released: false,
+    };
+    let result = registry.source_inner(svc, &actor, request(), true, || {
+        svc.mux.write().get_tab_mut(&tab_id).unwrap().protected = false;
+    });
+    assert!(matches!(result, Err(WorkspaceAppError::OwnerOnly(_))));
+    assert!(load(AppsPaths::from_service(svc).root())
+        .unwrap()
+        .is_empty());
+    let active = registry
+        .list(svc, &ListAppsFilter::default())
+        .unwrap()
+        .active;
+    let current = active
+        .iter()
+        .find(|app| app.app_id == instance.app_id)
+        .unwrap();
+    assert!(matches!(current.source, WorkspaceAppSource::Core { .. }));
+    svc.mux.write().get_tab_mut(&tab_id).unwrap().protected = true;
+    let result = registry.source_inner(svc, &actor, request(), true, || {
+        svc.mux
+            .write()
+            .get_tab_mut(&tab_id)
+            .unwrap()
+            .session_binding_nonce = Some("new-nonce".into());
+    });
+    assert!(matches!(result, Err(WorkspaceAppError::OwnerOnly(_))));
+    assert!(load(AppsPaths::from_service(svc).root())
+        .unwrap()
+        .is_empty());
+    svc.mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .session_binding_nonce = Some("nonce".into());
+    let result = registry.source_inner(svc, &actor, request(), true, || {
+        svc.revoke_tab_credential(&tab_id)
+    });
+    assert!(matches!(result, Err(WorkspaceAppError::OwnerOnly(_))));
+    assert!(matches!(
+        registry.source_inner(
+            svc,
+            &actor,
+            AppSourceRequest {
+                slug: "demo".into(),
+                dir: None,
+                released: false,
+            },
+            true,
+            || {}
+        ),
+        Err(WorkspaceAppError::OwnerOnly(_))
+    ));
+    assert!(load(AppsPaths::from_service(svc).root())
+        .unwrap()
+        .is_empty());
+    let token = svc.mint_tab_credential(&tab_id, "nonce").unwrap();
+    let actor =
+        AppSourceActor::local_general(svc, svc.identify_tab_credential(&token).unwrap(), token)
+            .unwrap();
+    assert!(registry
+        .source_inner(svc, &actor, request(), true, || {})
+        .is_ok());
+    assert!(registry
+        .source_inner(
+            svc,
+            &AppSourceActor::local_owner(),
+            AppSourceRequest {
+                slug: "demo".into(),
+                dir: None,
+                released: true
+            },
+            true,
+            || {}
+        )
+        .is_ok());
 }

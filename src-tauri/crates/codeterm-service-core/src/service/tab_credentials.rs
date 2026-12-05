@@ -242,6 +242,45 @@ impl TabCredentials {
 }
 
 impl super::ServiceContext {
+    /// Holds mux then credential authority through a short non-reentrant publication.
+    pub(crate) fn with_general_credential<T>(
+        &self,
+        caller: &TabCaller,
+        token: &str,
+        expected_session: Option<&str>,
+        operation: impl FnOnce(&str) -> T,
+    ) -> Result<T, ()> {
+        let mux = self.mux.read();
+        let tab = mux.get_tab(&caller.tab_id).ok_or(())?;
+        let session = tab
+            .agent_session_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or(())?;
+        if caller.binding_nonce.is_empty()
+            || tab.session_binding_nonce.as_deref() != Some(caller.binding_nonce.as_str())
+            || tab.reported_session_binding_nonce.as_deref() != Some(caller.binding_nonce.as_str())
+            || expected_session.is_some_and(|expected| expected != session)
+            || !tab.protected
+            || !super::general_agent::is_general_agent(tab)
+            || tab.neighbor_authority.is_some()
+            || tab.ownership.is_some()
+            || tab.report_target_mesh_peer.is_some()
+            || tab.exit_suspected_at.is_some()
+        {
+            return Err(());
+        }
+        let credentials = self.tab_credentials.0.lock();
+        let credential = credentials.get(&caller.tab_id).ok_or(())?;
+        if credential.caller != *caller
+            || credential.session.as_deref() != Some(session)
+            || !super::tokens::constant_time_eq(credential.token.as_bytes(), token.as_bytes())
+        {
+            return Err(());
+        }
+        Ok(operation(session))
+    }
+
     pub(crate) fn start_unused_runtime_thread_credential(&self, caller: TabCaller, thread: &str) {
         let mut credentials = self.tab_credentials.0.lock();
         let mut credential = Credential::new(caller);

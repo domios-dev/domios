@@ -10,7 +10,63 @@ use super::scope;
 use super::store;
 use super::types::{SavedWorkspaceApp, WorkspaceAppError, WorkspaceAppSource};
 use super::validation::{resolve_safe_file, validate_slug};
+use crate::service::tab_credentials::TabCaller;
 use crate::service::ServiceContext;
+
+pub struct AppSourceActor(SourceActor);
+
+enum SourceActor {
+    Owner,
+    General {
+        caller: TabCaller,
+        token: String,
+        session: String,
+    },
+}
+
+impl AppSourceActor {
+    pub fn local_owner() -> Self {
+        Self(SourceActor::Owner)
+    }
+
+    pub fn local_general(
+        svc: &ServiceContext,
+        caller: TabCaller,
+        token: String,
+    ) -> Result<Self, WorkspaceAppError> {
+        let session = svc
+            .with_general_credential(&caller, &token, None, str::to_owned)
+            .map_err(|_| authority_changed())?;
+        Ok(Self(SourceActor::General {
+            caller,
+            token,
+            session,
+        }))
+    }
+
+    fn admit<T>(
+        &self,
+        svc: &ServiceContext,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, WorkspaceAppError> {
+        match &self.0 {
+            SourceActor::Owner => Ok(operation()),
+            SourceActor::General {
+                caller,
+                token,
+                session,
+            } => svc
+                .with_general_credential(caller, token, Some(session), |_| operation())
+                .map_err(|_| authority_changed()),
+        }
+    }
+}
+
+fn authority_changed() -> WorkspaceAppError {
+    WorkspaceAppError::OwnerOnly(
+        "Only the local owner or current General may access app sources.".into(),
+    )
+}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct AppSourceRequest {
@@ -36,6 +92,7 @@ fn load(root: &Path) -> Result<BTreeMap<String, WorkspaceAppSource>, WorkspaceAp
     }
 }
 
+#[cfg(test)]
 fn save(
     root: &Path,
     overrides: &BTreeMap<String, WorkspaceAppSource>,
@@ -53,9 +110,20 @@ fn commit_source_map(
     app: &SavedWorkspaceApp,
     team_ids: &[String],
     identities: &[scope::AppTeamIdentity],
+    actor: &AppSourceActor,
     original: &BTreeMap<String, WorkspaceAppSource>,
     updated: &BTreeMap<String, WorkspaceAppSource>,
 ) -> Result<(), WorkspaceAppError> {
+    let data =
+        serde_json::to_vec(updated).map_err(|e| WorkspaceAppError::Internal(e.to_string()))?;
+    if data.len() > 1024 * 1024 {
+        return Err(WorkspaceAppError::BadRequest(
+            "App source overrides exceed the size limit.".into(),
+        ));
+    }
+    let mut prepared =
+        codeterm_util::atomic_write::PreparedAtomicWrite::prepare(&file(root), &data)
+            .map_err(|e| WorkspaceAppError::Internal(format!("Cannot prepare app source: {e}")))?;
     scope::with_app_lifecycle_commit(svc, identities, None, Some(&app.scope), || {
         let current = AppsPaths::from_service(svc);
         if !super::paths::paths_equal(current.root(), root)
@@ -70,7 +138,9 @@ fn commit_source_map(
                 "App source overrides changed".into(),
             ));
         }
-        save(current.root(), updated)
+        actor
+            .admit(svc, || prepared.publish())?
+            .map_err(|e| WorkspaceAppError::Internal(format!("Cannot save app source: {e}")))
     })
 }
 
@@ -95,16 +165,7 @@ pub(super) fn apply(root: &Path, app: &mut SavedWorkspaceApp) {
     }
 }
 
-fn authorize(
-    dev: bool,
-    caller_tab_id: Option<&str>,
-    changing: bool,
-) -> Result<(), WorkspaceAppError> {
-    if caller_tab_id.is_some() {
-        return Err(WorkspaceAppError::OwnerOnly(
-            "Only the local owner may change app sources.".into(),
-        ));
-    }
+fn authorize(dev: bool, changing: bool) -> Result<(), WorkspaceAppError> {
     if changing && !dev {
         return Err(WorkspaceAppError::Forbidden(
             "App source overrides require DEV.".into(),
@@ -134,15 +195,23 @@ impl WorkspaceAppsRegistry {
     pub fn source(
         &self,
         svc: &ServiceContext,
-        caller_tab_id: Option<&str>,
+        actor: &AppSourceActor,
         req: AppSourceRequest,
     ) -> Result<Value, WorkspaceAppError> {
+        self.source_inner(svc, actor, req, crate::paths::is_dev_instance(), || {})
+    }
+
+    fn source_inner(
+        &self,
+        svc: &ServiceContext,
+        actor: &AppSourceActor,
+        req: AppSourceRequest,
+        dev: bool,
+        before_commit: impl FnOnce(),
+    ) -> Result<Value, WorkspaceAppError> {
         validate_slug(&req.slug)?;
-        authorize(
-            crate::paths::is_dev_instance(),
-            caller_tab_id,
-            req.dir.is_some() || req.released,
-        )?;
+        actor.admit(svc, || ())?;
+        authorize(dev, req.dir.is_some() || req.released)?;
         if req.dir.is_some() && req.released {
             return Err(WorkspaceAppError::BadRequest(
                 "Choose a directory or the released source.".into(),
@@ -167,7 +236,7 @@ impl WorkspaceAppsRegistry {
                     result["version"] = json!(desc.plugin_version);
                 }
             }
-            return Ok(result);
+            return actor.admit(svc, || result);
         }
         let team_ids = scope::app_team_ids(svc, Some(&app), &app.scope)?;
         let identities = scope::capture_app_team_identities(svc, &team_ids)?;
@@ -200,6 +269,7 @@ impl WorkspaceAppsRegistry {
         } else {
             overrides.remove(&req.slug);
         }
+        before_commit();
         commit_source_map(
             self,
             svc,
@@ -207,6 +277,7 @@ impl WorkspaceAppsRegistry {
             &app,
             &team_ids,
             &identities,
+            actor,
             &original,
             &overrides,
         )?;
@@ -220,7 +291,8 @@ impl WorkspaceAppsRegistry {
             .map(|e| e.instance.app_id.clone())
             .collect::<Vec<_>>();
         self.fan_out_upgrade_instances(svc, &app, &dir, &ids, None)?;
-        Ok(source_status(&app, &overrides))
+        let result = source_status(&app, &overrides);
+        actor.admit(svc, || result)
     }
 }
 #[cfg(test)]
