@@ -247,7 +247,7 @@ it("offers sign-in at the center when signed out, without making an invitation",
   const root = createRoot(host); mounted.current = { root, host };
   await act(async () => root.render(<NeighborsView runtimeClient={runtime()} />));
   expect(hasButton("Add Neighbor")).toBe(false);
-  await act(async () => button("Sign in or create account").click());
+  await act(async () => button("Sign in").click());
   expect(account.signIn).toHaveBeenCalledTimes(1);
   expect(localFetch).not.toHaveBeenCalled();
 });
