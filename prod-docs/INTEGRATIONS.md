@@ -161,6 +161,8 @@ domios model-provider preset remove --name demo
 
 For a no-auth endpoint, omit `--secret` and stdin. For a keyed endpoint, pass `--secret` as a name and pipe the key from a secure source on stdin; the flag is never the value. Repeat `--model` for several models, or omit it to discover models through a connection test. Kinds are `openai-compatible` and `anthropic`. The key lives in the Domios secret store and is injected into the launch environment; OpenCode config contains only `{env:NAME}` references. Endpoint removal deletes only the Domios-owned entry and its owned secret; foreign entries and secrets are preserved.
 
+OpenCode custom models default to text input and output unless their model configuration explicitly declares other modalities. Existing explicit model capabilities and limits are preserved when an endpoint is updated; attaching an image does not establish vision support.
+
 Connection tests have a ten-second failure deadline and return models or typed `timeout`, `unauthorized`, `connection`, or `invalid_response` errors. Configuration and secret-store refusals are also typed; returned errors omit keys and remote response bodies.
 
 Presets map a name to a model, prompt and optional parameters (temperature 0–2, top-p 0–1, steps 1–10000). They are Domios-owned OpenCode agents; foreign agents cannot be overwritten or removed. Select a preset in New Session or with `agent spawn --preset`; conflicting model or agent launch arguments are refused. Recorded launch parameters preserve the preset on restart/resume. Provider and preset changes emit versioned catalogue events, so the picker and model chip refresh without a reload. OpenCode model variants appear as reasoning levels and travel with launch and live model switching; the chip identifies the live or restart/resume path.
@@ -210,4 +212,4 @@ This node fragment consumes a preceding `read` node's page text. Use the authori
   routes: {done: "@next", failed: "@stop"}
 ```
 
-<!-- revision: 22 -->
+<!-- revision: 23 -->
