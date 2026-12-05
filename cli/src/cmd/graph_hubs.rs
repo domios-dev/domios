@@ -42,7 +42,10 @@ fn hub_page(value: &serde_json::Value, page: usize) -> Result<serde_json::Value,
     let mut pages: Vec<Vec<serde_json::Value>> = vec![Vec::new()];
     let mut size = 0;
     for record in records {
-        let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?.len() + 1;
+        let bytes = serde_json::to_vec(&record)
+            .map_err(|e| e.to_string())?
+            .len()
+            + 1;
         if bytes > PAGE_BYTES {
             return Err("a hub report field exceeds the page size".to_string());
         }
@@ -83,16 +86,14 @@ pub fn run_hubs(
         limit,
         sample,
     };
-    print_or_exit(
-        open_readonly_conn(db_path).and_then(|conn| {
-            hubs_json(&conn, query)
-                .and_then(|value| match page {
-                    Some(index) => hub_page(&value, index),
-                    None => Ok(value),
-                })
-                .map_err(CliError::new)
-        }),
-    );
+    print_or_exit(open_readonly_conn(db_path).and_then(|conn| {
+        hubs_json(&conn, query)
+            .and_then(|value| match page {
+                Some(index) => hub_page(&value, index),
+                None => Ok(value),
+            })
+            .map_err(CliError::new)
+    }));
 }
 
 #[cfg(test)]

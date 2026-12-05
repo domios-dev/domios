@@ -2436,7 +2436,7 @@ function runtimeBinaryVersion(userAgent) {
 }
 function initializedResult(state) {
   const binaryVersion = typeof state.binaryVersion === "string" ? state.binaryVersion : void 0;
-  return { kind: "initialized", ...binaryVersion ? { binaryVersion } : {} };
+  return { kind: "initialized", sessionCapabilities: { compact: true }, ...binaryVersion ? { binaryVersion } : {} };
 }
 
 // plugins/provider-shared/outputLimit.ts

@@ -3,9 +3,13 @@ use serde_json::json;
 
 #[test]
 fn native_and_advertised_compaction_capabilities_round_trip_shared_wire_fixture() {
-    let fixture: serde_json::Value = serde_json::from_str(include_str!("../../js_runtime/parity_test/fixtures/runtime-session-capabilities.json")).unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../js_runtime/parity_test/fixtures/runtime-session-capabilities.json"
+    ))
+    .unwrap();
     for key in ["native", "advertised", "unsupported"] {
-        let capability: RuntimeSessionCapabilities = serde_json::from_value(fixture[key].clone()).unwrap();
+        let capability: RuntimeSessionCapabilities =
+            serde_json::from_value(fixture[key].clone()).unwrap();
         assert_eq!(capability.is_empty(), key == "unsupported");
         assert_eq!(serde_json::to_value(capability).unwrap(), fixture[key]);
     }

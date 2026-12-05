@@ -591,7 +591,8 @@ fn validate_runtime_result(
     if let RuntimeResult::Initialized {
         session_capabilities: Some(capabilities),
         ..
-    } = result {
+    } = result
+    {
         super::declarations::validate_session_capabilities(capabilities)?;
     }
     if let RuntimeResult::Initialized {

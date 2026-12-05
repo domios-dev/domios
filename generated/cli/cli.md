@@ -305,7 +305,7 @@ Run the manifest updater in a visible utility tab and report its result
 
 #### `domios agent compact`
 
-Compact agent context (sends /compact to Claude)
+Request the bound provider's native context compaction; unsupported sessions refuse
 
 - `--tab` — Tab ID (default: $CODETERM_TAB_ID; no focused-tab fallback)
 
@@ -3805,9 +3805,9 @@ Remove a task from the plan, or --all to reset generated tasks
 Show one task in the plan with full detail (body, criteria, test_plan, correctness, executor_role, sections)
 
 - `--all` — With --siblings, include done/cancelled tasks
-- `<plan_id>`
+- `<plan_id>` — Plan containing the task (first positional argument)
 - `--siblings` — List sibling tasks (open-only unless --all)
-- `<task_id>`
+- `<task_id>` — Task to inspect (second positional argument)
 
 #### `domios plan task split`
 
@@ -5085,7 +5085,7 @@ Share this tab's checklist with its parent; work may continue immediately
 
 Declare this tab's whole checklist: created on first write, then reconciled; locked items stay
 
-- `--from-pad` — JSON array of {content,status,activeForm?,id?,link?,reason?}; omit id for new items; id addresses existing items only. activeForm defaults to content
+- `--from-pad` — JSON array of {id?,content?,status,activeForm?,link?,reason?}; new items require content; id addresses existing items only
 
 #### `domios trace`
 

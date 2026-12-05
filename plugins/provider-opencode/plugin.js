@@ -2209,6 +2209,10 @@ function historyRows(thread, body, ordinal = 0) {
     const message = object2(raw), info = object2(message.info);
     if (info.sessionID !== thread || !text(info.id)) fail("binding_mismatch", "History includes a foreign session message");
     const parts = list(message.parts);
+    if (info.role === "assistant" && info.summary === true) {
+      rows.push({ id: `${info.id}:compaction`, seq: ordinal + rows.length + 1, type: "system", content: "", timelineMarker: { kind: "context_compaction" } });
+      continue;
+    }
     if (parts.length > 512) fail("size_limit", "OpenCode history part capacity exceeded");
     const projected = [];
     for (const part of parts) {
@@ -2600,6 +2604,11 @@ function v2History(raw, order = "desc") {
     const message = object2(entry), id = text(message.id), created = object2(message.time).created;
     if (!id) fail("invalid_schema", "OpenCode history message is missing its identity");
     const ts = typeof created === "number" ? created : void 0;
+    if (message.type === "compaction") {
+      if (message.status === "completed") rows.push({ id, seq: rows.length + 1, type: "system", content: "", timelineMarker: { kind: "context_compaction" }, ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {} });
+      else if (message.status === "failed") rows.push({ id, seq: rows.length + 1, type: "system", content: "Context compaction failed", systemSubtype: "api_error", ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {} });
+      continue;
+    }
     if (message.type === "user") {
       rows.push({ id, seq: rows.length + 1, type: "user", content: String(message.text ?? ""), ...ts !== void 0 ? { timestamp: new Date(ts).toISOString() } : {}, attachments: list(message.files).map((raw2, index) => {
         const file = object2(raw2);
@@ -2675,6 +2684,7 @@ function v2Plan(ctx, op) {
     case "answer":
       return v2Answer(ctx, op);
     case "control":
+      if (op.action === "compact") return request("v2.session.compact", { path: { sessionID: own(ctx, op.threadId) }, body: {} });
       if (op.action === "auth") return request("v2.provider.list", { query: { "location[directory]": ctx.cwd } }, { stage: "authProviders" });
       if (op.action === "login") return v2LoginPlan(ctx, op);
       fail("unsupported", `OpenCode runtime control ${op.action} is unsupported`);
@@ -2715,7 +2725,7 @@ function v2Response(ctx, op, state, reply) {
         return next("v2.integration.list", { query: { "location[directory]": ctx.cwd } }, { stage: "initializeIntegrations", version: state.version });
       }
       if (state.stage !== "initializeIntegrations") return refused("Unexpected OpenCode initialization response");
-      return { kind: "complete", result: { kind: "initialized", binaryVersion: String(state.version), agentName: "OpenCode", midTurnInput: false }, events: v2AuthEvents(ctx, body) };
+      return { kind: "complete", result: { kind: "initialized", binaryVersion: String(state.version), agentName: "OpenCode", midTurnInput: false, sessionCapabilities: { compact: true } }, events: v2AuthEvents(ctx, body) };
     case "openThread":
     case "resumeThread": {
       const setup = state.stage === "instructions" || state.stage === "model";
@@ -2777,6 +2787,7 @@ function v2Response(ctx, op, state, reply) {
     case "answer":
       return reply.value === null ? done() : refused("OpenCode did not acknowledge the prompt answer");
     case "control":
+      if (op.action === "compact") return data.type === "compaction" && data.sessionID === own(ctx, op.threadId) && text(data.id) ? done() : refused("OpenCode did not acknowledge the exact compaction request; do not replay");
       if (op.action === "auth") {
         if (state.stage === "authProviders") {
           v2Providers(ctx, body);
@@ -2850,6 +2861,26 @@ function v2Reduce(ctx, raw, frames) {
     state.seen = state.seen.slice(-512);
     const sequence = ctx.streamWindow?.frameSequences?.[index];
     const turn = state.turn ?? ctx.activeTurnId ?? witness(ctx, sequence)?.turnId;
+    if (type === "session.compaction.started") {
+      state.compacting = true;
+      state.compactionId = text(data.inputID) ?? id.replace(/^evt_/, "msg_");
+      events.push({ kind: "turnState", threadId: ctx.threadId, state: "working", detail: "compacting" });
+      continue;
+    }
+    if (type === "session.compaction.ended") {
+      state.compacting = false;
+      events.push(
+        { kind: "chatItem", threadId: ctx.threadId, item: { id: state.compactionId ?? id, seq: ++state.seq, type: "system", content: "", timelineMarker: { kind: "context_compaction" } } },
+        { kind: "turnState", threadId: ctx.threadId, state: "idle" }
+      );
+      delete state.compactionId;
+      continue;
+    }
+    if (type === "session.compaction.failed") {
+      state.compacting = false;
+      events.push({ kind: "turnState", threadId: ctx.threadId, state: "idle", detail: "failed" });
+      continue;
+    }
     if (frame.kind === "request") {
       const prompt2 = v2Prompt(ctx, frame);
       if (prompt2) {
@@ -2863,6 +2894,7 @@ function v2Reduce(ctx, raw, frames) {
       continue;
     }
     if (type === "session.execution.started") {
+      if (state.compacting) continue;
       if (turn && !state.completed.includes(turn)) {
         state.turn = turn;
         events.push({ kind: "turnState", threadId: ctx.threadId, turnId: turn, state: "working" });
@@ -2870,6 +2902,7 @@ function v2Reduce(ctx, raw, frames) {
       continue;
     }
     if (["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.error"].includes(type)) {
+      if (state.compacting && type === "session.execution.succeeded") continue;
       if (!turn || !state.completed.includes(turn)) {
         if (turn) state.completed.push(turn);
         state.pendingPrompts = [];
@@ -3022,6 +3055,15 @@ function completeTurn(state, turn) {
   state.completed = state.completed.slice(-256);
   delete state.turn;
 }
+function finishCompaction(state, events) {
+  const id = state.compactionId;
+  if (!state.compactionCompletionPending || !id || state.parts[id]) return;
+  state.compactionCompletionPending = false;
+  const seq = ++state.seq;
+  state.parts[id] = { seq, bytes: 0 };
+  bounded2(state.parts, 512);
+  events.push({ kind: "chatItem", threadId: state.thread, item: { id, seq, type: "system", content: "", timelineMarker: { kind: "context_compaction" } } });
+}
 function evidence(ctx, state, part, sequence, events) {
   const messageId = text(part.messageID), planned = binding(ctx).sends.find((send) => send.messageId === messageId);
   if (!planned || state.evidenced.includes(planned.sendId)) return;
@@ -3057,6 +3099,14 @@ function runtimeReduce(ctx, raw, frames) {
     const frame = frames[index], event = object2(frame.params);
     if (ownSession(event) !== ctx.threadId) continue;
     const params = object2(event.properties), type = event.type;
+    if (type === "session.compacted") {
+      if (state.compactionCompletionPending || state.compactionId && state.parts[state.compactionId]) continue;
+      state.compactionCompletionPending = true;
+      finishCompaction(state, events);
+      state.compacting = false;
+      events.push({ kind: "turnState", threadId: ctx.threadId, state: "idle" });
+      continue;
+    }
     if (frame.kind === "request") {
       const prompt2 = requestPrompt(ctx, frame);
       const turn = state.turn ?? ctx.activeTurnId;
@@ -3066,9 +3116,13 @@ function runtimeReduce(ctx, raw, frames) {
     if (type === "message.updated") {
       const info = object2(params.info), id = text(info.id);
       if (!id || info.role !== "user" && info.role !== "assistant") continue;
-      state.messages[id] = { id, role: info.role, ...info.time ? { time: info.time } : {}, ...text(info.parentID) ? { parentID: info.parentID } : {} };
+      state.messages[id] = { id, role: info.role, ...info.summary === true ? { summary: true } : {}, ...info.time ? { time: info.time } : {}, ...text(info.parentID) ? { parentID: info.parentID } : {} };
       bounded2(state.messages, 128);
       if (info.role === "assistant") {
+        if (info.summary === true && !state.parts[`${id}:compaction`]) {
+          state.compactionId = `${id}:compaction`;
+          finishCompaction(state, events);
+        }
         const tokens = object2(info.tokens), cache = object2(tokens.cache), completed = count(object2(info.time).completed), usage = completed === void 0 ? null : parseUsageRecord(info, Math.floor(completed / 1e3));
         if (completed !== void 0 && !state.usage.includes(id) && usage?.kind === "response") {
           state.usage.push(id);
@@ -3089,7 +3143,16 @@ function runtimeReduce(ctx, raw, frames) {
     }
     if (type === "message.part.updated") {
       const part = object2(params.part), id = text(part.id), info = state.messages[String(part.messageID)];
+      if (part.type === "compaction" && id && !state.parts[id]) {
+        state.parts[id] = { seq: ++state.seq, bytes: 0 };
+        state.compacting = true;
+        state.compactionCompletionPending = false;
+        delete state.compactionId;
+        events.push({ kind: "turnState", threadId: ctx.threadId, state: "working", detail: "compacting" });
+        continue;
+      }
       if (!id || !info) continue;
+      if (info.summary === true) continue;
       if (info.role === "user") {
         evidence(ctx, state, part, ctx.streamWindow?.frameSequences?.[index], events);
         if (!binding(ctx).sends.some((send) => send.messageId === part.messageID) && part.type === "text" && typeof part.text === "string" && part.synthetic !== true)
@@ -3117,6 +3180,7 @@ function runtimeReduce(ctx, raw, frames) {
       continue;
     }
     if (type === "session.status" || type === "session.idle") {
+      if (state.compacting) continue;
       const status = type === "session.idle" ? "idle" : object2(params.status).type;
       const turn = currentTurn(ctx, state, index);
       if (status === "busy" || status === "retry") {
@@ -3198,6 +3262,12 @@ function runtimePlan(ctx, op) {
     case "answer":
       return answerPlan(ctx, op);
     case "control": {
+      if (op.action === "compact") {
+        const threadId = own(ctx, op.threadId);
+        const model = modelParts(ctx.settings.model ?? state.settings.model);
+        if (!model) fail("unsupported", "OpenCode compaction requires the session's qualified model");
+        return request("session.summarize", { path: { sessionID: threadId }, body: { ...model, auto: false } });
+      }
       if (op.action === "auth") return request("provider.list", providerListParams, { stage: "authProviders" });
       if (op.action === "login") return loginPlan(ctx, op);
       fail("unsupported", `OpenCode runtime control ${op.action} is unsupported`);
@@ -3244,7 +3314,7 @@ function runtimeResponse(ctx, op, raw, reply) {
       if (state.stage === "initializeProviders") return next("provider.auth", {}, { stage: "initializeMethods", version: state.version, providers: providerSummary(body) });
       if (state.stage !== "initializeMethods") return refused("Unexpected initialization response");
       binding(ctx).methods = methods(ctx, state.providers, body);
-      return { kind: "complete", result: { kind: "initialized", binaryVersion: String(state.version), agentName: "OpenCode", midTurnInput: false }, events: authEvents(ctx, state.providers, body) };
+      return { kind: "complete", result: { kind: "initialized", binaryVersion: String(state.version), agentName: "OpenCode", midTurnInput: false, sessionCapabilities: { compact: true } }, events: authEvents(ctx, state.providers, body) };
     }
     case "openThread":
     case "resumeThread": {
@@ -3268,6 +3338,7 @@ function runtimeResponse(ctx, op, raw, reply) {
     case "answer":
       return done();
     case "control": {
+      if (op.action === "compact") return body === true ? done() : refused("OpenCode did not acknowledge the compaction request; do not replay");
       if (op.action === "login") return loginResponse(ctx, op, state, body);
       if (op.action === "auth") {
         if (state.stage === "authProviders") return next("provider.auth", {}, { stage: "authMethods", providers: providerSummary(body) });

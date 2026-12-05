@@ -1081,7 +1081,7 @@
         },
         {
           "name": "compact",
-          "about": "Compact agent context (sends /compact to Claude)",
+          "about": "Request the bound provider's native context compaction; unsupported sessions refuse",
           "aliases": [],
           "args": [
             {
@@ -17869,7 +17869,7 @@
                   "value_name": "PLAN_ID",
                   "possible_values": [],
                   "default": null,
-                  "help": null,
+                  "help": "Plan containing the task (first positional argument)",
                   "aliases": []
                 },
                 {
@@ -17889,7 +17889,7 @@
                   "value_name": "TASK_ID",
                   "possible_values": [],
                   "default": null,
-                  "help": null,
+                  "help": "Task to inspect (second positional argument)",
                   "aliases": []
                 }
               ],
@@ -23714,7 +23714,7 @@
               "value_name": "PATH",
               "possible_values": [],
               "default": null,
-              "help": "JSON array of {content,status,activeForm?,id?,link?,reason?}; omit id for new items; id addresses existing items only. activeForm defaults to content",
+              "help": "JSON array of {id?,content?,status,activeForm?,link?,reason?}; new items require content; id addresses existing items only",
               "aliases": []
             }
           ],

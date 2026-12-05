@@ -24,7 +24,8 @@ pub enum Action {
 
 pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Result<Value, String> {
     svc.require_managed_send_allowed(tab, None)?;
-    uuid::Uuid::parse_str(&request.operation_id).map_err(|_| "Compaction requires an operation UUID")?;
+    uuid::Uuid::parse_str(&request.operation_id)
+        .map_err(|_| "Compaction requires an operation UUID")?;
     let backing = {
         let mux = svc.mux.read();
         let target = mux.get_tab(tab).ok_or("Tab unavailable")?;
@@ -50,8 +51,13 @@ pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Resul
         .map_err(|_| "Runtime operation already in progress")?;
     engine::validate_binding(svc, &session).map_err(|error| error.to_string())?;
     let context = session.context.lock().clone();
-    if !session.thread_loaded.load(std::sync::atomic::Ordering::Acquire)
-        || !matches!(session.state.lock().phase, super::model::RuntimePhase::Ready)
+    if !session
+        .thread_loaded
+        .load(std::sync::atomic::Ordering::Acquire)
+        || !matches!(
+            session.state.lock().phase,
+            super::model::RuntimePhase::Ready
+        )
     {
         return Err("Runtime session is not ready for compaction".into());
     }
@@ -77,7 +83,11 @@ pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Resul
     if !supported {
         return Err("Native context compaction is unsupported by this runtime".into());
     }
-    let process = session.process.lock().clone().ok_or("Runtime unavailable")?;
+    let process = session
+        .process
+        .lock()
+        .clone()
+        .ok_or("Runtime unavailable")?;
     session
         .compaction
         .lock()

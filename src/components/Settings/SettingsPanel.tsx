@@ -41,7 +41,7 @@ import { appearanceError, switchAppearanceTheme } from "../../lib/appearanceClie
 import { presetThemeName } from "../../lib/machineIdentity";
 import { MachineAppearanceContext } from "../../lib/useMachineAppearance";
 import { AccountTab } from "./AccountTab";
-import { NetworkTab as MeshSettings } from "../MeshPanel/NetworkTab";
+import { MeshSettings } from "./MeshSettings";
 import { AnalyticsToggle } from "./AnalyticsToggle";
 import { SecretsTab } from "./SecretsTab";
 import { LogsTab } from "./LogsTab";

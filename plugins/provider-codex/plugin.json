@@ -1,7 +1,7 @@
 {
   "id": "codex",
-  "version": "1.14.87",
-  "minCodeterm": "1.23.3",
+  "version": "1.14.88",
+  "minCodeterm": "1.24.0",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [

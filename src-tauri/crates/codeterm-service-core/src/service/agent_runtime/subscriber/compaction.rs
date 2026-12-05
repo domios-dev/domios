@@ -21,7 +21,9 @@ impl CompactionState {
             self.requests.clear();
         }
         if self.requests.contains(id) {
-            return Err("Compaction already requested; do not replay uncertain acknowledgements".into());
+            return Err(
+                "Compaction already requested; do not replay uncertain acknowledgements".into(),
+            );
         }
         if self.requests.len() >= 128 {
             return Err("Compaction request capacity reached for this runtime epoch".into());
@@ -82,11 +84,18 @@ pub(super) fn schedule(
 ) -> Option<crate::async_runtime::JoinHandle<()>> {
     let expected = session.context.lock().clone();
     let restoration = RuntimeOperation::Control {
-        thread_id: expected.thread_id.clone(), action: "restoreContext".into(), value: Value::Null,
+        thread_id: expected.thread_id.clone(),
+        action: "restoreContext".into(),
+        value: Value::Null,
     };
-    let supports_restoration = session.adapter.lock().as_ref()
+    let supports_restoration = session
+        .adapter
+        .lock()
+        .as_ref()
         .and_then(|adapter| adapter.agent_runtime())
-        .is_some_and(|capability| super::super::model::permits(&capability, &restoration, "thread/inject_items"));
+        .is_some_and(|capability| {
+            super::super::model::permits(&capability, &restoration, "thread/inject_items")
+        });
     if !supports_restoration {
         return None;
     }

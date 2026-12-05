@@ -70,11 +70,17 @@ pub(super) fn validate_settings(settings: &RuntimeSettings) -> Result<(), Runtim
 pub(super) fn validate_session_capabilities(
     capabilities: &RuntimeSessionCapabilities,
 ) -> Result<(), RuntimeFailure> {
-    if capabilities.compact_command.as_ref().is_some_and(|command| {
-        !text(command)
-            || command.len() > 128
-            || command.chars().any(|character| character.is_whitespace() || character == '/')
-    }) {
+    if capabilities
+        .compact_command
+        .as_ref()
+        .is_some_and(|command| {
+            !text(command)
+                || command.len() > 128
+                || command
+                    .chars()
+                    .any(|character| character.is_whitespace() || character == '/')
+        })
+    {
         return Err(invalid());
     }
     Ok(())
