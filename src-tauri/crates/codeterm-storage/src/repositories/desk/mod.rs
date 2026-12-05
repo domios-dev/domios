@@ -2,6 +2,7 @@
 
 mod mutations;
 mod queries;
+mod reap_fence;
 mod records;
 mod startup_reservation;
 

@@ -13,6 +13,7 @@ mod blueprint_v2;
 mod desk;
 mod sentinel;
 mod tab_todo;
+mod team_reap_fence;
 mod team_startup;
 mod upgrade;
 
@@ -63,6 +64,7 @@ const MIGRATIONS: &[&str] = &[
     desk::PROMPT_SCHEMA,
     desk::WORKSPACE_APPS_SCHEMA,
     team_startup::SCHEMA,
+    team_reap_fence::SCHEMA,
 ];
 pub(crate) const SCHEMA_VERSION: i32 = MIGRATIONS.len() as i32;
 

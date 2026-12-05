@@ -9,6 +9,8 @@ use std::time::Duration;
 mod neighbor_authority;
 #[path = "tests/ordered_rows.rs"]
 mod ordered_rows;
+#[path = "tests/reap_fence.rs"]
+mod reap_fence;
 #[path = "tests/startup_reservation.rs"]
 mod startup_reservation;
 

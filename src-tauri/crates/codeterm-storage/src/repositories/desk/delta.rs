@@ -1,7 +1,7 @@
 use super::super::records::{
     DeskAgentSessionIdentity, DeskSnapshot, DeskTab, DeskTeam, DeskWorkspace,
 };
-use super::super::{queries, retain_orphan_teams, DeskRepository};
+use super::super::{queries, reap_fence, retain_orphan_teams, DeskRepository};
 use super::super::{startup_reservation, DeskStartupReservation, DeskTeamLifecycle};
 use super::{
     insert_identity, insert_layout, insert_tab, insert_team, insert_workspace,
@@ -207,6 +207,7 @@ fn apply_delta(
     )?;
     let target = submitted.target(&current.snapshot, reduce)?;
     validate_references(&target)?;
+    reap_fence::reject_fenced_references(cx.conn, &target)?;
     if let Some(reservation) = reservation.as_ref() {
         if current
             .snapshot
