@@ -809,3 +809,8 @@
   /* The hover layer must keep the group wash, not paint over it. */
   --team-hover: color-mix(in srgb, var(--ct-accent) 7%, var(--team-surface, var(--ct-bg)));
 }
+/* A General tile whose list is open reads as selected, like a pressed filter. */
+.sidebar-general-tile[aria-expanded="true"] {
+  color: var(--ct-fg);
+  background: color-mix(in srgb, var(--ct-accent) 14%, transparent);
+}
