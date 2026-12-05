@@ -540,6 +540,8 @@ impl WorkspaceAppsRegistry {
             effective_scope,
             req.workspace_id.as_deref(),
         )?;
+        let team_ids = scope::app_team_ids(svc, None, &target.scope)?;
+        let identities = scope::capture_app_team_identities(svc, &team_ids)?;
 
         let reasons = consent_reasons_for_package(&pkg);
         let identity = consent_identity(&pkg);
@@ -673,15 +675,53 @@ impl WorkspaceAppsRegistry {
         };
         store::write_manifest(&staging_root, &saved_app)?;
 
-        if saved_dir.exists() {
-            return Err(WorkspaceAppError::BadRequest(format!(
-                "Cannot import into slug '{effective_slug}': target directory already exists"
-            )));
-        }
-
-        fs::rename(&staging_dir, &saved_dir).map_err(|error| {
-            WorkspaceAppError::Internal(format!("commit imported app directory: {error}"))
-        })?;
+        scope::with_app_lifecycle_commit(
+            svc,
+            &identities,
+            caller_tab_id,
+            Some(&target.scope),
+            || {
+                let current_paths = super::super::paths::AppsPaths::from_service(svc);
+                if !super::super::paths::paths_equal(current_paths.root(), data_dir) {
+                    return Err(WorkspaceAppError::Forbidden("Apps root changed".into()));
+                }
+                let current_target = scope::resolve_open_target(
+                    svc,
+                    caller_tab_id,
+                    Some(target.scope.clone()),
+                    req.workspace_id.as_deref(),
+                )?;
+                if current_target.scope != target.scope
+                    || current_target.workspace_id != target.workspace_id
+                    || scope::app_team_ids(svc, None, &target.scope)? != team_ids
+                {
+                    return Err(WorkspaceAppError::Forbidden("App target changed".into()));
+                }
+                let current_slug =
+                    resolve_import_slug(svc, &pkg.manifest.slug, req.slug.as_deref())?;
+                if current_slug != (effective_slug.clone(), slug_disambiguated) {
+                    return Err(WorkspaceAppError::Forbidden(
+                        "App slug availability changed".into(),
+                    ));
+                }
+                match fs::symlink_metadata(&saved_dir) {
+                    Ok(_) => {
+                        return Err(WorkspaceAppError::BadRequest(format!(
+                    "Cannot import into slug '{effective_slug}': target directory already exists"
+                )))
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(WorkspaceAppError::Internal(format!(
+                            "inspect import target: {error}"
+                        )))
+                    }
+                }
+                fs::rename(&staging_dir, &saved_dir).map_err(|error| {
+                    WorkspaceAppError::Internal(format!("commit imported app directory: {error}"))
+                })
+            },
+        )?;
         staging_guard.disarm();
 
         emit_apps_changed(svc, &target.workspace_id);

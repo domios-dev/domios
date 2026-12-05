@@ -23,6 +23,43 @@ fn abs(rel: &str) -> PathBuf {
 }
 
 #[test]
+fn staged_root_cutover_refuses_an_intervening_app_admission() {
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let svc = &fixture.service;
+    let epoch = svc.with_app_root_write(|write| write.epoch()).unwrap();
+    svc.with_app_root_read(|| ()).unwrap();
+    let mut switched = false;
+    let result = super::with_valid_root_cutover(svc, &epoch, || {
+        switched = true;
+        Ok(())
+    });
+    assert!(matches!(
+        result,
+        Err(AppsRootMoveError::VerificationFailed(_))
+    ));
+    assert!(!switched);
+}
+
+#[test]
+fn root_snapshot_excludes_staged_forks() {
+    let data = tempfile::tempdir().unwrap();
+    let root = data.path().join("apps");
+    fs::create_dir_all(root.join("saved")).unwrap();
+    fs::create_dir_all(root.join(".tmp-fork-copy")).unwrap();
+    fs::write(root.join("saved").join("file"), "saved").unwrap();
+    fs::write(root.join(".tmp-fork-copy").join("file"), "staged").unwrap();
+    let (files, _, _, _) = super::fs_ops::collect_source_snapshot(data.path()).unwrap();
+    assert_eq!(files.len(), 1);
+}
+
+#[test]
+fn root_snapshot_rejects_an_unreadable_managed_root() {
+    let data = tempfile::tempdir().unwrap();
+    fs::write(data.path().join("apps"), "not a directory").unwrap();
+    assert!(super::fs_ops::collect_source_snapshot(data.path()).is_err());
+}
+
+#[test]
 fn parse_and_validate_target_path_accepts_absolute_tilde_and_default() {
     let home = abs("home/owner");
     let default_root = abs("home/owner/.domios");

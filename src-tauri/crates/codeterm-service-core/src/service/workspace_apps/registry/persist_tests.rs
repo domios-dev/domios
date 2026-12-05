@@ -56,6 +56,171 @@ fn rebuild_mux_from_snapshot(mux: &MultiplexerState) -> MultiplexerState {
 }
 
 #[test]
+fn staged_team_bundle_refuses_removed_team_and_keeps_app_data() {
+    let (mux, _, _, team_id) = mux_with_tab_and_team(None);
+    let fixture = ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let paths = crate::service::workspace_apps::paths::AppsPaths::from_service(svc);
+    let data = paths.apps_data_root().join("team-board");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("keep.txt"), "preserve").unwrap();
+    let spec = TeamBundledAppSpec {
+        slug: "team-board".into(),
+        title: "Team Board".into(),
+        description: "Team board".into(),
+        icon: "layout".into(),
+        dir: "apps/team-board".into(),
+        entry: "index.html".into(),
+        auto_open: false,
+        open_handles: vec![],
+        opens: vec![],
+        when: vec![],
+        cli: None,
+        skill: None,
+        backend: None,
+        setup: None,
+    };
+    let files = vec![("index.html".to_string(), b"<h1>Board</h1>".to_vec())];
+    let result = svc.workspace_apps().register_team_bundled_app_with_hook(
+        svc,
+        &team_id,
+        &spec,
+        &files,
+        || {
+            svc.with_app_root_read(|| {
+                svc.with_team_lifecycle_admission(&[&team_id], || {
+                    assert!(svc.mux.write().remove_team(&team_id).is_some());
+                })
+                .unwrap()
+            })
+            .unwrap();
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(crate::service::workspace_apps::types::WorkspaceAppError::NotFound(_))
+    ));
+    assert!(!paths.saved_app_dir("team-board").unwrap().exists());
+    assert_eq!(
+        fs::read_to_string(data.join("keep.txt")).unwrap(),
+        "preserve"
+    );
+}
+
+#[test]
+fn lifecycle_persisted_inventory_rejects_unavailable_and_corrupt_rows() {
+    let unavailable = ServiceFixture::new(MultiplexerState::empty());
+    assert!(unavailable
+        .service
+        .workspace_apps()
+        .inventory_persisted_app_scopes(&unavailable.service)
+        .is_err());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    fs::create_dir_all(data_dir.join("apps")).unwrap();
+    fs::create_dir_all(data_dir.join("workspaces")).unwrap();
+    let (mux, ws_id, tab_id, team_id) = mux_with_tab_and_team(None);
+    let (fixture, storage) =
+        open_fixture_with_storage(mux, &data_dir, &tmp.path().join("storage-root"));
+    let scope = AppScope::Team {
+        team_id: team_id.clone(),
+    };
+    let apps = fixture.service.workspace_apps();
+    assert!(!apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .unwrap());
+    crate::service::workspace_apps::scope_visibility::add_scope_for_slug(
+        &data_dir,
+        "canvas",
+        scope.clone(),
+    )
+    .unwrap();
+    assert!(apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .unwrap());
+    crate::service::workspace_apps::scope_visibility::remove_scope_for_slug(
+        &data_dir, "canvas", &scope,
+    )
+    .unwrap();
+    assert!(!apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .unwrap());
+    let mut row = DeskWorkspaceApp {
+        app_id: "app_inventory".into(),
+        slug: None,
+        workspace_id: ws_id,
+        scope_json: serde_json::to_string(&scope).unwrap(),
+        bundled_by_team: Some(team_id.clone()),
+        bundled_by_plugin: None,
+        bundled_by_plugin_name: None,
+        title: "App".into(),
+        description: "App".into(),
+        icon: "box".into(),
+        open_handles_json: "[]".into(),
+        saved: false,
+        source_json: serde_json::to_string(&WorkspaceAppSource::Backend).unwrap(),
+        backend_spec_json: None,
+        backend_base_dir: None,
+        controller_tab_id: None,
+        controller_tab_title: None,
+        revision: 1,
+        state_json: None,
+        created_at: 1,
+    };
+    storage
+        .desk()
+        .upsert_workspace_app(row.clone())
+        .wait(DEADLINE)
+        .unwrap();
+    assert_eq!(
+        apps.inventory_persisted_app_scopes(&fixture.service)
+            .unwrap(),
+        vec![super::AppAssociationEvidence {
+            scope,
+            bundled_by_team: Some(team_id.clone()),
+            controller_tab_id: None,
+        }]
+    );
+    assert!(apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .unwrap());
+    row.scope_json = serde_json::to_string(&AppScope::General).unwrap();
+    row.bundled_by_team = None;
+    row.controller_tab_id = Some(tab_id);
+    storage
+        .desk()
+        .upsert_workspace_app(row.clone())
+        .wait(DEADLINE)
+        .unwrap();
+    assert!(apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .unwrap());
+    row.controller_tab_id = Some("missing_tab".into());
+    storage
+        .desk()
+        .upsert_workspace_app(row.clone())
+        .wait(DEADLINE)
+        .unwrap();
+    assert!(apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .is_err());
+    row.scope_json = "invalid".into();
+    storage
+        .desk()
+        .upsert_workspace_app(row)
+        .wait(DEADLINE)
+        .unwrap();
+    assert!(apps
+        .inventory_persisted_app_scopes(&fixture.service)
+        .is_err());
+    assert!(apps
+        .team_has_app_associations(&fixture.service, &team_id)
+        .is_err());
+    storage.shutdown().wait(DEADLINE).unwrap();
+}
+
+#[test]
 fn persist_and_restore_preserves_app_id_scope_controller_revision_state_and_is_idempotent() {
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = tmp.path().join("data");
@@ -163,7 +328,7 @@ fn persist_and_restore_preserves_app_id_scope_controller_revision_state_and_is_i
 }
 
 #[test]
-fn restore_drops_missing_dir_and_unrestored_controller_tab_rows() {
+fn restore_retains_missing_dir_and_unrestored_controller_tab_rows() {
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = tmp.path().join("data");
     let storage_root = tmp.path().join("storage-root");
@@ -238,12 +403,8 @@ fn restore_drops_missing_dir_and_unrestored_controller_tab_rows() {
         .wait(DEADLINE)
         .unwrap()
         .value;
-    assert!(
-        rows.is_empty(),
-        "expected both {} and {} to be dropped from state.db, found {rows:?}",
-        missing_dir_app.app_id,
-        tab_scoped_app.app_id
-    );
+    assert!(rows.iter().any(|row| row.app_id == missing_dir_app.app_id));
+    assert!(rows.iter().any(|row| row.app_id == tab_scoped_app.app_id));
     restored_storage.shutdown().wait(DEADLINE).unwrap();
 }
 
@@ -631,10 +792,6 @@ fn restore_deduplicates_persisted_live_transcript_singletons() {
     assert_eq!(active[0].app_id, "app_lt_new");
     assert_eq!(active[0].controller_tab_id.as_deref(), Some(tab_b.as_str()));
 
-    // Wait briefly for the async delete of the duplicate row to flush.
-    fixture.service.rt.block_on(async {
-        tokio::task::yield_now().await;
-    });
     storage.desk().flush().wait(DEADLINE).unwrap();
     let persisted = storage
         .desk()
@@ -642,8 +799,8 @@ fn restore_deduplicates_persisted_live_transcript_singletons() {
         .wait(DEADLINE)
         .unwrap()
         .value;
-    assert_eq!(persisted.len(), 1);
-    assert_eq!(persisted[0].app_id, "app_lt_new");
+    assert_eq!(persisted.len(), 2);
+    assert!(persisted.iter().any(|row| row.app_id == "app_lt_new"));
     storage.shutdown().wait(DEADLINE).unwrap();
 }
 

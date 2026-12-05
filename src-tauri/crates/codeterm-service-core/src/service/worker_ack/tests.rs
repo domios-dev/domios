@@ -753,14 +753,15 @@ fn a_retired_lease_cannot_be_reaped_from_a_stale_candidate() {
         mux.lock().get_team(&team_id).is_some(),
         "the Team the acknowledgement made normal survives the sweep"
     );
+    assert!(registry.active_startup_leases().is_empty());
     assert_eq!(
         crate::service::startup_lease::reap_owned_forming_team(
             &mut mux.lock(),
             &stale_candidates[0].team_id,
             &stale_candidates[0].member_tab_ids,
         ),
-        crate::service::startup_lease::TeamReapOutcome::Reaped,
-        "the stale candidate still satisfies forming+empty: only the live record saves the Team"
+        crate::service::startup_lease::TeamReapOutcome::StoresUnverified,
+        "a stale candidate cannot prove the other stores are empty"
     );
 }
 
