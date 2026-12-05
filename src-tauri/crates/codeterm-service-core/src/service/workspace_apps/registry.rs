@@ -50,6 +50,7 @@ pub(super) struct RegistryInner {
 pub struct WorkspaceAppsRegistry {
     pub(super) inner: Arc<Mutex<RegistryInner>>,
     launch_lock: Mutex<()>,
+    pub(super) reload_lock: Mutex<()>,
     ended_tab_scopes: Mutex<Vec<String>>,
     server: Mutex<Option<AppServerHandle>>,
     mesh: MeshStateSlot,
@@ -1025,20 +1026,15 @@ impl WorkspaceAppsRegistry {
             }
         };
 
-        let (managed_backend, backend_base_dir) = if let Some(spec) = backend_spec.as_ref() {
-            let (b, base) = start_backend_for_app(
-                spec,
+        let (managed_backend, backend_base_dir, backend_runtime) =
+            super::node_runtime::launch_backend(
+                backend_spec.as_ref(),
+                &source,
                 &app_id,
-                Some(&saved.slug),
-                app_dir_opt.as_deref(),
-                None,
+                &saved.slug,
+                app_dir_opt,
                 apps_paths.root(),
             )?;
-            (Some(b), Some(base))
-        } else {
-            (None, app_dir_opt)
-        };
-        let backend_runtime = managed_backend.as_ref().map(|b| b.runtime_info());
 
         let instance = ActiveAppInstance {
             app_id: app_id.clone(),

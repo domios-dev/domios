@@ -173,6 +173,7 @@ fn topic_scope(event: &SystemEvent) -> Option<PeerScope<'_>> {
             if matches!(
                 event_type.as_str(),
                 "workspace-apps-changed"
+                    | "app-runtime-install"
                     | "workspace-app-updated"
                     | "workspace-app-message"
                     | "workspace-app-placement"
@@ -227,6 +228,29 @@ pub(super) fn peer_rail_frame(event: &SystemEvent) -> Option<(&'static str, serd
                     "machine": data.get("machine").and_then(serde_json::Value::as_str).unwrap_or(""),
                     "proposal": data.get("proposal").and_then(serde_json::Value::as_str),
                     "undo": data.get("undo").and_then(serde_json::Value::as_bool).unwrap_or(false),
+                }),
+            ))
+        }
+        SystemEvent::Generic { event_type, data } if event_type == "app-runtime-install" => {
+            let operation_id = data.get("operation_id")?.as_str()?;
+            let phase = data.get("phase")?.as_str()?;
+            if data.get("runtime")?.as_str()? != "node"
+                || !matches!(
+                    phase,
+                    "downloading" | "installing" | "verifying" | "completed" | "failed"
+                )
+            {
+                return None;
+            }
+            Some((
+                "app-runtime-install",
+                serde_json::json!({
+                    "operation_id": operation_id,
+                    "runtime": "node",
+                    "phase": phase,
+                    "tab_id": data.get("tab_id").and_then(serde_json::Value::as_str),
+                    "error": data.get("error").and_then(serde_json::Value::as_str),
+                    "version": data.get("version").and_then(serde_json::Value::as_str),
                 }),
             ))
         }
