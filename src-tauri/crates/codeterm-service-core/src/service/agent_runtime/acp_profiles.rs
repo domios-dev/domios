@@ -441,18 +441,39 @@ fn install_registry(
     profile.limits_source = limits;
     checked_limits_source(&profile)?;
     validate(svc, id, &profile)?;
-    crate::async_runtime::block_on(installer::install(
-        &installer::profile_root(PROVIDER)?,
-        id,
-        &profile,
-        true,
-    ))?;
-    let cache_dir = owner_profiles::icon_cache_dir(PROVIDER)?;
-    finalize_registry_install(svc, id, profile, |url| {
-        crate::async_runtime::block_on(codeterm_plugin::plugin_icon::registry::resolve(
-            cache_dir, url,
-        ))
-    })
+    let root = installer::profile_root(PROVIDER)?;
+    let binary = profile
+        .install
+        .as_ref()
+        .is_some_and(|spec| spec.distribution.as_deref() == Some("binary"));
+    let previous = if binary {
+        installer::snapshot_receipt(&root, id)?
+    } else {
+        None
+    };
+    let installed = crate::async_runtime::block_on(installer::install(&root, id, &profile, true))?;
+    let result = (|| {
+        let cache_dir = owner_profiles::icon_cache_dir(PROVIDER)?;
+        finalize_registry_install(svc, id, profile.clone(), |url| {
+            crate::async_runtime::block_on(codeterm_plugin::plugin_icon::registry::resolve(
+                cache_dir, url,
+            ))
+        })
+    })();
+    match result {
+        Err(error) if binary => {
+            installer::rollback_binary_receipt(
+                &root,
+                id,
+                &profile,
+                &installed,
+                previous.as_deref(),
+            )
+            .map_err(|rollback| format!("{error}; rollback failed: {rollback}"))?;
+            Err(error)
+        }
+        other => other,
+    }
 }
 
 pub fn begin_registry_install(

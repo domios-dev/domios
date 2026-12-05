@@ -238,6 +238,76 @@ fn write_receipt(root: &Path, receipt: &InstallReceipt) -> Result<(), String> {
     crate::provider::invalidate_profile_readiness(root);
     Ok(())
 }
+pub(super) fn snapshot_receipt(root: &Path, id: &str) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    let path = receipt_path(root, id)?;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("Install receipt unavailable".into()),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_RECEIPT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Install receipt unavailable")?;
+    if bytes.len() as u64 > MAX_RECEIPT_BYTES {
+        return Err("Oversized install receipt".into());
+    }
+    Ok(Some(bytes))
+}
+
+pub(super) fn rollback_binary_receipt(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+    installed: &InstallReceipt,
+    previous: Option<&[u8]>,
+) -> Result<(), String> {
+    let executable = profile
+        .install
+        .as_ref()
+        .and_then(|spec| spec.executable.as_deref())
+        .ok_or("Invalid executable path")?
+        .trim_start_matches("./");
+    let mut tree = Path::new(&installed.command.binary);
+    if !tree.ends_with(executable) {
+        return Err("Invalid installed binary path".into());
+    }
+    for _ in Path::new(executable).components() {
+        tree = tree.parent().ok_or("Invalid installed binary path")?;
+    }
+    let stage = tree.parent().ok_or("Invalid installed tree")?;
+    let profile_dir = root
+        .join(id)
+        .canonicalize()
+        .map_err(|_| "Installed profile unavailable")?;
+    if tree.file_name().is_none_or(|name| name != "tree")
+        || stage.parent() != Some(profile_dir.as_path())
+        || std::fs::symlink_metadata(stage)
+            .map_err(|_| "Installed tree unavailable")?
+            .file_type()
+            .is_symlink()
+    {
+        return Err("Invalid installed tree".into());
+    }
+    let path = receipt_path(root, id)?;
+    let expected = serde_json::to_vec(installed).map_err(|_| "Invalid install receipt")?;
+    let _writes = RECEIPT_WRITES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if snapshot_receipt(root, id)?.as_deref() != Some(expected.as_slice()) {
+        return Err("Install receipt changed during rollback".into());
+    }
+    match previous {
+        Some(bytes) => codeterm_util::atomic_write::write_atomic(&path, bytes)
+            .map_err(|_| "Previous install receipt could not be restored")?,
+        None => remove_file_if_present(&path)?,
+    }
+    std::fs::remove_dir_all(stage).map_err(|_| "Install staging cleanup failed")?;
+    crate::provider::invalidate_profile_readiness(root);
+    Ok(())
+}
+
 pub(super) fn remove_file_if_present(path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {

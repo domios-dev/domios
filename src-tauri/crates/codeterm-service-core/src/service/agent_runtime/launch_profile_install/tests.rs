@@ -378,3 +378,38 @@ fn account_home_required_profile_secrets_never_use_global_keys() {
         .insert("OTHER".into(), "owner:shared-key".into());
     assert!(scoped_secret_references("acp", &foreign, Some(&invocation)).is_err());
 }
+
+#[test]
+fn failed_registry_publication_restores_previous_receipt_and_removes_new_tree() {
+    let root = tempfile::tempdir().unwrap();
+    let profile: RuntimeLaunchProfile = serde_json::from_value(json!({
+        "binary":"bin/agent", "args":[], "ownerConfigured":true,
+        "install":{"distribution":"binary", "package":"fixture@1.2.3", "url":"https://example.test/a.zip", "sha256":"a".repeat(64), "executable":"bin/agent"}
+    })).unwrap();
+    let tree = root.path().join("fixture/install-new/tree");
+    std::fs::create_dir_all(tree.join("bin")).unwrap();
+    let tree = tree.canonicalize().unwrap();
+    let binary = tree.join("bin/agent");
+    std::fs::write(&binary, b"binary").unwrap();
+    let previous = b"previous receipt";
+    std::fs::write(root.path().join("fixture.json"), previous).unwrap();
+    let installed = receipt(
+        root.path(),
+        "fixture",
+        &profile,
+        "fixture@1.2.3".into(),
+        "1.2.3".into(),
+        Some(archive::tree_hash(&tree).unwrap()),
+        AgentRuntimeCommand {
+            binary: binary.to_string_lossy().into_owned(),
+            args: vec![],
+        },
+    )
+    .unwrap();
+    rollback_binary_receipt(root.path(), "fixture", &profile, &installed, Some(previous)).unwrap();
+    assert_eq!(
+        std::fs::read(root.path().join("fixture.json")).unwrap(),
+        previous
+    );
+    assert!(!tree.exists());
+}
