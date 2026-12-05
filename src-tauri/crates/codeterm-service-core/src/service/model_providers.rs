@@ -147,7 +147,7 @@ impl Drop for ConfigLock {
     }
 }
 
-fn config_lock(path: &Path) -> Result<ConfigLock, ModelProviderError> {
+fn config_lock(path: &Path, read_only: bool) -> Result<ConfigLock, ModelProviderError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|_| ModelProviderError::Config)?;
     }
@@ -158,7 +158,12 @@ fn config_lock(path: &Path) -> Result<ConfigLock, ModelProviderError> {
         .write(true)
         .open(path.with_extension("domios.lock"))
         .map_err(|_| ModelProviderError::Config)?;
-    file.try_lock().map_err(|_| ModelProviderError::Busy)?;
+    if read_only {
+        file.try_lock_shared()
+    } else {
+        file.try_lock()
+    }
+    .map_err(|_| ModelProviderError::Busy)?;
     Ok(ConfigLock(file))
 }
 
@@ -380,7 +385,13 @@ fn execute_with_client(
         request => request,
     };
     let path = adapter.path().map_err(|_| ModelProviderError::Config)?;
-    let _lock = config_lock(&path)?;
+    let read_only = matches!(
+        &request,
+        ModelProviderRequest::List
+            | ModelProviderRequest::PresetList
+            | ModelProviderRequest::Test { .. }
+    );
+    let _lock = config_lock(&path, read_only)?;
     let config = read_config(&path)?;
     if matches!(
         &request,

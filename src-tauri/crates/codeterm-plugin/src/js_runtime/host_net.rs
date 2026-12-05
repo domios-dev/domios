@@ -20,6 +20,7 @@ const MAX_STREAM_JOB_BUFFERED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_FETCH_BODY_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_FETCH_TIMEOUT_MS: u64 = 5_000;
 const MAX_FETCH_TIMEOUT_MS: u64 = 30_000;
+const MAX_STREAM_TIMEOUT_MS: u64 = 600_000;
 const FETCH_CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const FETCH_CLIENT_TCP_KEEPALIVE: Duration = Duration::from_secs(60);
 
@@ -256,12 +257,25 @@ fn fetch_timeout(opts: &FetchOpts) -> Duration {
 }
 
 fn request_builder(client: &reqwest::Client, opts: &FetchOpts) -> reqwest::RequestBuilder {
-    let timeout = physical::deadline().map_or_else(
-        || fetch_timeout(opts),
-        |deadline| {
-            fetch_timeout(opts).min(deadline.saturating_duration_since(std::time::Instant::now()))
-        },
-    );
+    request_builder_with_timeout(client, opts, fetch_timeout(opts))
+}
+
+fn stream_timeout(opts: &FetchOpts) -> Duration {
+    Duration::from_millis(
+        opts.timeout_ms
+            .unwrap_or(DEFAULT_FETCH_TIMEOUT_MS)
+            .clamp(1, MAX_STREAM_TIMEOUT_MS),
+    )
+}
+
+fn request_builder_with_timeout(
+    client: &reqwest::Client,
+    opts: &FetchOpts,
+    timeout: Duration,
+) -> reqwest::RequestBuilder {
+    let timeout = physical::deadline().map_or(timeout, |deadline| {
+        timeout.min(deadline.saturating_duration_since(std::time::Instant::now()))
+    });
     let method = reqwest::Method::from_bytes(
         opts.method
             .as_deref()
@@ -370,7 +384,7 @@ fn run_stream_worker(job_id: String, opts_json: String) {
 async fn run_stream_async(job_id: String, opts_json: String) -> Result<(), String> {
     let opts: FetchOpts =
         serde_json::from_str(&opts_json).map_err(|e| format!("bad fetch opts: {e}"))?;
-    let req = request_builder(fetch_client()?, &opts)
+    let req = request_builder_with_timeout(fetch_client()?, &opts, stream_timeout(&opts))
         .build()
         .map_err(request_build_error)?;
     physical::before_request().map_err(|_| "decision request refused".to_string())?;
@@ -512,439 +526,9 @@ fn finish_stream_job(job_id: &str, error: Option<String>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::js_runtime::host_api::PluginSandbox;
-    use std::io::Write;
-    use std::net::TcpListener;
-    use std::sync::atomic::Ordering;
-    use std::sync::mpsc;
-    use std::thread;
-    use std::time::Instant;
-
-    static TEST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
-
-    #[test]
-    fn fetch_timeout_is_bounded() {
-        let opts = FetchOpts {
-            url: "http://localhost".into(),
-            method: None,
-            headers: HashMap::new(),
-            body: None,
-            timeout_ms: Some(u64::MAX),
-        };
-        assert_eq!(
-            fetch_timeout(&opts),
-            Duration::from_millis(MAX_FETCH_TIMEOUT_MS)
-        );
-    }
-
-    fn serve_chunked(chunks: Vec<&'static str>) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0_u8; 1024];
-            let _ = std::io::Read::read(&mut stream, &mut request);
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/plain\r\n\r\n"
-            )
-            .unwrap();
-            for chunk in chunks {
-                write!(stream, "{:x}\r\n{}\r\n", chunk.len(), chunk).unwrap();
-                stream.flush().unwrap();
-                thread::sleep(Duration::from_millis(10));
-            }
-            write!(stream, "0\r\n\r\n").unwrap();
-        });
-        format!("http://{addr}/stream")
-    }
-
-    fn serve_fixed(body: &'static str, requests: usize) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        thread::spawn(move || {
-            for _ in 0..requests {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut request = [0_u8; 1024];
-                let _ = std::io::Read::read(&mut stream, &mut request);
-                write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
-                    body.len(),
-                    body
-                )
-                .unwrap();
-            }
-        });
-        format!("http://{addr}/ok")
-    }
-
-    fn serve_unresponsive() -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0_u8; 1024];
-            let _ = std::io::Read::read(&mut stream, &mut request);
-            thread::sleep(Duration::from_secs(10));
-        });
-        format!("http://{addr}/slow")
-    }
-
-    fn poll_until_done(plugin_id: &str, job_id: &str) -> serde_json::Value {
-        let started = Instant::now();
-        let mut all_chunks = Vec::new();
-        loop {
-            let poll: serde_json::Value =
-                serde_json::from_str(&stream_poll(plugin_id, job_id)).unwrap();
-            if let Some(chunks) = poll["chunks"].as_array() {
-                all_chunks.extend(chunks.iter().filter_map(|c| c.as_str()).map(str::to_string));
-            }
-            if poll["done"].as_bool() == Some(true) {
-                return serde_json::json!({
-                    "chunks": all_chunks,
-                    "done": true,
-                    "status": poll["status"],
-                    "error": poll["error"],
-                });
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(5),
-                "stream timed out"
-            );
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn reset_stream_jobs() {
-        STREAM_JOBS.lock().clear();
-    }
-
-    fn serve_redirect_pair() -> (String, mpsc::Receiver<()>) {
-        let target = TcpListener::bind("127.0.0.1:0").unwrap();
-        let target_addr = target.local_addr().unwrap();
-        let redirect = TcpListener::bind("127.0.0.1:0").unwrap();
-        let redirect_addr = redirect.local_addr().unwrap();
-        let (tx, rx) = mpsc::channel();
-
-        thread::spawn(move || {
-            if let Ok((mut stream, _)) = target.accept() {
-                let _ = tx.send(());
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nescaped"
-                );
-            }
-        });
-        thread::spawn(move || {
-            let (mut stream, _) = redirect.accept().unwrap();
-            let mut request = [0_u8; 1024];
-            let _ = std::io::Read::read(&mut stream, &mut request);
-            write!(
-                stream,
-                "HTTP/1.1 302 Found\r\nLocation: http://{target_addr}/escaped\r\nContent-Length: 0\r\n\r\n"
-            )
-            .unwrap();
-        });
-
-        (format!("http://{redirect_addr}/start"), rx)
-    }
-
-    #[test]
-    fn stream_returns_job_id_and_poll_drains_chunks_until_done() {
-        let _guard = TEST_LOCK.lock();
-        reset_stream_jobs();
-        let url = serve_chunked(vec!["hello ", "stream"]);
-        let started: serde_json::Value = serde_json::from_str(&stream(
-            "test-plugin",
-            &serde_json::json!({ "url": url }).to_string(),
-        ))
-        .unwrap();
-        let job_id = started["jobId"].as_str().expect("job id");
-        assert!(job_id.starts_with("fetch:test-plugin:"));
-
-        let done = poll_until_done("test-plugin", job_id);
-        assert_eq!(done["chunks"], serde_json::json!(["hello ", "stream"]));
-        assert_eq!(done["done"], true);
-        assert_eq!(done["status"], 200);
-
-        let missing: serde_json::Value =
-            serde_json::from_str(&stream_poll("test-plugin", job_id)).unwrap();
-        assert_eq!(missing["error"], "job not found");
-    }
-
-    #[test]
-    fn stream_uses_the_same_allowlist_gate_as_fetch() {
-        let _guard = TEST_LOCK.lock();
-        reset_stream_jobs();
-        let sb = PluginSandbox::restricted(vec![], vec![]);
-        let opts = serde_json::json!({ "url": "http://blocked.example.test/stream" }).to_string();
-        let host = host_of(&opts).unwrap_or_default();
-
-        let raw = if sb.can_reach(&host) {
-            stream("test-plugin", &opts)
-        } else {
-            err(&format!("fetch denied: {host}"))
-        };
-
-        let denied: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(denied["error"], "fetch denied: blocked.example.test");
-    }
-
-    #[test]
-    fn utf8_decoder_carries_multibyte_boundaries_without_replacement_chars() {
-        let _guard = TEST_LOCK.lock();
-        let frames = [vec![0xd0], vec![0x96, 0xf0], vec![0x9f, 0x99], vec![0x82]];
-        let mut pending = Vec::new();
-        let mut out = String::new();
-
-        for frame in frames {
-            if let Some(chunk) = decode_utf8_prefix(&mut pending, &frame) {
-                out.push_str(&chunk);
-            }
-        }
-        if let Some(chunk) = flush_utf8_remainder(&mut pending) {
-            out.push_str(&chunk);
-        }
-
-        assert_eq!(out, "Ж🙂");
-        assert!(!out.contains('\u{fffd}'));
-    }
-
-    #[test]
-    fn stream_job_count_is_capped() {
-        let _guard = TEST_LOCK.lock();
-        reset_stream_jobs();
-        for _ in 0..MAX_STREAM_JOBS {
-            start_stream_job("cap-plugin").unwrap();
-        }
-
-        assert_eq!(
-            start_stream_job("cap-plugin").unwrap_err(),
-            "too many fetch stream jobs"
-        );
-        drop_plugin_jobs("cap-plugin");
-    }
-
-    #[test]
-    fn stream_job_buffer_is_capped() {
-        let _guard = TEST_LOCK.lock();
-        reset_stream_jobs();
-        let job_id = start_stream_job("cap-plugin").unwrap();
-        assert!(!push_stream_chunk(
-            &job_id,
-            "x".repeat(MAX_STREAM_JOB_BUFFERED_BYTES + 1)
-        ));
-
-        let poll: serde_json::Value =
-            serde_json::from_str(&stream_poll("cap-plugin", &job_id)).unwrap();
-        assert_eq!(poll["done"], true);
-        assert_eq!(poll["error"], "fetch stream buffer limit exceeded");
-    }
-
-    #[test]
-    fn blocking_fetch_does_not_follow_redirects_outside_allowlist() {
-        let _guard = TEST_LOCK.lock();
-        let (url, escaped_rx) = serve_redirect_pair();
-        let body: serde_json::Value =
-            serde_json::from_str(&run(&serde_json::json!({ "url": url }).to_string())).unwrap();
-
-        assert_eq!(body["status"], 302);
-        assert!(escaped_rx.recv_timeout(Duration::from_millis(100)).is_err());
-    }
-
-    #[test]
-    fn fetch_reuses_shared_client_across_calls() {
-        let _guard = TEST_LOCK.lock();
-        let before = FETCH_CLIENT_BUILDS.load(Ordering::SeqCst);
-        let first = fetch_client().unwrap() as *const reqwest::Client;
-        let second = fetch_client().unwrap() as *const reqwest::Client;
-        assert_eq!(first, second);
-        let after_lookup = FETCH_CLIENT_BUILDS.load(Ordering::SeqCst);
-        assert_eq!(after_lookup, before + usize::from(before == 0));
-
-        let url = serve_fixed("ok", 2);
-        for _ in 0..2 {
-            let body: serde_json::Value =
-                serde_json::from_str(&run(&serde_json::json!({ "url": url }).to_string())).unwrap();
-            assert_eq!(body["status"], 200);
-            assert_eq!(body["body"], "ok");
-        }
-        assert_eq!(FETCH_CLIENT_BUILDS.load(Ordering::SeqCst), after_lookup);
-    }
-
-    #[test]
-    fn fetch_defaults_to_five_seconds_and_its_timeout_fails_the_request() {
-        let _guard = TEST_LOCK.lock();
-        let url = serve_unresponsive();
-        // The default is checked on the built request, so the test never waits it out.
-        let unset: FetchOpts =
-            serde_json::from_str(&serde_json::json!({ "url": url }).to_string()).unwrap();
-        let request = request_builder(fetch_client().unwrap(), &unset)
-            .build()
-            .unwrap();
-        assert_eq!(
-            request.timeout(),
-            Some(&Duration::from_millis(DEFAULT_FETCH_TIMEOUT_MS))
-        );
-
-        let body: serde_json::Value = serde_json::from_str(&run(
-            &serde_json::json!({ "url": url, "timeoutMs": 50 }).to_string(),
-        ))
-        .unwrap();
-        assert!(
-            body["error"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("request failed"),
-            "unexpected response: {body}"
-        );
-    }
-
-    #[test]
-    fn stream_fetch_does_not_follow_redirects_outside_allowlist() {
-        let _guard = TEST_LOCK.lock();
-        reset_stream_jobs();
-        let (url, escaped_rx) = serve_redirect_pair();
-        let started: serde_json::Value = serde_json::from_str(&stream(
-            "redirect-plugin",
-            &serde_json::json!({ "url": url }).to_string(),
-        ))
-        .unwrap();
-        let job_id = started["jobId"].as_str().expect("job id");
-
-        let done = poll_until_done("redirect-plugin", job_id);
-        assert_eq!(done["status"], 302);
-        assert!(escaped_rx.recv_timeout(Duration::from_millis(100)).is_err());
-    }
-}
-
+mod physical_tests;
 #[cfg(test)]
-mod physical_tests {
-    use super::*;
-    use codeterm_decision::{physical, DecisionError};
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-
-    struct Meter(AtomicUsize);
-    impl physical::RequestObserver for Meter {
-        fn before_request(&self) -> Result<(), DecisionError> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn decision_physical_scope_keeps_default_fetch_client_unchanged() {
-        let default = fetch_client().unwrap() as *const reqwest::Client;
-        let scope = physical::RequestScope::enter(Arc::new(Meter(AtomicUsize::new(0))));
-        let decision = fetch_client().unwrap() as *const reqwest::Client;
-        let error = fetch_client()
-            .unwrap()
-            .get("http://[invalid?token=opaque-secret")
-            .build()
-            .unwrap_err();
-        assert_eq!(transport_error("request failed", error), "request failed");
-        assert_ne!(decision, default);
-        assert_eq!(fetch_client().unwrap() as *const reqwest::Client, decision);
-        drop(scope);
-        assert_eq!(fetch_client().unwrap() as *const reqwest::Client, default);
-    }
-
-    #[test]
-    fn decision_physical_async_fetch_propagates_scope_and_deadline() {
-        let _guard = crate::js_runtime::PROCESS_TEST_LOCK.lock();
-        struct BoundedMeter {
-            calls: AtomicUsize,
-            deadline: std::time::Instant,
-        }
-        impl physical::RequestObserver for BoundedMeter {
-            fn before_request(&self) -> Result<(), DecisionError> {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                Ok(())
-            }
-            fn deadline(&self) -> Option<std::time::Instant> {
-                Some(self.deadline)
-            }
-        }
-        let meter = Arc::new(BoundedMeter {
-            calls: AtomicUsize::new(0),
-            deadline: std::time::Instant::now() + Duration::from_secs(2),
-        });
-        let scope = physical::RequestScope::enter(meter.clone());
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            use std::io::{Read, Write};
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            let mut bytes = [0; 2048];
-            assert!(stream.read(&mut bytes).unwrap() > 0);
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-                .unwrap();
-        });
-        let opts = serde_json::json!({"url": url, "timeoutMs": 30000}).to_string();
-        let request = request_builder(
-            fetch_client().unwrap(),
-            &serde_json::from_str(&opts).unwrap(),
-        )
-        .build()
-        .unwrap();
-        assert!(request.timeout().unwrap() <= &Duration::from_secs(2));
-        let started: serde_json::Value =
-            serde_json::from_str(&start("physical-async", &opts)).unwrap();
-        drop(scope);
-        let super::super::host_exec::WaitResult::Completed(done) =
-            super::super::host_exec::wait_json(
-                "physical-async",
-                started["jobId"].as_str().unwrap(),
-            )
-        else {
-            panic!("fetch event did not complete before its failure deadline");
-        };
-        let done: serde_json::Value = serde_json::from_str(&done).unwrap();
-        server.join().unwrap();
-        assert!(done.get("error").is_none(), "fetch completion: {done}");
-        assert_eq!(done["status"], 200);
-        assert_eq!(done["body"], "ok");
-        assert_eq!(meter.calls.load(Ordering::SeqCst), 1);
-        assert!(physical::current().is_none());
-    }
-
-    #[test]
-    fn decision_physical_fetch_workers_propagate_call_scope() {
-        let meter = Arc::new(Meter(AtomicUsize::new(0)));
-        let scope = physical::RequestScope::enter(meter.clone());
-        let malformed: serde_json::Value = serde_json::from_str(&run("{}")).unwrap();
-        assert!(malformed["error"].is_string());
-        assert_eq!(meter.0.load(Ordering::SeqCst), 0);
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/", listener.local_addr().unwrap());
-        let serve = std::thread::spawn(move || {
-            use std::io::{Read, Write};
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0; 2048];
-            assert!(stream.read(&mut buf).unwrap() > 0);
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-                .unwrap();
-        });
-        let opts = serde_json::json!({"url": url}).to_string();
-        let result: serde_json::Value = serde_json::from_str(&run(&opts)).unwrap();
-        assert_eq!(result["status"], 200);
-        serve.join().unwrap();
-        assert_eq!(meter.0.load(Ordering::SeqCst), 1);
-        drop(scope);
-        assert!(physical::current().is_none());
-    }
-}
+mod tests;
 
 pub(super) fn export_protocol_contracts(
     config: &ts_rs::Config,

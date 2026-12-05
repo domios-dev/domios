@@ -5,6 +5,74 @@ use std::path::PathBuf;
 
 mod endpoint_routing;
 
+#[test]
+fn provider_reads_share_config_lock_and_keep_writes_exclusive() {
+    struct Probe {
+        store: SecretStoreState,
+        adapter: Adapter,
+    }
+    impl ModelProviderClient for Probe {
+        fn models(
+            &self,
+            _: &ModelProviderDefinition,
+            _: &SecretString,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            panic!("Unexpected keyed request");
+        }
+        fn models_no_auth(
+            &self,
+            provider: &ModelProviderDefinition,
+        ) -> Result<Vec<String>, ModelProviderError> {
+            let listed = execute(
+                &self.store,
+                "fixture",
+                &self.adapter,
+                ModelProviderRequest::List,
+            )?;
+            assert_eq!(listed["providers"][0]["id"], provider.id);
+            let mut next = provider.clone();
+            next.id = "another".into();
+            assert_eq!(
+                execute(
+                    &self.store,
+                    "fixture",
+                    &self.adapter,
+                    ModelProviderRequest::AddNoAuth { provider: next },
+                )
+                .unwrap_err(),
+                ModelProviderError::Busy
+            );
+            Ok(provider.models.clone())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let probe = Probe {
+        store: store(),
+        adapter: adapter(dir.path().join("config.json")),
+    };
+    let mut provider = definition();
+    provider.secret_name = None;
+    execute(
+        &probe.store,
+        "fixture",
+        &probe.adapter,
+        ModelProviderRequest::AddNoAuth {
+            provider: provider.clone(),
+        },
+    )
+    .unwrap();
+    let tested = execute_with_client(
+        &probe.store,
+        "fixture",
+        &probe.adapter,
+        ModelProviderRequest::Test { name: provider.id },
+        &probe,
+        None,
+    )
+    .unwrap();
+    assert_eq!(tested["models"], json!(provider.models));
+}
+
 struct Adapter {
     path: PathBuf,
     provider_id: String,
