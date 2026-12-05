@@ -12,6 +12,8 @@ use codeterm_browser::PageChannel;
 #[derive(Deserialize)]
 struct ResizeArgs {
     viewer: String,
+    lease: u64,
+    stream: u64,
     width: f64,
     height: f64,
     #[serde(default = "unit_dpr")]
@@ -21,6 +23,16 @@ struct ResizeArgs {
 #[derive(Deserialize)]
 struct ViewerArgs {
     viewer: String,
+    lease: u64,
+    stream: u64,
+    #[serde(default)]
+    takeover: bool,
+    #[serde(default)]
+    width: f64,
+    #[serde(default)]
+    height: f64,
+    #[serde(default = "unit_dpr")]
+    dpr: f64,
 }
 
 fn unit_dpr() -> f64 {
@@ -32,6 +44,11 @@ struct NavArgs {
     action: String,
     #[serde(default)]
     target: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ViewerInfoArgs {
+    viewer: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -88,14 +105,20 @@ impl BrowserRuntime {
                 self.runtime_recheck.send_replace(());
                 Value::Null
             }
-            "resize" | "viewport.claim" => {
+            "resize" => {
                 let size: ResizeArgs = parse(method, args)?;
                 let _guard = self.action_gate.lock().await;
                 let mut model = self.viewport.lock().await;
-                if method == "viewport.claim" {
-                    if let Some(generation) = model.viewer_generation(&size.viewer) {
-                        self.claim_control(&size.viewer, generation);
-                    }
+                let generation = model
+                    .viewer_generation(&size.viewer)
+                    .ok_or("viewer_disconnected")?;
+                if generation != size.stream
+                    || !self
+                        .control
+                        .lock()
+                        .owns(&size.viewer, generation, size.lease)
+                {
+                    return Err("control_lost".into());
                 }
                 let accepted = model
                     .request(
@@ -105,7 +128,7 @@ impl BrowserRuntime {
                             height: size.height,
                             dpr: size.dpr,
                         },
-                        method == "viewport.claim",
+                        false,
                     )
                     .is_some();
                 log::debug!(
@@ -117,37 +140,70 @@ impl BrowserRuntime {
                 }
                 json!({ "owner": model.owner() })
             }
-            "control.claim" => {
-                let viewer: ViewerArgs = parse(method, args)?;
-                let model = self.viewport.lock().await;
-                let claimed = if let Some(generation) = model.viewer_generation(&viewer.viewer) {
-                    self.claim_control(&viewer.viewer, generation);
-                    true
-                } else {
-                    false
-                };
-                json!({ "claimed": claimed })
+            "viewer.info" => {
+                let viewer: ViewerInfoArgs = parse(method, args)?;
+                let generation = self
+                    .viewport
+                    .lock()
+                    .await
+                    .viewer_generation(&viewer.viewer)
+                    .ok_or("viewer_disconnected")?;
+                json!({ "generation": generation })
             }
             "control.release" => {
                 let viewer: ViewerArgs = parse(method, args)?;
-                self.release_control(&viewer.viewer);
+                let generation = self.viewport.lock().await.viewer_generation(&viewer.viewer);
+                let released = generation.is_some_and(|generation| {
+                    generation == viewer.stream
+                        && self
+                            .control
+                            .lock()
+                            .release(&viewer.viewer, generation, viewer.lease)
+                });
+                if released {
+                    self.restore_agent_viewport().await?;
+                }
                 Value::Null
             }
             "input" => {
+                let viewer: ViewerArgs = parse(method, args.clone())?;
                 let input: InputArgs = parse(method, args)?;
                 let page = self.host.page().ok_or("the browser has no page")?;
-                self.viewer_input(&page, &input).await?;
+                super::input::input_commands(&input)?;
+                let takeover = self.admit_viewer(&viewer).await?;
+                if let Err(error) = self.viewer_input(&page, &input).await {
+                    if takeover {
+                        self.release_control(&viewer.viewer);
+                        self.restore_agent_viewport().await?;
+                    }
+                    return Err(error);
+                }
+                if takeover {
+                    if let Err(error) = self.resize_for_viewer(&viewer).await {
+                        self.shared
+                            .notice(crate::surface::runtime::SurfaceNotice::error(format!(
+                                "resize failed: {error}"
+                            )));
+                    }
+                }
                 Value::Null
             }
             "nav" => {
+                let viewer: ViewerArgs = parse(method, args.clone())?;
                 let nav: NavArgs = parse(method, args)?;
+                let action = NavAction::parse(&nav.action)?;
                 let page = self.ensure_page().await?;
-                self.navigate_for_viewer(
-                    &page,
-                    NavAction::parse(&nav.action)?,
-                    nav.target.as_deref(),
-                )
-                .await?;
+                let takeover = self.admit_viewer(&viewer).await?;
+                self.navigate_for_viewer(&page, action, nav.target.as_deref())
+                    .await?;
+                if takeover {
+                    if let Err(error) = self.resize_for_viewer(&viewer).await {
+                        self.shared
+                            .notice(crate::surface::runtime::SurfaceNotice::error(format!(
+                                "resize failed: {error}"
+                            )));
+                    }
+                }
                 Value::Null
             }
             "screenshot" => {
@@ -232,6 +288,62 @@ impl BrowserRuntime {
             other => return Err(format!("unknown view method \"{other}\"")),
         };
         Ok(SurfaceCallOutcome::value(value))
+    }
+
+    async fn admit_viewer(&self, viewer: &ViewerArgs) -> Result<bool, String> {
+        if viewer.lease == 0 {
+            return Err("invalid_lease".into());
+        }
+        if viewer.takeover
+            && codeterm_browser::viewport::clamp(ViewportRequest {
+                width: viewer.width,
+                height: viewer.height,
+                dpr: viewer.dpr,
+            })
+            .is_none()
+        {
+            return Err("invalid_viewport".into());
+        }
+        let generation = self
+            .viewport
+            .lock()
+            .await
+            .viewer_generation(&viewer.viewer)
+            .ok_or("viewer_disconnected")?;
+        if generation != viewer.stream {
+            return Err("viewer_disconnected".into());
+        }
+        let mut control = self.control.lock();
+        if viewer.takeover {
+            if !control.claim(&viewer.viewer, generation, viewer.lease) {
+                return Err("control_lost".into());
+            }
+            drop(control);
+            self.shared
+                .update(|state| state.viewport_owner = Some(viewer.viewer.clone()));
+            Ok(true)
+        } else if control.owns(&viewer.viewer, generation, viewer.lease) {
+            Ok(false)
+        } else {
+            Err("control_lost".into())
+        }
+    }
+
+    async fn resize_for_viewer(&self, viewer: &ViewerArgs) -> Result<(), String> {
+        let _guard = self.action_gate.lock().await;
+        let mut model = self.viewport.lock().await;
+        model
+            .request(
+                &viewer.viewer,
+                ViewportRequest {
+                    width: viewer.width,
+                    height: viewer.height,
+                    dpr: viewer.dpr,
+                },
+                true,
+            )
+            .ok_or("invalid_viewport")?;
+        self.apply_viewer_viewport(&mut model).await
     }
 
     pub(super) async fn viewer_input(

@@ -244,11 +244,11 @@ describe("surface tab view", () => {
     vi.mocked(invoke).mockReset();
   });
 
-  it("shares Take control with the sidebar and stills the flow line", async () => {
+  it("stills the flow line while the surface is controlled", async () => {
     const { factory } = fakeTransports();
     await mount(<SurfaceTabView tab={tab} backing={backing} ownerName="Jev" isVisible decl={streamDecl} createTransport={factory} />);
     expect(surfaceControlStore.get("surface-tab")).toBe(false);
-    await act(async () => button("Take control").click());
+    await act(async () => surfaceControlStore.set("surface-tab", true));
     expect(surfaceControlStore.get("surface-tab")).toBe(true);
     await act(async () => recordSurfaceActivity({ tab_id: "surface-tab", verb: "click" }));
     expect(host!.querySelector("[data-testid='surface-flow-line']")?.getAttribute("data-state")).toBe("controlled");

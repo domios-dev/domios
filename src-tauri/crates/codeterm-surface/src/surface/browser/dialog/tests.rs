@@ -860,14 +860,7 @@ async fn discard_refuses_non_beforeunload_dialogs_non_owner_and_owner_take_contr
             false,
         )
         .unwrap();
-    runtime
-        .view_call(
-            &owner_ctx,
-            "viewport.claim",
-            json!({ "viewer": "owner-viewer", "width": 1280.0, "height": 720.0, "dpr": 1.0 }),
-        )
-        .await
-        .unwrap();
+    runtime.control.lock().claim("owner-viewer", gen1, 1);
     match runtime
         .agent_close(&owner_ctx, AgentCloseMode::DiscardUnsaved)
         .await
@@ -888,7 +881,7 @@ async fn discard_refuses_non_beforeunload_dialogs_non_owner_and_owner_take_contr
         .view_call(
             &owner_ctx,
             "control.release",
-            json!({ "viewer": "owner-viewer" }),
+            json!({ "viewer": "owner-viewer", "lease": 1, "stream": gen1 }),
         )
         .await
         .unwrap();
@@ -903,133 +896,88 @@ async fn discard_refuses_non_beforeunload_dialogs_non_owner_and_owner_take_contr
 }
 
 #[tokio::test]
-async fn take_control_survives_interactive_reconnect_and_remount_without_claiming_size() {
-    use crate::surface::runtime::{AgentCloseMode, SurfaceRuntime};
+async fn disconnected_stream_releases_its_control() {
+    use crate::surface::runtime::SurfaceRuntime;
     use codeterm_browser::viewport::ViewportRequest;
 
-    let (root, runtime, _page, conn) = runtime_with_fake_page(DialogBehavior::Clean).await;
+    let (_root, runtime, _page, _conn) = runtime_with_fake_page(DialogBehavior::Clean).await;
     let runtime = std::sync::Arc::new(runtime);
-    let mut dialogs = runtime.shared.subscribe_dialogs();
-    conn.emit(
-        "Page.javascriptDialogOpening",
-        Some("ST1"),
-        json!({ "type": "beforeunload", "message": "Draft", "url": "https://dirty.test/reply" }),
-    );
-    tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        dialogs.wait_for(|snapshot| snapshot.dialog.is_some()),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-
-    let owner_ctx = call_ctx(root.path(), Some("tab-id"), Some("tab-id"), None);
-
-    // An unjoined viewer cannot record Take control.
-    let early = runtime
-        .view_call(
-            &owner_ctx,
-            "control.claim",
-            json!({ "viewer": "unjoined-viewer" }),
+    let stream = runtime
+        .clone()
+        .connect(
+            Some(ViewportRequest {
+                width: 640.0,
+                height: 480.0,
+                dpr: 1.0,
+            }),
+            Some("viewer".into()),
+            None,
+            false,
         )
-        .await
-        .unwrap();
-    assert_eq!(early.result["claimed"], false);
-    assert!(!runtime.owner_holds_control());
-
-    // First viewer establishes fixed viewport size without Take control.
-    runtime
+        .await;
+    let generation = runtime
         .viewport
         .lock()
         .await
-        .join(
-            "desktop".into(),
-            ViewportRequest {
-                width: 1200.0,
-                height: 800.0,
-                dpr: 1.0,
-            },
-            false,
-        )
+        .viewer_generation("viewer")
         .unwrap();
-
-    // Remount while interactive opens the stream with interactive=true: claims control, not size.
-    let remount_stream = runtime
-        .clone()
-        .connect(
-            Some(ViewportRequest {
-                width: 640.0,
-                height: 480.0,
-                dpr: 1.0,
-            }),
-            Some("remount-viewer".into()),
-            None,
-            true,
-        )
-        .await;
-    assert_eq!(
-        runtime.viewport.lock().await.owner().as_deref(),
-        Some("desktop")
-    );
-    assert!(runtime.owner_holds_control());
-    match runtime
-        .agent_close(&owner_ctx, AgentCloseMode::DiscardUnsaved)
-        .await
-        .unwrap_err()
-    {
-        SurfaceError::Blocked(detail) => assert!(detail.contains("Take control"), "{detail}"),
-        other => panic!("expected Take control refusal on interactive remount, got {other:?}"),
-    }
-
-    // Stream drop clears the dropped generation; reconnect re-asserts control via size-less control.claim.
-    drop(remount_stream);
-    assert!(!runtime.owner_holds_control());
-
-    let reconnect_stream = runtime
-        .clone()
-        .connect(
-            Some(ViewportRequest {
-                width: 640.0,
-                height: 480.0,
-                dpr: 1.0,
-            }),
-            Some("remount-viewer".into()),
-            None,
-            false,
-        )
-        .await;
-    let reclaimed = runtime
-        .view_call(
-            &owner_ctx,
-            "control.claim",
-            json!({ "viewer": "remount-viewer" }),
-        )
+    runtime.control.lock().claim("viewer", generation, 1);
+    runtime
+        .shared
+        .update(|state| state.viewport_owner = Some("viewer".into()));
+    let mut states = runtime.shared.subscribe_state();
+    drop(stream);
+    states
+        .wait_for(|state| state.viewport_owner.is_none())
         .await
         .unwrap();
-    assert_eq!(reclaimed.result["claimed"], true);
-    assert_eq!(
-        runtime.viewport.lock().await.owner().as_deref(),
-        Some("desktop")
-    );
-    assert!(runtime.owner_holds_control());
-    match runtime
-        .agent_close(&owner_ctx, AgentCloseMode::DiscardUnsaved)
-        .await
-        .unwrap_err()
-    {
-        SurfaceError::Blocked(detail) => assert!(detail.contains("Take control"), "{detail}"),
-        other => panic!("expected Take control refusal after reconnect, got {other:?}"),
-    }
-
-    drop(reconnect_stream);
     assert!(!runtime.owner_holds_control());
-    let activity = runtime
-        .agent_close(&owner_ctx, AgentCloseMode::DiscardUnsaved)
+}
+
+#[tokio::test]
+async fn agent_input_is_refused_when_user_holds_control() {
+    use crate::surface::runtime::SurfaceRuntime;
+    let (root, runtime, _page, _conn) = runtime_with_fake_page(DialogBehavior::Clean).await;
+    let ctx = call_ctx(root.path(), Some("tab-id"), Some("tab-id"), None);
+    runtime.control.lock().claim("viewer", 1, 1);
+    let error = runtime.agent_verb(&ctx, "scroll", &[]).await.unwrap_err();
+    assert_eq!(error, "user_has_control: viewer");
+    assert!(runtime.agent_verb(&ctx, "status", &[]).await.is_ok());
+    assert!(runtime.control.lock().release("viewer", 1, 1));
+    assert!(runtime
+        .control
+        .lock()
+        .admit_agent("tab-id", false, None)
+        .is_ok());
+}
+
+#[tokio::test]
+async fn stale_stream_cannot_resize_or_release_a_new_lease() {
+    use codeterm_browser::viewport::ViewportRequest;
+    let (root, runtime, _page, _conn) = runtime_with_fake_page(DialogBehavior::Clean).await;
+    let ctx = call_ctx(root.path(), Some("tab-id"), Some("tab-id"), None);
+    let mut model = runtime.viewport.lock().await;
+    let size = ViewportRequest {
+        width: 800.0,
+        height: 600.0,
+        dpr: 1.0,
+    };
+    let old = model.join("viewer".into(), size, false).unwrap();
+    let fresh = model.join("viewer".into(), size, false).unwrap();
+    drop(model);
+    runtime.control.lock().claim("viewer", fresh, 2);
+    let stale =
+        json!({ "viewer": "viewer", "stream": old, "lease": 2, "width": 800, "height": 600 });
+    let error = runtime
+        .view_call(&ctx, "resize", stale.clone())
         .await
-        .unwrap()
-        .expect("discard succeeds once all interactive streams disconnect");
-    assert!(activity.contains("https://dirty.test"), "{activity}");
-    assert_eq!(conn.count("Page.handleJavaScriptDialog"), 0);
+        .unwrap_err();
+    assert_eq!(error, "control_lost");
+    runtime
+        .view_call(&ctx, "control.release", stale)
+        .await
+        .unwrap();
+    assert!(runtime.control.lock().owns("viewer", fresh, 2));
 }
 
 #[tokio::test]
